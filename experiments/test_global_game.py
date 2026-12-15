@@ -19704,9 +19704,16 @@ class GlobalGameTest(unittest.TestCase):
     def test_daily_sign_in_calendar_opens_the_second_day_at_the_configured_boundary(self):
         """Grant each local calendar reward once and restore the marks on reentry."""
         start = 1_800_000_123
-        boundary = start + 86400
+        self.check_sign_in_transition({"starts_at": start}, start + 86400)
+
+    def test_daily_sign_in_changes_at_world_reset_after_a_short_first_day(self):
+        boundary = 20_000 * 86400 + 4 * 3600
+        self.check_sign_in_transition({"starts_at": boundary - 3600, "reset_with_world": True}, boundary)
+
+    def check_sign_in_transition(self, calendar, boundary):
         factory = partial(GlobalGameServer, daily_sign_in={
-            "starts_at": start, "rewards": [{"item_id": 9101, "quantity": 1}, {"item_id": 9102, "quantity": 2}],
+            **calendar,
+            "rewards": [{"item_id": 9101, "quantity": 1}, {"item_id": 9102, "quantity": 2}],
         })
         bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False} for item in (9101, 9102)}}
         now = boundary - 1

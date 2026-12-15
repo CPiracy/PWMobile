@@ -7,6 +7,7 @@ from global_inventory import add_items, positive_item_integer
 from global_shop import (BOUNTY_ORDERS, CURRENCY_BALANCE_LIMITS, GLORY_COIN, HONOR_COIN, Trade,
                          save_wallet_balance, wallet_balance)
 from global_wire import integer
+from global_world_time import reset_hour_override, world_day
 
 
 EXCHANGE_BUY = 10668
@@ -59,11 +60,11 @@ class Offer:
 @dataclass(frozen=True)
 class DailyExchange:
     starting_glory_coins: int
-    day_start_hour_utc: int
+    day_start_hour_utc: int | None
     offers: dict[int, Offer]
 
     def day(self, now):
-        return (int(now) - self.day_start_hour_utc * 3600) // 86400
+        return world_day(now, hour_utc=self.day_start_hour_utc)
 
     def purchased(self, database, role_id, day, offer_id):
         saved = database.execute("""
@@ -113,11 +114,11 @@ class DailyExchange:
 def parse_exchange(config, bag):
     if config is None:
         return None
-    if not isinstance(config, dict) or config.keys() != {"starting_glory_coins", "day_start_hour_utc", "offers"} or bag is None:
-        raise ValueError("Hero's Order exchange requires a backpack, GloryCoins, a UTC reset hour and daily offers")
-    balance, hour, offers = (config[key] for key in ("starting_glory_coins", "day_start_hour_utc", "offers"))
-    if (type(balance) is not int or not 0 <= balance <= CURRENCY_BALANCE_LIMITS[GLORY_COIN]
-            or type(hour) is not int or not 0 <= hour < 24):
+    if (not isinstance(config, dict) or bag is None
+            or config.keys() - {"day_start_hour_utc"} != {"starting_glory_coins", "offers"}):
+        raise ValueError("Hero's Order exchange requires a backpack, GloryCoins and daily offers")
+    balance, hour, offers = config["starting_glory_coins"], reset_hour_override(config), config["offers"]
+    if type(balance) is not int or not 0 <= balance <= CURRENCY_BALANCE_LIMITS[GLORY_COIN]:
         raise ValueError("Invalid Hero's Order balance or UTC reset hour")
     allowed = {str(HERO_OFFER), *map(str, STONE_OFFERS)}
     if not isinstance(offers, dict) or str(HERO_OFFER) not in offers or offers.keys() - allowed:

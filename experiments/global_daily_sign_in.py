@@ -6,6 +6,7 @@ import sqlite3
 from global_inventory import add_items, positive_item_integer
 from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer
+from global_world_time import DAY_SECONDS, world_day
 
 
 OPEN_DAILY_SIGN_IN = 49
@@ -49,6 +50,7 @@ class DailySignIn:
     starts_at: int | None
     rewards: tuple[DailySignInReward, ...]
     late_sign_in: LateSignIn | None = None
+    reset_with_world: bool = False
 
     def create_schema(self, database):
         """Initialize claims and preserve calendar marks created before Late Sign-in.
@@ -77,8 +79,13 @@ class DailySignIn:
         """
         if self.starts_at is None:
             return FIRST_DAY
-        day = int((now - self.starts_at) // 86400) + 1
-        return min(max(day, 0), len(self.rewards) + 1)
+        if now < self.starts_at:
+            return 0
+        if self.reset_with_world:
+            elapsed = world_day(now) - world_day(self.starts_at)
+        else:
+            elapsed = int((now - self.starts_at) // DAY_SECONDS)
+        return min(elapsed, len(self.rewards)) + 1
 
     def claims(self, database, role_id):
         """Read the recorded claim days for a role in this calendar.
@@ -209,8 +216,11 @@ def parse_daily_sign_in(config, bag):
             raise ValueError("Daily sign-in requires item 807 in the authored Bag")
         return DailySignIn(None, (DailySignInReward(item_id=FIRST_REWARD, quantity=1),))
     if (not isinstance(config, dict) or not {"starts_at", "rewards"} <= config.keys()
-            or config.keys() - {"starts_at", "rewards", "late_sign_in"}):
+            or config.keys() - {"starts_at", "rewards", "late_sign_in", "reset_with_world"}):
         raise ValueError("A daily sign-in calendar requires an explicit start and rewards")
+    reset_with_world = config.get("reset_with_world", False)
+    if type(reset_with_world) is not bool:
+        raise ValueError("reset_with_world must be a boolean")
     start, rewards = config["starts_at"], config["rewards"]
     if type(start) is not int or not 0 <= start < 2**53 or not isinstance(rewards, list) or not 1 <= len(rewards) <= 28:
         raise ValueError("Invalid daily sign-in start or calendar length")
@@ -231,4 +241,4 @@ def parse_daily_sign_in(config, bag):
                 or not all(positive_item_integer(value) for value in settings.values())):
             raise ValueError("Invalid Late Sign-in thresholds")
         late_sign_in = LateSignIn(**settings)
-    return DailySignIn(start, tuple(entries), late_sign_in)
+    return DailySignIn(start, tuple(entries), late_sign_in, reset_with_world)

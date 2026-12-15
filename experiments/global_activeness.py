@@ -5,6 +5,7 @@ import sqlite3
 
 from global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
 from global_wire import integer
+from global_world_time import reset_hour_override, world_day
 
 
 ACTIVENESS_REQUEST = 10147
@@ -51,14 +52,14 @@ class Milestone:
 
 @dataclass(frozen=True)
 class Activeness:
-    day_start_hour_utc: int
+    day_start_hour_utc: int | None
     minimum_level: int
     rule: ActivityRule
     reward: Milestone
     additional_rewards: tuple[Milestone, ...]
 
     def day(self, now):
-        return (int(now) - self.day_start_hour_utc * 3600) // 86400
+        return world_day(now, hour_utc=self.day_start_hour_utc)
 
     def progress(self, database, role_id, day):
         row = database.execute("""
@@ -186,13 +187,13 @@ def parse_milestone(config, bag, max_points, *, legacy=False):
 def parse_activeness(config, bag):
     if config is None:
         return None
-    required = {"day_start_hour_utc", "minimum_level", "reward"}
+    required = {"minimum_level", "reward"}
     objective_keys = {"defeat", "copy_completion"}
-    if (not isinstance(config, dict) or config.keys() - (objective_keys | {"additional_rewards"}) != required
+    if (not isinstance(config, dict) or config.keys() - (objective_keys | {"additional_rewards", "day_start_hour_utc"}) != required
             or len(config.keys() & objective_keys) != 1 or bag is None):
-        raise ValueError("Activeness requires a backpack, a day boundary, one objective and a milestone")
-    hour, level = config["day_start_hour_utc"], config["minimum_level"]
-    if type(hour) is not int or not 0 <= hour < 24 or not positive_item_integer(level):
+        raise ValueError("Activeness requires a backpack, one objective and a milestone")
+    hour, level = reset_hour_override(config), config["minimum_level"]
+    if not positive_item_integer(level):
         raise ValueError("Invalid Activeness day boundary or level")
     objective, = config.keys() & objective_keys
     rule, milestone = config[objective], config["reward"]

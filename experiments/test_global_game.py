@@ -20422,21 +20422,22 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_practice_rank_spends_silver_and_spirit_atomically(self):
         """Spend both configured resources only for a saved upgrade."""
-        skill, target = 876501, 806501
+        skill, target = 41101, 806501
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))
         effect = {"damage": 3, "radius": 2.5, "cooldown_ms": 1000}
         combat = {
-            "attacks": [dict(effect, profession=1, skill_id=876601, min_level=1)],
+            "attacks": [dict(effect, profession=4, skill_id=42001, min_level=1)],
             "targets": [{"scene_class": 41, "server_id": target, "hp": 30}],
             "skill_bar": [{
-                "profession": 1, "known_skills": [skill], "editable_slots": [1],
+                "profession": 4, "known_skills": [skill], "editable_slots": [1],
                 "default_slots": {"1": skill}, "attack_skills": {str(skill): effect},
                 "practice_upgrades": {str(skill): {"silver_cost": 7, "spirit_cost": 5,
                                                   "effect": dict(effect, damage=7)}},
             }],
         }
-        serve = partial(self.serve, scene, combat=combat, starting_stats=LAB_STARTING_STATS)
-        upgrade = integer(1, skill) + integer(2, 0)
+        stats = {"4:0": LAB_STARTING_STATS["1:0"]}
+        serve = partial(self.serve, scene, combat=combat, starting_stats=stats)
+        upgrade = example_body(11967, "tiger_maw_normal_form_synthetic")
         role = None
 
         def skill_state(client, rank):
@@ -20451,7 +20452,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 if role is None:
-                    role = self.create(client, "SpiritPractice")
+                    role = self.create(client, "SpiritPractice", profession=4)
                 else:
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)

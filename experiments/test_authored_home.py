@@ -12,6 +12,7 @@ from global_game import GlobalGameServer, Scene, load_scene
 import global_homestead
 from global_wire import blob, integer, real, scalar_fields
 import local_campaign
+from protocol.examples import example_body
 import test_global_game as game_tests
 
 
@@ -338,12 +339,13 @@ class AuthoredHomeTest(unittest.TestCase):
 
     def test_owner_upgrades_a_configured_function_and_keeps_it_after_restart(self):
         """Debit the owner only once and publish the replacement function before the receipt."""
+        old_guid, new_guid = 2**32 + 17, 2**32 + 18
         profile = self.directory / "home.json"
         profile.write_text(json.dumps({
             "class_id": HOME.class_id, "spawn": HOME_WORLD_POSITION, "exit_to": START.class_id,
             "home_grid_origin": HOME_GRID_ORIGIN,
             "home_function_upgrade": {
-                "old_guid": 73101, "old_config_id": 733401, "new_guid": 73102, "new_config_id": 733402,
+                "old_guid": old_guid, "old_config_id": 601, "new_guid": new_guid, "new_config_id": 602,
                 "material_id": 734001, "quantity": 2,
             },
             "home_stats": {"level": 1, "plant": 180, "tame": 180, "mining": 180},
@@ -355,6 +357,8 @@ class AuthoredHomeTest(unittest.TestCase):
                         starting_stats=game_tests.LAB_STARTING_STATS)
 
         with serve() as (web, game):
+            with closing(web.connect()) as db, db:
+                db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('global_personal_homes', ?)", (2**32,))
             owner_token, owner_ticket = self.ticket(web, game_tests.TEST_KEY)
             _, guest_ticket = self.ticket(web, game_tests.OTHER_KEY)
             with self.connect(game, owner_ticket) as owner, self.connect(game, guest_ticket) as guest:
@@ -375,7 +379,8 @@ class AuthoredHomeTest(unittest.TestCase):
                         {"kind": "waypost", "cell": [1, 2], "level": 2},
                     ]}
                     local_campaign.save(database, owner_id, layout)
-                request = integer(1, home) + integer(2, 73101)
+                request = example_body(10984, "selected_hue_house_example")
+                self.assertEqual(request, integer(1, home) + integer(2, old_guid))
                 self.set_guest_access(web, owner_token, owner_id, guest_id, allowed=True)
                 owner.send(10984, request)
                 self.flush_commands(owner)
@@ -383,7 +388,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 for client, role in ((owner, owner_id), (guest, guest_id)):
                     client.send(11866, integer(1, home))
                     self.expect_scene(client, role, HOME, instance=owner_id)
-                    self.expect_home_function(client, home, owner_id, 73101, 733401, entering=True,
+                    self.expect_home_function(client, home, owner_id, old_guid, 601, entering=True,
                                               stats={8: 1, 9: 180, 10: 180, 11: 180},
                                               expected_layout=[(241.0, 300.0, 226.0)],
                                               expected_master_name="CedarSmith")
@@ -399,8 +404,8 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.assertTrue(game.grant_item("local", owner_id, 734001, 3))
                 self.take(owner, 10408)
 
-                for invalid in (integer(1, home + 1) + integer(2, 73101),
-                                integer(1, home) + integer(2, 73102), request + integer(2, 73101)):
+                for invalid in (integer(1, home + 1) + integer(2, old_guid),
+                                integer(1, home) + integer(2, new_guid), request + integer(2, old_guid)):
                     owner.send(10984, invalid)
                     self.flush_commands(owner)
 
@@ -417,14 +422,14 @@ class AuthoredHomeTest(unittest.TestCase):
                     """))), [(owner_id, 4), (guest_id, 4)])
 
                 owner.send(10984, request)
-                self.expect_home_function(owner, home, owner_id, 73102, 733402,
+                self.expect_home_function(owner, home, owner_id, new_guid, 602,
                                           stats={8: 1, 9: 180, 10: 180, 11: 180},
                                           expected_layout=[(241.0, 300.0, 226.0)],
                                           expected_master_name="CedarSmith")
-                self.assertEqual(self.take(owner, 12966), {1: 0, 2: home, 3: 73101, 4: 73102})
+                self.assertEqual(self.take_body(owner, 12966), example_body(12966, "hue_house_levelup_example"))
                 item = dict(scalar_fields(self.take(owner, 10408)[3]))
                 self.assertEqual((item[1], item[4]), (734001, 2))
-                self.expect_home_function(guest, home, owner_id, 73102, 733402,
+                self.expect_home_function(guest, home, owner_id, new_guid, 602,
                                           stats={8: 1, 9: 180, 10: 180, 11: 180},
                                           expected_layout=[(241.0, 300.0, 226.0)],
                                           expected_master_name="CedarSmith")
@@ -439,7 +444,7 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.select(client, role, config=config)
                     self.assertEqual(self.assigned_home(client, role), own_home)
                     self.expect_scene(client, role, HOME, instance=owner_id)
-                    self.expect_home_function(client, home, owner_id, 73102, 733402, entering=True,
+                    self.expect_home_function(client, home, owner_id, new_guid, 602, entering=True,
                                               stats={8: 1, 9: 180, 10: 180, 11: 180},
                                               expected_layout=[(241.0, 300.0, 226.0)],
                                               expected_master_name="CedarSmith")

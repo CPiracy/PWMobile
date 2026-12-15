@@ -29,11 +29,13 @@ from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_tok
 from loot_reachability import audit, recipe_routes
 
 
-def _craft_sources(manifest, profile, bag):
+def _craft_sources(manifest, profile, bag, scene, positions):
     """Replay gathering and crafting with the initial vigor and an empty backpack."""
     point, recipe = profile.source, profile.recipe
     key = [point.scene_class, point.pos_id, point.index]
-    can_gather = (key in manifest.get("available_gather_points", [])
+    nearby = scene is None or (scene.class_id == point.scene_class
+                               and any(dist(p, point.position) <= point.radius for p in positions))
+    can_gather = (nearby and key in manifest.get("available_gather_points", [])
                   and manifest.get("level", 1) >= profile.min_role_level
                   and profile.gather_level >= point.skill_level and profile.starting_vigor >= point.vigor)
     gathers = (recipe.material_quantity + point.quantity - 1) // point.quantity
@@ -47,8 +49,8 @@ def _craft_sources(manifest, profile, bag):
         if can_gather:
             can_gather = add_items(database, 1, bag, point.item_id, point.quantity) is not None
             database.rollback()
-        yield {"name": f"Gather {point.scene_class}/{point.pos_id}/{point.index}",
-               "item_id": point.item_id, "available": can_gather}
+        name = f"Gather {point.scene_class}/{point.pos_id}/{point.index}"
+        yield {"name": name if nearby else name + " (out of reach)", "item_id": point.item_id, "available": can_gather}
         can_make = can_make and can_gather
         if can_make:
             material = add_items(database, 1, bag, point.item_id, gathers * point.quantity)
@@ -201,7 +203,7 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops):
                     yield {"name": f"{track} inventory: {route['name']}", "item_id": route["item_id"]}
 
 
-def _profile_sources(manifest, bag, missions, shop, victories, daily):
+def _profile_sources(manifest, bag, missions, victories, daily):
     if bag and bag.reward_box:
         box = bag.reward_box
         for item in box.choices:
@@ -261,25 +263,25 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
                         route = " -> ".join(map(str, path))
                         yield {"name": f"Mission {route} -> {source['name']}", "item_id": source["item_id"]}
             histories[mission.mission_id][visited, stored] = path
-    if shop is None:
-        return
-    vendor = parse_shop(shop, bag)
+
+
+def _shop_sources(manifest, vendor, scene, positions):
+    """Check the same NPC range as a live purchase when an explicit route is supplied."""
+    nearby = scene is None or any(vendor.nearby(scene, point) for point in positions)
     for shop_id, offers in vendor.catalogs.items():
         for index, offer in offers.items():
-            available = (shop_id in manifest.get("available_shops", [])
+            available = (nearby and shop_id in manifest.get("available_shops", [])
                          and vendor.starting_balances[offer.buy_currency] >= offer.buy_price
                          and manifest.get("level", 1) >= offer.min_level
                          and offer.profession in (-1, manifest.get("profession")))
-            yield {"name": f"Shop {shop_id}/{index}", "item_id": offer.item_id, "available": available}
+            name = f"Shop {shop_id}/{index}"
+            if not nearby:
+                name += f" (NPC {vendor.npc_data_id} out of reach)"
+            yield {"name": name, "item_id": offer.item_id, "available": available}
 
 
-def _start_targets(scene, combat, manifest, bag, missions):
-    """Trace ordinary attack and pickup positions independently from the scene spawn."""
-    if bag is None or scene.copy_deadline is not None or scene.practice_admission is not None:
-        raise ValueError("A start route needs a backpack and an ordinary scene")
-    attacks, targets, _ = parse_combat(combat, {scene.class_id: scene}, missions)
-    attack = attacks.get(manifest["profession"])
-    ready = attack and manifest.get("level", 1) >= attack.min_level
+def _walk_positions(scene, manifest):
+    """Keep the reachable prefix of each independent path from the spawn point."""
     positions = [scene.spawn]
     for route in manifest.get("walk_routes", []):
         current = scene.spawn
@@ -290,6 +292,16 @@ def _start_targets(scene, combat, manifest, bag, missions):
                 break
             positions.append(position)
             current = position
+    return positions
+
+
+def _start_targets(scene, combat, manifest, bag, missions, positions):
+    """Trace ordinary attack and pickup positions independently from the scene spawn."""
+    if bag is None or scene.copy_deadline is not None or scene.practice_admission is not None:
+        raise ValueError("A start route needs a backpack and an ordinary scene")
+    attacks, targets, _ = parse_combat(combat, {scene.class_id: scene}, missions)
+    attack = attacks.get(manifest["profession"])
+    ready = attack and manifest.get("level", 1) >= attack.min_level
     actors = {npc.server_id: npc for npc in scene.npcs}
     prerequisites = {key: [(key[0], parent) for parent in target.requires_defeated]
                      for key, target in targets.items()}
@@ -437,10 +449,11 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     activity = parse_activeness(activeness, bag)
     if activity and (start_scene is None or activity.rule.npc_data_id is None):
         raise ValueError("Activeness requires a start scene and a defeat objective")
+    positions = _walk_positions(start_scene, manifest) if start_scene else []
     if start_scene is None:
         active, victories = {tuple(key) for key in manifest["available_targets"]}, None
     else:
-        active, victories = _start_targets(start_scene, combat, manifest, bag, missions)
+        active, victories = _start_targets(start_scene, combat, manifest, bag, missions, positions)
     if bag and (difference := catalog.keys() ^ bag.items.keys()):
         raise ValueError(f"Catalog differs from bag for items {sorted(difference)}")
     daily = parse_exchange(exchange, bag)
@@ -449,9 +462,11 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     calendar = parse_daily_sign_in(daily_sign_in, bag)
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     event = parse_token_shop(token_shop, bag)
-    sources.extend(_profile_sources(manifest, bag, missions, shop, victories, daily))
+    sources.extend(_profile_sources(manifest, bag, missions, victories, daily))
+    if shop is not None:
+        sources.extend(_shop_sources(manifest, parse_shop(shop, bag), start_scene, positions))
     if craft is not None:
-        sources.extend(_craft_sources(manifest, parse_craft(craft, bag), bag))
+        sources.extend(_craft_sources(manifest, parse_craft(craft, bag), bag, start_scene, positions))
     if daily:
         offer = daily.offers[HERO_OFFER]
         sources.append({"name": "Hero's Order", "item_id": offer.item_id,

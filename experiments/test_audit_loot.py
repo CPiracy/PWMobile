@@ -42,6 +42,26 @@ class AuditLootTest(unittest.TestCase):
             bag["slots"] = 2
             self.assertEqual(missing(), [])
 
+    def test_walk_route_must_reach_the_gather_point_before_crafting(self):
+        scene = Scene(592, (0, 0, 0), npcs=(SceneNpc(6001, 6191, (5, 0, 0), 1, 2),))
+        combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1,
+                               "radius": 2, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 592, "server_id": 6001, "hp": 1}]}
+        manifest = {"catalog": {"1": "Herb", "2": "Tea"}, "profession": 1, "level": 9,
+                    "available_gather_points": [[592, 7, 0]]}
+        bag = BagProfile(1, {1: BagItem(10, False), 2: BagItem(10, False)})
+        craft = {"starting_vigor": 20, "min_role_level": 9, "gather_level": 1, "cooking_level": 2,
+                 "source": {"scene_class": 592, "pos_id": 7, "index": 0, "position": [3, 0, 0],
+                            "radius": 2, "item_id": 1, "quantity": 1, "vigor": 4, "skill_level": 1},
+                 "recipe": {"item_id": 2, "quantity": 1, "material_id": 1, "material_quantity": 1,
+                            "vigor": 3, "skill_level": 2}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for x, expected in ((0.99, "missing"), (1, "reachable")):
+                manifest["walk_routes"] = [[[x, 0, 0]]]
+                report(combat, manifest, output, start_scene=scene, bag=bag, craft=craft)
+                self.assertEqual([r["status"] for r in json.loads(output.read_text())], [expected, expected])
+
     def test_external_catalog_detects_unreviewed_items_without_inventing_sources(self):
         manifest = {"catalog": {"11": "Ore", "12": "Ring"}, "available_targets": [],
                     "sources": [{"item_id": 11, "name": "Mine"}], "excluded": {"12": "Retired"}}
@@ -147,6 +167,36 @@ class AuditLootTest(unittest.TestCase):
             manifest["catalog"].pop("1")
             with self.assertRaisesRegex(ValueError, "1"):
                 report(combat, manifest, output)
+
+    def test_listed_shop_requires_reaching_the_vendor_in_the_start_scene(self):
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(6001, 612, (3, 0, 0), 1, 2),
+                                            SceneNpc(6002, 6191, (5, 0, 0), 1, 2)))
+        combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1,
+                               "radius": 2, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 41, "server_id": 6002, "hp": 1}]}
+        manifest = {"catalog": {"4": "Ore"}, "profession": 1, "available_shops": [91]}
+        bag = BagProfile(1, {4: BagItem(1, True)})
+        shop = {"shop_id": 91, "scene_class": 41, "npc_data_id": 612, "radius": 2,
+                "starting_balances": {"0": 7},
+                "offers": {"62": {"item_id": 4, "buy_currency": 0, "buy_price": 7,
+                                  "sell_currency": 0, "sell_price": 1}}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def check():
+                return report(combat, manifest, output, start_scene=scene, bag=bag, shop=shop)
+
+            self.assertEqual(check(), 1)
+            self.assertIn("out of reach", json.loads(output.read_text())[0]["reason"])
+            manifest["walk_routes"] = [[[1, 0, 0]]]
+            self.assertEqual(check(), 0)
+            with patch.object(Scene, "accepts_move", return_value=False):
+                self.assertEqual(check(), 1)
+            shop["scene_class"] = 42
+            self.assertEqual(check(), 1)
+            shop["scene_class"] = 41
+            shop["npc_data_id"] = 613
+            self.assertEqual(check(), 1)
 
     def test_full_bag_catalog_checks_mission_box_and_affordable_npc_offers(self):
         manifest = {"catalog": {"1": "Box", "2": "Silver", "3": "Stone", "4": "Ore"},

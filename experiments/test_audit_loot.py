@@ -60,3 +60,40 @@ class AuditLootTest(unittest.TestCase):
             bag["items"]["5"] = {"bound": False, "max_stack": 3}
             with self.assertRaisesRegex(ValueError, "5"):
                 check()
+
+    def test_from_start_gather_make_byproduct_and_hero_exchange(self):
+        manifest = {"catalog": {"1": "Herb", "2": "Tea", "3": "Residue", "4": "Prize"},
+                    "available_targets": [], "available_gather_points": [[592, 7, 0]], "level": 9}
+        bag = {"slots": 4, "items": {key: {"bound": False, "max_stack": 10} for key in manifest["catalog"]}}
+        craft = {"starting_vigor": 11, "min_role_level": 9, "gather_level": 1, "cooking_level": 2,
+                 "source": {"scene_class": 592, "pos_id": 7, "index": 0, "position": [1, 0, 0],
+                            "radius": 2, "item_id": 1, "quantity": 2, "vigor": 4, "skill_level": 1,
+                            "respawn_seconds": 5},
+                 "recipe": {"item_id": 2, "quantity": 1, "material_id": 1, "material_quantity": 3,
+                            "vigor": 3, "skill_level": 2, "byproduct": {"item_id": 3, "quantity": 1, "chance": 0.1}}}
+        exchange = {"starting_glory_coins": 10, "day_start_hour_utc": 4, "offers": {
+            "1": {"item_id": 4, "price": 10, "daily_limit": 1, "max_purchase": 1, "min_level": 9, "bound": True}}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def missing():
+                code = report({"targets": []}, manifest, output, bag=bag, craft=craft, exchange=exchange)
+                rows = json.loads(output.read_text(encoding="utf-8"))
+                ids = [row["item_id"] for row in rows if row["status"] == "missing"]
+                self.assertEqual(code, int(bool(ids)))
+                return ids
+
+            self.assertEqual(missing(), [])
+            craft["starting_vigor"] = 10
+            exchange["starting_glory_coins"] = 9
+            self.assertEqual(missing(), [2, 3, 4])
+            craft["starting_vigor"] = 11
+            craft["gather_limit"] = 1
+            self.assertEqual(missing(), [2, 3, 4])
+            craft["gather_limit"] = 2
+            craft["recipe"]["byproduct"]["chance"] = 0
+            self.assertEqual(missing(), [3, 4])
+            craft["source"]["respawn_seconds"] = None
+            self.assertEqual(missing(), [2, 3, 4])
+            manifest["available_gather_points"] = []
+            self.assertEqual(missing(), [1, 2, 3, 4])

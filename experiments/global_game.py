@@ -5149,7 +5149,8 @@ class GameHandler(BaseRequestHandler):
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN")
                 if message == global_auction.SELL_INFO:
-                    location = global_auction.eligible_stack(database, profile, self.role_id, request[1])
+                    location = global_auction.eligible_stack(
+                        database, profile, self.role_id, request[1], int(auction_clock()))
                     response = (global_auction.SELL_QUOTE, profile.quote(location[1].item_id)) if location else None
                 else:
                     now = int(auction_clock())

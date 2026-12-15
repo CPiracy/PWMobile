@@ -7,8 +7,9 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 
-from global_inventory import BAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
-from global_mail import claim, inbox, initialize_mail
+from global_auction import eligible_stack
+from global_inventory import BAG_SCHEMA, BagItem, BagProfile, add_items, load_bag, merge_stacks, split_stack
+from global_mail import claim, inbox, initialize_mail, send_player_attachment
 from global_market import (
     GOLD_INGOTS, MarketItem, MarketProfile, approve, cancel, close_market, initialize_market,
     load_deals, load_lots, market_for_owner, open_market, purchase, reserve,
@@ -92,6 +93,89 @@ class GlobalMarketTest(unittest.TestCase):
             self.assertEqual(payout.bound_ingots, 180)
             self.assertIsNone(approve(restored, bought.deal.id, NOW + 61))
             self.assertEqual(inbox(restored, SELLER, NOW + 61), [payout])
+
+    def test_resale_cooldown_starts_on_purchase_and_survives_split_and_merge(self):
+        self.profile = replace(self.profile, resale_cooldown_seconds=90)
+        bought = self.purchase(self.reserve().lot)
+        self.assertEqual(bought.payout.bound_ingots, 180)
+        with self.database:
+            open_market(self.database, BUYER, "Resale", quota=60)
+            claim(self.database, BUYER, bought.mail.guid, NOW + 30, self.bag, {})
+            stack = load_bag(self.database, BUYER)[0]
+            self.assertIsNone(reserve(self.database, self.profile, BUYER, stack.guid, 100, 2, NOW + 89))
+            split = split_stack(self.database, BUYER, self.bag, stack.guid, 1, 1)[1]
+            self.assertIsNone(reserve(self.database, self.profile, BUYER, split.guid, 100, 1, NOW + 89))
+            merge_stacks(self.database, BUYER, self.bag, stack.guid, destination_guid=split.guid)
+            self.assertIsNone(reserve(self.database, self.profile, BUYER, split.guid, 100, 2, NOW + 89))
+            self.assertEqual(self.balance(BUYER, SILVER_COIN), 130_000)
+            self.assertEqual(load_bag(self.database, BUYER)[1].quantity, 2)
+            result = reserve(self.database, self.profile, BUYER, split.guid, 100, 2, NOW + 90)
+            self.assertEqual(result.silver, 10_000)
+
+    def test_pending_seller_payout_does_not_prevent_immediate_resale(self):
+        self.profile = replace(self.profile, approval_delay_seconds=60)
+        bought = self.purchase(self.reserve().lot)
+        with self.database:
+            open_market(self.database, BUYER, "Resale", quota=60)
+            claim(self.database, BUYER, bought.mail.guid, NOW, self.bag, {})
+            stack = load_bag(self.database, BUYER)[0]
+            self.assertIsNotNone(reserve(self.database, self.profile, BUYER, stack.guid, 100, 2, NOW))
+            self.assertEqual(inbox(self.database, SELLER, NOW), [])
+
+    def test_resale_deadline_follows_forwarded_purchase_to_auction(self):
+        self.database.row_factory = sqlite3.Row
+        self.database.execute("CREATE TABLE characters (id INTEGER PRIMARY KEY, account_id TEXT, name TEXT)")
+        self.database.executemany("INSERT INTO characters VALUES (?, ?, ?)",
+                                  [(BUYER, "buyer", "Buyer"), (OTHER, "other", "Other")])
+        self.database.commit()
+        self.profile = replace(self.profile, resale_cooldown_seconds=90)
+        bought = self.purchase(self.reserve().lot)
+        with self.database:
+            claim(self.database, BUYER, bought.mail.guid, NOW + 10, self.bag, {})
+            stack = load_bag(self.database, BUYER)[0]
+            request = {"recipient_id": OTHER, "stack_guid": stack.guid, "message": "Gift", "request_id": "gift"}
+            receipt, *_ = send_player_attachment(self.database, "buyer", BUYER, self.bag, request, NOW + 20,
+                                                 starting_silver=0)
+            claim(self.database, OTHER, receipt["mail_guid"], NOW + 30, self.bag, {})
+            forwarded = load_bag(self.database, OTHER)[0]
+            self.assertIsNone(eligible_stack(self.database, self.profile, OTHER, forwarded.guid, NOW + 89))
+            self.assertEqual(eligible_stack(self.database, self.profile, OTHER, forwarded.guid, NOW + 90),
+                             (0, forwarded))
+
+    def test_missing_cooldown_write_rolls_back_purchase_or_claim(self):
+        self.profile = replace(self.profile, resale_cooldown_seconds=120)
+        lot = self.reserve().lot
+        with self.skipped_write("INSERT ON global_resale_deadlines"):
+            self.purchase(lot)
+        self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 600)
+        self.assertEqual(inbox(self.database, BUYER, NOW), [])
+        bought = self.purchase(lot)
+        with self.skipped_write("INSERT ON global_resale_deadlines"), self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            claim(self.database, BUYER, bought.mail.guid, NOW, self.bag, {})
+        self.assertEqual(load_bag(self.database, BUYER), {})
+        self.assertEqual(inbox(self.database, BUYER, NOW), [bought.mail])
+
+    def test_new_purchase_cannot_shorten_resale_deadline_after_restart(self):
+        self.profile = replace(self.profile, approval_delay_seconds=30, resale_cooldown_seconds=120)
+        first = self.purchase(self.reserve().lot)
+        with self.database:
+            open_market(self.database, BUYER, "Resale", quota=60)
+            save_wallet_balance(self.database, SELLER, SILVER_COIN, 130_000)
+            self.stack = add_items(self.database, SELLER, self.bag, WRAITH_BLOOD, 1)[0]
+        self.profile = replace(self.profile, approval_delay_seconds=0, resale_cooldown_seconds=20)
+        second = self.purchase(self.reserve(quantity=1).lot, quantity=1)
+        with sqlite3.connect(":memory:") as restored:
+            self.addCleanup(restored.close)
+            self.database.backup(restored)
+            initialize_market(restored)
+            for letter in (first.mail, second.mail):
+                claim(restored, BUYER, letter.guid, NOW + 10, self.bag, {})
+            stack = load_bag(restored, BUYER)[0]
+            self.assertEqual(stack.quantity, 3)
+            save_wallet_balance(restored, BUYER, SILVER_COIN, 200_000)
+            self.assertIsNone(reserve(restored, self.profile, BUYER, stack.guid, 100, 3, NOW + 119))
+            self.assertIsNotNone(reserve(restored, self.profile, BUYER, stack.guid, 100, 3, NOW + 120))
 
     def test_purchase_then_review_delivers_each_recipient_only_once(self):
         self.profile = replace(self.profile, approval_delay_seconds=1)

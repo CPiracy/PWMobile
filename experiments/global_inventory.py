@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from itertools import chain
 from sqlite3 import IntegrityError
 
+import global_resale
 from global_chat_frames import CHAT_FRAME_ITEM
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin
 from global_wire import blob, integer, scalar_fields
@@ -565,6 +566,7 @@ def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
     removed = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, donor.guid))
     if removed.rowcount != 1:
         raise IntegrityError("Could not remove the merge donor stack")
+    global_resale.restrict(database, recipient.guid, global_resale.deadline(database, donor.guid))
     return {recipient_slot: Stack(recipient.item_id, recipient.guid, recipient.bound, quantity), donor_slot: None}
 
 
@@ -849,6 +851,7 @@ def split_stack(database, role_id, profile, guid, quantity, destination_slot):
     """, (role_id, destination_slot, stack.item_id, stack.bound, quantity))
     if inserted.rowcount != 1:
         raise IntegrityError("Could not save the separated backpack stack")
+    global_resale.restrict(database, inserted.lastrowid, global_resale.deadline(database, guid))
     changes[destination_slot] = Stack(stack.item_id, inserted.lastrowid, stack.bound, quantity)
     return changes
 

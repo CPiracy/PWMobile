@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
+import global_resale
 from global_inventory import Stack, positive_item_integer
 from global_mail import Mail, deliver
 from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
@@ -121,6 +122,7 @@ DEAL_COLUMNS = """
 
 
 def initialize_market(database):
+    database.execute(global_resale.SCHEMA)
     database.execute("""
         CREATE TABLE IF NOT EXISTS global_markets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -235,6 +237,7 @@ def reserve(database, profile, owner_id, source_guid, unit_price, quantity, now)
     slot, item_id, in_bag, bound = row
     rules = profile.items.get(item_id)
     if (rules is None or rules.currency != GOLD_INGOTS or bound or quantity != in_bag
+            or global_resale.deadline(database, source_guid) > now
             or not rules.price_min <= unit_price <= rules.price_max):
         return None
     if rules.price_step > 0 and (unit_price - rules.price_min) % rules.price_step:
@@ -299,6 +302,8 @@ def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
     """, (lot.id, buyer_id, total, proceeds, now, now + profile.approval_delay_seconds))
     mail = deliver_market_mail(database, lot.id, 0, buyer_id, "Please claim your purchase.", now,
                                item_id=lot.item_id, quantity=quantity)
+    if profile.resale_cooldown_seconds:
+        global_resale.restrict(database, mail.guid, now + profile.resale_cooldown_seconds, kind="mail")
     payout = None
     if not profile.approval_delay_seconds:
         payout = approve(database, result.lastrowid, now)

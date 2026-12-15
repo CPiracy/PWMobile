@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from heapq import merge
 from sqlite3 import IntegrityError
 
+import global_resale
 from global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item_stack, positive_item_integer
 from global_item_data import read_selected_rows, require_rows
 from global_mail import Mail, deliver
@@ -306,11 +307,12 @@ def guild_lot_update(lot, now, *, state=BIDDING_STATE):
     return integer(1, GUILD_WAR_ACTIVITY) + blob(2, guild_auction_item(lot, now, state=state))
 
 
-def eligible_stack(database, profile, role_id, guid):
+def eligible_stack(database, profile, role_id, guid, now):
     row = database.execute("""
         SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
     """, (role_id, guid)).fetchone()
-    if row is None or row["item_id"] not in profile.items or row["bound"]:
+    if (row is None or row["item_id"] not in profile.items or row["bound"]
+            or global_resale.deadline(database, guid) > now):
         return None
     return row["slot"], Stack(row["item_id"], guid, False, row["quantity"])
 
@@ -350,7 +352,7 @@ def list_stack(database, profile, role_id, guid, base, buyout, now):
     Raises:
         IntegrityError: A listing write was skipped.
     """
-    location = eligible_stack(database, profile, role_id, guid)
+    location = eligible_stack(database, profile, role_id, guid, now)
     if (location is None or len(owned_lots(database, role_id)) >= profile.max_lots
             or not profile.base_min <= base <= profile.base_max
             or not max(base, profile.buyout_min) <= buyout <= profile.buyout_max):

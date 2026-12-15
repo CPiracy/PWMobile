@@ -5,6 +5,7 @@ import re
 import secrets
 from sqlite3 import IntegrityError
 
+import global_resale
 from global_inventory import MAX_BAG_GUID, Stack, add_items, consume_item_stack, load_bag, positive_item_integer
 from global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from global_wire import MAX_FRAME, blob, integer, scalar_fields
@@ -335,6 +336,10 @@ def send_player_attachment(database, account_id, role_id, bag, body, now, *, sta
         slots = consume_item_stack(database, role_id, slot, stack, stack.quantity)
     if not deliver(database, mail):
         raise IntegrityError("Could not save player mail")
+    if not is_currency:
+        until = global_resale.deadline(database, guid)
+        if until > now:
+            global_resale.restrict(database, mail_guid, until, kind="mail")
     saved = database.execute("""
         INSERT INTO lab_player_mail (sender_id, request_id, recipient_id, stack_guid, content, mail_guid, quantity)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -473,6 +478,10 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
         slots = add_items(database, role_id, bag, mail.item_id, mail.quantity, bound=bool(mail.bound))
         if slots is None:
             return None
+        until = global_resale.deadline(database, guid, kind="mail")
+        if until > now:
+            for stack in slots.values():
+                global_resale.restrict(database, stack.guid, until)
     for currency, balance in balances.items():
         save_wallet_balance(database, role_id, currency, balance)
     updated = database.execute("UPDATE global_mail SET claimed = 1 WHERE guid = ? AND claimed = 0", (guid,))

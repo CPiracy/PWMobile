@@ -50,6 +50,24 @@ class Global17990ProtocolTest(unittest.TestCase):
         self.assertEqual(update.pearl_coins, 1)
         self.assertEqual(update.SerializeToString(deterministic=True), body)
 
+    def test_home_snapshot_separates_production_attributes_and_steward_position(self):
+        """Decode sparse fields across the five gaps in the home update."""
+        descriptor = self.pool.FindMessageTypeByName("pwmobile.global17990.HomeFunctionSnapshot")
+        self.assertEqual(set(descriptor.fields_by_number), set(range(1, 112)) - {13, 29, 36, 37, 53})
+        body = bytes.fromhex(
+            "82 01 04 08 03 10 00 9a 02 06 2a 04 12 02 d0 90 "
+            "a0 04 01 a0 04 02 a8 04 09 a8 04 0a "
+            "ed 06 00 00 80 3f f5 06 00 00 00 00 fd 06 00 00 00 bf")
+        snapshot = message_factory.GetMessageClass(descriptor).FromString(body)
+        self.assertEqual(snapshot.zones[0].zone_id, 3)
+        self.assertTrue(snapshot.zones[0].HasField("unlocked"))
+        self.assertFalse(snapshot.zones[0].unlocked)
+        self.assertEqual(snapshot.production[0].worker.name, "А")
+        self.assertEqual(list(snapshot.attribute_ids), [1, 2])
+        self.assertEqual(list(snapshot.attribute_values), [9, 10])
+        self.assertEqual((snapshot.steward_x, snapshot.steward_y, snapshot.steward_z), (1, 0, -0.5))
+        self.assertEqual(snapshot.SerializeToString(deterministic=True), body)
+
     def test_explicit_zero_and_nested_repeated_fields_count_only_when_present(self):
         """Keep zero values distinct from omitted fields, even inside repeated data."""
         cls = message_factory.GetMessageClass(

@@ -24,22 +24,233 @@ message HomeFurniture {
   optional int32 count = 2;
 }
 
-// GC_SYNC_HOME_DATA (12510), partial personal binding and scene layout.
+message HomeZone {
+  optional int32 zone_id = 1;
+  optional bool unlocked = 2;
+}
+
+message HomePermission {
+  optional int32 key = 1;
+  optional int32 relationship = 2;
+  optional int32 permissions = 3;
+}
+
+message HomeOwner {
+  optional uint64 home_guid = 1;
+  optional uint64 player_guid = 2;
+  optional string name = 3;
+  optional int32 combat_value = 4;
+  optional int32 home_level = 5;
+  optional int32 level = 6;
+  optional int32 profession = 7;
+  optional int32 sex = 8;
+}
+
+message HomeGuest {
+  optional uint64 home_guid = 1;
+  optional uint64 player_guid = 2;
+  optional string name = 3;
+  optional int32 combat_value = 4;
+  optional int32 home_level = 5;
+  optional int32 last_visit = 6;
+  optional int32 permissions = 7;
+  optional int32 profession = 8;
+  optional int32 sex = 9;
+}
+
+message HomeLog {
+  optional int32 time = 1;
+  optional int32 kind = 2;
+  optional uint64 actor_guid = 3;
+  optional string first = 4;
+  optional string second = 5;
+  optional string third = 6;
+}
+
+message HomeWorker {
+  optional uint64 player_guid = 1;
+  optional string name = 2;
+}
+
+message HomeProduction {
+  optional uint64 building_guid = 1;
+  optional int32 seed_type = 2;
+  optional int32 seed_item_id = 3;
+  optional int32 start_time = 4;
+  optional HomeWorker worker = 5;
+  optional int32 health = 6;
+  optional int32 care_count = 7;
+  optional int32 item_time_bonus = 8;
+  optional int32 acceleration_items = 9;
+  optional int32 attribute_time_bonus = 10;
+  optional int32 revival_time = 11;
+  optional int32 help_count = 12;
+  optional bool grazing = 13;
+  optional int32 theft_attempts = 14;
+  optional int32 theft_successes = 15;
+}
+
+message HomeHorde {
+  optional int32 region = 1;
+  optional int32 horde = 2;
+  optional int32 home = 3;
+  optional uint64 leader_home_guid = 4;
+  optional int32 weekly_contribution = 5;
+}
+
+message HomeProductionBoost {
+  optional int32 percent = 1;
+  optional int32 remaining_time = 2;
+}
+
+message HomeEmployee {
+  optional uint64 home_guid = 1;
+  optional uint64 player_guid = 2;
+  optional string name = 3;
+  optional int32 start_time = 4;
+  optional int32 profession = 5;
+  optional int32 sex = 6;
+  optional int32 level = 7;
+  optional uint64 building_guid = 8;
+  optional int32 combat_value = 9;
+}
+
+message HomeGift {
+  optional int32 gift_id = 1;
+  optional int32 count = 2;
+}
+
+message HomeBlockedPlayer {
+  optional uint64 player_guid = 1;
+  optional string name = 2;
+  optional int32 level = 3;
+  optional int32 sex = 4;
+  optional int32 profession = 5;
+  optional int32 combat_value = 6;
+}
+
+message HomeExterior {
+  optional int32 exterior_id = 1;
+  optional bool active = 2;
+}
+
+message HomeAnimal {
+  optional uint64 building_guid = 1;
+  optional string name = 2;
+}
+
 message HomeFunctionSnapshot {
   optional int32 data_type = 1;
   optional uint64 home_guid = 2;
   optional uint64 master_guid = 3;
   optional string master_name = 4;
+  optional int32 master_level = 5;
+  optional int32 master_combat = 6;
+  optional int32 created_at = 7;
   optional int32 home_level = 8;
   optional int32 plant_value = 9;
   optional int32 tame_value = 10;
   optional int32 mining_value = 11;
+  optional int32 honor = 12;
+  reserved 13;
+  optional int32 geomancy = 14;
+  optional int32 tribe_contribution = 15;
+  repeated HomeZone zones = 16;
+  repeated HomePermission permissions = 17;
+  optional HomeOwner owner = 18;
+  repeated HomeGuest guests = 19;
   repeated HomeElement elements = 20;
+  repeated HomeLog home_log = 21;
+  repeated HomeLog production_log = 22;
+  repeated HomeLog guest_log = 23;
+  repeated HomeLog geomancy_log = 24;
+  optional int32 plant_limit = 25;
+  optional int32 tame_limit = 26;
+  optional int32 mining_limit = 27;
+  optional int32 honor_limit = 28;
+  reserved 29;
+  optional int32 geomancy_limit = 30;
+  optional int32 daily_care = 31;
+  optional int32 daily_help_received = 32;
+  optional int32 daily_help_given = 33;
+  optional int32 daily_theft = 34;
+  repeated HomeProduction production = 35;
+  reserved 36;
+  reserved 37;
+  optional string home_name = 38;
+  optional int32 settlement_time = 39;
+  optional int32 weekly_contribution = 40;
+  optional string leader_name = 41;
+  optional HomeHorde horde = 42;
+  optional int32 atmosphere = 43;
+  optional bool production_changed = 44;
+  optional bool guests_changed = 45;
+  optional bool zones_changed = 46;
+  optional bool permissions_changed = 47;
   optional bool elements_changed = 48;
+  optional bool home_log_changed = 49;
+  optional bool production_log_changed = 50;
+  optional bool guest_log_changed = 51;
+  optional bool geomancy_log_changed = 52;
+  reserved 53;
+  optional string steward_name = 54;
+  optional int32 plan_index = 55;
+  optional bool first_plan = 56;
+  optional bool second_plan = 57;
+  optional bool third_plan = 58;
+  optional bool fourth_plan = 59;
+  optional string horde_name = 60;
+  optional HomeProductionBoost plant_boost = 61;
+  optional HomeProductionBoost tame_boost = 62;
+  optional HomeProductionBoost mining_boost = 63;
   repeated HomeFunction function_list = 64;
   repeated HomeFurniture furniture = 65;
   optional bool function_list_changed = 66;
   optional bool furniture_changed = 67;
+  repeated int32 attribute_ids = 68;
+  repeated int32 attribute_values = 69;
+  optional bool attributes_changed = 70;
+  repeated HomeEmployee employees = 71;
+  optional bool employees_changed = 72;
+  optional bool gift_claimed = 73;
+  optional int32 gifts_placed = 74;
+  repeated HomeGift gifts = 75;
+  optional bool gifts_changed = 76;
+  optional int32 popularity = 77;
+  repeated HomeBlockedPlayer blocked_players = 78;
+  optional bool blocked_players_changed = 79;
+  optional int32 current_exterior = 80;
+  optional bool exterior_changed = 81;
+  repeated HomeExterior exteriors = 82;
+  optional int32 spouse_honor = 83;
+  optional int32 spouse_geomancy = 84;
+  optional bool animals_changed = 85;
+  repeated HomeAnimal animals = 86;
+  optional int32 knife_money = 87;
+  optional int32 sync_operation = 88;
+  optional bool hide_info = 89;
+  optional int32 ground_area = 90;
+  optional int32 floating_area = 91;
+  optional int32 indoor_area = 92;
+  optional int32 outdoor_road_area = 93;
+  optional int32 indoor_road_area = 94;
+  optional int32 road_honor = 95;
+  optional int32 road_geomancy = 96;
+  optional int32 outdoor_building_area = 97;
+  optional int32 outdoor_honor = 98;
+  optional int32 outdoor_geomancy = 99;
+  optional int32 indoor_building_area = 100;
+  optional int32 indoor_honor = 101;
+  optional int32 indoor_geomancy = 102;
+  optional int32 floating_honor = 103;
+  optional int32 floating_geomancy = 104;
+  optional int32 furniture_area = 105;
+  optional int32 extra_furniture_area = 106;
+  optional int32 placement_count = 107;
+  optional int32 steward_npc_id = 108;
+  optional float steward_x = 109;
+  optional float steward_y = 110;
+  optional float steward_z = 111;
 }
 
 // CG_LEVELUP_BUILDING (10984).

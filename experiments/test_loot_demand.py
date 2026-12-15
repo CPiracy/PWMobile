@@ -1,11 +1,43 @@
 """Check demand filtering and acquisition blocker grouping."""
 
+from io import StringIO
 import unittest
 
-from loot_demand import group_demand
+from loot_demand import forge_materials, group_demand
 
 
 class LootDemandTest(unittest.TestCase):
+    def forge_input(self, *rows):
+        fields = ["Id", "ShowItemId"]
+        for index in range(1, 5):
+            fields.extend((f"StuffId{index}", f"StuffCount{index}"))
+        fields.extend(("EnhanceStuffId", "EnhanceStuffCount"))
+        return StringIO("\t".join(fields) + "\nINT\tINT\n" + "\n".join(rows))
+
+    def test_forge_separates_upgrade_materials_and_filters_proven_inputs(self):
+        table = self.forge_input("5\t8\t7\t1\t-1\t-1\t-1\t-1\t8\t2\t9\t1",
+                                 "6\t9\t8\t2\t7\t4\t9\t3\t-1\t-1\t-1\t-1")
+        rows = [{"item_id": i, "status": "unreviewed", "reason": "Not yet audited"} for i in (8, 9)]
+        rows.append({"item_id": 7, "status": "reachable", "reason": "Quest"})
+        result = group_demand(rows, {}, {}, forge=forge_materials(table))
+        self.assertEqual([row["demand"] for row in result["unreviewed"]],
+                         [["Forge 5", "Forge 6"], ["Enhance 5", "Forge 6"]])
+
+    def test_preview_requiring_the_same_item_does_not_explain_first_acquisition(self):
+        table = self.forge_input("1\t8\t8\t3" + "\t-1" * 8,
+                                 "2\t9\t8\t1" + "\t-1" * 8,
+                                 "3\t10\t9\t1" + "\t-1" * 8)
+        rows = [{"item_id": i, "status": "missing", "reason": "No source"} for i in (8, 9)]
+        result = group_demand(rows, {}, {}, forge=forge_materials(table))
+        self.assertEqual([row["forge_previews"] for row in result["no_source"]], [[], [2]])
+
+    def test_invalid_forge_table_cannot_hide_missing_materials(self):
+        normal = "7\t5\t1\t1" + "\t-1" * 8
+        for table in (self.forge_input(normal, normal), self.forge_input(normal[:-2] + "1"),
+                      self.forge_input(normal.replace("1\t1", "1\t0")), StringIO("Id\n5")):
+            with self.subTest(table=table.getvalue()), self.assertRaises(ValueError):
+                list(forge_materials(table))
+
     def test_only_referenced_unreachable_items_are_grouped(self):
         rows = [
             {"item_id": 1, "name": "Ore", "status": "missing", "reason": "No acquisition source configured"},

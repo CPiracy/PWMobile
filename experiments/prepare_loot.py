@@ -27,6 +27,8 @@ def shared_pools(rules):
     pools = {}
     for group in rules.get("groups", []):
         VictoryDropPool.parse(group["pool"])
+        if not group["ids"]:
+            raise ValueError("Unreferenced loot group")
         for pool in group["ids"]:
             if type(pool) is not int or pool <= 0:
                 raise ValueError(f"Invalid shared loot pool {pool}")

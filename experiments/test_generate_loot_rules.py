@@ -62,6 +62,12 @@ class LootRulesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             shared_pools({"groups": rules["groups"] * 2})
 
+    def test_group_without_pool_ids_is_rejected(self):
+        rules = json.loads((ROOT / "estimated.json").read_text(encoding="utf-8"))
+        rules["groups"][0]["ids"] = []
+        with self.assertRaisesRegex(ValueError, "Unreferenced loot group"):
+            shared_pools(rules)
+
     def test_every_policy_reward_has_a_source_and_missing_sources_fail(self):
         policy = json.loads((ROOT / "policy.json").read_text(encoding="utf-8"))
         catalog = {str(item): f"Tier {tier} {kind}" for tier, pair in enumerate(policy["supplies"])
@@ -69,6 +75,8 @@ class LootRulesTest(unittest.TestCase):
         for bonus in policy["bonuses"]:
             catalog[str(bonus["item_id"])] = f"Bonus {bonus['item_id']}"
         pools = shared_pools(json.loads((ROOT / "estimated.json").read_text(encoding="utf-8")))
+        self.assertEqual({str(entry["item_id"]) for pool in pools.values() for entry in pool["entries"]},
+                         set(catalog))
         combat = {"victory_drop_pools": pools, "targets": [
             {"scene_class": 592, "server_id": int(key), "victory_drop_pool_id": int(key)} for key in pools]}
         manifest = {"catalog": catalog, "available_targets": [[592, int(key)] for key in pools]}

@@ -130,11 +130,12 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
+    AUTO_USE_SILVER,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
-    add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
+    add_items, backpack_sort_categories, consume_item_stack, consume_restorative, cooldown_message, item_for_use,
     item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_stacks, move_bag_stack, owned_bag_stack, parse_bag, positive_item_integer,
     reserve_bag_guids, resize_message, reward_box_exchange_arguments, sort_bag, spend_material, split_stack,
@@ -3478,8 +3479,8 @@ class GameHandler(BaseRequestHandler):
         elif message == MISSION_STATE_REQUEST and self.scene_acknowledged and self.role_id is not None:
             self.complete_mission_interaction(payload)
         elif (message == SORT_BAG and self.scene_acknowledged and self.server.bag is not None
-              and is_backpack_sort(payload)):
-            self.sort_backpack()
+              and (categories := backpack_sort_categories(payload)) is not None):
+            self.sort_backpack(categories)
         elif message == MERGE_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.merge_bag_item(payload)
         elif message == DISCARD_ITEM and self.scene_acknowledged and self.server.bag is not None:
@@ -6338,14 +6339,40 @@ class GameHandler(BaseRequestHandler):
             self.star_shift_draft = draft
             self.reply(STAR_SHIFT_PREVIEW, shift.preview())
 
-    def sort_backpack(self):
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-            if role is None:
-                return
-            slots = sort_bag(database, self.role_id)
+    def sort_backpack(self, categories):
+        """Apply selected currency items and compact the remaining backpack atomically."""
+        slots = {}
+        balances = {}
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                if AUTO_USE_SILVER in categories and SILVER_COIN in self.server.wallet_defaults:
+                    silver = wallet_balance(database, self.role_id, SILVER_COIN,
+                                            self.server.wallet_defaults[SILVER_COIN])
+                    for slot, stack in load_bag(database, self.role_id).items():
+                        item = self.server.bag.items.get(stack.item_id)
+                        if not item or not item.wallet_credit or item.wallet_credit[0] != SILVER_COIN:
+                            continue
+                        if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
+                            continue
+                        silver += item.wallet_credit[1] * stack.quantity
+                        if silver > MAX_BALANCE:
+                            database.rollback()
+                            return
+                        slots.update(consume_item_stack(database, self.role_id, slot, stack, stack.quantity))
+                    if slots:
+                        save_wallet_balance(database, self.role_id, SILVER_COIN, silver)
+                        balances[SILVER_COIN] = silver
+                slots.update(sort_bag(database, self.role_id))
+        except sqlite3.Error as error:
+            record("game_bag_sort_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
         self.publish_bag_slots(slots)
+        if balances:
+            self.publish_wallet(balances)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
 
     def merge_bag_item(self, payload):

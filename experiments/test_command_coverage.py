@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import global_auction
 from global_combat import practice_skill_upgrade_argument
 from global_homestead import requested_home_function
-from global_inventory import is_backpack_sort
+from global_inventory import backpack_sort_categories
 from protocol.examples import example_body
 from command_coverage import client_commands, dispatch_sites, inventory, literal_sends, validate_directions
 
@@ -87,7 +87,8 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         for name, result in reviews["10562"]["cases"].items():
             with self.subTest(name=name):
                 body = packets["10562"]["cases"][name]["body_hex"]
-                self.assertEqual(is_backpack_sort(bytes.fromhex(" ".join(body))), result != "rejected")
+                self.assertEqual(backpack_sort_categories(bytes.fromhex(" ".join(body))) is not None,
+                                 result != "rejected")
 
     def test_examples_reach_gameplay_decoders_with_the_expected_values(self):
         """Check exact decoded inputs independently of the configured character state."""

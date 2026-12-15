@@ -11657,7 +11657,10 @@ class GlobalGameTest(unittest.TestCase):
     def test_bag_sort_declining_auto_sell_preserves_stacks(self):
         self.check_bag_sort(0)
 
-    def check_bag_sort(self, choice):
+    def test_sort_silver_without_wallet_still_compacts_bag(self):
+        self.check_bag_sort(0, category=1)
+
+    def check_bag_sort(self, choice, *, category=None):
         bag = {"slots": 5, "items": {}}
         before = (
             (0, 5000, 41, 1, 9), (1, 36179, 42, 0, 1), (2, 6000, 44, 1, 2), (4, 6000, 43, 1, 1),
@@ -11704,15 +11707,16 @@ class GlobalGameTest(unittest.TestCase):
                     b"", sort_request[:-1], integer(1, 10) + integer(2, 1) + no_auto_sell,
                     integer(1, 0) + integer(2, 2) + no_auto_sell,
                     integer(1, 0) + integer(2, 1) + integer(4, 1),
-                    integer(1, 0) + integer(2, 1) + integer(3, 1) + integer(4, 0),
-                    sort_request + integer(3, 1), sort_request + integer(5, role),
+                    integer(1, 0) + integer(2, 1) + integer(3, 2) + integer(4, 0),
+                    sort_request + integer(3, 1) * 2, sort_request + integer(5, role),
                     sort_request + integer(1, 0),
                 ):
                     with self.subTest(payload=payload.hex()):
                         client.send(10562, payload)
                         self.flush_commands(client)
 
-                client.send(10562, integer(1, 0) + integer(2, 1) + integer(4, choice))
+                options = b"" if category is None else integer(3, category)
+                client.send(10562, integer(1, 0) + integer(2, 1) + options + integer(4, choice))
                 client.send(1)
                 changes = after[1:] + ((4, 2**64 - 1, 0, 0, 0),)
                 self.assertEqual(tuple(read_slot(client) for _ in changes), changes)
@@ -11847,6 +11851,46 @@ class GlobalGameTest(unittest.TestCase):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         return backpack_from_tables(self.directory, {"slots": 8, "items": {str(item): {"bound": True}
                                                                           for item, _, _ in items}})
+
+    def test_sort_uses_only_selected_silver_stacks_and_commits_before_reply(self):
+        """Keep gold in the bag and never grant silver twice after retrying a sort."""
+        bag = self.currency_items_from_tables()
+        request = example_body(10562, "sort_with_one_auto_use_category_synthetic")
+        with self.serve(bag=bag) as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "SilverSort")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 12432)
+            for item, count in ((802, 3), (511, 2)):
+                self.assertTrue(game.grant_item("local", role, item, count))
+                self.take(client, 10408)
+            with closing(web.connect()) as db:
+                db.execute("INSERT INTO global_wallet VALUES (?, 0, ?)", (role, 2**63 - 10000))
+                db.commit()
+                client.send(10562, request)
+                self.flush_commands(client)
+                db.execute("UPDATE global_wallet SET balance=9")
+                db.execute("""CREATE TRIGGER reject_sort_credit BEFORE UPDATE ON global_wallet
+                              BEGIN SELECT RAISE(FAIL, 'test wallet write failure'); END""")
+                db.commit()
+                client.send(10562, request)
+                self.flush_commands(client)
+                self.assertEqual(db.execute("SELECT balance FROM global_wallet").fetchone()[0], 9)
+                self.assertEqual([tuple(r) for r in db.execute(
+                    "SELECT slot, item_id, quantity FROM global_bag ORDER BY slot")], [(0, 802, 3), (1, 511, 2)])
+                db.execute("DROP TRIGGER reject_sort_credit")
+                client.send(10562, request)
+                moved = self.take(client, 10408)
+                self.assertEqual((moved[2], dict(scalar_fields(moved[3]))[1]), (0, 511))
+                self.assertEqual(self.take(client, 10408)[2], 1)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 30009})
+                client.send(10562, request)
+                self.flush_commands(client)
+                self.assertEqual(db.execute("SELECT balance FROM global_wallet").fetchone()[0], 30009)
+                self.assertEqual([tuple(r) for r in db.execute(
+                    "SELECT slot, item_id, quantity FROM global_bag")], [(0, 511, 2)])
 
     def test_currency_items_use_their_source_wallet_fields_and_survive_reconnect(self):
         bag = self.currency_items_from_tables()

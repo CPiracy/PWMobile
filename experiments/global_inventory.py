@@ -14,6 +14,7 @@ from global_wire import blob, integer, scalar_fields
 UPDATE_ITEM = 10408
 RESIZE_BAG = 11606
 SORT_BAG = 10562
+AUTO_USE_SILVER = 1
 MERGE_ITEM = 12172
 USE_ITEM = 10894
 OPEN_REWARD_BOX = 10598
@@ -438,15 +439,20 @@ def load_bag(database, role_id, *, kitbag=False):
             """, (role_id,))}
 
 
-def is_backpack_sort(payload):
-    """Match the regular backpack sort request with automatic actions disabled."""
+def backpack_sort_categories(payload):
+    """Return enabled auto-use categories, or None for unsupported sort options."""
     try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
     except (IndexError, ValueError):
-        return False
+        return None
     values = dict(fields)
-    return (len(fields) == 3 and values.get(1) == BACKPACK and values.get(2) == 1
-            and values.get(4) in (0, 2**64 - 1))
+    if (len(fields) != len(values) or values.get(1) != BACKPACK or values.get(2) != 1
+            or values.get(4) not in (0, 2**64 - 1)):
+        return None
+    if 3 not in values:
+        return ()
+    if values[3] == AUTO_USE_SILVER:
+        return (AUTO_USE_SILVER,)
 
 
 def sort_bag(database, role_id):

@@ -7,7 +7,7 @@ import unittest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
-from protocol.coverage_report import field_counts, load_schemas, observed_fields
+from protocol.coverage_report import field_counts, field_shapes, load_schemas, observed_fields
 from protocol.examples import PACKETS, example_body
 
 
@@ -52,6 +52,21 @@ class Global17990ProtocolTest(unittest.TestCase):
         self.assertEqual(list(field_counts(self.pool, rows)), [
             (11541, "QuickDepotRequest", 0, 0), (10562, "BagSort", 4, 5),
             (10004, "CreateRole", 9, None),
+        ])
+
+    def test_field_shapes_check_width_and_repetition_without_assuming_tag_order(self):
+        """Detect incompatible scalar layouts even when field totals agree."""
+        change = {"id": 12526, "fields": ["List<int> authority", "ulong guildGuid"]}
+        signed = {"id": 12526, "fields": ["long guildGuid", "List<int> authority"]}
+        single = {"id": 12526, "fields": ["ulong guildGuid", "int authority"]}
+        missing = {"id": 12526, "fields": None}
+        partial = {"id": 12526, "fields": ["ulong guildGuid"]}
+        opaque = {"id": 12526, "fields": ["Custom guid", "List<int> authority"]}
+        empty = {"id": 12274, "fields": []}
+        rows = [change, signed, single, missing, partial, opaque, empty]
+        self.assertEqual(list(field_shapes(self.pool, rows)), [
+            (12526, [], []), (12526, ["ulong"], ["long"]),
+            (12526, ["List<int>"], ["int"]), (12274, [], []),
         ])
 
     def test_optional_fields_preserve_presence_repeats_and_long_time(self):

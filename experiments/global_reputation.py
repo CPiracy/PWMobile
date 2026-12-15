@@ -3,10 +3,10 @@
 from sqlite3 import IntegrityError
 
 from global_wire import integer
+from global_world_time import world_day
 
 
 SYNC = 11123
-DAY_START_HOUR_UTC = 4
 DAILY_ITEM_LIMIT = 40000
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_reputation (
@@ -33,7 +33,7 @@ def sync(database, role_id, now, *, credit=0):
     Raises:
         IntegrityError: A requested write was skipped.
     """
-    day = (int(now) - DAY_START_HOUR_UTC * 3600) // 86400
+    day = world_day(now)
     row = database.execute(
         "SELECT total, day, items FROM global_reputation WHERE character_id=?", (role_id,)
     ).fetchone()

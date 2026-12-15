@@ -9,6 +9,7 @@ from global_shop import (
     configured_id, save_wallet_balance, wallet_balance,
 )
 from global_wire import integer, scalar_fields
+from global_world_time import DAY_SECONDS, world_day
 
 
 REQUEST_COMMON_LIMIT_SHOP = 12846
@@ -34,13 +35,12 @@ WEEKLY_PURCHASE_SCHEMA = """
         PRIMARY KEY (character_id, goods_index, week_start)
     )
 """
-WEEK_SECONDS = 7 * 24 * 60 * 60
-MONDAY_EPOCH_OFFSET = 4 * 24 * 60 * 60
 
 
 def monday_utc_start(now):
-    """Return the Monday 00:00 UTC epoch for an author's weekly quota window."""
-    return ((now - MONDAY_EPOCH_OFFSET) // WEEK_SECONDS) * WEEK_SECONDS + MONDAY_EPOCH_OFFSET
+    """Use the game week's Monday date at UTC midnight as the existing database key."""
+    day = world_day(now)
+    return (day - (day - 4) % 7) * DAY_SECONDS
 
 
 @dataclass(frozen=True)

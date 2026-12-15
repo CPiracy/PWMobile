@@ -6865,6 +6865,12 @@ class GlobalGameTest(unittest.TestCase):
             catalogue(client, quota=0, bought=1)
             client.send(10941, order)
             self.flush_commands(client)
+            now = 86400
+            client.send(12396)
+            catalogue(client, quota=0)
+            now += 4 * 3600 - 1
+            client.send(12396)
+            catalogue(client, quota=0)
             now += 1
             client.send(12396)
             catalogue(client)
@@ -7258,9 +7264,10 @@ class GlobalGameTest(unittest.TestCase):
         cumulative = parse_common_limit_shop({"starting_silver": 10, "offers": {"1": offer}}, bag)
         self.assertTrue(weekly.weekly_quota)
         self.assertFalse(cumulative.weekly_quota)
-        self.assertEqual(monday_utc_start(1_796_615_999), 1_796_601_600)
-        self.assertEqual(monday_utc_start(1_796_601_600), 1_796_601_600)
-        self.assertEqual(monday_utc_start(1_796_601_601), 1_796_601_600)
+        monday = 1_796_601_600
+        for offset in (0, 1, 14399):
+            self.assertEqual(monday_utc_start(monday + offset), monday - 7 * 86400)
+        self.assertEqual(monday_utc_start(monday + 14400), monday)
 
     def test_common_limit_shop_weekly_quota_resets_at_monday_utc_after_restart(self):
         """Keep the weekly purchase through restart, then reset at the author's UTC boundary."""
@@ -7305,8 +7312,10 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 73190)
                         purchases += 1
                         self.assertEqual(self.take(client, 12432), {1: role, 10: 10 - purchases})
-            if attempt == 1:
-                now = int(datetime(2026, 12, 7, 0, 1, tzinfo=timezone.utc).timestamp())
+            if attempt == 0:
+                now = int(datetime(2026, 12, 7, 3, 59, 59, tzinfo=timezone.utc).timestamp())
+            elif attempt == 1:
+                now += 1
 
     def test_mall_settles_original_goods_at_the_current_price_and_persists(self):
         mall = {
@@ -8133,7 +8142,7 @@ class GlobalGameTest(unittest.TestCase):
                   self.serve(scene, bag=bag, shop=shop | {"offers": {"0": offer | {"daily_limit": value}}})):
                 pass
 
-    def test_local_shop_daily_limit_persists_by_role_and_resets_at_midnight(self):
+    def test_local_shop_daily_limit_persists_by_role_and_resets_at_four(self):
         """Settle limited NPC purchases once and restore all rows when settlement fails."""
         scene = Scene(11, SPAWN, npcs=(SceneNpc(37, 71011, SPAWN, 1, 0),))
         bag = {"slots": 2, "items": {"71012": {"max_stack": 10, "bound": False}}}
@@ -8219,11 +8228,14 @@ class GlobalGameTest(unittest.TestCase):
                 purchase(client, role, 1, 3, 45)
                 client.send(12131, order + integer(3, 1))
                 self.flush_commands(client)
-                clock.return_value = midnight
+                clock.return_value = midnight + 4 * 3600 - 1
+                client.send(12131, order + integer(3, 1))
+                self.flush_commands(client)
+                clock.return_value += 1
                 purchase(client, role, 3, 6, 30)
 
     def test_local_shop_account_daily_limit_shares_quota_and_rolls_back(self):
-        """Share only the purchase count across an account's roles and persist it until UTC midnight."""
+        """Share only the purchase count across an account's roles and persist it until 04:00 UTC."""
         scene = Scene(11, SPAWN, npcs=(SceneNpc(37, 71011, SPAWN, 1, 0),))
         bag = {"slots": 2, "items": {"71012": {"max_stack": 10, "bound": False}}}
         shop = {
@@ -8301,7 +8313,10 @@ class GlobalGameTest(unittest.TestCase):
             with enter(web, game, TEST_KEY, role=first, balance=45, quantity=3) as (client, role):
                 client.send(12131, order + integer(3, 1))
                 self.flush_commands(client)
-                clock.return_value = midnight
+                clock.return_value = midnight + 4 * 3600 - 1
+                client.send(12131, order + integer(3, 1))
+                self.flush_commands(client)
+                clock.return_value += 1
                 buy(client, role, 3, 6, 30)
             with closing(web.connect()) as database:
                 legacy_counts = database.execute("""

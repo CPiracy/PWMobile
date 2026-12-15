@@ -6,6 +6,7 @@ from sqlite3 import IntegrityError
 
 from global_inventory import BACKPACK, Stack, add_items, load_bag, positive_item_integer
 from global_wire import scalar_fields
+from global_world_time import world_day
 
 
 SHOP_BUY = 12131
@@ -205,7 +206,7 @@ class Shop:
                 table, owner_column, owner_id = "global_shop_account_daily_purchases", "account_id", account_id
             else:
                 table, owner_column, owner_id = "global_shop_daily_purchases", "character_id", role_id
-            purchase_key = owner_id, shop_id, offer_index, int(clock() // 86400)
+            purchase_key = owner_id, shop_id, offer_index, world_day(clock())
             row = database.execute(f"""
                 SELECT purchased FROM {table}
                 WHERE {owner_column} = ? AND shop_id = ? AND offer_index = ? AND utc_day = ?

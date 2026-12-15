@@ -10,6 +10,7 @@ from global_shop import (
     BOUND_INGOTS, MAX_BALANCE, MAX_PURCHASE_QUANTITY, Trade, configured_id, save_wallet_balance, wallet_balance,
 )
 from global_wire import integer
+from global_world_time import world_day
 
 
 REQUEST = 12396
@@ -19,7 +20,6 @@ HOURGLASS_SYNC = 10787
 ONLY_BOUND = 0
 DAILY = 1
 TIMED_SHOP_TYPES = (1, 3)
-DAY_SECONDS = 86400
 MAX_ROLE_LEVEL = 200
 PURCHASE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_limit_shop_purchases (
@@ -69,7 +69,7 @@ class LimitShop:
         """
         counts = dict(database.execute(
             "SELECT goods_index, quantity FROM global_limit_shop_purchases WHERE character_id = ? AND day = ?",
-            (role_id, int(now) // DAY_SECONDS),
+            (role_id, world_day(now)),
         ))
         fields = [integer(1, self.version)]
         for index, offer in sorted(self.offers.items()):
@@ -108,7 +108,7 @@ class LimitShop:
                 or role["level"] > offer.max_level or not 1 <= count <= MAX_PURCHASE_QUANTITY):
             return None
         role_id = role["id"]
-        day = int(now) // DAY_SECONDS
+        day = world_day(now)
         previous = database.execute("""
             SELECT quantity FROM global_limit_shop_purchases
             WHERE character_id = ? AND goods_index = ? AND day = ?

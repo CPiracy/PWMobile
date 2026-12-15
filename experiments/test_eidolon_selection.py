@@ -127,17 +127,15 @@ class EidolonSelectionTest(unittest.TestCase):
                             learn[:-1] + bytes([1])):
                 with self.subTest(payload=invalid.hex()):
                     self.assertEqual(attempt(client, invalid), [])
-            with closing(web.connect()) as db, db:
-                db.execute("""
-                    CREATE TRIGGER reject_lesson BEFORE INSERT ON global_eidolon_skills
-                    BEGIN SELECT RAISE(ABORT, 'lesson failed'); END
-                """)
-            self.assertEqual(attempt(client, learn), [])
-            with closing(web.connect()) as db, db:
-                self.assertEqual(db.execute(
-                    "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = 11550",
-                    (role,)).fetchone()[0], 2)
-                db.execute("DROP TRIGGER reject_lesson")
+            for failure in ("ABORT, 'lesson failed'", "IGNORE"):
+                with self.subTest(failure=failure), closing(web.connect()) as db:
+                    db.execute(f"""CREATE TRIGGER reject_lesson BEFORE INSERT ON global_eidolon_skills
+                                   BEGIN SELECT RAISE({failure}); END""")
+                    self.assertEqual(attempt(client, learn), [])
+                    self.assertEqual(db.execute(
+                        "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = 11550",
+                        (role,)).fetchone()[0], 2)
+                    db.execute("DROP TRIGGER reject_lesson")
             result = dict(attempt(client, learn))
             self.assertEqual(result.get(12923), example_body(12923, "moon_shift"))
             stack = dict(scalar_fields(dict(scalar_fields(result[10408]))[3]))

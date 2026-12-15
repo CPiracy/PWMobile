@@ -1,5 +1,7 @@
 """Select quest-earned companions independently of ordinary pet slots."""
 
+from sqlite3 import IntegrityError
+
 from global_inventory import spend_material
 from global_missions import mission_is_turned_in
 from global_wire import integer, scalar_fields
@@ -142,8 +144,10 @@ def learn(database, role_id, missions, payload):
     slots = spend_material(database, role_id, book, 1)
     if slots is None:
         return None
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO global_eidolon_skills (character_id, guid, mission_id, skill_id, learn_type)
         VALUES (?, ?, ?, ?, ?)
     """, (*owner, skill, kind))
+    if saved.rowcount != 1:
+        raise IntegrityError("Eidolon skill was not saved")
     return slots, integer(1, guid) + integer(2, skill) + integer(3, kind)

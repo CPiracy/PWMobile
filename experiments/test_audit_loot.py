@@ -43,6 +43,35 @@ class AuditLootTest(unittest.TestCase):
                 with self.subTest(data=invalid), self.assertRaises(ValueError):
                     check(invalid)
 
+    def test_combine_needs_repeatable_material_and_space_after_consumption(self):
+        manifest = {"catalog": {"2003": "Stone", "2033": "Stone II"}, "available_targets": [[592, 9]]}
+        target = {"scene_class": 592, "server_id": 9, "shared_respawn_ms": 2000,
+                  "victory_drop_pool": {"entries": [{"item_id": 2003, "quantity": 4, "weight": 1}]}}
+        recipes = {"7": {"material": 2003, "quantity": 6, "product": 2033}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def check(slots, expected):
+                bag = BagProfile(slots, {2003: BagItem(10, True, pickup_bound=True), 2033: BagItem(10, True)})
+                result = report({"targets": [target]}, manifest, output, bag=bag, item_combine=recipes)
+                row = json.loads(output.read_text(encoding="utf-8"))[1]
+                self.assertEqual((result, row["status"]), (0, "reachable") if expected else (1, "missing"))
+                if expected:
+                    self.assertIn("Combine 7", row["reason"])
+                    self.assertIn("592/9", row["reason"])
+
+            check(1, False)
+            check(2, True)
+            target["victory_drop_pool"]["entries"][0]["quantity"] = 3
+            check(1, True)
+            manifest["available_targets"] = []
+            check(2, False)
+            manifest["available_targets"] = [[592, 9]]
+            target["shared_respawn_ms"] = 0
+            check(2, False)
+            del target["shared_respawn_ms"]
+            check(2, False)
+
     def test_only_active_targets_unlock_recipe_inputs(self):
         manifest = {"catalog": {"1": "Ore", "2": "Bar", "3": "Stone", "4": "Marker"},
                     "excluded": {"4": "Internal"},

@@ -16,7 +16,8 @@ from global_daily_sign_in import parse_daily_sign_in
 from global_exchange import HERO_OFFER, parse_exchange
 from global_game import load_scene, valid_position
 from global_ground_items import PICKUP_RADIUS
-from global_inventory import BAG_SCHEMA, load_bag, parse_bag
+from global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag, positive_item_integer
+from global_item_combine import combine_items, parse_item_combine
 from global_item_data import backpack_from_tables
 from global_missions import parse_missions
 from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
@@ -210,6 +211,32 @@ def _start_targets(scene, combat, manifest, bag, missions):
     return reachable, victories
 
 
+def _combine_sources(recipes, drops, bag):
+    """Try one Combine cycle after repeated pickups from the same spawn."""
+    if not recipes:
+        return
+    with closing(sqlite3.connect(":memory:")) as database:
+        database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
+        database.execute("INSERT INTO global_roles VALUES (1)")
+        database.execute(BAG_SCHEMA)
+        database.commit()
+        for key, recipe in recipes.items():
+            material = bag.items[recipe.material]
+            name = f"Combine {key} using {recipe.quantity} of {recipe.material}"
+            for quantity, target in drops.get(recipe.material, {}).items():
+                if material.pickup_bound is None or not 0 < quantity <= material.max_stack:
+                    continue
+                count = (recipe.quantity + quantity - 1) // quantity
+                added = add_items(database, 1, bag, recipe.material, count * quantity, bound=material.pickup_bound)
+                fits = added is not None and combine_items(database, 1, bag, recipe, non_bound_only=False) is not None
+                database.rollback()
+                if fits:
+                    yield {"name": f"{target} ({count} pickups) -> {name}", "item_id": recipe.product}
+                    break
+            else:
+                yield {"name": f"{name} (no fitting repeatable drop)", "item_id": recipe.product, "available": False}
+
+
 def _cover_catalog(rows, table, excluded):
     """Include client IDs outside the active profile without claiming they are obtainable."""
     indexed = {row["item_id"]: row for row in rows}
@@ -239,7 +266,8 @@ def _cover_catalog(rows, table, excluded):
 
 
 def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None,
-           start_scene=None, daily_sign_in=False, new_server_gift=None, token_shop=None, common_items=None):
+           start_scene=None, daily_sign_in=False, new_server_gift=None, token_shop=None, common_items=None,
+           item_combine=None):
     """Check declared noncombat routes and rewards of explicitly accessible targets.
 
     Returns:
@@ -272,6 +300,8 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
         sources.append({"name": "Hero's Order", "item_id": offer.item_id,
                         "available": (manifest.get("level", 1) >= offer.min_level
                                       and daily.starting_glory_coins >= offer.price)})
+    recipes = parse_item_combine(item_combine, bag)
+    drops = {}
     for target in combat["targets"]:
         key = target["scene_class"], target["server_id"]
         name = f"Target {key[0]}/{key[1]}"
@@ -281,17 +311,19 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
             name += f" pool {pool_id}"
             pool = combat["victory_drop_pools"][pool_id]
         if pool is not None:
-            rewards = [item.item_id for _, item in VictoryDropPool.parse(pool).entries]
+            rewards = [(item.item_id, item.quantity) for _, item in VictoryDropPool.parse(pool).entries]
         elif "victory_drop" in target:
-            rewards = [target["victory_drop"]["item_id"]]
+            rewards = [(target["victory_drop"]["item_id"], target["victory_drop"]["quantity"])]
         else:
             continue
         level = manifest.get("level", 1)
         available = key in active and level >= target.get("min_solo_drop_level", 0)
-        for item in rewards:
+        for item, quantity in rewards:
             sources.append({"item_id": item, "name": name, "available": available})
-            if available and "shared_respawn_ms" in target:
+            if available and positive_item_integer(target.get("shared_respawn_ms")):
+                drops.setdefault(item, {}).setdefault(quantity, name)
                 sources.extend(_exchange_sources(daily, bag, item, level))
+    sources.extend(_combine_sources(recipes, drops, bag))
     referenced = set(excluded) if common_items is None else set()
     for source in sources:
         referenced.add(source["item_id"])
@@ -309,7 +341,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("combat", "manifest", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    optional = ("bag", "missions", "shop", "craft", "exchange", "daily_sign_in", "new_server_gift", "token_shop")
+    optional = ("bag", "missions", "shop", "craft", "exchange", "daily_sign_in",
+                "new_server_gift", "token_shop", "item_combine")
     for name in optional:
         parser.add_argument("--" + name.replace("_", "-"), type=Path)
     parser.add_argument("--start-scene", type=Path)

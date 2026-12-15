@@ -121,9 +121,11 @@ def inventory(commands, sites, sends, fixtures, variants=None):
     variants = variants or {}
     for key, review in variants.items():
         packet = fixtures.get(key, {})
+        if "unrouted" in review["cases"].values() and int(key) in sites:
+            raise ValueError(f"Review the new dispatch route for {key}")
         if (packet.get("direction") != "client_to_server"
                 or not review["cases"].keys() <= packet["cases"].keys()
-                or not set(review["cases"].values()) <= {"local", "rejected", "partial"}):
+                or not set(review["cases"].values()) <= {"local", "rejected", "partial", "unrouted"}):
             raise ValueError(f"Unknown request, case or outcome for {key}")
     for name, (number, wrapper, fields) in commands.items():
         review = variants.get(str(number), {})

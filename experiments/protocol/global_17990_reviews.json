@@ -175,5 +175,45 @@
     "cases": {
       "sign_up": "local"
     }
+  },
+  "11967": {
+    "issues": [
+      3
+    ],
+    "cases": {
+      "tiger_maw_normal_form_synthetic": "partial"
+    }
+  },
+  "12500": {
+    "issues": [
+      18
+    ],
+    "cases": {
+      "displayed_world_buyout": "partial"
+    }
+  },
+  "10984": {
+    "issues": [
+      41
+    ],
+    "cases": {
+      "selected_hue_house_example": "partial"
+    }
+  },
+  "10053": {
+    "issues": [
+      76
+    ],
+    "cases": {
+      "normal_book_example": "unrouted"
+    }
+  },
+  "11276": {
+    "issues": [
+      76
+    ],
+    "cases": {
+      "moon_shift": "unrouted"
+    }
   }
 }

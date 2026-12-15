@@ -6,7 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
+import global_auction
+from global_combat import practice_skill_upgrade_argument
+from global_homestead import requested_home_function
 from global_inventory import is_backpack_sort
+from protocol.examples import example_body
 from command_coverage import client_commands, dispatch_sites, inventory, literal_sends
 
 
@@ -84,3 +88,23 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
             with self.subTest(name=name):
                 body = packets["10562"]["cases"][name]["body_hex"]
                 self.assertEqual(is_backpack_sort(bytes.fromhex(" ".join(body))), result != "rejected")
+
+    def test_examples_reach_gameplay_decoders_with_the_expected_values(self):
+        """Check exact decoded inputs independently of the configured character state."""
+        self.assertEqual(practice_skill_upgrade_argument(
+            example_body(11967, "tiger_maw_normal_form_synthetic")), 41101)
+        self.assertEqual(requested_home_function(
+            example_body(10984, "selected_hue_house_example")), (4294967297, 4294967313))
+        self.assertEqual(global_auction.arguments(global_auction.BUY,
+                         example_body(12500, "displayed_world_buyout")),
+                         {1: 1, 2: 1099511627777, 3: 30, 5: 78031})
+
+    def test_review_distinguishes_unrouted_examples_from_rejected_requests(self):
+        """Revisit a missing route as soon as the server adds a dispatch site."""
+        commands = {"CG_BOOK": (10053, True, [])}
+        fixtures = {"10053": {"direction": "client_to_server", "cases": {"book": {}}}}
+        reviews = {"10053": {"issues": [76], "cases": {"book": "unrouted"}}}
+        row, = inventory(commands, {}, {}, fixtures, reviews)
+        self.assertEqual(row["variants"], {"book": "unrouted"})
+        with self.assertRaisesRegex(ValueError, "10053"):
+            list(inventory(commands, {10053: 300}, {}, fixtures, reviews))

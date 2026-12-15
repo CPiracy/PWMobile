@@ -1,0 +1,91 @@
+"""Apply estimated loot bands and explicit pool overrides to a combat profile."""
+
+import argparse
+import csv
+import json
+from pathlib import Path
+
+from global_combat import VictoryDropPool
+from global_game import load_scene
+
+
+def read_models(stream):
+    """Index the normal pool, type and level of each numeric NPC row."""
+    models = {}
+    for row in csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE):
+        if not row["Id"].isdecimal():
+            continue
+        model = int(row["Id"])
+        if model in models:
+            raise ValueError(f"Duplicate NPC model {model}")
+        models[model] = (int(row["DropItemNormalId"]), int(row["NpcType"]), int(row["Level"]))
+    return models
+
+
+def generate(combat, scenes, models, rules):
+    """Return a combat profile with shared pools for independent respawning targets.
+
+    Explicit rewards take precedence. An ambiguous estimate for a shared list
+    requires a pool override so target ordering cannot affect the result.
+    """
+    npcs = {(scene_id, npc.server_id): npc.data_id
+            for scene_id, scene in scenes.items() for npc in scene.npcs}
+    pools = dict(combat.get("victory_drop_pools", {}))
+    overrides = rules.get("overrides", {})
+    bands = {int(kind): {int(level): pool for level, pool in tiers.items()}
+             for kind, tiers in rules["bands"].items()}
+    targets = []
+    for source in combat["targets"]:
+        target = source.copy()
+        targets.append(target)
+        if "shared_respawn_ms" not in target or any(k.startswith("victory_drop") for k in target):
+            continue
+        key = target["scene_class"], target["server_id"]
+        if key not in npcs or npcs[key] not in models:
+            raise ValueError(f"Unknown target {key} or NPC model {npcs.get(key)}")
+        pool_id, kind, level = models[npcs[key]]
+        boss_key = str(npcs[key])
+        if boss_key in rules.get("boss_pools", {}):
+            pool_id = rules["boss_pools"][boss_key]
+            if type(pool_id) is not int or pool_id <= 0 or str(pool_id) not in overrides:
+                raise ValueError(f"Invalid or missing boss pool {pool_id}")
+        if pool_id <= 0:
+            continue
+        name = str(pool_id)
+        definition = overrides.get(name)
+        if definition is None:
+            tiers = bands.get(kind, {})
+            lower = max((minimum for minimum in tiers if minimum <= level), default=None)
+            if lower is None:
+                raise ValueError(f"No loot band for pool {name}, type {kind}, level {level}")
+            definition = tiers[lower]
+        VictoryDropPool.parse(definition)
+        if pools.setdefault(name, definition) != definition:
+            raise ValueError(f"Conflicting definitions for pool {name}, supply a consistent override")
+        target["victory_drop_pool_id"] = pool_id
+    return combat | {"targets": targets, "victory_drop_pools": pools}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("combat", "rules", "npc-table", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--scene", type=Path, required=True, action="append")
+    args = parser.parse_args()
+    scenes = {}
+    for path in args.scene:
+        scene = load_scene(path)
+        if scene.class_id in scenes:
+            parser.error(f"Duplicate scene {scene.class_id}")
+        scenes[scene.class_id] = scene
+    with args.npc_table.open(encoding="utf-8-sig", newline="") as stream:
+        models = read_models(stream)
+    result = generate(json.loads(args.combat.read_text(encoding="utf-8")), scenes, models,
+                      json.loads(args.rules.read_text(encoding="utf-8")))
+    with args.output.open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(result, stream, sort_keys=True, indent=2)
+        stream.write("\n")
+
+
+if __name__ == "__main__":
+    main()

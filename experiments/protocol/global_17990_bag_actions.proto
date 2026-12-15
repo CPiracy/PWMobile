@@ -53,3 +53,11 @@ message PickupResult {
   optional int32 object_id = 1;
   optional int32 result = 2;
 }
+
+// GC_MILITARY_SYNC_REPUTATION (11123).
+message MilitaryReputation {
+  optional int32 total = 1;
+  optional int32 daily = 2;
+  optional int32 donations = 3;
+  optional int32 items = 4;
+}

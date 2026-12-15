@@ -46,6 +46,7 @@ import global_party_matches
 import global_pet_feeding
 import global_phoenix
 import global_pneuma
+import global_reputation
 import global_solo_floor
 import global_practice
 import global_practice_battle
@@ -130,7 +131,8 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_CONTRIBUTION, AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
+    AUTO_USE_CONTRIBUTION, AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_REPUTATION,
+    AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -1836,6 +1838,7 @@ class BackpackSort:
     balances: dict = field(default_factory=dict)
     contribution: int | None = None
     skill_soul: int | None = None
+    reputation: bytes | None = None
     pneuma: dict[int | None, bytes] = field(default_factory=dict)
 
 
@@ -3512,6 +3515,10 @@ class GameHandler(BaseRequestHandler):
                         if update := global_pneuma.card_update(database, role):
                             self.reply(global_pneuma.SYNC_PNEUMA, update)
             if first_ack and role is not None:
+                if self.server.reputation:
+                    with closing(self.server.world.connect()) as database:
+                        if update := global_reputation.sync(database, self.role_id, self.server.world.clock()):
+                            self.reply(global_reputation.SYNC, update)
                 if self.server.scene_players:
                     visual = self.server.weapon_visual(self.role_id)
                     self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
@@ -6451,6 +6458,8 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(result.slots)
         if result.balances or result.contribution is not None or result.skill_soul is not None:
             self.publish_wallet(result.balances, contribution=result.contribution, skill_soul=result.skill_soul)
+        if result.reputation is not None:
+            self.reply(global_reputation.SYNC, result.reputation)
         for update in result.pneuma.values():
             self.reply(global_pneuma.SYNC_PNEUMA, update)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(result.slots))
@@ -6471,16 +6480,18 @@ class GameHandler(BaseRequestHandler):
         selected = {mapping[key] for key in categories if key in mapping}
         slots, balances = result.slots, result.balances
         contribution = skill_soul = None
+        now = self.server.world.clock()
         for slot, stack in load_bag(database, role["id"]).items():
             item = self.server.bag.items.get(stack.item_id)
             if not item or (item.auto_use_category is not None and item.auto_use_category not in categories):
                 continue
             is_contribution = (item.restore_resource == "contribution" and AUTO_USE_CONTRIBUTION in categories
                                and self.server.starting_contribution is not None)
+            is_reputation = item.restore_resource == "reputation" and AUTO_USE_REPUTATION in categories
             is_spirit = item.restore_resource == "skill_soul" and AUTO_USE_SPIRIT in categories
             is_shard = (self.server.pneuma and item.restore_resource == "pneuma_shards"
                         and AUTO_USE_LOW_GRADE_SHARDS in categories)
-            if not (is_shard or is_spirit or is_contribution
+            if not (is_shard or is_spirit or is_contribution or is_reputation
                     or (item.wallet_credit and item.wallet_credit[0] in selected)):
                 continue
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
@@ -6491,6 +6502,11 @@ class GameHandler(BaseRequestHandler):
                 if update is None:
                     continue
                 result.pneuma[item.pneuma_card] = update
+            elif is_reputation:
+                update = global_reputation.sync(database, role["id"], now, credit=item.restore_amount * stack.quantity)
+                if update is None:
+                    continue
+                result.reputation = update
             elif is_spirit:
                 if skill_soul is None:
                     skill_soul = role["skill_soul"] or 0
@@ -6916,6 +6932,10 @@ class GameHandler(BaseRequestHandler):
         role, slots, item, balances = result
         if "reward_box_guid" in role.keys():
             self.reply(OPEN_REWARD_BOX, integer(1, role["reward_box_guid"]))
+            return
+        if "reputation_update" in role.keys():
+            self.publish_bag_slots(slots)
+            self.reply(global_reputation.SYNC, role["reputation_update"])
             return
         if "pneuma_update" in role.keys():
             self.publish_bag_slots(slots)
@@ -9660,6 +9680,9 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
         self.pneuma = global_pneuma.enabled(self.missions, self.bag)
+        self.reputation = self.bag is not None and any(
+            item.restore_resource == "reputation" for item in self.bag.items.values()
+        )
         self.fate_charms = None
         if fate_charms is not None:
             if not self.fate_presets:
@@ -10273,6 +10296,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.pneuma:
                 database.execute(global_pneuma.SCHEMA)
                 database.execute(global_pneuma.UNIVERSAL_SCHEMA)
+            if self.reputation:
+                database.execute(global_reputation.SCHEMA)
             database.execute(TITLE_SCHEMA)
             database.execute(TITLE_SELECTION_SCHEMA)
             if self.chat_frame:
@@ -14707,6 +14732,17 @@ class GlobalGameServer(ThreadingTCPServer):
                     role = dict(role, mount_charm_value=sum(owned.charm_value
                                                            for owned in load_mount_skins(database, role_id, now=now)))
                 return role, consume_item_stack(database, role_id, slot, stack, count), item, {}
+            if item.restore_resource == "reputation":
+                try:
+                    update = global_reputation.sync(database, role_id, self.world.clock(),
+                                                    credit=item.restore_amount * count)
+                    if update is None:
+                        return None
+                    slots = consume_item_stack(database, role_id, slot, stack, count)
+                except sqlite3.IntegrityError:
+                    database.rollback()
+                    return None
+                return dict(role, reputation_update=update), slots, item, {}
             if item.restore_resource == "skill_soul":
                 amount = (role["skill_soul"] or 0) + item.restore_amount * count
                 if amount > MAX_ITEM_INTEGER:

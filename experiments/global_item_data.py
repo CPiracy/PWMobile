@@ -16,6 +16,7 @@ AP_POTION_SCRIPT = "283"
 CONTRIBUTION_SCRIPT = "232"
 CURRENCY_ITEM_SCRIPT = "233"
 HONOR_SCRIPT = "276"
+REPUTATION_SCRIPT = "265"
 SPIRIT_PILL_SCRIPT = "4025"
 FASHION_ITEM_SCRIPT = "221"
 ITEM_WALLET_CURRENCIES = {"0", "1", "2", "3", "4"}
@@ -165,13 +166,15 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         elif key == frame_key:
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
-        elif (key in usable and usable[key]["ScriptId"] == SPIRIT_PILL_SCRIPT
-              and usable[key]["CoolDownId"] == "-1"):
+        elif (key in usable and usable[key]["CoolDownId"] == "-1"
+              and (usable[key]["ScriptId"] == SPIRIT_PILL_SCRIPT
+                   or (usable[key]["ScriptId"] == REPUTATION_SCRIPT and usable[key]["UseParamB"] == "0"))):
+            resource = "reputation" if usable[key]["ScriptId"] == REPUTATION_SCRIPT else "skill_soul"
             amount = int(usable[key]["UseParamA"])
             if not positive_item_integer(amount):
-                raise ValueError("Invalid Spirit Pill amount")
+                raise ValueError(f"Invalid {resource} amount")
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
-            table_effects[int(key)] = {"restore_resource": "skill_soul", "restore_amount": amount,
+            table_effects[int(key)] = {"restore_resource": resource, "restore_amount": amount,
                                        "can_batch_use": row.get("IsCanBatchUse") == "1"}
         elif key in shards or key in scrolls or key in universal:
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))

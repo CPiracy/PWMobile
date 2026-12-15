@@ -332,6 +332,10 @@
         "body_hex": ["08 00 10 01 18 01 18 02 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [1, 2], "auto_sell_type": 0}
       },
+      "sort_dark_sigils": {
+        "body_hex": ["08 00 10 01 18 0c 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [12], "auto_sell_type": 0}
+      },
       "sort_honor": {
         "body_hex": ["08 00 10 01 18 04 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [4], "auto_sell_type": 0}
@@ -663,6 +667,24 @@
         "fields": {
           "type": 5
         }
+      }
+    }
+  },
+  "11123": {
+    "message": "MilitaryReputation",
+    "direction": "server_to_client",
+    "cases": {
+      "three_grades": {
+        "body_hex": ["08 14 10 14 18 00 20 14"],
+        "fields": {"total": 20, "daily": 20, "donations": 0, "items": 20}
+      },
+      "item_limit": {
+        "body_hex": ["08 c0 b8 02 10 c0 b8 02 18 00 20 c0 b8 02"],
+        "fields": {"total": 40000, "daily": 40000, "donations": 0, "items": 40000}
+      },
+      "new_day": {
+        "body_hex": ["08 c6 b8 02 10 06 18 00 20 06"],
+        "fields": {"total": 40006, "daily": 6, "donations": 0, "items": 6}
       }
     }
   },

@@ -1,4 +1,8 @@
 {
+  "12445": {
+    "issues": [23, 274],
+    "cases": {"snowfox_star_up": "partial"}
+  },
   "10922": {
     "criteria": ["73.2"],
     "cases": {"claim_option": "unrouted"},

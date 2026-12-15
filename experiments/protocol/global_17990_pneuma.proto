@@ -2,6 +2,15 @@ syntax = "proto2";
 
 package pwmobile.global17990;
 
+// CG_SERVANT_REQOP (12445).
+message PneumaOperation {
+  required int32 operation = 1;
+  required int32 card_id = 2;
+  required int32 param0 = 3;
+  required int32 param1 = 4;
+  optional uint64 param2 = 5;
+}
+
 // GC_SYNC_SERVANT (11109).
 message PneumaSync {
   repeated PneumaCard cards = 1;

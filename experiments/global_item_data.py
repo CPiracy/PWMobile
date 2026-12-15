@@ -87,7 +87,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
 
     common_fields = ("MaxStackSize", "CanUse", "MinLevelRequire", "MaxLevelRequire",
                      "NeedXiuZhenLv", "IsSeasonLimit", "ProfessionRequire", "SexReq")
-    optional_fields = ("ClassID", "SubClassID", "BindType", "UniqueEquip")
+    optional_fields = ("ClassID", "SubClassID", "BindType", "UniqueEquip", "Color")
     common = read_selected_rows(directory, "CommonItem", common_fields, items, optional=optional_fields,
                                 optional_blank=("IsCanBatchUse",))
     require_rows("CommonItem", common, items.keys())
@@ -197,6 +197,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             table_effects[int(key)] = {
                 "pneuma_card": None if key in universal else int(usable[key]["UseParamA"]),
                 "pneuma_grade": universal.get(key),
+                "pneuma_color": int(row["Color"]) if row.get("Color") in ("2", "3", "4") else None,
                 "restore_resource": "pneuma_scroll" if key in scrolls else "pneuma_shards",
                 "can_batch_use": key not in scrolls and row.get("IsCanBatchUse") == "1",
             }

@@ -1973,10 +1973,59 @@
       }
     }
   },
+  "12445": {
+    "message": "PneumaOperation",
+    "direction": "client_to_server",
+    "cases": {
+      "snowfox_star_up": {
+        "body_hex": ["08 03 10 01 18 00 20 ff ff ff ff ff ff ff ff ff 01 28 00"],
+        "fields": {"operation": 3, "card_id": 1, "param0": 0, "param1": -1, "param2": 0}
+      }
+    }
+  },
   "11109": {
     "message": "PneumaSync",
     "direction": "server_to_client",
     "cases": {
+      "snowfox_two_stars": {
+        "body_hex": [
+          "0a 22 08 01 10 02 18 01 20 2d 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 02"
+        ],
+        "fields": {
+          "cards": [
+            {"card_id": 1, "stars": 2, "level": 1, "shards": 45, "experience": 0,
+             "slot": -1, "active": true, "formation": -1}
+          ],
+          "sync_type": 2
+        }
+      },
+      "snowfox_three_stars": {
+        "body_hex": [
+          "0a 22 08 01 10 03 18 01 20 23 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 02"
+        ],
+        "fields": {
+          "cards": [
+            {"card_id": 1, "stars": 3, "level": 1, "shards": 35, "experience": 0,
+             "slot": -1, "active": true, "formation": -1}
+          ],
+          "sync_type": 2
+        }
+      },
+      "snowfox_stars_restored": {
+        "body_hex": [
+          "0a 22 08 01 10 03 18 01 20 23 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 00"
+        ],
+        "fields": {
+          "cards": [
+            {"card_id": 1, "stars": 3, "level": 1, "shards": 35, "experience": 0,
+             "slot": -1, "active": true, "formation": -1}
+          ],
+          "sync_type": 0
+        }
+      },
       "universal_s": {
         "body_hex": ["18 0f 48 00 48 00 48 00 48 01 48 00"],
         "fields": {"sync_type": 15, "universal_shards": [0, 0, 0, 1, 0]}

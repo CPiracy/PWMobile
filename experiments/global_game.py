@@ -2778,6 +2778,11 @@ class GameHandler(BaseRequestHandler):
                     and self.server.active_handler(self.account, self.role_id) is self):
                 self.learn_companion_skill(message, transform(body, self.nonce))
             return
+        if message == global_pneuma.REQUEST_OPERATION:
+            if (self.server.pneuma and self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.upgrade_pneuma(transform(body, self.nonce))
+            return
         if message == global_eidolons.REQUEST_PACK:
             if (self.server.eidolon_roster and self.scene_acknowledged and not self.role_selection_pending
                     and not body and self.server.active_handler(self.account, self.role_id) is self):
@@ -5928,6 +5933,24 @@ class GameHandler(BaseRequestHandler):
             return
         for code, body in replies:
             self.reply(code, body)
+
+    def upgrade_pneuma(self, payload):
+        """Publish the new star rank only after the shard debit commits."""
+        card = global_pneuma.requested_star_up(payload)
+        if card is None:
+            return
+        color = 2 if card == global_pneuma.SNOWFOX else next(
+            (item.pneuma_color for item in self.server.bag.items.values()
+             if item.pneuma_card == card and item.pneuma_color is not None), None)
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                result = global_pneuma.star_up(database, self.role_id, card, global_pneuma.STAR_COSTS.get(color))
+        except sqlite3.Error as error:
+            record("game_pneuma_upgrade_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if result is not None:
+            self.reply(global_pneuma.SYNC_PNEUMA, result)
 
     def learn_companion_skill(self, message, payload):
         """Publish the new skill only after saving both the book and companion.
@@ -10321,8 +10344,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 for schema in ARTIFACT_SCHEMA:
                     database.execute(schema)
             if self.pneuma:
-                database.execute(global_pneuma.SCHEMA)
-                database.execute(global_pneuma.UNIVERSAL_SCHEMA)
+                global_pneuma.create_schema(database)
             if self.reputation:
                 database.execute(global_reputation.SCHEMA)
             database.execute(TITLE_SCHEMA)

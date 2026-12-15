@@ -101,11 +101,13 @@ class MountSpiritTest(unittest.TestCase):
                         self.assertEqual(attempt(client, learn), [])
                         db.execute("UPDATE global_bag SET item_id=11006 WHERE character_id=?", (role,))
                         db.commit()
-                        db.execute("""CREATE TRIGGER reject_bash BEFORE INSERT ON global_mount_spirit_skills
-                                      BEGIN SELECT RAISE(ABORT, 'blocked'); END""")
-                        self.assertEqual(attempt(client, learn), [])
-                        self.assertEqual(db.execute("SELECT quantity FROM global_bag").fetchone()[0], 2)
-                        db.execute("DROP TRIGGER reject_bash")
+                        for failure in ("ABORT, 'blocked'", "IGNORE"):
+                            with self.subTest(failure=failure):
+                                db.execute(f"""CREATE TRIGGER reject_bash BEFORE INSERT ON global_mount_spirit_skills
+                                               BEGIN SELECT RAISE({failure}); END""")
+                                self.assertEqual(attempt(client, learn), [])
+                                self.assertEqual(db.execute("SELECT quantity FROM global_bag").fetchone()[0], 2)
+                                db.execute("DROP TRIGGER reject_bash")
                     packets = attempt(client, learn)
                     self.assertEqual([code for code, _ in packets], [10408, 10397])
                     check_skills(packets[1][1])

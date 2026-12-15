@@ -1,5 +1,7 @@
 """Expose the quest reward Mount Spirit in the client's Fairy collection."""
 
+from sqlite3 import IntegrityError
+
 from global_inventory import spend_material
 from global_missions import mission_is_turned_in
 from global_wire import blob, integer, real, scalar_fields
@@ -74,9 +76,11 @@ def learn(database, role_id, mission_id, payload):
     slots = spend_material(database, role_id, SKILL_BOOKS[skill], 1)
     if slots is None:
         return None
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO global_mount_spirit_skills (character_id, mission_id, skill_id) VALUES (?, ?, ?)
     """, (role_id, mission_id, skill))
+    if saved.rowcount != 1:
+        raise IntegrityError("Mount Spirit skill was not saved")
     return slots, integer(1, 0) + blob(2, mount_spirit(skill)) + integer(3, 0)
 
 

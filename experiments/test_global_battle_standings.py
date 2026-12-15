@@ -5,10 +5,32 @@ import sqlite3
 import unittest
 
 import global_battle_standings as standings
+from local_round import configure_seasons
 from global_game import PracticeArmy, PracticeBattle, Scene
 
 
 class ArmyStandingsTest(unittest.TestCase):
+    def test_season_uses_match_start_and_never_falls_back_to_all_time_in_a_gap(self):
+        seasons = configure_seasons([{"starts_at": 200, "ends_at": 300}, {"starts_at": 100, "ends_at": 200},
+                                     {"starts_at": 400, "ends_at": 500}])
+        first, second = (PracticeArmy(index, name, (0, 0, 0)) for index, name in enumerate(("A", "B"), 1))
+        scene = Scene(147, (0, 0, 0), instance=2)
+        with closing(sqlite3.connect(":memory:")) as database:
+            database.row_factory = sqlite3.Row
+            database.execute(standings.SCHEMA)
+            with database:
+                for start, winner in ((99, second), (100, first), (199, first), (200, second), (299, None),
+                                      (300, first), (200, second)):
+                    standings.record(database, scene, PracticeBattle(start, (first, second)), winner)
+            for now, expected in ((99, []), (100, [(1, 1), (2, 0)]), (199, [(1, 2), (2, 0)]),
+                                  (200, [(2, 1), (1, 0)]), (299, [(2, 1), (1, 0)]), (300, []), (400, [])):
+                with self.subTest(now=now):
+                    board = standings.leaders(database, scene_class=147, seasons=seasons, at=now)
+                    self.assertEqual([(row["army_id"], row["wins"]) for row in board], expected)
+            self.assertEqual(sum(row["wins"] for row in standings.leaders(database, scene_class=147)), 5)
+            with self.assertRaises(ValueError):
+                standings.leaders(database, scene_class=147, seasons=seasons)
+
     def test_distinct_instances_and_rematches_count_once_with_separate_modes(self):
         cedar, ash, elm = (PracticeArmy(index, name, (0, 0, 0))
                            for index, name in enumerate(("Cedar", "Ash", "Elm"), start=1))

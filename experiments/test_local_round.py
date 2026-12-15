@@ -7,6 +7,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
+import global_battle_standings
 import local_round
 from local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
@@ -822,6 +823,33 @@ class LocalRoundTest(unittest.TestCase):
             self.act("first", "score", round_id=started["id"], marker=started["marker"])
             tally = self.call("GET", ROUTE, self.tokens["first"])["season"]
             self.assertEqual((tally["current"]["wins"], tally["last_finished"]["wins"]), (0, 0))
+
+    def test_army_standings_use_the_selected_calendar_without_changing_role_rankings(self):
+        windows = [{"starts_at": 9_900, "ends_at": 10_005}, {"starts_at": 10_005, "ends_at": 10_100}]
+        route = f"{ROUTE}/leaderboard"
+        with self.serve(round_seasons=windows):
+            first = self.enter("first")
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute(global_battle_standings.SCHEMA)
+                database.executemany("INSERT INTO global_battle_standings VALUES (?, 1, ?, 1, 2, ?)",
+                                     ((147, 10000, 1), (147, 10005, 2), (800, 10005, 1)))
+            old = self.call("GET", route, self.tokens["first"])["current"]
+            self.assertEqual(list(old["armies"]), ["147"])
+            self.assertEqual(old["armies"]["147"][0]["army_id"], 1)
+            self.assertEqual(old["leaders"], [])
+        self.now = 10_005
+        with self.serve(round_seasons=windows):
+            self.enter("first", first)
+            self.enter("second")
+            for account in ("first", "second"):
+                result = self.call("GET", route, self.tokens[account])
+                self.assertEqual(result["last_finished"], old)
+                current = result["current"]
+                self.assertEqual(current["leaders"], [])
+                self.assertEqual(current["armies"]["147"][0]["army_id"], 2)
+                self.assertEqual(current["armies"]["800"][0]["army_id"], 1)
+            self.now = 10_100
+            self.assertIsNone(self.call("GET", route, self.tokens["first"])["current"])
 
     def test_leaderboard_changes_seasons_without_mixing_their_finished_rounds(self):
         """Publish the same current and completed standings across independent sessions."""

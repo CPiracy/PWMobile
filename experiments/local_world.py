@@ -18,6 +18,7 @@ from time import monotonic, time
 from unicodedata import normalize
 
 import global_auction
+import global_battle_standings
 import local_campaign as campaign
 import local_friends as friends
 import local_guild as guild
@@ -1527,6 +1528,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                             "current": rounds.season_standings(database, rounds.active_season(seasons, now), now),
                             "last_finished": rounds.season_standings(database, latest, now),
                         }
+                        for board in result.values():
+                            if board is not None:
+                                at = min(now, board["ends_at"] - 1)
+                                armies = global_battle_standings.season_armies(database, seasons, at)
+                                if armies:
+                                    board["armies"] = armies
                     elif body is None:
                         status, result = 200, rounds.snapshot(database, character_id, now, seasons)
                     else:

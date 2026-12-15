@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from global_game import GlobalGameServer, PRACTICE_BATTLE_SECONDS, Scene, SceneNpc
 from global_wire import integer, scalar_fields
+import global_battle_standings as standings
+from local_round import configure_seasons
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
 
@@ -144,6 +146,13 @@ class PracticeBattleDeadlineTest(unittest.TestCase):
                     client.send(12890, cast)
                     self.assertTrue({10672, 10943}.isdisjoint(dict(self.replies(client))))
                     with closing(web.connect()) as database:
+                        seasons = configure_seasons([{"starts_at": start, "ends_at": next_start},
+                                                     {"starts_at": next_start, "ends_at": next_start + 1000}])
+                        previous = standings.leaders(database, scene_class=147, seasons=seasons, at=next_start - 1)
+                        current = standings.leaders(database, scene_class=147, seasons=seasons, at=next_start)
+                        self.assertEqual([(r["draws"], r["wins"]) for r in previous], [(1, 0), (1, 0)])
+                        self.assertEqual((current[0]["army_id"], current[0]["wins"]), (9485, 1))
+                        self.assertEqual([r["draws"] for r in current], [0, 0])
                         self.assertEqual([tuple(row) for row in database.execute("""
                             SELECT start_at, winner FROM global_battle_standings ORDER BY start_at
                         """)], [(start, None), (next_start, 9485)])

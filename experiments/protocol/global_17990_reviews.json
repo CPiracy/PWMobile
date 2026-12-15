@@ -213,7 +213,8 @@
       76
     ],
     "cases": {
-      "normal_book_example": "unrouted"
+      "normal_book_example": "rejected",
+      "mount_spirit_bash": "partial"
     }
   },
   "11276": {

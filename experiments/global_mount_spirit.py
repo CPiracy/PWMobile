@@ -1,7 +1,8 @@
 """Expose the quest reward Mount Spirit in the client's Fairy collection."""
 
+from global_inventory import spend_material
 from global_missions import mission_is_turned_in
-from global_wire import blob, integer, real
+from global_wire import blob, integer, real, scalar_fields
 
 
 OPEN_FAIRY = 247
@@ -12,6 +13,17 @@ SET_BATTLE = 11280
 UPDATE_BATTLE = 11906
 MIN_LEVEL = 30
 GUID = 9308
+LEARN = 10053
+BASH = 4
+BASH_BOOK = 11006
+SKILL_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_mount_spirit_skills (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        mission_id INTEGER NOT NULL,
+        skill_id INTEGER NOT NULL,
+        PRIMARY KEY (character_id, mission_id)
+    )
+"""
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_mount_spirit_fight (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -20,11 +32,51 @@ SCHEMA = """
 """
 
 
-def mount_spirit():
+def learn(database, role_id, mission_id, payload):
+    """Spend one Bash book for the first passive slot of an earned Mount Spirit.
+
+    Args:
+        database: World connection holding an immediate transaction.
+        role_id: Current character.
+        mission_id: Configured unlock quest.
+        payload: Fairy GUID, skill ID and learning type.
+
+    Returns:
+        Changed bag slots and the refreshed roster, or None on refusal.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (ValueError, IndexError):
+        return None
+    if len(fields) != 3 or dict(fields) != {1: GUID, 2: BASH, 3: 0}:
+        return None
+    if not mission_is_turned_in(database, role_id, mission_id) or passive_skill(database, role_id, mission_id):
+        return None
+    slots = spend_material(database, role_id, BASH_BOOK, 1)
+    if slots is None:
+        return None
+    database.execute("""
+        INSERT INTO global_mount_spirit_skills (character_id, mission_id, skill_id) VALUES (?, ?, ?)
+    """, (role_id, mission_id, BASH))
+    return slots, integer(1, 0) + blob(2, mount_spirit(BASH)) + integer(3, 0)
+
+
+def passive_skill(database, role_id, mission_id):
+    """Read the passive slot for this character and quest reward."""
+    row = database.execute("""
+        SELECT skill_id FROM global_mount_spirit_skills WHERE character_id=? AND mission_id=?
+    """, (role_id, mission_id)).fetchone()
+    return row[0] if row else None
+
+
+def mount_spirit(skill=None):
     """Encode the level-one reward with three core and eight passive skill slots.
 
     The client reads every slot and the evolution record even for a newly
     acquired companion with no passive skills or evolution progress.
+
+    Args:
+        skill: Optional first passive skill at level one.
 
     Returns:
         One Fairy record with Attack and the observed starting attributes.
@@ -33,7 +85,8 @@ def mount_spirit():
                 + integer(5, 0) + integer(6, 1) + integer(7, 0) + real(8, 0.871))
     aptitudes = integer(9, 1479) + integer(10, 1465) + integer(11, 992) + integer(12, 1475)
     core = integer(18, 1007) + integer(18, -1) * 2 + integer(19, 1) + integer(19, 0) * 2
-    passive = integer(20, -1) * 8 + integer(21, 0) * 8
+    passive = (integer(20, skill or -1) + integer(20, -1) * 7
+               + integer(21, int(skill is not None)) + integer(21, 0) * 7)
     stats = integer(26, 48) + integer(36, 24) + integer(38, 2000)
     return identity + aptitudes + core + passive + stats + integer(62, 0) * 8 + integer(76, -1) + blob(81, b"")
 
@@ -41,8 +94,8 @@ def mount_spirit():
 def packets(database, role_id, mission_id, message=None, payload=b""):
     """Build collection or selection updates within the caller's transaction.
 
-    Quest completion is the ownership record. Only the Fight choice needs
-    separate persistence. Recall clears that choice without releasing the pet.
+    Quest completion is the ownership record. Recall clears the Fight choice
+    without releasing the pet or forgetting its skills.
 
     Args:
         database: World connection.
@@ -76,6 +129,8 @@ def packets(database, role_id, mission_id, message=None, payload=b""):
               + integer(3, int(active)) + integer(4, 0))
     if message == SET_BATTLE:
         return ((UPDATE_BATTLE, status),)
-    roster = integer(1, 0) + blob(2, mount_spirit()) if owned else b""
+    roster = b""
+    if owned:
+        roster = integer(1, 0) + blob(2, mount_spirit(passive_skill(database, role_id, mission_id)))
     return ((PACK_SIZE, integer(1, 4)), (SYNC_PACK, roster + integer(3, message == ASK_PACK)),
             (UPDATE_BATTLE, status))

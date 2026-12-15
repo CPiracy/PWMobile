@@ -728,6 +728,10 @@
     "message": "FairyLearnSkill",
     "direction": "client_to_server",
     "cases": {
+      "mount_spirit_bash": {
+        "body_hex": ["08 dc 48 10 04 18 00"],
+        "fields": {"companion_guid": 9308, "skill_id": 4, "learn_type": 0}
+      },
       "normal_book_example": {
         "body_hex": ["08 01 10 04 18 00"],
         "fields": {"companion_guid": 1, "skill_id": 4, "learn_type": 0}

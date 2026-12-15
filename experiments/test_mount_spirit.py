@@ -6,6 +6,7 @@ import unittest
 
 from global_game import GlobalGameServer
 from global_wire import integer, scalar_fields
+from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice
 
@@ -33,6 +34,67 @@ class MountSpiritTest(unittest.TestCase):
         """Start the same local quest profile against the test database."""
         factory = partial(GlobalGameServer, mount_spirit_mission=mission)
         return self.serve(quest=QUEST, game_factory=factory, starting_stats=fixture.LAB_STARTING_STATS)
+
+    def test_bash_requires_earned_mount_spirit_and_spends_one_book_across_restart(self):
+        """Keep all eight passive slots and the learning cost in sync after a retry."""
+        quest = QUEST | {"items": [{"item_id": 11006, "quantity": 2}]}
+        bag = {"slots": 4, "items": {"11006": {"max_stack": 10, "bound": True}}}
+        factory = partial(GlobalGameServer, mount_spirit_mission=522)
+        learn = example_body(10053, "mount_spirit_bash")
+
+        def attempt(client, payload):
+            client.send(10053, payload)
+            return [(code, body) for code, body in self.replies(client) if code in (10408, 10397)]
+
+        def check_skills(body):
+            fields = list(scalar_fields(dict(scalar_fields(body))[2]))
+            self.assertEqual([v for k, v in fields if k == 18], [1007, NONE, NONE])
+            self.assertEqual([v for k, v in fields if k == 20], [4] + [NONE] * 7)
+            self.assertEqual([v for k, v in fields if k == 21], [1] + [0] * 7)
+
+        role = None
+        for restart in (False, True):
+            with (self.serve(quest=quest, game_factory=factory, bag=bag,
+                             starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                self.take(client, 10003)
+                if restart:
+                    client.send(11271, integer(1, role))
+                else:
+                    role = self.create(client, "BashOwner")
+                self.replies(client)
+                client.send(10276, integer(1, 1))
+                view = dict(self.replies(client))
+                if restart:
+                    check_skills(view[10397])
+                else:
+                    self.assertEqual(attempt(client, learn), [])
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_role_stats SET level=30 WHERE character_id=?", (role,))
+                    client.send(11257, MISSION)
+                    self.replies(client)
+                    client.send(12895, MISSION)
+                    self.assertIn(10408, dict(self.replies(client)))
+                    for invalid in (example_body(10053, "normal_book_example"), learn[:-1],
+                                    learn + integer(2, 4), learn[:-1] + b"\x01"):
+                        self.assertEqual(attempt(client, invalid), [])
+                    with closing(web.connect()) as db:
+                        db.execute("UPDATE global_bag SET item_id=11550 WHERE character_id=?", (role,))
+                        db.commit()
+                        self.assertEqual(attempt(client, learn), [])
+                        db.execute("UPDATE global_bag SET item_id=11006 WHERE character_id=?", (role,))
+                        db.commit()
+                        db.execute("""CREATE TRIGGER reject_bash BEFORE INSERT ON global_mount_spirit_skills
+                                      BEGIN SELECT RAISE(ABORT, 'blocked'); END""")
+                        self.assertEqual(attempt(client, learn), [])
+                        self.assertEqual(db.execute("SELECT quantity FROM global_bag").fetchone()[0], 2)
+                        db.execute("DROP TRIGGER reject_bash")
+                    packets = attempt(client, learn)
+                    self.assertEqual([code for code, _ in packets], [10408, 10397])
+                    check_skills(packets[1][1])
+                self.assertEqual(attempt(client, learn), [])
+                with closing(web.connect()) as db:
+                    self.assertEqual(db.execute("SELECT quantity FROM global_bag").fetchone()[0], 1)
 
     def test_receive_select_and_recall_after_relogin(self):
         """Require the level, the completed quest and the owned GUID for Fight."""

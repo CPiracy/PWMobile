@@ -295,6 +295,26 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.database.row_factory = None
         self.bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
 
+    def test_member_can_leave_while_last_member_waits_for_pending_reward(self):
+        self.prepare_storage()
+        with self.database:
+            self.database.execute("INSERT INTO local_guilds VALUES (9, 'East', 1)")
+            self.database.executemany("""
+                INSERT INTO local_guild_relationships (guild_id, character_id, accepted) VALUES (9, ?, 1)
+            """, [(1,), (2,)])
+        lot = self.reward(exclusive=True)
+        self.database.row_factory = sqlite3.Row
+        with self.database:
+            local_guild.leave(self.database, local_guild.membership(self.database, 2), 2)
+        self.assertIsNone(local_guild.membership(self.database, 2))
+        leader = local_guild.membership(self.database, 1)
+        with self.assertRaisesRegex(RuleError, "guild_auction_pending"), self.database:
+            local_guild.leave(self.database, leader, 1)
+        self.assertTrue(close_bid_lot(self.database, lot, lambda: 200, initial=0, viewer_id=1, bag=self.bag))
+        with self.database:
+            local_guild.leave(self.database, leader, 1)
+        self.assertIsNone(local_guild.membership(self.database, 1))
+
     def test_unsold_public_reward_waits_for_space_in_original_guild_storage(self):
         self.prepare_storage()
         with self.database:

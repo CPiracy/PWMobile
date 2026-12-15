@@ -10327,13 +10327,24 @@ class GlobalGameTest(unittest.TestCase):
                                                       71001, game.bag, 90, 200, exclusive=False, world_duration=600)
 
         with serve() as (web, game):
-            web.clock = lambda: 15000
             token = login()
             path = f"/characters/{leader}/guild-storage"
+
+            def dissolve():
+                return request(web.server_port, "POST", "/world/guild", token, {"action": "leave"})
+
+            for now in (160, 200, 14399, 14400, 14999):
+                web.clock = lambda: now
+                status, state = request(web.server_port, "GET", path, token)
+                self.assertEqual(status, 200, state)
+                self.assertFalse(state["storage"]["items"])
+                self.assertEqual(dissolve(), (409, {"error": "guild_auction_pending"}))
+            web.clock = lambda: 15000
             status, state = request(web.server_port, "GET", path, token)
             self.assertEqual(status, 200, state)
             stack, = state["storage"]["items"]
             self.assertEqual(stack["item_id"], 71001)
+            self.assertEqual(dissolve(), (409, {"error": "guild_storage_not_empty"}))
             body = {"action": "withdraw", "guid": stack["guid"]}
             status, state = request(web.server_port, "POST", path, token, body)
             self.assertEqual(status, 200, state)
@@ -10341,6 +10352,7 @@ class GlobalGameTest(unittest.TestCase):
             status, state = request(web.server_port, "GET", path, token)
             self.assertEqual(status, 200, state)
             self.assertFalse(state["storage"]["items"])
+            self.assertEqual(dissolve()[0], 200)
 
     def test_guild_storage_moves_one_stack_and_rechecks_withdrawal_after_reentry(self):
         """Keep a guild stack intact across revocation, restart, transfer and departure."""

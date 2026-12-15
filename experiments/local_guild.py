@@ -324,7 +324,7 @@ def leave(database, current, character_id):
         character_id: Local character leaving the guild.
 
     Raises:
-        local_rules.RuleError: The guild still has other members or stored supplies.
+        local_rules.RuleError: The guild still has members, unsettled rewards or stored supplies.
     """
     guild_id = current["id"]
     if character_id == current["leader_id"]:
@@ -332,6 +332,16 @@ def leave(database, current, character_id):
             SELECT 1 FROM local_guild_relationships WHERE guild_id = ? AND accepted = 1 AND character_id <> ?
         """, (guild_id, character_id)).fetchone()
         require(other is None, "guild_has_members")
+        auctions = database.execute("""
+            SELECT 1 FROM sqlite_master WHERE type='table' AND name='lab_auction_event_rewards'
+        """).fetchone()
+        if auctions:
+            pending = database.execute("""
+                SELECT 1 FROM lab_auction_event_rewards e
+                JOIN lab_auction_bid_lots l ON l.id = e.lot_id
+                WHERE e.guild_id = ? AND l.closed_at IS NULL LIMIT 1
+            """, (guild_id,)).fetchone()
+            require(pending is None, "guild_auction_pending")
         stack = database.execute("SELECT 1 FROM global_guild_storage WHERE guild_id = ? LIMIT 1", (guild_id,))
         require(storage_quantity(database, guild_id) == 0 and stack.fetchone() is None, "guild_storage_not_empty")
         database.execute("DELETE FROM local_guilds WHERE id = ?", (guild_id,))

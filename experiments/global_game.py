@@ -12711,6 +12711,8 @@ class GlobalGameServer(ThreadingTCPServer):
             for actor in defeated:
                 if (shared_target := shared.get(actor.server_id)) is not None:
                     owner, party_id = owners.get(actor.server_id, (role_id, None))
+                    if shared_target.min_solo_drop_level and role["level"] < shared_target.min_solo_drop_level:
+                        continue
                     for reward in shared_target.draw_victory_drops():
                         item = self.bag.items[reward.item_id]
                         drop = place_ground_drop(database, owner, scene, reward.item_id, item.pickup_bound,

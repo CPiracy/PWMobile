@@ -241,6 +241,7 @@ class CombatTarget:
     victory_drop: VictoryDrop | None = None
     shared_respawn_ids: range | None = None
     victory_drop_pool: VictoryDropPool | None = None
+    min_solo_drop_level: int = 0
 
     def victory_drop_options(self):
         """List the possible item rewards for validation at startup."""
@@ -421,7 +422,7 @@ def parse_combat(profile, scenes, missions):
     respawn_ranges = {}
     optional = {"requires_mission", "requires_defeated", "experience", "practice_counter_damage",
                 "practice_counter_buff", "shared_respawn_ms", "shared_corpse_ms", "victory_drop",
-                "shared_respawn_ids", "victory_drop_pool", "victory_drop_pool_id"}
+                "shared_respawn_ids", "victory_drop_pool", "victory_drop_pool_id", "min_solo_drop_level"}
     for entry in profile["targets"]:
         if (not isinstance(entry, dict)
                 or entry.keys() - optional != {"scene_class", "server_id", "hp"}
@@ -480,6 +481,10 @@ def parse_combat(profile, scenes, missions):
         victory_drop = None
         victory_drop_pool = None
         drop_sources = entry.keys() & {"victory_drop", "victory_drop_pool", "victory_drop_pool_id"}
+        minimum = entry.get("min_solo_drop_level", 0)
+        if "min_solo_drop_level" in entry and (
+                not positive_item_integer(minimum) or not drop_sources or scene.party_ground_loot):
+            raise ValueError("A solo reward level requires an individual drop and a positive threshold")
         if len(drop_sources) > 1:
             raise ValueError("A target can configure only one victory drop source")
         if drop_sources and (
@@ -500,7 +505,7 @@ def parse_combat(profile, scenes, missions):
                 raise ValueError("Combat target requires an unknown victory drop pool")
             victory_drop_pool = victory_drop_pools[pool_id]
         targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter,
-                                    respawn_ms, buff, corpse_ms, victory_drop, respawn_ids, victory_drop_pool)
+                                    respawn_ms, buff, corpse_ms, victory_drop, respawn_ids, victory_drop_pool, minimum)
     phases = {}
     for (scene_class, server_id), target in targets.items():
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]

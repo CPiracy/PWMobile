@@ -42,6 +42,23 @@ def _craft_sources(manifest, profile):
                         "weight": recipe.byproduct.chance}
 
 
+def _exchange_sources(daily, bag, item, level, *, quantity=None):
+    """Limit a one-time grant to its quantity, allowing repeated drops from respawning targets."""
+    if not daily or item not in bag.items:
+        return
+    reward = bag.items[item]
+    if not reward.wallet_credit or not reward.min_level <= level <= reward.max_level:
+        return
+    currency, amount = reward.wallet_credit
+    for key, offer in daily.offers.items():
+        if offer.currency != currency or level < offer.min_level or amount <= 0:
+            continue
+        units = (offer.price + amount - 1) // amount
+        if quantity is None or quantity >= units:
+            yield {"name": f"Exchange {key} via {units} units of {item}",
+                   "item_id": offer.item_id, "requires": [item]}
+
+
 def _profile_sources(manifest, bag, missions, shop, victories, daily):
     if bag and bag.reward_box:
         box = bag.reward_box
@@ -59,17 +76,8 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
             unlocked.add(mission.mission_id)
         for item, quantity in mission.items:
             yield {"name": f"Mission {mission.mission_id}", "item_id": item, "available": available}
-            if not available or not daily or item not in bag.items:
-                continue
-            reward = bag.items[item]
-            level = manifest.get("level", 1)
-            if not reward.wallet_credit or not reward.min_level <= level <= reward.max_level:
-                continue
-            currency, value = reward.wallet_credit
-            for key, offer in daily.offers.items():
-                if offer.currency == currency and level >= offer.min_level and value * quantity >= offer.price:
-                    yield {"name": f"Exchange {key} via mission {mission.mission_id}",
-                           "item_id": offer.item_id, "requires": [item]}
+            if available:
+                yield from _exchange_sources(daily, bag, item, manifest.get("level", 1), quantity=quantity)
     if shop is None:
         return
     vendor = parse_shop(shop, bag)
@@ -166,7 +174,12 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
             rewards = [target["victory_drop"]["item_id"]]
         else:
             continue
-        sources.extend({"item_id": item, "name": name, "available": key in active} for item in rewards)
+        level = manifest.get("level", 1)
+        available = key in active and level >= target.get("min_solo_drop_level", 0)
+        for item in rewards:
+            sources.append({"item_id": item, "name": name, "available": available})
+            if available and "shared_respawn_ms" in target:
+                sources.extend(_exchange_sources(daily, bag, item, level))
     referenced = set(excluded)
     for source in sources:
         referenced.add(source["item_id"])

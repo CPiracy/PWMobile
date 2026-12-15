@@ -37,7 +37,21 @@ def shared_pools(rules):
     return pools
 
 
-def generate(combat, scenes, models, rules):
+def bounty_rewards(rows):
+    """Select reviewed final-blow poster tiers for individual loot scenes."""
+    rewards = {}
+    for key, poster in ((1, 1255), (3, 1256), (5, 1257), (7, 1258)):
+        if key not in rows:
+            continue
+        row = rows[key]
+        npc, level = row["m_NpcID"], row["m_PlayerMinPerformLevel"]
+        if npc in rewards or npc <= 0 or level <= 0 or poster not in row["m_RewardItem"]:
+            raise ValueError(f"Unexpected bounty reward at row {key}")
+        rewards[npc] = (poster, level)
+    return rewards
+
+
+def generate(combat, scenes, models, rules, *, bounties=None):
     """Return a combat profile with shared pools for independent respawning targets.
 
     Explicit rewards take precedence. An ambiguous estimate for a shared list
@@ -59,6 +73,13 @@ def generate(combat, scenes, models, rules):
         if key not in npcs or npcs[key] not in models:
             raise ValueError(f"Unknown target {key} or NPC model {npcs.get(key)}")
         pool_id, kind, level = models[npcs[key]]
+        if bounties and npcs[key] in bounties:
+            if pool_id > 0 or scenes[key[0]].party_ground_loot:
+                raise ValueError(f"Expected a solo bounty without an ordinary pool for {key}")
+            poster, threshold = bounties[npcs[key]]
+            target["victory_drop"] = {"item_id": poster, "quantity": 1}
+            target["min_solo_drop_level"] = threshold
+            continue
         boss_key = str(npcs[key])
         if boss_key in rules.get("boss_pools", {}):
             pool_id = rules["boss_pools"][boss_key]
@@ -86,7 +107,22 @@ def main():
     for name in ("combat", "rules", "npc-table", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--scene", type=Path, required=True, action="append")
+    parser.add_argument("--bounty-apk", type=Path, help="Local JD APK for solo final-hit poster rewards")
+    parser.add_argument("--bounty-schema", type=Path, help="Local table schema for the same client")
     args = parser.parse_args()
+    if bool(args.bounty_apk) != bool(args.bounty_schema):
+        parser.error("--bounty-apk and --bounty-schema must be supplied together")
+    bounties = None
+    if args.bounty_apk:
+        from zipfile import ZipFile
+        import UnityPy
+        from inspect_dungeon_catalog import read_table
+        from probe_resources import BUNDLE_PATH
+
+        with ZipFile(args.bounty_apk) as apk:
+            archive = UnityPy.load(apk.read(BUNDLE_PATH))
+        schema = args.bounty_schema.read_text(encoding="utf-8-sig")
+        bounties = bounty_rewards(read_table(archive, schema, "BountyHunterRefresh", "JD")[0])
     scenes = {}
     for path in args.scene:
         scene = load_scene(path)
@@ -96,7 +132,7 @@ def main():
     with args.npc_table.open(encoding="utf-8-sig", newline="") as stream:
         models = read_models(stream)
     result = generate(json.loads(args.combat.read_text(encoding="utf-8")), scenes, models,
-                      json.loads(args.rules.read_text(encoding="utf-8")))
+                      json.loads(args.rules.read_text(encoding="utf-8")), bounties=bounties)
     with args.output.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(result, stream, sort_keys=True, indent=2)
         stream.write("\n")

@@ -135,7 +135,7 @@ from global_homestead import (
 )
 from global_inventory import (
     AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE,
-    AUTO_USE_HONOR, AUTO_USE_INGOTS,
+    AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_MANUAL_PAGES,
     AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
@@ -1853,6 +1853,7 @@ class BackpackSort:
     runes: bytes | None = None
     study: bytes | None = None
     temper: bytes | None = None
+    manual: bytes | None = None
     kitbag_slots: dict = field(default_factory=dict)
 
 
@@ -3461,10 +3462,8 @@ class GameHandler(BaseRequestHandler):
                         if role["level"] >= profile.min_role_level:
                             with closing(self.server.world.connect()) as database:
                                 database.execute("BEGIN")
-                                level = global_meridians.manual_level(database, self.role_id, profile)
-                                if level:
-                                    active = global_meridians.active_slots(database, self.role_id, profile)
-                                    snapshot = global_meridians.sync_payload(profile, active, level=level)
+                                snapshot = global_meridians.manual_snapshot(
+                                    database, self.role_id, profile, sync_type=global_meridians.INITIAL_SYNC)
                         self.reply(global_meridians.SYNC, snapshot)
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
@@ -6549,6 +6548,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet(result.balances, contribution=result.contribution, pills=result.pills)
         if result.reputation is not None:
             self.reply(global_reputation.SYNC, result.reputation)
+        if result.manual is not None:
+            self.reply(global_meridians.SYNC, result.manual)
         if result.temper is not None:
             self.reply(ARTIFACT_SYNC_DATA, result.temper)
         if result.study is not None:
@@ -6616,6 +6617,9 @@ class GameHandler(BaseRequestHandler):
         runes_changed = False
         study_changed = False
         temper_changed = False
+        pages_changed = False
+        recycled_pages = 0
+        manual = self.server.meridians
         artifacts = self.server.artifacts
         contribution = None
         now = self.server.world.clock()
@@ -6624,6 +6628,19 @@ class GameHandler(BaseRequestHandler):
                 break
             item = self.server.bag.items.get(stack.item_id)
             if not item or (item.auto_use_category is not None and item.auto_use_category not in categories):
+                continue
+            if manual and stack.item_id == manual.page_item_id:
+                if AUTO_USE_MANUAL_PAGES in categories:
+                    count = global_meridians.collect_pages(database, role, manual, item, stack.quantity)
+                    if count:
+                        slots.update(consume_item_stack(database, role["id"], slot, stack, count))
+                        pages_changed = True
+                    elif (manual.page_salvage and role["level"] >= manual.min_role_level
+                          and item.min_level <= role["level"] <= item.max_level
+                          and global_meridians.manual_level(database, role["id"], manual)
+                          == len(global_meridians.PAGE_COSTS)):
+                        slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
+                        recycled_pages += stack.quantity
                 continue
             if artifacts and stack.item_id in artifacts.temper:
                 if AUTO_USE_ARTIFACT_SHARDS in categories and item.min_level <= role["level"] <= item.max_level:
@@ -6688,6 +6705,17 @@ class GameHandler(BaseRequestHandler):
                 if balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
                     raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
+        if recycled_pages:
+            reward_id, per_page = manual.page_salvage
+            amount = recycled_pages * per_page
+            if amount > MAX_ITEM_INTEGER:
+                raise sqlite3.IntegrityError("Manual salvage exceeds the item limit")
+            added = add_items(database, role["id"], self.server.bag, reward_id, amount)
+            if added is None:
+                raise sqlite3.IntegrityError("Manual salvage does not fit in the bag")
+            slots.update(added)
+        if pages_changed:
+            result.manual = global_meridians.manual_snapshot(database, role["id"], manual)
         if temper_changed:
             result.temper = artifacts.sync_snapshot(database, role["id"])
         if study_changed:
@@ -7098,6 +7126,10 @@ class GameHandler(BaseRequestHandler):
         if "reputation_update" in role.keys():
             self.publish_bag_slots(slots)
             self.reply(global_reputation.SYNC, role["reputation_update"])
+            return
+        if "manual_update" in role.keys():
+            self.publish_bag_slots(slots)
+            self.reply(global_meridians.SYNC, role["manual_update"])
             return
         if "rune_update" in role.keys():
             self.publish_bag_slots(slots)
@@ -10568,9 +10600,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(global_starplate.STARPLATE_WEEKLY_FEED_SCHEMA)
             if self.meridians is not None:
                 database.execute(global_meridians.SCHEMA)
-                if self.meridians.upgrade_cost is not None or self.meridians.learn_material_id is not None:
+                if self.meridians.page_item_id is not None:
+                    database.execute(global_meridians.PAGE_SCHEMA)
+                if (self.meridians.page_item_id is not None or self.meridians.upgrade_cost is not None
+                        or self.meridians.learn_material_id is not None):
                     database.execute(global_meridians.MANUAL_RANK_SCHEMA)
-                if self.meridians.learn_material_id is not None:
+                if self.meridians.learn_material_id is not None or self.meridians.page_item_id is not None:
                     database.execute(global_meridians.MANUAL_LEARNING_SCHEMA)
             if self.kitbag_items is not None:
                 oversized = database.execute("SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1",
@@ -14845,7 +14880,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 additional_items = additional_items | {box.item_id}
             if self.pneuma:
                 additional_items = additional_items | {global_pneuma.SNOWFOX_ITEM}
-            prepared = item_for_use(database, role, self.bag, guid, count, additional_item_ids=additional_items)
+            page = self.meridians.page_item_id if self.meridians else None
+            prepared = item_for_use(database, role, self.bag, guid, count, additional_item_ids=additional_items,
+                                    batch_item_id=page)
             if prepared is None:
                 return None
             slot, stack, item = prepared
@@ -14853,6 +14890,17 @@ class GlobalGameServer(ThreadingTCPServer):
                 if stack.quantity == 1:
                     return dict(role, reward_box_guid=guid), {}, item, {}
                 return None
+            if stack.item_id == page:
+                try:
+                    if global_meridians.collect_pages(database, role, self.meridians, item, count) != count:
+                        database.rollback()
+                        return None
+                    slots = consume_item_stack(database, role_id, slot, stack, count)
+                    update = global_meridians.manual_snapshot(database, role_id, self.meridians)
+                    return dict(role, manual_update=update), slots, item, {}
+                except sqlite3.IntegrityError:
+                    database.rollback()
+                    return None
             if item.exp_rune_card is not None:
                 formation = self.card_formation
                 try:

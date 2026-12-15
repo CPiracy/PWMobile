@@ -28,6 +28,7 @@ AUTO_USE_REPUTATION = 12
 AUTO_USE_INGOTS = 13
 AUTO_USE_A_SHARDS = 14
 AUTO_USE_ARTIFACT_SHARDS = 15
+AUTO_USE_MANUAL_PAGES = 18
 MERGE_ITEM = 12172
 USE_ITEM = 10894
 OPEN_REWARD_BOX = 10598
@@ -493,7 +494,8 @@ def backpack_sort_request(payload):
             or not categories <= {AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_CONTRIBUTION,
                                    AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
                                    AUTO_USE_DRAGON_TREASURE, AUTO_USE_REPUTATION, AUTO_USE_INGOTS,
-                                   AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, global_study_bag.CATEGORY}):
+                                   AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_MANUAL_PAGES,
+                                   global_study_bag.CATEGORY}):
         return None
     return categories, options[4] == 1
 
@@ -699,7 +701,7 @@ def owned_bag_stack(database, role_id, guid):
     return None
 
 
-def item_for_use(database, role, profile, guid, count, *, additional_item_ids=()):
+def item_for_use(database, role, profile, guid, count, *, additional_item_ids=(), batch_item_id=None):
     """Return a selected backpack stack with an eligible use effect.
 
     Args:
@@ -709,6 +711,7 @@ def item_for_use(database, role, profile, guid, count, *, additional_item_ids=()
         guid: Requested stack GUID.
         count: Quantity to use from the stack.
         additional_item_ids: Profile-owned item IDs with a separate authored use effect.
+        batch_item_id: Optional profile item with a batch effect handled by the caller.
 
     Returns:
         Slot, stack, and effect rule, or None if the request is ineligible.
@@ -719,6 +722,8 @@ def item_for_use(database, role, profile, guid, count, *, additional_item_ids=()
     item = profile.items.get(stack.item_id)
     if item is None or not item.min_level <= role["level"] <= item.max_level or not 0 < count <= stack.quantity:
         return None
+    if stack.item_id == batch_item_id:
+        return slot, stack, item
     if (profile.chat_frame and stack.item_id == CHAT_FRAME_ITEM) or stack.item_id in additional_item_ids:
         return (slot, stack, item) if count == 1 else None
     if (item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None

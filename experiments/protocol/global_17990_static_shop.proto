@@ -33,5 +33,6 @@ message RoleSilverBalance {
   optional int32 bounty_orders = 80;
   optional int32 servant_dust = 85;
   optional int32 zhenbao_coin = 112;
+  optional int64 divinity = 125;
   optional int32 ged_coin = 143;
 }

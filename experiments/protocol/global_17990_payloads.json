@@ -1007,6 +1007,10 @@
         "body_hex": ["08 01 50 90 4e 78 95 4e"],
         "fields": {"object_id": 1, "silver_coin": 10000, "skill_soul": 10005}
       },
+      "sorted_divinity_and_spirit": {
+        "body_hex": ["08 01 78 90 4e e8 07 b8 17"],
+        "fields": {"object_id": 1, "skill_soul": 10000, "divinity": 3000}
+      },
       "sort_contribution_cap": {
         "body_hex": ["08 01 50 97 4e 80 02 ff ff ff ff 07"],
         "fields": {"object_id": 1, "silver_coin": 10007, "guild_contribution": 2147483647}

@@ -12105,6 +12105,80 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10408)
             self.assertEqual(self.take(client, 12432), {1: role, 53: 302})
 
+    def test_divinity_and_spirit_share_sort_selection_but_not_their_balances(self):
+        """Keep both resources and both stacks atomic even at a 64-bit Divinity limit."""
+        from global_item_data import backpack_from_tables
+
+        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+                  + "".join(f"{key}\t9999\t1\t{9 if key == 6800 else 1}\t999\t-1\t0\t-1\t-1\t1\n" for key in (6800, 863)))
+        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
+                "6800\t4753\t0\t1\t1000\t0\t-1\t2\n863\t4025\t0\t1\t5000\t0\t-1\t2\n")
+        for table, content in (("CommonItem", common), ("UsableItem", uses)):
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        bag = backpack_from_tables(self.directory, {"slots": 4, "items": {"6800": {"bound": True},
+                                                                          "863": {"bound": True}}})
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        sort = example_body(10562, "sort_silver_and_spirit")
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "Divinity")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 12432)
+            self.assertTrue(game.grant_item("local", role, 863, 1))
+            self.take(client, 10408)
+            self.assertTrue(game.grant_item("local", role, 6800, 3))
+            guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+            use = integer(1, 0) + integer(2, guid) + integer(3, 1)
+            with closing(web.connect()) as db:
+                with db:
+                    db.execute("UPDATE global_role_stats SET level=8")
+                client.send(10894, use)
+                client.send(10562, sort)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 15: 5000})
+                self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")), {6800: 3})
+                self.assertTrue(game.grant_item("local", role, 863, 1))
+                self.take(client, 10408)
+                with db:
+                    db.execute("UPDATE global_role_stats SET level=9")
+                client.send(10894, use)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 125: 1000})
+                with db:
+                    db.execute("UPDATE global_roles SET divinity=?", (2**63 - 1,))
+                client.send(10894, use)
+                client.send(10562, sort)
+                self.flush_commands(client)
+                self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")), {6800: 2, 863: 1})
+                with db:
+                    db.execute("UPDATE global_roles SET divinity=1000")
+                db.execute("""CREATE TRIGGER skip_divinity BEFORE UPDATE OF divinity ON global_roles
+                              BEGIN SELECT RAISE(IGNORE); END""")
+                client.send(10562, sort)
+                self.flush_commands(client)
+                self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")), {6800: 2, 863: 1})
+                self.assertEqual(tuple(db.execute("SELECT skill_soul, divinity FROM global_roles").fetchone()),
+                                 (5000, 1000))
+                db.execute("DROP TRIGGER skip_divinity")
+                client.send(10562, sort)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take_body(client, 12432), example_body(12432, "sorted_divinity_and_spirit"))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, level=9)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            restored = self.take(client, 12432)
+            self.assertEqual((restored[15], restored[125]), (10000, 3000))
+
     def test_sort_redeems_only_selected_spirit_pills_and_rolls_back_both_balances(self):
         """Use table categories and script IDs together, preserving ineligible stacks."""
         from global_item_data import backpack_from_tables
@@ -12113,7 +12187,7 @@ class GlobalGameTest(unittest.TestCase):
                  (917, 4025, -1, 1000, 0), (6800, 4753, 2, 1000, 0))
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
                   "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
-                  + "".join(f"{row[0]}\t9999\t1\t1\t999\t-1\t0\t-1\t-1\t1\n" for row in items))
+                  + "".join(f"{row[0]}\t9999\t1\t{9 if row[0] == 6800 else 1}\t999\t-1\t0\t-1\t-1\t1\n" for row in items))
         uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
                 + "".join(f"{key}\t{script}\t0\t1\t{a}\t{b}\t-1\t{category}\n"
                           for key, script, category, a, b in items))

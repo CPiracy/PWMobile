@@ -21,6 +21,7 @@ DRAGON_TREASURE_SCRIPT = "4813"
 BOUNTY_SCRIPT = "289"
 REPUTATION_SCRIPT = "265"
 SPIRIT_PILL_SCRIPT = "4025"
+DIVINITY_PILL_SCRIPT = "4753"
 FASHION_ITEM_SCRIPT = "221"
 ITEM_WALLET_CURRENCIES = {"0", "1", "2", "3", "4"}
 
@@ -184,8 +185,10 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         elif (key in usable and usable[key]["CoolDownId"] == "-1"
               and (usable[key]["ScriptId"] == SPIRIT_PILL_SCRIPT
-                   or (usable[key]["ScriptId"] == REPUTATION_SCRIPT and usable[key]["UseParamB"] == "0"))):
-            resource = "reputation" if usable[key]["ScriptId"] == REPUTATION_SCRIPT else "skill_soul"
+                   or (usable[key]["ScriptId"] in (REPUTATION_SCRIPT, DIVINITY_PILL_SCRIPT)
+                       and usable[key]["UseParamB"] == "0"))):
+            resource = {SPIRIT_PILL_SCRIPT: "skill_soul", DIVINITY_PILL_SCRIPT: "divinity",
+                        REPUTATION_SCRIPT: "reputation"}[usable[key]["ScriptId"]]
             amount = int(usable[key]["UseParamA"])
             if not positive_item_integer(amount):
                 raise ValueError(f"Invalid {resource} amount")

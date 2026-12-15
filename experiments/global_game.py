@@ -476,6 +476,9 @@ NO_TRANSFORMATION = -1
 CREATE_PLAYER_AIRCRAFT_FIELD = 47
 NO_TEAM_BIND_PARENT = -1
 SKILL_SOUL_FIELD = 15
+DIVINITY_FIELD = 125
+PILL_LIMITS = {"skill_soul": MAX_ITEM_INTEGER, "divinity": MAX_BALANCE}
+PILL_FIELDS = {"skill_soul": SKILL_SOUL_FIELD, "divinity": DIVINITY_FIELD}
 SORT_AUTO_USE_SLOT_LIMIT = 30
 PHYSICAL_ATTACK_FIELD = 39
 ROLE_VIEW_ATTACK_ATTRIBUTES = ((67, "physical_attack_min"), (68, "physical_attack_max"))
@@ -1737,8 +1740,10 @@ def live_attributes(role, limits):
         attributes = attribute_values(role, LIVE_ATTRIBUTES)
     else:
         attributes = attribute_values(role, ((1, "id"), (SKILL_SOUL_FIELD, "skill_soul"), (55, "luck")))
-        if len(attributes) == 1:
-            return None
+    if "divinity" in role.keys() and role["divinity"] is not None:
+        attributes[DIVINITY_FIELD] = role["divinity"]
+    if len(attributes) == 1:
+        return None
     if limits is not None:
         attributes.update({8: limits.max_auto_level, 79: limits.server_level})
     return attributes
@@ -1838,7 +1843,7 @@ class BackpackSort:
     slots: dict = field(default_factory=dict)
     balances: dict = field(default_factory=dict)
     contribution: int | None = None
-    skill_soul: int | None = None
+    pills: dict[str, int] = field(default_factory=dict)
     reputation: bytes | None = None
     pneuma: dict[int | None, bytes] = field(default_factory=dict)
 
@@ -3869,7 +3874,7 @@ class GameHandler(BaseRequestHandler):
         remaining = balance - upgrade.silver_cost
         save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
         if upgrade.spirit_cost:
-            self.server.save_skill_soul(database, self.role_id, spirit)
+            self.server.save_pill_balance(database, self.role_id, "skill_soul", spirit)
         save_practice_skill_rank(database, self.role_id, skill)
         attributes = {1: self.role_id, WALLET_FIELDS[SILVER_COIN]: remaining}
         if upgrade.spirit_cost:
@@ -4941,19 +4946,19 @@ class GameHandler(BaseRequestHandler):
         self.reply(lab_test_recharges.SYNC_WEEKLY_REWARD, lab_test_recharges.weekly_packet(snapshot))
         self.weekly_recharge_start = week
 
-    def publish_wallet(self, balances, *, contribution=None, skill_soul=None):
+    def publish_wallet(self, balances, *, contribution=None, pills=None):
         """Publish the role's current wallet and optional Contribution balance.
 
         Args:
             balances: Current amounts keyed by the wallet currency type.
             contribution: Optional shared Contribution amount.
-            skill_soul: Optional updated Spirit balance.
+            pills: Optional updated Spirit and Divinity balances.
         """
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         if contribution is not None:
             fields[GUILD_CONTRIBUTION_FIELD] = contribution
-        if skill_soul is not None:
-            fields[SKILL_SOUL_FIELD] = skill_soul
+        if pills:
+            fields.update((tag, pills[name]) for name, tag in PILL_FIELDS.items() if name in pills)
         self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
 
     def publish_market_stall(self, market):
@@ -6502,8 +6507,8 @@ class GameHandler(BaseRequestHandler):
             record("game_bag_sort_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         self.publish_bag_slots(result.slots)
-        if result.balances or result.contribution is not None or result.skill_soul is not None:
-            self.publish_wallet(result.balances, contribution=result.contribution, skill_soul=result.skill_soul)
+        if result.balances or result.contribution is not None or result.pills:
+            self.publish_wallet(result.balances, contribution=result.contribution, pills=result.pills)
         if result.reputation is not None:
             self.reply(global_reputation.SYNC, result.reputation)
         for update in result.pneuma.values():
@@ -6526,7 +6531,7 @@ class GameHandler(BaseRequestHandler):
                    AUTO_USE_HONOR: HONOR_COIN, AUTO_USE_BOUNTY: BOUNTY_ORDERS, AUTO_USE_DRAGON_TREASURE: GED_COIN}
         selected = {mapping[key] for key in categories if key in mapping}
         slots, balances = result.slots, result.balances
-        contribution = skill_soul = None
+        contribution = None
         now = self.server.world.clock()
         for slot, stack in load_bag(database, role["id"]).items():
             item = self.server.bag.items.get(stack.item_id)
@@ -6535,10 +6540,10 @@ class GameHandler(BaseRequestHandler):
             is_contribution = (item.restore_resource == "contribution" and AUTO_USE_CONTRIBUTION in categories
                                and self.server.starting_contribution is not None)
             is_reputation = item.restore_resource == "reputation" and AUTO_USE_REPUTATION in categories
-            is_spirit = item.restore_resource == "skill_soul" and AUTO_USE_SPIRIT in categories
+            is_pill = item.restore_resource in PILL_FIELDS and AUTO_USE_SPIRIT in categories
             is_shard = (self.server.pneuma and item.restore_resource == "pneuma_shards"
                         and item.auto_use_category in categories)
-            if not (is_shard or is_spirit or is_contribution or is_reputation
+            if not (is_shard or is_pill or is_contribution or is_reputation
                     or (item.wallet_credit and item.wallet_credit[0] in selected)):
                 continue
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
@@ -6555,12 +6560,13 @@ class GameHandler(BaseRequestHandler):
                 if update is None:
                     continue
                 result.reputation = update
-            elif is_spirit:
-                if skill_soul is None:
-                    skill_soul = role["skill_soul"] or 0
-                skill_soul += item.restore_amount * stack.quantity
-                if skill_soul > MAX_ITEM_INTEGER:
-                    raise sqlite3.IntegrityError("Sorted Spirit exceeds the role limit")
+            elif is_pill:
+                resource = item.restore_resource
+                current = result.pills.get(resource, role[resource] or 0)
+                amount = current + item.restore_amount * stack.quantity
+                if amount > PILL_LIMITS[resource]:
+                    raise sqlite3.IntegrityError("Sorted pills exceed the role limit")
+                result.pills[resource] = amount
             elif is_contribution:
                 if contribution is None:
                     contribution = contribution_balance(database, role["id"], self.server.starting_contribution)
@@ -6582,9 +6588,9 @@ class GameHandler(BaseRequestHandler):
             save_wallet_balance(database, role["id"], currency, balance)
         if contribution is not None:
             save_craft_contribution(database, role["id"], contribution)
-        if skill_soul is not None:
-            self.server.save_skill_soul(database, role["id"], skill_soul)
-        result.contribution, result.skill_soul = contribution, skill_soul
+        for resource, amount in result.pills.items():
+            self.server.save_pill_balance(database, role["id"], resource, amount)
+        result.contribution = contribution
 
     def merge_bag_item(self, payload):
         """Merge the selected stack with a compatible stack owned by this role.
@@ -7047,8 +7053,8 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(slots)
         if resource == "vigor":
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: role[resource]}))
-        elif resource == "skill_soul":
-            self.publish_wallet({}, skill_soul=role[resource])
+        elif resource in PILL_FIELDS:
+            self.publish_wallet({}, pills={resource: role[resource]})
         elif resource == "contribution":
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, GUILD_CONTRIBUTION_FIELD: role[resource]}))
         else:
@@ -9434,7 +9440,7 @@ class GameHandler(BaseRequestHandler):
 
 ROLE_COLUMNS = """
 SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance,
-       g.ground_profile, g.scene_class, g.scene_instance, g.skill_soul,
+       g.ground_profile, g.scene_class, g.scene_instance, g.skill_soul, g.divinity,
        COALESCE(s.level, 1) AS level, s.hp, s.max_hp, s.mp, s.max_mp, s.experience,
        s.strength, s.dexterity, s.vitality, s.magic, s.luck
 FROM characters c JOIN global_roles g ON c.id = g.character_id
@@ -10312,6 +10318,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute("ALTER TABLE global_roles ADD COLUMN scene_class INTEGER")
             if "scene_instance" not in columns:
                 database.execute("ALTER TABLE global_roles ADD COLUMN scene_instance INTEGER")
+            if "divinity" not in columns:
+                database.execute("ALTER TABLE global_roles ADD COLUMN divinity INTEGER CHECK (divinity >= 0)")
             if "skill_soul" not in columns:
                 database.execute("""
                     ALTER TABLE global_roles ADD COLUMN
@@ -14674,11 +14682,14 @@ class GlobalGameServer(ThreadingTCPServer):
             return None
 
     @staticmethod
-    def save_skill_soul(database, role_id, amount):
-        """Require one durable Spirit update within the item transaction."""
-        saved = database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?", (amount, role_id))
-        if saved.rowcount != 1:
-            raise sqlite3.IntegrityError("Could not save Spirit")
+    def save_pill_balance(database, role_id, resource, amount):
+        """Require one durable balance update within the item or skill transaction."""
+        statements = {
+            "skill_soul": "UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
+            "divinity": "UPDATE global_roles SET divinity = ? WHERE character_id = ?",
+        }
+        if database.execute(statements[resource], (amount, role_id)).rowcount != 1:
+            raise sqlite3.IntegrityError("Could not save pill balance")
 
     def item_credit(self, database, role, item):
         """Resolve the same balance credit for manual use and automatic sorting."""
@@ -14804,13 +14815,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 return dict(role, reputation_update=update), slots, item, {}
-            if item.restore_resource == "skill_soul":
-                amount = (role["skill_soul"] or 0) + item.restore_amount * count
-                if amount > MAX_ITEM_INTEGER:
+            if item.restore_resource in PILL_FIELDS:
+                resource = item.restore_resource
+                amount = (role[resource] or 0) + item.restore_amount * count
+                if amount > PILL_LIMITS[resource]:
                     return None
                 slots = consume_item_stack(database, role_id, slot, stack, count)
-                self.save_skill_soul(database, role_id, amount)
-                return dict(role, skill_soul=amount), slots, item, {}
+                self.save_pill_balance(database, role_id, resource, amount)
+                return dict(role, **{resource: amount}), slots, item, {}
             if credit is not None:
                 currency, amount = credit
                 balance = wallet_balance(database, role_id, currency, self.wallet_defaults[currency]) + amount * count

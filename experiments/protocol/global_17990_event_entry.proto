@@ -21,3 +21,39 @@ message GuildWarRefusal {}
 
 // CG_GUILD_REQ_ENTER_GUILD_CITY (13059), used to leave the preparation area.
 message GuildCityRequest {}
+
+// GC_DARKSHADOW_SYNC (10044), fields sent by the local season and entry profiles.
+message SoloFloorSnapshot {
+  message Progress {
+    optional int32 layer = 1;
+    optional int32 region = 3;
+  }
+
+  optional int32 mode = 1;
+  optional Progress current = 2;
+  optional Progress best = 3;
+  optional int32 season_id = 4;
+  optional int32 rank_group = 5;
+  optional int32 max_layer_reward = 6;
+}
+
+// GC_DARKSHADOW_DOOR (10358).
+message SoloDoorChoices {
+  message Door {
+    optional int32 region = 1;
+    optional int32 object_id = 2;
+    optional float x = 3;
+    optional float y = 4;
+    optional float z = 5;
+  }
+
+  optional Door first = 1;
+  optional Door second = 2;
+}
+
+// GC_GUILD_WAR_SYNC_SIGN_UP_MEMBERS (12110).
+message GuildWarReadiness {
+  repeated uint64 members = 1 [packed = false];
+  repeated int32 states = 2 [packed = false];
+  optional bool created = 3;
+}

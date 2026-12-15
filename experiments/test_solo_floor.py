@@ -81,7 +81,7 @@ class SoloFloorTest(unittest.TestCase):
                 if not visible:
                     self.assertEqual(updates, [])
                     continue
-                self.assertEqual(len(updates), 1)
+                self.assertEqual(updates, [example_body(10044, "fresh_season")])
                 self.assertEqual(dict(scalar_fields(updates[0])), {
                     1: 18, 2: integer(1, 0), 3: integer(1, 0), 4: 10, 5: 2, 6: 0,
                 })
@@ -181,12 +181,15 @@ class SoloFloorTest(unittest.TestCase):
                 self.take(client, 10003)
                 role = self.create(client, name)
                 self.read_scene(client, role, class_id=3551)
-                self.assertNotIn(10358, self.acknowledge(client, 1, 1))
+                view = self.acknowledge(client, 1, 1)
+                self.assertNotIn(10358, view)
+                self.assertEqual(view[10044], example_body(10044, "first_floor"))
             a.send(12933, example_body(12933, "first_door"))
             self.assertNotIn(10954, dict(self.replies(a)))
             a.send(12890, attack)
             packets = self.replies(a)
             doors = dict(packets)[10358]
+            self.assertEqual(doors, example_body(10358, "two_destinations"))
             actors = [dict(scalar_fields(dict(scalar_fields(body))[1])) for msg, body in packets if msg == 10870]
             self.assertEqual([(actor[1], actor[2]) for actor in actors], [(901, 1001), (902, 1002)])
             self.assertEqual([(i, dict(scalar_fields(body))[1]) for i, body in scalar_fields(doors)],

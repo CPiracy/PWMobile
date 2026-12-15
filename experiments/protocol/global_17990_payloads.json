@@ -937,5 +937,93 @@
         "fields": {}
       }
     }
+  },
+  "10044": {
+    "message": "SoloFloorSnapshot",
+    "direction": "server_to_client",
+    "cases": {
+      "fresh_season": {
+        "body_hex": [
+          "08 12 12 02 08 00 1a 02 08 00 20 0a 28 02 30 00"
+        ],
+        "fields": {
+          "mode": 18,
+          "current": {
+            "layer": 0
+          },
+          "best": {
+            "layer": 0
+          },
+          "season_id": 10,
+          "rank_group": 2,
+          "max_layer_reward": 0
+        }
+      },
+      "first_floor": {
+        "body_hex": [
+          "08 01 12 04 08 01 18 01"
+        ],
+        "fields": {
+          "mode": 1,
+          "current": {
+            "layer": 1,
+            "region": 1
+          }
+        }
+      }
+    }
+  },
+  "10358": {
+    "message": "SoloDoorChoices",
+    "direction": "server_to_client",
+    "cases": {
+      "two_destinations": {
+        "body_hex": [
+          "0a 14 08 02 10 85 07 1d 85 6b 4e 43 25 44 bb a1 43 2d 00 00 49 43 12 14 08 07 10 86 07 1d 85 6b 4e 43 25 44 bb a1 43 2d 00 00 49 43"
+        ],
+        "fields": {
+          "first": {
+            "region": 2,
+            "object_id": 901,
+            "x": 206.42,
+            "y": 323.463,
+            "z": 201.0
+          },
+          "second": {
+            "region": 7,
+            "object_id": 902,
+            "x": 206.42,
+            "y": 323.463,
+            "z": 201.0
+          }
+        }
+      }
+    }
+  },
+  "12110": {
+    "message": "GuildWarReadiness",
+    "direction": "server_to_client",
+    "cases": {
+      "initial_army": {
+        "body_hex": [
+          "08 01 08 02 08 03 08 04 08 05 08 06 08 07 08 08 08 09 08 0a 08 0b 08 0c 08 0d 08 0e 08 0f 08 10 08 11 08 12 10 01 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 18 01"
+        ],
+        "fields": {
+          "members": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+          "states": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "created": true
+        }
+      },
+      "second_declines": {
+        "body_hex": [
+          "08 01 08 02 08 03 08 04 08 05 08 06 08 07 08 08 08 09 08 0a 08 0b 08 0c 08 0d 08 0e 08 0f 08 10 08 11 08 12 10 01 10 02 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 10 00 18 00"
+        ],
+        "fields": {
+          "members": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+          "states": [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "created": false
+        }
+      }
+    }
   }
 }

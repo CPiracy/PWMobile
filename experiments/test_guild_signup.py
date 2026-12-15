@@ -95,6 +95,9 @@ class GuildSignupTest(unittest.TestCase):
             self.assertEqual(send(2), [])
             self.assertEqual(send(1, 12674, example_body(12674, "other_mode")), [])
             initial = expected([1] + [0] * 17, new=True)
+            self.assertEqual(initial, list(scalar_fields(example_body(12110, "initial_army"))))
+            declined = list(scalar_fields(example_body(12110, "second_declines")))
+            self.assertEqual(declined, expected([1, 2] + [0] * 16))
             self.assertEqual(send(1), [initial])
             for peer in clients[1:18]:
                 self.assertEqual(states(peer), [initial])
@@ -102,8 +105,8 @@ class GuildSignupTest(unittest.TestCase):
             self.assertEqual(send(19, 10422, b""), [])
             self.assertEqual(send(2, 10422, integer(1, 1)), [])
             now += 19
-            self.assertEqual(send(2, 11646, example_body(11646, "decline")), [expected([1, 2] + [0] * 16)])
-            self.assertEqual(states(clients[0]), [expected([1, 2] + [0] * 16)])
+            self.assertEqual(send(2, 11646, example_body(11646, "decline")), [declined])
+            self.assertEqual(states(clients[0]), [declined])
             self.assertEqual(send(2, 10422, b""), [])
             self.assertEqual(send(1), [initial])
             now += 20

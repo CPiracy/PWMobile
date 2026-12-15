@@ -9,6 +9,7 @@ import unittest
 from global_game import Scene
 from global_wire import integer, scalar_fields
 from inspect_poles import PoleGrid
+from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice
 
@@ -47,7 +48,9 @@ class ZoneReplay(unittest.TestCase):
                 x, hint, z = entries[scene_id]
                 y = min(grid.surfaces_at(x, z), key=lambda height: abs(height - hint))
                 zone = Scene(scene_id, (x, y, z), ground=grid, require_ground_contact=True,
-                             environment_id=environment, exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14))
+                             environment_id=environment, exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14),
+                             instance=37, copy_deadline=1100,
+                             solo_floor={"layer": 1, "region": scene_id - 3550, "season_id": 10, "season_start": 1000})
                 self.database = self.directory / f"zone-{scene_id}.sqlite3"
                 self.replay(zone, city)
 
@@ -75,27 +78,30 @@ class ZoneReplay(unittest.TestCase):
         """
         point = zone.spawn
         role = None
-        start, extra = (city, zone) if zone.abyssal_start else (zone, city)
+        level = 99 if zone.abyssal_start else 119
         for expected in (zone, zone, city):
-            with self.serve(start, extra_scenes=(extra,), starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            with self.serve(city, extra_scenes=(zone,), starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
                 web.clock = lambda: 1000
                 with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                     self.take(client, 10003)
                     fresh = role is None
                     if fresh:
                         role = self.create(client, "ZoneVisitor")
+                        self.read_scene(client, role, class_id=city.class_id)
+                        with closing(web.connect()) as db, db:
+                            db.execute("UPDATE global_role_stats SET level=? WHERE character_id=?", (level, role))
+                        client.send(10276, integer(1, 1))
+                        city_packets = dict(self.replies(client))
                         if zone.abyssal_start:
-                            self.read_scene(client, role, class_id=city.class_id)
-                            client.send(10276, integer(1, 1))
-                            self.replies(client)
-                            with closing(web.connect()) as db, db:
-                                db.execute("UPDATE global_role_stats SET level=99 WHERE character_id=?", (role,))
-                            client.send(12052, integer(1, 1))
+                            client.send(12052, example_body(12052, "first_layer"))
+                        else:
+                            self.assertEqual(city_packets[10044], example_body(10044, "fresh_season"))
+                            client.send(12933, example_body(12933, "challenge"))
                     else:
                         client.send(11271, integer(1, role))
                         self.take(client, 12354)
-                    saved = self.read_scene(client, role, 99 if zone.abyssal_start else 1,
-                                            class_id=expected.class_id, include_config=not (fresh and zone.abyssal_start))
+                    saved = self.read_scene(client, role, level, class_id=expected.class_id, include_config=not fresh)
+                    self.assertEqual(game.role("local", role)["scene_instance"], expected.instance)
                     for value, reference in zip(saved, point, strict=True):
                         self.assertAlmostEqual(value, reference, delta=0.0001)
                     client.send(10276, integer(1, 1))
@@ -103,6 +109,9 @@ class ZoneReplay(unittest.TestCase):
                     if expected is city:
                         self.assertNotIn(12908, packets)
                         continue
+                    if zone.solo_floor:
+                        floor = dict(scalar_fields(packets[10044]))
+                        self.assertEqual(dict(scalar_fields(floor[2])), {1: 1, 3: zone.class_id - 3550})
                     if zone.environment_id is None:
                         self.assertNotIn(12908, packets)
                     else:

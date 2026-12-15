@@ -1,10 +1,11 @@
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag
 from global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
 from local_auction_bid import (
-    BID_CREDIT_CURRENCY, DELIVERY_SCHEMA, MAX_BID_CREDITS, SCHEMA, close_bid_lot, create_bid_lot, place_bid, read_bid_lot,
+    BID_CREDIT_CURRENCY, MAX_BID_CREDITS, close_bid_lot, create_bid_lot, event_payouts, initialize, place_bid, read_bid_lot,
 )
 from local_rules import RuleError
 
@@ -18,8 +19,7 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.database.execute("CREATE TABLE characters (id INTEGER PRIMARY KEY)")
         self.database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY REFERENCES characters (id))")
         self.database.execute(WALLET_SCHEMA)
-        self.database.execute(SCHEMA)
-        self.database.execute(DELIVERY_SCHEMA)
+        initialize(self.database)
         with self.database:
             self.database.execute("INSERT INTO characters VALUES (1), (2), (3)")
             self.database.execute("INSERT INTO global_roles VALUES (1), (2), (3)")
@@ -137,6 +137,67 @@ class LocalAuctionBidTest(unittest.TestCase):
                 self.assertEqual((state["bidder_id"], state["amount"], state["closed_at"]), (None, 0, closed_at))
                 with self.assertRaisesRegex(RuleError, "^auction_lot_unavailable$"):
                     place_bid(self.database, lot_id, 3, 60, lambda: closed_at, initial=0)
+
+    def test_event_payouts_conserve_credits_and_limit_the_difference_to_one(self):
+        for price, fee in ((1, 0), (4, 0), (5, 1), (10, 1), (14, 1), (15, 2), (95, 10), (100, 10), (101, 10)):
+            for count in (1, 3, 4, 36):
+                with self.subTest(price=price, count=count):
+                    roles = list(range(1, count + 1))
+                    payouts = event_payouts(price, roles)
+                    self.assertEqual(set(payouts), set(roles))
+                    self.assertEqual(sum(payouts.values()) + fee, price)
+                    self.assertLessEqual(max(payouts.values()) - min(payouts.values()), 1)
+
+    def test_event_shares_survive_membership_changes_and_retry_once(self):
+        item = 820702
+        bag = parse_bag({"slots": 1, "items": {str(item): {"bound": False, "max_stack": 1}}})
+        self.database.execute(BAG_SCHEMA)
+        with self.database:
+            self.database.execute("INSERT INTO characters VALUES (4), (5), (6)")
+            self.database.execute("INSERT INTO global_roles VALUES (4), (5), (6)")
+            stack = add_items(self.database, 1, bag, item, 1)[0]
+        participants = [1, 4, 5, 6]
+        with patch("local_auction_bid.membership", return_value={"id": 9}):
+            lot = create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid,
+                                 guild_only=True, event_participants=participants)
+            place_bid(self.database, lot, 3, 100, lambda: 160, initial=0, bag=bag)
+        participants[-1] = 2
+
+        def settle():
+            return close_bid_lot(self.database, lot, lambda: 200, initial=0, viewer_id=1, bag=bag)
+
+        with self.database:
+            save_wallet_balance(self.database, 6, BID_CREDIT_CURRENCY, MAX_BID_CREDITS)
+        before = tuple(self.database.iterdump())
+        with self.assertRaisesRegex(RuleError, "wallet_balance_limit"):
+            settle()
+        self.assertEqual(tuple(self.database.iterdump()), before)
+        with self.database:
+            save_wallet_balance(self.database, 6, BID_CREDIT_CURRENCY, 0)
+        before = tuple(self.database.iterdump())
+        with patch("local_auction_bid.add_items", return_value=None):
+            with self.assertRaisesRegex(RuleError, "auction_bid_delivery_no_space"):
+                settle()
+        self.assertEqual(tuple(self.database.iterdump()), before)
+        self.assertTrue(settle())
+        self.assertFalse(settle())
+        amounts = [wallet_balance(self.database, role, BID_CREDIT_CURRENCY, 0) for role in (1, 4, 5, 6)]
+        self.assertEqual(sorted(amounts), [22, 22, 23, 23])
+        self.assertEqual(self.balances(), (70, 0))
+        self.assertEqual([stack.item_id for stack in load_bag(self.database, 3).values()], [item])
+
+    def test_event_lot_rejects_an_invalid_roster_before_reserving_the_item(self):
+        bag = parse_bag({"slots": 1, "items": {"71": {"bound": False, "max_stack": 1}}})
+        self.database.execute(BAG_SCHEMA)
+        with self.database:
+            stack = add_items(self.database, 1, bag, 71, 1)[0]
+        before = tuple(self.database.iterdump())
+        with patch("local_auction_bid.membership", return_value={"id": 9}):
+            for roles in ([], [1, 1], [True], [999]):
+                with self.subTest(roles=roles), self.assertRaises(RuleError):
+                    create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid,
+                                   guild_only=True, event_participants=roles)
+                self.assertEqual(tuple(self.database.iterdump()), before)
 
     def test_delivery_returns_on_seller_cancellation_or_expiry_without_bid(self):
         """Distinguish a cancelled sale from an expired unsold delivery."""

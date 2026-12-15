@@ -1,6 +1,7 @@
 """Synthetic auction bid holds and delivery, separate from the fixed-price auction."""
 
 from dataclasses import replace
+from random import sample
 from sqlite3 import IntegrityError
 
 from global_inventory import (
@@ -53,6 +54,13 @@ def initialize(database):
     """
     database.execute(SCHEMA)
     database.execute(DELIVERY_SCHEMA)
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS lab_auction_event_shares (
+            lot_id INTEGER NOT NULL REFERENCES lab_auction_bid_deliveries (lot_id) ON DELETE CASCADE,
+            role_id INTEGER NOT NULL REFERENCES global_roles (character_id),
+            PRIMARY KEY (lot_id, role_id)
+        )
+    """)
     columns = {row[1] for row in database.execute("PRAGMA table_info(lab_auction_bid_lots)")}
     if "guild_id" not in columns:
         database.execute("ALTER TABLE lab_auction_bid_lots ADD COLUMN guild_id INTEGER CHECK (guild_id > 0)")
@@ -60,7 +68,8 @@ def initialize(database):
         database.execute("ALTER TABLE lab_auction_bid_lots ADD COLUMN opens_at INTEGER NOT NULL DEFAULT 0")
 
 
-def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid=None, guild_only=False):
+def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid=None, guild_only=False,
+                   event_participants=None):
     """Create a synthetic lot and optionally hold one of the owner's items.
 
     A new guild lot becomes bid-eligible one minute after posting. The same
@@ -74,6 +83,7 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
         bag: Catalogue of backpack items accepted by the synthetic profile.
         item_guid: Optional unbound backpack stack from which to hold one item.
         guild_only: Whether to scope the lot to the seller's current guild.
+        event_participants: Optional roster captured by the event at completion.
     Returns:
         The identifier of the new bid lot.
     Raises:
@@ -92,6 +102,12 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
             require(member is not None, "guild_membership_required", 403)
             guild_id = member["id"]
             opens_at = min(expires_at, now + GUILD_LEAGUE_OPENING_SECONDS)
+        if event_participants is not None:
+            require(guild_only and item_guid is not None and isinstance(event_participants, (list, tuple))
+                    and event_participants and all(positive_item_integer(role) for role in event_participants)
+                    and len(set(event_participants)) == len(event_participants), "invalid_event_roster", 400)
+            for role in event_participants:
+                _require_role(database, role)
         if item_guid is not None:
             require(type(item_guid) is int and 0 < item_guid <= MAX_BAG_GUID, "invalid_auction_item_guid", 400)
             require(bag is not None, "auction_bid_delivery_unavailable")
@@ -110,6 +126,13 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
             """, (saved.lastrowid, stack.item_id))
             if held.rowcount != 1:
                 raise IntegrityError("Could not save auction bid delivery")
+            if event_participants:
+                recorded = database.executemany(
+                    "INSERT INTO lab_auction_event_shares (lot_id, role_id) VALUES (?, ?)",
+                    [(saved.lastrowid, role) for role in event_participants],
+                )
+                if recorded.rowcount != len(event_participants):
+                    raise IntegrityError("Incomplete auction event roster")
             consume_item_stack(database, owner_id, slot, stack, 1)
     return saved.lastrowid
 
@@ -348,11 +371,19 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
     return remaining
 
 
+def event_payouts(amount, participants):
+    """Split proceeds after a 10% fee rounded to the nearest credit, with ties up."""
+    fee = (amount + 5) // 10
+    base, extra = divmod(amount - fee, len(participants))
+    winners = set(sample(participants, extra))
+    return {role: base + (role in winners) for role in participants}
+
+
 def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=None, bag=None,
                   role_selected=True, required_guild_id=None, publish_delivery=None):
     """Close a synthetic lot, settling delivery or releasing the hold once.
 
-    An expired lot with an item and a winner pays the seller and delivers the
+    An expired sale pays the saved event roster or the seller and delivers the
     held item. A cancelled or unsold delivery returns to the seller. Legacy
     lots refund the held credits on every eligible closure. The recorded
     single unbound item remains deliverable if the catalogue drops its ID.
@@ -395,8 +426,16 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
         elif not _can_view(database, guild_id, seller, actor_id, role_selected):
             return False
         sold = item_id is not None and bidder_id is not None and now >= expires_at
-        if bidder_id is not None:
-            _credit_bid_wallet(database, seller if sold else bidder_id, amount, initial)
+        if sold:
+            participants = [row[0] for row in database.execute(
+                "SELECT role_id FROM lab_auction_event_shares WHERE lot_id = ?", (lot_id,)
+            )]
+            payouts = event_payouts(amount, participants) if participants else {seller: amount}
+            for role, share in payouts.items():
+                if share:
+                    _credit_bid_wallet(database, role, share, initial)
+        elif bidder_id is not None:
+            _credit_bid_wallet(database, bidder_id, amount, initial)
         if item_id is not None:
             recipient = bidder_id if sold else seller
             require(bag is not None, "auction_bid_delivery_unavailable")

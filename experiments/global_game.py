@@ -6735,8 +6735,12 @@ class GameHandler(BaseRequestHandler):
             if artifacts and stack.item_id in artifacts.temper:
                 if AUTO_USE_ARTIFACT_SHARDS in categories and item.min_level <= role["level"] <= item.max_level:
                     limits = self.server.level_limits
-                    count = artifacts.store_shards(database, role, stack, limits.server_level if limits else 0)
-                    if count:
+                    server_level = limits.server_level if limits else 0
+                    if recipe := artifacts.salvage_shards(database, role, stack, server_level):
+                        reward, quantity = recipe
+                        slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
+                        salvage_rewards[reward] = salvage_rewards.get(reward, 0) + quantity * stack.quantity
+                    elif count := artifacts.store_shards(database, role, stack, server_level):
                         slots.update(consume_item_stack(database, role["id"], slot, stack, count))
                         temper_changed = True
                 continue

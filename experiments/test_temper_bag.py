@@ -123,3 +123,60 @@ class TemperBagTest(unittest.TestCase):
                     client.send(10562, example_body(10562, "sort_temper_shards"))
                     self.assertNotIn(12789, dict(self.replies(client)))
                     self.assertEqual(load_bag(db, role), remaining)
+
+
+    def test_salvage_profile_rejects_invalid_recipes(self):
+        bag = parse_bag({"slots": 2, "items": {str(i): {"max_stack": 999, "bound": True}
+                                               for i in (130617, 9523)}})
+        row = {"minimum_level": 79, "quality": 0, "color": 3, "base_level": 2, "initial_sync_level": 2}
+        rule = {"max_sync_level": 3, "reward_id": 9523, "quantity": 2}
+        for invalid in (rule | {"max_sync_level": 1}, rule | {"reward_id": 130617},
+                        rule | {"quantity": 0}, rule | {"reward_id": 123}, {}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                ArtifactPack.parse({"capacity": 1, "artifacts": {"17": row | {
+                    "temper": {"item_id": 130617, "capacity": 100, "salvage": invalid}}}}, bag)
+        pack = ArtifactPack.parse({"capacity": 1, "artifacts": {"17": row | {
+            "temper": {"item_id": 130617, "capacity": 100, "salvage": rule}}}}, bag)
+        self.assertIn(130617, pack.salvages)
+
+    def test_sort_salvage_requires_maximum_and_room_for_reward(self):
+        shard, reward = 130617, 9523
+        profile = {"capacity": 4, "artifacts": {"17": {
+            "minimum_level": 79, "quality": 0, "color": 3, "base_level": 2, "initial_sync_level": 2,
+            "temper": {"item_id": shard, "capacity": 100,
+                       "salvage": {"max_sync_level": 3, "reward_id": reward, "quantity": 2}}}}}
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 2 if item == reward else 999, "bound": True}
+                                    for item in (shard, reward, 999)}}
+        for maximum, full in ((False, False), (True, True), (True, False)):
+            with (self.subTest(maximum=maximum, full=full),
+                  self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS,
+                             game_factory=partial(GlobalGameServer, artifacts=profile)) as (web, game),
+                  closing(web.connect()) as db):
+                role = game.create_role("local", f"Salvage{int(maximum)}{int(full)}", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                self.assertTrue(game.prepare_artifact("local", role, 0, 17))
+                self.assertTrue(game.grant_item("local", role, shard, 3 if full else 1))
+                if full:
+                    self.assertTrue(game.grant_item("local", role, 999, 999))
+                with db:
+                    db.execute("UPDATE global_role_stats SET level=79 WHERE character_id=?", (role,))
+                    if maximum:
+                        db.execute("INSERT INTO global_artifact_sync_levels VALUES (?, 17, 3)", (role,))
+                before = load_bag(db, role)
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.replies(client)
+                    client.send(10276, integer(1, 1))
+                    self.replies(client)
+                    client.send(10562, example_body(10562, "sort_temper_shards"))
+                    self.replies(client)
+                    after = load_bag(db, role)
+                    if maximum and not full:
+                        self.assertEqual({s.item_id: s.quantity for s in after.values()}, {reward: 2})
+                        client.send(10562, example_body(10562, "sort_temper_shards"))
+                        self.replies(client)
+                        self.assertEqual(load_bag(db, role), after)
+                    elif maximum:
+                        self.assertEqual(after, before)
+                    else:
+                        self.assertEqual(after, {})

@@ -1,6 +1,6 @@
 """Owned artifact packs and equipment selection for an authored Global profile."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sqlite3 import IntegrityError
 
 from global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer, spend_material
@@ -117,6 +117,7 @@ class ArtifactPack:
     artifacts: dict[int, Artifact]
     acquisitions: dict[int, tuple[int, int]]
     temper: dict[int, tuple[int, int, int]]
+    salvages: dict[int, tuple[int, int, int]] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, config, bag):
@@ -139,6 +140,7 @@ class ArtifactPack:
         artifacts = {}
         acquisitions = {}
         temper = {}
+        salvages = {}
         for key, row in config["artifacts"].items():
             if (not isinstance(key, str) or not 1 <= len(key) <= 10
                     or not key.isascii() or not key.isdecimal() or key.startswith("0")
@@ -171,12 +173,25 @@ class ArtifactPack:
             properties = dict(row)
             if "temper" in properties:
                 rule = properties.pop("temper")
+                if isinstance(rule, dict):
+                    rule = dict(rule)
+                    salvage = rule.pop("salvage", None)
+                else:
+                    salvage = None
                 if (bag is None or sync_level is None or not isinstance(rule, dict)
                         or rule.keys() - {"minimum_server_level"} != {"item_id", "capacity"}
                         or not all(map(positive_item_integer, rule.values()))
                         or rule["item_id"] not in bag.items or rule["item_id"] in temper):
                     raise ValueError("Temper storage needs a unique bag item, capacity and active Sync record")
                 temper[rule["item_id"]] = (int(key), rule["capacity"], rule.get("minimum_server_level", 0))
+                if salvage is not None:
+                    if (not isinstance(salvage, dict)
+                            or salvage.keys() != {"max_sync_level", "reward_id", "quantity"}
+                            or not all(map(positive_item_integer, salvage.values()))
+                            or salvage["max_sync_level"] < sync_level
+                            or salvage["reward_id"] not in bag.items):
+                        raise ValueError("Artifact salvage requires a Sync limit and configured reward")
+                    salvages[rule["item_id"]] = (salvage["max_sync_level"], salvage["reward_id"], salvage["quantity"])
             acquisition = properties.pop("acquisition_material", None)
             if acquisition is not None:
                 if (bag is None or not isinstance(acquisition, dict)
@@ -194,7 +209,9 @@ class ArtifactPack:
             }))
         if temper.keys() & acquisitions.keys():
             raise ValueError("An activation item cannot also be a temper shard")
-        return cls(config["capacity"], artifacts, acquisitions, temper)
+        if any(reward in temper or reward in acquisitions for _, reward, _ in salvages.values()):
+            raise ValueError("Artifact salvage rewards cannot be activation items or temper shards")
+        return cls(config["capacity"], artifacts, acquisitions, temper, salvages)
 
     def store_shards(self, database, role, stack, server_level):
         """Credit shards of an unlocked artifact within the caller's bag transaction."""
@@ -216,6 +233,26 @@ class ArtifactPack:
         if saved.rowcount != 1:
             raise IntegrityError("Artifact shard storage was skipped")
         return count
+
+    def salvage_shards(self, database, role, stack, server_level):
+        """Return the configured reward per shard when the owned artifact has reached its Sync limit."""
+        rule = self.salvages.get(stack.item_id)
+        if rule is None:
+            return None
+        maximum, reward, quantity = rule
+        data_id, _, minimum = self.temper[stack.item_id]
+        artifact = self.artifacts[data_id]
+        if server_level < minimum or role["level"] < artifact.minimum_level:
+            return None
+        row = database.execute("""
+            SELECT s.sync_level FROM global_artifact_pack p
+            LEFT JOIN global_artifact_sync_levels s USING (character_id, data_id)
+            WHERE p.character_id=? AND p.data_id=? AND p.pack_pos < ?
+        """, (role["id"], data_id, self.capacity)).fetchone()
+        if row is None:
+            return None
+        level = artifact.initial_sync_level if row[0] is None else row[0]
+        return (reward, quantity) if level >= maximum else None
 
     def acquire(self, database, role_id, data_id, position):
         """Save one artifact in its configured pack position if the position is empty.

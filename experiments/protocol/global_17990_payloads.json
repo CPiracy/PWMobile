@@ -297,6 +297,10 @@
         "body_hex": ["08 00 10 01 18 01 18 02 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [1, 2], "auto_sell_type": 0}
       },
+      "sort_low_grade_shards": {
+        "body_hex": ["08 00 10 01 18 06 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [6], "auto_sell_type": 0}
+      },
       "sort_silver_and_contribution": {
         "body_hex": ["08 00 10 01 18 01 18 03 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [1, 3], "auto_sell_type": 0}
@@ -1676,6 +1680,48 @@
             }
           ],
           "sync_type": 3
+        }
+      },
+      "one_shard": {
+        "body_hex": [
+          "0a 22 08 01 10 01 18 01 20 01 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 04"
+        ],
+        "fields": {
+          "cards": [
+            {
+              "card_id": 1,
+              "stars": 1,
+              "level": 1,
+              "shards": 1,
+              "experience": 0,
+              "slot": -1,
+              "active": true,
+              "formation": -1
+            }
+          ],
+          "sync_type": 4
+        }
+      },
+      "four_shards": {
+        "body_hex": [
+          "0a 22 08 01 10 01 18 01 20 04 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 04"
+        ],
+        "fields": {
+          "cards": [
+            {
+              "card_id": 1,
+              "stars": 1,
+              "level": 1,
+              "shards": 4,
+              "experience": 0,
+              "slot": -1,
+              "active": true,
+              "formation": -1
+            }
+          ],
+          "sync_type": 4
         }
       },
       "duplicate_scroll": {

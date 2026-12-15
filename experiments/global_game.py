@@ -130,7 +130,7 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_CONTRIBUTION, AUTO_USE_INGOTS, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
+    AUTO_USE_CONTRIBUTION, AUTO_USE_INGOTS, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -1780,6 +1780,17 @@ class TeamJoinRequest:
     leadership_revision: int
     wait_until: float
     shown_until: float | None = None
+
+
+@dataclass
+class BackpackSort:
+    """Collect slot changes and publish only final balances after a successful sort."""
+
+    slots: dict = field(default_factory=dict)
+    balances: dict = field(default_factory=dict)
+    contribution: int | None = None
+    skill_soul: int | None = None
+    pneuma: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -6369,10 +6380,8 @@ class GameHandler(BaseRequestHandler):
             self.reply(STAR_SHIFT_PREVIEW, shift.preview())
 
     def sort_backpack(self, categories):
-        """Apply selected currency items and compact the remaining backpack atomically."""
-        slots = {}
-        balances = {}
-        contribution = skill_soul = None
+        """Apply selected items and compact the remaining backpack atomically."""
+        result = BackpackSort()
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
@@ -6380,34 +6389,33 @@ class GameHandler(BaseRequestHandler):
                 if role is None:
                     return
                 if categories:
-                    slots, balances, contribution, skill_soul = self.use_sort_currencies(database, role, categories)
-                slots.update(sort_bag(database, self.role_id))
+                    self.apply_sort_items(database, role, categories, result)
+                result.slots.update(sort_bag(database, self.role_id))
         except sqlite3.Error as error:
             record("game_bag_sort_failed", role_id=self.role_id, reason=type(error).__name__)
             return
-        self.publish_bag_slots(slots)
-        if balances or contribution is not None or skill_soul is not None:
-            self.publish_wallet(balances, contribution=contribution, skill_soul=skill_soul)
-        record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
+        self.publish_bag_slots(result.slots)
+        if result.balances or result.contribution is not None or result.skill_soul is not None:
+            self.publish_wallet(result.balances, contribution=result.contribution, skill_soul=result.skill_soul)
+        if result.pneuma is not None:
+            self.reply(global_pneuma.SYNC_PNEUMA, result.pneuma)
+        record("game_bag_sorted", role_id=self.role_id, slots=sorted(result.slots))
 
-    def use_sort_currencies(self, database, role, categories):
+    def apply_sort_items(self, database, role, categories, result):
         """Redeem eligible stacks in the caller's backpack transaction.
 
         Args:
             database: Connection holding the inventory write lock.
             role: Owner of the bag and wallet.
             categories: Validated automatic use selections.
-
-        Returns:
-            Cleared slots, wallet balances, Contribution and Spirit.
+            result: Pending changes for publication after commit.
 
         Raises:
             sqlite3.IntegrityError: A credit would exceed the balance limit.
         """
         mapping = {AUTO_USE_SILVER: SILVER_COIN, AUTO_USE_INGOTS: SILVER_INGOTS}
         selected = {mapping[key] for key in categories if key in mapping}
-        slots = {}
-        balances = {}
+        slots, balances = result.slots, result.balances
         contribution = skill_soul = None
         for slot, stack in load_bag(database, role["id"]).items():
             item = self.server.bag.items.get(stack.item_id)
@@ -6416,11 +6424,19 @@ class GameHandler(BaseRequestHandler):
             is_contribution = (item.restore_resource == "contribution" and AUTO_USE_CONTRIBUTION in categories
                                and self.server.starting_contribution is not None)
             is_spirit = item.restore_resource == "skill_soul" and AUTO_USE_SPIRIT in categories
-            if not is_spirit and not is_contribution and (not item.wallet_credit or item.wallet_credit[0] not in selected):
+            is_shard = (self.server.pneuma and item.restore_resource == "snowfox_shards"
+                        and AUTO_USE_LOW_GRADE_SHARDS in categories)
+            if not (is_shard or is_spirit or is_contribution
+                    or (item.wallet_credit and item.wallet_credit[0] in selected)):
                 continue
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
                 continue
-            if is_spirit:
+            if is_shard:
+                update = global_pneuma.snowfox_update(database, role, add_shards=stack.quantity)
+                if update is None:
+                    continue
+                result.pneuma = update
+            elif is_spirit:
                 if skill_soul is None:
                     skill_soul = role["skill_soul"] or 0
                 skill_soul += item.restore_amount * stack.quantity
@@ -6449,7 +6465,7 @@ class GameHandler(BaseRequestHandler):
             save_craft_contribution(database, role["id"], contribution)
         if skill_soul is not None:
             self.server.save_skill_soul(database, role["id"], skill_soul)
-        return slots, balances, contribution, skill_soul
+        result.contribution, result.skill_soul = contribution, skill_soul
 
     def merge_bag_item(self, payload):
         """Merge the selected stack with a compatible stack owned by this role.
@@ -14561,9 +14577,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 if stack.quantity == 1:
                     return dict(role, reward_box_guid=guid), {}, item, {}
                 return None
-            if self.pneuma and stack.item_id == global_pneuma.SNOWFOX_ITEM:
+            scroll = self.pneuma and stack.item_id == global_pneuma.SNOWFOX_ITEM
+            if scroll or item.restore_resource == "snowfox_shards":
+                if not self.pneuma:
+                    return None
                 try:
-                    if not (update := global_pneuma.snowfox_update(database, role, acquire=True)):
+                    update = global_pneuma.snowfox_update(database, role, acquire=scroll,
+                                                           add_shards=0 if scroll else count)
+                    if update is None:
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
                 except sqlite3.IntegrityError:

@@ -10,7 +10,7 @@ message ItemUpdate {
   optional bool pack_dirty = 4;
 }
 
-// ProtobufPacket._ITEM fields used by slot updates in the lab.
+// ProtobufPacket._ITEM including optional attributes absent in basic slot updates.
 message ItemStack {
   optional int32 data_id = 1;
   optional uint64 guid = 2;
@@ -18,5 +18,32 @@ message ItemStack {
   optional int32 stack_count = 4;
   // The native serializer also writes creation time. Lab updates omit it.
   optional int64 create_time = 5;
+  optional int32 dynamic_data_1 = 6;
+  optional int32 dynamic_data_2 = 7;
+  optional int32 dynamic_data_3 = 8;
+  optional int32 dynamic_data_4 = 9;
+  optional int32 dynamic_data_5 = 10;
+  optional int32 dynamic_data_6 = 11;
+  optional int32 dynamic_data_7 = 12;
+  optional int32 dynamic_data_8 = 13;
   optional int32 refinement_level = 14;
+  optional string maker_name = 15;
+  repeated int32 random_attribute_ids = 16 [packed = false];
+  repeated int32 random_attribute_values = 17 [packed = false];
+  optional int64 can_trade_time = 18;
+  optional bool treasure_in_stall = 19;
+  optional bool valuable_in_stall = 20;
+  repeated int32 base_attribute_ids = 21 [packed = false];
+  repeated int32 base_attribute_values = 22 [packed = false];
+  repeated int32 additional_attribute_ids = 23 [packed = false];
+  repeated int32 additional_attribute_values = 24 [packed = false];
+  repeated int32 additional_attribute_types = 25 [packed = false];
+  optional int32 dynamic_extra_1 = 26;
+  optional int32 dynamic_extra_2 = 27;
+  optional int32 dynamic_extra_3 = 28;
+  optional int32 dynamic_extra_4 = 29;
+  optional int32 dynamic_extra_5 = 30;
+  optional int32 dynamic_extra_6 = 31;
+  optional int32 dynamic_extra_7 = 32;
+  optional int32 dynamic_extra_8 = 33;
 }

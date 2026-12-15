@@ -84,6 +84,18 @@ public class _HOME_FUNCTION
         self.assertEqual(list(decoded.skills), [5, 7])
         self.assertEqual(decoded.SerializeToString(deterministic=True), data)
 
+    def test_item_extensions_keep_trade_time_lists_and_high_tags(self):
+        """Check storage widths without assuming the trade timestamp unit."""
+        descriptor = self.pool.FindMessageTypeByName("pwmobile.global17990.ItemStack")
+        cls = message_factory.GetMessageClass(descriptor)
+        data = bytes.fromhex("30 07 7a 01 41 80 01 02 80 01 03 90 01 81 80 80 80 10 "
+                             "98 01 00 c8 01 02 80 02 08 88 02 09")
+        decoded = cls.FromString(data)
+        self.assertEqual(decoded, cls(dynamic_data_1=7, maker_name="A", random_attribute_ids=[2, 3],
+                                      can_trade_time=4294967297, treasure_in_stall=False,
+                                      additional_attribute_types=[2], dynamic_extra_7=8, dynamic_extra_8=9))
+        self.assertEqual(decoded.SerializeToString(deterministic=True), data)
+
     def test_compare_top_level_fields_by_number_without_guessing_tags(self):
         rows = [
             {"id": None, "fields": []},

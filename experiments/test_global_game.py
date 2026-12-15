@@ -4449,6 +4449,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(action(web, bidder, "bid", lot_id=lot, amount=40),
                              (200, {"lot_id": lot, "amount": 40, "balance_after": 60}))
             self.assertEqual(action(web, bidder, "close", lot_id=lot), (200, {"lot_id": lot, "closed": False}))
+            self.assertEqual(action(web, seller, "close", lot_id=lot), (200, {"lot_id": lot, "closed": False}))
             active = action(web, bidder, "read", lot_id=lot)
             with closing(web.connect()) as database, database:
                 database.execute(f"""

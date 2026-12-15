@@ -542,6 +542,8 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
         if lot is None:
             return False
         seller, expires_at, bidder_id, amount, item_id, guild_id, sack_guid = lot
+        if item_id is not None and guild_id is None and bidder_id is not None and now < expires_at:
+            return False
         actor_id = owner_id if owner_id is not None else viewer_id
         if required_guild_id is not None:
             if guild_id != required_guild_id or not role_selected or not _is_guild_member(database, guild_id, actor_id):

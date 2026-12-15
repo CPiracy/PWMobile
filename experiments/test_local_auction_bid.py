@@ -401,6 +401,23 @@ class LocalAuctionBidTest(unittest.TestCase):
                                    guild_only=True, event_participants=roles)
                 self.assertEqual(tuple(self.database.iterdump()), before)
 
+    def test_world_item_cannot_be_cancelled_after_the_first_accepted_bid(self):
+        self.database.execute(BAG_SCHEMA)
+        bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
+        with self.database:
+            stack = add_items(self.database, 1, bag, 820702, 1)[0]
+        lot = create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid)
+        for bidder, price, now in ((2, 30, 100), (3, 45, 199)):
+            place_bid(self.database, lot, bidder, price, lambda: now, initial=0, bag=bag)
+            before = tuple(self.database.iterdump())
+            self.assertFalse(close_bid_lot(self.database, lot, lambda: now, initial=0, owner_id=1, bag=bag))
+            self.assertEqual(tuple(self.database.iterdump()), before)
+        self.assertEqual(self.balances(), (70, 55))
+        self.assertTrue(close_bid_lot(self.database, lot, lambda: 200, initial=0, owner_id=1, bag=bag))
+        self.assertEqual(read_bid_lot(self.database, lot)["closure"], "sold")
+        self.assertEqual(wallet_balance(self.database, 1, BID_CREDIT_CURRENCY, 0), 45)
+        self.assertEqual(load_bag(self.database, 3)[0].item_id, 820702)
+
     def test_delivery_returns_on_seller_cancellation_or_expiry_without_bid(self):
         """Distinguish a cancelled sale from an expired unsold delivery."""
         item = 820702
@@ -413,9 +430,6 @@ class LocalAuctionBidTest(unittest.TestCase):
                 lot = create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid)
                 self.assertEqual(load_bag(self.database, 1), {})
                 if outcome == "cancelled":
-                    place_bid(self.database, lot, 2, 30, lambda: 100, initial=0, bag=bag)
-                    place_bid(self.database, lot, 3, 45, lambda: 105, initial=0, bag=bag)
-                    self.assertEqual(self.balances(), (70, 55))
                     self.database.execute("""
                         CREATE TRIGGER skip_bid_closure BEFORE UPDATE OF closed_at ON lab_auction_bid_lots
                         BEGIN SELECT RAISE(IGNORE); END
@@ -452,10 +466,12 @@ class LocalAuctionBidTest(unittest.TestCase):
                     stack = next(iter(grants.values()))
                 lot = create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid)
                 before = self.balances()
-                self.assertEqual(place_bid(self.database, lot, 2, 20, lambda: 100, initial=0, bag=bag), before[0] - 20)
+                if sold:
+                    remaining = place_bid(self.database, lot, 2, 20, lambda: 100, initial=0, bag=bag)
+                    self.assertEqual(remaining, before[0] - 20)
                 with self.assertRaises(RuleError):
                     place_bid(self.database, lot, 3, 25, lambda: 101, initial=0, bag=changed_bag)
-                self.assertEqual(self.balances(), (before[0] - 20, before[1]))
+                self.assertEqual(self.balances(), (before[0] - 20 if sold else before[0], before[1]))
                 closed_at = 200 if sold else 110
                 self.assertTrue(close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=changed_bag))
                 self.assertFalse(close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=changed_bag))

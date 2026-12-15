@@ -8,6 +8,7 @@ from global_artifacts import ArtifactPack
 from global_game import GlobalGameServer
 from global_inventory import load_bag, parse_bag
 from global_wire import blob, integer
+from protocol.examples import example_body
 from test_global_artifacts import SYNC_CONFIG
 import test_global_game as fixture
 import test_global_practice as practice
@@ -43,7 +44,6 @@ class TemperBagTest(unittest.TestCase):
             for data_id, item, minimum in [(17, 130617, 125), (18, 130618, 365)]}}
         bag = {"slots": 4, "items": {str(item): {"max_stack": 999, "bound": True} for item in (130617, 130618)}}
         factory = partial(GlobalGameServer, artifacts=profile)
-        sort = integer(1, 0) + integer(2, 1) + integer(3, 15) + integer(4, 0)
         for level in (None, 124, 125, 364, 365):
             options = {}
             if level is not None:
@@ -66,7 +66,7 @@ class TemperBagTest(unittest.TestCase):
                     self.replies(client)
                     client.send(10276, integer(1, 1))
                     self.replies(client)
-                    client.send(10562, sort)
+                    client.send(10562, example_body(10562, "sort_temper_shards"))
                     self.assertEqual(12789 in dict(self.replies(client)), level in (125, 365))
                     self.assertEqual({s.item_id: s.quantity for s in load_bag(db, role).values()},
                                      {130617: 2 if (level or 0) >= 125 else 102, 130618: 2 if level == 365 else 102})
@@ -79,7 +79,6 @@ class TemperBagTest(unittest.TestCase):
             for data_id, item in [(17, shard), (18, other)]}}
         bag = {"slots": 4, "items": {str(item): {"max_stack": 999, "bound": True} for item in (shard, other)}}
         factory = partial(GlobalGameServer, artifacts=profile)
-        sort = integer(1, 0) + integer(2, 1) + integer(3, 15) + integer(4, 0)
         expected = blob(1, integer(1, 17) + integer(2, 1) + integer(3, 2) + integer(6, 100)) + integer(2, 0)
         for restored in (False, True):
             with (self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
@@ -102,7 +101,7 @@ class TemperBagTest(unittest.TestCase):
                         self.assertEqual(packets[12789], expected)
                         self.assertEqual(load_bag(db, role), remaining)
                         break
-                    client.send(10562, sort)
+                    client.send(10562, example_body(10562, "sort_temper_shards"))
                     self.assertNotIn(12789, dict(self.replies(client)))
                     with db:
                         db.execute("UPDATE global_role_stats SET level = 79")
@@ -113,14 +112,14 @@ class TemperBagTest(unittest.TestCase):
                         db.execute("""CREATE TRIGGER skip_temper BEFORE INSERT ON global_artifact_shards
                                       BEGIN SELECT RAISE(IGNORE); END""")
                     before = tuple(db.iterdump())
-                    client.send(10562, sort)
+                    client.send(10562, example_body(10562, "sort_temper_shards"))
                     self.assertEqual(self.replies(client), [])
                     self.assertEqual(tuple(db.iterdump()), before)
                     db.execute("DROP TRIGGER skip_temper")
-                    client.send(10562, sort)
+                    client.send(10562, example_body(10562, "sort_temper_shards"))
                     self.assertEqual(dict(self.replies(client))[12789], expected)
                     remaining = load_bag(db, role)
                     self.assertEqual({s.item_id: s.quantity for s in remaining.values()}, {shard: 2, other: 102})
-                    client.send(10562, sort)
+                    client.send(10562, example_body(10562, "sort_temper_shards"))
                     self.assertNotIn(12789, dict(self.replies(client)))
                     self.assertEqual(load_bag(db, role), remaining)

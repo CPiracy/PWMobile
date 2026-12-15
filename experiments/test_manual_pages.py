@@ -8,6 +8,7 @@ from global_game import GlobalGameServer
 from global_inventory import load_bag, parse_bag
 from global_meridians import parse_profile
 from global_wire import blob, integer
+from protocol.examples import example_body
 import test_authored_meridians as meridians
 import test_global_game as fixture
 
@@ -43,7 +44,6 @@ class ManualPagesTest(unittest.TestCase):
     def test_collect_then_archive_and_upgrade_with_excess_retained(self):
         serve = partial(self.serve, bag=BAG, starting_stats=fixture.LAB_STARTING_STATS,
                         game_factory=partial(GlobalGameServer, meridians=PROFILE))
-        sort = integer(1, 0) + integer(2, 1) + integer(3, 18) + integer(4, 0)
         learn = integer(1, 1) + integer(2, 1)
         upgrade = integer(1, 2) + integer(2, 1)
         for restored in (False, True):
@@ -72,13 +72,13 @@ class ManualPagesTest(unittest.TestCase):
                         self.assertEqual(dict(self.replies(client))[10236], snapshot(level, remaining))
                     client.send(12836, upgrade)
                     self.assertEqual(self.replies(client), [])
-                    client.send(10562, sort)
+                    client.send(10562, example_body(10562, "sort_manual_pages"))
                     self.assertNotIn(10236, dict(self.replies(client)))
                     self.assertEqual(load_bag(db, role), overflow)
                     break
                 self.assertTrue(game.grant_item("local", role, PAGE, 302))
                 stack = next(iter(load_bag(db, role).values()))
-                client.send(10562, sort)
+                client.send(10562, example_body(10562, "sort_manual_pages"))
                 self.assertNotIn(10236, dict(self.replies(client)))
                 with db:
                     db.execute("UPDATE global_role_stats SET level=99")
@@ -95,11 +95,11 @@ class ManualPagesTest(unittest.TestCase):
                 db.execute("""CREATE TRIGGER reject_points BEFORE UPDATE ON global_manual_points
                               BEGIN SELECT RAISE(IGNORE); END""")
                 before = tuple(db.iterdump())
-                client.send(10562, sort)
+                client.send(10562, example_body(10562, "sort_manual_pages"))
                 self.assertEqual(self.replies(client), [])
                 self.assertEqual(tuple(db.iterdump()), before)
                 db.execute("DROP TRIGGER reject_points")
-                client.send(10562, sort)
+                client.send(10562, example_body(10562, "sort_manual_pages"))
                 self.assertEqual(dict(self.replies(client))[10236], snapshot(0, 300))
                 overflow = load_bag(db, role)
                 self.assertEqual([s.quantity for s in overflow.values()], [2])
@@ -115,7 +115,6 @@ class ManualPagesTest(unittest.TestCase):
                                     "9571": {"max_stack": 999, "bound": True},
                                     "9523": {"max_stack": 3, "bound": True}}}
         factory = partial(GlobalGameServer, meridians=profile)
-        sort = integer(1, 0) + integer(2, 1) + integer(3, 18) + integer(4, 0)
         with (self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
               self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
             self.take(client, 10003)
@@ -127,25 +126,25 @@ class ManualPagesTest(unittest.TestCase):
             self.assertTrue(game.grant_item("local", role, 9531, 1))
             with db:
                 db.execute("UPDATE global_role_stats SET level=99")
-            client.send(10562, sort)
+            client.send(10562, example_body(10562, "sort_manual_pages"))
             self.assertIn(10236, dict(self.replies(client)))
-            client.send(10562, sort)
+            client.send(10562, example_body(10562, "sort_manual_pages"))
             self.assertNotIn(10236, dict(self.replies(client)))
             self.assertEqual({s.item_id: s.quantity for s in load_bag(db, role).values()}, {9571: 2, 9531: 1})
             for op in [1, 2, 2, 2, 2]:
                 client.send(12836, integer(1, op) + integer(2, 3))
                 self.assertIn(10236, dict(self.replies(client)))
             before = tuple(db.iterdump())
-            client.send(10562, sort)
+            client.send(10562, example_body(10562, "sort_manual_pages"))
             self.assertEqual(self.replies(client), [])
             self.assertEqual(tuple(db.iterdump()), before)
             with db:
                 db.execute("DELETE FROM global_bag WHERE character_id=? AND item_id=9531", (role,))
-            client.send(10562, sort)
+            client.send(10562, example_body(10562, "sort_manual_pages"))
             self.replies(client)
             rewards = load_bag(db, role)
             self.assertEqual(sorted((s.item_id, s.quantity) for s in rewards.values()), [(9523, 1), (9523, 3)])
-            client.send(10562, sort)
+            client.send(10562, example_body(10562, "sort_manual_pages"))
             self.replies(client)
             self.assertEqual(load_bag(db, role), rewards)
 
@@ -165,8 +164,8 @@ class ManualPagesTest(unittest.TestCase):
             for item, amount in [(9552, 6), (9572, 1), (9551, 30)]:
                 self.assertTrue(game.grant_item("local", role, item, amount))
 
-            def sort(category):
-                client.send(10562, integer(1, 0) + integer(2, 1) + integer(3, category) + integer(4, 0))
+            def sort_books():
+                client.send(10562, example_body(10562, "sort_rank_one_books"))
                 return dict(self.replies(client))
 
             def books():
@@ -175,28 +174,30 @@ class ManualPagesTest(unittest.TestCase):
             with db:
                 db.execute("UPDATE global_bag SET bound=0 WHERE character_id=? AND slot=0", (role,))
             initial = books()
-            sort(16)
+            sort_books()
             self.assertEqual(books(), initial)
             with db:
                 db.execute("UPDATE global_role_stats SET level=99")
-            sort(16)
+            sort_books()
             self.assertEqual(books(), initial)
-            self.assertIn(10236, sort(18))
+            client.send(10562, example_body(10562, "sort_manual_pages"))
+            self.assertIn(10236, dict(self.replies(client)))
             client.send(12836, integer(1, 1) + integer(2, 1))
             self.assertIn(10236, dict(self.replies(client)))
-            sort(18)
+            client.send(10562, example_body(10562, "sort_manual_pages"))
+            self.replies(client)
             self.assertEqual(books(), [(9552, 1)] * 6 + [(9572, 1)])
             db.execute("""CREATE TRIGGER reject_reward BEFORE INSERT ON global_bag
                           WHEN NEW.item_id=9523 BEGIN SELECT RAISE(ABORT, 'reward rejected'); END""")
             before = tuple(db.iterdump())
-            self.assertEqual(sort(16), {})
+            self.assertEqual(sort_books(), {})
             self.assertEqual(tuple(db.iterdump()), before)
             db.execute("DROP TRIGGER reject_reward")
-            sort(16)
+            sort_books()
             expected = [(9523, 2)] + [(9552, 1)] * 4 + [(9572, 1)]
             self.assertEqual(books(), expected)
             self.assertEqual([s.item_id for s in load_bag(db, role).values() if not s.bound], [9552])
-            sort(16)
+            sort_books()
             self.assertEqual(books(), expected)
 
     def test_reject_inconsistent_rank_one_salvage(self):

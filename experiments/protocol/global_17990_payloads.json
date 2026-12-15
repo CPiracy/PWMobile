@@ -767,6 +767,18 @@
         "body_hex": ["08 00 10 01 18 05 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [5], "auto_sell_type": 0}
       },
+      "sort_temper_shards": {
+        "body_hex": ["08 00 10 01 18 0f 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [15], "auto_sell_type": 0}
+      },
+      "sort_rank_one_books": {
+        "body_hex": ["08 00 10 01 18 10 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [16], "auto_sell_type": 0}
+      },
+      "sort_manual_pages": {
+        "body_hex": ["08 00 10 01 18 12 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [18], "auto_sell_type": 0}
+      },
       "sort_talisman_surplus": {
         "body_hex": ["08 00 10 01 18 11 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [17], "auto_sell_type": 0}

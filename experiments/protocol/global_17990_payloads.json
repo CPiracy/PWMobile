@@ -1260,5 +1260,101 @@
         }
       }
     }
+  },
+  "10397": {
+    "message": "FairyRoster",
+    "direction": "server_to_client",
+    "cases": {
+      "earned": {
+        "body_hex": [
+          "08 00 12 fa 01 08 dc 48 10 08 18 08 22 0c 4d 6f 75 6e 74 20 53 70 69 72",
+          "69 74 28 00 30 01 38 00 45 db f9 5e 3f 48 c7 0b 50 b9 0b 58 e0 07 60 c3",
+          "0b 90 01 ef 07 90 01 ff ff ff ff ff ff ff ff ff 01 90 01 ff ff ff ff ff",
+          "ff ff ff ff 01 98 01 01 98 01 00 98 01 00 a0 01 ff ff ff ff ff ff ff ff",
+          "ff 01 a0 01 ff ff ff ff ff ff ff ff ff 01 a0 01 ff ff ff ff ff ff ff ff",
+          "ff 01 a0 01 ff ff ff ff ff ff ff ff ff 01 a0 01 ff ff ff ff ff ff ff ff",
+          "ff 01 a0 01 ff ff ff ff ff ff ff ff ff 01 a0 01 ff ff ff ff ff ff ff ff",
+          "ff 01 a0 01 ff ff ff ff ff ff ff ff ff 01 a8 01 00 a8 01 00 a8 01 00 a8",
+          "01 00 a8 01 00 a8 01 00 a8 01 00 a8 01 00 d0 01 30 a0 02 18 b0 02 d0 0f",
+          "f0 03 00 f0 03 00 f0 03 00 f0 03 00 f0 03 00 f0 03 00 f0 03 00 f0 03 00",
+          "e0 04 ff ff ff ff ff ff ff ff ff 01 8a 05 00 18 00"
+        ],
+        "fields": {
+          "indices": [0],
+          "companions": [
+            {
+              "guid": 9308,
+              "data_id": 8,
+              "growth_id": 8,
+              "name": "Mount Spirit",
+              "experience": 0,
+              "level": 1,
+              "stars": 0,
+              "growth": 0.871,
+              "strength": 1479,
+              "agility": 1465,
+              "vitality": 992,
+              "spirit": 1475,
+              "core_skills": [1007, -1, -1],
+              "core_levels": [1, 0, 0],
+              "passive_skills": [-1, -1, -1, -1, -1, -1, -1, -1],
+              "passive_levels": [0, 0, 0, 0, 0, 0, 0, 0],
+              "combat_value": 48,
+              "physical_attack": 24,
+              "attack_time": 2000,
+              "real_levels": [0, 0, 0, 0, 0, 0, 0, 0],
+              "visual": -1,
+              "evolution": {}
+            }
+          ],
+          "open_ui": false
+        }
+      },
+      "bash": {
+        "body_hex": [
+          "08 00 12 f1 01 08 dc 48 10 08 18 08 22 0c 4d 6f 75 6e 74 20 53 70 69 72",
+          "69 74 28 00 30 01 38 00 45 db f9 5e 3f 48 c7 0b 50 b9 0b 58 e0 07 60 c3",
+          "0b 90 01 ef 07 90 01 ff ff ff ff ff ff ff ff ff 01 90 01 ff ff ff ff ff",
+          "ff ff ff ff 01 98 01 01 98 01 00 98 01 00 a0 01 04 a0 01 ff ff ff ff ff",
+          "ff ff ff ff 01 a0 01 ff ff ff ff ff ff ff ff ff 01 a0 01 ff ff ff ff ff",
+          "ff ff ff ff 01 a0 01 ff ff ff ff ff ff ff ff ff 01 a0 01 ff ff ff ff ff",
+          "ff ff ff ff 01 a0 01 ff ff ff ff ff ff ff ff ff 01 a0 01 ff ff ff ff ff",
+          "ff ff ff ff 01 a8 01 01 a8 01 00 a8 01 00 a8 01 00 a8 01 00 a8 01 00 a8",
+          "01 00 a8 01 00 d0 01 30 a0 02 3d b0 02 d0 0f f0 03 01 f0 03 00 f0 03 00",
+          "f0 03 00 f0 03 00 f0 03 00 f0 03 00 f0 03 00 e0 04 ff ff ff ff ff ff ff",
+          "ff ff 01 8a 05 00 18 00"
+        ],
+        "fields": {
+          "indices": [0],
+          "companions": [
+            {
+              "guid": 9308,
+              "data_id": 8,
+              "growth_id": 8,
+              "name": "Mount Spirit",
+              "experience": 0,
+              "level": 1,
+              "stars": 0,
+              "growth": 0.871,
+              "strength": 1479,
+              "agility": 1465,
+              "vitality": 992,
+              "spirit": 1475,
+              "core_skills": [1007, -1, -1],
+              "core_levels": [1, 0, 0],
+              "passive_skills": [4, -1, -1, -1, -1, -1, -1, -1],
+              "passive_levels": [1, 0, 0, 0, 0, 0, 0, 0],
+              "combat_value": 48,
+              "physical_attack": 61,
+              "attack_time": 2000,
+              "real_levels": [1, 0, 0, 0, 0, 0, 0, 0],
+              "visual": -1,
+              "evolution": {}
+            }
+          ],
+          "open_ui": false
+        }
+      }
+    }
   }
 }

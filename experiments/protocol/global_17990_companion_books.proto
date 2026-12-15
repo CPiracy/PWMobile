@@ -38,3 +38,37 @@ message EidolonSelectionResult {
   optional Result result = 1;
   optional uint64 companion_guid = 2;
 }
+
+// GC_SYNC_FAIRY_PACK (10397), local quest reward profile.
+message FairyRoster {
+  repeated int32 indices = 1 [packed = false];
+  repeated FairySlot companions = 2;
+  optional bool open_ui = 3;
+}
+
+message FairySlot {
+  optional uint64 guid = 1;
+  optional int32 data_id = 2;
+  optional int32 growth_id = 3;
+  optional string name = 4;
+  optional int64 experience = 5;
+  optional int32 level = 6;
+  optional int32 stars = 7;
+  optional float growth = 8;
+  optional int32 strength = 9;
+  optional int32 agility = 10;
+  optional int32 vitality = 11;
+  optional int32 spirit = 12;
+  repeated int32 core_skills = 18 [packed = false];
+  repeated int32 core_levels = 19 [packed = false];
+  repeated int32 passive_skills = 20 [packed = false];
+  repeated int32 passive_levels = 21 [packed = false];
+  optional int32 combat_value = 26;
+  optional int32 physical_attack = 36;
+  optional int32 attack_time = 38;
+  repeated int32 real_levels = 62 [packed = false];
+  optional int32 visual = 76;
+  optional FairyEvolution evolution = 81;
+}
+
+message FairyEvolution {}

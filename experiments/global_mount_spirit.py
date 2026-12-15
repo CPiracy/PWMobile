@@ -16,6 +16,7 @@ GUID = 9308
 LEARN = 10053
 BASH = 4
 BASH_BOOK = 11006
+BASH_PATK = 37
 SKILL_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_mount_spirit_skills (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -85,10 +86,12 @@ def mount_spirit(skill=None):
                 + integer(5, 0) + integer(6, 1) + integer(7, 0) + real(8, 0.871))
     aptitudes = integer(9, 1479) + integer(10, 1465) + integer(11, 992) + integer(12, 1475)
     core = integer(18, 1007) + integer(18, -1) * 2 + integer(19, 1) + integer(19, 0) * 2
-    passive = (integer(20, skill or -1) + integer(20, -1) * 7
-               + integer(21, int(skill is not None)) + integer(21, 0) * 7)
-    stats = integer(26, 48) + integer(36, 24) + integer(38, 2000)
-    return identity + aptitudes + core + passive + stats + integer(62, 0) * 8 + integer(76, -1) + blob(81, b"")
+    level = int(skill is not None)
+    passive = integer(20, skill or -1) + integer(20, -1) * 7 + integer(21, level) + integer(21, 0) * 7
+    attack = 24 + (BASH_PATK if skill == BASH else 0)
+    stats = integer(26, 48) + integer(36, attack) + integer(38, 2000)
+    real_levels = integer(62, level) + integer(62, 0) * 7
+    return identity + aptitudes + core + passive + stats + real_levels + integer(76, -1) + blob(81, b"")
 
 
 def packets(database, role_id, mission_id, message=None, payload=b""):

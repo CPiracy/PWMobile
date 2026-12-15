@@ -47,10 +47,13 @@ class MountSpiritTest(unittest.TestCase):
             return [(code, body) for code, body in self.replies(client) if code in (10408, 10397)]
 
         def check_skills(body):
+            self.assertEqual(body, example_body(10397, "bash"))
             fields = list(scalar_fields(dict(scalar_fields(body))[2]))
             self.assertEqual([v for k, v in fields if k == 18], [1007, NONE, NONE])
             self.assertEqual([v for k, v in fields if k == 20], [4] + [NONE] * 7)
             self.assertEqual([v for k, v in fields if k == 21], [1] + [0] * 7)
+            self.assertEqual([v for k, v in fields if k == 62], [1] + [0] * 7)
+            self.assertEqual(dict(fields)[36], 24 + 37)
 
         role = None
         for restart in (False, True):
@@ -116,7 +119,9 @@ class MountSpiritTest(unittest.TestCase):
             client.send(11280, integer(1, 9308))
             self.assertNotIn(11906, dict(self.replies(client)))
             client.send(12895, MISSION)
-            roster = dict(scalar_fields(dict(self.replies(client))[10397]))
+            sync = dict(self.replies(client))[10397]
+            self.assertEqual(sync, example_body(10397, "earned"))
+            roster = dict(scalar_fields(sync))
             self.assertEqual((roster[1], roster[3]), (0, 0))
             fairy = dict(scalar_fields(roster[2]))
             self.assertEqual((fairy[2], fairy[4], fairy[6], fairy[26]), (8, b"Mount Spirit", 1, 48))

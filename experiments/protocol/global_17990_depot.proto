@@ -7,3 +7,15 @@ package pwmobile.global17990;
 message ManualDepotTransfer {
   optional uint64 item_guid = 1;
 }
+
+// CG_REQ_SET_STORAGEITME_FLAG (11579). Group zero selects matching items.
+message SetDepotCategory {
+  optional int32 group_id = 1;
+  optional bool enabled = 2;
+}
+
+// GC_SYNC_STORAGEITME_FLAG (11057). Index zero is reserved in the local profile.
+message DepotCategories {
+  optional bool same_item = 1;
+  repeated bool flags = 2 [packed = false];
+}

@@ -404,6 +404,71 @@
       }
     }
   },
+  "11579": {
+    "message": "SetDepotCategory",
+    "direction": "client_to_server",
+    "cases": {
+      "enable_group_two": {
+        "body_hex": [
+          "08 02 10 01"
+        ],
+        "fields": {
+          "group_id": 2,
+          "enabled": true
+        }
+      },
+      "disable_group_two": {
+        "body_hex": [
+          "08 02 10 00"
+        ],
+        "fields": {
+          "group_id": 2,
+          "enabled": false
+        }
+      },
+      "enable_same_item": {
+        "body_hex": [
+          "08 00 10 01"
+        ],
+        "fields": {
+          "group_id": 0,
+          "enabled": true
+        }
+      }
+    }
+  },
+  "11057": {
+    "message": "DepotCategories",
+    "direction": "server_to_client",
+    "cases": {
+      "second_group_only": {
+        "body_hex": [
+          "08 00 10 00 10 00 10 01"
+        ],
+        "fields": {
+          "same_item": false,
+          "flags": [
+            false,
+            false,
+            true
+          ]
+        }
+      },
+      "same_item_only": {
+        "body_hex": [
+          "08 01 10 00 10 00 10 00"
+        ],
+        "fields": {
+          "same_item": true,
+          "flags": [
+            false,
+            false,
+            false
+          ]
+        }
+      }
+    }
+  },
   "11541": {
     "message": "QuickDepotRequest",
     "direction": "client_to_server",

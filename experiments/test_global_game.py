@@ -12000,6 +12000,50 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10408)
             self.assertEqual(self.take(client, 12432), {1: role, 80: 660})
 
+    def test_sort_dragon_treasure_skips_locked_items_and_preserves_a_full_wallet(self):
+        """Apply the two Guild Element Dungeon credits only within the allowed balance."""
+        from global_item_data import backpack_from_tables
+
+        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+                  "749\t9999\t1\t199\t999\t-1\t0\t-1\t-1\t1\n753\t9999\t1\t199\t999\t-1\t0\t-1\t-1\t1\n")
+        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
+                "749\t4813\t0\t1\t1\t0\t-1\t11\n753\t4813\t0\t1\t1000\t0\t-1\t11\n")
+        for table, content in (("CommonItem", common), ("UsableItem", uses)):
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        items = {"749": {"bound": True}, "753": {"bound": True}}
+        bag = backpack_from_tables(self.directory, {"slots": 2, "items": items})
+        with (self.serve(bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game), closing(web.connect()) as db,
+              self.connect(game, self.ticket(web, TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "DragonSort")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 12432), {1: role, 143: 0})
+            self.take(client, 12432)
+            for item in (749, 753):
+                self.assertTrue(game.grant_item("local", role, item, 1))
+                self.take(client, 10408)
+            client.send(10562, example_body(10562, "sort_dragon_treasure"))
+            self.flush_commands(client)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 2)
+            with db:
+                db.execute("UPDATE global_role_stats SET level = 199 WHERE character_id = ?", (role,))
+            client.send(10562, example_body(10562, "sort_dragon_treasure"))
+            self.take(client, 10408)
+            self.take(client, 10408)
+            self.assertEqual(self.take_body(client, 12432), example_body(12432, "sorted_dragon_treasure"))
+            self.assertTrue(game.grant_item("local", role, 749, 1))
+            guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+            with db:
+                db.execute("UPDATE global_wallet SET balance = 2147483647 WHERE currency_type = 5")
+            client.send(10562, example_body(10562, "sort_dragon_treasure"))
+            client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+            self.flush_commands(client)
+            self.assertEqual(db.execute("SELECT quantity FROM global_bag").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT balance FROM global_wallet").fetchone()[0], 2147483647)
+
     def test_sort_honor_respects_level_wallet_limit_and_manual_use_after_restart(self):
         """Keep Honor separate from Glory and reject overflow before consuming items."""
         from global_item_data import backpack_from_tables

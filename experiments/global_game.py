@@ -131,8 +131,8 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_REPUTATION,
-    AUTO_USE_SILVER, AUTO_USE_SPIRIT,
+    AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE, AUTO_USE_HONOR, AUTO_USE_INGOTS,
+    AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -185,7 +185,8 @@ from global_personal_chat import (
 )
 from global_shop import (
     ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
-    BOUNTY_ORDERS, GLORY_COIN, GOLD_COIN, HONOR_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN, SILVER_INGOTS,
+    BOUNTY_ORDERS, GED_COIN, GLORY_COIN, GOLD_COIN, HONOR_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL,
+    SILVER_COIN, SILVER_INGOTS,
     WALLET_FIELDS, YUANBAO, ZHENBAO_COIN, initialize_wallet, load_buyback, parse_shop,
     save_wallet_balance, shop_arguments, wallet_balance,
 )
@@ -6499,7 +6500,7 @@ class GameHandler(BaseRequestHandler):
             sqlite3.IntegrityError: A credit would exceed the balance limit.
         """
         mapping = {AUTO_USE_SILVER: SILVER_COIN, AUTO_USE_INGOTS: SILVER_INGOTS,
-                   AUTO_USE_HONOR: HONOR_COIN, AUTO_USE_BOUNTY: BOUNTY_ORDERS}
+                   AUTO_USE_HONOR: HONOR_COIN, AUTO_USE_BOUNTY: BOUNTY_ORDERS, AUTO_USE_DRAGON_TREASURE: GED_COIN}
         selected = {mapping[key] for key in categories if key in mapping}
         slots, balances = result.slots, result.balances
         contribution = skill_soul = None

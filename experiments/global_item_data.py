@@ -6,16 +6,18 @@ from dataclasses import replace
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
 from global_inventory import (
-    AUTO_USE_BOUNTY, AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
+    AUTO_USE_BOUNTY, AUTO_USE_DRAGON_TREASURE, AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule,
+    EquipmentSetRule, parse_bag, positive_item_integer,
 )
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
-from global_shop import BOUNTY_ORDERS, HONOR_COIN
+from global_shop import BOUNTY_ORDERS, GED_COIN, HONOR_COIN
 
 
 AP_POTION_SCRIPT = "283"
 CONTRIBUTION_SCRIPT = "232"
 CURRENCY_ITEM_SCRIPT = "233"
 HONOR_SCRIPT = "276"
+DRAGON_TREASURE_SCRIPT = "4813"
 BOUNTY_SCRIPT = "289"
 REPUTATION_SCRIPT = "265"
 SPIRIT_PILL_SCRIPT = "4025"
@@ -119,8 +121,16 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     currency_items = {key: use for key, use in usable.items()
                       if use["ScriptId"] == CURRENCY_ITEM_SCRIPT and use["CoolDownId"] == "-1"
                       and use["UseParamA"] in ITEM_WALLET_CURRENCIES}
-    honor_items = {key: use for key, use in usable.items()
-                   if use["ScriptId"] == HONOR_SCRIPT and use["CoolDownId"] == "-1" and use["UseParamB"] == "0"}
+    credits = {}
+    for key, use in usable.items():
+        if key in posters:
+            credits[key] = BOUNTY_ORDERS
+        elif use["CoolDownId"] == "-1" and use["UseParamB"] == "0":
+            if use["ScriptId"] == HONOR_SCRIPT:
+                credits[key] = HONOR_COIN
+            elif (use["ScriptId"] == DRAGON_TREASURE_SCRIPT
+                  and use.get("NeatenAutoUseType") == str(AUTO_USE_DRAGON_TREASURE)):
+                credits[key] = GED_COIN
     mount_items = {
         key: use for key, use in usable.items() if skin_definitions
         and (use["ScriptId"], use["CoolDownId"]) == (FASHION_ITEM_SCRIPT, "-1")
@@ -189,12 +199,10 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                 "restore_resource": "pneuma_scroll" if key in scrolls else "pneuma_shards",
                 "can_batch_use": key not in scrolls and row.get("IsCanBatchUse") == "1",
             }
-        elif key in currency_items or key in honor_items or (key in posters and key in usable):
+        elif key in currency_items or key in credits:
             use = usable[key]
-            if key in posters:
-                currency, amount = BOUNTY_ORDERS, int(use["UseParamA"])
-            elif key in honor_items:
-                currency, amount = HONOR_COIN, int(use["UseParamA"])
+            if key in credits:
+                currency, amount = credits[key], int(use["UseParamA"])
             else:
                 currency, amount = int(use["UseParamA"]), int(use["UseParamB"])
             minimum, maximum = int(row["MinLevelRequire"]), int(row["MaxLevelRequire"])

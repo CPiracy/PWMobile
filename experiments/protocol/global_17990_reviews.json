@@ -83,6 +83,7 @@
       "sort_silver_and_contribution": "local",
       "sort_low_grade_shards": "local",
       "sort_bounty": "local",
+      "sort_dragon_treasure": "local",
       "sort_honor": "local",
       "sort_dark_sigils": "local",
       "sort_with_auto_use_and_auto_sell_synthetic": "rejected"

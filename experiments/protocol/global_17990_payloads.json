@@ -417,6 +417,10 @@
         "body_hex": ["08 00 10 01 18 08 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [8], "auto_sell_type": 0}
       },
+      "sort_dragon_treasure": {
+        "body_hex": ["08 00 10 01 18 0b 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [11], "auto_sell_type": 0}
+      },
       "sort_honor": {
         "body_hex": ["08 00 10 01 18 04 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [4], "auto_sell_type": 0}
@@ -800,6 +804,10 @@
       "sorted_bounty": {
         "body_hex": ["08 01 80 05 8f 05"],
         "fields": {"object_id": 1, "bounty_orders": 655}
+      },
+      "sorted_dragon_treasure": {
+        "body_hex": ["08 01 f8 08 e9 07"],
+        "fields": {"object_id": 1, "ged_coin": 1001}
       },
       "sorted_honor": {
         "body_hex": ["08 01 a8 03 ca 01"],

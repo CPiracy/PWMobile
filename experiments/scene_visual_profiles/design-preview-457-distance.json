@@ -1,0 +1,13 @@
+{
+  "scene_class": 457,
+  "entry_xyz": [60, 299.99, 56],
+  "camera": "2.5D after switching from 3D, 960x540, expanded menu",
+  "renderer": "Mesa",
+  "pixel_offset": 6,
+  "regions": [
+    {"label": "gate", "box": [304, 90, 480, 200], "min_score": 0.55},
+    {"label": "rail", "box": [188, 210, 356, 295], "min_score": 0.55},
+    {"label": "roof", "box": [618, 58, 758, 131], "min_score": 0.55},
+    {"label": "water", "box": [570, 335, 668, 407], "min_score": 0.55}
+  ]
+}

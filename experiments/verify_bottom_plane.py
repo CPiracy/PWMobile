@@ -47,6 +47,21 @@ class BottomPlaneReplay(unittest.TestCase):
         """Wait for assignment after automatic acceptance and restore the upper layer."""
         self.replay(451, "fb_ronghuoxin", 4170, 4171, automatic=True)
 
+    def test_lower_edge_accepts_both_recorded_walks(self):
+        """Check the joystick detour separately from the rejected diagonal."""
+        ground = PoleGrid((self.terrain / "fb_ronghuoxin.poles").read_bytes())
+        start = (146.30881, 85.52, 290.40329)
+        finish = (145.83212, 85.52, 289.84601)
+        corner = (146.30881, 85.52, 289.90329)
+        self.assertTrue(ground.on_surface(start))
+        self.assertTrue(ground.on_surface(finish))
+        self.assertFalse(ground.supports_grounded_move(start, finish))
+        for middle, end in (((146.07132, 85.52, 289.86865), (145.62306, 85.52, 289.80328)),
+                            ((145.89320, 85.52, 289.72269), (145.89320, 85.52, 289.22269))):
+            with self.subTest(end=end):
+                for source, target in ((start, corner), (corner, middle), (middle, end), (end, finish)):
+                    self.assertTrue(ground.supports_grounded_move(source, target), (source, target))
+
     def replay(self, scene_id, terrain, previous, mission, *, automatic):
         """Exercise an authored approach, admission, walk and return.
 

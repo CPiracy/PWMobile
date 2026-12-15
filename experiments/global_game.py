@@ -134,7 +134,8 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_A_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE, AUTO_USE_HONOR, AUTO_USE_INGOTS,
+    AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE,
+    AUTO_USE_HONOR, AUTO_USE_INGOTS,
     AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
@@ -1851,6 +1852,7 @@ class BackpackSort:
     pneuma: dict[int | None, bytes] = field(default_factory=dict)
     runes: bytes | None = None
     study: bytes | None = None
+    temper: bytes | None = None
     kitbag_slots: dict = field(default_factory=dict)
 
 
@@ -6547,6 +6549,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet(result.balances, contribution=result.contribution, pills=result.pills)
         if result.reputation is not None:
             self.reply(global_reputation.SYNC, result.reputation)
+        if result.temper is not None:
+            self.reply(ARTIFACT_SYNC_DATA, result.temper)
         if result.study is not None:
             self.reply(global_study_bag.SYNC, result.study)
         if result.runes is not None:
@@ -6611,6 +6615,8 @@ class GameHandler(BaseRequestHandler):
         formation = self.server.card_formation
         runes_changed = False
         study_changed = False
+        temper_changed = False
+        artifacts = self.server.artifacts
         contribution = None
         now = self.server.world.clock()
         for slot, stack in load_bag(database, role["id"]).items():
@@ -6618,6 +6624,13 @@ class GameHandler(BaseRequestHandler):
                 break
             item = self.server.bag.items.get(stack.item_id)
             if not item or (item.auto_use_category is not None and item.auto_use_category not in categories):
+                continue
+            if artifacts and stack.item_id in artifacts.temper:
+                if AUTO_USE_ARTIFACT_SHARDS in categories and item.min_level <= role["level"] <= item.max_level:
+                    count = artifacts.store_shards(database, role, stack)
+                    if count:
+                        slots.update(consume_item_stack(database, role["id"], slot, stack, count))
+                        temper_changed = True
                 continue
             if item.auto_use_category == global_study_bag.CATEGORY:
                 count = global_study_bag.store(database, role, item, stack)
@@ -6675,6 +6688,8 @@ class GameHandler(BaseRequestHandler):
                 if balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
                     raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
+        if temper_changed:
+            result.temper = artifacts.sync_snapshot(database, role["id"])
         if study_changed:
             result.study = global_study_bag.snapshot(database, role["id"])
         if runes_changed:

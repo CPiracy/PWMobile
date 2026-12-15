@@ -27,6 +27,7 @@ AUTO_USE_DRAGON_TREASURE = 11
 AUTO_USE_REPUTATION = 12
 AUTO_USE_INGOTS = 13
 AUTO_USE_A_SHARDS = 14
+AUTO_USE_ARTIFACT_SHARDS = 15
 MERGE_ITEM = 12172
 USE_ITEM = 10894
 OPEN_REWARD_BOX = 10598
@@ -492,7 +493,7 @@ def backpack_sort_request(payload):
             or not categories <= {AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_CONTRIBUTION,
                                    AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
                                    AUTO_USE_DRAGON_TREASURE, AUTO_USE_REPUTATION, AUTO_USE_INGOTS,
-                                   AUTO_USE_A_SHARDS, global_study_bag.CATEGORY}):
+                                   AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, global_study_bag.CATEGORY}):
         return None
     return categories, options[4] == 1
 

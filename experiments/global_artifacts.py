@@ -19,6 +19,14 @@ SYNC_ALL = 0
 UPDATE_ONE = 1
 ARTIFACT_SCHEMA = (
     """
+    CREATE TABLE IF NOT EXISTS global_artifact_shards (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        data_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
+        PRIMARY KEY (character_id, data_id)
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS global_artifact_pack (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         pack_pos INTEGER NOT NULL CHECK (pack_pos >= 0),
@@ -108,6 +116,7 @@ class ArtifactPack:
     capacity: int
     artifacts: dict[int, Artifact]
     acquisitions: dict[int, tuple[int, int]]
+    temper: dict[int, tuple[int, int]]
 
     @classmethod
     def parse(cls, config, bag):
@@ -129,13 +138,14 @@ class ArtifactPack:
             raise ValueError("Artifact profile requires a positive capacity and a catalog")
         artifacts = {}
         acquisitions = {}
+        temper = {}
         for key, row in config["artifacts"].items():
             if (not isinstance(key, str) or not 1 <= len(key) <= 10
                     or not key.isascii() or not key.isdecimal() or key.startswith("0")
                     or not positive_item_integer(int(key))):
                 raise ValueError("Invalid artifact data ID")
             if (not isinstance(row, dict)
-                    or row.keys() - {"upgrade_material", "initial_sync_level", "acquisition_material", "sync_cost"}
+                    or row.keys() - {"upgrade_material", "initial_sync_level", "acquisition_material", "sync_cost", "temper"}
                     != {"minimum_level", "quality", "color", "base_level"}
                     or not positive_item_integer(row["minimum_level"])
                     or any(type(row[field]) is not int or not 0 <= row[field] <= MAX_ITEM_INTEGER
@@ -159,6 +169,13 @@ class ArtifactPack:
                     raise ValueError("Artifact Sync cost requires a Sync level, Bag item, price and Cultivation level")
                 sync_cost = SyncCost(**sync_cost)
             properties = dict(row)
+            if "temper" in properties:
+                rule = properties.pop("temper")
+                if (bag is None or sync_level is None or not isinstance(rule, dict)
+                        or rule.keys() != {"item_id", "capacity"} or not all(map(positive_item_integer, rule.values()))
+                        or rule["item_id"] not in bag.items or rule["item_id"] in temper):
+                    raise ValueError("Temper storage needs a unique bag item, capacity and active Sync record")
+                temper[rule["item_id"]] = (int(key), rule["capacity"])
             acquisition = properties.pop("acquisition_material", None)
             if acquisition is not None:
                 if (bag is None or not isinstance(acquisition, dict)
@@ -174,7 +191,30 @@ class ArtifactPack:
             artifacts[int(key)] = Artifact(**(properties | {
                 "upgrade_material": material, "initial_sync_level": sync_level, "sync_cost": sync_cost,
             }))
-        return cls(config["capacity"], artifacts, acquisitions)
+        if temper.keys() & acquisitions.keys():
+            raise ValueError("An activation item cannot also be a temper shard")
+        return cls(config["capacity"], artifacts, acquisitions, temper)
+
+    def store_shards(self, database, role, stack):
+        """Credit shards of an unlocked artifact within the caller's bag transaction."""
+        data_id, limit = self.temper[stack.item_id]
+        if role["level"] < self.artifacts[data_id].minimum_level:
+            return 0
+        row = database.execute("""
+            SELECT COALESCE(s.quantity, 0) FROM global_artifact_pack p
+            LEFT JOIN global_artifact_shards s USING (character_id, data_id)
+            WHERE p.character_id=? AND p.data_id=? AND p.pack_pos < ?
+        """, (role["id"], data_id, self.capacity)).fetchone()
+        if row is None or row[0] >= limit:
+            return 0
+        count = min(limit - row[0], stack.quantity)
+        saved = database.execute("""
+            INSERT INTO global_artifact_shards (character_id, data_id, quantity) VALUES (?, ?, ?)
+            ON CONFLICT (character_id, data_id) DO UPDATE SET quantity=quantity+excluded.quantity
+        """, (role["id"], data_id, count))
+        if saved.rowcount != 1:
+            raise IntegrityError("Artifact shard storage was skipped")
+        return count
 
     def acquire(self, database, role_id, data_id, position):
         """Save one artifact in its configured pack position if the position is empty.
@@ -306,16 +346,17 @@ class ArtifactPack:
             A full Sync payload or None when the role has no configured Sync records.
         """
         rows = database.execute("""
-            SELECT DISTINCT p.data_id, s.sync_level FROM global_artifact_pack p
+            SELECT DISTINCT p.data_id, s.sync_level, t.quantity FROM global_artifact_pack p
+            LEFT JOIN global_artifact_shards t USING (character_id, data_id)
             LEFT JOIN global_artifact_sync_levels s USING (character_id, data_id)
             WHERE p.character_id = ? AND p.pack_pos < ? ORDER BY p.data_id
         """, (role_id, self.capacity))
         entries = bytearray()
-        for data_id, saved_level in rows:
+        for data_id, saved_level, shards in rows:
             artifact = self.artifacts.get(data_id)
             if artifact is not None and artifact.initial_sync_level is not None:
                 level = artifact.initial_sync_level if saved_level is None else saved_level
-                entries.extend(sync_entry(data_id, level))
+                entries.extend(sync_entry(data_id, level, shards))
         return bytes(entries) + integer(2, SYNC_ALL) if entries else None
 
     def upgrade_sync(self, database, role, data_id, target_level, *, xiu_zhen=0, default_silver=0):
@@ -360,19 +401,24 @@ class ArtifactPack:
         """, (role_id, data_id, target_level))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the checked artifact Sync level")
-        return changes, balance, sync_entry(data_id, target_level) + integer(2, UPDATE_ONE)
+        stored = database.execute("""
+            SELECT quantity FROM global_artifact_shards WHERE character_id=? AND data_id=?
+        """, (role_id, data_id)).fetchone()
+        return changes, balance, sync_entry(data_id, target_level, stored[0] if stored else None) + integer(2, UPDATE_ONE)
 
 
-def sync_entry(data_id, level):
+def sync_entry(data_id, level, shards=None):
     """Encode an active artifact record with its current Sync level.
 
     Args:
         data_id: Artifact base ID, shared by its pack entries.
         level: Current Sync level for this role and artifact.
+        shards: Stored temper shards when present.
     Returns:
         The nested artifact record in the repeated tag 1 of the Sync payload.
     """
-    return blob(1, integer(1, data_id) + integer(2, 1) + integer(3, level))
+    entry = integer(1, data_id) + integer(2, 1) + integer(3, level)
+    return blob(1, entry + (integer(6, shards) if shards is not None else b""))
 
 
 def sync_request(payload):

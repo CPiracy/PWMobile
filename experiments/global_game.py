@@ -2784,7 +2784,7 @@ class GameHandler(BaseRequestHandler):
             if self.server.mount_spirit_mission and self.scene_acknowledged and not self.role_selection_pending:
                 self.sync_mount_spirit(message, transform(body, self.nonce))
             return
-        if message in (global_eidolons.LEARN, spirit.LEARN):
+        if message in (global_eidolons.LEARN, spirit.LEARN, spirit.REPLACE):
             profile = (self.server.eidolon_missions if message == global_eidolons.LEARN
                        else self.server.mount_spirit_mission)
             if (profile and self.server.bag and self.scene_acknowledged
@@ -5985,8 +5985,9 @@ class GameHandler(BaseRequestHandler):
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
-                if message == spirit.LEARN:
-                    result = spirit.learn(database, self.role_id, self.server.mount_spirit_mission, payload)
+                if message in (spirit.LEARN, spirit.REPLACE):
+                    result = spirit.learn(database, self.role_id, self.server.mount_spirit_mission, payload,
+                                          replace=message == spirit.REPLACE)
                     reply = spirit.SYNC_PACK
                 else:
                     result = global_eidolons.learn(database, self.role_id, self.server.eidolon_missions, payload)

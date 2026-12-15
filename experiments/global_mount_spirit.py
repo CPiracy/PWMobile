@@ -16,9 +16,14 @@ UPDATE_BATTLE = 11906
 MIN_LEVEL = 30
 GUID = 9308
 LEARN = 10053
-BASH = 4
+REPLACE = 10589
+SKILL_REMOVER = 10019
+REPLACEMENT_COST = 1
 DEXTERITY = 1
-SKILL_BOOKS = {DEXTERITY: 11003, BASH: 11006}
+BASH = 4
+MAGIC_BURST = 5
+SUPPORT = 7
+SKILL_BOOKS = {DEXTERITY: 11003, BASH: 11006, MAGIC_BURST: 11007, SUPPORT: 11009}
 BOOK_MIN_LEVEL = 35
 BOOK_MAX_LEVEL = 999
 DEXTERITY_AGI = 2
@@ -46,14 +51,15 @@ def is_deployed(database, role_id, mission_id):
     """, (role_id, mission_id)).fetchone() is not None
 
 
-def learn(database, role_id, mission_id, payload):
+def learn(database, role_id, mission_id, payload, *, replace=False):
     """Spend one matching book for the first passive slot of an earned Mount Spirit.
 
     Args:
         database: World connection holding an immediate transaction.
         role_id: Current character.
         mission_id: Configured unlock quest.
-        payload: Fairy GUID, skill ID and learning type.
+        payload: Fairy GUID, skill ID and learning type or old and new skills.
+        replace: Require an existing matching passive and a Skill Remover.
 
     Returns:
         Changed bag slots and the refreshed roster, or None on refusal.
@@ -63,22 +69,35 @@ def learn(database, role_id, mission_id, payload):
     except (ValueError, IndexError):
         return None
     request = dict(fields)
-    skill = request.get(2)
-    if len(fields) != 3 or request.get(1) != GUID or skill not in SKILL_BOOKS or request.get(3) != 0:
+    if set(request) != {1, 2, 3} or len(fields) != 3 or request[1] != GUID:
+        return None
+    old, skill = (request[2], request[3]) if replace else (None, request[2])
+    if skill not in SKILL_BOOKS or old == skill or (not replace and request[3] != 0):
         return None
     if not database.execute("""
         SELECT 1 FROM global_role_stats WHERE character_id=? AND level BETWEEN ? AND ?
     """, (role_id, BOOK_MIN_LEVEL, BOOK_MAX_LEVEL)).fetchone():
         return None
     if (not mission_is_turned_in(database, role_id, mission_id)
-            or is_deployed(database, role_id, mission_id) or passive_skill(database, role_id, mission_id)):
+            or is_deployed(database, role_id, mission_id)
+            or passive_skill(database, role_id, mission_id) != old):
         return None
     slots = spend_material(database, role_id, SKILL_BOOKS[skill], 1)
     if slots is None:
         return None
-    saved = database.execute("""
-        INSERT INTO global_mount_spirit_skills (character_id, mission_id, skill_id) VALUES (?, ?, ?)
-    """, (role_id, mission_id, skill))
+    if replace:
+        materials = spend_material(database, role_id, SKILL_REMOVER, REPLACEMENT_COST)
+        if materials is None:
+            raise IntegrityError("Missing Skill Remover after book debit")
+        slots.update(materials)
+        saved = database.execute("""
+            UPDATE global_mount_spirit_skills SET skill_id=?
+            WHERE character_id=? AND mission_id=? AND skill_id=?
+        """, (skill, role_id, mission_id, old))
+    else:
+        saved = database.execute("""
+            INSERT INTO global_mount_spirit_skills (character_id, mission_id, skill_id) VALUES (?, ?, ?)
+        """, (role_id, mission_id, skill))
     if saved.rowcount != 1:
         raise IntegrityError("Mount Spirit skill was not saved")
     return slots, integer(1, 0) + blob(2, mount_spirit(skill)) + integer(3, 0)
@@ -111,7 +130,12 @@ def mount_spirit(skill=None):
     level = int(skill is not None)
     passive = integer(20, skill or -1) + integer(20, -1) * 7 + integer(21, level) + integer(21, 0) * 7
     attack = 24 + (BASH_PATK if skill == BASH else 0)
-    stats = integer(26, 48) + integer(36, attack) + integer(38, 2000)
+    stats = integer(26, 48) + integer(36, attack)
+    if skill == MAGIC_BURST:
+        stats += integer(37, 37)
+    stats += integer(38, 2000)
+    if skill == SUPPORT:
+        stats += integer(39, 37)
     if skill == DEXTERITY:
         stats += integer(46, DEXTERITY_AGI)
     real_levels = integer(62, level) + integer(62, 0) * 7

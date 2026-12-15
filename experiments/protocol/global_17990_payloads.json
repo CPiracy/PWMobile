@@ -1398,6 +1398,16 @@
       }
     }
   },
+  "10589": {
+    "message": "FairyReplaceSkill",
+    "direction": "client_to_server",
+    "cases": {
+      "support": {
+        "body_hex": ["08 dc 48 10 05 18 07"],
+        "fields": {"companion_guid": 9308, "old_skill_id": 5, "new_skill_id": 7}
+      }
+    }
+  },
   "10053": {
     "message": "FairyLearnSkill",
     "direction": "client_to_server",

@@ -159,6 +159,73 @@ class MountSpiritTest(unittest.TestCase):
                     items = db.execute("SELECT item_id, quantity FROM global_bag WHERE character_id=?", (role,))
                     self.assertEqual([tuple(row) for row in items], [(11006, 1)])
 
+    def test_replace_magic_burst_with_support(self):
+        """Debit a book and remover exactly once and replace the old stat on restart."""
+        books = (11007, 11009, 10019)
+        quest = QUEST | {"items": [{"item_id": item, "quantity": 1} for item in books]}
+        bag = {"slots": 4, "items": {str(item): {"max_stack": 10, "bound": True} for item in books}}
+        serve = partial(self.serve, quest=quest, game_factory=partial(GlobalGameServer, mount_spirit_mission=522),
+                        bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+        swap = example_body(10589, "support")
+
+        def assert_roster(packet, skill, bonus, absent):
+            fields = list(scalar_fields(dict(scalar_fields(packet))[2]))
+            self.assertEqual([v for k, v in fields if k == 20], [skill] + [NONE] * 7)
+            self.assertEqual(dict(fields)[bonus], 37)
+            self.assertNotIn(absent, dict(fields))
+            self.assertEqual(dict(fields)[36], 24)
+
+        role = None
+        for restart in (False, True):
+            with (serve() as (web, game),
+                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                self.take(client, 10003)
+                if restart:
+                    client.send(11271, integer(1, role))
+                else:
+                    role = self.create(client, "Supporter")
+                self.replies(client)
+                client.send(10276, integer(1, 1))
+                view = dict(self.replies(client))
+                if not restart:
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_role_stats SET level=35 WHERE character_id=?", (role,))
+                    client.send(11257, MISSION)
+                    self.replies(client)
+                    client.send(12895, MISSION)
+                    self.assertEqual(sum(code == 10408 for code, _ in self.replies(client)), 3)
+                    client.send(10053, integer(1, 9308) + integer(2, 5) + integer(3, 0))
+                    assert_roster(dict(self.replies(client))[10397], 5, 37, 39)
+                    client.send(11280, example_body(11280, "fight"))
+                    self.assertIn(11906, dict(self.replies(client)))
+                    client.send(10589, swap)
+                    self.assertFalse({10408, 10397}.intersection(dict(self.replies(client))))
+                    client.send(11280, example_body(11280, "recall"))
+                    self.assertIn(11906, dict(self.replies(client)))
+                    for invalid in (integer(1, 1) + integer(2, 5) + integer(3, 7),
+                                    integer(1, 9308) + integer(2, 5) + integer(3, 5),
+                                    integer(1, 9308) + integer(2, 5) + integer(3, 4),
+                                    swap + integer(3, 7),
+                                    integer(1, 9308) + integer(2, 4) + integer(3, 7)):
+                        client.send(10589, invalid)
+                        self.assertFalse({10408, 10397}.intersection(dict(self.replies(client))))
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_bag SET item_id=11006 WHERE item_id=10019")
+                    client.send(10589, example_body(10589, "support"))
+                    self.assertFalse({10408, 10397}.intersection(dict(self.replies(client))))
+                    with closing(web.connect()) as db, db:
+                        self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 2)
+                        db.execute("UPDATE global_bag SET item_id=10019 WHERE item_id=11006")
+                    client.send(10589, example_body(10589, "support"))
+                    packets = self.replies(client)
+                    self.assertEqual(sum(code == 10408 for code, _ in packets), 2)
+                    view = dict(packets)
+                assert_roster(view[10397], 7, 39, 37)
+                client.send(10589, example_body(10589, "support"))
+                self.assertFalse({10408, 10397}.intersection(dict(self.replies(client))))
+                with closing(web.connect()) as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+
     def test_receive_select_and_recall_after_relogin(self):
         """Require the level, the completed quest and the owned GUID for Fight."""
         with self.world() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:

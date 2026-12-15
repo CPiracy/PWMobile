@@ -398,6 +398,10 @@
       "recall": "character-progression-paths.md#mount-spirit-у-albus-на-локальном-сервере"
     }
   },
+  "10589": {
+    "criteria": ["76.2"],
+    "cases": {"support": "partial"}
+  },
   "10053": {
     "criteria": [
       "76.2"

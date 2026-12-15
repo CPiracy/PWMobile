@@ -11,6 +11,13 @@ message FairyLearnSkill {
   optional int32 learn_type = 3;
 }
 
+// CG_REQ_FAIRY_REPLACE_SKILL (10589).
+message FairyReplaceSkill {
+  optional uint64 companion_guid = 1;
+  optional int32 old_skill_id = 2;
+  optional int32 new_skill_id = 3;
+}
+
 // CG_LEARN_EIDOLON_SKILL (11276).
 message EidolonLearnSkill {
   optional uint64 companion_guid = 1;

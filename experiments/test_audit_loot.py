@@ -506,6 +506,41 @@ class AuditLootTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "6100"):
                 check()
 
+    def test_activeness_milestones_require_reachable_personal_targets_and_space(self):
+        scene = Scene(11, (0, 0, 0), npcs=tuple(
+            SceneNpc(i, 6191, (i - 6000, 0, 0), 1, 2) for i in (6001, 6002)))
+        combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1,
+                               "radius": 2, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 11, "server_id": i, "hp": 1} for i in (6001, 6002)]}
+        activity = {"minimum_level": 10, "defeat": {"activity_id": 5, "npc_data_id": 6191,
+                                                     "points": 7, "limit": 2},
+                    "reward": {"award_index": 1, "required_points": 7, "item_id": 51, "quantity": 1},
+                    "additional_rewards": [{"claim_id": 2, "award_index": 2, "required_points": 14,
+                                             "item_id": 52, "quantity": 2}]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for level, radius, slots, expected in ((9, 2, 2, []), (10, 1, 2, [51]), (10, 2, 1, [51]),
+                                                    (10, 2, 2, [51, 52])):
+                with self.subTest(level=level, radius=radius, slots=slots):
+                    manifest = {"catalog": {"51": "First", "52": "Second"}, "profession": 1, "level": level}
+                    bag = BagProfile(slots, {i: BagItem(1, True) for i in (51, 52)})
+                    combat["attacks"][0]["radius"] = radius
+                    report(combat, manifest, output, start_scene=scene, bag=bag, activeness=activity)
+                    rows = json.loads(output.read_text())
+                    self.assertEqual([r["item_id"] for r in rows if r["status"] == "reachable"], expected)
+
+            combat["targets"][0]["requires_defeated"] = [6002]
+            combat["attacks"][0]["radius"] = 1
+            report(combat, manifest, output, start_scene=scene, bag=bag, activeness=activity)
+            self.assertFalse(any(row["status"] == "reachable" for row in json.loads(output.read_text())))
+            with self.assertRaisesRegex(ValueError, "start scene"):
+                report(combat, manifest, output, bag=bag, activeness=activity)
+            objective = activity.pop("defeat")
+            objective["mission_id"] = objective.pop("npc_data_id")
+            activity["copy_completion"] = objective
+            with self.assertRaisesRegex(ValueError, "defeat objective"):
+                report(combat, manifest, output, start_scene=scene, bag=bag, activeness=activity)
+
     def test_loot_quest_needs_enough_personal_victories_and_only_grants_turn_in_reward(self):
         scene = Scene(11, (0, 0, 0), npcs=tuple(
             SceneNpc(i, 6191, (i - 6000, 0, 0), 1, 2) for i in range(6001, 6005)))

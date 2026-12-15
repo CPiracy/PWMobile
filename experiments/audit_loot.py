@@ -10,6 +10,7 @@ from math import dist
 from pathlib import Path
 import sqlite3
 
+from global_activeness import ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness
 from global_combat import VictoryDropPool, parse_combat
 from global_craft import COOKING, parse_craft
 from global_daily_sign_in import parse_daily_sign_in
@@ -295,6 +296,27 @@ def _start_targets(scene, combat, manifest, bag, missions):
     return reachable, victories
 
 
+def _activity_sources(activity, scene, victories, bag, level):
+    """Claim each milestone independently after eligible personal victories in one day."""
+    npc = activity.rule.npc_data_id
+    count = min(victories[(scene.class_id, npc), None], activity.rule.limit)
+    role = {"id": 1, "level": level}
+    with closing(sqlite3.connect(":memory:")) as database:
+        database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
+        database.execute("INSERT INTO global_roles VALUES (1)")
+        for schema in (BAG_SCHEMA, ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA):
+            database.execute(schema)
+        for _ in range(count):
+            activity.award_defeat(database, role, 0, npc)
+        points = activity.points(activity.progress(database, 1, 0)[0])
+        database.commit()
+        for reward in (activity.reward, *activity.additional_rewards):
+            claimed = activity.claim(database, role, 0, bag, reward) is not None
+            database.rollback()
+            yield {"name": f"Activeness {reward.claim_id} via NPC {npc} ({points}/{reward.required_points} points)",
+                   "item_id": reward.item_id, "available": claimed}
+
+
 def _replay_recipe(database, bag, recipes, route, material, amount):
     """Load complete pickups into an empty bag and retain all surplus until the final cycle."""
     cycles = []
@@ -378,7 +400,7 @@ def _cover_catalog(rows, table, excluded):
 
 def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None,
            start_scene=None, daily_sign_in=False, new_server_gift=None, token_shop=None, common_items=None,
-           item_combine=None):
+           item_combine=None, activeness=None):
     """Check declared noncombat routes and rewards of explicitly accessible targets.
 
     Returns:
@@ -391,12 +413,17 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     sources = list(manifest.get("sources", []))
     bag = parse_bag(bag)
     missions = parse_missions(missions)
+    activity = parse_activeness(activeness, bag)
+    if activity and (start_scene is None or activity.rule.npc_data_id is None):
+        raise ValueError("Activeness requires a start scene and a defeat objective")
     if start_scene is None:
         active, victories = {tuple(key) for key in manifest["available_targets"]}, None
     else:
         active, victories = _start_targets(start_scene, combat, manifest, bag, missions)
     if bag and (difference := catalog.keys() ^ bag.items.keys()):
         raise ValueError(f"Catalog differs from bag for items {sorted(difference)}")
+    if activity:
+        sources.extend(_activity_sources(activity, start_scene, victories, bag, manifest.get("level", 1)))
     calendar = parse_daily_sign_in(daily_sign_in, bag)
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     daily = parse_exchange(exchange, bag)
@@ -453,7 +480,7 @@ def main():
     for name in ("combat", "manifest", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     optional = ("bag", "missions", "shop", "craft", "exchange", "daily_sign_in",
-                "new_server_gift", "token_shop", "item_combine")
+                "new_server_gift", "token_shop", "item_combine", "activeness")
     for name in optional:
         parser.add_argument("--" + name.replace("_", "-"), type=Path)
     parser.add_argument("--start-scene", type=Path)

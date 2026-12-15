@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -88,6 +89,54 @@ def field_counts(pool, rows):
         yield row["id"], name, len(schema.fields), None if fields is None else len(fields)
 
 
+NESTED_TYPES = {
+    "_DARKSHADOWDOOR": "SoloDoorChoices.Door",
+    "_DARKSHADOW_FIGHTDATA": "SoloFloorSnapshot.Progress",
+    "_EIDOLON": "EidolonSlot",
+    "_EIDOLON_SKILL": "EidolonSkill",
+    "_FAIRY": "FairySlot",
+    "_HOME_ELEMENT": "HomeElement",
+    "_HOME_FUNCTION": "HomeFunction",
+    "_HOME_FURNITURE": "HomeFurniture",
+    "_ITEM": "ItemStack",
+    "_MISSION": "Mission",
+    "_MISSION_TARGET": "MissionTarget",
+    "_OPERATE_BUILDING_DATA": "HomeBuildingOperation",
+    "_P2PSALE_CUSTOM_INFO": "RiversideOffer",
+    "_P2PSALE_REVIEW_INFO": "RiversideReview",
+    "_SERVANT_DATA": "PneumaCard",
+}
+
+
+def nested_field_counts(pool, listing):
+    """Compare nested records separately from the count of their parent fields.
+
+    Args:
+        pool: Compiled descriptor pool.
+        listing: Local Global type listing.
+
+    Yields:
+        Schema name, client name, declared count and optional client field count.
+    """
+    counts = {}
+    active = None
+    for line in listing.splitlines():
+        if line.startswith("public class _"):
+            name = line.split()[2]
+            active = name if name in NESTED_TYPES else None
+            if active:
+                if active in counts:
+                    raise ValueError(f"Ambiguous type declaration: {active}")
+                counts[active] = 0
+        elif active and line.strip() == "}":
+            active = None
+        elif active and re.match(r"\s*private .+? m_(?!isHave_)\w+;", line):
+            counts[active] += 1
+    for name, local in NESTED_TYPES.items():
+        descriptor = pool.FindMessageTypeByName(PREFIX + local)
+        yield local, name, len(descriptor.fields), counts.get(name)
+
+
 def field_shapes(pool, rows):
     """Compare complete scalar layouts without treating listing order as wire order.
 
@@ -151,6 +200,7 @@ def main():
     parser.add_argument("--descriptor-set", type=Path, help="Export local schemas to a new .pb file")
     parser.add_argument("--inventory", type=Path, nargs="+", default=[],
                         help="Compare top-level counts with command_coverage JSON files")
+    parser.add_argument("--client-types", type=Path, help="Compare nested record sizes with a local type listing")
     args = parser.parse_args()
     try:
         pool, declared = load_schemas(descriptor_set=args.descriptor_set)
@@ -167,6 +217,10 @@ def main():
         print("Only in rejected examples", name)
     for name in sorted(declared - observed):
         print("Missing example", name)
+    if args.client_types:
+        listing = args.client_types.read_text(encoding="utf-8-sig")
+        for local, name, size, client in nested_field_counts(pool, listing):
+            print("Nested fields", local, name, "schema", size, "client", client)
     for path in args.inventory:
         rows = json.loads(path.read_text(encoding="utf-8"))
         counts = list(field_counts(pool, rows))

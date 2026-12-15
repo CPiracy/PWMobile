@@ -7,7 +7,9 @@ import unittest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
-from protocol.coverage_report import field_counts, field_evidence, field_shapes, load_schemas, observed_fields
+from protocol.coverage_report import (
+    field_counts, field_evidence, field_shapes, load_schemas, nested_field_counts, observed_fields,
+)
 from protocol.examples import PACKETS, example_body
 
 
@@ -49,6 +51,28 @@ class Global17990ProtocolTest(unittest.TestCase):
         self.assertEqual(evidence["local"], {"OpenCopyScene.scene_id", "OpenCopyScene.mode"})
         self.assertEqual(evidence["rejected"] - evidence["local"], {"OpenCopyScene.grade"})
         self.assertEqual(evidence["unchecked"], evidence["local"])
+
+    def test_nested_counts_distinguish_partial_empty_and_missing_declarations(self):
+        """Ignore presence flags and avoid matching a class by a common prefix."""
+        listing = """public class _HOME_ELEMENT_EXTRA {
+    private int m_Id;
+}
+public class _HOME_ELEMENT // TypeDefIndex: 1
+{
+    private bool m_isHave_Guid;
+    private ulong m_Guid;
+    private List<int> m_Dir;
+}
+public class _HOME_FUNCTION
+{
+}
+"""
+        counts = {name: (local, client) for name, _, local, client in nested_field_counts(self.pool, listing)}
+        self.assertEqual(counts["HomeElement"], (6, 2))
+        self.assertEqual(counts["HomeFunction"], (2, 0))
+        self.assertEqual(counts["HomeFurniture"], (2, None))
+        with self.assertRaisesRegex(ValueError, "Ambiguous type declaration"):
+            list(nested_field_counts(self.pool, listing + listing))
 
     def test_compare_top_level_fields_by_number_without_guessing_tags(self):
         rows = [

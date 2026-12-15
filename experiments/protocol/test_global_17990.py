@@ -33,6 +33,23 @@ class Global17990ProtocolTest(unittest.TestCase):
                     encoded = bytes.fromhex(" ".join(case.get("encoded_hex", case["body_hex"])))
                     self.assertEqual(decoded.SerializeToString(deterministic=True), encoded)
 
+    def test_character_snapshot_skips_tag_27_and_preserves_wire_types(self):
+        """Check sparse updates on both sides of the gap without counting them as server traffic."""
+        descriptor = self.pool.FindMessageTypeByName("pwmobile.global17990.RoleSilverBalance")
+        self.assertEqual(set(descriptor.fields_by_number), set(range(1, 198)) - {27})
+        body = bytes.fromhex(
+            "c8 01 00 d0 01 80 80 80 80 80 80 80 80 80 01 e0 01 01 "
+            "f2 03 02 d0 90 fd 07 00 00 00 3f a8 0c 01")
+        update = message_factory.GetMessageClass(descriptor).FromString(body)
+        self.assertTrue(update.HasField("returning_bonus"))
+        self.assertFalse(update.returning_bonus)
+        self.assertEqual(update.domain_map_id, 1 << 63)
+        self.assertEqual(update.pvp_spectator, 1)
+        self.assertEqual(update.ranking_notice, "А")
+        self.assertEqual(update.divinity_bonus, 0.5)
+        self.assertEqual(update.pearl_coins, 1)
+        self.assertEqual(update.SerializeToString(deterministic=True), body)
+
     def test_explicit_zero_and_nested_repeated_fields_count_only_when_present(self):
         """Keep zero values distinct from omitted fields, even inside repeated data."""
         cls = message_factory.GetMessageClass(

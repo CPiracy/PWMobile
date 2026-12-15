@@ -150,6 +150,34 @@ class AuditLootTest(unittest.TestCase):
             self.assertEqual([r["status"] for r in rows], ["missing"] * 3)
             self.assertIn("Gift 1", rows[0]["reason"])
 
+    def test_event_offer_unlocks_box_choices_only_with_funded_open_purchase(self):
+        manifest = {"catalog": {"1": "Box", "2": "Stone", "3": "Tome"}, "available_targets": []}
+        bag = {"slots": 2, "items": {key: {"bound": True, "max_stack": 1} for key in manifest["catalog"]},
+               "reward_box": {"item_id": 1, "choices": [2, 3]}}
+        event = {"version": 1, "start": 20261125000000, "end": 20261201235959, "min_level": 30,
+                 "starting_yuanbao": 6, "coin_price": 2, "coin_limit": 3, "token_limit": 3, "max_save_index": 0,
+                 "offer": {"goods_id": 9, "save_index": 0, "item_id": 1, "stack": 1,
+                           "count_limit": 2, "min_level": 45, "price": 3}}
+        start = 1795536000
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for visits, level, changes, allowed in (
+                ([], 45, {}, False), ([start - 1], 45, {}, False), ([start + 7 * 86400], 45, {}, False),
+                ([start], 45, {"enabled": False}, False), ([start], 44, {}, False),
+                ([start], 45, {"starting_yuanbao": 5}, False), ([start], 45, {"coin_limit": 2}, False),
+                ([start], 45, {"offer": event["offer"] | {"stack": 3}}, False),
+                ([start - 1, start], 45, {}, True), ([start + 7 * 86400 - 1], 45, {}, True),
+            ):
+                with self.subTest(visits=visits, level=level, changes=changes):
+                    profile = manifest | {"level": level, "visit_times": visits}
+                    code = report({"targets": []}, profile, output, bag=bag, token_shop=event | changes)
+                    self.assertEqual(code, int(not allowed))
+                    rows = json.loads(output.read_text())
+                    self.assertEqual([r["status"] for r in rows], ["reachable" if allowed else "missing"] * 3)
+                    if allowed:
+                        self.assertIn("Event 1 offer 9", rows[1]["reason"])
+                        self.assertIn("Box 1", rows[1]["reason"])
+
     def test_from_start_gather_make_byproduct_and_hero_exchange(self):
         manifest = {"catalog": {"1": "Herb", "2": "Tea", "3": "Residue", "4": "Prize"},
                     "available_targets": [], "available_gather_points": [[592, 7, 0]], "level": 9}

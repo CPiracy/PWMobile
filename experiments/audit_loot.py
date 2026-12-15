@@ -20,6 +20,7 @@ from global_item_data import backpack_from_tables
 from global_missions import parse_missions
 from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
 from global_shop import SILVER_COIN, WALLET_SCHEMA, parse_shop
+from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
 from loot_reachability import audit
 
 
@@ -63,15 +64,36 @@ def _exchange_sources(daily, bag, item, level, *, quantity=None):
                    "item_id": offer.item_id, "requires": [item]}
 
 
-def _calendar_sources(manifest, bag, calendar, gift, daily):
-    """Replay independent login tracks with fresh bags and no catch-up claims."""
+def _event_offer(database, shop, bag, visits, level):
+    """Check a single event purchase with the server's admission and settlement rules."""
+    offer = shop.offer
+    source = {"name": f"Event {shop.version} offer {offer.goods_id}", "item_id": offer.item_id}
+    if not any(shop.open(level, now) for now in visits):
+        reason = "closed, level locked or not visited"
+    elif level < offer.min_level:
+        reason = "offer level locked"
+    else:
+        database.execute(TOKEN_COUNT_SCHEMA)
+        database.execute(TOKEN_WALLET_SCHEMA)
+        with database:
+            if shop.buy_coins(database, 3, offer.price) is None:
+                reason = "insufficient starting balance or token limit"
+            elif shop.buy_offer(database, {"id": 3, "level": level}, bag, offer.goods_id, 1, offer.price) is None:
+                reason = "bundle does not fit"
+            else:
+                return source
+    return source | {"available": False, "name": f"{source['name']} ({reason})"}
+
+
+def _calendar_sources(manifest, bag, calendar, gift, daily, event):
+    """Replay independent timed rewards with fresh bags and no catch-up claims."""
     visits = manifest.get("visit_times", [])
     if (not isinstance(visits, list) or any(type(t) is not int or not 0 <= t < 2**53 for t in visits)
             or visits != sorted(visits)):
         raise ValueError("visit_times must contain chronological Unix timestamps in seconds")
     with closing(sqlite3.connect(":memory:")) as database:
         database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
-        database.execute("INSERT INTO global_roles VALUES (1), (2)")
+        database.execute("INSERT INTO global_roles VALUES (1), (2), (3)")
         database.execute(BAG_SCHEMA)
         database.execute(WALLET_SCHEMA)
         database.commit()
@@ -97,6 +119,8 @@ def _calendar_sources(manifest, bag, calendar, gift, daily):
                 for item, _ in bundle:
                     if item != SILVER_COIN:
                         yield {"name": f"Gift {index}", "item_id": item, "available": index <= count}
+        if event:
+            yield _event_offer(database, event, bag, visits, manifest.get("level", 1))
         if daily:
             for role_id, track in ((1, "Sign-in"), (2, "Gift")):
                 quantities = Counter()
@@ -186,7 +210,7 @@ def _start_targets(scene, combat, manifest, bag, missions):
 
 
 def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None,
-           start_scene=None, daily_sign_in=False, new_server_gift=None):
+           start_scene=None, daily_sign_in=False, new_server_gift=None, token_shop=None):
     """Check declared noncombat routes and rewards of explicitly accessible targets.
 
     Returns:
@@ -208,8 +232,9 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     calendar = parse_daily_sign_in(daily_sign_in, bag)
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     daily = parse_exchange(exchange, bag)
-    if calendar or gift:
-        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily))
+    event = parse_token_shop(token_shop, bag)
+    if calendar or gift or event:
+        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event))
     sources.extend(_profile_sources(manifest, bag, missions, shop, victories, daily))
     if craft is not None:
         sources.extend(_craft_sources(manifest, parse_craft(craft, bag)))
@@ -253,7 +278,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("combat", "manifest", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    optional = ("bag", "missions", "shop", "craft", "exchange", "daily_sign_in", "new_server_gift")
+    optional = ("bag", "missions", "shop", "craft", "exchange", "daily_sign_in", "new_server_gift", "token_shop")
     for name in optional:
         parser.add_argument("--" + name.replace("_", "-"), type=Path)
     parser.add_argument("--start-scene", type=Path)

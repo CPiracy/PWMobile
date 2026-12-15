@@ -330,6 +330,34 @@ def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, 
     return moved
 
 
+def guild_storage_eligible(profile, item_id):
+    """Check that the guild can store and withdraw an unbound item of this type."""
+    item = profile.items.get(item_id)
+    return (item is not None and item_id not in profile.equipment and item.mount_skin is None
+            and item.costume is None and (profile.container is None or item_id != profile.container.item_id))
+
+
+def store_guild_reward(database, guild_id, item_id, capacity):
+    """Reserve a new stack in the original guild or leave the award pending."""
+    if not capacity or not database.execute("SELECT 1 FROM local_guilds WHERE id = ?", (guild_id,)).fetchone():
+        return False
+    occupied = {row[0] for row in database.execute(
+        "SELECT slot FROM global_guild_storage WHERE guild_id = ?", (guild_id,))}
+    slot = next((i for i in range(capacity) if i not in occupied), None)
+    if slot is None:
+        return False
+    guids = reserve_bag_guids(database, 1)
+    if guids is None:
+        return False
+    saved = database.execute("""
+        INSERT INTO global_guild_storage (guid, guild_id, slot, item_id, bound, quantity)
+        VALUES (?, ?, ?, ?, 0, 1)
+    """, (next(guids), guild_id, slot, item_id))
+    if saved.rowcount != 1:
+        raise IntegrityError("Missing guild reward stack")
+    return True
+
+
 def move_shared_storage(database, account_id, role_id, bag_profile, storage_slots, guid, *, deposit, guild_id=None):
     """Transfer an unbound stack between an owned bag and shared storage.
 
@@ -365,8 +393,7 @@ def move_shared_storage(database, account_id, role_id, bag_profile, storage_slot
             return False
         if guild_id is None:
             return True
-        return (stack.item_id not in bag_profile.equipment and item.mount_skin is None and item.costume is None
-                and (bag_profile.container is None or stack.item_id != bag_profile.container.item_id))
+        return guild_storage_eligible(bag_profile, stack.item_id)
 
     return _move_stack(database, source, destination, guid, capacity, eligible=eligible)
 

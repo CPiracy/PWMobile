@@ -10304,6 +10304,44 @@ class GlobalGameTest(unittest.TestCase):
             self.assertIsNone(emptied["container"])
             self.assertIn(container | {"slot": ordinary["slot"]}, emptied["bag"]["items"])
 
+    def test_unsold_event_reward_reaches_guild_storage_once_after_restart(self):
+        bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False}}}
+        factory = partial(GlobalGameServer, guild_storage_slots=1, test_bid_credits=100, test_guild_auction=True)
+        serve = partial(self.serve, bag=bag, game_factory=factory)
+
+        def login():
+            token = self.ticket(web, TEST_KEY)[0]
+            status, state = request(web.server_port, "POST", "/world/enter", token,
+                                    {"character_id": leader, "locale": "EN"})
+            self.assertEqual(status, 200, state)
+            return token
+
+        with serve() as (web, game):
+            leader = game.create_role("local", "PineLeader", {2: 0, 3: 1}, [])["id"]
+            status, state = request(web.server_port, "POST", "/world/guild", login(),
+                                    {"action": "create", "name": "Pine"})
+            self.assertEqual(status, 200, state)
+            with closing(web.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                local_auction_bid.create_event_reward(database, "round1", state["guild"]["id"], [leader],
+                                                      71001, game.bag, 90, 200, exclusive=False, world_duration=600)
+
+        with serve() as (web, game):
+            web.clock = lambda: 15000
+            token = login()
+            path = f"/characters/{leader}/guild-storage"
+            status, state = request(web.server_port, "GET", path, token)
+            self.assertEqual(status, 200, state)
+            stack, = state["storage"]["items"]
+            self.assertEqual(stack["item_id"], 71001)
+            body = {"action": "withdraw", "guid": stack["guid"]}
+            status, state = request(web.server_port, "POST", path, token, body)
+            self.assertEqual(status, 200, state)
+            self.assertEqual(state["bag"]["items"], [stack])
+            status, state = request(web.server_port, "GET", path, token)
+            self.assertEqual(status, 200, state)
+            self.assertFalse(state["storage"]["items"])
+
     def test_guild_storage_moves_one_stack_and_rechecks_withdrawal_after_reentry(self):
         """Keep a guild stack intact across revocation, restart, transfer and departure."""
         bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False},

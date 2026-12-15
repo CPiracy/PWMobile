@@ -5122,6 +5122,7 @@ class GameHandler(BaseRequestHandler):
                         database, lot_id, clock, initial=self.server.test_bid_credits, viewer_id=self.role_id,
                         bag=self.server.bag, required_guild_id=guild_id,
                         role_selected=self.account.character_id == self.role_id,
+                        guild_storage_slots=self.server.guild_storage_slots,
                         publish_delivery=self.server.publish_bid_delivery,
                     )
                 database.execute("BEGIN")
@@ -5282,16 +5283,20 @@ class GameHandler(BaseRequestHandler):
                          if local_fixed_price or self.server.test_bid_credits is not None else time)
         if message in (global_auction.SELL_INFO, global_auction.LOOK):
             with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN")
+                bids = (message == global_auction.LOOK and self.server.test_bid_credits is not None
+                        and request[2] == global_auction.BIDDING_VIEW)
+                database.execute("BEGIN IMMEDIATE" if bids else "BEGIN")
                 if message == global_auction.SELL_INFO:
                     location = global_auction.eligible_stack(
                         database, profile, self.role_id, request[1], int(auction_clock()))
                     response = (global_auction.SELL_QUOTE, profile.quote(location[1].item_id)) if location else None
                 else:
                     now = int(auction_clock())
-                    world_bids = (local_auction_bid.active_world_item_lots(database, now).fetchall()
-                                  if self.server.test_bid_credits is not None
-                                  and request[2] == global_auction.BIDDING_VIEW else None)
+                    world_bids = None
+                    if bids:
+                        local_auction_bid.advance_event_rewards(
+                            database, now, bag=self.server.bag, guild_storage_slots=self.server.guild_storage_slots)
+                        world_bids = local_auction_bid.active_world_item_lots(database, now).fetchall()
                     response = global_auction.LOOK_RESULT, global_auction.look_message(
                         database, request, now, fixed_price=local_fixed_price, world_bids=world_bids,
                     )
@@ -13761,6 +13766,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
                     local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial, viewer_id=role_id,
                                                    bag=self.bag, role_selected=role_selected,
+                                                   guild_storage_slots=self.guild_storage_slots,
                                                    publish_delivery=self.publish_bid_delivery)
                     lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
                 return lot
@@ -13773,6 +13779,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
             closed = local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial,
                                                      owner_id=role_id, bag=self.bag, role_selected=role_selected,
+                                                     guild_storage_slots=self.guild_storage_slots,
                                                      publish_delivery=self.publish_bid_delivery)
             return {"lot_id": lot_id, "closed": closed}
 
@@ -14709,7 +14716,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if capacity is None:
             raise RuleError("guild_storage_unavailable" if guild else "account_storage_unavailable", 404)
         with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN" if transfer is None else "BEGIN IMMEDIATE")
+            database.execute("BEGIN" if transfer is None and not (guild and self.test_guild_auction) else "BEGIN IMMEDIATE")
             owned_role = database.execute("""
                 SELECT 1 FROM global_roles JOIN characters ON characters.id = global_roles.character_id
                 WHERE characters.id = ? AND account_id = ?
@@ -14722,6 +14729,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if current is None:
                     raise RuleError("guild_membership_required", 403)
                 guild_id = current["id"]
+                if self.test_guild_auction:
+                    local_auction_bid.advance_event_rewards(
+                        database, int(self.world.clock()), bag=self.bag, guild_storage_slots=capacity, guild_id=guild_id)
                 if (transfer is not None and not transfer[0] and current["leader_id"] != role_id
                         and not current["can_withdraw"]):
                     raise RuleError("guild_withdraw_permission_required", 403)

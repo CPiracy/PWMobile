@@ -2,10 +2,12 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
-from global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag
+import local_guild
+from global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, add_items, load_bag, parse_bag
 from global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
 from local_auction_bid import (
-    BID_CREDIT_CURRENCY, MAX_BID_CREDITS, close_bid_lot, create_bid_lot, event_payouts, initialize, place_bid, read_bid_lot,
+    BID_CREDIT_CURRENCY, MAX_BID_CREDITS, active_world_item_lots, advance_event_rewards, close_bid_lot, create_bid_lot,
+    create_event_reward, event_payouts, initialize, place_bid, read_bid_lot,
 )
 from local_rules import RuleError
 
@@ -185,6 +187,138 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.assertEqual(sorted(amounts), [22, 22, 23, 23])
         self.assertEqual(self.balances(), (70, 0))
         self.assertEqual([stack.item_id for stack in load_bag(self.database, 3).values()], [item])
+
+    def reward(self, *, exclusive=False, key="final-1", roles=(1, 2)):
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            return create_event_reward(self.database, key, 9, roles, 820702, self.bag, 90, 200,
+                                       exclusive=exclusive, world_duration=600)
+
+    def test_event_reward_rolls_over_once_at_world_reset_without_a_seller(self):
+        self.database.execute(BAG_SCHEMA)
+        self.database.execute("ALTER TABLE characters ADD COLUMN name TEXT")
+        self.bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
+        lot = self.reward()
+        self.assertEqual(self.reward(roles=(2, 1)), lot)
+        with self.assertRaisesRegex(RuleError, "conflict"):
+            self.reward(roles=(1, 3))
+        self.assertFalse(close_bid_lot(self.database, lot, lambda: 160, initial=0, owner_id=1, bag=self.bag))
+        self.assertFalse(close_bid_lot(self.database, lot, lambda: 200, initial=0, viewer_id=1, bag=self.bag))
+        self.assertEqual(list(active_world_item_lots(self.database, 14399)), [])
+        with self.assertRaisesRegex(RuleError, "unavailable"):
+            place_bid(self.database, lot, 3, 100, lambda: 14399, initial=0, bag=self.bag)
+        for _ in range(2):
+            with self.database:
+                self.database.execute("BEGIN IMMEDIATE")
+                advance_event_rewards(self.database, 14400)
+                self.assertEqual([row[0] for row in active_world_item_lots(self.database, 14400)], [lot])
+        place_bid(self.database, lot, 3, 100, lambda: 14400, initial=0, bag=self.bag)
+        self.assertTrue(close_bid_lot(self.database, lot, lambda: 15000, initial=0, viewer_id=3, bag=self.bag))
+        self.assertFalse(close_bid_lot(self.database, lot, lambda: 15001, initial=0, viewer_id=3, bag=self.bag))
+        self.assertEqual(wallet_balance(self.database, 1, BID_CREDIT_CURRENCY, 0), 45)
+        self.assertEqual(self.balances(), (115, 0))
+        self.assertEqual([s.item_id for s in load_bag(self.database, 3).values()], [820702])
+        self.assertEqual(self.reward(), lot)
+
+    def test_first_world_bid_after_reset_does_not_depend_on_viewing_the_list(self):
+        self.database.execute(BAG_SCHEMA)
+        self.bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
+        lot = self.reward()
+        place_bid(self.database, lot, 3, 100, lambda: 14400, initial=0, bag=self.bag)
+        self.assertEqual(read_bid_lot(self.database, lot)["bidder_id"], 3)
+        self.assertEqual(self.balances(), (70, 0))
+
+    def test_event_reward_rollback_does_not_leave_a_partial_roster(self):
+        self.bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
+        self.database.execute("""
+            CREATE TRIGGER skip_share BEFORE INSERT ON lab_auction_event_shares
+            WHEN NEW.role_id = 2 BEGIN SELECT RAISE(IGNORE); END
+        """)
+        before = tuple(self.database.iterdump())
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.reward()
+        self.assertEqual(tuple(self.database.iterdump()), before)
+
+    def prepare_storage(self):
+        self.database.execute(BAG_SCHEMA)
+        self.database.execute(KITBAG_SCHEMA)
+        self.database.row_factory = sqlite3.Row
+        local_guild.initialize(self.database)
+        self.database.row_factory = None
+        self.bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
+
+    def test_unsold_public_reward_waits_for_space_in_original_guild_storage(self):
+        self.prepare_storage()
+        with self.database:
+            self.database.execute("INSERT INTO local_guilds VALUES (9, 'East', 1), (10, 'West', 2)")
+            self.database.execute("INSERT INTO global_guild_storage VALUES (11, 9, 0, 100, 0, 1)")
+        lot = self.reward()
+
+        def advance(now):
+            with self.database:
+                self.database.execute("BEGIN IMMEDIATE")
+                advance_event_rewards(self.database, now, bag=self.bag, guild_storage_slots=1)
+
+        advance(14999)
+        self.assertNotIn("guild_id", read_bid_lot(self.database, lot))
+        advance(15000)
+        self.assertIsNone(read_bid_lot(self.database, lot)["closed_at"])
+        with self.database:
+            self.database.execute("DELETE FROM global_guild_storage WHERE guid = 11")
+            self.database.execute("""
+                CREATE TRIGGER skip_storage BEFORE INSERT ON global_guild_storage
+                BEGIN SELECT RAISE(IGNORE); END
+            """)
+        before = tuple(self.database.iterdump())
+        with self.assertRaises(sqlite3.IntegrityError):
+            advance(15001)
+        self.assertEqual(tuple(self.database.iterdump()), before)
+        self.database.execute("DROP TRIGGER skip_storage")
+        advance(15002)
+        advance(15003)
+        self.assertEqual(read_bid_lot(self.database, lot)["closure"], "guild_storage")
+        self.assertEqual(self.database.execute(
+            "SELECT guild_id, slot, item_id, quantity FROM global_guild_storage").fetchall(), [(9, 0, 820702, 1)])
+        self.assertEqual(self.balances(), (70, 100))
+        self.assertFalse(load_bag(self.database, 1))
+
+    def test_calendar_edits_do_not_move_a_scheduled_public_round(self):
+        self.prepare_storage()
+        lot = self.reward()
+        with patch("global_world_time.DAY_START_HOUR", 6), self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            advance_event_rewards(self.database, 14400)
+            self.assertEqual(read_bid_lot(self.database, lot)["expires_at"], 15000)
+
+    def test_late_settlement_stores_reward_without_extending_world_deadline(self):
+        self.prepare_storage()
+        with self.database:
+            self.database.execute("INSERT INTO local_guilds VALUES (9, 'East', 1)")
+        lot = self.reward()
+        self.assertTrue(close_bid_lot(self.database, lot, lambda: 16000, initial=0, viewer_id=1,
+                                      bag=self.bag, guild_storage_slots=1))
+        self.assertEqual(read_bid_lot(self.database, lot)["closure"], "guild_storage")
+        self.assertEqual(self.database.execute("SELECT item_id FROM global_guild_storage").fetchall(), [(820702,)])
+
+    def test_exclusive_event_reward_expires_without_credit_or_return(self):
+        self.database.execute(BAG_SCHEMA)
+        self.bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
+        lot = self.reward(exclusive=True)
+        self.assertTrue(close_bid_lot(self.database, lot, lambda: 200, initial=0, viewer_id=1, bag=self.bag))
+        self.assertFalse(close_bid_lot(self.database, lot, lambda: 201, initial=0, viewer_id=1, bag=self.bag))
+        self.assertEqual(read_bid_lot(self.database, lot)["closure"], "reclaimed")
+        self.assertEqual(self.balances(), (70, 100))
+        self.assertFalse(load_bag(self.database, 1))
+
+    def test_event_representative_can_bid_without_becoming_a_seller(self):
+        self.database.execute(BAG_SCHEMA)
+        self.bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
+        lot = self.reward()
+        with patch("local_auction_bid.membership", return_value={"id": 9}):
+            place_bid(self.database, lot, 1, 50, lambda: 160, initial=100, bag=self.bag)
+        self.assertTrue(close_bid_lot(self.database, lot, lambda: 200, initial=100, viewer_id=1, bag=self.bag))
+        self.assertEqual(read_bid_lot(self.database, lot)["closure"], "sold")
+        self.assertEqual([s.item_id for s in load_bag(self.database, 1).values()], [820702])
 
     def test_event_lot_rejects_an_invalid_roster_before_reserving_the_item(self):
         bag = parse_bag({"slots": 1, "items": {"71": {"bound": False, "max_stack": 1}}})

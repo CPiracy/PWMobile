@@ -879,12 +879,13 @@ def consume_restorative(database, role, slot, stack, item, count, now_ms):
 
 
 def reserve_bag_guids(database, count=0):
-    """Reserve shared GUIDs for Knapsack in a write transaction, or reconcile existing stacks at startup."""
+    """Reserve unique stack IDs in a write transaction, including optional Knapsack stacks."""
     high_water, = database.execute("""
         SELECT max(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='global_bag'), 0),
-                   COALESCE((SELECT max(guid) FROM global_bag), 0),
-                   COALESCE((SELECT max(guid) FROM global_kitbag), 0))
+                   COALESCE((SELECT max(guid) FROM global_bag), 0))
     """).fetchone()
+    if database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='global_kitbag'").fetchone():
+        high_water = max(high_water, database.execute("SELECT coalesce(max(guid), 0) FROM global_kitbag").fetchone()[0])
     reserved = high_water + count
     if reserved > MAX_BAG_GUID:
         return None

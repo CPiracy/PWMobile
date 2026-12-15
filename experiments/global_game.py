@@ -1343,6 +1343,7 @@ class Scene:
                 floor = global_solo_floor.SoloFloor.parse(floor)
             if (self.exit_to is None or self.copy_progress or self.random_party_loot
                     or ((floor.doors or floor.season_id is not None) and self.copy_deadline is None)
+                    or (floor.season_start is not None and floor.season_start >= self.copy_deadline)
                     or any(not valid_position(d.position) or (self.ground and not self.ground.on_surface(d.position))
                            or any(d.object_id == npc.server_id for npc in self.npcs) for d in floor.doors)):
                 raise ValueError("Invalid solo floor exit, deadline or door placement")
@@ -8466,7 +8467,8 @@ class GameHandler(BaseRequestHandler):
         """Resolve the same unambiguous timed destination for the event card and entry."""
         now = self.server.world.clock()
         candidates = [scene for scene in self.server.scenes.values()
-                      if scene.solo_floor and scene.solo_floor.layer == 1 and (scene.copy_deadline or 0) > now
+                      if scene.solo_floor and scene.solo_floor.layer == 1
+                      and (scene.solo_floor.season_start or 0) <= now < (scene.copy_deadline or 0)
                       and scene.exit_to == self.scene.class_id and 3551 <= scene.class_id <= 3557]
         return candidates[0] if len(candidates) == 1 else None
 
@@ -8487,7 +8489,8 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if (role is None or role["scene_class"] != self.scene.class_id or not role["hp"]
                         or role["level"] < min_level
-                        or self.server.world.clock() >= destination.copy_deadline):
+                        or (destination.solo_floor and destination is not self.active_solo_floor())
+                        or (destination.abyssal_start and self.server.world.clock() >= destination.copy_deadline)):
                     return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
         except sqlite3.Error as error:

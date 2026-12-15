@@ -36,6 +36,7 @@ class SoloFloor:
     boss_id: int | None = None
     doors: tuple[Door, ...] = ()
     season_id: int | None = None
+    season_start: int | None = None
 
     def __post_init__(self):
         if (type(self.layer) is not int or not 1 <= self.layer <= 50
@@ -45,6 +46,10 @@ class SoloFloor:
             self.layer != 1 or type(self.season_id) is not int or not 0 < self.season_id < 2**31
         ):
             raise ValueError("A season requires a positive ID on the first floor")
+        if self.season_start is not None and (
+            self.season_id is None or type(self.season_start) is not int or self.season_start <= 0
+        ):
+            raise ValueError("A season start requires a season ID and a positive epoch second")
         if self.doors == () and self.boss_id is None:
             return
         if (self.layer == 50 or type(self.boss_id) is not int or not 0 < self.boss_id < 2**31

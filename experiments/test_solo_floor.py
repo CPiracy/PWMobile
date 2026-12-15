@@ -92,6 +92,40 @@ class SoloFloorTest(unittest.TestCase):
                 entry = dict(scalar_fields(dict(self.replies(client))[10954]))
                 self.assertEqual((entry[1], entry[2], entry[5]), (3553, 37, role))
 
+    def test_season_cutover_selects_the_same_floor_for_announcement_and_challenge(self):
+        """Ignore future rooms and switch assignments exactly at the first closing time."""
+        floors = [Scene(3550 + region, fixture.SPAWN, exit_to=6, instance=37, copy_deadline=start + 100,
+                        solo_floor={"layer": 1, "region": region, "season_id": season, "season_start": start})
+                  for region, season, start in ((3, 10, 1000), (5, 11, 1100))]
+        for now, expected in ((999, None), (1000, (10, 3553)), (1099, (10, 3553)),
+                              (1100, (11, 3555)), (1200, None)):
+            self.database = self.directory / f"cutover-{now}.sqlite3"
+            with (self.subTest(now=now), self.serve(Scene(6, fixture.SPAWN), extra_scenes=floors,
+                  starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                web.clock = lambda: now
+                self.take(client, 10003)
+                role = self.create(client, "SeasonSwitch")
+                self.read_scene(client, role, class_id=6)
+                with closing(web.connect()) as db, db:
+                    db.execute("UPDATE global_role_stats SET level = 119 WHERE character_id = ?", (role,))
+                client.send(10276, integer(1, 1))
+                updates = dict(self.replies(client))
+                client.send(12933, example_body(12933, "challenge"))
+                replies = dict(self.replies(client))
+                if expected is None:
+                    self.assertNotIn(10044, updates)
+                    self.assertNotIn(10954, replies)
+                else:
+                    self.assertEqual((dict(scalar_fields(updates[10044]))[4],
+                                      dict(scalar_fields(replies[10954]))[1]), expected)
+
+    def test_invalid_season_windows_are_rejected_at_configuration_time(self):
+        for start, season in ((0, 10), (True, 10), (1000, None), (1100, 10), (1101, 10)):
+            with self.subTest(start=start, season=season), self.assertRaises(ValueError):
+                Scene(3553, fixture.SPAWN, exit_to=6, copy_deadline=1100,
+                      solo_floor={"layer": 1, "region": 3, "season_id": season, "season_start": start})
+
     def test_abyssal_start_requires_an_explicit_timed_private_assignment(self):
         """Keep unrelated rooms and shared progress out of the first-floor route."""
         profile = dict(class_id=3503, spawn=fixture.SPAWN, exit_to=6, abyssal_start=True, copy_deadline=1100)

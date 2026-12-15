@@ -67,6 +67,21 @@ class Global17990ProtocolTest(unittest.TestCase):
                 self.assertEqual({field.name: value for field, value in message.ListFields()}, fields)
                 self.assertEqual(message.SerializeToString(), bytes.fromhex(body))
 
+    def test_riverside_deals_and_pending_reviews_are_distinct(self):
+        review = "08 01 10 02 18 03 20 04 28 05 30 06 38 07 40 08 4a 01 41 52 01 42 58 09 60 0a"
+        fields = dict(data_id=1, price=2, item_guid=3, due_time=4, deal_time=5, item_count=6,
+                      review_state=7, price_type=8, seller_name="A", buyer_name="B",
+                      seller_guid=9, buyer_guid=10)
+        for name, body, expected in (
+            ("RiversidePublic", f"52 1a {review}", dict(reviews=[fields])),
+            ("RiversideOwner", f"aa 01 02 08 02 b2 01 1a {review} e0 01 00",
+             dict(deals=[dict(data_id=2)], reviews=[fields], review_enabled=False)),
+        ):
+            with self.subTest(message=name):
+                descriptor = self.pool.FindMessageTypeByName(f"pwmobile.global17990.{name}")
+                cls = message_factory.GetMessageClass(descriptor)
+                self.assertEqual(cls(**expected).SerializeToString(), bytes.fromhex(body))
+
     def test_invalid_payloads_do_not_decode(self):
         """Reject truncated values and incomplete submessages in the standard codec."""
         for name, body in (("CreateRole", "38 83"), ("BagSort", "08 80"), ("SoloFloorAction", "12 01 80"),

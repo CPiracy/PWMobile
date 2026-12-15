@@ -487,6 +487,8 @@ PILL_LIMITS = {"skill_soul": MAX_ITEM_INTEGER, "divinity": MAX_BALANCE}
 PILL_FIELDS = {"skill_soul": SKILL_SOUL_FIELD, "divinity": DIVINITY_FIELD}
 SORT_AUTO_USE_SLOT_LIMIT = 30
 PHYSICAL_ATTACK_FIELD = 39
+LIVE_RATING_FIELD = 14
+VIEW_RATING_FIELD = 34
 ROLE_VIEW_ATTACK_ATTRIBUTES = ((67, "physical_attack_min"), (68, "physical_attack_max"))
 ROLE_VIEW_METAL_ATTACK = 170
 ROLE_VIEW_EARTH_ATTACK = 178
@@ -1819,14 +1821,16 @@ def role_property_report(role, attributes, current):
             "name": view["name"], "will_send": True, "container_tag": 1,
             "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES + ROLE_VIEW_LEVEL_ATTRIBUTES
                                           + ROLE_VIEW_ATTACK_ATTRIBUTES + ROLE_VIEW_ELEMENT_ATTACK_ATTRIBUTES
-                                          + (ROLE_VIEW_CRIT_RATE, ROLE_VIEW_PHYSICAL_CRITICAL, ROLE_VIEW_MAGICAL_CRITICAL),
+                                          + (ROLE_VIEW_CRIT_RATE, ROLE_VIEW_PHYSICAL_CRITICAL, ROLE_VIEW_MAGICAL_CRITICAL,
+                                             (VIEW_RATING_FIELD, "combat_value")),
                                           attributes),
             "envelope_fields": describe_attributes(view["envelope_fields"], (), {}),
         },
         str(SYNC_ATTRIBUTES): {
             "name": live["name"], "will_send": current is not None,
             "fields": describe_attributes(live["fields"], LIVE_ATTRIBUTES + LIVE_LEVEL_ATTRIBUTES
-                                          + ((PHYSICAL_ATTACK_FIELD, "physical_attack"),), current),
+                                          + ((PHYSICAL_ATTACK_FIELD, "physical_attack"),
+                                             (LIVE_RATING_FIELD, "combat_value")), current),
         },
     }
     for message in messages.values():
@@ -5874,7 +5878,7 @@ class GameHandler(BaseRequestHandler):
             return
         record("game_artifact_equipped", role_id=self.role_id, pack_pos=position)
         self.reply(ARTIFACT_EQUIPPED, integer(1, position))
-        if health:
+        if health or pack.has_equipped_rating:
             self.sync_attributes(role)
 
     def upgrade_artifact(self, payload):
@@ -5909,7 +5913,7 @@ class GameHandler(BaseRequestHandler):
         if balance is not None:
             self.publish_wallet({SILVER_COIN: balance})
         self.reply(ARTIFACT_PACK, update)
-        if health:
+        if health or pack.has_equipped_rating:
             self.sync_attributes(role)
 
     def upgrade_artifact_sync(self, payload):
@@ -5942,7 +5946,8 @@ class GameHandler(BaseRequestHandler):
         if balance is not None:
             self.publish_wallet({SILVER_COIN: balance})
         self.reply(ARTIFACT_SYNC_DATA, update)
-        if self.server.artifacts.artifacts[request[0]].sync_physical_attack:
+        artifact = self.server.artifacts.artifacts[request[0]]
+        if artifact.sync_physical_attack or artifact.sync_rating:
             self.sync_attributes(role)
 
     def send_role_view(self, role):
@@ -7276,6 +7281,9 @@ class GameHandler(BaseRequestHandler):
             record("game_artifact_acquired", role_id=self.role_id, data_id=role["acquired_artifact"])
             self.publish_bag_slots(slots)
             self.reply(ARTIFACT_PACK, role["artifact_pack_update"])
+            artifact = self.server.artifacts.artifacts[role["acquired_artifact"]]
+            if artifact.sync_rating or artifact.sync_physical_attack:
+                self.sync_attributes(role)
             return
         if "chat_frame_expires" in role.keys():
             expires = role["chat_frame_expires"]
@@ -13390,7 +13398,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if attack_bonus:
                     effective = tuple(min(MAX_STAT, value + attack_bonus) for value in effective)
             if self.artifacts is not None and any(a.sync_physical_attack for a in self.artifacts.artifacts.values()):
-                bonus = self.artifacts.archive_attack(database, role_id)
+                bonus = self.artifacts.archive_bonus(database, role_id, "sync_physical_attack")
                 effective = tuple(min(MAX_STAT, value + bonus) for value in effective)
         return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
@@ -13417,6 +13425,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 return self.cultivation_target
         return level
 
+    def artifact_rating(self, role_id):
+        """Read the active and archived contributions in a single snapshot."""
+        if self.artifacts is None or not self.artifacts.has_rating:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN")
+            return min(MAX_STAT, self.artifacts.rating(database, role_id))
+
     def role_live_attributes(self, role, *, attack=None):
         """Project effective role attributes by live wire tag.
 
@@ -13428,6 +13444,8 @@ class GlobalGameServer(ThreadingTCPServer):
             The live attributes, or None if the role has none to send.
         """
         attributes = live_attributes(self.role_with_effective_luck(role), self.level_limits)
+        if (rating := self.artifact_rating(role["id"])) is not None:
+            attributes = (attributes or {1: role["id"]}) | {LIVE_RATING_FIELD: rating}
         if self.bigworld_chat is not None and self.level_limits is None:
             attributes = (attributes or {1: role["id"]}) | {
                 global_bigworld_chat.SERVER_LEVEL: self.bigworld_chat.server_level,
@@ -13454,6 +13472,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         display = self.role_with_display_stats(self.role_with_effective_luck(role))
         attributes = attribute_values(display, ROLE_VIEW_ATTRIBUTES)
+        if (rating := self.artifact_rating(role["id"])) is not None:
+            attributes[VIEW_RATING_FIELD] = rating
         attributes.update(self.starplate_element_attack(role))
         crit_field, crit_property = ROLE_VIEW_CRIT_RATE
         if crit_property in display:

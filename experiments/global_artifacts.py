@@ -72,6 +72,7 @@ class UpgradeMaterial:
     quantity: int
     silver_cost: int = 0
     max_hp_bonus: int | None = None
+    equipped_rating: int | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,8 @@ class Artifact:
     sync_cost: SyncCost | None
     sync_physical_attack: tuple[int, int] | None = None
     max_hp_bonus: int = 0
+    equipped_rating: int = 0
+    sync_rating: tuple[int, int] | None = None
 
     def pack_entry(self, data_id, position, base_level):
         """Encode one position and its visible artifact properties.
@@ -153,9 +156,12 @@ class ArtifactPack:
                 raise ValueError("Invalid artifact data ID")
             if (not isinstance(row, dict)
                     or row.keys() - {"max_hp_bonus", "upgrade_material", "initial_sync_level",
-                                     "acquisition_material", "sync_cost", "sync_physical_attack", "temper"}
+                                     "acquisition_material", "sync_cost", "sync_physical_attack",
+                                     "sync_rating", "equipped_rating", "temper"}
                     != {"minimum_level", "quality", "color", "base_level"}
                     or not positive_item_integer(row["minimum_level"])
+                    or type(row.get("equipped_rating", 0)) is not int
+                    or not 0 <= row.get("equipped_rating", 0) <= MAX_ITEM_INTEGER
                     or type(row.get("max_hp_bonus", 0)) is not int
                     or not 0 <= row.get("max_hp_bonus", 0) <= MAX_ITEM_INTEGER
                     or any(type(row[field]) is not int or not 0 <= row[field] <= MAX_ITEM_INTEGER
@@ -163,8 +169,10 @@ class ArtifactPack:
                 raise ValueError("Artifact requires a minimum level, quality, color and base level")
             if (material := row.get("upgrade_material")) is not None:
                 if (bag is None or not isinstance(material, dict)
-                        or material.keys() - {"silver_cost", "max_hp_bonus"} != {"item_id", "quantity"}
+                        or material.keys() - {"silver_cost", "max_hp_bonus", "equipped_rating"} != {"item_id", "quantity"}
                         or not positive_item_integer(material["item_id"]) or not positive_item_integer(material["quantity"])
+                        or type(material.get("equipped_rating", 0)) is not int
+                        or not 0 <= material.get("equipped_rating", 0) <= MAX_ITEM_INTEGER
                         or type(material.get("max_hp_bonus", 0)) is not int
                         or not 0 <= material.get("max_hp_bonus", 0) <= MAX_ITEM_INTEGER
                         or type(material.get("silver_cost", 0)) is not int
@@ -175,13 +183,17 @@ class ArtifactPack:
             sync_level = row.get("initial_sync_level")
             if sync_level is not None and (type(sync_level) is not int or not 0 <= sync_level < MAX_ITEM_INTEGER):
                 raise ValueError("Artifact Sync requires an initial level with room for one increase")
-            attack = row.get("sync_physical_attack")
-            if attack is not None:
-                if (sync_level is None or bag is None or bag.physical_attack_base is None
-                        or not isinstance(attack, (list, tuple)) or len(attack) != 2
-                        or any(type(n) is not int or not 0 <= n <= MAX_ITEM_INTEGER for n in attack)):
-                    raise ValueError("Artifact attack requires a base range and two Sync bonuses")
-                attack = tuple(attack)
+            bonuses = {}
+            for name in ("sync_physical_attack", "sync_rating"):
+                pair = row.get(name)
+                if pair is None:
+                    continue
+                if (sync_level is None or not isinstance(pair, (list, tuple)) or len(pair) != 2
+                        or any(type(n) is not int or not 0 <= n <= MAX_ITEM_INTEGER for n in pair)):
+                    raise ValueError(f"{name} requires two Sync bonuses")
+                if name == "sync_physical_attack" and (bag is None or bag.physical_attack_base is None):
+                    raise ValueError("Artifact attack requires a base range")
+                bonuses[name] = tuple(pair)
             sync_cost = row.get("sync_cost")
             if sync_cost is not None:
                 if (sync_level is None or bag is None or not isinstance(sync_cost, dict)
@@ -226,7 +238,7 @@ class ArtifactPack:
                 acquisitions[acquisition["item_id"]] = (int(key), acquisition["position"])
             artifacts[int(key)] = Artifact(**(properties | {
                 "upgrade_material": material, "initial_sync_level": sync_level, "sync_cost": sync_cost,
-                "sync_physical_attack": attack,
+                "equipped_rating": row.get("equipped_rating", 0), **bonuses,
             }))
         if temper.keys() & acquisitions.keys():
             raise ValueError("An activation item cannot also be a temper shard")
@@ -431,14 +443,42 @@ class ArtifactPack:
             if artifact is not None and artifact.initial_sync_level is not None:
                 yield data_id, artifact.initial_sync_level if saved_level is None else saved_level, shards
 
-    def archive_attack(self, database, role_id):
-        """Sum only the two explicitly configured steps of each owned type."""
+    def archive_bonus(self, database, role_id, field):
+        """Sum a configured Sync bonus once per owned type."""
         total = 0
         for data_id, level, _ in self.archive(database, role_id):
             artifact = self.artifacts[data_id]
             index = level - artifact.initial_sync_level
-            if artifact.sync_physical_attack and index in (0, 1):
-                total += artifact.sync_physical_attack[index]
+            pair = getattr(artifact, field)
+            if pair and index in (0, 1):
+                total += pair[index]
+        return total
+
+    @property
+    def has_rating(self):
+        """Report whether this profile supplies any artifact rating."""
+        return self.has_equipped_rating or any(a.sync_rating for a in self.artifacts.values())
+
+    @property
+    def has_equipped_rating(self):
+        """Report whether equipping or carving can change the rating."""
+        return any(a.equipped_rating or (a.upgrade_material and a.upgrade_material.equipped_rating)
+                   for a in self.artifacts.values())
+
+    def rating(self, database, role_id):
+        """Combine the archive with skill and carving points of the active item."""
+        total = self.archive_bonus(database, role_id, "sync_rating")
+        row = database.execute("""
+            SELECT p.data_id, l.base_level FROM global_active_artifact s
+            JOIN global_artifact_pack p USING (character_id, pack_pos)
+            LEFT JOIN global_artifact_levels l USING (character_id, pack_pos)
+            WHERE s.character_id = ?
+        """, (role_id,)).fetchone()
+        if row and (artifact := self.artifacts.get(row[0])):
+            upgrade = artifact.upgrade_material
+            if row[1] is not None and upgrade and upgrade.equipped_rating is not None:
+                return total + upgrade.equipped_rating
+            total += artifact.equipped_rating
         return total
 
     def upgrade_sync(self, database, role, data_id, target_level, *, xiu_zhen=0, default_silver=0):

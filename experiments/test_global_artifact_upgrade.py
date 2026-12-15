@@ -61,10 +61,10 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
         items = PROFILE["artifacts"].copy()
         first, second = str(equipment.FIRST), str(equipment.SECOND)
         items[first] = items[first] | {
-            "max_hp_bonus": 16,
-            "upgrade_material": {"item_id": MATERIAL, "quantity": 1, "max_hp_bonus": 24},
+            "max_hp_bonus": 16, "equipped_rating": 266,
+            "upgrade_material": {"item_id": MATERIAL, "quantity": 1, "max_hp_bonus": 24, "equipped_rating": 274},
         }
-        items[second] = items[second] | {"minimum_level": 1, "max_hp_bonus": 12}
+        items[second] = items[second] | {"minimum_level": 1, "max_hp_bonus": 12, "equipped_rating": 262}
         factory = partial(GlobalGameServer, artifacts=PROFILE | {"artifacts": items})
         serve = partial(self.serve, bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS,
                         game_factory=factory)
@@ -84,7 +84,8 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
                 self.take(client, 10408)
                 client.send(12688, integer(1, 0))
                 self.assertEqual(self.take(client, 12673), {1: 0})
-                self.assertEqual(self.take(client, 12432)[5], 65)
+                stats = self.take(client, 12432)
+                self.assertEqual((stats[5], stats[14]), (65, 266))
                 with database:
                     database.execute("""
                         CREATE TRIGGER reject_hp BEFORE UPDATE OF max_hp ON global_role_stats
@@ -107,6 +108,7 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12673), {1: pos})
                     stats = self.take(client, 12432)
                     self.assertEqual((stats[2], stats[5]), (61, maximum))
+                    self.assertEqual(stats[14], 262 if pos == 2 else 274)
         with serve() as (web, _), closing(web.connect()) as database:
             row = database.execute("SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?", (role,)).fetchone()
             self.assertEqual(tuple(row), (61, 73))

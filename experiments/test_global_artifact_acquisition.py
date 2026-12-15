@@ -17,7 +17,7 @@ PROFILE = fixture.PROFILE | {
         str(fixture.SECOND): fixture.PROFILE["artifacts"][str(fixture.SECOND)] | {
             "minimum_level": 1,
             "acquisition_material": {"item_id": MATERIAL, "position": 1},
-            "initial_sync_level": 1,
+            "initial_sync_level": 1, "sync_rating": [12, 16],
         },
         "871303": fixture.PROFILE["artifacts"][str(fixture.FIRST)] | {
             "acquisition_material": {"item_id": OCCUPIED_MATERIAL, "position": 0},
@@ -106,6 +106,7 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
                 use(MATERIAL)
                 self.take(client, 10408)
                 pack = self.take(client, ARTIFACT_PACK, repeated=True)
+                self.assertEqual(self.take(client, 12432)[14], 12)
                 entries = [dict(scalar_fields(entry)) for tag, entry in pack if tag == 1]
                 self.assertEqual([(entry[1], entry[6]) for entry in entries], [(fixture.FIRST, 0), (fixture.SECOND, 1)])
                 self.assertEqual(database.execute(

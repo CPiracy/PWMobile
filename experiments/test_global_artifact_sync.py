@@ -40,7 +40,7 @@ class GlobalArtifactSyncTest(unittest.TestCase):
         """Check the selected War Drum price and persist one charged Sync step."""
         profile = {"capacity": 4, "artifacts": {"13": {
             "minimum_level": 119, "quality": 0, "color": 3, "base_level": 2, "initial_sync_level": 2,
-            "sync_physical_attack": [8, 12],
+            "sync_physical_attack": [8, 12], "sync_rating": [124, 132],
             "sync_cost": {"item_id": 130021, "quantity": 1, "silver_cost": 5000, "minimum_xiu_zhen": 100},
         }}}
         practice = {"xiu_zhen": {"role_id": 1, "level": 100}, "nodes": None}
@@ -70,6 +70,9 @@ class GlobalArtifactSyncTest(unittest.TestCase):
                     snapshot = self.take(client, 12789)
                     self.assertEqual(dict(scalar_fields(snapshot[1])), {1: 13, 2: 1, 3: 3 if reentry else 2})
                     practice_fixture.GlobalPracticeTest.replies(self, client)
+                    messages = game.client_properties("local", role)["messages"]
+                    for message, tag in (("10333", "34"), ("12432", "14")):
+                        self.assertEqual(messages[message]["fields"][tag]["value"], 132 if reentry else 124)
                     if reentry:
                         self.assertEqual(game.physical_attack_report(role)["effective"], (42, 42))
                         self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 0)
@@ -103,7 +106,8 @@ class GlobalArtifactSyncTest(unittest.TestCase):
                     updated = self.take(client, 12789)
                     self.assertEqual(dict(scalar_fields(updated[1])), {1: 13, 2: 1, 3: 3})
                     self.assertEqual(updated[2], 1)
-                    self.assertEqual(self.take(client, 12432)[39], 42)
+                    stats = self.take(client, 12432)
+                    self.assertEqual((stats[39], stats[14]), (42, 132))
                     self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 0)
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
                     before = tuple(database.iterdump())

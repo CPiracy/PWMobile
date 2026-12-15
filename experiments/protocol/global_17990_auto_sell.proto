@@ -1,0 +1,19 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+message AutoSellSwitch {
+  optional int32 shop = 1;
+  optional bool enabled = 2;
+}
+
+message AutoSellSelection {
+  optional int32 shop = 1;
+  repeated int32 item_ids = 2;
+}
+
+message AutoSellSettings {
+  optional int32 shop = 1;
+  repeated int32 item_ids = 2;
+  optional bool enabled = 3;
+}

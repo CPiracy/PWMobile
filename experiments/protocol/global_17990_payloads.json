@@ -1,4 +1,133 @@
 {
+  "12453": {
+    "message": "AutoSellSwitch",
+    "direction": "client_to_server",
+    "cases": {
+      "enable_market": {
+        "body_hex": [
+          "08 00 10 01"
+        ],
+        "fields": {
+          "shop": 0,
+          "enabled": true
+        }
+      },
+      "disable_market": {
+        "body_hex": [
+          "08 00 10 00"
+        ],
+        "fields": {
+          "shop": 0,
+          "enabled": false
+        }
+      }
+    }
+  },
+  "11915": {
+    "message": "AutoSellSwitch",
+    "direction": "server_to_client",
+    "cases": {
+      "market_on": {
+        "body_hex": [
+          "08 00 10 01"
+        ],
+        "fields": {
+          "shop": 0,
+          "enabled": true
+        }
+      },
+      "market_off": {
+        "body_hex": [
+          "08 00 10 00"
+        ],
+        "fields": {
+          "shop": 0,
+          "enabled": false
+        }
+      }
+    }
+  },
+  "10239": {
+    "message": "AutoSellSelection",
+    "direction": "client_to_server",
+    "cases": {
+      "mark_market": {
+        "body_hex": [
+          "08 00 10 a1 06 10 a2 06"
+        ],
+        "fields": {
+          "shop": 0,
+          "item_ids": [
+            801,
+            802
+          ]
+        }
+      },
+      "mark_pavilion": {
+        "body_hex": [
+          "08 01 10 a2 06"
+        ],
+        "fields": {
+          "shop": 1,
+          "item_ids": [
+            802
+          ]
+        }
+      },
+      "clear_market": {
+        "body_hex": [
+          "08 00"
+        ],
+        "fields": {
+          "shop": 0
+        }
+      }
+    }
+  },
+  "10959": {
+    "message": "AutoSellSettings",
+    "direction": "server_to_client",
+    "cases": {
+      "market_reassigned": {
+        "body_hex": ["08 00 10 a1 06 18 01"],
+        "fields": {"shop": 0, "item_ids": [801], "enabled": true}
+      },
+      "market_enabled": {
+        "body_hex": [
+          "08 00 10 a1 06 10 a2 06 18 01"
+        ],
+        "fields": {
+          "shop": 0,
+          "item_ids": [
+            801,
+            802
+          ],
+          "enabled": true
+        }
+      },
+      "pavilion_disabled": {
+        "body_hex": [
+          "08 01 10 a2 06 18 00"
+        ],
+        "fields": {
+          "shop": 1,
+          "item_ids": [
+            802
+          ],
+          "enabled": false
+        }
+      },
+      "empty_market_enabled": {
+        "body_hex": [
+          "08 00 18 01"
+        ],
+        "fields": {
+          "shop": 0,
+          "enabled": true
+        }
+      }
+    }
+  },
   "10498": {
     "message": "RuneOperation",
     "direction": "client_to_server",

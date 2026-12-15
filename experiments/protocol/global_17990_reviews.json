@@ -1,4 +1,23 @@
 {
+  "12453": {
+    "criteria": [
+      "274.3"
+    ],
+    "cases": {
+      "enable_market": "local",
+      "disable_market": "local"
+    }
+  },
+  "10239": {
+    "criteria": [
+      "274.3"
+    ],
+    "cases": {
+      "mark_market": "local",
+      "mark_pavilion": "local",
+      "clear_market": "local"
+    }
+  },
   "10498": {
     "criteria": ["91.1"],
     "cases": {"equip_harpy": "local", "advance_harpy": "local"},

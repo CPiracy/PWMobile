@@ -19,6 +19,7 @@ from time import monotonic, time, time_ns
 
 import global_achievements
 import global_auction
+import global_auto_sell
 import global_battle_standings
 import global_bigworld_chat
 import global_card_formation
@@ -3326,6 +3327,7 @@ class GameHandler(BaseRequestHandler):
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, EXCHANGE_REWARD_BOX, PICKUP_ITEM,
+            global_auto_sell.SELECT, global_auto_sell.SAVE,
             EQUIP_ITEM, UNEQUIP_ITEM, START_KIT_PACK, PUT_KIT_PACK, TAKE_KIT_PACK,
             lab_refinement.REFINE_EQUIPMENT, lab_refinement.INHERIT_REFINEMENT,
             lab_gem_socket.OPERATE_GEM,
@@ -3598,6 +3600,9 @@ class GameHandler(BaseRequestHandler):
                 self.enter_mission_copy_scene(mission_id)
         elif message == MISSION_STATE_REQUEST and self.scene_acknowledged and self.role_id is not None:
             self.complete_mission_interaction(payload)
+        elif (message in (global_auto_sell.SELECT, global_auto_sell.SAVE)
+              and self.scene_acknowledged and self.server.bag is not None):
+            self.update_auto_sell(message, payload)
         elif (message == SORT_BAG and self.scene_acknowledged and self.server.bag is not None
               and (categories := backpack_sort_categories(payload)) is not None):
             self.sort_backpack(categories)
@@ -5385,6 +5390,7 @@ class GameHandler(BaseRequestHandler):
         with closing(self.server.world.connect()) as database:
             database.execute("BEGIN")
             slots = load_bag(database, self.role_id)
+            preferences = global_auto_sell.settings(database, self.role_id)
             equipment = load_equipment(database, self.role_id)
             refinement_levels = self.refinement_levels(chain(slots.values(), equipment.values()), database=database)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
@@ -5418,6 +5424,8 @@ class GameHandler(BaseRequestHandler):
                 self.publish_depot_slot(slot, stack)
         if depot_flags is not None:
             self.reply(SYNC_DEPOT_FLAGS, depot_flags)
+        for preference in preferences.values():
+            self.reply(global_auto_sell.SAVED, preference)
         if buyback is not None:
             buyback.update(dict.fromkeys(self.buyback_slots - buyback.keys()))
             self.publish_buyback_slots(buyback)
@@ -6491,6 +6499,18 @@ class GameHandler(BaseRequestHandler):
         else:
             self.star_shift_draft = draft
             self.reply(STAR_SHIFT_PREVIEW, shift.preview())
+
+    def update_auto_sell(self, message, payload):
+        """Acknowledge changes to the current role's settings only after commit."""
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                result = global_auto_sell.update(database, self.role_id, message, payload)
+        except sqlite3.Error as error:
+            record("game_auto_sell_settings_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        for code, body in result or ():
+            self.reply(code, body)
 
     def sort_backpack(self, categories):
         """Apply selected items and compact the remaining backpack atomically."""
@@ -10438,6 +10458,7 @@ class GlobalGameServer(ThreadingTCPServer):
             ).fetchone() is not None
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
+                database.execute(global_auto_sell.SCHEMA)
                 if self.constellation is not None:
                     global_constellation.initialize_slots(database)
                     if self.constellation.star_shift is not None:

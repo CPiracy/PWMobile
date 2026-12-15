@@ -625,6 +625,29 @@ class AuditLootTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "6100"):
                 check()
 
+    def test_activity_silver_reaches_each_vendor_offer_independently(self):
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(6001, 1007, (1, 0, 0), 1, 2),
+                                           SceneNpc(6002, 22505, (2, 0, 0), 1, 2)))
+        combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1,
+                               "radius": 2, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 11, "server_id": 6001, "hp": 1}]}
+        manifest = {"catalog": {"802": "Silver", "2": "Ore", "3": "Herb"}, "profession": 1,
+                    "available_shops": [91], "level": 15}
+        activity = {"minimum_level": 15, "defeat": {"activity_id": 20, "npc_data_id": 1007, "points": 20, "limit": 1},
+                    "reward": {"award_index": 0, "required_points": 20, "item_id": 802, "quantity": 1}}
+        bag = BagProfile(1, {802: BagItem(99, True, wallet_credit=(0, 10000)), 2: BagItem(1, True), 3: BagItem(1, True)})
+        offer = {"item_id": 2, "buy_currency": 0, "buy_price": 10000, "sell_currency": 0, "sell_price": 1}
+        shop = {"shop_id": 91, "scene_class": 11, "npc_data_id": 22505, "radius": 2, "starting_balances": {"0": 0},
+                "offers": {"62": offer, "63": offer | {"item_id": 3}}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for radius, level, expected in ((2, 15, [2, 3, 802]), (1, 15, [802]), (2, 14, [])):
+                shop["radius"] = radius
+                report(combat, manifest | {"level": level}, output, start_scene=scene, bag=bag,
+                       shop=shop, activeness=activity)
+                rows = json.loads(output.read_text())
+                self.assertEqual([r["item_id"] for r in rows if r["status"] == "reachable"], expected)
+
     def test_milestone_vouchers_fund_an_exchange_only_after_a_successful_claim(self):
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(6001, 6191, (1, 0, 0), 1, 2),))
         combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1,

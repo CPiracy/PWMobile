@@ -189,9 +189,11 @@ def _reward_purchases(database, vendor, manifest, bag, role_id, now, source):
             initial = vendor.starting_balances[currency]
             if currency not in (SILVER_COIN, GOLD_COIN) or offer.buy_price <= initial:
                 continue
+            database.execute("SAVEPOINT try_offer")
             spent = _redeem_coins(database, role, bag, currency, initial)
             trade = vendor.buy(database, role, bag, shop_id, index, 1, account_id="audit", clock=lambda: now)
-            database.rollback()
+            database.execute("ROLLBACK TO try_offer")
+            database.execute("RELEASE try_offer")
             if trade:
                 payments = [f"{amount} x {item}" for item, amount in spent.items()]
                 route = " -> ".join([source, *payments, f"Shop {shop_id}/{index}"])
@@ -378,8 +380,9 @@ def _start_targets(scene, combat, manifest, bag, missions, positions):
     return reachable, victories
 
 
-def _activity_sources(activity, scene, victories, bag, level, daily):
+def _activity_sources(activity, scene, victories, bag, manifest, daily, vendor):
     """Claim each milestone independently after eligible personal victories in one day."""
+    level = manifest.get("level", 1)
     npc = activity.rule.npc_data_id
     count = min(victories[(scene.class_id, npc), None], activity.rule.limit)
     role = {"id": 1, "level": level}
@@ -388,18 +391,23 @@ def _activity_sources(activity, scene, victories, bag, level, daily):
         database.execute("INSERT INTO global_roles VALUES (1)")
         for schema in (BAG_SCHEMA, ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA):
             database.execute(schema)
+        if vendor:
+            for schema in (WALLET_SCHEMA, DAILY_PURCHASE_SCHEMA, ACCOUNT_DAILY_PURCHASE_SCHEMA):
+                database.execute(schema)
         for _ in range(count):
             activity.award_defeat(database, role, 0, npc)
         points = activity.points(activity.progress(database, 1, 0)[0])
         database.commit()
         for reward in (activity.reward, *activity.additional_rewards):
             claimed = activity.claim(database, role, 0, bag, reward) is not None
-            database.rollback()
             name = f"Activeness {reward.claim_id} via NPC {npc} ({points}/{reward.required_points} points)"
             yield {"name": name, "item_id": reward.item_id, "available": claimed}
             if claimed:
                 for offer in _exchange_sources(daily, bag, {reward.item_id: reward.quantity}, level):
                     yield offer | {"name": f"{name} -> {offer['name']}"}
+                if vendor:
+                    yield from _reward_purchases(database, vendor, manifest, bag, 1, 0, name)
+            database.rollback()
 
 
 def _replay_recipe(database, bag, recipes, route, material, amount):
@@ -509,8 +517,6 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     if bag and (difference := catalog.keys() ^ bag.items.keys()):
         raise ValueError(f"Catalog differs from bag for items {sorted(difference)}")
     daily = parse_exchange(exchange, bag)
-    if activity:
-        sources.extend(_activity_sources(activity, start_scene, victories, bag, manifest.get("level", 1), daily))
     calendar = parse_daily_sign_in(daily_sign_in, bag)
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     event = parse_token_shop(token_shop, bag)
@@ -521,6 +527,8 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
         sources.extend(_shop_sources(manifest, vendor, nearby))
         if not nearby:
             vendor = None
+    if activity:
+        sources.extend(_activity_sources(activity, start_scene, victories, bag, manifest, daily, vendor))
     if craft is not None:
         sources.extend(_craft_sources(manifest, parse_craft(craft, bag), bag, start_scene, positions))
     if daily:

@@ -1,4 +1,12 @@
 {
+  "10498": {
+    "criteria": ["91.1"],
+    "cases": {"equip_harpy": "local", "advance_harpy": "local"},
+    "client_observations": {
+      "equip_harpy": "character-progression-paths.md#штатное-повышение-harpy-a",
+      "advance_harpy": "character-progression-paths.md#штатное-повышение-harpy-a"
+    }
+  },
   "11866": {
     "criteria": ["24.1", "24.2", "24.3"],
     "cases": {"visit": "local"},

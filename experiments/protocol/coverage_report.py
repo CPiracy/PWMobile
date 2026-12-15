@@ -90,6 +90,8 @@ def field_counts(pool, rows):
 
 
 NESTED_TYPES = {
+    "_CARD_BATTLEARRAY": "RuneArray",
+    "_CARD_DATA": "RuneCard",
     "_DARKSHADOWDOOR": "SoloDoorChoices.Door",
     "_DARKSHADOW_FIGHTDATA": "SoloFloorSnapshot.Progress",
     "_EIDOLON": "EidolonSlot",

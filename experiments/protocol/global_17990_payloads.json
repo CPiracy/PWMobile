@@ -1,4 +1,35 @@
 {
+  "10498": {
+    "message": "RuneOperation",
+    "direction": "client_to_server",
+    "cases": {
+      "equip_harpy": {
+        "body_hex": ["08 00 10 91 83 19 20 00 20 00"],
+        "fields": {"operation": 0, "card_guid": 410001, "coordinates": [0, 0]}
+      },
+      "advance_harpy": {
+        "body_hex": ["08 04 10 91 83 19 18 92 83 19"],
+        "fields": {"operation": 4, "card_guid": 410001, "materials": [410002]}
+      }
+    }
+  },
+  "11656": {
+    "message": "RuneSnapshot",
+    "direction": "server_to_client",
+    "cases": {
+      "advanced_harpy": {
+        "body_hex": [
+          "0a 0c 08 91 83 19 10 01 18 01 20 01 30 01",
+          "12 0e 08 91 83 19 08 00 08 00 08 00 08 00 08 00 18 00 20 00 28 01"
+        ],
+        "fields": {
+          "cards": [{"guid": 410001, "card_id": 1, "rank": 1, "level": 1, "count": 1}],
+          "formations": [{"slots": [410001, 0, 0, 0, 0, 0]}],
+          "active_index": 0, "active_set": 0, "change": 1
+        }
+      }
+    }
+  },
   "11866": {
     "message": "EnterHome",
     "direction": "client_to_server",

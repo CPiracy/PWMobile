@@ -6,6 +6,7 @@ import unittest
 
 from global_game import GlobalGameServer
 from global_wire import integer, scalar_fields
+from protocol.examples import example_body
 import test_authored_meridians
 import test_global_game as fixture
 
@@ -63,10 +64,11 @@ class NativeRuneRankTest(unittest.TestCase):
             client.send(12895, mission)
             self.assertEqual(self.take(client, 12550)[2], 1)
             self.assert_runes(self.replies(client), {target: 0, material: 0}, equipped=0)
-            client.send(10498, equip)
+            client.send(10498, example_body(10498, "equip_harpy"))
             self.assert_runes(self.replies(client), {target: 0, material: 0}, equipped=target, sync=4)
-            client.send(10498, advance)
-            self.assert_runes(self.replies(client), {target: 1}, equipped=target, sync=1)
+            client.send(10498, example_body(10498, "advance_harpy"))
+            self.assertEqual(self.take_body(client, 11656), example_body(11656, "advanced_harpy"))
+            self.assertEqual(self.replies(client), [])
 
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)

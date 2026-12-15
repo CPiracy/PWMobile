@@ -1,0 +1,33 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+message RuneOperation {
+  optional int32 operation = 1;
+  optional uint64 card_guid = 2;
+  repeated uint64 materials = 3;
+  repeated int32 coordinates = 4;
+}
+
+message RuneCard {
+  optional uint64 guid = 1;
+  optional int32 card_id = 2;
+  optional int32 rank = 3;
+  optional int32 level = 4;
+  optional int32 experience = 5;
+  optional int32 count = 6;
+  optional bool locked = 7;
+}
+
+message RuneArray {
+  repeated uint64 slots = 1;
+}
+
+message RuneSnapshot {
+  repeated RuneCard cards = 1;
+  repeated RuneArray formations = 2;
+  optional int32 active_index = 3;
+  optional int32 active_set = 4;
+  optional int32 change = 5;
+  optional int32 converted_experience = 6;
+}

@@ -146,6 +146,41 @@ class AuditLootTest(unittest.TestCase):
             manifest["available_targets"] = []
             self.assertEqual([r["status"] for r in check(2)], ["missing"] * 4)
 
+    def test_staged_combine_reserves_intermediate_stacks_and_counts_all_pickups(self):
+        manifest = {"catalog": {"1": "Dust", "2": "Bar", "3": "Stone"},
+                    "available_targets": [[592, 9]]}
+        target = {"scene_class": 592, "server_id": 9, "shared_respawn_ms": 2000,
+                  "victory_drop": {"item_id": 1, "quantity": 1}}
+        recipes = {"7": {"material": 1, "quantity": 4, "product": 2},
+                   "8": {"material": 2, "quantity": 5, "product": 3}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for slots, pickup, reachable in ((3, 1, True), (2, 1, False), (3, 2, True), (3, 3, False)):
+                with self.subTest(slots=slots, pickup=pickup):
+                    bag = BagProfile(slots, {1: BagItem(4, False, pickup_bound=True),
+                                             2: BagItem(2, False), 3: BagItem(1, False)})
+                    target["victory_drop"]["quantity"] = pickup
+                    report({"targets": [target]}, manifest, output, bag=bag, item_combine=recipes)
+                    row = json.loads(output.read_text(encoding="utf-8"))[-1]
+                    self.assertEqual(row["status"], "reachable" if reachable else "missing")
+                    if reachable:
+                        self.assertIn(f"{20 // pickup} pickups", row["reason"])
+                        self.assertIn("staged", row["reason"])
+                        self.assertIn("Combine 7 x5 -> Combine 8 x1", row["reason"])
+
+    def test_long_staged_recipe_never_materializes_the_total_cost(self):
+        manifest = {"catalog": {str(i): str(i) for i in range(1, 21)}, "available_targets": [[592, 9]]}
+        target = {"scene_class": 592, "server_id": 9, "shared_respawn_ms": 2000,
+                  "victory_drop": {"item_id": 1, "quantity": 1}}
+        recipes = {str(i): {"material": i, "quantity": 4, "product": i + 1} for i in range(1, 20)}
+        bag = BagProfile(19, {i: BagItem(4, False, pickup_bound=False) for i in range(1, 21)})
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            self.assertEqual(report({"targets": [target]}, manifest, output, bag=bag, item_combine=recipes), 0)
+            row = json.loads(output.read_text(encoding="utf-8"))[-1]
+            self.assertIn(f"{4 ** 19} pickups", row["reason"])
+            self.assertIn(f"staged: Combine 1 x{4 ** 18}", row["reason"])
+
     def test_only_active_targets_unlock_recipe_inputs(self):
         manifest = {"catalog": {"1": "Ore", "2": "Bar", "3": "Stone", "4": "Marker"},
                     "excluded": {"4": "Internal"},

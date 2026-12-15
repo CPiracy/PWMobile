@@ -452,6 +452,42 @@ def _replay_recipe(database, bag, recipes, route, material, amount):
         database.rollback()
 
 
+def _staged_recipe(database, bag, recipes, route, pickup):
+    """Check one exact batch per stage with space reserved for unfinished higher stages.
+
+    Before the final input of a recipe, at most quantity minus one units are
+    waiting for it. Earlier iterations need no more space. All input comes
+    from one repeatable source with a single binding, without leftovers.
+    """
+    base = recipes[route[0]].material
+    if len(route) < 2 or recipes[route[0]].quantity % pickup:
+        return None
+    if len({base, *(recipes[key].product for key in route)}) != len(route) + 1:
+        return None
+    slots = bag.slots
+    count = 1
+    steps = []
+    for key in reversed(route):
+        recipe = recipes[key]
+        capacity = bag.items[recipe.material].max_stack
+        if recipe.quantity > slots * capacity:
+            return None
+        try:
+            profile = replace(bag, slots=slots)
+            bound = bag.items[base].pickup_bound
+            if add_items(database, 1, profile, recipe.material, recipe.quantity, bound=bound) is None:
+                return None
+            if combine_items(database, 1, profile, recipe, non_bound_only=False) is None:
+                return None
+        finally:
+            database.rollback()
+        steps.append(f"Combine {key} x{count}")
+        count *= recipe.quantity
+        waiting = recipe.quantity - 1
+        slots -= (waiting + capacity - 1) // capacity
+    return "staged: " + " -> ".join(reversed(steps))
+
+
 def _combine_sources(recipes, drops, bag):
     """Check each final formula using the cheapest material route per repeatable base."""
     if not recipes:
@@ -466,7 +502,7 @@ def _combine_sources(recipes, drops, bag):
             for quantity, target in drops[base].items():
                 if 0 < quantity <= material.max_stack:
                     count = (recipe.quantity * cost + quantity - 1) // quantity
-                    yield path, base, count * quantity, f"{target} ({count} pickups of {base})"
+                    yield path, base, count * quantity, quantity, f"{target} ({count} pickups of {base})"
 
     with closing(sqlite3.connect(":memory:")) as database:
         database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
@@ -474,10 +510,13 @@ def _combine_sources(recipes, drops, bag):
         database.execute(BAG_SCHEMA)
         database.commit()
         for key, recipe in recipes.items():
-            for path, base, amount, source in candidates(recipe):
+            for path, base, amount, pickup, source in candidates(recipe):
                 if key in path:
                     continue
-                steps = _replay_recipe(database, bag, recipes, (*path, key), base, amount)
+                route = (*path, key)
+                steps = _replay_recipe(database, bag, recipes, route, base, amount)
+                if not steps:
+                    steps = _staged_recipe(database, bag, recipes, route, pickup)
                 if steps:
                     yield {"name": f"{source} -> {steps}", "item_id": recipe.product}
                     break

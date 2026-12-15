@@ -534,6 +534,31 @@ class AuditLootTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "6100"):
                 check()
 
+    def test_milestone_vouchers_fund_an_exchange_only_after_a_successful_claim(self):
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(6001, 6191, (1, 0, 0), 1, 2),))
+        combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1,
+                               "radius": 2, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 11, "server_id": 6001, "hp": 1}]}
+        manifest = {"catalog": {"51": "Voucher", "52": "Order"}, "profession": 1, "level": 10}
+        activity = {"minimum_level": 10, "defeat": {"activity_id": 5, "npc_data_id": 6191, "points": 7, "limit": 2},
+                    "reward": {"award_index": 1, "required_points": 7, "item_id": 51, "quantity": 2}}
+        offer = {"item_id": 52, "price": 10, "daily_limit": 1, "max_purchase": 1, "min_level": 1, "bound": True}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for slots, points, initial, expected in ((2, 7, 2, 0), (1, 7, 2, 1), (2, 14, 2, 1), (2, 7, 1, 1)):
+                with self.subTest(slots=slots, points=points, initial=initial):
+                    activity["reward"]["required_points"] = points
+                    bag = BagProfile(slots, {51: BagItem(1, True, wallet_credit=(GLORY_COIN, 4)), 52: BagItem(1, True)})
+                    exchange = {"starting_glory_coins": initial, "offers": {"1": offer}}
+                    code = report(combat, manifest, output, start_scene=scene, bag=bag, activeness=activity,
+                                  exchange=exchange)
+                    self.assertEqual(code, expected)
+                    order = json.loads(output.read_text())[1]
+                    self.assertEqual(order["status"], "missing" if expected else "reachable")
+                    if not expected:
+                        self.assertIn("Activeness", order["reason"])
+                        self.assertIn("2 x 51", order["reason"])
+
     def test_activeness_milestones_require_reachable_personal_targets_and_space(self):
         scene = Scene(11, (0, 0, 0), npcs=tuple(
             SceneNpc(i, 6191, (i - 6000, 0, 0), 1, 2) for i in (6001, 6002)))

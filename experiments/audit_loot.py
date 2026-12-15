@@ -314,7 +314,7 @@ def _start_targets(scene, combat, manifest, bag, missions):
     return reachable, victories
 
 
-def _activity_sources(activity, scene, victories, bag, level):
+def _activity_sources(activity, scene, victories, bag, level, daily):
     """Claim each milestone independently after eligible personal victories in one day."""
     npc = activity.rule.npc_data_id
     count = min(victories[(scene.class_id, npc), None], activity.rule.limit)
@@ -331,8 +331,11 @@ def _activity_sources(activity, scene, victories, bag, level):
         for reward in (activity.reward, *activity.additional_rewards):
             claimed = activity.claim(database, role, 0, bag, reward) is not None
             database.rollback()
-            yield {"name": f"Activeness {reward.claim_id} via NPC {npc} ({points}/{reward.required_points} points)",
-                   "item_id": reward.item_id, "available": claimed}
+            name = f"Activeness {reward.claim_id} via NPC {npc} ({points}/{reward.required_points} points)"
+            yield {"name": name, "item_id": reward.item_id, "available": claimed}
+            if claimed:
+                for offer in _exchange_sources(daily, bag, {reward.item_id: reward.quantity}, level):
+                    yield offer | {"name": f"{name} -> {offer['name']}"}
 
 
 def _replay_recipe(database, bag, recipes, route, material, amount):
@@ -440,11 +443,11 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
         active, victories = _start_targets(start_scene, combat, manifest, bag, missions)
     if bag and (difference := catalog.keys() ^ bag.items.keys()):
         raise ValueError(f"Catalog differs from bag for items {sorted(difference)}")
+    daily = parse_exchange(exchange, bag)
     if activity:
-        sources.extend(_activity_sources(activity, start_scene, victories, bag, manifest.get("level", 1)))
+        sources.extend(_activity_sources(activity, start_scene, victories, bag, manifest.get("level", 1), daily))
     calendar = parse_daily_sign_in(daily_sign_in, bag)
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
-    daily = parse_exchange(exchange, bag)
     event = parse_token_shop(token_shop, bag)
     sources.extend(_profile_sources(manifest, bag, missions, shop, victories, daily))
     if craft is not None:

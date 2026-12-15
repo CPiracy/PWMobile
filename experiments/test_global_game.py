@@ -6477,8 +6477,8 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(public)[19], 1)
                     self.assertEqual([dict(scalar_fields(body))[1] for tag, body in public if tag == 18], [listed[1]])
 
-    def test_two_accounts_settle_market_purchase_and_claim_offline_payout(self):
-        """Keep the lot and balances when delivery is skipped, then settle once."""
+    def market_world(self):
+        """Start the two-slot Riverside profile with a single tradable material."""
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
         bag = {"slots": 2, "items": {"2301": {"max_stack": 10, "bound": False}}}
         profile = {
@@ -6488,6 +6488,49 @@ class GlobalGameTest(unittest.TestCase):
             "items": {"2301": {"quota": 10, "currency": 2, "price_min": 100, "price_max": 800, "price_step": -1}},
         }
 
+        return self.serve(scene, bag=bag, market=profile)
+
+    def test_market_withdrawal_returns_the_listed_stack_only_once(self):
+        """Use the listing GUID and deliver the complete unsold lot by mail."""
+        request = example_body(11689, "withdraw_first_lot")
+        with self.market_world() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as seller:
+            self.take(seller, 10003)
+            role = self.create(seller, "CopperReed")
+            self.read_scene(seller, role, config={587: 0, 2147: 1})
+            seller.send(10276, integer(1, 1))
+            for code in (10870, 11606, 12432, 12599):
+                self.take(seller, code)
+            self.assertTrue(game.grant_item("local", role, 2301, 2))
+            source = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
+            seller.send(10974, text(1, "Copper Shop"))
+            self.take(seller, 12599)
+            self.take(seller, 10870)
+            seller.send(10223, integer(1, source) + integer(2, 100) + integer(3, 2))
+            self.take(seller, 10408)
+            self.assertEqual(self.take(seller, 12432), {1: role, 10: 80000})
+            listing = dict(scalar_fields(self.take(seller, 12599)[20]))
+            self.assertEqual(request, integer(1, dict(scalar_fields(listing[2]))[2]))
+            seller.send(11689, integer(1, source))
+            self.flush_commands(seller)
+            seller.send(11689, request)
+            letter = self.take(seller, 10041)
+            self.assertEqual((letter[6], dict(scalar_fields(letter[16]))[1]), (role, 2301))
+            self.assertNotIn(20, self.take(seller, 12599))
+            seller.send(11689, request)
+            self.flush_commands(seller)
+            claim = integer(1, 1) + integer(2, letter[1])
+            seller.send(10210, claim)
+            stack = dict(scalar_fields(self.take(seller, 10408)[3]))
+            self.assertEqual((stack[1], stack[4]), (2301, 2))
+            self.assertEqual(self.take(seller, 10041)[19], 1)
+            seller.send(10210, claim)
+            self.flush_commands(seller)
+            with closing(web.connect()) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM global_market_deals").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT SUM(quantity) FROM global_bag").fetchone()[0], 2)
+
+    def test_two_accounts_settle_market_purchase_and_claim_offline_payout(self):
+        """Keep the lot and balances when delivery is skipped, then settle once."""
         def enter(client, *, name=None, role=None, silver=200000, gold=300, bound_gold=0, show_stall=False):
             self.take(client, 10003)
             if name is not None:
@@ -6504,7 +6547,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 12: gold, 51: bound_gold})
             return role
 
-        with self.serve(scene, bag=bag, market=profile) as (web, game):
+        with self.market_world() as (web, game):
             _, seller_ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, seller_ticket) as seller:
                 seller_id = enter(seller, name="MarketSeller")
@@ -6513,14 +6556,15 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertTrue(game.grant_item("local", seller_id, 2301, 2))
                 source_guid = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
 
-                seller.send(10974, text(1, "Local Stock"))
+                seller.send(10974, example_body(10974, "local_stock"))
                 market = self.take(seller, 12599)
                 self.assertEqual(market[1], 1)
                 stalled_object = self.take(seller, 10870)
                 stall = dict(scalar_fields(stalled_object[1]))
                 self.assertEqual((stall[2], stall[7], stall[11], stalled_object[14]),
                                  (3789, b"Local Stock", 10, seller_id))
-                seller.send(10223, integer(1, source_guid) + integer(2, 100) + integer(3, 2))
+                self.assertEqual(source_guid, 1)
+                seller.send(10223, example_body(10223, "list_two"))
                 self.take(seller, 10408)
                 self.assertEqual(self.take(seller, 12432), {1: seller_id, 10: 80000})
                 market = self.take(seller, 12599)
@@ -6533,10 +6577,12 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, buyer_ticket) as buyer:
                 buyer_id = enter(buyer, name="MarketBuyer", show_stall=True)
                 self.assertEqual(self.take(buyer, 12599)[5], 0)
-                buyer.send(11454, integer(1, stall[1]) + integer(2, 3789))
+                self.assertEqual(stall[1], 2**30 + 1)
+                buyer.send(11454, example_body(11454, "first_stall"))
                 listing = self.take(buyer, 10486)
                 self.assertEqual((listing[3], listing[11], listing[9]), (seller_id, market_id, market[20]))
-                purchase = integer(1, market_id) + integer(2, lot_guid) + integer(3, 2)
+                purchase = example_body(11762, "buy_two")
+                self.assertEqual(purchase, integer(1, market_id) + integer(2, lot_guid) + integer(3, 2))
                 wallet_query = "SELECT character_id, currency_type, balance FROM global_wallet ORDER BY 1, 2"
                 with closing(web.connect()) as database:
                     balances_before = [tuple(row) for row in database.execute(wallet_query)]
@@ -6558,7 +6604,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, buyer_ticket) as buyer:
                 enter(buyer, role=buyer_id, show_stall=True)
                 self.take(buyer, 12599)
-                buyer.send(11634, integer(1, seller_id))
+                buyer.send(11634, example_body(11634, "first_owner"))
                 self.assertEqual(self.take(buyer, 10486)[9], market[20])
                 buyer.send(11762, purchase)
                 self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 100})
@@ -6578,7 +6624,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertTrue(game.approve_market_deal(1))
             self.assertFalse(game.approve_market_deal(1))
 
-        with self.serve(scene, bag=bag, market=profile) as (web, game):
+        with self.market_world() as (web, game):
             _, seller_ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, seller_ticket) as seller:
                 enter(seller, role=seller_id, silver=80000, show_stall=True)
@@ -6620,7 +6666,7 @@ class GlobalGameTest(unittest.TestCase):
                 online_payout = self.take(seller, 10041)
                 self.assertEqual((online_payout[6], online_payout[12], online_payout[19]), (seller_id, 90, 0))
 
-                seller.send(11426)
+                seller.send(11426, example_body(11426, "close_stall"))
                 closed = self.take(seller, 12599)
                 self.assertEqual((closed[1], closed[5], closed[6]), (0, 30, 60))
                 self.assertEqual(self.take(seller, 10528), {1: stall[1]})
@@ -6634,7 +6680,7 @@ class GlobalGameTest(unittest.TestCase):
                 buyer.send(10276, integer(1, 1))
                 for opcode in (10870, 11606, 10408, 12432, 10041, 10041, 12599):
                     self.take(buyer, opcode)
-                buyer.send(11634, integer(1, seller_id))
+                buyer.send(11634, example_body(11634, "first_owner"))
                 closed = self.take(buyer, 10486)
                 self.assertEqual((closed[3], closed[11]), (seller_id, 2**64 - 1))
 

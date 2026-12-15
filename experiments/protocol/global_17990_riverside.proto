@@ -1,0 +1,41 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// CG_P2PSALE_START (10974).
+message RiversideOpen {
+  optional string name = 1;
+}
+
+// CG_P2PSALE_CLOSE (11426).
+message RiversideClose {}
+
+// CG_P2PSALE_GET_MARKET_INFO (11634).
+message RiversideQuery {
+  optional uint64 owner_guid = 1;
+}
+
+// CG_CPS_PICKUP (11454).
+message RiversideVisit {
+  optional int32 object_id = 1;
+  optional int32 data_id = 2;
+}
+
+// CG_P2PSALE_ONSHELF (10223).
+message RiversideListing {
+  optional uint64 item_guid = 1;
+  optional int32 unit_price = 2;
+  optional int32 quantity = 3;
+}
+
+// CG_P2PSALE_OFFSHELF (11689).
+message RiversideWithdrawal {
+  optional uint64 lot_guid = 1;
+}
+
+// CG_P2PSALE_BUY_CUSTOM (11762).
+message RiversidePurchase {
+  optional int32 market_id = 1;
+  optional uint64 lot_guid = 2;
+  optional int32 quantity = 3;
+}

@@ -337,5 +337,61 @@
     "criteria": [
       "10.3"
     ]
+  },
+  "10974": {
+    "criteria": [
+      "18.1"
+    ],
+    "cases": {
+      "local_stock": "local"
+    }
+  },
+  "11426": {
+    "criteria": [
+      "18.1"
+    ],
+    "cases": {
+      "close_stall": "local"
+    }
+  },
+  "11634": {
+    "criteria": [
+      "18.1"
+    ],
+    "cases": {
+      "first_owner": "local"
+    }
+  },
+  "11454": {
+    "criteria": [
+      "18.1"
+    ],
+    "cases": {
+      "first_stall": "local"
+    }
+  },
+  "10223": {
+    "criteria": [
+      "18.1"
+    ],
+    "cases": {
+      "list_two": "local"
+    }
+  },
+  "11762": {
+    "criteria": [
+      "18.1"
+    ],
+    "cases": {
+      "buy_two": "local"
+    }
+  },
+  "11689": {
+    "criteria": [
+      "18.1"
+    ],
+    "cases": {
+      "withdraw_first_lot": "local"
+    }
   }
 }

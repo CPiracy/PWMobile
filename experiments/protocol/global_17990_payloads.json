@@ -812,6 +812,101 @@
       }
     }
   },
+  "10974": {
+    "message": "RiversideOpen",
+    "direction": "client_to_server",
+    "cases": {
+      "local_stock": {
+        "body_hex": [
+          "0a 0b 4c 6f 63 61 6c 20 53 74 6f 63 6b"
+        ],
+        "fields": {
+          "name": "Local Stock"
+        }
+      }
+    }
+  },
+  "11426": {
+    "message": "RiversideClose",
+    "direction": "client_to_server",
+    "cases": {
+      "close_stall": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
+  "11634": {
+    "message": "RiversideQuery",
+    "direction": "client_to_server",
+    "cases": {
+      "first_owner": {
+        "body_hex": [
+          "08 01"
+        ],
+        "fields": {
+          "owner_guid": 1
+        }
+      }
+    }
+  },
+  "11454": {
+    "message": "RiversideVisit",
+    "direction": "client_to_server",
+    "cases": {
+      "first_stall": {
+        "body_hex": [
+          "08 81 80 80 80 04 10 cd 1d"
+        ],
+        "fields": {
+          "object_id": 1073741825,
+          "data_id": 3789
+        }
+      }
+    }
+  },
+  "10223": {
+    "message": "RiversideListing",
+    "direction": "client_to_server",
+    "cases": {
+      "list_two": {
+        "body_hex": [
+          "08 01 10 64 18 02"
+        ],
+        "fields": {
+          "item_guid": 1,
+          "unit_price": 100,
+          "quantity": 2
+        }
+      }
+    }
+  },
+  "11762": {
+    "message": "RiversidePurchase",
+    "direction": "client_to_server",
+    "cases": {
+      "buy_two": {
+        "body_hex": [
+          "08 01 10 81 80 80 80 10 18 02"
+        ],
+        "fields": {
+          "market_id": 1,
+          "lot_guid": 4294967297,
+          "quantity": 2
+        }
+      }
+    }
+  },
+  "11689": {
+    "message": "RiversideWithdrawal",
+    "direction": "client_to_server",
+    "cases": {
+      "withdraw_first_lot": {
+        "body_hex": ["08 81 80 80 80 10"],
+        "fields": {"lot_guid": 4294967297}
+      }
+    }
+  },
   "10984": {
     "message": "HomeBuildingLevelup",
     "direction": "client_to_server",

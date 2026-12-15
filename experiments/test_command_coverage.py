@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import global_auction
 from global_combat import practice_skill_upgrade_argument
 from global_homestead import requested_home_function
-from global_inventory import backpack_sort_categories
+from global_inventory import backpack_sort_request
 from protocol.examples import example_body
 from command_coverage import (
     client_commands, dispatch_sites, evidence_counts, inventory, literal_response_checks, literal_sends, validate_directions,
@@ -180,7 +180,7 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         for name, result in reviews["10562"]["cases"].items():
             with self.subTest(name=name):
                 body = packets["10562"]["cases"][name]["body_hex"]
-                self.assertEqual(backpack_sort_categories(bytes.fromhex(" ".join(body))) is not None,
+                self.assertEqual(backpack_sort_request(bytes.fromhex(" ".join(body))) is not None,
                                  result != "rejected")
 
     def test_examples_reach_gameplay_decoders_with_the_expected_values(self):

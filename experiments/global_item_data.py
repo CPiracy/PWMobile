@@ -72,7 +72,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         ValueError: The selection, item data, or optional profile is invalid.
     """
     skin_definitions = {} if mount_skins is None else parse_mount_skin_profile(mount_skins)
-    optional = {"refinement", "chat_frame", "equipment_set", "gem_socket", "physical_attack_base"}
+    optional = {"refinement", "chat_frame", "equipment_set", "gem_socket", "physical_attack_base", "auto_sell"}
     if not isinstance(selection, dict) or selection.keys() - optional != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
     items = selection["items"]

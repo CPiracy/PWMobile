@@ -20,6 +20,7 @@ from time import monotonic, time, time_ns
 import global_achievements
 import global_auction
 import global_auto_sell
+import global_resale
 import global_battle_standings
 import global_bigworld_chat
 import global_card_formation
@@ -138,7 +139,7 @@ from global_inventory import (
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
-    add_items, backpack_sort_categories, consume_item_stack, consume_restorative, cooldown_message, item_for_use,
+    add_items, backpack_sort_request, consume_item_stack, consume_restorative, cooldown_message, item_for_use,
     item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_stacks, move_bag_stack, owned_bag_stack, parse_bag, positive_item_integer,
     reserve_bag_guids, resize_message, reward_box_exchange_arguments, sort_bag, spend_material, split_stack,
@@ -1848,6 +1849,7 @@ class BackpackSort:
     reputation: bytes | None = None
     pneuma: dict[int | None, bytes] = field(default_factory=dict)
     runes: bytes | None = None
+    kitbag_slots: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -3604,8 +3606,8 @@ class GameHandler(BaseRequestHandler):
               and self.scene_acknowledged and self.server.bag is not None):
             self.update_auto_sell(message, payload)
         elif (message == SORT_BAG and self.scene_acknowledged and self.server.bag is not None
-              and (categories := backpack_sort_categories(payload)) is not None):
-            self.sort_backpack(categories)
+              and (request := backpack_sort_request(payload)) is not None):
+            self.sort_backpack(*request)
         elif message == MERGE_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.merge_bag_item(payload)
         elif message == DISCARD_ITEM and self.scene_acknowledged and self.server.bag is not None:
@@ -6512,8 +6514,10 @@ class GameHandler(BaseRequestHandler):
         for code, body in result or ():
             self.reply(code, body)
 
-    def sort_backpack(self, categories):
+    def sort_backpack(self, categories, sell):
         """Apply selected items and compact the remaining backpack atomically."""
+        if sell and not self.server.bag.auto_sell:
+            return
         result = BackpackSort()
         try:
             with closing(self.server.world.connect()) as database, database:
@@ -6523,11 +6527,17 @@ class GameHandler(BaseRequestHandler):
                     return
                 if categories:
                     self.apply_sort_items(database, role, categories, result)
+                if sell:
+                    self.sell_tagged_items(database, role, result)
+                for currency, balance in result.balances.items():
+                    save_wallet_balance(database, self.role_id, currency, balance)
                 result.slots.update(sort_bag(database, self.role_id))
         except sqlite3.Error as error:
             record("game_bag_sort_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         self.publish_bag_slots(result.slots)
+        if result.kitbag_slots:
+            self.publish_bag_slots(result.kitbag_slots, kitbag=True)
         if result.balances or result.contribution is not None or result.pills:
             self.publish_wallet(result.balances, contribution=result.contribution, pills=result.pills)
         if result.reputation is not None:
@@ -6537,6 +6547,43 @@ class GameHandler(BaseRequestHandler):
         for update in result.pneuma.values():
             self.reply(global_pneuma.SYNC_PNEUMA, update)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(result.slots))
+
+    def sell_tagged_items(self, database, role, result):
+        """Settle explicitly priced, unbound stacks inside the current Sort transaction."""
+        offers = {}
+        for shop, (enabled, ids) in global_auto_sell.selections(database, self.role_id).items():
+            if not enabled:
+                continue
+            prices = self.server.bag.auto_sell.get(shop, {})
+            for item_id in ids:
+                if item_id in prices:
+                    price, level = prices[item_id]
+                    if role["level"] >= level:
+                        offers[item_id] = (SILVER_INGOTS if shop == 0 else ZHENBAO_COIN, price)
+        if not offers:
+            return
+        now = int(time())
+        for kitbag in (False, True):
+            if kitbag and self.server.kitbag_items is None:
+                continue
+            for slot, stack in load_bag(database, self.role_id, kitbag=kitbag).items():
+                if stack.bound or stack.item_id not in offers or global_resale.deadline(database, stack.guid) > now:
+                    continue
+                currency, price = offers[stack.item_id]
+                if currency not in result.balances:
+                    result.balances[currency] = wallet_balance(
+                        database, self.role_id, currency, self.server.wallet_defaults[currency])
+                result.balances[currency] += price * stack.quantity
+                if result.balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
+                    raise sqlite3.IntegrityError("Automatic sale exceeds the wallet limit")
+                if kitbag:
+                    removed = database.execute("DELETE FROM global_kitbag WHERE character_id=? AND guid=?",
+                                               (self.role_id, stack.guid))
+                    if removed.rowcount != 1:
+                        raise sqlite3.IntegrityError("Could not remove sold Knapsack stack")
+                    result.kitbag_slots[slot] = None
+                else:
+                    result.slots.update(consume_item_stack(database, self.role_id, slot, stack, stack.quantity))
 
     def apply_sort_items(self, database, role, categories, result):
         """Redeem eligible stacks in the caller's backpack transaction.
@@ -6616,8 +6663,6 @@ class GameHandler(BaseRequestHandler):
                 break
         if runes_changed:
             result.runes = formation.snapshot(database)
-        for currency, balance in balances.items():
-            save_wallet_balance(database, role["id"], currency, balance)
         if contribution is not None:
             save_craft_contribution(database, role["id"], contribution)
         for resource, amount in result.pills.items():
@@ -9945,6 +9990,9 @@ class GlobalGameServer(ThreadingTCPServer):
             silver = self.auction.starting_silver
             if self.wallet_defaults.setdefault(SILVER_COIN, silver) != silver:
                 raise ValueError("World Auction requires the same starting silver as the shops and market")
+        if self.bag is not None:
+            for shop in self.bag.auto_sell:
+                self.wallet_defaults.setdefault(SILVER_INGOTS if shop == 0 else ZHENBAO_COIN, 0)
         for yuanbao_shop in (self.mall, self.token_shop):
             if yuanbao_shop is not None:
                 initial = yuanbao_shop.starting_yuanbao

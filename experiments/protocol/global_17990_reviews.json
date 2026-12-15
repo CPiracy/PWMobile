@@ -157,7 +157,7 @@
     "cases": {
       "sort_backpack_without_auto_actions": "local",
       "sort_decline_auto_sell_synthetic": "local",
-      "sort_accept_auto_sell_synthetic": "rejected",
+      "sort_accept_auto_sell_synthetic": "local",
       "sort_with_one_auto_use_category_synthetic": "local",
       "sort_silver_and_ingots": "local",
       "sort_exp_runes": "local",
@@ -169,7 +169,7 @@
       "sort_dragon_treasure": "local",
       "sort_honor": "local",
       "sort_dark_sigils": "local",
-      "sort_with_auto_use_and_auto_sell_synthetic": "rejected"
+      "sort_with_auto_use_and_auto_sell_synthetic": "local"
     }
   },
   "11541": {

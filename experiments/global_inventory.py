@@ -185,6 +185,7 @@ class BagProfile:
     gem_socket: GemSocketRule | None = None
     physical_attack_base: tuple[int, int] | None = None
     reward_box: RewardBox | None = None
+    auto_sell: dict[int, dict[int, tuple[int, int]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -220,7 +221,7 @@ def parse_bag(config):
     """
     if config is None or isinstance(config, BagProfile):
         return config
-    optional = {"refinement", "chat_frame", "container", "gem_socket", "reward_box"}
+    optional = {"refinement", "chat_frame", "container", "gem_socket", "reward_box", "auto_sell"}
     if not isinstance(config, dict) or config.keys() - optional != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
@@ -319,7 +320,29 @@ def parse_bag(config):
     reward_box = parse_reward_box(config["reward_box"], items) if "reward_box" in config else None
     return BagProfile(config["slots"], items, equipment=equipment, refinement=refinement, chat_frame=chat_frame,
                       mount_skins_enabled=any(item.mount_skin for item in items.values()), container=container,
-                      mount_ids_by_fashion=mount_ids_by_fashion, gem_socket=gem_socket, reward_box=reward_box)
+                      mount_ids_by_fashion=mount_ids_by_fashion, gem_socket=gem_socket, reward_box=reward_box,
+                      auto_sell=parse_sale_prices(config.get("auto_sell", {}), items))
+
+
+def parse_sale_prices(config, items):
+    """Validate opt-in net prices and level gates for each automatic sale destination."""
+    if not isinstance(config, dict) or config.keys() - {"market", "pavilion"}:
+        raise ValueError("Invalid automatic sale destination")
+    prices = {}
+    for shop, name in enumerate(("market", "pavilion")):
+        if name not in config:
+            continue
+        offers = config[name]
+        if not isinstance(offers, dict) or not offers:
+            raise ValueError("Automatic sales require item prices")
+        prices[shop] = {}
+        for key, rule in offers.items():
+            if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or key.startswith("0")
+                    or int(key) not in items or not isinstance(rule, dict) or rule.keys() != {"price", "min_level"}
+                    or not all(positive_item_integer(value) for value in rule.values())):
+                raise ValueError("Invalid automatic sale item, price or level")
+            prices[shop][int(key)] = rule["price"], rule["min_level"]
+    return prices
 
 
 def parse_reward_box(config, items):
@@ -455,8 +478,8 @@ def load_bag(database, role_id, *, kitbag=False):
             """, (role_id,))}
 
 
-def backpack_sort_categories(payload):
-    """Return enabled auto-use categories, or None for unsupported sort options."""
+def backpack_sort_request(payload):
+    """Return auto-use categories and explicit sale consent, or None for unsupported options."""
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
     except (IndexError, ValueError):
@@ -464,13 +487,13 @@ def backpack_sort_categories(payload):
     categories = {value for field, value in fields if field == 3}
     options = {field: value for field, value in fields if field != 3}
     if (len(fields) != len(categories) + len(options) or options.get(1) != BACKPACK
-            or options.get(2) != 1 or options.get(4) not in (0, 2**64 - 1)
+            or options.get(2) != 1 or options.get(4) not in (0, 1, 2**64 - 1)
             or not categories <= {AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_CONTRIBUTION,
                                    AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
                                    AUTO_USE_DRAGON_TREASURE, AUTO_USE_REPUTATION, AUTO_USE_INGOTS,
                                    AUTO_USE_A_SHARDS}):
         return None
-    return categories
+    return categories, options[4] == 1
 
 
 def sort_bag(database, role_id):

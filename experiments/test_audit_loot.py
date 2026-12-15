@@ -168,6 +168,30 @@ class AuditLootTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "1"):
                 report(combat, manifest, output)
 
+    def test_vendor_uses_only_received_silver_and_free_space_from_the_same_visit_path(self):
+        manifest = {"catalog": {"1": "Gift", "2": "Ore", "3": "Herb"}, "available_targets": [],
+                    "available_shops": [91], "level": 1, "profession": 1}
+        offer = {"item_id": 2, "buy_currency": 0, "buy_price": 7, "sell_currency": 0, "sell_price": 1,
+                 "daily_limit": 1}
+        shop = {"shop_id": 91, "scene_class": 41, "npc_data_id": 612, "radius": 2,
+                "starting_balances": {"0": 3}, "offers": {"62": offer, "63": offer | {"item_id": 3}}}
+        calendar = {"starts_at": 86400, "rewards": [{"silver": 2}, {"silver": 2}]}
+        gift = {"rewards": [{"items": [{"item_id": 1, "quantity": 1}], "silver": 4}]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for slots, visits, expected in ((1, [86400], None), (2, [86400], "Gift 1"),
+                                           (1, [86400, 86401], None), (1, [86400, 172800], "Sign-in day 2")):
+                with self.subTest(slots=slots, visits=visits):
+                    bag = BagProfile(slots, {key: BagItem(1, True) for key in (1, 2, 3)})
+                    code = report({"targets": []}, manifest | {"visit_times": visits}, output,
+                                  bag=bag, shop=shop, daily_sign_in=calendar, new_server_gift=gift)
+                    self.assertEqual(code, int(expected is None))
+                    for row in json.loads(output.read_text())[1:]:
+                        self.assertEqual(row["status"], "reachable" if expected else "missing")
+                        if expected:
+                            self.assertIn(expected, row["reason"])
+                            self.assertIn("Shop 91", row["reason"])
+
     def test_listed_shop_requires_reaching_the_vendor_in_the_start_scene(self):
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(6001, 612, (3, 0, 0), 1, 2),))
         combat = {"targets": []}

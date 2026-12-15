@@ -24,7 +24,8 @@ from global_item_combine import combine_items, parse_item_combine
 from global_item_data import backpack_from_tables
 from global_missions import parse_missions
 from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
-from global_shop import CURRENCY_BALANCE_LIMITS, GLORY_COIN, SILVER_COIN, WALLET_SCHEMA, parse_shop
+from global_shop import (ACCOUNT_DAILY_PURCHASE_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
+                         GLORY_COIN, SILVER_COIN, WALLET_SCHEMA, parse_shop)
 from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
 from loot_reachability import audit, recipe_routes
 
@@ -156,7 +157,22 @@ def _festival_sources(database, bag, visits, drops):
         yield {"name": " -> ".join([*steps, name]), "item_id": reward, "available": available}
 
 
-def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops):
+def _silver_purchases(database, vendor, manifest, bag, role_id, now, source):
+    """Try one independent purchase after a committed award, retaining the actual bag."""
+    role = {"id": role_id, "level": manifest.get("level", 1), "profession": manifest.get("profession")}
+    for shop_id, offers in vendor.catalogs.items():
+        if shop_id not in manifest.get("available_shops", []):
+            continue
+        for index, offer in offers.items():
+            if offer.buy_currency != SILVER_COIN or offer.buy_price <= vendor.starting_balances[SILVER_COIN]:
+                continue
+            trade = vendor.buy(database, role, bag, shop_id, index, 1, account_id="audit", clock=lambda: now)
+            database.rollback()
+            if trade:
+                yield {"name": f"{source} -> Shop {shop_id}/{index}", "item_id": offer.item_id}
+
+
+def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor):
     """Replay independent timed rewards with fresh bags and no catch-up claims."""
     visits = manifest.get("visit_times", [])
     if (not isinstance(visits, list) or any(type(t) is not int or not 0 <= t < 2**53 for t in visits)
@@ -167,6 +183,10 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops):
         database.execute("INSERT INTO global_roles VALUES (1), (2), (3), (4)")
         database.execute(BAG_SCHEMA)
         database.execute(WALLET_SCHEMA)
+        starting = vendor.starting_balances.get(SILVER_COIN, 0) if vendor else 0
+        if vendor:
+            database.execute(DAILY_PURCHASE_SCHEMA)
+            database.execute(ACCOUNT_DAILY_PURCHASE_SCHEMA)
         database.commit()
         if bag and bag.festival:
             yield from _festival_sources(database, bag, visits, drops)
@@ -176,7 +196,9 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops):
                 day = calendar.day(now)
                 if calendar.can_claim(day, day, calendar.claims(database, 1), 0):
                     with database:
-                        calendar.grant(database, 1, bag, day, claimed_on=day, starting_silver=0)
+                        grant = calendar.grant(database, 1, bag, day, claimed_on=day, starting_silver=starting)
+                    if vendor and grant and grant[1] is not None:
+                        yield from _silver_purchases(database, vendor, manifest, bag, 1, now, f"Sign-in day {day}")
             claimed = calendar.claims(database, 1)
             for day, reward in enumerate(calendar.rewards, 1):
                 if reward.item_id:
@@ -186,8 +208,11 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops):
             count = 0
             for now in visits:
                 with database:
-                    if gift.claim(database, 2, gift.day(now), bag, 0) is not None:
-                        count += 1
+                    grant = gift.claim(database, 2, gift.day(now), bag, starting)
+                if grant is not None:
+                    count += 1
+                    if vendor and grant[1] is not None:
+                        yield from _silver_purchases(database, vendor, manifest, bag, 2, now, f"Gift {count}")
             for index, bundle in enumerate(gift.rewards, 1):
                 for item, _ in bundle:
                     if item != SILVER_COIN:
@@ -265,9 +290,8 @@ def _profile_sources(manifest, bag, missions, victories, daily):
             histories[mission.mission_id][visited, stored] = path
 
 
-def _shop_sources(manifest, vendor, scene, positions):
+def _shop_sources(manifest, vendor, nearby):
     """Check the same NPC range as a live purchase when an explicit route is supplied."""
-    nearby = scene is None or any(vendor.nearby(scene, point) for point in positions)
     for shop_id, offers in vendor.catalogs.items():
         for index, offer in offers.items():
             available = (nearby and shop_id in manifest.get("available_shops", [])
@@ -465,8 +489,12 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     event = parse_token_shop(token_shop, bag)
     sources.extend(_profile_sources(manifest, bag, missions, victories, daily))
-    if shop is not None:
-        sources.extend(_shop_sources(manifest, parse_shop(shop, bag), start_scene, positions))
+    vendor = parse_shop(shop, bag) if shop is not None else None
+    if vendor:
+        nearby = start_scene is None or any(vendor.nearby(start_scene, point) for point in positions)
+        sources.extend(_shop_sources(manifest, vendor, nearby))
+        if not nearby:
+            vendor = None
     if craft is not None:
         sources.extend(_craft_sources(manifest, parse_craft(craft, bag), bag, start_scene, positions))
     if daily:
@@ -498,7 +526,7 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
                 drops.setdefault(item, {}).setdefault(quantity, name)
                 sources.extend(_exchange_sources(daily, bag, {item: None}, level))
     if calendar or gift or event or (bag and bag.festival):
-        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event, drops))
+        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor))
     sources.extend(_combine_sources(recipes, drops, bag))
     referenced = set(excluded) if common_items is None else set()
     for source in sources:

@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -42,6 +43,15 @@ class GlobalMarketTest(unittest.TestCase):
             self.database.executemany("INSERT INTO global_roles VALUES (?)", ((SELLER,), (BUYER,), (OTHER,)))
             self.market = open_market(self.database, SELLER, "Supply", quota=60)
             self.stack = add_items(self.database, SELLER, self.bag, WRAITH_BLOOD, 2)[0]
+
+    def test_market_intervals_are_independent_nonnegative_seconds(self):
+        self.assertEqual((self.profile.approval_delay_seconds, self.profile.resale_cooldown_seconds), (0, 0))
+        for field in ("approval_delay_seconds", "resale_cooldown_seconds"):
+            with self.subTest(field=field):
+                self.assertEqual(getattr(replace(self.profile, **{field: 60}), field), 60)
+                for invalid in (-1, True, 1.5, "60", None):
+                    with self.assertRaises(ValueError):
+                        replace(self.profile, **{field: invalid})
 
     def reserve(self, *, role=SELLER, price=100, quantity=2):
         with self.database:

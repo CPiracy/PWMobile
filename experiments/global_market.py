@@ -30,8 +30,13 @@ class MarketProfile:
     deal_tax: int
     starting_balances: dict[int, int]
     silver_per_ingot: int = 6000
+    approval_delay_seconds: int = 0
+    resale_cooldown_seconds: int = 0
 
     def __post_init__(self):
+        for seconds in (self.approval_delay_seconds, self.resale_cooldown_seconds):
+            if type(seconds) is not int or not 0 <= seconds <= 2**31 - 1:
+                raise ValueError("Invalid Riverside Market interval")
         if not (positive_item_integer(self.slots) and positive_item_integer(self.silver_per_ingot)
                 and type(self.listing_tax) is int and 0 <= self.listing_tax <= 100
                 and type(self.deal_tax) is int and 0 <= self.deal_tax < 100):

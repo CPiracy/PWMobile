@@ -29,7 +29,8 @@ def parse_market_lab(config, bag):
         "scene_class", "npc_data_id", "radius", "seller_quotas", "open_windows", "offset_minutes",
         "items", "slots", "listing_tax", "deal_tax", "starting_balances",
     }
-    if not isinstance(config, dict) or config.keys() != required or bag is None:
+    intervals = {"approval_delay_seconds", "resale_cooldown_seconds"}
+    if not isinstance(config, dict) or config.keys() - intervals != required or bag is None:
         raise ValueError("A market profile needs a backpack catalogue, scene, sellers, hours, fees and items")
     if not all(positive_item_integer(config[field]) for field in ("scene_class", "npc_data_id")):
         raise ValueError("Invalid market scene or NPC ID")
@@ -72,6 +73,7 @@ def parse_market_lab(config, bag):
             raise ValueError("Invalid market item limits")
         catalog[item_id] = item
     profile = MarketProfile(catalog, config["slots"], config["listing_tax"], config["deal_tax"],
-                            {int(currency): amount for currency, amount in balances.items()})
+                            {int(currency): amount for currency, amount in balances.items()},
+                            **{field: config[field] for field in intervals if field in config})
     return MarketLab(profile, config["scene_class"], config["npc_data_id"], radius,
                      quotas, tuple(tuple(window) for window in windows), offset)

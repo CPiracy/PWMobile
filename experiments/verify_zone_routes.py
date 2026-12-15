@@ -11,6 +11,7 @@ from unittest.mock import patch
 from global_game import GlobalGameServer, Scene, SceneNpc
 from global_wire import integer, scalar_fields
 from inspect_poles import PoleGrid
+from zone_route_matrix import LAYERS, REPLAY_ROUTES
 from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice
@@ -61,7 +62,7 @@ class ZoneReplay(unittest.TestCase):
         grid = PoleGrid((self.terrain / "fb_anyingkuangchao.poles").read_bytes())
         city, entries = self.route_inputs(range(3551, 3558))
         self.assertEqual(entries[3551], entries[3557])
-        layers = ((3551,), (3552, 3557), (3553, 3556), (3554, 3555))
+        layers = LAYERS
         zones = {}
         targets = []
         for layer, classes in enumerate(layers, 1):
@@ -83,9 +84,9 @@ class ZoneReplay(unittest.TestCase):
         combat = {"attacks": [{"profession": 1, "skill_id": 7002, "min_level": 1, "damage": 1,
                                "radius": 3, "cooldown_ms": 1000}], "targets": targets}
 
-        for route in ((3557, 3553, 3555), (3552, 3556, 3554)):
+        for route in REPLAY_ROUTES:
             with self.subTest(route=route):
-                self.database = self.directory / f"branch-{route[0]}.sqlite3"
+                self.database = self.directory / f"branch-{route[0]}-{route[1]}-{route[2]}.sqlite3"
                 self.replay_branch(city, zones, layers, route, combat)
 
     def replay_branch(self, city, zones, layers, route, combat):

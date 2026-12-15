@@ -512,6 +512,113 @@ class GlobalPracticeTest(unittest.TestCase):
                     self.assertEqual(load_bag(db, role)[0].quantity, 1)
                     self.assertIsNone(db.execute("SELECT 1 FROM global_wallet WHERE character_id=?", (role,)).fetchone())
 
+    def test_pill_breakthrough_selects_a_configured_node_and_opens_next_stage(self):
+        """Keep ordered stage completion and its selected node across entry."""
+        other = NODE + 1
+        config = [
+            PROFILE,
+            (PROFILE | {"node_id": other, "breakthroughs": [
+                {"stage": 2, "pill_id": 2075, "candidate_node_ids": [other, NODE], "luck_bonus": 5},
+                {"stage": 3, "pill_id": 2076, "candidate_node_ids": [NODE], "luck_bonus": 7},
+            ]}),
+        ]
+        factory = partial(GlobalGameServer, practice=config)
+        bag = {"slots": 2, "items": {str(pill): {"max_stack": 10, "bound": True} for pill in (2075, 2076)}}
+
+        def state(stage, *, learned=True, completed=False, chance=0):
+            """Encode the stage and its independently expected snapshot values."""
+            return blob(1, integer(1, stage) + integer(2, learned) + integer(3, completed) + integer(4, chance))
+
+        for phase in ("first stage", "next stage", "completed"):
+            with (self.serve(game_factory=factory, bag=bag, starting_stats=STATS) as (web, game),
+                  closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                if phase == "first stage":
+                    role = game.create_role("local", "PillSequence", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
+                                            [42, 131])["id"]
+                    for pill in (2075, 2076):
+                        self.assertTrue(game.grant_item("local", role, pill, 2))
+                    uses = {stack.item_id: integer(1, 0) + integer(2, stack.guid) + integer(3, 1)
+                            for stack in load_bag(db, role).values()}
+                    with db:
+                        db.execute("UPDATE global_role_stats SET level=179, luck=7 WHERE character_id=?", (role,))
+                        db.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
+                        db.execute("INSERT INTO global_practice_ranks VALUES (?, ?)", (role, other))
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                expected = {
+                    "first stage": state(2, learned=False) + state(3, learned=False),
+                    "next stage": state(2, completed=True) + state(3),
+                    "completed": state(2, completed=True) + state(3, completed=True),
+                }
+                self.assertEqual(dict(self.replies(client))[10698], expected[phase])
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+
+                def send(message, payload):
+                    """Collect post-action packets for the selected role."""
+                    client.send(message, payload)
+                    return dict(self.replies(client))
+
+                if phase == "first stage":
+                    self.assertEqual(send(10894, uses[2075]), {})
+                    self.assertEqual(send(11710, UPGRADE)[10481], state(2))
+                    self.assertEqual(send(10894, uses[2076]), {})
+                    self.assertEqual(send(10393, integer(1, 3)), {})
+                    self.assertEqual(send(10894, uses[2075])[10481], state(2, chance=100))
+                    with patch("global_practice.choice", side_effect=lambda candidates: candidates[-1]):
+                        result = send(10393, integer(1, 2))
+                    self.assertEqual(result[10481], state(2, completed=True) + state(3))
+                    self.assertEqual(result[12955], integer(1, 2) + integer(2, 2) + integer(3, 0) + integer(4, NODE))
+                elif phase == "next stage":
+                    self.assertEqual(send(10894, uses[2075]), {})
+                    self.assertEqual(send(10393, integer(1, 2)), {})
+                    self.assertEqual(send(10894, uses[2076])[10481], state(3, chance=100))
+                    result = send(10393, integer(1, 3))
+                    self.assertEqual(result[10481], state(3, completed=True))
+                    self.assertEqual(result[12955], integer(1, 3) + integer(2, 2) + integer(3, 0) + integer(4, NODE))
+                else:
+                    for stage, pill in ((2, 2075), (3, 2076)):
+                        self.assertEqual(send(10894, uses[pill]), {})
+                        self.assertEqual(send(10393, integer(1, stage)), {})
+                    self.assertEqual({stack.item_id: stack.quantity for stack in load_bag(db, role).values()},
+                                     {2075: 1, 2076: 1})
+                    persisted = db.execute("SELECT node_id, stage FROM global_practice_breakthroughs ORDER BY stage")
+                    self.assertEqual([tuple(row) for row in persisted], [(NODE, 2), (NODE, 3)])
+                    stats = dict(scalar_fields(dict(scalar_fields(send(12356, b"")[10333]))[1]))
+                    self.assertEqual(stats[104], 45)
+
+    def test_sequence_recognizes_completion_from_a_single_node_profile(self):
+        """Keep legacy progress when the owner is absent from the new candidate list."""
+        other = NODE + 1
+        config = [
+            PROFILE | {"breakthroughs": [
+                {"stage": 2, "silver_cost": 10, "candidate_node_ids": [other]},
+                {"stage": 3, "silver_cost": 10},
+            ]},
+            PROFILE | {"node_id": other},
+        ]
+        factory = partial(GlobalGameServer, practice=config)
+        with (self.serve(game_factory=factory, starting_stats=STATS) as (web, game),
+              closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            role = game.create_role("local", "LegacyPractice", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
+                                    [42, 131])["id"]
+            with db:
+                db.execute("UPDATE global_role_stats SET level=179 WHERE character_id=?", (role,))
+                db.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
+                db.executemany("INSERT INTO global_practice_ranks VALUES (?, ?)", [(role, NODE), (role, other)])
+                db.execute("INSERT INTO global_practice_breakthroughs VALUES (?, ?, 2)", (role, NODE))
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            snapshot = dict(self.replies(client))[10698]
+            self.assertEqual(snapshot, blob(1, integer(1, 2) + integer(2, 1) + integer(3, 1) + integer(4, 0))
+                             + blob(1, integer(1, 3) + integer(2, 1) + integer(3, 0) + integer(4, 100)))
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            client.send(10393, integer(1, 2))
+            self.assertEqual(self.replies(client), [])
+            balance, = db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()
+            self.assertEqual(balance, 100)
+
     def test_unconfigured_server_ignores_practice_packet(self):
         """Verify the same wire request leaves an ordinary profile unchanged."""
         with self.serve(starting_stats=STATS) as (web, game):

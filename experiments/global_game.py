@@ -6404,26 +6404,28 @@ class GameHandler(BaseRequestHandler):
                     return
                 if practice.bonus and "max_hp" in practice.bonus:
                     role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                stages = self.server.practice_breakthroughs.values()
+                ranks = global_practice.learned_nodes(database, self.role_id) if stages else set()
+                update = b"".join(rule.snapshot(database, self.role_id, ranks) for rule in stages
+                                  if practice.node_id in rule.required_nodes
+                                  and rule.unlocked(database, self.role_id, ranks))
         except sqlite3.IntegrityError:
             record("game_practice_write_rejected", role_id=self.role_id)
             return
         self.reply(global_practice.UPGRADE_RESPONSE, practice.rank_payload())
         self.publish_wallet({SILVER_COIN: balance})
         self.sync_attributes(role)
-        if (breakthrough := practice.breakthrough) is not None:
-            self.reply(global_practice.BREAKTHROUGH_UPDATE, breakthrough.state_payload(learned=True, completed=False))
+        if update:
+            self.reply(global_practice.BREAKTHROUGH_UPDATE, update)
 
     def break_practice(self, payload):
-        """Complete an eligible Practice breakthrough and publish its result.
+        """Complete an eligible Practice stage and publish the chosen node.
 
         Args:
             payload: Encoded request containing the selected cultivation stage.
         """
-        practice = self.server.practice_breakthroughs.get(global_practice.upgrade_node(payload))
-        if practice is None:
-            return
-        breakthrough = practice.breakthrough
-        if payload != integer(1, breakthrough.stage):
+        breakthrough = self.server.practice_breakthroughs.get(global_practice.upgrade_node(payload))
+        if breakthrough is None or payload != integer(1, breakthrough.stage):
             return
         try:
             with closing(self.server.world.connect()) as database, database:
@@ -6431,18 +6433,26 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None:
                     return
-                result = practice.purchase_breakthrough(database, role, self.server.wallet_defaults[SILVER_COIN])
+                result = breakthrough.purchase(database, role, self.server.wallet_defaults[SILVER_COIN])
                 if result is None:
                     return
+                chosen, balance = result
+                update = breakthrough.state_payload(learned=True, completed=chosen is not None)
+                if chosen is not None:
+                    following = next((rule for rule in self.server.practice_breakthroughs.values()
+                                      if rule.previous is breakthrough), None)
+                    if following is not None:
+                        ranks = global_practice.learned_nodes(database, self.role_id)
+                        if following.unlocked(database, self.role_id, ranks):
+                            update += following.snapshot(database, self.role_id, ranks)
         except sqlite3.IntegrityError:
             record("game_practice_breakthrough_write_rejected", role_id=self.role_id)
             return
-        success, balance = result
         if balance is not None:
             self.publish_wallet({SILVER_COIN: balance})
-        self.reply(global_practice.BREAKTHROUGH_UPDATE, breakthrough.state_payload(learned=True, completed=success))
-        if success:
-            self.reply(global_practice.BREAKTHROUGH_RESULT, breakthrough.result_payload(practice.node_id))
+        self.reply(global_practice.BREAKTHROUGH_UPDATE, update)
+        if chosen is not None:
+            self.reply(global_practice.BREAKTHROUGH_RESULT, breakthrough.result_payload(chosen))
 
     def sync_practice_life_state(self, role):
         """Publish the saved life state for an authored recovery scene.
@@ -9329,12 +9339,8 @@ class GameHandler(BaseRequestHandler):
                 ranks = global_practice.learned_nodes(database, self.role_id)
                 practice_state = b"".join(blob(1, node.rank_payload()) for node in practice.values()
                                           if node.node_id in ranks)
-                for node in self.server.practice_breakthroughs.values():
-                    breakthrough = node.breakthrough
-                    completed = breakthrough.completed(database, self.role_id, node.node_id)
-                    charge = breakthrough.charge(database, self.role_id, node.node_id)
-                    breakthrough_state += breakthrough.state_payload(
-                        learned=node.node_id in ranks, completed=completed, charge=charge)
+                breakthrough_state = b"".join(rule.snapshot(database, self.role_id, ranks)
+                                              for rule in self.server.practice_breakthroughs.values())
             if copy_quest is not None and copy_quest.copy_scene.announce_first_event_on_assignment:
                 if current_copy_event(database, role["id"], copy_quest.mission_id) == 0:
                     early_event = copy_quest.copy_scene.events[0].start
@@ -10172,8 +10178,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.practice, self.practice_xiu_zhen = global_practice.parse_profile(practice)
-        self.practice_breakthroughs = {node.breakthrough.stage: node for node in self.practice.values()
-                                       if node.breakthrough is not None}
+        self.practice_breakthroughs = {rule.stage: rule for node in self.practice.values()
+                                       for rule in node.breakthroughs}
         if self.practice or self.starting_contribution is not None:
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.mail is not None or self.vouchers is not None or self.test_recharges is not None:
@@ -10274,7 +10280,7 @@ class GlobalGameServer(ThreadingTCPServer):
             reserved.add(global_chat_frames.CHAT_FRAME_ITEM)
         if self.pneuma:
             reserved.add(global_pneuma.SNOWFOX_ITEM)
-        self.practice_pills = global_practice.pill_nodes(self.practice_breakthroughs.values(), bag_items, reserved)
+        self.practice_pills = global_practice.pill_rules(self.practice_breakthroughs.values(), bag_items, reserved)
         self.has_flight_tutorial = bool(flight_rewards)
         self.flight_activations = {
             profile.class_id: flight for profile in profiles
@@ -10605,7 +10611,7 @@ class GlobalGameServer(ThreadingTCPServer):
             for profession, sex in self.starting_stats:
                 self.initialize_missing_stats(database, profession, sex)
             if (self.missions or any(node.mission_id is not None for node in self.practice.values())
-                    or any(node.breakthrough.required_mission for node in self.practice_pills.values())):
+                    or any(rule.required_mission for rule in self.practice_pills.values())):
                 initialize_missions(database)
             if self.talismans:
                 database.execute(global_talismans.SCHEMA)
@@ -13483,10 +13489,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 for node_id in global_practice.learned_nodes(database, role["id"]) & practice.keys():
                     node = practice[node_id]
                     bonus += node.luck_bonus
-                    breakthrough = node.breakthrough
-                    if (breakthrough is not None and breakthrough.luck_bonus
-                            and breakthrough.completed(database, role["id"], node_id)):
-                        bonus += breakthrough.luck_bonus
+                    bonus += sum(rule.luck_bonus for rule in node.breakthroughs
+                                 if rule.luck_bonus and rule.completed(database, role["id"]))
             if self.sacred_books:
                 books = global_sacred_books.active_books(database, role["id"], self.sacred_books)
                 bonus += sum(self.sacred_books[book_id].luck_at(rank) for book_id, rank in books)
@@ -15025,9 +15029,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if prepared is None:
                 return None
             slot, stack, item = prepared
-            if node := self.practice_pills.get(stack.item_id):
+            if rule := self.practice_pills.get(stack.item_id):
                 try:
-                    update = node.charge_breakthrough(database, role)
+                    update = rule.charge_with_pill(database, role)
                     if update is None:
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, 1)

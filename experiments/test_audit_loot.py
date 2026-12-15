@@ -727,6 +727,20 @@ class AuditLootTest(unittest.TestCase):
             mission["turn_in_npc"]["scene_class"] = 12
             self.assertEqual(report({"targets": []}, manifest, output, start_scene=scene,
                                     bag=bag, missions=mission), 1)
+
+    def test_loot_quest_without_scene_cannot_confirm_personal_victories(self):
+        quest = {"scene_class": 11, "mission_id": 321,
+                 "npc": {"data_id": 5657, "position": [0, 0, 0], "radius": 2},
+                 "action": {"loot": {"npc_data_id": 6191, "count": 4, "per_defeat": 1}},
+                 "items": [{"item_id": 42, "quantity": 1}]}
+        manifest = {"catalog": {"42": "Reward"}, "available_targets": [],
+                    "available_missions": [321], "profession": 1}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            self.assertEqual(report({"targets": []}, manifest, output, missions=quest), 1)
+            row = json.loads(output.read_text(encoding="utf-8"))[0]
+            self.assertEqual(row["status"], "missing")
+
     def test_loot_quest_needs_enough_personal_victories_and_only_grants_turn_in_reward(self):
         scene = Scene(11, (0, 0, 0), npcs=tuple(
             SceneNpc(i, 6191, (i - 6000, 0, 0), 1, 2) for i in range(6001, 6005)))

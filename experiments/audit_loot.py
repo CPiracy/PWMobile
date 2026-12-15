@@ -296,10 +296,14 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
                     mission.action.contains(p) for p in positions)
             if not available:
                 name += " (mission locations out of reach)"
-        if available and victories is not None and mission.loot:
-            key = mission.scene_class, mission.loot.npc_data_id
-            count = victories[key, None] + victories[key, mission.mission_id]
-            available = count * mission.loot.per_defeat >= mission.loot.count
+        if available and mission.loot:
+            if victories is None:
+                available = False
+                name += " (personal victories require a start scene)"
+            else:
+                key = mission.scene_class, mission.loot.npc_data_id
+                count = victories[key, None] + victories[key, mission.mission_id]
+                available = count * mission.loot.per_defeat >= mission.loot.count
         rewards = Counter()
         for item, quantity in mission.items:
             rewards[item] += quantity

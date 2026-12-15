@@ -30,7 +30,7 @@ class EidolonSelectionTest(unittest.TestCase):
         quests = [{"mission_id": mission, "scene_class": 11,
                    "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
                    "action": {"complete_on_accept": True}} for mission in (7502, 7501)]
-        profile = {str(second): {"mission_id": 7502, "data_id": 7},
+        profile = {str(second): {"mission_id": 7502, "data_id": 7, "mutant": True, "variant_level": 7},
                    str(first): {"mission_id": 7501, "data_id": 0}}
         factory = partial(GlobalGameServer, eidolon_missions=profile)
         serve = partial(self.serve, game_factory=factory, quest=quests)
@@ -59,7 +59,7 @@ class EidolonSelectionTest(unittest.TestCase):
                 client.send(12895, mission)
                 pack = list(scalar_fields(dict(self.replies(client))[11652]))
                 self.assertEqual([v for k, v in pack if k == 2], [1] if guid == second else [0, 1])
-                expected = [{1: second, 2: 7, 6: 1}]
+                expected = [{1: second, 2: 7, 6: 1, 7: 7}]
                 if guid == first:
                     expected.insert(0, {1: first, 2: 0, 6: 1})
                 self.assertEqual([dict(scalar_fields(v)) for k, v in pack if k == 3], expected)
@@ -76,8 +76,11 @@ class EidolonSelectionTest(unittest.TestCase):
             self.read_scene(client, role)
             select(client, first, allowed=False)
             client.send(10276, integer(1, 1))
-            updates = [dict(scalar_fields(body)) for code, body in self.replies(client) if code == 11999]
-            self.assertEqual(updates, [{1: 0, 2: second}])
+            updates = dict(self.replies(client))
+            self.assertEqual(dict(scalar_fields(updates[11999])), {1: 0, 2: second})
+            pack = scalar_fields(updates[11652])
+            self.assertEqual([dict(scalar_fields(body)) for tag, body in pack if tag == 3],
+                             [{1: first, 2: 0, 6: 1}, {1: second, 2: 7, 6: 1, 7: 7}])
             select(client, first, allowed=True)
             with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as other:
                 self.take(other, 10003)
@@ -289,7 +292,11 @@ class EidolonSelectionTest(unittest.TestCase):
         quest = {"mission_id": 1, "scene_class": 11,
                  "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
                  "action": {"complete_on_accept": True}}
-        for value in ({"1": 2}, {"1": True}, {"0": 1}, {"01": 1}, {str(2**64 - 1): 1}, [], {},
+        companion = {"mission_id": 1, "data_id": 0}
+        invalid_levels = [{"1": companion | {"mutant": True, "variant_level": level}}
+                          for level in (None, 0, -1, True, 2**31)]
+        invalid_levels.append({"1": companion | {"variant_level": 7}})
+        for value in (*invalid_levels, {"1": 2}, {"1": True}, {"0": 1}, {"01": 1}, {str(2**64 - 1): 1}, [], {},
                       {"1": {"mission_id": 1, "data_id": 0, "mutant": 1}},
                       {"1": {"mission_id": 1, "data_id": -1}}, {"1": {"mission_id": 1, "data_id": True}},
                       {"1": {"mission_id": 1}}, {"1": {"mission_id": 1, "data_id": 0}, "2": 1}):

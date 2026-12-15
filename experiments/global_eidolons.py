@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
-from global_inventory import spend_material
+from global_inventory import positive_item_integer, spend_material
 from global_missions import mission_is_turned_in
 from global_wire import blob, integer, scalar_fields
 
@@ -39,8 +39,11 @@ SCHEMA = """
 
 @dataclass(frozen=True)
 class Companion:
+    """Define a quest companion and its optional authored mutation level."""
+
     data_id: int
     mutant: bool = False
+    variant_level: int | None = None
 
 
 def parse(profile, missions):
@@ -63,11 +66,15 @@ def parse(profile, missions):
     for key, mission in profile.items():
         companion = None
         if isinstance(mission, dict):
-            if (mission.keys() - {"mutant"} != {"mission_id", "data_id"}
-                    or type(mission.get("mutant", False)) is not bool or type(mission["data_id"]) is not int
+            mutant = mission.get("mutant", False)
+            variant_level = mission.get("variant_level")
+            if (mission.keys() - {"mutant", "variant_level"} != {"mission_id", "data_id"}
+                    or type(mutant) is not bool or type(mission["data_id"]) is not int
                     or not 0 <= mission["data_id"] < 2**31):
                 raise ValueError("Expected a mission ID and nonnegative Eidolon data ID")
-            companion = Companion(mission["data_id"], mission.get("mutant", False))
+            if "variant_level" in mission and (not mutant or not positive_item_integer(variant_level)):
+                raise ValueError("Expected a positive Eidolon variant level for a mutant companion")
+            companion = Companion(mission["data_id"], mutant, variant_level)
             mission = mission["mission_id"]
         if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or key.startswith("0")
                 or len(key) > 20 or int(key) >= 2**64 - 1 or type(mission) is not int or mission not in missions):
@@ -99,13 +106,16 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
         mission = missions[guid]
         if not mission_is_turned_in(database, role_id, mission):
             continue
-        entry = integer(1, guid) + integer(2, roster[guid].data_id) + integer(6, 1)
+        companion = roster[guid]
+        entry = integer(1, guid) + integer(2, companion.data_id) + integer(6, 1)
+        if companion.variant_level is not None:
+            entry += integer(7, companion.variant_level)
         skills = database.execute("""
             SELECT skill_id FROM global_eidolon_skills
             WHERE character_id=? AND guid=? AND mission_id=? ORDER BY skill_id
         """, (role_id, str(guid), mission))
         for skill, in skills:
-            tag = 41 if skill == MOON_SHIFT and roster[guid].data_id == MOON_DEITY else 42
+            tag = 41 if skill == MOON_SHIFT and companion.data_id == MOON_DEITY else 42
             entry += blob(tag, integer(1, skill) + integer(2, 1))
         indices.extend(integer(2, slot))
         companions.extend(blob(3, entry))

@@ -469,6 +469,24 @@ class AuditLootTest(unittest.TestCase):
             self.assertEqual([r["status"] for r in rows], ["missing"] * 3)
             self.assertIn("Gift 1", rows[0]["reason"])
 
+    def test_box_needs_space_for_the_entire_choice(self):
+        manifest = {"catalog": {"1": "Box", "2": "Plan", "3": "Stone"}, "available_targets": [],
+                    "sources": [{"item_id": 1, "name": "Gift"}]}
+        box = {"item_id": 1, "choices": [2, 3], "quantities": [1, 3]}
+        bag = {"slots": 2, "items": {k: {"bound": True, "max_stack": 1} for k in manifest["catalog"]},
+               "reward_box": box}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            self.assertEqual(report({"targets": []}, manifest, output, bag=bag), 1)
+            rows = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual([r["status"] for r in rows], ["reachable", "reachable", "missing"])
+            bag["items"]["3"]["max_stack"] = 2
+            self.assertEqual(report({"targets": []}, manifest, output, bag=bag), 0)
+            for values in ([True, 1], [1, 0], [1], [1, 2, 3], None):
+                box["quantities"] = values
+                with self.subTest(values=values), self.assertRaises(ValueError):
+                    parse_bag(bag)
+
     def test_event_offer_unlocks_box_choices_only_with_funded_open_purchase(self):
         manifest = {"catalog": {"1": "Box", "2": "Stone", "3": "Tome"}, "available_targets": []}
         bag = {"slots": 2, "items": {key: {"bound": True, "max_stack": 1} for key in manifest["catalog"]},

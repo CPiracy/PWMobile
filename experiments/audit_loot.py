@@ -259,8 +259,9 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor
 def _profile_sources(manifest, bag, missions, victories, daily, scene, positions):
     if bag and bag.reward_box:
         box = bag.reward_box
-        for item in box.choices:
-            yield {"name": f"Box {box.item_id}", "item_id": item, "requires": [box.item_id]}
+        for item, amount in zip(box.choices, box.quantities, strict=True):
+            yield {"name": f"Box {box.item_id}", "item_id": item, "requires": [box.item_id],
+                   "available": amount <= bag.slots * bag.items[item].max_stack}
     exclusions = {key: set(m.copy_scene.excluded_missions) for key, m in missions.items() if m.copy_scene}
     tracked = {other for others in exclusions.values() for other in others}
     conflicts = {key: {other for other in others if key in exclusions.get(other, ())}

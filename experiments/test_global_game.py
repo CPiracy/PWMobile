@@ -16299,6 +16299,19 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[2], 30)
             self.assertEqual(request(web.server_port, "GET", path, owner), (200, consumed))
 
+    def test_reward_box_preserves_item_when_selected_quantity_does_not_fit(self):
+        bag = {"slots": 2, "items": {str(i): {"max_stack": 1, "bound": True} for i in (1, 2, 3)},
+               "reward_box": {"item_id": 1, "choices": [2, 3], "quantities": [1, 3]}}
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            role = game.create_role("local", "FullPack", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, 1, 1))
+            with closing(web.connect()) as database:
+                guid = database.execute("SELECT guid FROM global_bag").fetchone()[0]
+                before = tuple(database.iterdump())
+                self.assertIsNone(game.exchange_reward_box("local", role, guid, 1))
+                self.assertEqual(tuple(database.iterdump()), before)
+                self.assertTrue(game.exchange_reward_box("local", role, guid, 0))
+
     def test_reward_box_exchanges_one_owned_box_for_the_selected_item(self):
         """Check both choices, refusal, rollback, replay and reentry over TCP.
 
@@ -16312,7 +16325,7 @@ class GlobalGameTest(unittest.TestCase):
                 str(first_reward): {"max_stack": 9, "bound": True},
                 str(second_reward): {"max_stack": 9, "bound": True},
             },
-            "reward_box": {"item_id": box_id, "choices": [first_reward, second_reward]},
+            "reward_box": {"item_id": box_id, "choices": [first_reward, second_reward], "quantities": [1, 3]},
         }
         serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
         role_fields = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
@@ -16359,7 +16372,7 @@ class GlobalGameTest(unittest.TestCase):
                     update = self.take(client, 10408)
                     self.assertEqual((update[1], update[2]), (0, 0))
                     reward = dict(scalar_fields(update[3]))
-                    self.assertEqual(reward, {1: reward_id, 2: reward[2], 3: 1, 4: 1})
+                    self.assertEqual(reward, {1: reward_id, 2: reward[2], 3: 1, 4: (1, 3)[index]})
                     self.assertNotEqual(reward[2], guid)
                     rewards.append(reward)
                     after = request(web.server_port, "GET", endpoint, token)

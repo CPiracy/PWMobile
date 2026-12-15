@@ -175,6 +175,7 @@ class RewardBox:
 
     item_id: int
     choices: tuple[int, int]
+    quantities: tuple[int, int] = (1, 1)
 
 
 FESTIVAL_SCHEMA = """
@@ -439,7 +440,7 @@ def parse_reward_box(config, items):
     Raises:
         ValueError: The box is stackable or the reward items are invalid.
     """
-    if not isinstance(config, dict) or config.keys() != {"item_id", "choices"}:
+    if not isinstance(config, dict) or config.keys() - {"quantities"} != {"item_id", "choices"}:
         raise ValueError("A reward box requires an item ID and two choices")
     item_id, choices = config["item_id"], config["choices"]
     if not positive_item_integer(item_id) or items.get(item_id) not in (BagItem(1, False), BagItem(1, True)):
@@ -448,7 +449,10 @@ def parse_reward_box(config, items):
             or not all(positive_item_integer(choice) and choice != item_id and choice in items for choice in choices)
             or choices[0] == choices[1]):
         raise ValueError("A reward box needs two distinct configured reward items")
-    return RewardBox(item_id, (choices[0], choices[1]))
+    quantities = config.get("quantities", [1, 1])
+    if not isinstance(quantities, list) or len(quantities) != 2 or not all(map(positive_item_integer, quantities)):
+        raise ValueError("A reward box needs two positive reward quantities")
+    return RewardBox(item_id, tuple(choices), tuple(quantities))
 
 
 def parse_refinement_rule(config, items):

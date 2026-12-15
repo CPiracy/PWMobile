@@ -15032,7 +15032,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if stack.item_id != box.item_id or stack.quantity != 1:
                     return None
                 consumed = consume_item_stack(database, role_id, slot, stack, 1)
-                rewards = add_items(database, role_id, profile, box.choices[choice], 1)
+                rewards = add_items(database, role_id, profile, box.choices[choice], box.quantities[choice])
                 if rewards is None:
                     database.rollback()
                     return None

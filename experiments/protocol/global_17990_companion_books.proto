@@ -22,3 +22,19 @@ message EidolonLearnSkillResult {
   optional int32 skill_id = 2;
   optional int32 learn_type = 3;
 }
+
+// CG_REQ_EIDOLON_FIGHT (10365).
+message EidolonSelection {
+  optional uint64 companion_guid = 1;
+}
+
+// GC_EIDOLON_FIGHT (11999).
+message EidolonSelectionResult {
+  enum Result {
+    SYNC = 0;
+    REQUEST_CALLBACK = 1;
+  }
+
+  optional Result result = 1;
+  optional uint64 companion_guid = 2;
+}

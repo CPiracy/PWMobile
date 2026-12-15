@@ -34,9 +34,12 @@ class EidolonSelectionTest(unittest.TestCase):
 
         def select(client, guid, *, allowed):
             """Send a choice and check the active GUID without assuming a callback."""
-            client.send(10365, integer(1, guid))
-            updates = [dict(scalar_fields(body)) for code, body in self.replies(client) if code == 11999]
-            self.assertEqual(updates, [{1: 0, 2: guid}] if allowed else [])
+            case = "quest_companion" if guid == first else "unsigned_guid"
+            client.send(10365, example_body(10365, case))
+            updates = [body for code, body in self.replies(client) if code == 11999]
+            self.assertEqual(updates, [example_body(11999, case)] if allowed else [])
+            if allowed:
+                self.assertEqual(dict(scalar_fields(updates[0])), {1: 0, 2: guid})
 
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)

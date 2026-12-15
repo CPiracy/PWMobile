@@ -1090,5 +1090,51 @@
         }
       }
     }
+  },
+  "10365": {
+    "message": "EidolonSelection",
+    "direction": "client_to_server",
+    "cases": {
+      "quest_companion": {
+        "body_hex": [
+          "08 f1 47"
+        ],
+        "fields": {
+          "companion_guid": 9201
+        }
+      },
+      "unsigned_guid": {
+        "body_hex": [
+          "08 fe ff ff ff ff ff ff ff ff 01"
+        ],
+        "fields": {
+          "companion_guid": 18446744073709551614
+        }
+      }
+    }
+  },
+  "11999": {
+    "message": "EidolonSelectionResult",
+    "direction": "server_to_client",
+    "cases": {
+      "quest_companion": {
+        "body_hex": [
+          "08 00 10 f1 47"
+        ],
+        "fields": {
+          "companion_guid": 9201,
+          "result": 0
+        }
+      },
+      "unsigned_guid": {
+        "body_hex": [
+          "08 00 10 fe ff ff ff ff ff ff ff ff 01"
+        ],
+        "fields": {
+          "companion_guid": 18446744073709551614,
+          "result": 0
+        }
+      }
+    }
   }
 }

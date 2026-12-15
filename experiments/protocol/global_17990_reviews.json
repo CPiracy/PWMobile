@@ -229,5 +229,15 @@
     "cases": {
       "enter_battle": "local"
     }
+  },
+  "10365": {
+    "issues": [
+      23,
+      76
+    ],
+    "cases": {
+      "quest_companion": "local",
+      "unsigned_guid": "local"
+    }
   }
 }

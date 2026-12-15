@@ -11493,14 +11493,22 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(owner)
 
     def test_bag_merge_keeps_bound_stack_and_survives_restart(self):
+        self.check_bag_merge("merge_selected_unbound_stack")
+
+    def test_bag_merge_selecting_bound_stack_survives_restart(self):
+        self.check_bag_merge("merge_selected_bound_stack")
+
+    def check_bag_merge(self, case):
         bag = {"slots": 7, "items": {str(item): {"max_stack": 5, "bound": True} for item in (5000, 6000, 6001)}}
         before = (
-            (0, 6000, 51, 1, 3), (1, 6000, 52, 0, 2),
+            (0, 6000, 6, 1, 3), (1, 6000, 8, 0, 2),
             (2, 5000, 53, 1, 3), (3, 5000, 54, 0, 3),
             (4, 6001, 55, 1, 1), (5, 6001, 56, 0, 1), (6, 6001, 57, 0, 1),
         )
-        merged = (0, 6000, 51, 1, 5)
-        merge = integer(1, 52)
+        merged = (0, 6000, 6, 1, 5)
+        path = Path(__file__).parent / "protocol/global_17990_payloads.json"
+        examples = json.loads(path.read_text(encoding="utf-8"))["12172"]["cases"]
+        merge = bytes.fromhex(" ".join(examples[case]["body_hex"]))
 
         def read_slot(client):
             packet = self.take(client, 10408)
@@ -11537,8 +11545,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(read_slot(client) for _ in before), before)
 
                 for payload in (
-                    b"", bytes((8, 128)), bytes((10, 1, 52)), integer(1, 0), integer(1, 2**63),
-                    merge + integer(1, 51), merge + integer(2, 1), integer(1, 54), integer(1, 55),
+                    b"", bytes((8, 128)), bytes((10, 1, 8)), integer(1, 0), integer(1, 2**63),
+                    merge + integer(1, 6), merge + integer(2, 1), integer(1, 54), integer(1, 55),
                 ):
                     with self.subTest(payload=payload.hex()):
                         client.send(12172, payload)
@@ -11550,7 +11558,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(read_slot(client), (1, 2**64 - 1, 0, 0, 0))
                 self.assertEqual(self.take(client, 2), {})
 
-                for guid in (51, 52):
+                for guid in (6, 8):
                     client.send(12172, integer(1, guid))
                     self.flush_commands(client)
 

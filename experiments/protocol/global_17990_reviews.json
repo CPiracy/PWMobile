@@ -54,7 +54,8 @@
       2
     ],
     "cases": {
-      "merge_selected_bound_stack": "local"
+      "merge_selected_bound_stack": "local",
+      "merge_selected_unbound_stack": "local"
     }
   },
   "12535": {

@@ -2,9 +2,10 @@
 
 from contextlib import closing, ExitStack
 from functools import partial
+import struct
 import unittest
 
-from global_game import GlobalGameServer, Scene, SceneNpc
+from global_game import GlobalGameServer, PracticeAdmission, Scene, SceneNpc
 from global_wire import integer, scalar_fields
 import local_guild
 import local_party
@@ -26,8 +27,35 @@ class GuildSignupTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice.GlobalPracticeTest.replies
 
+    def test_guild_rosters_preserve_sides_and_reject_ambiguous_assignments(self):
+        battle = {"start_at": 1010, "score_target": 9761, "finish_on_target": True,
+                  "armies": [{"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
+                             {"id": 9766, "name": "Birch", "home": (1, 0, 0)}]}
+        arena = Scene(147, (0, 0, 0), instance=46)
+        first, second = list(range(1, 19)), list(range(19, 43))
+        config = dict(scene_class=147, guild_ids=[1, 2], battle=battle, guild_rosters=[first, second])
+        match = PracticeAdmission(**config)
+        self.assertFalse(match.second_side_first(18))
+        self.assertTrue(match.second_side_first(19))
+        self.assertTrue(match.second_side_first(42))
+        changed = PracticeAdmission(**(config | {"guild_rosters": [first + [19], second[1:]]}))
+        self.assertNotEqual(match.battle_entry_key(arena), changed.battle_entry_key(arena))
+        for change in ({"guild_rosters": [first, second + [43]]}, {"guild_rosters": [first[1:], second]},
+                       {"guild_rosters": [first, [18] + second[1:]]}, {"guild_rosters": [first, first]},
+                       {"guild_ids": None}, {"scene_class": 3512}, {"role_ids": [1, 19]},
+                       {"battle": battle | {"finish_on_target": False, "reward": {"item_id": 1, "quantity": 1}}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                PracticeAdmission(**(config | change))
+
     def test_two_confirmed_armies_route_only_their_assigned_leaders_to_the_arena(self):
         """Check a configured pair through live signup, lounge and arena entry."""
+        self.check_league_route(full_rosters=False)
+
+    def test_two_confirmed_rosters_enter_and_receive_all_member_rows(self):
+        """Route both complete 18-player sides and let the last recruit score."""
+        self.check_league_route(full_rosters=True)
+
+    def check_league_route(self, *, full_rosters):
         accounts = {f"player{i}": f"league-route-synthetic-test-player-key-{i}" for i in range(36)}
         city = Scene(6, fixture.SPAWN, npcs=(SceneNpc(99101, 3415, fixture.SPAWN, 1, 0),))
         arena = Scene(147, (0, 0, 0), instance=46, exit_to=517,
@@ -35,8 +63,10 @@ class GuildSignupTest(unittest.TestCase):
         combat = {"attacks": [{"profession": 1, "skill_id": 9762, "min_level": 1,
                                "damage": 1, "radius": 3, "cooldown_ms": 1000}],
                   "targets": [{"scene_class": 147, "server_id": 9761, "hp": 1}]}
+        rosters = [list(range(1, 19)), list(range(19, 37))]
+        assignments = {"guild_rosters": rosters} if full_rosters else {"role_ids": [1, 19]}
         lounge = Scene(517, fixture.SPAWN, instance=37, exit_to=6, practice_admission={
-            "scene_class": 147, "role_ids": [1, 19], "guild_ids": [1, 2],
+            "scene_class": 147, **assignments, "guild_ids": [1, 2],
             "battle": {"start_at": 1010, "spawn_at_home": True, "score_target": 9761,
                        "home_safe_radius": 0.25, "finish_on_target": True,
                        "armies": [{"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
@@ -84,17 +114,19 @@ class GuildSignupTest(unittest.TestCase):
                     self.assertEqual((entry[1], entry[2], entry[5]), (517, 37, role))
                     peers[role].send(10276, integer(1, 1))
                     self.assertNotIn(11155, dict(self.replies(peers[role])))
-            for role in (2, 20):
+            admitted = list(peers) if full_rosters else [1, 19]
+            for role in set((2, 20)) - set(admitted):
                 peers[role].send(11449, example_body(11449, "enter_battle"))
                 self.assertNotIn(10954, dict(self.replies(peers[role])))
-            for role in (1, 19):
+            for role in admitted:
                 peers[role].send(11449, example_body(11449, "enter_battle"))
                 entry = dict(scalar_fields(dict(self.replies(peers[role]))[10954]))
                 self.assertEqual((entry[1], entry[2], entry[5]), (147, 46, role))
+                self.assertEqual(struct.unpack("<f", entry[6])[0], 0.0 if role in rosters[0] else 1.0)
                 peers[role].send(10276, integer(1, 1))
                 packets = dict(self.replies(peers[role]))
-                self.assertEqual(packets[11155], example_body(11155, "cedar" if role == 1 else "birch"))
-                side = "cedar_initial" if role == 1 else "birch_initial"
+                self.assertEqual(packets[11155], example_body(11155, "cedar" if role in rosters[0] else "birch"))
+                side = "cedar_initial" if role in rosters[0] else "birch_initial"
                 self.assertEqual(packets[13057], example_body(13057, side))
                 scores = dict(scalar_fields(packets[13057]))
                 self.assertEqual({scores[1], scores[3]}, {9765, 9766})
@@ -102,10 +134,27 @@ class GuildSignupTest(unittest.TestCase):
             with closing(web.connect()) as db:
                 rooms = db.execute("SELECT character_id, scene_class, scene_instance FROM global_roles").fetchall()
             self.assertEqual({tuple(row) for row in rooms}, {
-                (role, 147, 46) if role in (1, 19) else (role, 517, 37) for role in peers
+                (role, 147, 46) if role in admitted else (role, 517, 37) for role in peers
             })
 
             attack = integer(1, 9762) + integer(2, 9761)
+            if full_rosters:
+                web.clock = lambda: 1010
+                peers[36].send(12890, attack)
+                self.assertNotIn(10943, dict(self.replies(peers[36])))
+                peers[36].send(13032, fixture.position((0.5, 0, 0)))
+                self.replies(peers[36])
+                peers[36].send(12890, attack)
+                for role in [36, *range(1, 36)]:
+                    frames = self.replies(peers[role])
+                    rows = [dict(scalar_fields(body)) for code, body in frames if code == 12487]
+                    self.assertEqual([(row[1], row[8], row[4]) for row in rows],
+                                     [(member, 9765 if member <= 18 else 9766, int(member == 36))
+                                      for member in range(1, 37)])
+                    self.assertEqual([body for code, body in frames if code == 10943], [integer(1, 9766)])
+                    score = dict(scalar_fields(dict(frames)[13057]))
+                    self.assertEqual((score[2], score[4]), (0, 1) if role <= 18 else (1, 0))
+                return
             peers[1].send(13032, fixture.position((0.5, 0, 0)))
             self.replies(peers[1])
             peers[1].send(12890, attack)

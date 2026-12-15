@@ -85,6 +85,8 @@ def prepare(database, scene, admission):
         SELECT character_id, match_key FROM global_practice_match_entries WHERE scene_class = ?
     """, (scene.class_id,)):
         instance, start, roles, _, _ = json.loads(entry_key)
+        if roles and isinstance(roles[0], list):
+            roles = roles[0] + roles[1]
         if (instance, start) == match[1:] and role in roles:
             entries.setdefault(entry_key, set()).add(role)
 
@@ -143,15 +145,17 @@ def member_results(database, admission, players, scorers):
     Returns:
         Encoded member rows to send before the result window opens.
     """
-    profiles = {row["id"]: row for row in database.execute("""
+    parameters = ", ".join("?" for _ in admission.role_ids)
+    profiles = {row["id"]: row for row in database.execute(f"""
         SELECT c.id, c.name, g.sex, g.profession
         FROM characters AS c JOIN global_roles AS g ON g.character_id = c.id
-        WHERE c.id IN (?, ?)
+        WHERE c.id IN ({parameters})
     """, admission.role_ids)}
     rows = []
-    for role_id, army in zip(admission.role_ids, admission.battle.armies, strict=True):
+    for role_id in admission.role_ids:
         if role_id not in players or role_id not in profiles:
             continue
+        army = admission.battle.armies[admission.side_index(role_id)]
         role = profiles[role_id]
         rows.append(integer(1, role_id) + integer(2, 0) + integer(3, 0)
                     + integer(4, int(role_id in scorers)) + integer(5, 0)

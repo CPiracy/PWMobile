@@ -19,6 +19,8 @@ SYNC = 12110
 PATRIOT = 3415
 LOUNGE = 517
 READY_SECONDS = 20
+MIN_MEMBERS = 18
+MAX_MEMBERS = 24
 
 
 @dataclass
@@ -57,7 +59,7 @@ def roster(database, party, peers):
         LEFT JOIN global_role_stats s ON s.character_id = m.character_id
         WHERE m.party_id = ? ORDER BY m.character_id != ?, m.character_id
     """, (party["id"], party["leader_id"])))
-    if not 18 <= len(members) <= 24 or members[0][0] != party["leader_id"]:
+    if not MIN_MEMBERS <= len(members) <= MAX_MEMBERS or members[0][0] != party["leader_id"]:
         return None
     players = []
     for role, membership, guild, accepted, eligible in members:

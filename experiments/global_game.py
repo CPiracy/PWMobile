@@ -864,7 +864,7 @@ class PracticeArmy:
 
 @dataclass(frozen=True)
 class PracticeBattle:
-    """Keep the schedule and sides shared by both invited roles."""
+    """Keep the schedule and sides shared by all participants."""
 
     start_at: int
     armies: tuple[PracticeArmy | dict[str, object], PracticeArmy | dict[str, object]]
@@ -928,14 +928,15 @@ class PracticeBattle:
 
 @dataclass(frozen=True)
 class PracticeAdmission:
-    """Configure a match for a fixed pair or a role's active ball round."""
+    """Configure two sides, a fixed pair or an active ball round."""
 
     scene_class: int
-    role_ids: tuple[int, int] | None = None
+    role_ids: tuple[int, ...] | None = None
     battle: PracticeBattle | dict[str, object] | None = None
     guild_ids: tuple[int, int] | None = None
     use_active_round: bool = False
     match_parties: bool = False
+    guild_rosters: tuple[tuple[int, ...], tuple[int, ...]] | None = None
 
     def __post_init__(self):
         """Validate the destination, invited roles and optional battle."""
@@ -943,6 +944,17 @@ class PracticeAdmission:
             raise ValueError("Party signup requires active round routing")
         if type(self.use_active_round) is not bool:
             raise ValueError("Invalid active round setting")
+        if self.guild_rosters is not None:
+            sides = self.guild_rosters
+            if (self.role_ids is not None or self.guild_ids is None or self.battle is None
+                    or not isinstance(sides, (list, tuple)) or len(sides) != 2
+                    or any(not isinstance(side, (list, tuple))
+                           or not global_guild_signup.MIN_MEMBERS <= len(side) <= global_guild_signup.MAX_MEMBERS
+                           for side in sides)):
+                raise ValueError("Guild League requires two rosters of 18 to 24 participants")
+            sides = tuple(tuple(side) for side in sides)
+            object.__setattr__(self, "guild_rosters", sides)
+            object.__setattr__(self, "role_ids", sides[0] + sides[1])
         if self.use_active_round:
             if (self.scene_class != CUJU_SCENE or not positive_item_integer(self.scene_class)
                     or self.role_ids is not None or self.guild_ids is not None or self.battle is not None):
@@ -950,9 +962,10 @@ class PracticeAdmission:
             return
         if (not positive_item_integer(self.scene_class)
                 or not isinstance(self.role_ids, (list, tuple))
-                or len(self.role_ids) != 2 or not all(positive_item_integer(role_id) for role_id in self.role_ids)
-                or self.role_ids[0] == self.role_ids[1]):
-            raise ValueError("Practice admission requires a destination and two distinct role IDs")
+                or (self.guild_rosters is None and len(self.role_ids) != 2)
+                or not all(map(positive_item_integer, self.role_ids))
+                or len(set(self.role_ids)) != len(self.role_ids)):
+            raise ValueError("Practice admission requires a destination and distinct role IDs")
         object.__setattr__(self, "role_ids", tuple(self.role_ids))
         if self.guild_ids is not None:
             if (self.scene_class != GUILD_LEAGUE_SCENE or not isinstance(self.guild_ids, (list, tuple))
@@ -962,6 +975,19 @@ class PracticeAdmission:
             object.__setattr__(self, "guild_ids", tuple(self.guild_ids))
         if self.battle is not None and not isinstance(self.battle, PracticeBattle):
             object.__setattr__(self, "battle", PracticeBattle(**self.battle))
+        if self.guild_rosters and self.battle.reward and not self.battle.finish_on_target:
+            raise ValueError("A single roster reward requires a decisive objective")
+
+    @property
+    def sides(self):
+        """Return both assignments in scoreboard order."""
+        return self.guild_rosters or ((self.role_ids[0],), (self.role_ids[1],))
+
+    def side_index(self, role_id):
+        """Return the configured side of a roster member."""
+        if role_id not in self.role_ids:
+            raise ValueError("Unassigned role has no battle side")
+        return int(role_id in self.sides[1])
 
     def second_side_first(self, role_id):
         """Select the side order for a recipient in Guild League.
@@ -975,7 +1001,7 @@ class PracticeAdmission:
         Returns:
             Whether the second configured side goes first on the wire.
         """
-        return self.scene_class == GUILD_LEAGUE_SCENE and role_id == self.role_ids[1]
+        return self.scene_class == GUILD_LEAGUE_SCENE and self.side_index(role_id) == 1
 
     def battle_entry_key(self, scene):
         """Encode the timed match and ordered sides stored for a reconnect.
@@ -986,7 +1012,7 @@ class PracticeAdmission:
         Returns:
             The persistent match identity for the authorized scene entry.
         """
-        return json.dumps((scene.instance, self.battle.start_at, self.role_ids, self.guild_ids,
+        return json.dumps((scene.instance, self.battle.start_at, self.guild_rosters or self.role_ids, self.guild_ids,
                            tuple(army.id for army in self.battle.armies)))
 
     def restore_entry_roles(self, database, arena):
@@ -1014,7 +1040,7 @@ class PracticeAdmission:
         if self.guild_ids is None:
             return True
         membership = local_guild.membership(database, role_id)
-        return membership is not None and membership["id"] == self.guild_ids[self.role_ids.index(role_id)]
+        return membership is not None and membership["id"] == self.guild_ids[self.side_index(role_id)]
 
     def allows_new_entry(self, database, role_id, scene, now):
         """Check an invited role against the match state in the write transaction."""
@@ -8797,7 +8823,7 @@ class GameHandler(BaseRequestHandler):
                     with closing(self.server.world.connect()) as database:
                         participant = self.server.practice_player(database, scene, match, role["id"])
                 if participant:
-                    arrival = match.battle.armies[match.role_ids.index(role["id"])].home
+                    arrival = match.battle.armies[match.side_index(role["id"])].home
             position_to_save = arrival
             previous_position = position
             position = arrival
@@ -10688,7 +10714,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Args:
             scene: The scene and instance whose target defeats count.
             listener: A confirmed session requesting its snapshot, or None to
-                publish the live score update to both participants.
+                publish the live score update to all participants.
         """
         admission = self.practice_scoring.get(scene.class_id)
         if (admission is None or scene.class_id in self.practice_battle_conflicts
@@ -10728,21 +10754,24 @@ class GlobalGameServer(ThreadingTCPServer):
                     scorers = {role_id for role_id, in database.execute("""
                         SELECT character_id FROM global_practice_battle_targets
                         WHERE scene_class = ? AND scene_instance = ? AND start_at = ? AND server_id = ? AND hp = 0
-                            AND character_id IN (?, ?)
-                    """, (*match, admission.battle.score_target, *admission.role_ids))}
+                    """, (*match, admission.battle.score_target))} & set(admission.role_ids)
                     army_a, army_b = admission.battle.armies
-                    role_a, role_b = admission.role_ids
-                    points_a, points_b = int(role_a in scorers), int(role_b in scorers)
-                    winner_role = (target_result["winner_id"] if target_result is not None else
-                                   role_a if points_a > points_b else role_b if points_b > points_a else None)
-                    winner = army_a if winner_role == role_a else army_b if winner_role == role_b else None
+                    points_a, points_b = (len(scorers.intersection(side)) for side in admission.sides)
+                    winner = None
+                    if target_result is not None:
+                        winner_role = target_result["winner_id"]
+                        winner = admission.battle.armies[admission.side_index(winner_role)]
+                    elif points_a != points_b:
+                        winner = army_a if points_a > points_b else army_b
+                        if admission.guild_rosters is None:
+                            winner_role = admission.role_ids[0 if points_a > points_b else 1]
                     if finished:
                         global_practice_battle.remember(database, match, admission.battle_entry_key(scene))
                         global_battle_standings.record(database, scene, admission.battle, winner)
                     member_rows = ()
                     if finished and scene.class_id == GUILD_LEAGUE_SCENE:
                         member_rows = global_practice_battle.member_results(database, admission, players, scorers)
-                    if finished and winner is not None and admission.battle.reward is not None:
+                    if finished and winner_role is not None and admission.battle.reward is not None:
                         if listener is None or listener.role_id == winner_role:
                             reward_slots = self.grant_practice_winner_reward(database, scene, admission.battle, winner_role)
             except sqlite3.Error:

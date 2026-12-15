@@ -7918,6 +7918,10 @@ class GameHandler(BaseRequestHandler):
         """
         try:
             data = list(scalar_fields(payload))
+        except (IndexError, ValueError):
+            self.reply(CREATE_ROLE_RESULT, integer(1, 1))
+            return
+        try:
             fields = dict(data)
             name = fields.get(1)
             if not isinstance(name, bytes) or len(name) > 128:

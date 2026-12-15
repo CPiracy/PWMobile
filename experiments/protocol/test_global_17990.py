@@ -56,7 +56,7 @@ class Global17990ProtocolTest(unittest.TestCase):
 
     def test_invalid_payloads_do_not_decode(self):
         """Reject truncated values and incomplete submessages in the standard codec."""
-        for name, body in (("BagSort", "08 80"), ("SoloFloorAction", "12 01 80"),
+        for name, body in (("CreateRole", "38 83"), ("BagSort", "08 80"), ("SoloFloorAction", "12 01 80"),
                            ("SoloFloorSnapshot", "12 03 08 01"), ("GuildWarAgreement", "00")):
             with self.subTest(message=name, body=body):
                 cls = message_factory.GetMessageClass(

@@ -17186,6 +17186,18 @@ class GlobalGameTest(unittest.TestCase):
                 roster = self.take(client, 10003)
                 self.assertEqual((roster[6], roster[7]), (corrected, b"River"))
 
+    def test_creation_rejects_incomplete_appearance_before_retry(self):
+        """Keep the same name available after rejecting a partial appearance."""
+        request = example_body(10004, "appearance")
+        with self.serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            for payload in (request[:-1], request + integer(7, 2**32)):
+                client.send(10004, payload)
+                self.assertEqual(self.take(client, 10005), {1: 1})
+            client.send(10004, request)
+            self.assertEqual(self.take_body(client, 10005), example_body(10005, "created"))
+            self.read_scene(client, 1)
+
     def test_tickets_and_role_ownership_are_isolated(self):
         """Reject foreign roles, reused tickets, and a name held by another account."""
         with self.serve() as (web, game):

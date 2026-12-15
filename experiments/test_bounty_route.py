@@ -84,6 +84,79 @@ class BountyRouteTest(unittest.TestCase):
             manifest["level"] = 100
             self.assertEqual(check(), {1257, 2033})
 
+    def earn_stone_budget(self, client, game, clock, db, role):
+        with db:
+            db.execute("UPDATE global_role_stats SET level=100 WHERE character_id=?", (role,))
+        for _ in range(18):
+            clock.return_value += 61
+            game.advance_shared_respawns()
+            client.send(12890, integer(1, 41) + integer(2, 301))
+            drop = dict(scalar_fields(dict(self.replies(client))[11292]))
+            client.send(10483, integer(1, drop[1]))
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[12749]))[2], 0)
+        self.assertEqual([(s.item_id, s.quantity) for s in load_bag(db, role).values()], [(1257, 18)])
+        client.send(10562, integer(1, 0) + integer(2, 1) + integer(3, 8) + integer(4, 0))
+        self.assertEqual(dict(scalar_fields(dict(self.replies(client))[12432]))[80], 3600)
+        self.assertEqual(load_bag(db, role), {})
+
+    def test_ten_daily_purchases_fund_one_fourth_tier_stone_across_restart(self):
+        bag = BagProfile(10, BAG.items | {2034: BagItem(999, True), 2038: BagItem(999, True)})
+        recipes = {"8": {"material": 2033, "quantity": 5, "product": 2034},
+                   "9": {"material": 2034, "quantity": 2, "product": 2038}}
+        factory = partial(GlobalGameServer, item_combine=recipes, scene_players=True)
+        with (patch("global_game.time", return_value=1796572800) as clock,
+              patch("global_game.time_ns", lambda: clock.return_value * 1_000_000_000)):
+            for start, stop in ((0, 5), (5, 10), (10, 10)):
+                with (self.serve(SCENE, bag=bag, combat=profile(), exchange=exchange.PROFILE, game_factory=factory,
+                                 starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+                      self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
+
+                    web.clock = lambda: clock.return_value
+
+                    def inventory():
+                        return sorted((s.item_id, s.quantity, s.bound) for s in load_bag(db, role).values())
+
+                    def combine(key):
+                        client.send(12104, integer(1, key) + integer(2, 1) + integer(3, 0))
+                        return 10408 in dict(self.replies(client))
+
+                    self.take(client, 10003)
+                    if start:
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                    else:
+                        role = self.create(client, "StoneMaker")
+                    self.read_scene(client, role, class_id=41, level=100 if start else 1)
+                    client.send(10276, integer(1, 1))
+                    self.replies(client)
+                    if not start:
+                        self.earn_stone_budget(client, game, clock, db, role)
+                    else:
+                        self.assertEqual(inventory(), [(2034 if start == 5 else 2038, 1, True)])
+                        client.send(10668, integer(1, 102) + integer(2, 1))
+                        self.assertNotIn(10408, dict(self.replies(client)))
+                    for day in range(start, stop):
+                        if day:
+                            clock.return_value += 86400
+                        client.send(1)
+                        self.take(client, 2)
+                        client.send(10668, integer(1, 102) + integer(2, 1))
+                        balance = dict(scalar_fields(dict(self.replies(client))[12432]))
+                        self.assertEqual(balance[80], 360 * (9 - day))
+                        if day in (3, 8):
+                            self.assertFalse(combine(8))
+                            expected = [(2033, 4, True)]
+                            if day == 8:
+                                expected.append((2034, 1, True))
+                            self.assertEqual(inventory(), expected)
+                        if day in (4, 9):
+                            self.assertTrue(combine(8))
+                            self.assertEqual(inventory(), [(2034, (day + 1) // 5, True)])
+                            self.assertEqual(combine(9), day == 9)
+                    if stop == 10:
+                        self.assertFalse(combine(9))
+                        self.assertEqual(inventory(), [(2038, 1, True)])
+
     def test_two_victories_and_pickups_pay_for_blessing_stone_two(self):
         now = 100
         with (self.serve(SCENE, combat=profile(), exchange=exchange.PROFILE, bag=BAG,

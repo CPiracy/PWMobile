@@ -2777,6 +2777,11 @@ class GameHandler(BaseRequestHandler):
                     and self.server.active_handler(self.account, self.role_id) is self):
                 self.learn_companion_skill(message, transform(body, self.nonce))
             return
+        if message == global_eidolons.REQUEST_PACK:
+            if (self.server.eidolon_roster and self.scene_acknowledged and not self.role_selection_pending
+                    and not body and self.server.active_handler(self.account, self.role_id) is self):
+                self.sync_eidolon_pack(open_ui=True)
+            return
         if message == global_eidolons.SELECT:
             if self.server.eidolon_missions and self.scene_acknowledged and not self.role_selection_pending:
                 self.sync_eidolon(transform(body, self.nonce))
@@ -3493,6 +3498,8 @@ class GameHandler(BaseRequestHandler):
                 if self.server.mount_spirit_mission:
                     self.offer_mount_spirit(role)
                     self.sync_mount_spirit()
+                if self.server.eidolon_roster:
+                    self.sync_eidolon_pack()
                 if self.server.eidolon_missions:
                     self.sync_eidolon()
                 if self.server.fate_presets:
@@ -5944,6 +5951,21 @@ class GameHandler(BaseRequestHandler):
             slots, response = result
             self.publish_bag_slots(slots)
             self.reply(reply, response)
+            if message == global_eidolons.LEARN and self.server.eidolon_roster:
+                self.sync_eidolon_pack()
+
+    def sync_eidolon_pack(self, *, open_ui=False):
+        """Publish the role's committed companion roster without changing its selection."""
+        try:
+            with closing(self.server.world.connect()) as database:
+                database.execute("BEGIN")
+                pack = global_eidolons.pack(database, self.role_id, self.server.eidolon_missions,
+                                            self.server.eidolon_roster, open_ui=open_ui)
+        except sqlite3.Error as error:
+            record("game_eidolon_pack_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if pack is not None:
+            self.reply(global_eidolons.SYNC_PACK, pack)
 
     def sync_eidolon(self, payload=None):
         """Publish the active quest companion only after the selection commits.
@@ -7101,6 +7123,8 @@ class GameHandler(BaseRequestHandler):
         formation = self.server.card_formation
         if formation is not None and formation.role_id == self.role_id and formation.reward_mission_id == mission_id:
             self.sync_card_formation()
+        if self.server.eidolon_roster and mission_id in self.server.eidolon_missions.values():
+            self.sync_eidolon_pack()
         if mission_id == self.server.mount_spirit_mission:
             self.sync_mount_spirit()
         if advanced or quest.unlock_function is not None:
@@ -9645,8 +9669,9 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("Mount Spirit requires a merchant visit without a starting profession trigger")
         self.mount_spirit_mission = mount_spirit_mission
-        self.eidolon_missions = (global_eidolons.parse(eidolon_missions, self.missions)
-                                 if eidolon_missions is not None else {})
+        self.eidolon_missions, self.eidolon_roster = (
+            global_eidolons.parse(eidolon_missions, self.missions) if eidolon_missions is not None else ({}, {})
+        )
         if (self.card_formation is not None and self.card_formation.reward_mission_id is not None
                 and self.card_formation.reward_mission_id not in self.missions):
             raise ValueError("Rune reward requires a configured mission")

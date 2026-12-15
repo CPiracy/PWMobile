@@ -4,9 +4,11 @@ from sqlite3 import IntegrityError
 
 from global_inventory import spend_material
 from global_missions import mission_is_turned_in
-from global_wire import integer, scalar_fields
+from global_wire import blob, integer, scalar_fields
 
 
+REQUEST_PACK = 12770
+SYNC_PACK = 11652
 SELECT = 10365
 SYNC = 11999
 LEARN = 11276
@@ -39,7 +41,7 @@ def parse(profile, missions):
         missions: Configured mission definitions indexed by ID.
 
     Returns:
-        A map keyed by Python integers, excluding the no-selection sentinel.
+        Mission and optional roster data IDs keyed by unsigned companion GUID.
 
     Raises:
         ValueError: If an ID or a quest reference is invalid.
@@ -47,12 +49,55 @@ def parse(profile, missions):
     if not isinstance(profile, dict) or not profile:
         raise ValueError("Expected a nonempty companion mission map")
     result = {}
+    roster = {}
     for key, mission in profile.items():
+        data_id = None
+        if isinstance(mission, dict):
+            if (mission.keys() != {"mission_id", "data_id"} or type(mission["data_id"]) is not int
+                    or not 0 <= mission["data_id"] < 2**31):
+                raise ValueError("Expected a mission ID and nonnegative Eidolon data ID")
+            data_id, mission = mission["data_id"], mission["mission_id"]
         if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or key.startswith("0")
                 or len(key) > 20 or int(key) >= 2**64 - 1 or type(mission) is not int or mission not in missions):
             raise ValueError("Expected a valid companion GUID and a configured mission")
         result[int(key)] = mission
-    return result
+        if data_id is not None:
+            roster[int(key)] = data_id
+    if roster and len(roster) != len(result):
+        raise ValueError("Supply data IDs for all companions or none")
+    return result, roster
+
+
+def pack(database, role_id, missions, roster, *, open_ui=False):
+    """Build the parallel lists of earned slots and companions for one role.
+
+    Args:
+        database: World connection holding a snapshot or a write transaction.
+        role_id: Owner of the companion list.
+        missions: Required mission per companion GUID.
+        roster: Data IDs for the configured slots.
+        open_ui: Whether the player explicitly requested the list.
+
+    Returns:
+        Encoded pack, or None when no unsolicited update is needed.
+    """
+    indices = bytearray()
+    companions = bytearray()
+    for slot, guid in enumerate(sorted(roster)):
+        mission = missions[guid]
+        if not mission_is_turned_in(database, role_id, mission):
+            continue
+        entry = integer(1, guid) + integer(2, roster[guid]) + integer(6, 1)
+        skills = database.execute("""
+            SELECT skill_id FROM global_eidolon_skills
+            WHERE character_id=? AND guid=? AND mission_id=? ORDER BY skill_id
+        """, (role_id, str(guid), mission))
+        for skill, in skills:
+            entry += blob(42, integer(1, skill) + integer(2, 1))
+        indices.extend(integer(2, slot))
+        companions.extend(blob(3, entry))
+    if companions or open_ui:
+        return integer(1, len(roster)) + indices + companions + integer(4, int(open_ui))
 
 
 def active_guid(database, role_id, missions):

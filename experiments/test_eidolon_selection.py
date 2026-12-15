@@ -28,8 +28,10 @@ class EidolonSelectionTest(unittest.TestCase):
         missions = {str(first): 7501, str(second): 7502}
         quests = [{"mission_id": mission, "scene_class": 11,
                    "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
-                   "action": {"complete_on_accept": True}} for mission in missions.values()]
-        factory = partial(GlobalGameServer, eidolon_missions=missions)
+                   "action": {"complete_on_accept": True}} for mission in (7502, 7501)]
+        profile = {str(second): {"mission_id": 7502, "data_id": 7},
+                   str(first): {"mission_id": 7501, "data_id": 0}}
+        factory = partial(GlobalGameServer, eidolon_missions=profile)
         serve = partial(self.serve, game_factory=factory, quest=quests)
 
         def select(client, guid, *, allowed):
@@ -48,14 +50,20 @@ class EidolonSelectionTest(unittest.TestCase):
             select(client, first, allowed=False)
             client.send(10276, integer(1, 1))
             self.assertNotIn(11999, dict(self.replies(client)))
-            for guid in (first, second):
+            for guid in (second, first):
                 mission = integer(1, missions[str(guid)])
                 client.send(11257, mission)
                 self.assertIn(10482, dict(self.replies(client)))
                 select(client, guid, allowed=False)
                 client.send(12895, mission)
-                self.replies(client)
+                pack = list(scalar_fields(dict(self.replies(client))[11652]))
+                self.assertEqual([v for k, v in pack if k == 2], [1] if guid == second else [0, 1])
+                expected = [{1: second, 2: 7, 6: 1}]
+                if guid == first:
+                    expected.insert(0, {1: first, 2: 0, 6: 1})
+                self.assertEqual([dict(scalar_fields(v)) for k, v in pack if k == 3], expected)
                 select(client, guid, allowed=True)
+            select(client, second, allowed=True)
             for body in (b"", b"\x08\x80", integer(1, 0), integer(1, 2**64 - 1), integer(1, 7),
                          integer(1, first) * 2, integer(2, first)):
                 client.send(10365, body)
@@ -77,6 +85,8 @@ class EidolonSelectionTest(unittest.TestCase):
                 other.send(10276, integer(1, 1))
                 self.assertNotIn(11999, dict(self.replies(other)))
                 select(other, first, allowed=False)
+                other.send(12770, example_body(12770, "open"))
+                self.assertEqual(list(scalar_fields(self.take_body(other, 11652))), [(1, 2), (4, 1)])
 
         remapped = partial(GlobalGameServer, eidolon_missions={str(first): 7502})
         with self.serve(game_factory=remapped, quest=quests) as (web, game):
@@ -94,26 +104,32 @@ class EidolonSelectionTest(unittest.TestCase):
                  "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
                  "action": {"complete_on_accept": True}, "items": [{"item_id": 11550, "quantity": 2}]}
         bag = {"slots": 4, "items": {"11550": {"max_stack": 10, "bound": True}}}
-        factory = partial(GlobalGameServer, eidolon_missions={"1": 7501})
+        factory = partial(GlobalGameServer, eidolon_missions={"1": {"mission_id": 7501, "data_id": 0}})
         serve = partial(self.serve, game_factory=factory, quest=quest, bag=bag,
                         starting_stats=fixture.LAB_STARTING_STATS)
         learn = example_body(11276, "moon_shift")
 
         def attempt(client, payload):
             client.send(11276, payload)
-            return [(code, body) for code, body in self.replies(client) if code in (10408, 12923)]
+            return [(code, body) for code, body in self.replies(client) if code in (10408, 12923, 11652)]
 
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)
             role = self.create(client, "Lunar")
             self.read_scene(client, role)
             client.send(10276, integer(1, 1))
-            self.replies(client)
+            self.assertNotIn(11652, dict(self.replies(client)))
+            client.send(12770, integer(1, 1))
+            self.assertEqual(self.replies(client), [])
+            client.send(12770, example_body(12770, "open"))
+            self.assertEqual(self.take_body(client, 11652), example_body(11652, "empty"))
             self.assertEqual(attempt(client, learn), [])
             client.send(11257, integer(1, 7501))
             self.assertIn(10482, dict(self.replies(client)))
             client.send(12895, integer(1, 7501))
-            self.assertIn(10408, dict(self.replies(client)))
+            earned = dict(self.replies(client))
+            self.assertIn(10408, earned)
+            self.assertEqual(earned[11652], example_body(11652, "earned"))
             self.assertEqual(attempt(client, learn), [])
             client.send(10365, integer(1, 1))
             self.assertIn(11999, dict(self.replies(client)))
@@ -137,6 +153,7 @@ class EidolonSelectionTest(unittest.TestCase):
                         (role,)).fetchone()[0], 2)
                     db.execute("DROP TRIGGER reject_lesson")
             result = dict(attempt(client, learn))
+            self.assertEqual(result.get(11652), example_body(11652, "learned"))
             self.assertEqual(result.get(12923), example_body(12923, "moon_shift"))
             stack = dict(scalar_fields(dict(scalar_fields(result[10408]))[3]))
             self.assertEqual((stack[1], stack[4]), (11550, 1))
@@ -148,7 +165,11 @@ class EidolonSelectionTest(unittest.TestCase):
             self.take(client, 12354)
             self.read_scene(client, role)
             client.send(10276, integer(1, 1))
-            self.assertIn(11999, dict(self.replies(client)))
+            restored = dict(self.replies(client))
+            self.assertIn(11999, restored)
+            self.assertEqual(restored[11652], example_body(11652, "learned"))
+            client.send(12770, example_body(12770, "open"))
+            self.assertEqual(self.take_body(client, 11652), example_body(11652, "reopen"))
             self.assertEqual(attempt(client, learn), [])
             with closing(web.connect()) as db:
                 self.assertEqual(db.execute(
@@ -163,7 +184,9 @@ class EidolonSelectionTest(unittest.TestCase):
         quest = {"mission_id": 1, "scene_class": 11,
                  "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
                  "action": {"complete_on_accept": True}}
-        for value in ({"1": 2}, {"1": True}, {"0": 1}, {"01": 1}, {str(2**64 - 1): 1}, [], {}):
+        for value in ({"1": 2}, {"1": True}, {"0": 1}, {"01": 1}, {str(2**64 - 1): 1}, [], {},
+                      {"1": {"mission_id": 1, "data_id": -1}}, {"1": {"mission_id": 1, "data_id": True}},
+                      {"1": {"mission_id": 1}}, {"1": {"mission_id": 1, "data_id": 0}, "2": 1}):
             factory = partial(GlobalGameServer, eidolon_missions=value)
             with self.subTest(value=value), self.assertRaises(ValueError), self.serve(game_factory=factory, quest=quest):
                 self.fail("An invalid companion profile should not start")

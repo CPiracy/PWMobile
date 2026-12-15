@@ -284,6 +284,10 @@
       "mount_spirit_bash": "partial"
     }
   },
+  "12770": {
+    "criteria": ["76.2"],
+    "cases": {"open": "partial"}
+  },
   "11276": {
     "criteria": [
       "76.2"

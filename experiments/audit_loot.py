@@ -22,7 +22,7 @@ from global_item_combine import combine_items, parse_item_combine
 from global_item_data import backpack_from_tables
 from global_missions import parse_missions
 from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
-from global_shop import GLORY_COIN, SILVER_COIN, WALLET_SCHEMA, parse_shop
+from global_shop import CURRENCY_BALANCE_LIMITS, GLORY_COIN, SILVER_COIN, WALLET_SCHEMA, parse_shop
 from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
 from loot_reachability import audit, recipe_routes
 
@@ -50,25 +50,35 @@ def _craft_sources(manifest, profile):
                         "weight": recipe.byproduct.chance}
 
 
-def _exchange_sources(daily, bag, item, level, *, quantity=None):
-    """Limit a one-time grant to its quantity, allowing repeated drops from respawning targets."""
-    if not daily or item not in bag.items:
+def _exchange_sources(daily, bag, quantities, level):
+    """Fund a purchase from one inventory or one unlimited repeatable source."""
+    if not daily:
         return
-    reward = bag.items[item]
-    if not reward.wallet_credit or not reward.min_level <= level <= reward.max_level:
-        return
-    currency, amount = reward.wallet_credit
     for key, offer in daily.offers.items():
-        if offer.currency != currency or level < offer.min_level or amount <= 0:
+        initial = daily.starting_glory_coins if offer.currency == GLORY_COIN else 0
+        if level < offer.min_level or initial >= offer.price:
             continue
-        initial = daily.starting_glory_coins if currency == GLORY_COIN else 0
-        if initial >= offer.price:
-            continue
-        units = (offer.price - initial + amount - 1) // amount
-        if quantity is None or quantity >= units:
-            funding = f" plus {initial} starting GloryCoins" if initial else ""
-            yield {"name": f"Exchange {key} via {units} units of {item}{funding}",
-                   "item_id": offer.item_id, "requires": [item]}
+        balance = initial
+        spent = {}
+        for item, quantity in sorted(quantities.items()):
+            reward = bag.items.get(item)
+            if not reward or not reward.wallet_credit or not reward.min_level <= level <= reward.max_level:
+                continue
+            currency, amount = reward.wallet_credit
+            if currency != offer.currency or amount <= 0:
+                continue
+            required = (offer.price - balance + amount - 1) // amount
+            units = required if quantity is None else min(required, quantity)
+            if balance + units * amount > CURRENCY_BALANCE_LIMITS[currency]:
+                continue
+            spent[item] = units
+            balance += units * amount
+            if balance >= offer.price:
+                funding = " + ".join(f"{count} x {source}" for source, count in spent.items())
+                if initial:
+                    funding += f" plus {initial} starting GloryCoins"
+                yield {"name": f"Exchange {key} via {funding}", "item_id": offer.item_id, "requires": list(spent)}
+                break
 
 
 def _event_offer(database, shop, bag, visits, level):
@@ -168,10 +178,8 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops):
                 quantities = Counter()
                 for stack in load_bag(database, role_id).values():
                     quantities[stack.item_id] += stack.quantity
-                for item, quantity in quantities.items():
-                    routes = _exchange_sources(daily, bag, item, manifest.get("level", 1), quantity=quantity)
-                    for route in routes:
-                        yield route | {"name": f"{track} inventory: {route['name']}"}
+                for route in _exchange_sources(daily, bag, quantities, manifest.get("level", 1)):
+                    yield {"name": f"{track} inventory: {route['name']}", "item_id": route["item_id"]}
 
 
 def _profile_sources(manifest, bag, missions, shop, victories, daily):
@@ -229,8 +237,8 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
                 if stored is None:
                     histories[mission.mission_id][visited, None] = path
                     continue
-                for item in rewards:
-                    for source in _exchange_sources(daily, bag, item, role["level"], quantity=grants[item]):
+                if rewards:
+                    for source in _exchange_sources(daily, bag, grants, role["level"]):
                         route = " -> ".join(map(str, path))
                         yield {"name": f"Mission {route} -> {source['name']}", "item_id": source["item_id"]}
             histories[mission.mission_id][visited, stored] = path
@@ -423,7 +431,7 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
             sources.append({"item_id": item, "name": name, "available": available})
             if available and positive_item_integer(target.get("shared_respawn_ms")):
                 drops.setdefault(item, {}).setdefault(quantity, name)
-                sources.extend(_exchange_sources(daily, bag, item, level))
+                sources.extend(_exchange_sources(daily, bag, {item: None}, level))
     if calendar or gift or event or (bag and bag.festival):
         sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event, drops))
     sources.extend(_combine_sources(recipes, drops, bag))

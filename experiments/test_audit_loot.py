@@ -389,6 +389,50 @@ class AuditLootTest(unittest.TestCase):
                         self.assertIn("102 -> 103 -> 104", reason)
                         self.assertNotIn("101", reason)
 
+    def test_exchange_funds_mix_denominations_only_in_the_same_wallet_and_level(self):
+        manifest = {"catalog": {"1": "Small", "2": "Large", "3": "Prize"}, "level": 5,
+                    "available_targets": [], "available_missions": [701, 702]}
+        quest = {"scene_class": 11, "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 2},
+                 "action": {"complete_on_accept": True}}
+        missions = [quest | {"mission_id": 700 + key, "items": [{"item_id": key, "quantity": 1}]}
+                    for key in (1, 2)]
+        offer = {"item_id": 3, "price": 10, "daily_limit": 1, "max_purchase": 1, "min_level": 1, "bound": True}
+        exchange = {"starting_glory_coins": 1, "day_start_hour_utc": 4, "offers": {"1": offer}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for currency, level, value, expected in ((GLORY_COIN, 5, 6, 0), (HONOR_COIN, 5, 6, 1),
+                                                     (GLORY_COIN, 6, 6, 1), (GLORY_COIN, 5, 5, 1)):
+                with self.subTest(currency=currency, level=level, value=value):
+                    bag = BagProfile(2, {1: BagItem(1, True, wallet_credit=(GLORY_COIN, 3)),
+                                         2: BagItem(1, True, min_level=level, wallet_credit=(currency, value)),
+                                         3: BagItem(1, True)})
+                    code = report({"targets": []}, manifest, output, missions=missions, bag=bag, exchange=exchange)
+                    self.assertEqual(code, expected)
+                    if not expected:
+                        reason = json.loads(output.read_text())[2]["reason"]
+                        self.assertIn("701 -> 702", reason)
+                        self.assertIn("1 x 1", reason)
+                        self.assertIn("1 x 2", reason)
+
+    def test_exchange_keeps_sign_in_and_gift_inventories_separate_and_checks_wallet_limit(self):
+        manifest = {"catalog": {"1": "Small", "2": "Large", "3": "Prize"}, "available_targets": []}
+        bag = BagProfile(2, {1: BagItem(1, True, wallet_credit=(GLORY_COIN, 3)),
+                             2: BagItem(1, True, wallet_credit=(GLORY_COIN, 6)), 3: BagItem(1, True)})
+        calendar = {"starts_at": 86400, "rewards": [{"item_id": 1, "quantity": 1}, {"item_id": 2, "quantity": 1}]}
+        gift = {"rewards": [{"items": [{"item_id": 2, "quantity": 1}]}]}
+        limit = 2**31 - 1
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for visits, balance, price, expected in (([86400], 1, 10, 1), ([86400, 172800], 1, 10, 0),
+                                                      ([86400], limit - 2, limit, 1), ([86400], limit - 3, limit, 0)):
+                with self.subTest(visits=visits, balance=balance):
+                    offer = {"item_id": 3, "price": price, "daily_limit": 1, "max_purchase": 1,
+                             "min_level": 1, "bound": True}
+                    exchange = {"starting_glory_coins": balance, "offers": {"1": offer}}
+                    code = report({"targets": []}, manifest | {"visit_times": visits}, output,
+                                  bag=bag, daily_sign_in=calendar, new_server_gift=gift, exchange=exchange)
+                    self.assertEqual(code, expected)
+
     def test_from_start_gather_make_byproduct_and_hero_exchange(self):
         manifest = {"catalog": {"1": "Herb", "2": "Tea", "3": "Residue", "4": "Prize"},
                     "available_targets": [], "available_gather_points": [[592, 7, 0]], "level": 9}

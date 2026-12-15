@@ -2,11 +2,13 @@
 
 import argparse
 from contextlib import closing
+from functools import partial
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
-from global_game import Scene
+from global_game import GlobalGameServer, Scene, SceneNpc
 from global_wire import integer, scalar_fields
 from inspect_poles import PoleGrid
 from protocol.examples import example_body
@@ -53,6 +55,92 @@ class ZoneReplay(unittest.TestCase):
                              solo_floor={"layer": 1, "region": scene_id - 3550, "season_id": 10, "season_start": 1000})
                 self.database = self.directory / f"zone-{scene_id}.sqlite3"
                 self.replay(zone, city)
+
+    def test_same_position_keeps_distinct_environments_along_a_route(self):
+        """Trace a synthetic branch with coincident entries, then restore the selected room."""
+        grid = PoleGrid((self.terrain / "fb_anyingkuangchao.poles").read_bytes())
+        city, entries = self.route_inputs(range(3551, 3558))
+        self.assertEqual(entries[3551], entries[3557])
+        layers = ((3551,), (3552, 3557), (3553, 3556), (3554, 3555))
+        zones = {}
+        targets = []
+        for layer, classes in enumerate(layers, 1):
+            for key in classes:
+                x, hint, z = entries[key]
+                y = min(grid.surfaces_at(x, z), key=lambda h: abs(h - hint))
+                point = (x, y, z)
+                floor = {"layer": layer, "region": key - 3550}
+                actors = ()
+                if layer < len(layers):
+                    floor["boss_id"] = 7001
+                    floor["doors"] = [{"scene_class": dest, "object_id": obj, "data_id": obj + 100,
+                                       "position": point} for obj, dest in enumerate(layers[layer], 901)]
+                    actors = (SceneNpc(7001, 702, point, 1, 2),)
+                    targets.append({"scene_class": key, "server_id": 7001, "hp": 1})
+                zones[key] = Scene(key, point, ground=grid, require_ground_contact=True, npcs=actors,
+                                   instance=37, environment_id=230 + key - 3551, exit_to=city.class_id,
+                                   exit_position=(121.64, 299.48, 72.14), copy_deadline=1100, solo_floor=floor)
+        combat = {"attacks": [{"profession": 1, "skill_id": 7002, "min_level": 1, "damage": 1,
+                               "radius": 3, "cooldown_ms": 1000}], "targets": targets}
+
+        for route in ((3557, 3553, 3555), (3552, 3556, 3554)):
+            with self.subTest(route=route):
+                self.database = self.directory / f"branch-{route[0]}.sqlite3"
+                self.replay_branch(city, zones, layers, route, combat)
+
+    def replay_branch(self, city, zones, layers, route, combat):
+        """Check both the saved layer and environment after every choice and the final restart."""
+        def serve():
+            return self.serve(zones[3551], extra_scenes=(city, *list(zones.values())[1:]), combat=combat,
+                              game_factory=partial(GlobalGameServer, scene_players=True),
+                              starting_stats=fixture.LAB_STARTING_STATS)
+
+        def acknowledge(client, key, layer):
+            client.send(10276, integer(1, 1))
+            packets = dict(self.replies(client))
+            self.assertEqual(dict(scalar_fields(packets[12908])), {1: zones[key].environment_id})
+            progress = dict(scalar_fields(packets[10044]))[2]
+            self.assertEqual(dict(scalar_fields(progress)), {1: layer, 3: key - 3550})
+            self.assertNotIn(10358, packets)
+
+        with serve() as (web, game), patch("global_game.time_ns", side_effect=lambda: web.clock() * 10**9):
+            web.clock = lambda: 1000
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "RouteVisitor")
+                self.read_scene(client, role, class_id=3551)
+                acknowledge(client, 3551, 1)
+                for layer, key in enumerate(route, 2):
+                    client.send(12890, integer(1, 7002) + integer(2, 7001))
+                    choices = dict(self.replies(client))[10358]
+                    self.assertEqual([dict(scalar_fields(body))[1] for _, body in scalar_fields(choices)],
+                                     [k - 3550 for k in layers[layer - 1]])
+                    choice = "first_door" if key == layers[layer - 1][0] else "second_door_packed"
+                    client.send(12933, example_body(12933, choice))
+                    frames = self.replies(client)
+                    order = [code for code, _ in frames if code in (10167, 10954, 12908)]
+                    self.assertEqual(order, [10167, 10954])
+                    self.assertEqual(dict(scalar_fields(dict(frames)[10954]))[1], key)
+                    acknowledge(client, key, layer)
+                    saved = game.role("local", role)
+                    self.assertEqual((saved["scene_class"], saved["scene_instance"]), (key, 37))
+                    for axis, value in zip("xyz", zones[key].spawn, strict=True):
+                        self.assertAlmostEqual(saved[axis], value, delta=0.0001)
+                    web.clock = lambda tick=1000 + layer: tick
+        with serve() as (web, game):
+            web.clock = lambda: 1010
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=route[-1])
+                acknowledge(client, route[-1], 4)
+                client.send(10449)
+                frames = dict(self.replies(client))
+                self.assertIn(10167, frames)
+                self.assertEqual(dict(scalar_fields(frames[10954]))[1], city.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertNotIn(12908, dict(self.replies(client)))
 
     def test_return_from_each_abyssal_layer(self):
         """Check each surface independently without choosing the official entry layer."""

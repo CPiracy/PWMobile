@@ -386,9 +386,11 @@ def parse_bag(config):
     if "container" in config:
         rule = config["container"]
         if (not isinstance(rule, dict) or rule.keys() - {"advertise_kitpack", "native_sack_slot"} != {"item_id", "slots"}
-                or not all(positive_item_integer(rule[key]) for key in ("item_id", "slots"))
-                or items.get(rule["item_id"]) != BagItem(1, True)):
-            raise ValueError("An equipped container needs a bound single-stack item and a positive capacity")
+                or not all(positive_item_integer(rule[key]) for key in ("item_id", "slots"))):
+            raise ValueError("An equipped container needs an item ID and a positive capacity")
+        item = items.get(rule["item_id"])
+        if item != BagItem(1, True) and not (rule.get("native_sack_slot") is True and item == BagItem(1, False)):
+            raise ValueError("Only a native Sack may be an unbound single-stack container")
         if type(rule.get("advertise_kitpack", False)) is not bool:
             raise ValueError("The equipped container KitPack advertisement must be boolean")
         if type(rule.get("native_sack_slot", False)) is not bool:

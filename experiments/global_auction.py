@@ -134,10 +134,12 @@ def parse_auction(config, bag, *, tables=None):
             raise ValueError("Invalid local auction buyout balance")
     items = config["items"]
     silver = config["starting_silver"]
+    sack = bag.container if bag else None
+    tradable_sack = sack.item_id if sack and sack.native_sack_slot and not bag.items[sack.item_id].bound else None
     if (bag is None or not isinstance(items, list) or not items or not all(positive_item_integer(i) for i in items)
             or len(set(items)) != len(items) or not set(items) <= bag.items.keys()
-            or any(item_id in bag.equipment for item_id in items)):
-        raise ValueError("World Auction requires distinct non-equipment backpack item IDs")
+            or any(item_id in bag.equipment and item_id != tradable_sack for item_id in items)):
+        raise ValueError("World Auction requires distinct eligible backpack item IDs")
     fees = {"fee_rate", "max_fee"}
     if (not all(positive_item_integer(config[key]) for key in numeric - fees)
             or any(type(config[key]) is not int or not 0 <= config[key] <= MAX_ITEM_INTEGER for key in fees)

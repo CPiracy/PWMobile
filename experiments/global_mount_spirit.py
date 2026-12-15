@@ -15,7 +15,11 @@ MIN_LEVEL = 30
 GUID = 9308
 LEARN = 10053
 BASH = 4
-BASH_BOOK = 11006
+DEXTERITY = 1
+SKILL_BOOKS = {DEXTERITY: 11003, BASH: 11006}
+BOOK_MIN_LEVEL = 35
+BOOK_MAX_LEVEL = 999
+DEXTERITY_AGI = 2
 BASH_PATK = 37
 SKILL_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_mount_spirit_skills (
@@ -41,7 +45,7 @@ def is_deployed(database, role_id, mission_id):
 
 
 def learn(database, role_id, mission_id, payload):
-    """Spend one Bash book for the first passive slot of an earned Mount Spirit.
+    """Spend one matching book for the first passive slot of an earned Mount Spirit.
 
     Args:
         database: World connection holding an immediate transaction.
@@ -56,18 +60,24 @@ def learn(database, role_id, mission_id, payload):
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
     except (ValueError, IndexError):
         return None
-    if len(fields) != 3 or dict(fields) != {1: GUID, 2: BASH, 3: 0}:
+    request = dict(fields)
+    skill = request.get(2)
+    if len(fields) != 3 or request.get(1) != GUID or skill not in SKILL_BOOKS or request.get(3) != 0:
+        return None
+    if not database.execute("""
+        SELECT 1 FROM global_role_stats WHERE character_id=? AND level BETWEEN ? AND ?
+    """, (role_id, BOOK_MIN_LEVEL, BOOK_MAX_LEVEL)).fetchone():
         return None
     if (not mission_is_turned_in(database, role_id, mission_id)
             or is_deployed(database, role_id, mission_id) or passive_skill(database, role_id, mission_id)):
         return None
-    slots = spend_material(database, role_id, BASH_BOOK, 1)
+    slots = spend_material(database, role_id, SKILL_BOOKS[skill], 1)
     if slots is None:
         return None
     database.execute("""
         INSERT INTO global_mount_spirit_skills (character_id, mission_id, skill_id) VALUES (?, ?, ?)
-    """, (role_id, mission_id, BASH))
-    return slots, integer(1, 0) + blob(2, mount_spirit(BASH)) + integer(3, 0)
+    """, (role_id, mission_id, skill))
+    return slots, integer(1, 0) + blob(2, mount_spirit(skill)) + integer(3, 0)
 
 
 def passive_skill(database, role_id, mission_id):
@@ -98,6 +108,8 @@ def mount_spirit(skill=None):
     passive = integer(20, skill or -1) + integer(20, -1) * 7 + integer(21, level) + integer(21, 0) * 7
     attack = 24 + (BASH_PATK if skill == BASH else 0)
     stats = integer(26, 48) + integer(36, attack) + integer(38, 2000)
+    if skill == DEXTERITY:
+        stats += integer(46, DEXTERITY_AGI)
     real_levels = integer(62, level) + integer(62, 0) * 7
     return identity + aptitudes + core + passive + stats + real_levels + integer(76, -1) + blob(81, b"")
 

@@ -375,6 +375,7 @@
     ],
     "cases": {
       "normal_book_example": "rejected",
+      "dexterity": "partial",
       "mount_spirit_bash": "partial"
     }
   },

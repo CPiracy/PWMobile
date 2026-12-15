@@ -78,6 +78,9 @@ class MountSpiritTest(unittest.TestCase):
                     self.replies(client)
                     client.send(12895, MISSION)
                     self.assertIn(10408, dict(self.replies(client)))
+                    self.assertEqual(attempt(client, learn), [])
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_role_stats SET level=35 WHERE character_id=?", (role,))
                     client.send(11280, example_body(11280, "fight"))
                     self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "fighting"))
                     self.assertEqual(attempt(client, learn), [])
@@ -109,6 +112,50 @@ class MountSpiritTest(unittest.TestCase):
                 self.assertEqual(attempt(client, learn), [])
                 with closing(web.connect()) as db:
                     self.assertEqual(db.execute("SELECT quantity FROM global_bag").fetchone()[0], 1)
+
+    def test_dexterity_preserves_bash_book_and_blocks_a_second_lesson_in_the_same_slot(self):
+        """Keep the original skill and its bonus through a retry and restart."""
+        books = (11003, 11006)
+        quest = QUEST | {"items": [{"item_id": item, "quantity": 1} for item in books]}
+        bag = {"slots": 4, "items": {str(item): {"max_stack": 10, "bound": True} for item in books}}
+        serve = partial(self.serve, quest=quest, game_factory=partial(GlobalGameServer, mount_spirit_mission=522),
+                        bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+        role = None
+        for restart in (False, True):
+            with (serve() as (web, game),
+                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                self.take(client, 10003)
+                if restart:
+                    client.send(11271, integer(1, role))
+                else:
+                    role = self.create(client, "AgileOwner")
+                self.replies(client)
+                client.send(10276, integer(1, 1))
+                packets = dict(self.replies(client))
+                if not restart:
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_role_stats SET level=34 WHERE character_id=?", (role,))
+                    client.send(11257, MISSION)
+                    self.replies(client)
+                    client.send(12895, MISSION)
+                    self.assertEqual(sum(code == 10408 for code, _ in self.replies(client)), 2)
+                    client.send(10053, example_body(10053, "dexterity"))
+                    self.assertFalse({10408, 10397}.intersection(dict(self.replies(client))))
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_role_stats SET level=35 WHERE character_id=?", (role,))
+                    client.send(10053, example_body(10053, "dexterity"))
+                    packets = dict(self.replies(client))
+                    self.assertIn(10408, packets)
+                fields = list(scalar_fields(dict(scalar_fields(packets[10397]))[2]))
+                self.assertEqual([v for k, v in fields if k == 20], [1] + [NONE] * 7)
+                self.assertEqual(dict(fields)[46], 2)
+                self.assertEqual(dict(fields)[36], 24)
+                for case in ("dexterity", "mount_spirit_bash"):
+                    client.send(10053, example_body(10053, case))
+                    self.assertFalse({10408, 10397}.intersection(dict(self.replies(client))))
+                with closing(web.connect()) as db:
+                    items = db.execute("SELECT item_id, quantity FROM global_bag WHERE character_id=?", (role,))
+                    self.assertEqual([tuple(row) for row in items], [(11006, 1)])
 
     def test_receive_select_and_recall_after_relogin(self):
         """Require the level, the completed quest and the owned GUID for Fight."""

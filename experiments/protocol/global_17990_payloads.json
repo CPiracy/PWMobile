@@ -1220,6 +1220,10 @@
     "message": "FairyLearnSkill",
     "direction": "client_to_server",
     "cases": {
+      "dexterity": {
+        "body_hex": ["08 dc 48 10 01 18 00"],
+        "fields": {"companion_guid": 9308, "skill_id": 1, "learn_type": 0}
+      },
       "mount_spirit_bash": {
         "body_hex": ["08 dc 48 10 04 18 00"],
         "fields": {"companion_guid": 9308, "skill_id": 4, "learn_type": 0}

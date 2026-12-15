@@ -61,3 +61,11 @@ message MilitaryReputation {
   optional int32 donations = 3;
   optional int32 items = 4;
 }
+
+// CG_REQUEST_GRAIL_DATA (10290).
+message TalismanRosterRequest {}
+
+// CG_REQUEST_ACTIVATE_GRAIL (12470).
+message ActivateTalisman {
+  optional int32 grail_index = 1;
+}

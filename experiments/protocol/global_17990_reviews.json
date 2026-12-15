@@ -146,6 +146,14 @@
       "manual_deposit": "local"
     }
   },
+  "10290": {
+    "criteria": ["274.3"],
+    "cases": {"roster": "partial"}
+  },
+  "12470": {
+    "criteria": ["274.3"],
+    "cases": {"dijiang": "partial"}
+  },
   "10562": {
     "criteria": [
       "2.2",
@@ -158,6 +166,7 @@
       "sort_backpack_without_auto_actions": "local",
       "sort_decline_auto_sell_synthetic": "local",
       "sort_accept_auto_sell_synthetic": "local",
+      "sort_talisman_surplus": "local",
       "sort_with_one_auto_use_category_synthetic": "local",
       "sort_silver_and_ingots": "local",
       "sort_study_materials": "local",

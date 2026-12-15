@@ -729,6 +729,20 @@
       }
     }
   },
+  "10290": {
+    "message": "TalismanRosterRequest",
+    "direction": "client_to_server",
+    "cases": {
+      "roster": {"body_hex": [], "fields": {}}
+    }
+  },
+  "12470": {
+    "message": "ActivateTalisman",
+    "direction": "client_to_server",
+    "cases": {
+      "dijiang": {"body_hex": ["08 01"], "fields": {"grail_index": 1}}
+    }
+  },
   "10562": {
     "message": "BagSort",
     "direction": "client_to_server",
@@ -748,6 +762,10 @@
       "sort_accept_auto_sell_synthetic": {
         "body_hex": ["08 00 10 01 20 01"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_sell_type": 1}
+      },
+      "sort_talisman_surplus": {
+        "body_hex": ["08 00 10 01 18 11 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [17], "auto_sell_type": 0}
       },
       "sort_with_one_auto_use_category_synthetic": {
         "body_hex": ["08 00 10 01 18 01 20 00"],

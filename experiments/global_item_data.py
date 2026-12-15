@@ -8,7 +8,7 @@ from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
 from global_inventory import (
     AUTO_USE_A_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_DRAGON_TREASURE, AUTO_USE_EXP_RUNES, AUTO_USE_LOW_GRADE_SHARDS,
-    MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
+    AUTO_USE_TALISMAN_SHARDS, MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
 )
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
 from global_shop import BOUNTY_ORDERS, GED_COIN, HONOR_COIN
@@ -114,9 +114,15 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         if int(key) in global_study_bag.MATERIALS and use.get("NeatenAutoUseType") == str(global_study_bag.CATEGORY)
         and (use["ScriptId"], use["IsSkillUse"], use["CoolDownId"]) == ("-1", "-1", "-1")
     }
+    talisman_shards = {
+        key for key, use in uses.items()
+        if use.get("NeatenAutoUseType") == str(AUTO_USE_TALISMAN_SHARDS)
+        and use["ScriptId"] == "-1" and use["IsSkillUse"] == "-1" and use["CoolDownId"] == "-1"
+    }
     usable = {
         key: use for key, use in uses.items()
-        if use["ConsumeFlag"] == "1" and (use["IsSkillUse"] == "0" or key in posters or key in exp_runes or key in study)
+        if use["ConsumeFlag"] == "1" and (use["IsSkillUse"] == "0" or key in posters or key in exp_runes
+                                         or key in study or key in talisman_shards)
         and (use.get("NeatenAutoUseType") != str(global_study_bag.CATEGORY) or key in study)
         and (common[key]["CanUse"], common[key]["NeedXiuZhenLv"], common[key]["IsSeasonLimit"],
              common[key]["ProfessionRequire"], common[key]["SexReq"]) == ("1", "-1", "0", "-1", "-1")
@@ -210,7 +216,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
             table_effects[int(key)] = {"restore_resource": resource, "restore_amount": amount,
                                        "can_batch_use": row.get("IsCanBatchUse") == "1"}
-        elif key in usable and key in study:
+        elif key in usable and (key in study or key in talisman_shards):
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         elif key in usable and key in exp_runes:
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))

@@ -21,6 +21,7 @@ import global_achievements
 import global_auction
 import global_auto_sell
 import global_study_bag
+import global_talismans
 import global_resale
 import global_battle_standings
 import global_bigworld_chat
@@ -136,7 +137,7 @@ from global_homestead import (
 from global_inventory import (
     AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE,
     AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_MANUAL_PAGES, AUTO_USE_RANK_ONE,
-    AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
+    AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_TALISMAN_SHARDS,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -3083,6 +3084,11 @@ class GameHandler(BaseRequestHandler):
                     and (choice := title_choice_request(message, transform(body, self.nonce))) is not None):
                 with suppress(RuleError):
                     self.server.role_title_state(self.account, self.role_id, choice)
+            return
+        if message in (global_talismans.REQUEST, global_talismans.ACTIVATE):
+            if (self.server.talismans and self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.talisman_request(message, transform(body, self.nonce))
             return
         if message in (EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC):
             if self.server.artifacts is not None and self.scene_acknowledged and not self.role_selection_pending:
@@ -6522,6 +6528,33 @@ class GameHandler(BaseRequestHandler):
         for code, body in result or ():
             self.reply(code, body)
 
+    def talisman_request(self, message, payload):
+        """Publish the roster and any committed activation costs to its owner."""
+        catalog = self.server.talismans
+        level = self.server.level_limits.server_level
+        result = None
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                if message == global_talismans.ACTIVATE:
+                    database.execute("BEGIN IMMEDIATE")
+                    result = global_talismans.activate(database, self.role_id, catalog, level,
+                                                       self.server.wallet_defaults[SILVER_COIN],
+                                                       self.server.bag, payload)
+                    if result is None:
+                        return
+                elif payload:
+                    return
+                roster = global_talismans.snapshot(database, self.role_id, catalog, level)
+        except sqlite3.Error as error:
+            record("game_talisman_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if result is not None:
+            slots, balance, response = result
+            self.publish_bag_slots(slots)
+            self.publish_wallet({SILVER_COIN: balance})
+            self.reply(global_talismans.ACTIVATED, response)
+        self.reply(global_talismans.SYNC, roster)
+
     def sort_backpack(self, categories, sell):
         """Apply selected items and compact the remaining backpack atomically."""
         if sell and not self.server.bag.auto_sell:
@@ -6621,6 +6654,11 @@ class GameHandler(BaseRequestHandler):
         temper_changed = False
         pages_changed = False
         salvage_rewards = {}
+        talismans = {}
+        if self.server.talismans and AUTO_USE_TALISMAN_SHARDS in categories:
+            owned = global_talismans.owned(database, role["id"])
+            talismans = {rule.shard: rule for rule in self.server.talismans.values()
+                         if rule.data_id in owned and self.server.level_limits.server_level >= rule.server_level}
         manual = self.server.meridians
         books = manual.rank_one_salvage if manual and AUTO_USE_RANK_ONE in categories else None
         if books and (role["level"] < manual.min_role_level
@@ -6635,6 +6673,12 @@ class GameHandler(BaseRequestHandler):
                 break
             item = self.server.bag.items.get(stack.item_id)
             if not item or (item.auto_use_category is not None and item.auto_use_category not in categories):
+                continue
+            if rule := talismans.get(stack.item_id):
+                if item.min_level <= role["level"] <= item.max_level:
+                    slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
+                    amount = rule.yield_per_shard * stack.quantity
+                    salvage_rewards[rule.reward] = salvage_rewards.get(rule.reward, 0) + amount
                 continue
             if books and stack.item_id == books.book_id:
                 if stack.bound and item.min_level <= role["level"] <= item.max_level:
@@ -6723,10 +6767,10 @@ class GameHandler(BaseRequestHandler):
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
         for reward_id, amount in salvage_rewards.items():
             if amount > MAX_ITEM_INTEGER:
-                raise sqlite3.IntegrityError("Manual salvage exceeds the item limit")
+                raise sqlite3.IntegrityError("Sort salvage exceeds the item limit")
             added = add_items(database, role["id"], self.server.bag, reward_id, amount)
             if added is None:
-                raise sqlite3.IntegrityError("Manual salvage does not fit in the bag")
+                raise sqlite3.IntegrityError("Sort salvage does not fit in the bag")
             slots.update(added)
         if pages_changed:
             result.manual = global_meridians.manual_snapshot(database, role["id"], manual)
@@ -9707,7 +9751,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  level_gate=None, combat=None, constellation=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
-                 daily_sign_in=False, new_server_gift=None, artifacts=None,
+                 daily_sign_in=False, new_server_gift=None, artifacts=None, talismans=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  guild_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, voice_input=False,
@@ -9758,6 +9802,7 @@ class GlobalGameServer(ThreadingTCPServer):
             depot: Personal storage rules.
             airbus: Configured transit lines.
             tournament_lottery: Authored Conrad scene, interaction radius and backpack pearl ID.
+            talismans: Optional activation costs and surplus shard rewards by slot.
             artifacts: Authored catalog and capacity for the dedicated artifact pack.
             scene_players: Enable visibility of other actors and native parties.
             kitbag_items: Item IDs eligible for Knapsack.
@@ -10006,6 +10051,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError(f"Knapsack requires a regular backpack capacity between {DEFAULT_BACKPACK_SLOTS} "
                              f"and {MAX_BACKPACK_SLOTS_WITH_KITBAG}")
         self.artifacts = ArtifactPack.parse(artifacts, self.bag)
+        self.talismans = global_talismans.parse_profile(talismans, self.bag, self.level_limits)
         self.depot = depot
         self.craft = parse_craft(craft, self.bag)
         self.craft_lock = Lock()
@@ -10092,7 +10138,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.wallet_defaults.setdefault(SILVER_INGOTS, 0)
             if self.currency_exchange.allow_gold_ingots:
                 self.wallet_defaults.setdefault(YUANBAO, 0)
-        if (self.mail is not None or self.new_server_gift or any(quest.silver for quest in self.missions.values())
+        if (self.mail is not None or self.new_server_gift or self.talismans
+                or any(quest.silver for quest in self.missions.values())
                 or any(entry.silver for entry in achievement_level_records)
                 or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
@@ -10514,6 +10561,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.initialize_missing_stats(database, profession, sex)
             if self.missions or any(node.mission_id is not None for node in self.practice.values()):
                 initialize_missions(database)
+            if self.talismans:
+                database.execute(global_talismans.SCHEMA)
             if self.artifacts is not None:
                 for schema in ARTIFACT_SCHEMA:
                     database.execute(schema)

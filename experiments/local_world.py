@@ -2165,6 +2165,7 @@ def main(argv=None, *, game_factory=None):
                         help="show the microphone and relay World, Party and Guild voice references without speech recognition")
     parser.add_argument("--game-nearby-chat-radius", type=float,
                         help="enable local Nearby chat within this distance (requires --game-scene-players)")
+    parser.add_argument("--game-talismans", type=Path, help="JSON roster of talisman costs and salvage rewards")
     parser.add_argument("--game-artifacts", type=Path, help="JSON catalog for the authored artifact pack")
     parser.add_argument("--game-guild-horn", action="store_true",
                         help="enable free authored Guild Horn text (requires --game-scene-players)")
@@ -2191,6 +2192,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-fate-min-level requires --game-fate-presets and a positive level")
     if args.game_home_min_level is not None and args.game_home_scene is None:
         parser.error("--game-home-min-level requires --game-home-scene")
+    if args.game_talismans is not None and args.game_bag is None:
+        parser.error("--game-talismans requires --game-bag")
     if args.game_meridians is not None and args.game_bag is None:
         parser.error("--game-meridians requires --game-bag with the authored material")
     if args.game_sacred_books is not None and args.game_bag is None:
@@ -2279,6 +2282,11 @@ def main(argv=None, *, game_factory=None):
                 from global_game import GlobalGameServer, load_scene
                 from global_wire import load_send_mask
 
+                talismans = None
+                if args.game_talismans is not None:
+                    talismans = json.loads(args.game_talismans.read_text(encoding="utf-8-sig"))
+                    if not isinstance(talismans, dict):
+                        raise ValueError("--game-talismans requires a JSON object")
                 artifacts = None
                 if args.game_artifacts is not None:
                     artifacts = json.loads(args.game_artifacts.read_text(encoding="utf-8-sig"))
@@ -2539,6 +2547,7 @@ def main(argv=None, *, game_factory=None):
                     **({"account_storage_slots": args.game_account_storage_slots}
                        if args.game_account_storage_slots is not None else {}),
                     **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),
+                    **({"talismans": talismans} if talismans is not None else {}),
                     **({"artifacts": artifacts} if artifacts is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),
                     **({"tournament_lottery": tournament_lottery} if tournament_lottery is not None else {}),

@@ -29,6 +29,7 @@ AUTO_USE_INGOTS = 13
 AUTO_USE_A_SHARDS = 14
 AUTO_USE_ARTIFACT_SHARDS = 15
 AUTO_USE_RANK_ONE = 16
+AUTO_USE_TALISMAN_SHARDS = 17
 AUTO_USE_MANUAL_PAGES = 18
 MERGE_ITEM = 12172
 USE_ITEM = 10894
@@ -496,7 +497,7 @@ def backpack_sort_request(payload):
                                    AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
                                    AUTO_USE_DRAGON_TREASURE, AUTO_USE_REPUTATION, AUTO_USE_INGOTS,
                                    AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_RANK_ONE,
-                                   AUTO_USE_MANUAL_PAGES,
+                                   AUTO_USE_TALISMAN_SHARDS, AUTO_USE_MANUAL_PAGES,
                                    global_study_bag.CATEGORY}):
         return None
     return categories, options[4] == 1

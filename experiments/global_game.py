@@ -1104,8 +1104,19 @@ class PracticeAdmission:
                 return False
         return True
 
-    def allows_new_entry(self, database, role_id, scene, now):
-        """Check an invited role against the match state in the write transaction."""
+    def allows_new_entry(self, database, role_id, scene, now, *, seasons=()):
+        """Check an invited role against the match state in the write transaction.
+
+        Args:
+            database: Connection holding the scene transition transaction.
+            role_id: Character requesting a new participant entry.
+            scene: Destination match instance.
+            now: World clock time in Unix seconds.
+            seasons: Optional world season calendar for timed Guild League matches.
+
+        Returns:
+            Whether the requested new participant entry is allowed.
+        """
         if self.use_active_round:
             return (scene.ball_round_id is not None and scene.instance == scene.ball_round_id
                     and local_round.active_ball_round(database, role_id, now) == scene.ball_round_id)
@@ -1126,6 +1137,10 @@ class PracticeAdmission:
             return True
         if now >= battle.deadline:
             return False
+        if scene.class_id == GUILD_LEAGUE_SCENE and seasons:
+            current = local_round.active_season(seasons, now)
+            if current is None or current != local_round.active_season(seasons, battle.start_at):
+                return False
         return not battle.finish_on_target or database.execute("""
             SELECT 1 FROM global_practice_battle_results
             WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
@@ -13154,7 +13169,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         or database.execute("""
                             SELECT 1 FROM global_roles WHERE character_id = ? AND scene_class = ?
                         """, (role["id"], practice_lobby.class_id)).fetchone() is None
-                        or not admission.allows_new_entry(database, role["id"], scene, self.world.clock())
+                        or not admission.allows_new_entry(database, role["id"], scene, self.world.clock(),
+                                                          seasons=self.world.round_seasons)
                         or not admission.rosters_ready(database, practice_lobby, scene, role["id"])):
                     return PRACTICE_ADMISSION_DENIED
             if observe_match:

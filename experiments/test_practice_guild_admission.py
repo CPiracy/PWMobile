@@ -7,6 +7,7 @@ import unittest
 from global_game import GlobalGameServer, Scene, SceneNpc
 from global_wire import integer, scalar_fields
 import local_guild
+from local_round import configure_seasons
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
 
@@ -23,6 +24,73 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
     create = practice_fixture.PracticeAdmissionTest.create
     read_scene = practice_fixture.PracticeAdmissionTest.read_scene
     replies = practice_fixture.PracticeAdmissionTest.replies
+
+    def test_season_calendar_gates_only_new_guild_league_entries(self):
+        """Keep new entries in the match's season while old participants receive their result."""
+        boundary = 1100
+        adjacent = [{"starts_at": 900, "ends_at": boundary}, {"starts_at": boundary, "ends_at": 3000}]
+        gap = [{"starts_at": 800, "ends_at": 900}, {"starts_at": boundary, "ends_at": 3000}]
+        cases = (
+            ("old match", 147, 1000, adjacent, boundary - 1, True),
+            ("new match", 147, boundary, adjacent, boundary - 1, False),
+            ("calendar gap", 147, 1000, gap, 1000, False),
+            ("no calendar", 147, 1000, None, boundary, True),
+            ("other arena", 800, 1000, gap, 1000, True),
+        )
+        for name, arena_id, start, calendar, now, allowed in cases:
+            with self.subTest(case=name):
+                self.database = self.directory / f"league-season-{name}.sqlite3"
+                lobby_id, target = 9750, 9751
+                arena = Scene(arena_id, (0, 0, 0), instance=46, exit_to=lobby_id,
+                              npcs=(SceneNpc(target, 9752, (1, 0, 0), 1, 2),))
+                lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
+                    "scene_class": arena_id, "role_ids": [1, 2],
+                    "battle": {"start_at": start, "score_target": target,
+                               "armies": [{"id": 9753, "name": "Cedar", "home": (0, 0, 0)},
+                                          {"id": 9754, "name": "Birch", "home": (1, 0, 0)}]},
+                })
+                combat = {"attacks": [{"profession": 1, "skill_id": 9755, "min_level": 1,
+                                       "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+                          "targets": [{"scene_class": arena_id, "server_id": target, "hp": 1}]}
+                factory = partial(GlobalGameServer, scene_players=True)
+                with (self.serve(lobby, extra_scenes=(arena,), combat=combat, game_factory=factory,
+                                 starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+                      self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as first,
+                      self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as second):
+                    web.round_seasons = configure_seasons(calendar)
+                    web.clock = lambda: now
+                    for client, role, role_name in ((first, 1, "SeasonCedar"), (second, 2, "SeasonBirch")):
+                        self.take(client, 10003)
+                        self.assertEqual(self.create(client, role_name), role)
+                        self.read_scene(client, role, class_id=lobby_id)
+                        client.send(10276, integer(1, 1))
+                        self.replies(client)
+
+                    def enter(client, expected):
+                        """Check the new assignment and acknowledge it when admitted."""
+                        client.send(11449)
+                        packets = dict(self.replies(client))
+                        self.assertEqual(10954 in packets, expected)
+                        if expected:
+                            self.assertEqual(dict(scalar_fields(packets[10954]))[1], arena_id)
+                            client.send(10276, integer(1, 1))
+                            self.assertIn(11155, dict(self.replies(client)))
+
+                    enter(first, allowed)
+                    if name == "new match":
+                        now = boundary
+                        enter(first, True)
+                    elif name == "old match":
+                        now = boundary
+                        enter(second, False)
+                        now = start + 900
+                        game.service_actions()
+                        self.assertEqual({self.take(first, 12487)[1] for _ in range(2)}, {1, 2})
+                        self.assertEqual(self.take(first, 10943), {1: 2**64 - 1})
+                        self.assertNotIn(10943, dict(self.replies(second)))
+                        with closing(web.connect()) as database:
+                            result = database.execute("SELECT start_at, winner FROM global_battle_standings").fetchone()
+                            self.assertEqual(tuple(result), (start, None))
 
     def test_operator_observation_does_not_make_an_invited_role_a_player(self):
         """Keep observing separate from accepted membership and native entry."""

@@ -12,6 +12,37 @@ from global_inventory import BagItem, BagProfile
 
 
 class AuditLootTest(unittest.TestCase):
+    def test_external_catalog_detects_unreviewed_items_without_inventing_sources(self):
+        manifest = {"catalog": {"11": "Ore", "12": "Ring"}, "available_targets": [],
+                    "sources": [{"item_id": 11, "name": "Mine"}], "excluded": {"12": "Retired"}}
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "CommonItem_JD.txt"
+            output = Path(directory) / "report.json"
+            header = "Id\tName\tClassID\tSubClassID\nINT\tSTRING\tINT\tINT\n#ID\n"
+            content = header + "12\tOld ring\t1\t2\n11\tOre\t7\t4\n"
+            def check(data):
+                table.write_text(data, encoding="utf-8-sig")
+                return report({"targets": []}, manifest, output, common_items=table)
+
+            self.assertEqual(check(content), 0)
+            self.assertEqual(check(content + "13\t\t7\t1\n"), 1)
+            rows = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual([(r["item_id"], r["status"], r["class_id"], r["subclass_id"]) for r in rows],
+                             [(11, "reachable", 7, 4), (12, "excluded", 1, 2), (13, "unreviewed", 7, 1)])
+            self.assertEqual(rows[0]["reason"], "Mine")
+            self.assertEqual(rows[1]["reason"], "Retired")
+            manifest["excluded"]["13"] = " "
+            self.assertEqual(check(content + "13\t\t7\t1\n"), 1)
+            manifest["excluded"]["13"] = "Technical marker"
+            self.assertEqual(check(content + "13\t\t7\t1\n"), 0)
+            self.assertEqual(json.loads(output.read_text(encoding="utf-8"))[2]["reason"], "Technical marker")
+            with self.assertRaisesRegex(ValueError, "13"):
+                check(content)
+            manifest["excluded"].pop("13")
+            for invalid in [content + "11\tDuplicate\t1\t1\n", header, content + "x\tBad\t1\t2\n"]:
+                with self.subTest(data=invalid), self.assertRaises(ValueError):
+                    check(invalid)
+
     def test_only_active_targets_unlock_recipe_inputs(self):
         manifest = {"catalog": {"1": "Ore", "2": "Bar", "3": "Stone", "4": "Marker"},
                     "excluded": {"4": "Internal"},

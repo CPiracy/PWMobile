@@ -1,6 +1,7 @@
 """Write item acquisition evidence and fail when any explanation is missing."""
 
 import argparse
+import csv
 from collections import Counter
 from contextlib import closing
 from graphlib import TopologicalSorter
@@ -209,8 +210,36 @@ def _start_targets(scene, combat, manifest, bag, missions):
     return reachable, victories
 
 
+def _cover_catalog(rows, table, excluded):
+    """Include client IDs outside the active profile without claiming they are obtainable."""
+    indexed = {row["item_id"]: row for row in rows}
+    seen = set()
+    with table.open(encoding="utf-8-sig", newline="") as stream:
+        records = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+        fields = records.fieldnames or ()
+        if len(set(fields)) != len(fields) or not {"Id", "ClassID", "SubClassID", "Name"} <= set(fields):
+            raise ValueError("Invalid item catalog columns")
+        for record in records:
+            key = record["Id"]
+            if key == "INT" or key.startswith("#"):
+                continue
+            if not key.isascii() or not key.isdecimal() or int(key) in seen:
+                raise ValueError(f"Invalid or duplicate item ID {key}")
+            item = int(key)
+            seen.add(item)
+            if item not in indexed:
+                reason = excluded.get(item, "").strip()
+                indexed[item] = {"item_id": item, "name": record["Name"],
+                                 "status": "excluded" if reason else "unreviewed",
+                                 "reason": reason or "Not included in the audited profile"}
+            indexed[item].update(class_id=int(record["ClassID"]), subclass_id=int(record["SubClassID"]))
+    if missing := (indexed.keys() | excluded.keys()) - seen:
+        raise ValueError(f"Profile items absent from client catalog: {sorted(missing)}")
+    return [indexed[item] for item in sorted(indexed)]
+
+
 def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None,
-           start_scene=None, daily_sign_in=False, new_server_gift=None, token_shop=None):
+           start_scene=None, daily_sign_in=False, new_server_gift=None, token_shop=None, common_items=None):
     """Check declared noncombat routes and rewards of explicitly accessible targets.
 
     Returns:
@@ -263,15 +292,17 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
             sources.append({"item_id": item, "name": name, "available": available})
             if available and "shared_respawn_ms" in target:
                 sources.extend(_exchange_sources(daily, bag, item, level))
-    referenced = set(excluded)
+    referenced = set(excluded) if common_items is None else set()
     for source in sources:
         referenced.add(source["item_id"])
         referenced.update(source.get("requires", []))
     if unknown := referenced - catalog.keys():
         raise ValueError(f"Unknown item IDs {sorted(unknown)}")
     rows = audit(catalog, sources, excluded)
+    if common_items is not None:
+        rows = _cover_catalog(rows, common_items, excluded)
     output.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    return int(any(row["status"] == "missing" for row in rows))
+    return int(any(row["status"] in ("missing", "unreviewed") for row in rows))
 
 
 def main():
@@ -282,12 +313,13 @@ def main():
     for name in optional:
         parser.add_argument("--" + name.replace("_", "-"), type=Path)
     parser.add_argument("--start-scene", type=Path)
+    parser.add_argument("--common-items", type=Path, help="Require coverage of every ID in CommonItem_JD.txt")
     parser.add_argument("--item-tables", type=Path)
     args = parser.parse_args()
     if args.item_tables and not args.bag:
         parser.error("--item-tables requires --bag")
     profiles = {name: getattr(args, name) for name in optional if getattr(args, name)}
-    inputs = (args.manifest, args.combat, args.start_scene, *profiles.values())
+    inputs = (args.manifest, args.combat, args.start_scene, args.common_items, *profiles.values())
     output = args.output.resolve()
     if output in {path.resolve() for path in inputs if path} or (
             args.item_tables and output.is_relative_to(args.item_tables.resolve())):
@@ -298,7 +330,8 @@ def main():
     if args.start_scene:
         settings["start_scene"] = load_scene(args.start_scene)
     return report(json.loads(args.combat.read_text(encoding="utf-8")),
-                  json.loads(args.manifest.read_text(encoding="utf-8")), args.output, **settings)
+                  json.loads(args.manifest.read_text(encoding="utf-8")), args.output,
+                  common_items=args.common_items, **settings)
 
 
 if __name__ == "__main__":

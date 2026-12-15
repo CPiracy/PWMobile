@@ -69,6 +69,7 @@ class UpgradeMaterial:
 
     item_id: int
     quantity: int
+    silver_cost: int = 0
 
 
 @dataclass(frozen=True)
@@ -154,8 +155,11 @@ class ArtifactPack:
                            for field in ("quality", "color", "base_level"))):
                 raise ValueError("Artifact requires a minimum level, quality, color and base level")
             if (material := row.get("upgrade_material")) is not None:
-                if (bag is None or not isinstance(material, dict) or material.keys() != {"item_id", "quantity"}
-                        or not all(map(positive_item_integer, material.values()))
+                if (bag is None or not isinstance(material, dict)
+                        or material.keys() - {"silver_cost"} != {"item_id", "quantity"}
+                        or not positive_item_integer(material["item_id"]) or not positive_item_integer(material["quantity"])
+                        or type(material.get("silver_cost", 0)) is not int
+                        or not 0 <= material.get("silver_cost", 0) <= MAX_ITEM_INTEGER
                         or material["item_id"] not in bag.items or row["base_level"] == MAX_ITEM_INTEGER):
                     raise ValueError("Artifact upgrade requires a configured Bag item, quantity and an upgradeable level")
                 material = UpgradeMaterial(**material)
@@ -322,15 +326,16 @@ class ArtifactPack:
             WHERE global_active_artifact.pack_pos <> excluded.pack_pos
         """, (role["id"], position)).rowcount == 1
 
-    def upgrade(self, database, role, position):
+    def upgrade(self, database, role, position, *, default_silver):
         """Spend the authored material and persist one base-level increase.
 
         Args:
             database: Connection in the caller's write transaction.
             role: Authenticated character read in the current transaction.
             position: Validated position in the configured pack.
+            default_silver: Balance before the first wallet write.
         Returns:
-            Changed Bag slots and the one-entry update payload, or None on refusal.
+            Changed Bag slots, optional silver balance and pack update, or None on refusal.
         Raises:
             IntegrityError: A Bag or base-level write failed and needs rollback.
         """
@@ -352,6 +357,13 @@ class ArtifactPack:
         if sum(stack.quantity for _, stack in stacks) < material.quantity:
             return None
         changes = {}
+        balance = None
+        if material.silver_cost:
+            current = wallet_balance(database, role_id, SILVER_COIN, default_silver)
+            if current < material.silver_cost:
+                return None
+            balance = current - material.silver_cost
+            save_wallet_balance(database, role_id, SILVER_COIN, balance)
         remaining = material.quantity
         for slot, stack in stacks:
             amount = min(remaining, stack.quantity)
@@ -372,7 +384,8 @@ class ArtifactPack:
             WHERE s.character_id = ? AND p.pack_pos < ?
         """, (role_id, self.capacity)).fetchone()
         equipped = active[0] if active is not None and active[1] in self.artifacts else NO_ARTIFACT
-        return changes, artifact.pack_entry(data_id, position, level) + integer(2, UPDATE_ONE) + integer(3, equipped)
+        update = artifact.pack_entry(data_id, position, level) + integer(2, UPDATE_ONE) + integer(3, equipped)
+        return changes, balance, update
 
     def sync_snapshot(self, database, role_id):
         """Encode a full snapshot of the owned artifact Sync records.

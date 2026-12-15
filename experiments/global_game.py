@@ -5885,14 +5885,20 @@ class GameHandler(BaseRequestHandler):
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-                if role is None or (upgrade := pack.upgrade(database, role, position)) is None:
+                if role is None:
+                    return
+                upgrade = pack.upgrade(
+                    database, role, position, default_silver=self.server.wallet_defaults.get(SILVER_COIN, 0))
+                if upgrade is None:
                     return
         except sqlite3.IntegrityError:
             record("game_artifact_upgrade_rejected", role_id=self.role_id, pack_pos=position)
             return
-        changes, update = upgrade
+        changes, balance, update = upgrade
         record("game_artifact_upgraded", role_id=self.role_id, pack_pos=position)
         self.publish_bag_slots(changes)
+        if balance is not None:
+            self.publish_wallet({SILVER_COIN: balance})
         self.reply(ARTIFACT_PACK, update)
 
     def upgrade_artifact_sync(self, payload):
@@ -10213,7 +10219,9 @@ class GlobalGameServer(ThreadingTCPServer):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.constellation is not None and any(slot.silver_cost for slot in self.constellation.slots.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
-        if self.artifacts is not None and any(artifact.sync_cost for artifact in self.artifacts.artifacts.values()):
+        if self.artifacts is not None and any(
+                artifact.sync_cost or artifact.upgrade_material and artifact.upgrade_material.silver_cost
+                for artifact in self.artifacts.artifacts.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.world_chat_cooldown = world_chat_cooldown
         self.guild_horn = guild_horn or guild_horn_item_id is not None

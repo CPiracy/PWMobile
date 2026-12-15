@@ -4,7 +4,10 @@ from contextlib import closing
 from functools import partial
 import unittest
 
+from global_artifacts import ArtifactPack
 from global_game import GlobalGameServer
+from global_inventory import parse_bag
+from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 import test_global_artifacts as equipment
 
@@ -36,7 +39,26 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
 
     def test_artifact_upgrade_spends_once_and_restores_the_changed_entry(self):
         """Check the normal request, one-entry update, rollback, repeat and re-entry."""
-        factory = partial(GlobalGameServer, artifacts=PROFILE)
+        self.check_upgrade(PROFILE, 0)
+
+    def test_upgrade_price_requires_nonnegative_whole_silver(self):
+        item = str(equipment.FIRST)
+        artifact = PROFILE["artifacts"][item]
+        for cost in (False, -1, 0.1, "5000", 2**64):
+            material = artifact["upgrade_material"] | {"silver_cost": cost}
+            profile = PROFILE | {"artifacts": {item: artifact | {"upgrade_material": material}}}
+            with self.subTest(cost=cost), self.assertRaisesRegex(ValueError, "Artifact upgrade"):
+                ArtifactPack.parse(profile, parse_bag(BAG))
+
+    def test_paid_upgrade_requires_full_balance_and_rolls_back_both_costs(self):
+        item = str(equipment.FIRST)
+        artifacts = PROFILE["artifacts"].copy()
+        material = artifacts[item]["upgrade_material"] | {"silver_cost": 5000}
+        artifacts[item] = artifacts[item] | {"upgrade_material": material}
+        self.check_upgrade(PROFILE | {"artifacts": artifacts}, 5000)
+
+    def check_upgrade(self, profile, price):
+        factory = partial(GlobalGameServer, artifacts=profile)
         serve = partial(self.serve, bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS,
                         game_factory=factory)
         request = integer(1, 0)
@@ -56,6 +78,8 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
                 initial = self.take(client, 11127, repeated=True)
                 self.assertEqual([dict(scalar_fields(entry)) for _, entry in initial[:2]], equipment.PACK)
                 self.take(client, 11606)
+                if price:
+                    self.assertEqual(self.take(client, 12432)[10], 0)
                 self.take(client, 12432)
 
                 client.send(12688, request)
@@ -70,6 +94,15 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
                 self.assertTrue(game.grant_item("local", role, MATERIAL, 4))
                 for _ in range(2):
                     self.take(client, 10408)
+                if price:
+                    with database:
+                        save_wallet_balance(database, role, SILVER_COIN, price - 1)
+                    before = tuple(database.iterdump())
+                    client.send(12503, request)
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(database.iterdump()), before)
+                    with database:
+                        save_wallet_balance(database, role, SILVER_COIN, price + 7)
                 with database:
                     database.execute("""
                         CREATE TRIGGER reject_artifact_upgrade BEFORE INSERT ON global_artifact_levels
@@ -87,6 +120,9 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
                 self.assertEqual((cleared[2], dict(scalar_fields(cleared[3]))[4]), (0, 0))
                 remaining_item = dict(scalar_fields(remaining[3]))
                 self.assertEqual((remaining[2], remaining_item[1], remaining_item[4]), (1, MATERIAL, 1))
+                if price:
+                    self.assertEqual(self.take(client, 12432)[10], 7)
+                    self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 7)
                 update = self.take(client, 11127, repeated=True)
                 self.assertEqual(update[0][0], 1)
                 self.assertEqual(dict(scalar_fields(update[0][1])), upgraded)
@@ -110,4 +146,6 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
                 self.assertEqual(snapshot[2:], [(2, 0), (3, 0), (4, 4)])
                 self.take(client, 11606)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), remaining_item)
+                if price:
+                    self.assertEqual(self.take(client, 12432)[10], 7)
                 self.take(client, 12432)

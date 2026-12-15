@@ -119,12 +119,15 @@ class MountSpiritTest(unittest.TestCase):
             for level in (29, 30):
                 with closing(web.connect()) as database, database:
                     database.execute("UPDATE global_role_stats SET level=? WHERE character_id=?", (level, role))
-                client.send(11257, MISSION)
-                self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10482]))[2], int(level == 30))
+                client.send(11257, example_body(11257, "mount_spirit"))
+                case = "accepted" if level == 30 else "below_level"
+                self.assertEqual(dict(self.replies(client))[10482], example_body(10482, case))
             client.send(11280, integer(1, 9308))
             self.assertNotIn(11906, dict(self.replies(client)))
-            client.send(12895, MISSION)
-            sync = dict(self.replies(client))[10397]
+            client.send(12895, example_body(12895, "mount_spirit"))
+            earned = dict(self.replies(client))
+            self.assertEqual(earned[12550], example_body(12550, "turned_in"))
+            sync = earned[10397]
             self.assertEqual(sync, example_body(10397, "earned"))
             roster = dict(scalar_fields(sync))
             self.assertEqual((roster[1], roster[3]), (0, 0))
@@ -133,8 +136,10 @@ class MountSpiritTest(unittest.TestCase):
             self.assertEqual([v for k, v in scalar_fields(roster[2]) if k == 18], [1007, NONE, NONE])
             self.assertIn(81, fairy)
             guid = fairy[1]
-            client.send(12895, MISSION)
-            self.assertNotIn(10397, dict(self.replies(client)))
+            client.send(12895, example_body(12895, "mount_spirit"))
+            duplicate = dict(self.replies(client))
+            self.assertEqual(duplicate[12550], example_body(12550, "duplicate"))
+            self.assertNotIn(10397, duplicate)
             client.send(11280, example_body(11280, "fight"))
             self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "fighting"))
             for invalid in (b"", b"\x08\x80", integer(1, guid + 1), integer(1, NONE) * 2, integer(2, NONE)):

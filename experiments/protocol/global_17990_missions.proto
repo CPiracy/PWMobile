@@ -35,3 +35,25 @@ message MissionAbandonResult {
   optional int32 mission_id = 1;
   optional int32 result = 2;
 }
+
+// CG_MISSION_ACCEPT (11257).
+message AcceptMission {
+  optional int32 mission_id = 1;
+}
+
+// GC_MISSION_ACCEPT_RET (10482).
+message AcceptMissionResult {
+  optional Mission mission = 1;
+  optional int32 result = 2;
+}
+
+// CG_MISSION_COMMIT (12895).
+message CommitMission {
+  optional int32 mission_id = 1;
+}
+
+// GC_MISSION_COMMIT_RET (12550).
+message CommitMissionResult {
+  optional int32 mission_id = 1;
+  optional int32 result = 2;
+}

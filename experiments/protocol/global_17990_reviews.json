@@ -242,13 +242,26 @@
       "selected_hue_house_example": "local"
     }
   },
+  "11257": {
+    "criteria": ["23.1"],
+    "cases": {"mount_spirit": "local"}
+  },
+  "12895": {
+    "criteria": ["23.1"],
+    "cases": {"mount_spirit": "local"},
+    "client_observations": {"mount_spirit": "character-progression-paths.md#mount-spirit-у-albus-на-локальном-сервере"}
+  },
   "10086": {
-    "criteria": ["76.2"],
+    "criteria": ["23.1", "76.2"],
     "cases": {"open": "local"}
   },
   "11280": {
-    "criteria": ["76.2"],
-    "cases": {"fight": "local", "recall": "local"}
+    "criteria": ["23.2"],
+    "cases": {"fight": "local", "recall": "local"},
+    "client_observations": {
+      "fight": "character-progression-paths.md#mount-spirit-у-albus-на-локальном-сервере",
+      "recall": "character-progression-paths.md#mount-spirit-у-albus-на-локальном-сервере"
+    }
   },
   "10053": {
     "criteria": [

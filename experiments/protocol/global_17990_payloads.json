@@ -738,6 +738,56 @@
       }
     }
   },
+  "11257": {
+    "message": "AcceptMission",
+    "direction": "client_to_server",
+    "cases": {
+      "mount_spirit": {"body_hex": ["08 8a 04"], "fields": {"mission_id": 522}}
+    }
+  },
+  "10482": {
+    "message": "AcceptMissionResult",
+    "direction": "server_to_client",
+    "cases": {
+      "below_level": {"body_hex": ["10 00"], "fields": {"result": 0}},
+      "accepted": {
+        "body_hex": [
+          "0a 2f 08 8a 04 10 01",
+          "1a 0c 08 01 10 00 10 00 10 00 10 00 10 00",
+          "1a 0c 08 00 10 00 10 00 10 00 10 00 10 00",
+          "1a 0c 08 00 10 00 10 00 10 00 10 00 10 00",
+          "10 01"
+        ],
+        "fields": {
+          "mission": {
+            "mission_id": 522,
+            "target_count": 1,
+            "targets": [
+              {"state": 1, "parameters": [0, 0, 0, 0, 0]},
+              {"state": 0, "parameters": [0, 0, 0, 0, 0]},
+              {"state": 0, "parameters": [0, 0, 0, 0, 0]}
+            ]
+          },
+          "result": 1
+        }
+      }
+    }
+  },
+  "12895": {
+    "message": "CommitMission",
+    "direction": "client_to_server",
+    "cases": {
+      "mount_spirit": {"body_hex": ["08 8a 04"], "fields": {"mission_id": 522}}
+    }
+  },
+  "12550": {
+    "message": "CommitMissionResult",
+    "direction": "server_to_client",
+    "cases": {
+      "turned_in": {"body_hex": ["08 8a 04 10 01"], "fields": {"mission_id": 522, "result": 1}},
+      "duplicate": {"body_hex": ["08 8a 04 10 00"], "fields": {"mission_id": 522, "result": 0}}
+    }
+  },
   "12918": {
     "message": "MissionAbandon",
     "direction": "client_to_server",

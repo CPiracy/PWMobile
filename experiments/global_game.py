@@ -139,11 +139,11 @@ from global_inventory import (
     AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_MANUAL_PAGES, AUTO_USE_PAPERCLIP, AUTO_USE_RANK_ONE,
     AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_TALISMAN_SHARDS,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
-    EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
+    EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, FESTIVAL_SCHEMA, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, backpack_sort_request, consume_item_stack, consume_restorative, cooldown_message, item_for_use,
-    item_message, item_use_arguments,
+    exchange_festival_item, item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_stacks, move_bag_stack, owned_bag_stack, parse_bag, positive_item_integer,
     reserve_bag_guids, resize_message, reward_box_exchange_arguments, sort_bag, spend_material, split_stack,
     stack_request_guid,
@@ -10636,6 +10636,8 @@ class GlobalGameServer(ThreadingTCPServer):
             ).fetchone() is not None
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
+                if self.bag.festival:
+                    database.execute(FESTIVAL_SCHEMA)
                 database.execute(global_auto_sell.SCHEMA)
                 database.execute(global_study_bag.SCHEMA)
                 if self.constellation is not None:
@@ -14500,7 +14502,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if receipt["command"] != command:
                     raise RuleError("request_id_reused", 409)
                 return json.loads(receipt["response"])
-            if action == "move":
+            if action == "exchange":
+                changes = exchange_festival_item(database, role_id, self.bag, self.world.clock(), *arguments)
+            elif action == "move":
                 changes = move_bag_stack(database, role_id, self.bag, *arguments)
             elif action == "split":
                 changes = split_stack(database, role_id, self.bag, *arguments)

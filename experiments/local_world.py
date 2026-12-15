@@ -497,6 +497,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             guid, destination_guid = body.get("guid"), body.get("destination_guid")
             quantity, destination_slot = body.get("quantity"), body.get("destination_slot")
             arguments = {
+                "exchange": ("run_id", "item_id"),
                 "move": ("guid", "destination_slot"),
                 "split": ("guid", "quantity", "destination_slot"),
                 "merge": ("guid", "destination_guid"),
@@ -505,7 +506,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             fields = arguments.get(action) if isinstance(action, str) else None
             if (fields is None or body.keys() != {"action", "request_id", *fields}
                     or not isinstance(key, str) or not campaign.ID_PATTERN.fullmatch(key)
-                    or (action != "sort" and (type(guid) is not int or not 0 < guid <= MAX_BAG_GUID))
+                    or (action == "exchange" and not all(positive_item_integer(body[k]) for k in fields))
+                    or (action not in ("sort", "exchange") and (type(guid) is not int or not 0 < guid <= MAX_BAG_GUID))
                     or (action == "merge" and (type(destination_guid) is not int
                                                or not 0 < destination_guid <= MAX_BAG_GUID))
                     or (action == "split" and not positive_item_integer(quantity))

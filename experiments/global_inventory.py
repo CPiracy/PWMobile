@@ -177,6 +177,77 @@ class RewardBox:
     choices: tuple[int, int]
 
 
+FESTIVAL_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_festival_exchanges (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        run_id INTEGER NOT NULL,
+        item_id INTEGER NOT NULL,
+        count INTEGER NOT NULL CHECK (count > 0),
+        PRIMARY KEY (character_id, run_id, item_id)
+    )
+"""
+
+
+@dataclass(frozen=True)
+class Festival:
+    run_id: int
+    starts_at: int
+    ends_at: int
+    offers: dict[int, tuple[int, dict[int, int]]]
+
+
+def parse_festival(config, items):
+    """Validate a timed exchange using catalog items and per-reward limits."""
+    if (not isinstance(config, dict) or config.keys() - {"limit"} != {"run_id", "starts_at", "ends_at", "offers"}
+            or not positive_item_integer(config["run_id"]) or not positive_item_integer(config.get("limit", 10))
+            or type(config["starts_at"]) is not int or type(config["ends_at"]) is not int
+            or not 0 <= config["starts_at"] < config["ends_at"] < 2**53):
+        raise ValueError("Invalid festival run")
+
+    def catalog_entries(entries):
+        if not isinstance(entries, dict) or not entries:
+            raise ValueError("Expected festival item entries")
+        for key, value in entries.items():
+            if (not isinstance(key, str) or not key.isascii() or not key.isdecimal()
+                    or str(int(key)) != key or int(key) not in items):
+                raise ValueError("Unknown festival item")
+            yield int(key), value
+
+    offers = {}
+    for item, offer in catalog_entries(config["offers"]):
+        if not isinstance(offer, dict) or offer.keys() - {"limit"} != {"materials"}:
+            raise ValueError("Invalid festival offer")
+        limit = offer.get("limit", config.get("limit", 10))
+        materials = dict(catalog_entries(offer["materials"]))
+        if (item in materials or not positive_item_integer(limit)
+                or not all(map(positive_item_integer, materials.values()))):
+            raise ValueError("Invalid festival recipe or limit")
+        offers[item] = limit, materials
+    return Festival(config["run_id"], config["starts_at"], config["ends_at"], offers)
+
+
+def exchange_festival_item(database, role_id, bag, now, run_id, item_id):
+    """Redeem one offer inside the inventory transaction. Roll back on refusal."""
+    run = bag.festival
+    if not run or run_id != run.run_id or not run.starts_at <= now < run.ends_at or item_id not in run.offers:
+        return None
+    limit, materials = run.offers[item_id]
+    saved = database.execute("""
+        INSERT INTO global_festival_exchanges (character_id, run_id, item_id, count) VALUES (?, ?, ?, 1)
+        ON CONFLICT (character_id, run_id, item_id) DO UPDATE SET count = count + 1 WHERE count < ?
+    """, (role_id, run_id, item_id, limit))
+    if saved.rowcount != 1:
+        return None
+    changes = {}
+    for material, count in materials.items():
+        spent = spend_material(database, role_id, material, count)
+        if spent is None:
+            return None
+        changes.update(spent)
+    grant = add_items(database, role_id, bag, item_id, 1)
+    return None if grant is None else changes | grant
+
+
 @dataclass(frozen=True)
 class BagProfile:
     slots: int
@@ -192,6 +263,7 @@ class BagProfile:
     physical_attack_base: tuple[int, int] | None = None
     reward_box: RewardBox | None = None
     auto_sell: dict[int, dict[int, tuple[int, int]]] = field(default_factory=dict)
+    festival: Festival | None = None
 
 
 @dataclass(frozen=True)
@@ -227,7 +299,7 @@ def parse_bag(config):
     """
     if config is None or isinstance(config, BagProfile):
         return config
-    optional = {"refinement", "chat_frame", "container", "gem_socket", "reward_box", "auto_sell"}
+    optional = {"refinement", "chat_frame", "container", "gem_socket", "reward_box", "auto_sell", "festival"}
     if not isinstance(config, dict) or config.keys() - optional != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
@@ -327,6 +399,7 @@ def parse_bag(config):
     return BagProfile(config["slots"], items, equipment=equipment, refinement=refinement, chat_frame=chat_frame,
                       mount_skins_enabled=any(item.mount_skin for item in items.values()), container=container,
                       mount_ids_by_fashion=mount_ids_by_fashion, gem_socket=gem_socket, reward_box=reward_box,
+                      festival=parse_festival(config["festival"], items) if "festival" in config else None,
                       auto_sell=parse_sale_prices(config.get("auto_sell", {}), items))
 
 

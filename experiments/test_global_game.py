@@ -9741,6 +9741,99 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.account_storage_request(web, owner, role)[0], 404)
             self.assertEqual(request(web.server_port, "GET", inventory_path, owner), (200, all_items))
 
+    def test_festival_exchange_preserves_materials_and_limits_each_role_per_run(self):
+        items = {str(i): {"max_stack": 10 if i in (1, 2) else 1, "bound": True} for i in range(1, 6)}
+        run = {"run_id": 41, "starts_at": 100, "ends_at": 200,
+               "offers": {"3": {"materials": {"1": 2, "2": 1}, "limit": 1}}}
+        bag = {"slots": 4, "items": items, "festival": run, "reward_box": {"item_id": 3, "choices": [4, 5]}}
+        command = {"action": "exchange", "request_id": "first", "run_id": 41, "item_id": 3}
+
+        def redeem(role, **changes):
+            return request(web.server_port, "POST", f"/characters/{role}/inventory", owner, command | changes)
+
+        with self.serve(bag=bag) as (web, game):
+            owner, _ = self.ticket(web, TEST_KEY)
+            web.clock = lambda: 99
+            roles = [game.create_role("local", name, {2: 0, 3: 1}, [])["id"] for name in ("Buyer", "Other")]
+            for role in roles:
+                self.assertTrue(game.grant_item("local", role, 1, 5))
+                self.assertTrue(game.grant_item("local", role, 2, 2))
+            role = roles[0]
+            self.assertEqual(redeem(role)[0], 409)
+            web.clock = lambda: 100
+            self.assertEqual(redeem(role, item_id=True)[0], 400)
+            self.assertEqual(redeem(role, run_id=42)[0], 409)
+            for actor in roles:
+                code, receipt = redeem(actor)
+                self.assertEqual(code, 200)
+                self.assertEqual([(i["item_id"], i["quantity"]) for i in receipt["items"]], [(1, 3), (2, 1), (3, 1)])
+                self.assertEqual(redeem(actor), (code, receipt))
+                self.assertEqual(redeem(actor, request_id="second")[0], 409)
+            self.assertEqual(redeem(role, item_id=4)[0], 409)
+
+        with self.serve(bag=bag) as (web, game):
+            owner, _ = self.ticket(web, TEST_KEY)
+            web.clock = lambda: 199
+            self.assertEqual(redeem(role, request_id="second")[0], 409)
+            web.clock = lambda: 200
+            self.assertEqual(redeem(role, request_id="after")[0], 409)
+            self.assertEqual(redeem(role)[0], 200)
+
+        run.update(run_id=42, starts_at=200, ends_at=300)
+        with self.serve(bag=bag) as (web, game):
+            owner, _ = self.ticket(web, TEST_KEY)
+            web.clock = lambda: 200
+            self.assertEqual(redeem(role, request_id="old")[0], 409)
+            code, state = redeem(role, run_id=42, request_id="new")
+            self.assertEqual(code, 200)
+            self.assertEqual(sorted((i["item_id"], i["quantity"]) for i in state["items"]), [(1, 1), (3, 1), (3, 1)])
+
+    def test_festival_exchange_rolls_back_partial_cost_and_delivers_a_selectable_box(self):
+        items = {str(i): {"max_stack": 10 if i in (1, 2) else 1, "bound": True} for i in range(1, 6)}
+        bag = {"slots": 2, "items": items, "reward_box": {"item_id": 3, "choices": [4, 5]},
+               "festival": {"run_id": 42, "starts_at": 1, "ends_at": 200, "limit": 1,
+                            "offers": {"3": {"materials": {"1": 2, "2": 1}}}}}
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            web.clock = lambda: 100
+            role = game.create_role("local", "Packer", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, 1, 3))
+            token, _ = self.ticket(web, TEST_KEY)
+            path = f"/characters/{role}/inventory"
+            command = {"action": "exchange", "request_id": "retry", "run_id": 42, "item_id": 3}
+
+            def refuse():
+                before = request(web.server_port, "GET", path, token)
+                self.assertEqual(request(web.server_port, "POST", path, token, command)[0], 409)
+                self.assertEqual(request(web.server_port, "GET", path, token), before)
+
+            refuse()
+            self.assertTrue(game.grant_item("local", role, 2, 2))
+            refuse()
+            bag["slots"] = 3
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            web.clock = lambda: 100
+            token, _ = self.ticket(web, TEST_KEY)
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_festival_receipt BEFORE INSERT ON global_bag_split_receipts
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            before = request(web.server_port, "GET", path, token)
+            self.assertEqual(request(web.server_port, "POST", path, token, command)[0], 503)
+            self.assertEqual(request(web.server_port, "GET", path, token), before)
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_festival_receipt")
+            code, state = request(web.server_port, "POST", path, token, command)
+            self.assertEqual(code, 200)
+            box = next(item for item in state["items"] if item["item_id"] == 3)
+            with self.gem_socket_client(web, game, role) as (token, client, slots):
+                client.send(10215, integer(1, box["guid"]) + integer(2, 1) + integer(3, 1))
+                self.take(client, 10408)
+                self.flush_commands(client)
+                _, result = request(web.server_port, "GET", path, token)
+                self.assertEqual([(i["item_id"], i["quantity"]) for i in result["items"]], [(1, 1), (2, 1), (5, 1)])
+
     def test_owned_inventory_splits_into_an_empty_slot_and_replays_after_restart(self):
         """Keep both stack identities and prevent a delayed duplicate split."""
         bag = {"slots": 3, "items": {"78020": {"max_stack": 10, "bound": False},

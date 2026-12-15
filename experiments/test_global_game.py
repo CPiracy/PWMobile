@@ -22494,7 +22494,9 @@ class GlobalGameTest(unittest.TestCase):
                 with enter(web, game, defeat_position, 0, 56) as client:
                     client.send(10483, pickup)
                     self.assertEqual(self.take(client, 12749), {1: drop_id, 2: 1})
-                    for invalid in (integer(1, 4), recover + integer(2, 1)):
+                    for invalid in (integer(1, 4), example_body(12399, "city_by_impact_synthetic"),
+                                    integer(2, 0), recover * 2, recover + integer(2, 0) * 2,
+                                    recover + integer(3, 0), recover + bytes([16, 128])):
                         client.send(12399, invalid)
                         self.flush_commands(client)
                     with closing(web.connect()) as database, database:
@@ -22548,7 +22550,7 @@ class GlobalGameTest(unittest.TestCase):
                 "starting_balances": {"0": 499}, "offers": {
                     "62": {"item_id": 6000, "buy_currency": 0, "buy_price": 7, "sell_currency": 0, "sell_price": 1},
                 }}
-        onsite = integer(1, 0)
+        onsite = example_body(12399, "onsite")
         serve = partial(self.serve, scene, shop=shop, bag=HEALING_BAG, starting_stats=LAB_STARTING_STATS)
 
         def acknowledge(client, hp, mp, silver):
@@ -22603,7 +22605,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.read_scene(replacement, role, class_id=scene.class_id), defeat_position)
             acknowledge(replacement, 0, 7, 1100)
 
-            replacement.send(12399, onsite)
+            replacement.send(12399, example_body(12399, "onsite_without_impact_synthetic"))
             revived = self.take(replacement, 12643)
             self.assertEqual(revived[1], role)
             self.assertEqual(tuple(struct.unpack("<f", revived[tag])[0] for tag in (2, 3, 4)), defeat_position)

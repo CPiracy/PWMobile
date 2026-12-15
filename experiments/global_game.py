@@ -90,7 +90,7 @@ from global_combat import (
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, PreparedAttack, SharedSpawn,
     apply_attack, attack_arguments, attack_is_ready, ball_skill_action,
     initialize_shared_spawns, known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health,
-    parse_combat, practice_skill_upgrade_argument, remove_due_shared_corpses, reset_practice_skill_ranks,
+    parse_combat, practice_skill_upgrade_argument, recovery_type, remove_due_shared_corpses, reset_practice_skill_ranks,
     restore_due_shared_spawns,
     save_practice_skill_learn, save_practice_skill_rank, shared_defeat_count, shared_spawn_rooms_due,
     skill_bar_arguments, skill_bar_message, skill_bar_slots, skill_result_message, target_free_skill_id,
@@ -299,10 +299,8 @@ PRACTICE_BATTLE_RESULT = 10943
 PRACTICE_BATTLE_NO_WINNER = -1
 PRACTICE_BATTLE_SECONDS = 900
 PRACTICE_RECOVERY_REQUEST = 12399
-PRACTICE_RECOVERY_ONSITE = integer(1, 0)
 PRACTICE_RECOVERY_SILVER = 500
 PRACTICE_RECOVERY_RESULT = 12643
-PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
 NPC_RECOVERY_REQUEST = 10531
 AUTO_COMBAT_UPDATE = 11214
 TELEPORT_IN_SCENE = 11800
@@ -2780,10 +2778,10 @@ class GameHandler(BaseRequestHandler):
         if message == PRACTICE_RECOVERY_REQUEST:
             if not (self.scene_acknowledged and not self.role_selection_pending and self.scene.practice_recovery):
                 return
-            payload = transform(body, self.nonce)
-            onsite = payload == PRACTICE_RECOVERY_ONSITE
-            if not onsite and payload not in PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS:
+            mode = recovery_type(transform(body, self.nonce))
+            if mode is None:
                 return
+            onsite = mode == 0
             recovered = self.server.recover_practice_role(self.account.id, self.role_id, self.scene, onsite=onsite)
             if recovered is None:
                 return

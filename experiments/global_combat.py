@@ -592,6 +592,24 @@ def skill_bar_arguments(payload):
         return slot, skill, bool(change_all)
 
 
+def recovery_type(payload):
+    """Read an ordinary practice revival with an absent or false impact flag.
+
+    Args:
+        payload: Encoded recovery request.
+
+    Returns:
+        The recovery type, or None for unsupported modes or invalid fields.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == len(values) and values.get(1) in (0, 2, 5) and values.get(2, 0) == 0:
+        return values[1]
+
+
 def practice_skill_upgrade_argument(payload):
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))

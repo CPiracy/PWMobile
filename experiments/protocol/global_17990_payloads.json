@@ -585,6 +585,18 @@
     "message": "AskRelive",
     "direction": "client_to_server",
     "cases": {
+      "onsite": {
+        "body_hex": ["08 00"],
+        "fields": {"type": 0}
+      },
+      "onsite_without_impact_synthetic": {
+        "body_hex": ["08 00 10 00"],
+        "fields": {"type": 0, "is_relive_by_impact": false}
+      },
+      "city_by_impact_synthetic": {
+        "body_hex": ["08 02 10 01"],
+        "fields": {"type": 2, "is_relive_by_impact": true}
+      },
       "city_relive_synthetic": {
         "body_hex": ["08 02"],
         "fields": {

@@ -155,6 +155,9 @@
       13
     ],
     "cases": {
+      "onsite": "local",
+      "onsite_without_impact_synthetic": "local",
+      "city_by_impact_synthetic": "rejected",
       "city_relive_synthetic": "local",
       "near_relive_synthetic": "partial"
     }

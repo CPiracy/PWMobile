@@ -4,7 +4,7 @@ from functools import partial
 import unittest
 from unittest.mock import call, patch
 
-from global_combat import parse_combat
+from global_combat import VictoryDropPool, parse_combat
 from global_game import GlobalGameServer, Scene, SceneNpc
 from global_inventory import BagItem, BagProfile
 from global_wire import integer, scalar_fields
@@ -23,13 +23,14 @@ class VictoryDropPoolTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice_fixture.GlobalPracticeTest.replies
 
-    def test_each_committed_defeat_selects_one_outcome_and_keeps_saved_loot(self):
+    def test_independent_victory_rolls_create_distinct_loot_objects_once(self):
+        """Keep repeated item rolls separate and persist them across restart."""
         scene_id, first, second, third, skill, ore, fiber = range(9370, 9377)
         actors = first, second, third
         scene = Scene(scene_id, (0, 0, 0), npcs=tuple(SceneNpc(actor, actor + 10, (1, 0, 0), 1, 2)
                                                     for actor in actors))
         shared_pool = {"entries": [{"item_id": ore, "quantity": 2, "weight": 2},
-                                   {"item_id": fiber, "quantity": 1, "weight": 3}], "no_drop_weight": 5}
+                                   {"item_id": fiber, "quantity": 1, "weight": 3}], "no_drop_weight": 5, "rolls": 3}
         smaller_pool = {"entries": [{"item_id": fiber, "quantity": 2, "weight": 1}], "no_drop_weight": 2}
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
@@ -59,7 +60,7 @@ class VictoryDropPoolTest(unittest.TestCase):
 
         with serve() as (web, game):
             with (patch("local_world.time", lambda: now), patch("global_game.time_ns", lambda: now * 1_000_000_000),
-                  patch("global_combat.randrange", side_effect=[0, 2, 2]) as draw,
+                  patch("global_combat.randrange", side_effect=[0, 5, 1, 5, 8, 9, 0]) as draw,
                   self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
                 self.take(client, 10003)
                 role = self.create(client, "PoolRoute")
@@ -71,19 +72,16 @@ class VictoryDropPoolTest(unittest.TestCase):
                 self.assertCountEqual(visible, actors)
                 self.assertEqual(drops(view), [])
                 won_drops = []
-                for actor, expected in zip(actors, ((ore, 2), (fiber, 1), None), strict=True):
+                for actor, expected in zip(actors, ([(ore, 2), (ore, 2)], [], [(fiber, 2)]), strict=True):
                     result = attack(client, actor)
                     self.assertEqual(dict(scalar_fields(dict(result)[11468])), {1: 2})
                     found = drops(result)
-                    if expected is None:
-                        self.assertEqual(found, [])
-                    else:
-                        drop, = found
-                        self.assertEqual((drop[2], drop[3], drop[8]), (role, *expected))
-                        won_drops.append(drop)
+                    self.assertEqual([(drop[3], drop[8]) for drop in found], expected)
+                    self.assertTrue(all(drop[2] == role for drop in found))
+                    won_drops.extend(found)
                     now += 1
-                self.assertEqual(draw.call_args_list, [call(10), call(10), call(3)])
-                self.assertEqual(len({drop[1] for drop in won_drops}), 2)
+                self.assertEqual(draw.call_args_list, [call(10)] * 6 + [call(3)])
+                self.assertEqual(len({drop[1] for drop in won_drops}), 3)
 
         with (patch("local_world.time", lambda: now), serve() as (web, game),
               self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
@@ -100,12 +98,16 @@ class VictoryDropPoolTest(unittest.TestCase):
             for actor in actors:
                 self.assertNotIn(10639, dict(attack(client, actor)))
             draw.assert_not_called()
-            for drop, bound in zip(won_drops, (1, 0), strict=True):
+            for drop, bound, quantity in zip(won_drops, (1, 1, 0), (2, 4, 2), strict=True):
                 client.send(10483, integer(1, drop[1]))
                 picked = dict(self.replies(client))
                 self.assertEqual(dict(scalar_fields(picked[12749])), {1: drop[1], 2: 0})
                 item = dict(scalar_fields(dict(scalar_fields(picked[10408]))[3]))
-                self.assertEqual((item[1], item[3], item[4]), (drop[3], bound, drop[8]))
+                self.assertEqual((item[1], item[3], item[4]), (drop[3], bound, quantity))
+                client.send(10483, integer(1, drop[1]))
+                repeated = dict(self.replies(client))
+                self.assertEqual(dict(scalar_fields(repeated[12749])), {1: drop[1], 2: 1})
+                self.assertNotIn(10408, repeated)
 
     def test_pool_configuration_checks_weights_entries_and_shared_target(self):
         scene = Scene(9370, (0, 0, 0), npcs=(SceneNpc(9371, 9381, (1, 0, 0), 1, 2),))
@@ -140,13 +142,24 @@ class VictoryDropPoolTest(unittest.TestCase):
         _, targets, _ = parse_combat(profile | {"targets": [target | {"victory_drop_pool": drops}]},
                                      {scene.class_id: scene}, {})
         with patch("global_combat.randrange", return_value=0) as draw:
-            reward = targets[scene.class_id, 9371].pick_victory_drop()
+            reward, = targets[scene.class_id, 9371].draw_victory_drops()
         self.assertEqual((reward.item_id, reward.quantity), (9375, 2))
         draw.assert_called_once_with(1)
         _, targets, _ = parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}],
                                                "victory_drop_pools": {"65001": drops}},
                                      {scene.class_id: scene}, {})
         with patch("global_combat.randrange", return_value=0) as draw:
-            reward = targets[scene.class_id, 9371].pick_victory_drop()
+            reward, = targets[scene.class_id, 9371].draw_victory_drops()
         self.assertEqual((reward.item_id, reward.quantity), (9375, 2))
         draw.assert_called_once_with(1)
+
+    def test_pool_roll_count_accepts_only_integers_in_range(self):
+        """Accept both boundaries and reject out-of-range or non-integer counts."""
+        profile = {"entries": [{"item_id": 9375, "quantity": 2, "weight": 1}]}
+        for rolls in (0, -1, 101, True, False, 2.0, "2", None):
+            with self.subTest(rolls=rolls), self.assertRaisesRegex(ValueError, "roll"):
+                VictoryDropPool.parse(profile | {"rolls": rolls})
+        for rolls in (1, 100):
+            with self.subTest(rolls=rolls):
+                self.assertEqual(VictoryDropPool.parse(profile | {"rolls": rolls}).rolls, rolls)
+        self.assertEqual(VictoryDropPool.parse(profile).rolls, 1)

@@ -12645,9 +12645,9 @@ class GlobalGameServer(ThreadingTCPServer):
             drops = []
             for actor in defeated:
                 if (shared_target := shared.get(actor.server_id)) is not None:
-                    if (reward := shared_target.pick_victory_drop()) is not None:
+                    owner, party_id = owners.get(actor.server_id, (role_id, None))
+                    for reward in shared_target.draw_victory_drops():
                         item = self.bag.items[reward.item_id]
-                        owner, party_id = owners.get(actor.server_id, (role_id, None))
                         drop = place_ground_drop(database, owner, scene, reward.item_id, item.pickup_bound,
                                                  reward.quantity, actor.position, party_id=party_id)
                         if drop is None:

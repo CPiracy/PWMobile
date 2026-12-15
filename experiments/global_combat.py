@@ -160,36 +160,56 @@ class VictoryDrop:
 
 @dataclass(frozen=True)
 class VictoryDropPool:
-    """Select at most one authored ground reward for a defeated target."""
+    """Describe independent weighted ground rewards for one defeat."""
 
     entries: tuple[tuple[int, VictoryDrop], ...]
     no_drop_weight: int
+    rolls: int = 1
 
     @classmethod
     def parse(cls, profile):
-        """Validate the weighted item entries and optional empty outcome."""
-        if (not isinstance(profile, dict) or profile.keys() - {"no_drop_weight"} != {"entries"}
+        """Load a weighted pool with an optional empty outcome and roll count.
+
+        Args:
+            profile: Authored dictionary describing the pool.
+
+        Returns:
+            The validated pool, with one roll when the count is omitted.
+
+        Raises:
+            ValueError: The pool definition, weights or roll count are invalid.
+        """
+        if (not isinstance(profile, dict) or profile.keys() - {"no_drop_weight", "rolls"} != {"entries"}
                 or not isinstance(profile["entries"], list) or not profile["entries"]):
             raise ValueError("A victory drop pool requires item entries")
         no_drop_weight = profile.get("no_drop_weight", 0)
         if type(no_drop_weight) is not int or not 0 <= no_drop_weight <= MAX_ITEM_INTEGER:
             raise ValueError("Invalid empty victory drop weight")
+        rolls = profile.get("rolls", 1)
+        if type(rolls) is not int or not 1 <= rolls <= 100:
+            raise ValueError("A victory drop pool requires an integer roll count from 1 to 100")
         entries = []
         for entry in profile["entries"]:
             if (not isinstance(entry, dict) or entry.keys() != {"item_id", "quantity", "weight"}
                     or not all(map(positive_item_integer, entry.values()))):
                 raise ValueError("A victory drop pool entry requires a positive item, quantity and weight")
             entries.append((entry["weight"], VictoryDrop(entry["item_id"], entry["quantity"])))
-        return cls(tuple(entries), no_drop_weight)
+        return cls(tuple(entries), no_drop_weight, rolls)
 
-    def pick(self):
-        """Draw one item, with any remaining weight reserved for no reward."""
-        roll = randrange(sum(weight for weight, _ in self.entries) + self.no_drop_weight)
-        for weight, drop in self.entries:
-            if roll < weight:
-                return drop
-            roll -= weight
-        return None
+    def draw(self):
+        """Draw the configured number of independent rolls with replacement.
+
+        Yields:
+            One ground reward per successful roll, skipping empty outcomes.
+        """
+        total_weight = sum(weight for weight, _ in self.entries) + self.no_drop_weight
+        for _ in range(self.rolls):
+            roll = randrange(total_weight)
+            for weight, drop in self.entries:
+                if roll < weight:
+                    yield drop
+                    break
+                roll -= weight
 
 
 @dataclass(frozen=True)
@@ -212,9 +232,16 @@ class CombatTarget:
             return tuple(drop for _, drop in self.victory_drop_pool.entries)
         return (self.victory_drop,) if self.victory_drop is not None else ()
 
-    def pick_victory_drop(self):
-        """Resolve the item outcome for a single victory."""
-        return self.victory_drop_pool.pick() if self.victory_drop_pool is not None else self.victory_drop
+    def draw_victory_drops(self):
+        """Resolve this target's ground loot for one victory.
+
+        Yields:
+            Each ground reward as a separate stack, including repeated items.
+        """
+        if self.victory_drop_pool is not None:
+            yield from self.victory_drop_pool.draw()
+        elif self.victory_drop is not None:
+            yield self.victory_drop
 
     def wire_id(self, actor_id, generation):
         """Return the outward ID of one life without reusing IDs in this slot.

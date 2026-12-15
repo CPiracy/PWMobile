@@ -110,11 +110,12 @@ def dispatch_sites(source, names):
     return sites
 
 
-def literal_sends(paths):
+def literal_sends(paths, example_sites=None):
     """Find literal message numbers sent by tests without inferring success.
 
     Args:
         paths: Python test files.
+        example_sites: Optional output mapping for direct example sends by ID and case.
 
     Returns:
         Locations of explicit send calls grouped by numeric request ID.
@@ -128,7 +129,15 @@ def literal_sends(paths):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "send" and node.args
                     and isinstance(node.args[0], ast.Constant) and type(node.args[0].value) is int):
-                result.setdefault(node.args[0].value, []).append(f"{path.name}:{node.lineno}")
+                number = node.args[0].value
+                location = f"{path.name}:{node.lineno}"
+                result.setdefault(number, []).append(location)
+                if example_sites is None or len(node.args) != 2:
+                    continue
+                match node.args[1]:
+                    case ast.Call(func=ast.Name(id="example_body"), keywords=[],
+                                  args=[ast.Constant(value=int(key)), ast.Constant(value=str(case_name))]) if key == number:
+                        example_sites.setdefault(number, {}).setdefault(case_name, []).append(location)
     return result
 
 
@@ -144,7 +153,7 @@ def has_research_heading(link):
     return any(title.lower().replace(" ", "-") == anchor for title in headings)
 
 
-def inventory(commands, sites, sends, fixtures, variants=None):
+def inventory(commands, sites, sends, fixtures, variants=None, *, example_sites=None):
     """Join independent sources without assigning gameplay completion.
 
     Args:
@@ -153,6 +162,7 @@ def inventory(commands, sites, sends, fixtures, variants=None):
         sends: Locations of test sends by numeric ID.
         fixtures: Protocol examples indexed by decimal string.
         variants: Reviewed case outcomes and related issue numbers.
+        example_sites: Direct test references from literal_sends.
 
     Yields:
         One JSON-compatible record per command.
@@ -187,6 +197,9 @@ def inventory(commands, sites, sends, fixtures, variants=None):
                    scope=review.get("scope", "gameplay" if review else "unknown"), criteria=criteria,
                    dispatch_line=sites.get(number), test_send=number in sends,
                    test_sites=sorted(sends.get(number, [])), issues=sorted(issues),
+                   example_send_sites={case: sorted(locations)
+                                       for case, locations in (example_sites or {}).get(number, {}).items()
+                                       if case in fixture.get("cases", {})},
                    client_observations=review.get("client_observations", {}),
                    variants={case: review.get("cases", {}).get(case, "unchecked")
                              for case in sorted(fixture.get("cases", {}))},
@@ -213,9 +226,11 @@ def main():
     fixtures = json.loads((ROOT / "protocol/global_17990_payloads.json").read_text(encoding="utf-8"))
     validate_directions(commands, responses, fixtures)
     variants = ROOT / "protocol/global_17990_reviews.json"
+    example_sites = {}
+    sends = literal_sends(ROOT.glob("test_*.py"), example_sites)
     rows = list(inventory(commands, {k: v + first - 1 for k, v in sites.items()},
-                          literal_sends(ROOT.glob("test_*.py")), fixtures,
-                          json.loads(variants.read_text(encoding="utf-8"))))
+                          sends, fixtures,
+                          json.loads(variants.read_text(encoding="utf-8")), example_sites=example_sites))
     if args.output:
         args.output.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     incoming = []

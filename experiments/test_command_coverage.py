@@ -73,6 +73,25 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         self.assertEqual(new["test_sites"], [])
         self.assertEqual(new["issues"], [])
 
+    def test_only_direct_matching_example_sends_link_to_cases(self):
+        """Keep dynamic cases, unrelated helpers and mismatched numbers out of case evidence."""
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test_sort.py"
+            path.write_text("""def test_sort():
+    client.send(10562, example_body(10562, "normal"))
+    client.send(10562, example_body(10562, case))
+    client.send(10562, example_body(999, "other"))
+    client.send(10562, different(10562, "other"))
+    client.send(number, example_body(10562, "other"))
+""", encoding="utf-8")
+            examples = {}
+            sends = literal_sends([path], examples)
+        fixtures = {"10562": {"direction": "client_to_server", "cases": {"normal": {}, "other": {}}}}
+        row, = inventory({"CG_SORT": (10562, True, [])}, {}, sends, fixtures, example_sites=examples)
+        self.assertEqual(len(row["test_sites"]), 4)
+        self.assertEqual(row["example_send_sites"], {"normal": ["test_sort.py:2"]})
+        self.assertEqual(row["variants"]["normal"], "unchecked")
+
     def test_command_scope_is_independent_of_dispatch_and_examples(self):
         """Keep unassigned requests separate from intentionally excluded operations."""
         commands = {"CG_ENTRY": (101, True, []), "CG_DISABLED": (102, True, []),

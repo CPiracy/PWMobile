@@ -30,9 +30,46 @@ class TemperBagTest(unittest.TestCase):
         active = artifact | {"initial_sync_level": 1}
         for entries in ({"17": artifact}, {"17": active, "18": active},
                         {"17": active | {"temper": rule | {"capacity": 0}}},
+                        {"17": active | {"temper": rule | {"minimum_server_level": False}}},
                         {"17": active | {"temper": rule | {"item_id": 130618}}}):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 ArtifactPack.parse({"capacity": 4, "artifacts": entries}, bag)
+
+    def test_sort_respects_each_artifacts_world_level_after_restarts(self):
+        profile = {"capacity": 4, "artifacts": {
+            str(data_id): {"minimum_level": 79, "quality": 0, "color": 3, "base_level": 2,
+                           "initial_sync_level": 2, "temper": {"item_id": item, "capacity": 100,
+                                                              "minimum_server_level": minimum}}
+            for data_id, item, minimum in [(17, 130617, 125), (18, 130618, 365)]}}
+        bag = {"slots": 4, "items": {str(item): {"max_stack": 999, "bound": True} for item in (130617, 130618)}}
+        factory = partial(GlobalGameServer, artifacts=profile)
+        sort = integer(1, 0) + integer(2, 1) + integer(3, 15) + integer(4, 0)
+        for level in (None, 124, 125, 364, 365):
+            options = {}
+            if level is not None:
+                options = {"progression": {"1": {"exp_required": 41, "stat_increases": {"max_hp": 11}}},
+                           "level_gate": {"max_auto_level": 1, "server_level": level, "season_prepare_start_level": 2,
+                                          "unlock_time": 100, "required_mission": None}}
+            with (self.subTest(level=level),
+                  self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory,
+                             **options) as (web, game), closing(web.connect()) as db):
+                if level is None:
+                    role = game.create_role("local", "WorldBag", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                    for pos, item in enumerate((130617, 130618)):
+                        self.assertTrue(game.prepare_artifact("local", role, pos, 17 + pos))
+                        self.assertTrue(game.grant_item("local", role, item, 102))
+                    with db:
+                        db.execute("UPDATE global_role_stats SET level = 79")
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.replies(client)
+                    client.send(10276, integer(1, 1))
+                    self.replies(client)
+                    client.send(10562, sort)
+                    self.assertEqual(12789 in dict(self.replies(client)), level in (125, 365))
+                    self.assertEqual({s.item_id: s.quantity for s in load_bag(db, role).values()},
+                                     {130617: 2 if (level or 0) >= 125 else 102, 130618: 2 if level == 365 else 102})
 
     def test_only_owned_artifact_takes_shards_up_to_its_limit(self):
         shard, other = 130617, 130618

@@ -116,7 +116,7 @@ class ArtifactPack:
     capacity: int
     artifacts: dict[int, Artifact]
     acquisitions: dict[int, tuple[int, int]]
-    temper: dict[int, tuple[int, int]]
+    temper: dict[int, tuple[int, int, int]]
 
     @classmethod
     def parse(cls, config, bag):
@@ -172,10 +172,11 @@ class ArtifactPack:
             if "temper" in properties:
                 rule = properties.pop("temper")
                 if (bag is None or sync_level is None or not isinstance(rule, dict)
-                        or rule.keys() != {"item_id", "capacity"} or not all(map(positive_item_integer, rule.values()))
+                        or rule.keys() - {"minimum_server_level"} != {"item_id", "capacity"}
+                        or not all(map(positive_item_integer, rule.values()))
                         or rule["item_id"] not in bag.items or rule["item_id"] in temper):
                     raise ValueError("Temper storage needs a unique bag item, capacity and active Sync record")
-                temper[rule["item_id"]] = (int(key), rule["capacity"])
+                temper[rule["item_id"]] = (int(key), rule["capacity"], rule.get("minimum_server_level", 0))
             acquisition = properties.pop("acquisition_material", None)
             if acquisition is not None:
                 if (bag is None or not isinstance(acquisition, dict)
@@ -195,10 +196,10 @@ class ArtifactPack:
             raise ValueError("An activation item cannot also be a temper shard")
         return cls(config["capacity"], artifacts, acquisitions, temper)
 
-    def store_shards(self, database, role, stack):
+    def store_shards(self, database, role, stack, server_level):
         """Credit shards of an unlocked artifact within the caller's bag transaction."""
-        data_id, limit = self.temper[stack.item_id]
-        if role["level"] < self.artifacts[data_id].minimum_level:
+        data_id, limit, minimum = self.temper[stack.item_id]
+        if server_level < minimum or role["level"] < self.artifacts[data_id].minimum_level:
             return 0
         row = database.execute("""
             SELECT COALESCE(s.quantity, 0) FROM global_artifact_pack p

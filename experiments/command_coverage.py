@@ -141,6 +141,32 @@ def literal_sends(paths, example_sites=None):
     return result
 
 
+def literal_response_checks(paths):
+    """Locate direct comparisons of received bytes with a named response example.
+
+    Args:
+        paths: Python test files.
+
+    Returns:
+        Source locations by literal response number and example name.
+    """
+    checks = {}
+    for path in paths:
+        source = path.read_text(encoding="utf-8-sig")
+        if "take_body" not in source or "example_body" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            match node:
+                case ast.Call(func=ast.Attribute(value=ast.Name(id="self"), attr="assertEqual"), args=[
+                    ast.Call(func=ast.Attribute(value=ast.Name(id="self"), attr="take_body"),
+                             args=[_, ast.Constant(value=int(number))], keywords=[]),
+                    ast.Call(func=ast.Name(id="example_body"), keywords=[],
+                             args=[ast.Constant(value=int(key)), ast.Constant(value=str(name))]),
+                ]) if number == key:
+                    checks.setdefault(number, {}).setdefault(name, []).append(f"{path.name}:{node.lineno}")
+    return checks
+
+
 def has_research_heading(link):
     """Check a local evidence link to a simple Markdown section heading."""
     filename, _, anchor = link.partition("#")
@@ -233,17 +259,22 @@ def main():
                           json.loads(variants.read_text(encoding="utf-8")), example_sites=example_sites))
     if args.output:
         args.output.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    checks = literal_response_checks(ROOT.glob("test_*.py"))
     incoming = []
     for name, (number, handler, fields) in responses.items():
         packet = fixtures.get(str(number), {})
         incoming.append(dict(name=name, id=number, direction="server_to_client", client_handler=handler,
-                             fields=fields, fixture=packet.get("message"), cases=sorted(packet.get("cases", {}))))
+                             fields=fields, fixture=packet.get("message"), cases=sorted(packet.get("cases", {})),
+                             example_check_sites={case: sorted(locations)
+                                                  for case, locations in checks.get(number, {}).items()
+                                                  if case in packet.get("cases", {})}))
     if args.responses_output:
         args.responses_output.write_text(json.dumps(incoming, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print("response IDs", sum(r["id"] is not None for r in incoming),
           "handlers without ID", sum(r["client_handler"] and r["id"] is None for r in incoming),
           "with fixtures", sum(bool(r["fixture"]) for r in incoming),
           "response cases", sum(len(r["cases"]) for r in incoming))
+    print("response examples with direct comparisons", sum(len(r["example_check_sites"]) for r in incoming))
     print("commands", len(rows), "dispatcher IDs", len(sites))
     for key in ("id", "wrapper", "fields", "dispatch_line", "test_send", "fixture"):
         print(key, sum(r[key] is not None and r[key] is not False for r in rows))

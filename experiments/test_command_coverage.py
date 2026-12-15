@@ -11,7 +11,9 @@ from global_combat import practice_skill_upgrade_argument
 from global_homestead import requested_home_function
 from global_inventory import backpack_sort_categories
 from protocol.examples import example_body
-from command_coverage import client_commands, dispatch_sites, inventory, literal_sends, validate_directions
+from command_coverage import (
+    client_commands, dispatch_sites, inventory, literal_response_checks, literal_sends, validate_directions,
+)
 
 
 class CommandCoverageTest(unittest.TestCase):
@@ -91,6 +93,19 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         self.assertEqual(len(row["test_sites"]), 4)
         self.assertEqual(row["example_send_sites"], {"normal": ["test_sort.py:2"]})
         self.assertEqual(row["variants"]["normal"], "unchecked")
+
+    def test_response_checks_require_the_same_literal_opcode_and_direct_payload(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test_balances.py"
+            path.write_text("""def test_balance(self):
+    self.assertEqual(self.take_body(client, 12432), example_body(12432, "vitals"))
+    self.assertEqual(self.take_body(client, 12432), example_body(10044, "season"))
+    self.assertEqual(self.take_body(client, 12432), example_body(12432, name))
+    self.assertEqual(self.take(client, 12432), example_body(12432, "decoded"))
+    self.assertNotEqual(self.take_body(client, 12432), example_body(12432, "other"))
+    self.assertEqual(self.take_body(client, opcode), example_body(12432, "variable"))
+""", encoding="utf-8")
+            self.assertEqual(literal_response_checks([path]), {12432: {"vitals": ["test_balances.py:2"]}})
 
     def test_command_scope_is_independent_of_dispatch_and_examples(self):
         """Keep unassigned requests separate from intentionally excluded operations."""

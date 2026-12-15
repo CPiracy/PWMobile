@@ -1,0 +1,21 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// CG_NEATEN_ITEMPACK (10562), as sent by Bag > All > Sort.
+message BagSort {
+  optional int32 pack_type = 1;
+  optional int32 op_type = 2;
+  // Enabled category IDs from NeatenAutoUseItemType.
+  repeated int32 auto_use_item_type = 3 [packed = false];
+  // One selection: -1 for no choice, 0 to decline, or 1 to accept.
+  optional int32 auto_sell_type = 4;
+}
+
+// CG_THROW_ITEM (10310) and CG_ITEM_MERGE (12172), client to server.
+message SelectedBagStack {
+  optional uint64 item_guid = 1;
+}
+
+// CG_REQ_QUICK_STORAGEITEM (11541), as sent by Bag > Deposit.
+message QuickDepotRequest {}

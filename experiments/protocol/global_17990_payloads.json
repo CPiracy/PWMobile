@@ -53,6 +53,24 @@
       }
     }
   },
+  "10310": {
+    "message": "SelectedBagStack",
+    "direction": "client_to_server",
+    "cases": {
+      "discard_bound_stack": {
+        "body_hex": ["08 0a"],
+        "fields": {
+          "item_guid": 10
+        }
+      },
+      "discard_unbound_stack": {
+        "body_hex": ["08 0b"],
+        "fields": {
+          "item_guid": 11
+        }
+      }
+    }
+  },
   "10404": {
     "message": "ManualDepotTransfer",
     "direction": "client_to_server",
@@ -247,6 +265,29 @@
       }
     }
   },
+  "10562": {
+    "message": "BagSort",
+    "direction": "client_to_server",
+    "cases": {
+      "sort_backpack_without_auto_actions": {
+        "body_hex": ["08 00 10 01 20 ff ff ff ff ff ff ff ff ff 01"],
+        "fields": {
+          "pack_type": 0,
+          "op_type": 1,
+          "auto_sell_type": -1
+        }
+      },
+      "sort_with_auto_use_and_auto_sell_synthetic": {
+        "body_hex": ["08 00 10 01 18 01 18 02 20 01"],
+        "fields": {
+          "pack_type": 0,
+          "op_type": 1,
+          "auto_use_item_type": [1, 2],
+          "auto_sell_type": 1
+        }
+      }
+    }
+  },
   "11306": {
     "message": "MissionSyncList",
     "direction": "server_to_client",
@@ -363,6 +404,16 @@
       }
     }
   },
+  "11541": {
+    "message": "QuickDepotRequest",
+    "direction": "client_to_server",
+    "cases": {
+      "quick_deposit_button": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
   "11627": {
     "message": "AuctionRecordRequest",
     "direction": "client_to_server",
@@ -408,6 +459,24 @@
         "body_hex": ["08 0e"],
         "fields": {
           "mount_id": 14
+        }
+      }
+    }
+  },
+  "12172": {
+    "message": "SelectedBagStack",
+    "direction": "client_to_server",
+    "cases": {
+      "merge_selected_bound_stack": {
+        "body_hex": ["08 06"],
+        "fields": {
+          "item_guid": 6
+        }
+      },
+      "merge_selected_unbound_stack": {
+        "body_hex": ["08 08"],
+        "fields": {
+          "item_guid": 8
         }
       }
     }

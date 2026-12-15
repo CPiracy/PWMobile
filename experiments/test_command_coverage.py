@@ -1,0 +1,48 @@
+"""Regression tests for the offline request coverage inventory."""
+
+import unittest
+from types import SimpleNamespace
+
+from command_coverage import client_commands, dispatch_sites, inventory
+
+
+class CommandCoverageTest(unittest.TestCase):
+    def test_inventory_preserves_unmatched_ids_and_separates_evidence(self):
+        """Keep unknown IDs, response fixtures and request dispatch distinct."""
+        dump = """
+public const MessageID PACKETID_CG_SORT = 101;
+public const MessageID PACKETID_CG_OTHER = 102;
+public const MessageID PACKETID_GC_SYNC = 103;
+public class CG_SORT_PAK : ProtoPacket // wrapper
+public class CG_SORT // data
+{
+    private bool m_isHave_type;
+    private int m_type;
+    private List<int> m_categories;
+}
+public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
+"""
+        commands = client_commands(dump)
+        rows = {r["name"]: r for r in inventory(commands, {101: 12}, {102}, {
+            "101": {"direction": "server_to_client", "message": "Sync"},
+            "102": {"direction": "client_to_server", "message": "Other"},
+        })}
+        self.assertEqual(set(rows), {"CG_SORT", "CG_OTHER", "CG_UNKNOWN"})
+        self.assertEqual(rows["CG_SORT"]["fields"], ["int type", "List<int> categories"])
+        self.assertEqual(rows["CG_SORT"]["dispatch_line"], 12)
+        self.assertIsNone(rows["CG_SORT"]["fixture"])
+        self.assertIsNone(rows["CG_UNKNOWN"]["id"])
+        self.assertIsNone(rows["CG_OTHER"]["dispatch_line"])
+        self.assertEqual(rows["CG_OTHER"]["fixture"], "Other")
+        self.assertTrue(rows["CG_OTHER"]["test_send"])
+
+    def test_dispatch_includes_named_groups_without_counting_other_fields(self):
+        """Recognize request comparisons and keep group membership explicit."""
+        source = """def dispatch(message):
+    if message == SORT or message in (mod.USE, 103):
+        pass
+    if message in GROUP and price == 105:
+        pass
+"""
+        names = dict(SORT=101, mod=SimpleNamespace(USE=102), GROUP={104: ()})
+        self.assertEqual(dispatch_sites(source, names), {101: 2, 102: 2, 103: 2, 104: 4})

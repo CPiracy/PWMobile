@@ -670,6 +670,26 @@
     "message": "RoleSilverBalance",
     "direction": "server_to_client",
     "cases": {
+      "starting_vitals": {
+        "body_hex": ["08 01 10 31 18 3d 28 31 30 3d 48 00"],
+        "fields": {"object_id": 1, "hp": 49, "mp": 61, "max_hp": 49, "max_mp": 61, "experience": 0}
+      },
+      "wallet_after_relogin": {
+        "body_hex": ["08 01 50 a0 9c 01 58 e8 07 60 01 68 62 98 03 14"],
+        "fields": {"object_id": 1, "silver_coin": 20000, "gold_coin": 1000, "ingots": 1, "silver_ingots": 98, "bound_ingots": 20}
+      },
+      "treasure_pavilion": {
+        "body_hex": ["08 01 50 32 80 07 cf 0f"],
+        "fields": {"object_id": 1, "silver_coin": 50, "zhenbao_coin": 1999}
+      },
+      "glory_exchange": {
+        "body_hex": ["08 01 88 03 92 04"],
+        "fields": {"object_id": 1, "glory_coins": 530}
+      },
+      "guild_dungeon_limit": {
+        "body_hex": ["08 01 f8 08 ff ff ff ff 07"],
+        "fields": {"object_id": 1, "ged_coin": 2147483647}
+      },
       "sort_silver_and_ingots": {
         "body_hex": ["08 01 50 a0 9c 01 68 a6 02"],
         "fields": {"object_id": 1, "silver_coin": 20000, "silver_ingots": 294}

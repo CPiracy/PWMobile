@@ -9,12 +9,27 @@ message StaticShopBuy {
   optional int32 quantity = 3;
 }
 
-// GC_SYN_ATTR (12432), partial local shop, sort and skill balance updates.
+// GC_SYN_ATTR (12432), partial role attributes and wallet updates.
 message RoleSilverBalance {
   optional int32 object_id = 1;
+  optional int32 hp = 2;
+  optional int32 mp = 3;
+  optional int32 xp = 4;
+  optional int32 max_hp = 5;
+  optional int32 max_mp = 6;
+  optional int32 max_xp = 7;
+  optional int32 max_auto_level = 8;
+  optional int64 experience = 9;
   optional int64 silver_coin = 10;
+  optional int64 gold_coin = 11;
+  optional int64 ingots = 12;
   optional int64 silver_ingots = 13;
+  optional int32 combat_value = 14;
   optional int32 skill_soul = 15;
   optional int32 guild_contribution = 32;
+  optional int32 glory_coins = 49;
+  optional int64 bound_ingots = 51;
   optional int32 honor_coins = 53;
+  optional int32 zhenbao_coin = 112;
+  optional int32 ged_coin = 143;
 }

@@ -38,6 +38,11 @@ class GuildSignupTest(unittest.TestCase):
         self.assertFalse(match.second_side_first(18))
         self.assertTrue(match.second_side_first(19))
         self.assertTrue(match.second_side_first(42))
+        self.assertTrue(match.accepts_army(1, reversed(first)))
+        self.assertTrue(match.accepts_army(2, second))
+        for guild, members in ((3, first), (1, second), (2, second[:-1]), (1, first + [19])):
+            with self.subTest(guild=guild, members=members):
+                self.assertFalse(match.accepts_army(guild, members))
         changed = PracticeAdmission(**(config | {"guild_rosters": [first + [19], second[1:]]}))
         self.assertNotEqual(match.battle_entry_key(arena), changed.battle_entry_key(arena))
         for change in ({"guild_rosters": [first, second + [43]]}, {"guild_rosters": [first[1:], second]},
@@ -114,11 +119,43 @@ class GuildSignupTest(unittest.TestCase):
                     self.assertEqual((entry[1], entry[2], entry[5]), (517, 37, role))
                     peers[role].send(10276, integer(1, 1))
                     self.assertNotIn(11155, dict(self.replies(peers[role])))
+                if full_rosters and leader == 1:
+                    with closing(web.connect()) as db, db:
+                        db.execute("""INSERT INTO global_practice_match_entries
+                                      (character_id, scene_class, match_key, lobby_class, is_observer)
+                                      VALUES (36, 147, ?, 517, 1)""",
+                                   (lounge.practice_admission.battle_entry_key(arena),))
+                    peers[leader].send(11449, example_body(11449, "enter_battle"))
+                    self.assertNotIn(10954, dict(self.replies(peers[leader])))
+                    with closing(web.connect()) as db, db:
+                        db.execute("DELETE FROM global_practice_match_entries WHERE character_id=36")
+            if full_rosters:
+                for column, value, restored in (("scene_instance", 38, 37), ("scene_class", 6, 517)):
+                    with closing(web.connect()) as db, db:
+                        db.execute(f"UPDATE global_roles SET {column}=? WHERE character_id=36", (value,))
+                    peers[1].send(11449, example_body(11449, "enter_battle"))
+                    self.assertNotIn(10954, dict(self.replies(peers[1])))
+                    with closing(web.connect()) as db, db:
+                        db.execute(f"UPDATE global_roles SET {column}=? WHERE character_id=36", (restored,))
+                with closing(web.connect()) as db, db:
+                    db.execute("UPDATE local_guild_relationships SET accepted=0 WHERE character_id=36")
+                peers[1].send(11449, example_body(11449, "enter_battle"))
+                self.assertNotIn(10954, dict(self.replies(peers[1])))
+                with closing(web.connect()) as db, db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM global_practice_match_entries").fetchone()[0], 0)
+                    db.execute("UPDATE local_guild_relationships SET accepted=1 WHERE character_id=36")
             admitted = list(peers) if full_rosters else [1, 19]
             for role in set((2, 20)) - set(admitted):
                 peers[role].send(11449, example_body(11449, "enter_battle"))
                 self.assertNotIn(10954, dict(self.replies(peers[role])))
             for role in admitted:
+                if full_rosters and role == 2:
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_roles SET scene_instance=38 WHERE character_id=2")
+                    peers[role].send(11449, example_body(11449, "enter_battle"))
+                    self.assertNotIn(10954, dict(self.replies(peers[role])))
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_roles SET scene_instance=37 WHERE character_id=2")
                 peers[role].send(11449, example_body(11449, "enter_battle"))
                 entry = dict(scalar_fields(dict(self.replies(peers[role]))[10954]))
                 self.assertEqual((entry[1], entry[2], entry[5]), (147, 46, role))

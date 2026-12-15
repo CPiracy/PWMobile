@@ -41,13 +41,14 @@ class Signup:
                 + integer(3, int(created)))
 
 
-def roster(database, party, peers):
+def roster(database, party, peers, lounge):
     """Check all roster slots, including offline roles and unanswered guild invitations.
 
     Args:
         database: Connection in the current read transaction.
         party: Converted army membership with its current leader.
         peers: Active scene entries keyed by role.
+        lounge: Optional preparation scene with configured armies.
 
     Returns:
         Ordered membership records and scene identities, or None for an ineligible roster.
@@ -60,6 +61,9 @@ def roster(database, party, peers):
         WHERE m.party_id = ? ORDER BY m.character_id != ?, m.character_id
     """, (party["id"], party["leader_id"])))
     if not MIN_MEMBERS <= len(members) <= MAX_MEMBERS or members[0][0] != party["leader_id"]:
+        return None
+    admission = lounge.practice_admission if lounge else None
+    if admission and not admission.accepts_army(members[0][2], (row[0] for row in members)):
         return None
     players = []
     for role, membership, guild, accepted, eligible in members:
@@ -112,7 +116,7 @@ def handle(server, handler, message, payload):
             if party is None or not party["is_group"]:
                 return
             team = party["id"]
-            current = roster(database, party, peers)
+            current = roster(database, party, peers, server.scenes.get(LOUNGE))
         poll = polls.get(team)
         revision = party["leadership_revision"]
         if poll and (now >= poll.deadline or poll.revision != revision
@@ -176,7 +180,7 @@ def admit(server, poll):
                 if (party is None or party["id"] != poll.team or not party["is_group"]
                         or party["leader_id"] != leader or party["leadership_revision"] != poll.revision
                         or server.world.clock() >= poll.deadline
-                        or roster(database, party, server.team_peers()) != (poll.members, poll.players)):
+                        or roster(database, party, server.team_peers(), destination) != (poll.members, poll.players)):
                     return
                 roles = server.save_league_entry(database, handlers, destination)
         except sqlite3.Error as error:

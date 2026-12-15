@@ -1043,6 +1043,45 @@ class PracticeAdmission:
         membership = local_guild.membership(database, role_id)
         return membership is not None and membership["id"] == self.guild_ids[self.side_index(role_id)]
 
+    def accepts_army(self, guild, members):
+        """Check a complete readiness vote against its guild's assigned side."""
+        if self.guild_rosters is None:
+            return True
+        return guild in self.guild_ids and set(members) == set(self.guild_rosters[self.guild_ids.index(guild)])
+
+    def rosters_ready(self, database, lobby, arena, role_id):
+        """Require both assigned armies in the same lounge before the first participant enters.
+
+        Args:
+            database: Connection holding the scene transition transaction.
+            lobby: Preparation room shared by both armies.
+            arena: Target instance for this timed match.
+            role_id: Participant requesting entry from the preparation room.
+
+        Returns:
+            Whether the match has begun admitting participants or both armies are ready.
+        """
+        if self.guild_rosters is None:
+            return True
+        if database.execute("""
+            SELECT 1 FROM global_practice_match_entries
+            WHERE scene_class=? AND match_key=? AND is_observer=0 LIMIT 1
+        """, (arena.class_id, self.battle_entry_key(arena))).fetchone():
+            return database.execute("""
+                SELECT 1 FROM global_roles WHERE character_id=? AND scene_class=? AND scene_instance=?
+            """, (role_id, lobby.class_id, lobby.instance)).fetchone() is not None
+        for members, guild in zip(self.guild_rosters, self.guild_ids, strict=True):
+            placeholders = ",".join("?" for _ in members)
+            count = database.execute(f"""
+                SELECT COUNT(*) FROM global_roles r
+                JOIN local_guild_relationships g ON g.character_id=r.character_id AND g.accepted=1
+                WHERE r.scene_class=? AND r.scene_instance=? AND g.guild_id=?
+                  AND r.character_id IN ({placeholders})
+            """, (lobby.class_id, lobby.instance, guild, *members)).fetchone()[0]
+            if count != len(members):
+                return False
+        return True
+
     def allows_new_entry(self, database, role_id, scene, now):
         """Check an invited role against the match state in the write transaction."""
         if self.use_active_round:
@@ -12734,7 +12773,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         or database.execute("""
                             SELECT 1 FROM global_roles WHERE character_id = ? AND scene_class = ?
                         """, (role["id"], practice_lobby.class_id)).fetchone() is None
-                        or not admission.allows_new_entry(database, role["id"], scene, self.world.clock())):
+                        or not admission.allows_new_entry(database, role["id"], scene, self.world.clock())
+                        or not admission.rosters_ready(database, practice_lobby, scene, role["id"])):
                     return PRACTICE_ADMISSION_DENIED
             if observe_match:
                 admission = self.practice_battles[scene.class_id]

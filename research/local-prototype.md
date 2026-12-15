@@ -718,6 +718,21 @@ Phantom Beast. Вкладки Trait в боковом меню не было п�
 `seasonA.log`, `seasonB-early.log`, `seasonB.log` и пары кадров
 `seasonA-results-*` и `seasonB-results-*`.
 
+#### Два рейтинга в Global
+
+15 декабря в Event → All Events нажатие на название Supreme League открыло
+окно даже с подписью Coming soon на карточке. На клиенте B доступны Weekly
+Ranking и Season Ranking. Во второй вкладке видны столбцы места, сервера,
+гильдии и очков. Строк нет, окно предлагает дождаться начала нового сезона.
+Кадры на RTX — `pwm-151222/evidence/supreme-weekly-b.png` и
+`supreme-season-active-b.png`.
+
+Для [#63](https://github.com/CPiracy/PWMobile/issues/63) проверяем отдельно
+рейтинг гильдий и недельную историю Guild League, затем сезонную таблицу
+Supreme League. Для каждой таблицы нужны строки своего соревнования.
+Два результата арены 147 выше подтверждают итоги матчей. Они не подтверждают
+публикацию строк в этих окнах. Заполнение таблиц на стенде ещё предстоит.
+
 #### Армии на границе сезона
 
 В `GET /world/round/leaderboard` у каждого окна с результатами армий

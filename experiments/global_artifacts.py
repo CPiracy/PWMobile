@@ -95,6 +95,7 @@ class Artifact:
     upgrade_material: UpgradeMaterial | None
     initial_sync_level: int | None
     sync_cost: SyncCost | None
+    sync_physical_attack: tuple[int, int] | None = None
     max_hp_bonus: int = 0
 
     def pack_entry(self, data_id, position, base_level):
@@ -152,7 +153,7 @@ class ArtifactPack:
                 raise ValueError("Invalid artifact data ID")
             if (not isinstance(row, dict)
                     or row.keys() - {"max_hp_bonus", "upgrade_material", "initial_sync_level",
-                                     "acquisition_material", "sync_cost", "temper"}
+                                     "acquisition_material", "sync_cost", "sync_physical_attack", "temper"}
                     != {"minimum_level", "quality", "color", "base_level"}
                     or not positive_item_integer(row["minimum_level"])
                     or type(row.get("max_hp_bonus", 0)) is not int
@@ -174,6 +175,13 @@ class ArtifactPack:
             sync_level = row.get("initial_sync_level")
             if sync_level is not None and (type(sync_level) is not int or not 0 <= sync_level < MAX_ITEM_INTEGER):
                 raise ValueError("Artifact Sync requires an initial level with room for one increase")
+            attack = row.get("sync_physical_attack")
+            if attack is not None:
+                if (sync_level is None or bag is None or bag.physical_attack_base is None
+                        or not isinstance(attack, (list, tuple)) or len(attack) != 2
+                        or any(type(n) is not int or not 0 <= n <= MAX_ITEM_INTEGER for n in attack)):
+                    raise ValueError("Artifact attack requires a base range and two Sync bonuses")
+                attack = tuple(attack)
             sync_cost = row.get("sync_cost")
             if sync_cost is not None:
                 if (sync_level is None or bag is None or not isinstance(sync_cost, dict)
@@ -218,6 +226,7 @@ class ArtifactPack:
                 acquisitions[acquisition["item_id"]] = (int(key), acquisition["position"])
             artifacts[int(key)] = Artifact(**(properties | {
                 "upgrade_material": material, "initial_sync_level": sync_level, "sync_cost": sync_cost,
+                "sync_physical_attack": attack,
             }))
         if temper.keys() & acquisitions.keys():
             raise ValueError("An activation item cannot also be a temper shard")
@@ -404,19 +413,33 @@ class ArtifactPack:
         Returns:
             A full Sync payload or None when the role has no configured Sync records.
         """
+        entries = bytearray()
+        for data_id, level, shards in self.archive(database, role_id):
+            entries.extend(sync_entry(data_id, level, shards))
+        return bytes(entries) + integer(2, SYNC_ALL) if entries else None
+
+    def archive(self, database, role_id):
+        """Yield one configured archive entry per owned type regardless of equipment."""
         rows = database.execute("""
             SELECT DISTINCT p.data_id, s.sync_level, t.quantity FROM global_artifact_pack p
             LEFT JOIN global_artifact_shards t USING (character_id, data_id)
             LEFT JOIN global_artifact_sync_levels s USING (character_id, data_id)
             WHERE p.character_id = ? AND p.pack_pos < ? ORDER BY p.data_id
         """, (role_id, self.capacity))
-        entries = bytearray()
         for data_id, saved_level, shards in rows:
             artifact = self.artifacts.get(data_id)
             if artifact is not None and artifact.initial_sync_level is not None:
-                level = artifact.initial_sync_level if saved_level is None else saved_level
-                entries.extend(sync_entry(data_id, level, shards))
-        return bytes(entries) + integer(2, SYNC_ALL) if entries else None
+                yield data_id, artifact.initial_sync_level if saved_level is None else saved_level, shards
+
+    def archive_attack(self, database, role_id):
+        """Sum only the two explicitly configured steps of each owned type."""
+        total = 0
+        for data_id, level, _ in self.archive(database, role_id):
+            artifact = self.artifacts[data_id]
+            index = level - artifact.initial_sync_level
+            if artifact.sync_physical_attack and index in (0, 1):
+                total += artifact.sync_physical_attack[index]
+        return total
 
     def upgrade_sync(self, database, role, data_id, target_level, *, xiu_zhen=0, default_silver=0):
         """Persist the configured artifact's one authored Sync step.

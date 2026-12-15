@@ -5942,6 +5942,8 @@ class GameHandler(BaseRequestHandler):
         if balance is not None:
             self.publish_wallet({SILVER_COIN: balance})
         self.reply(ARTIFACT_SYNC_DATA, update)
+        if self.server.artifacts.artifacts[request[0]].sync_physical_attack:
+            self.sync_attributes(role)
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
@@ -13387,6 +13389,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 _, attack_bonus = global_sacred_books.resolve_equip_bonuses(database, role_id)
                 if attack_bonus:
                     effective = tuple(min(MAX_STAT, value + attack_bonus) for value in effective)
+            if self.artifacts is not None and any(a.sync_physical_attack for a in self.artifacts.artifacts.values()):
+                bonus = self.artifacts.archive_attack(database, role_id)
+                effective = tuple(min(MAX_STAT, value + bonus) for value in effective)
         return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
     def cultivation_level(self, role_id, *, database=None):

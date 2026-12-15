@@ -1,10 +1,12 @@
 """Verify an authored artifact Sync step through Global TCP."""
 
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 import unittest
 
 from global_game import GlobalGameServer
+from global_inventory import parse_bag
 from global_wire import integer, scalar_fields
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 import test_global_artifacts as equipment
@@ -38,16 +40,21 @@ class GlobalArtifactSyncTest(unittest.TestCase):
         """Check the selected War Drum price and persist one charged Sync step."""
         profile = {"capacity": 4, "artifacts": {"13": {
             "minimum_level": 119, "quality": 0, "color": 3, "base_level": 2, "initial_sync_level": 2,
+            "sync_physical_attack": [8, 12],
             "sync_cost": {"item_id": 130021, "quantity": 1, "silver_cost": 5000, "minimum_xiu_zhen": 100},
         }}}
         practice = {"xiu_zhen": {"role_id": 1, "level": 100}, "nodes": None}
         bag = {"slots": 4, "items": {"130021": {"max_stack": 99, "bound": True}}}
+        bag = replace(parse_bag(bag), physical_attack_base=(30, 30))
         factory = partial(GlobalGameServer, artifacts=profile, practice=practice)
         request = integer(1, 13) + integer(2, 3)
         with (self.serve(bag=bag, starting_stats=equipment.fixture.LAB_STARTING_STATS,
                          game_factory=factory) as (web, game), closing(web.connect()) as database):
             role = game.create_role("local", "WarDrumSync", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertEqual(game.physical_attack_report(role)["effective"], (30, 30))
             self.assertTrue(game.prepare_artifact("local", role, 0, 13))
+            self.assertTrue(game.prepare_artifact("local", role, 1, 13))
+            self.assertEqual(game.physical_attack_report(role)["effective"], (38, 38))
             self.assertTrue(game.grant_item("local", role, 130021, 1))
             with database:
                 database.execute("UPDATE global_role_stats SET level = 119 WHERE character_id = ?", (role,))
@@ -64,6 +71,7 @@ class GlobalArtifactSyncTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(snapshot[1])), {1: 13, 2: 1, 3: 3 if reentry else 2})
                     practice_fixture.GlobalPracticeTest.replies(self, client)
                     if reentry:
+                        self.assertEqual(game.physical_attack_report(role)["effective"], (42, 42))
                         self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 0)
                         break
                     before = tuple(database.iterdump())
@@ -95,6 +103,7 @@ class GlobalArtifactSyncTest(unittest.TestCase):
                     updated = self.take(client, 12789)
                     self.assertEqual(dict(scalar_fields(updated[1])), {1: 13, 2: 1, 3: 3})
                     self.assertEqual(updated[2], 1)
+                    self.assertEqual(self.take(client, 12432)[39], 42)
                     self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 0)
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
                     before = tuple(database.iterdump())

@@ -5991,11 +5991,14 @@ class GlobalGameTest(unittest.TestCase):
             def quote(*, mode=1, amount=price, item_id=item):
                 return integer(1, mode) + integer(2, lot_id) + integer(3, amount) + integer(5, item_id)
 
-            native_quote = quote() + integer(4, 0)
+            native_quote = example_body(12500, "world_buyout_explicit_activity")
+            without_activity = example_body(12500, "displayed_world_buyout")
+            self.assertEqual(native_quote, quote() + integer(4, 0))
+            self.assertEqual(without_activity, quote())
             seller.send(12500, native_quote)
             for payload in (quote(amount=price - 1) + integer(4, 0),
                             quote(item_id=item + 1) + integer(4, 0),
-                            quote(mode=2) + integer(4, 0), quote() + integer(4, 1),
+                            quote(mode=2) + integer(4, 0), example_body(12500, "world_buyout_other_activity"),
                             quote() + integer(3, price) + integer(4, 0)):
                 buyer.send(12500, payload)
             self.flush_commands(seller)
@@ -6025,7 +6028,7 @@ class GlobalGameTest(unittest.TestCase):
 
             with patch.object(game, "buy_out_auction", new=settle_together):
                 buyer.send(12500, native_quote)
-                rival.send(12500, native_quote)
+                rival.send(12500, without_activity)
                 self.assertEqual(self.take(seller, 12432), {1: seller_role, 12: 105})
             with closing(web.connect()) as database:
                 (sale,) = database.execute("SELECT buyer_id, price FROM lab_auction_sales").fetchall()

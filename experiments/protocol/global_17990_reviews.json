@@ -195,7 +195,9 @@
       18
     ],
     "cases": {
-      "displayed_world_buyout": "partial"
+      "displayed_world_buyout": "local",
+      "world_buyout_explicit_activity": "local",
+      "world_buyout_other_activity": "rejected"
     }
   },
   "10984": {

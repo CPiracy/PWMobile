@@ -33,6 +33,13 @@ SCHEMA = """
 """
 
 
+def is_deployed(database, role_id, mission_id):
+    """Check whether the current mission reward is deployed for this role."""
+    return database.execute("""
+        SELECT 1 FROM global_mount_spirit_fight WHERE character_id=? AND mission_id=?
+    """, (role_id, mission_id)).fetchone() is not None
+
+
 def learn(database, role_id, mission_id, payload):
     """Spend one Bash book for the first passive slot of an earned Mount Spirit.
 
@@ -51,7 +58,8 @@ def learn(database, role_id, mission_id, payload):
         return None
     if len(fields) != 3 or dict(fields) != {1: GUID, 2: BASH, 3: 0}:
         return None
-    if not mission_is_turned_in(database, role_id, mission_id) or passive_skill(database, role_id, mission_id):
+    if (not mission_is_turned_in(database, role_id, mission_id)
+            or is_deployed(database, role_id, mission_id) or passive_skill(database, role_id, mission_id)):
         return None
     slots = spend_material(database, role_id, BASH_BOOK, 1)
     if slots is None:
@@ -125,9 +133,7 @@ def packets(database, role_id, mission_id, message=None, payload=b""):
     else:
         if payload:
             return ()
-        active = owned and database.execute("""
-            SELECT 1 FROM global_mount_spirit_fight WHERE character_id=? AND mission_id=?
-        """, (role_id, mission_id)).fetchone() is not None
+        active = owned and is_deployed(database, role_id, mission_id)
     status = (integer(1, GUID if active else -1) + real(2, float(active))
               + integer(3, int(active)) + integer(4, 0))
     if message == SET_BATTLE:

@@ -78,6 +78,17 @@ class MountSpiritTest(unittest.TestCase):
                     self.replies(client)
                     client.send(12895, MISSION)
                     self.assertIn(10408, dict(self.replies(client)))
+                    client.send(11280, example_body(11280, "fight"))
+                    self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "fighting"))
+                    self.assertEqual(attempt(client, learn), [])
+                    client.send(10086, example_body(10086, "open"))
+                    self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "fighting"))
+                    with closing(web.connect()) as db:
+                        self.assertEqual(db.execute(
+                            "SELECT quantity FROM global_bag WHERE character_id=? AND item_id=11006", (role,)
+                        ).fetchone()[0], 2)
+                    client.send(11280, example_body(11280, "recall"))
+                    self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "recalled"))
                     for invalid in (example_body(10053, "normal_book_example"), learn[:-1],
                                     learn + integer(2, 4), learn[:-1] + b"\x01"):
                         self.assertEqual(attempt(client, invalid), [])

@@ -57,6 +57,68 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
         artifacts[item] = artifacts[item] | {"upgrade_material": material}
         self.check_upgrade(PROFILE | {"artifacts": artifacts}, 5000)
 
+    def test_equipment_applies_only_the_active_bonus_and_restores_it_once(self):
+        items = PROFILE["artifacts"].copy()
+        first, second = str(equipment.FIRST), str(equipment.SECOND)
+        items[first] = items[first] | {
+            "max_hp_bonus": 16,
+            "upgrade_material": {"item_id": MATERIAL, "quantity": 1, "max_hp_bonus": 24},
+        }
+        items[second] = items[second] | {"minimum_level": 1, "max_hp_bonus": 12}
+        factory = partial(GlobalGameServer, artifacts=PROFILE | {"artifacts": items})
+        serve = partial(self.serve, bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS,
+                        game_factory=factory)
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, equipment.fixture.TEST_KEY)
+            with self.connect(game, ticket) as client, closing(web.connect()) as database:
+                self.take(client, 10003)
+                role = self.create(client, "LanternBonus")
+                self.read_scene(client, role, config=equipment.PACK_CONFIG)
+                for pos, item in ((0, equipment.FIRST), (2, equipment.SECOND)):
+                    self.assertTrue(game.prepare_artifact("local", role, pos, item))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11127, repeated=True)
+                self.take(client, 11606)
+                self.take(client, 12432)
+                self.assertTrue(game.grant_item("local", role, MATERIAL, 1))
+                self.take(client, 10408)
+                client.send(12688, integer(1, 0))
+                self.assertEqual(self.take(client, 12673), {1: 0})
+                self.assertEqual(self.take(client, 12432)[5], 65)
+                with database:
+                    database.execute("""
+                        CREATE TRIGGER reject_hp BEFORE UPDATE OF max_hp ON global_role_stats
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                before = tuple(database.iterdump())
+                client.send(12503, integer(1, 0))
+                self.flush_commands(client)
+                self.assertEqual(tuple(database.iterdump()), before)
+                with database:
+                    database.execute("DROP TRIGGER reject_hp")
+                client.send(12503, integer(1, 0))
+                self.take(client, 10408)
+                self.take(client, 11127, repeated=True)
+                self.assertEqual(self.take(client, 12432)[5], 73)
+                with database:
+                    database.execute("UPDATE global_role_stats SET hp = max_hp WHERE character_id = ?", (role,))
+                for pos, maximum in ((2, 61), (0, 73)):
+                    client.send(12688, integer(1, pos))
+                    self.assertEqual(self.take(client, 12673), {1: pos})
+                    stats = self.take(client, 12432)
+                    self.assertEqual((stats[2], stats[5]), (61, maximum))
+        with serve() as (web, _), closing(web.connect()) as database:
+            row = database.execute("SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?", (role,)).fetchone()
+            self.assertEqual(tuple(row), (61, 73))
+        with self.serve(bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS) as (web, _):
+            with closing(web.connect()) as database, database:
+                row = database.execute("SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?", (role,))
+                self.assertEqual(tuple(row.fetchone()), (49, 49))
+                database.execute("ALTER TABLE global_active_artifact DROP COLUMN applied_max_hp")
+        with serve() as (web, _), closing(web.connect()) as database:
+            row = database.execute("SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?", (role,))
+            self.assertEqual(tuple(row.fetchone()), (49, 73))
+
     def check_upgrade(self, profile, price):
         factory = partial(GlobalGameServer, artifacts=profile)
         serve = partial(self.serve, bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS,

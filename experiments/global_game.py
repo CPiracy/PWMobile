@@ -77,8 +77,9 @@ from global_airbus import (
     requested_seamless_scene,
 )
 from global_artifacts import (
-    ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SCHEMA, ARTIFACT_SYNC_DATA,
-    EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC, ArtifactPack, pack_position_request, sync_request,
+    ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SYNC_DATA,
+    EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC, ArtifactPack,
+    initialize_artifacts, pack_position_request, reconcile_artifact_health, sync_request,
 )
 from global_flight import (
     AIRCRAFT_MARK, AIRCRAFT_MARK_RESULT, AIR_STEP_LIMIT, CLAIM_FLIGHT_TUTORIAL_REWARD, FAST_FLIGHT_RESULT,
@@ -5865,11 +5866,16 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None or not pack.equip(database, role, position):
                     return
+                health = reconcile_artifact_health(database, self.role_id, pack.artifacts)
+                if health:
+                    role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
         except sqlite3.IntegrityError:
             record("game_artifact_equip_rejected", role_id=self.role_id, pack_pos=position)
             return
         record("game_artifact_equipped", role_id=self.role_id, pack_pos=position)
         self.reply(ARTIFACT_EQUIPPED, integer(1, position))
+        if health:
+            self.sync_attributes(role)
 
     def upgrade_artifact(self, payload):
         """Commit a base-level increase and publish its Bag and artifact updates.
@@ -5891,6 +5897,9 @@ class GameHandler(BaseRequestHandler):
                     database, role, position, default_silver=self.server.wallet_defaults.get(SILVER_COIN, 0))
                 if upgrade is None:
                     return
+                health = reconcile_artifact_health(database, self.role_id, pack.artifacts)
+                if health:
+                    role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
         except sqlite3.IntegrityError:
             record("game_artifact_upgrade_rejected", role_id=self.role_id, pack_pos=position)
             return
@@ -5900,6 +5909,8 @@ class GameHandler(BaseRequestHandler):
         if balance is not None:
             self.publish_wallet({SILVER_COIN: balance})
         self.reply(ARTIFACT_PACK, update)
+        if health:
+            self.sync_attributes(role)
 
     def upgrade_artifact_sync(self, payload):
         """Commit an artifact Sync step before publishing its new level.
@@ -10643,9 +10654,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_missions(database)
             if self.talismans:
                 database.execute(global_talismans.SCHEMA)
-            if self.artifacts is not None:
-                for schema in ARTIFACT_SCHEMA:
-                    database.execute(schema)
+            initialize_artifacts(database, self.artifacts)
             if self.pneuma:
                 global_pneuma.create_schema(database)
             if self.reputation:

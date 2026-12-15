@@ -37,6 +37,7 @@ ARTIFACT_SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS global_active_artifact (
         character_id INTEGER PRIMARY KEY,
+        applied_max_hp INTEGER NOT NULL DEFAULT 0,
         pack_pos INTEGER NOT NULL,
         FOREIGN KEY (character_id, pack_pos)
             REFERENCES global_artifact_pack (character_id, pack_pos) ON DELETE CASCADE
@@ -70,6 +71,7 @@ class UpgradeMaterial:
     item_id: int
     quantity: int
     silver_cost: int = 0
+    max_hp_bonus: int | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,7 @@ class Artifact:
     upgrade_material: UpgradeMaterial | None
     initial_sync_level: int | None
     sync_cost: SyncCost | None
+    max_hp_bonus: int = 0
 
     def pack_entry(self, data_id, position, base_level):
         """Encode one position and its visible artifact properties.
@@ -148,16 +151,21 @@ class ArtifactPack:
                     or not positive_item_integer(int(key))):
                 raise ValueError("Invalid artifact data ID")
             if (not isinstance(row, dict)
-                    or row.keys() - {"upgrade_material", "initial_sync_level", "acquisition_material", "sync_cost", "temper"}
+                    or row.keys() - {"max_hp_bonus", "upgrade_material", "initial_sync_level",
+                                     "acquisition_material", "sync_cost", "temper"}
                     != {"minimum_level", "quality", "color", "base_level"}
                     or not positive_item_integer(row["minimum_level"])
+                    or type(row.get("max_hp_bonus", 0)) is not int
+                    or not 0 <= row.get("max_hp_bonus", 0) <= MAX_ITEM_INTEGER
                     or any(type(row[field]) is not int or not 0 <= row[field] <= MAX_ITEM_INTEGER
                            for field in ("quality", "color", "base_level"))):
                 raise ValueError("Artifact requires a minimum level, quality, color and base level")
             if (material := row.get("upgrade_material")) is not None:
                 if (bag is None or not isinstance(material, dict)
-                        or material.keys() - {"silver_cost"} != {"item_id", "quantity"}
+                        or material.keys() - {"silver_cost", "max_hp_bonus"} != {"item_id", "quantity"}
                         or not positive_item_integer(material["item_id"]) or not positive_item_integer(material["quantity"])
+                        or type(material.get("max_hp_bonus", 0)) is not int
+                        or not 0 <= material.get("max_hp_bonus", 0) <= MAX_ITEM_INTEGER
                         or type(material.get("silver_cost", 0)) is not int
                         or not 0 <= material.get("silver_cost", 0) <= MAX_ITEM_INTEGER
                         or material["item_id"] not in bag.items or row["base_level"] == MAX_ITEM_INTEGER):
@@ -456,6 +464,53 @@ class ArtifactPack:
             SELECT quantity FROM global_artifact_shards WHERE character_id=? AND data_id=?
         """, (role_id, data_id)).fetchone()
         return changes, balance, sync_entry(data_id, target_level, stored[0] if stored else None) + integer(2, UPDATE_ONE)
+
+
+def initialize_artifacts(database, pack):
+    """Restore active bonuses on startup, including profile changes and legacy databases."""
+    if pack is not None:
+        for schema in ARTIFACT_SCHEMA:
+            database.execute(schema)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_active_artifact)")}
+    if "applied_max_hp" not in columns:
+        if pack is None:
+            return
+        database.execute("ALTER TABLE global_active_artifact ADD COLUMN applied_max_hp INTEGER NOT NULL DEFAULT 0")
+    catalog = pack.artifacts if pack else {}
+    for role_id, in database.execute("SELECT character_id FROM global_active_artifact").fetchall():
+        reconcile_artifact_health(database, role_id, catalog)
+
+
+def reconcile_artifact_health(database, role_id, catalog):
+    """Apply the difference from the last committed active bonus in the caller's transaction."""
+    row = database.execute("""
+        SELECT p.data_id, l.base_level, s.applied_max_hp FROM global_active_artifact s
+        JOIN global_artifact_pack p USING (character_id, pack_pos)
+        LEFT JOIN global_artifact_levels l USING (character_id, pack_pos)
+        WHERE s.character_id = ?
+    """, (role_id,)).fetchone()
+    if row is None:
+        return False
+    data_id, level, applied = row
+    artifact = catalog.get(data_id)
+    bonus = artifact.max_hp_bonus if artifact else 0
+    if artifact and level is not None and artifact.upgrade_material:
+        upgraded = artifact.upgrade_material.max_hp_bonus
+        if upgraded is not None:
+            bonus = upgraded
+    delta = bonus - applied
+    if not delta:
+        return False
+    if database.execute("""
+        UPDATE global_role_stats SET max_hp = max_hp + ?, hp = MIN(hp, max_hp + ?)
+        WHERE character_id = ? AND max_hp + ? BETWEEN 1 AND 2147483647
+    """, (delta, delta, role_id, delta)).rowcount != 1:
+        raise IntegrityError("Could not apply artifact health")
+    if database.execute("""
+        UPDATE global_active_artifact SET applied_max_hp = ? WHERE character_id = ?
+    """, (bonus, role_id)).rowcount != 1:
+        raise IntegrityError("Could not record artifact health")
+    return True
 
 
 def sync_entry(data_id, level, shards=None):

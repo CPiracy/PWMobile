@@ -1,9 +1,16 @@
 [project]
-name = "pwm-prototype"
+name = "pwm"
 version = "0.1.0"
-description = "Local PWMobile server prototype"
+description = "Local PWMobile server"
 requires-python = ">=3.11"
 dependencies = ["typer>=0.29.3"]
+
+[project.scripts]
+pwm = "pwm.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.12.10,<0.13.0"]
+build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
@@ -18,7 +25,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "../experiments"]
-pythonpath = [".", "../experiments"]
+pythonpath = ["../experiments"]
 addopts = "-p no:cacheprovider"
 
 [tool.ruff]

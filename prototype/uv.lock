@@ -561,9 +561,9 @@ wheels = [
 ]
 
 [[package]]
-name = "pwm-prototype"
+name = "pwm"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "typer" },
 ]

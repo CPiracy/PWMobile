@@ -74,6 +74,16 @@ public class _HOME_FUNCTION
         with self.assertRaisesRegex(ValueError, "Ambiguous type declaration"):
             list(nested_field_counts(self.pool, listing + listing))
 
+    def test_solo_progress_round_trips_large_damage_and_repeated_skills(self):
+        """Check the codec independently of the server's current reward calculation."""
+        descriptor = self.pool.FindMessageTypeByName("pwmobile.global17990.SoloFloorSnapshot.Progress")
+        cls = message_factory.GetMessageClass(descriptor)
+        data = bytes.fromhex("08 02 10 81 80 80 80 10 18 03 20 05 20 07")
+        decoded = cls.FromString(data)
+        self.assertEqual(decoded.damage, 4294967297)
+        self.assertEqual(list(decoded.skills), [5, 7])
+        self.assertEqual(decoded.SerializeToString(deterministic=True), data)
+
     def test_compare_top_level_fields_by_number_without_guessing_tags(self):
         rows = [
             {"id": None, "fields": []},

@@ -6477,7 +6477,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(public)[19], 1)
                     self.assertEqual([dict(scalar_fields(body))[1] for tag, body in public if tag == 18], [listed[1]])
 
-    def market_world(self):
+    def market_world(self, **intervals):
         """Start the two-slot Riverside profile with a single tradable material."""
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
         bag = {"slots": 2, "items": {"2301": {"max_stack": 10, "bound": False}}}
@@ -6488,7 +6488,7 @@ class GlobalGameTest(unittest.TestCase):
             "items": {"2301": {"quota": 10, "currency": 2, "price_min": 100, "price_max": 800, "price_step": -1}},
         }
 
-        return self.serve(scene, bag=bag, market=profile)
+        return self.serve(scene, bag=bag, market=profile | intervals)
 
     def test_market_withdrawal_returns_the_listed_stack_only_once(self):
         """Use the listing GUID and deliver the complete unsold lot by mail."""
@@ -6547,7 +6547,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 12: gold, 51: bound_gold})
             return role
 
-        with self.market_world() as (web, game):
+        with self.market_world(approval_delay_seconds=60) as (web, game):
             _, seller_ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, seller_ticket) as seller:
                 seller_id = enter(seller, name="MarketSeller")
@@ -6621,10 +6621,20 @@ class GlobalGameTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_market_deals").fetchone()[0], 1)
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0], 1)
-            self.assertTrue(game.approve_market_deal(1))
-            self.assertFalse(game.approve_market_deal(1))
+                bought, due = database.execute("SELECT bought_at, approval_due FROM global_market_deals").fetchone()
+                self.assertEqual(due, bought + 60)
 
-        with self.market_world() as (web, game):
+        with patch("global_game.time", return_value=due - 1) as clock, self.market_world() as (web, game):
+            game.settle_market_deals(due - 1)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0], 1)
+            clock.return_value = due
+            with closing(web.connect()) as database:
+                deadline = monotonic() + 3
+                while database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0] == 1:
+                    self.assertLess(monotonic(), deadline)
+                    sleep(0.02)
+            game.settle_market_deals(due + 1)
             _, seller_ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, seller_ticket) as seller:
                 enter(seller, role=seller_id, silver=80000, show_stall=True)
@@ -6662,7 +6672,6 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 0})
                     self.take(buyer, 10041)
                     self.take(buyer, 10486)
-                self.assertTrue(game.approve_market_deal(2))
                 online_payout = self.take(seller, 10041)
                 self.assertEqual((online_payout[6], online_payout[12], online_payout[19]), (seller_id, 90, 0))
 

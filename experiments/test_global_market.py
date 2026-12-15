@@ -66,7 +66,35 @@ class GlobalMarketTest(unittest.TestCase):
     def balance(self, role, currency):
         return wallet_balance(self.database, role, currency, self.profile.starting_balances.get(currency, 0))
 
+    def test_default_approval_pays_immediately_in_purchase_transaction(self):
+        lot = self.reserve().lot
+        with self.skipped_write("UPDATE OF approved_at ON global_market_deals"):
+            self.purchase(lot)
+        self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 600)
+        self.assertEqual(inbox(self.database, BUYER, NOW), [])
+        self.assertEqual(load_lots(self.database, self.market.id), [lot])
+        bought = self.purchase(lot)
+        self.assertEqual(bought.deal.approved_at, NOW)
+        self.assertEqual(bought.payout.bound_ingots, 180)
+        self.assertEqual(inbox(self.database, SELLER, NOW), [bought.payout])
+
+    def test_delayed_payout_keeps_original_deadline_across_restart(self):
+        self.profile = replace(self.profile, approval_delay_seconds=60)
+        bought = self.purchase(self.reserve().lot)
+        self.assertIsNone(bought.payout)
+        with sqlite3.connect(":memory:") as restored:
+            self.addCleanup(restored.close)
+            self.database.backup(restored)
+            initialize_market(restored)
+            self.assertIsNone(approve(restored, bought.deal.id, NOW + 59))
+            self.assertEqual(inbox(restored, SELLER, NOW + 59), [])
+            payout = approve(restored, bought.deal.id, NOW + 60)
+            self.assertEqual(payout.bound_ingots, 180)
+            self.assertIsNone(approve(restored, bought.deal.id, NOW + 61))
+            self.assertEqual(inbox(restored, SELLER, NOW + 61), [payout])
+
     def test_purchase_then_review_delivers_each_recipient_only_once(self):
+        self.profile = replace(self.profile, approval_delay_seconds=1)
         listing = self.reserve()
         lot = listing.lot
         self.assertNotEqual(lot.guid, self.stack.guid)
@@ -213,6 +241,7 @@ class GlobalMarketTest(unittest.TestCase):
         self.assertIsNotNone(self.purchase(lot))
 
     def test_failed_seller_delivery_leaves_review_pending_for_retry(self):
+        self.profile = replace(self.profile, approval_delay_seconds=1)
         bought = self.purchase(self.reserve().lot)
         self.database.execute("""
             CREATE TRIGGER reject_market_mail BEFORE INSERT ON global_mail
@@ -231,6 +260,7 @@ class GlobalMarketTest(unittest.TestCase):
 
     def test_skipped_approval_keeps_the_payout_pending_until_retry(self):
         """Require a saved approval before delivering the seller's only payout."""
+        self.profile = replace(self.profile, approval_delay_seconds=1)
         deal = self.purchase(self.reserve().lot).deal
         self.database.execute("""
             CREATE TRIGGER skip_review BEFORE UPDATE OF approved_at ON global_market_deals

@@ -105,6 +105,7 @@ class Purchase:
     currency: int
     balance: int
     mail: Mail
+    payout: Mail | None
 
 
 MARKET_COLUMNS = "SELECT id, owner_id, name, quota, quota_max FROM global_markets"
@@ -155,9 +156,21 @@ def initialize_market(database):
             total INTEGER NOT NULL CHECK (total > 0),
             proceeds INTEGER NOT NULL CHECK (proceeds > 0 AND proceeds <= total),
             bought_at INTEGER NOT NULL,
+            approval_due INTEGER NOT NULL,
             approved_at INTEGER CHECK (approved_at >= bought_at)
         )
     """)
+
+    if not any(row[1] == "approval_due" for row in database.execute("PRAGMA table_info(global_market_deals)")):
+        database.execute("ALTER TABLE global_market_deals ADD COLUMN approval_due INTEGER NOT NULL DEFAULT 0")
+
+
+def due_deals(database, now):
+    """Return pending sales eligible for automatic settlement."""
+    return [row[0] for row in database.execute("""
+        SELECT id FROM global_market_deals WHERE approved_at IS NULL AND approval_due <= ? AND bought_at <= ?
+        ORDER BY approval_due, id
+    """, (now, now))]
 
 
 def open_markets(database):
@@ -262,7 +275,7 @@ def deliver_market_mail(database, lot_id, offset, recipient, content, now, **att
 
 
 def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
-    """Charge the buyer and post their item while the seller's proceeds await review."""
+    """Post the buyer's item and settle immediately unless the seller has a delay."""
     lot = active_lot(database, lot_guid)
     if lot is None or lot.market_id != market_id or lot.quantity != quantity:
         return None
@@ -281,25 +294,30 @@ def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
     _write_one(database, "UPDATE global_markets SET quota = quota - ? WHERE id = ?", (lot.quota, market.id))
     save_wallet_balance(database, buyer_id, lot.currency, balance - total)
     result = _write_one(database, """
-        INSERT INTO global_market_deals (lot_id, buyer_id, total, proceeds, bought_at)
-        VALUES (?, ?, ?, ?, ?)
-    """, (lot.id, buyer_id, total, proceeds, now))
+        INSERT INTO global_market_deals (lot_id, buyer_id, total, proceeds, bought_at, approval_due)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (lot.id, buyer_id, total, proceeds, now, now + profile.approval_delay_seconds))
     mail = deliver_market_mail(database, lot.id, 0, buyer_id, "Please claim your purchase.", now,
                                item_id=lot.item_id, quantity=quantity)
-    deal = Deal(result.lastrowid, lot.id, buyer_id, total, proceeds, now, None,
+    payout = None
+    if not profile.approval_delay_seconds:
+        payout = approve(database, result.lastrowid, now)
+        if payout is None:
+            raise IntegrityError("Immediate Riverside payout was not saved")
+    deal = Deal(result.lastrowid, lot.id, buyer_id, total, proceeds, now, now if payout else None,
                 lot.item_id, lot.unit_price, lot.currency, lot.quantity)
-    return Purchase(deal, lot.currency, balance - total, mail)
+    return Purchase(deal, lot.currency, balance - total, mail, payout)
 
 
 def approve(database, deal_id, now):
-    """Record an explicit review approval and post the seller's bound ingots once."""
+    """Post the seller's bound ingots once the original sale deadline has passed."""
     row = database.execute("""
         SELECT d.lot_id, d.proceeds, m.owner_id
         FROM global_market_deals d
         JOIN global_market_lots l ON l.id = d.lot_id
         JOIN global_markets m ON m.id = l.market_id
-        WHERE d.id = ? AND d.approved_at IS NULL AND d.bought_at <= ?
-    """, (deal_id, now)).fetchone()
+        WHERE d.id = ? AND d.approved_at IS NULL AND d.bought_at <= ? AND d.approval_due <= ?
+    """, (deal_id, now, now)).fetchone()
     if row is None:
         return None
     lot_id, proceeds, owner_id = row

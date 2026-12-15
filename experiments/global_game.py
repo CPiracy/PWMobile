@@ -144,13 +144,13 @@ from global_inventory import (
 from global_item_combine import ITEM_COMBINE, combine_items, item_combine_request, parse_item_combine
 from global_mail import (
     CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, STORE as STORE_MAIL,
-    MAIL_DELETE, MAIL_OPERATION, OPEN_MAIL_STORE,
+    MAIL_DELETE, MAIL_OPERATION, OPEN_MAIL_STORE, Mail,
     MAIL_UPDATE, claim as claim_mail, delete as delete_mail, deliver as deliver_mail, inbox as mail_inbox,
     find_mail, initialize_mail, mail_arguments, parse_mail, read as read_mail, send_player_attachment, toggle_favorite,
 )
 from global_mall import MALL_BUY, mall_arguments, parse_mall
 from global_market import (
-    approve as approve_market_purchase, cancel as cancel_market_listing, close_market,
+    approve as approve_market_purchase, cancel as cancel_market_listing, close_market, due_deals,
     initialize_market, load_lots, market_for_owner, market_quota, open_market, open_markets,
     purchase as purchase_market_item,
     reserve as reserve_market_item,
@@ -2601,6 +2601,8 @@ class GameHandler(BaseRequestHandler):
                             peer, player = peers[role_id]
                             peer.write_reply(RECEIVE_WORLD_CHAT, deferred.payload, expected_player=player,
                                              guild_id=deferred.guild_id)
+            elif isinstance(deferred, Mail):
+                self.server.notify_market_seller(deferred, int(time()))
             elif isinstance(deferred, PreparedItemLinkChat):
                 self.server.broadcast_item_link_chat(deferred)
             elif deferred is not None:
@@ -2615,7 +2617,7 @@ class GameHandler(BaseRequestHandler):
             sequence: Sequence number of the client frame, when present.
 
         Returns:
-            A public chat message or a party admission to process after
+            A chat message, seller payout or party admission to process after
             releasing the account lock, or None.
         """
         if message == HEARTBEAT:
@@ -2991,8 +2993,7 @@ class GameHandler(BaseRequestHandler):
                 self.handle_quick_depot(message, transform(body, self.nonce))
             return
         if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
-            self.trade_at_market(message, transform(body, self.nonce))
-            return
+            return self.trade_at_market(message, transform(body, self.nonce))
         if message == global_auction.GUILD_INFO_REQUEST:
             if self.server.test_guild_auction and self.scene_acknowledged and not self.role_selection_pending:
                 self.view_guild_auction(transform(body, self.nonce))
@@ -4917,7 +4918,7 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet({result.currency: result.balance})
             self.sync_deliveries([result.mail], now)
             self.reply(MARKET_INFO, self.market_snapshot(now, owner_id))
-            return
+            return result.payout
         elif message in (RETURN_MARKET_ITEM, CLOSE_MARKET):
             self.sync_deliveries([result] if message == RETURN_MARKET_ITEM else result, now)
         self.reply(MY_MARKET_INFO, self.market_snapshot(now))
@@ -9689,6 +9690,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.test_guild_auction = test_guild_auction
         self.test_guild_auction_membership_24h = test_guild_auction_membership_24h
         self.market = parse_market_lab(market, self.bag)
+        self.last_market_review = None
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         if mail is None and (self.market is not None or self.auction is not None):
             mail = []
@@ -10450,16 +10452,22 @@ class GlobalGameServer(ThreadingTCPServer):
             except OSError:
                 pass
 
-    def approve_market_deal(self, deal_id):
-        """Apply an explicit approval from the Riverside test harness."""
-        if self.market is None or not positive_item_integer(deal_id):
-            return False
-        now = int(time())
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            mail = approve_market_purchase(database, deal_id, now)
-            if mail is None:
-                return False
+    def settle_market_deals(self, now):
+        """Retry pending sales after restart, including those with offline sellers."""
+        with closing(self.world.connect()) as database:
+            for deal_id in due_deals(database, now):
+                try:
+                    with database:
+                        database.execute("BEGIN IMMEDIATE")
+                        mail = approve_market_purchase(database, deal_id, now)
+                    if mail is not None:
+                        self.notify_market_seller(mail, now)
+                except (sqlite3.Error, ValueError) as error:
+                    record("market_payout_failed", deal_id=deal_id, error=str(error))
+
+    def notify_market_seller(self, mail, now):
+        """Publish a committed payout after releasing the buyer's account lock."""
+        with closing(self.world.connect()) as database:
             account_id = database.execute("SELECT account_id FROM characters WHERE id = ?", (mail.role_id,)).fetchone()[0]
         account = self.world.account_for_session(account_id)
         if account is not None:
@@ -10470,7 +10478,6 @@ class GlobalGameServer(ThreadingTCPServer):
                         handler.sync_deliveries([mail], now)
                     except OSError:
                         pass
-        return True
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):
         stats = self.starting_stats.get((profession, sex))
@@ -11668,6 +11675,14 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.connections_lock:
             if self.duels.pairs:
                 self.advance_duels_locked(self.world.clock())
+        if self.market is not None:
+            current_second = int(time())
+            if current_second != self.last_market_review:
+                self.last_market_review = current_second
+                try:
+                    self.settle_market_deals(current_second)
+                except sqlite3.Error as error:
+                    record("market_review_failed", error=str(error))
         global_guild_signup.expire(self)
         if self.phoenix_readiness is not None:
             self.phoenix_readiness.advance(self)

@@ -176,6 +176,21 @@ class SackTradeTest(unittest.TestCase):
                 self.assertIn(self.sack, load_bag(self.db, recipient).values())
                 self.assertNotIn(self.sack, load_bag(self.db, 3 - recipient).values())
 
+    def test_market_resale_deadline_applies_to_bid_and_fixed_price_on_the_original_guid(self):
+        self.market = replace(self.market, resale_cooldown_seconds=60)
+        self.check_transfer(world=False)
+        bid.initialize(self.db)
+        with self.db:
+            self.assertIsNone(auction.eligible_stack(self.db, self.auction, 2, self.sack.guid, NOW + 59))
+            self.assertIsNotNone(auction.eligible_stack(self.db, self.auction, 2, self.sack.guid, NOW + 60))
+        before = tuple(self.db.iterdump())
+        with self.assertRaisesRegex(RuleError, "auction_bid_item_ineligible"):
+            bid.create_bid_lot(self.db, 2, NOW + 120, lambda: NOW + 59, bag=self.bag, item_guid=self.sack.guid)
+        self.assertEqual(tuple(self.db.iterdump()), before)
+        lot = bid.create_bid_lot(self.db, 2, NOW + 120, lambda: NOW + 60, bag=self.bag, item_guid=self.sack.guid)
+        self.assertTrue(bid.close_bid_lot(self.db, lot, lambda: NOW + 61, initial=100, owner_id=2, bag=self.bag))
+        self.assertEqual(list(load_bag(self.db, 2).values()), [self.sack])
+
     def test_world_auction(self):
         self.check_transfer(world=True)
 

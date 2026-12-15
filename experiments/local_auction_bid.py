@@ -8,6 +8,7 @@ from global_inventory import (
     MAX_BAG_GUID, MAX_ITEM_INTEGER, BagItem, add_items, consume_item_stack, owned_bag_stack, positive_item_integer,
     restore_sack,
 )
+from global_resale import deadline as resale_deadline
 from global_shop import MAX_BALANCE, save_wallet_balance, wallet_balance
 from local_guild import membership
 from local_rules import require
@@ -118,7 +119,8 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
             selected = owned_bag_stack(database, owner_id, item_guid)
             require(selected is not None, "auction_bid_item_not_found", 404)
             slot, stack = selected
-            require(not stack.bound and stack.item_id in bag.items, "auction_bid_item_ineligible")
+            require(not stack.bound and stack.item_id in bag.items and resale_deadline(database, item_guid) <= now,
+                    "auction_bid_item_ineligible")
         saved = database.execute("""
             INSERT INTO lab_auction_bid_lots (owner_id, expires_at, guild_id, opens_at) VALUES (?, ?, ?, ?)
         """, (owner_id, expires_at, guild_id, opens_at))

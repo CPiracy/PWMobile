@@ -12,6 +12,8 @@ from global_wire import MAX_FRAME, blob, integer, scalar_fields
 from local_rules import require
 
 
+AUCTION_MAIL_BASE = 2**42
+MARKET_MAIL_BASE = 2**48
 MAIL_OPERATION = 10210
 MAIL_UPDATE = 10041
 MAIL_DELETE = 12524
@@ -37,6 +39,7 @@ MAIL_SCHEMA = """
         expires_at INTEGER,
         bound INTEGER NOT NULL DEFAULT 0,
         deleted INTEGER NOT NULL DEFAULT 0,
+        source_guid INTEGER,
         bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0),
         favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
         unbound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (unbound_ingots >= 0)
@@ -118,6 +121,37 @@ class MailClaim:
     balances: dict[int, int]
 
 
+def _recover_transfer_sources(database):
+    """Match unclaimed legacy attachments to their existing transfer receipts."""
+    tables = {name for name, in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    database.execute("""
+        UPDATE global_mail AS mail SET source_guid = receipt.stack_guid
+        FROM lab_player_mail AS receipt
+        WHERE mail.claimed = 0 AND mail.deleted = 0 AND mail.item_id IS NOT NULL
+          AND receipt.mail_guid = mail.guid AND receipt.recipient_id = mail.role_id
+          AND receipt.quantity = mail.quantity
+    """)
+    if {"global_auction_lots", "lab_auction_sales"} <= tables:
+        database.execute("""
+            UPDATE global_mail AS mail SET source_guid = lot.source_guid
+            FROM global_auction_lots AS lot LEFT JOIN lab_auction_sales AS sale ON sale.lot_id = lot.id
+            WHERE mail.guid = ? + lot.id AND mail.item_id = lot.item_id AND mail.quantity = lot.quantity
+              AND mail.claimed = 0 AND mail.deleted = 0
+              AND ((lot.cancelled_at IS NOT NULL AND mail.role_id = lot.owner_id AND mail.writer = 'World Auction')
+                OR (mail.role_id = sale.buyer_id AND mail.writer = 'Local auction'))
+        """, (AUCTION_MAIL_BASE,))
+    if {"global_market_lots", "global_market_deals", "global_markets"} <= tables:
+        database.execute("""
+            UPDATE global_mail AS mail SET source_guid = lot.source_guid
+            FROM global_market_lots AS lot JOIN global_markets AS shop ON shop.id = lot.market_id
+            LEFT JOIN global_market_deals AS deal ON deal.lot_id = lot.id
+            WHERE mail.writer = 'Riverside Market' AND mail.item_id = lot.item_id AND mail.quantity = lot.quantity
+              AND mail.claimed = 0 AND mail.deleted = 0 AND lot.listed = 0
+              AND ((mail.guid = ?1 + 3 * lot.id AND mail.role_id = deal.buyer_id)
+                OR (mail.guid = ?1 + 3 * lot.id + 2 AND deal.id IS NULL AND mail.role_id = shop.owner_id))
+        """, (MARKET_MAIL_BASE,))
+
+
 def initialize_mail(database):
     """Create the mailbox and add missing columns without rewriting existing letters.
 
@@ -127,6 +161,9 @@ def initialize_mail(database):
     database.execute(MAIL_SCHEMA)
     database.execute(PLAYER_SEND_SCHEMA)
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_mail)")}
+    if "source_guid" not in columns:
+        database.execute("ALTER TABLE global_mail ADD COLUMN source_guid INTEGER")
+        _recover_transfer_sources(database)
     if "bound_ingots" not in columns:
         database.execute("""
             ALTER TABLE global_mail ADD COLUMN bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0)
@@ -207,12 +244,13 @@ def mail_arguments(payload):
     return (operation, tuple(dict.fromkeys(guids))) if operation is not None and guids else None
 
 
-def deliver(database, mail):
+def deliver(database, mail, *, source_guid=None):
     """Insert one system delivery and preserve existing deletion markers.
 
     Args:
         database: SQLite connection used by the caller's transaction.
         mail: Delivery to persist, identified by its GUID.
+        source_guid: Original stack identifier for transfers of existing items.
 
     Returns:
         True when inserted, or False when the same delivery already exists.
@@ -222,9 +260,9 @@ def deliver(database, mail):
         ValueError: The GUID already belongs to a different delivery.
     """
     delivery = (mail.role_id, mail.writer, mail.content, mail.sent_at, mail.item_id, mail.quantity,
-                mail.silver, mail.bound_ingots, mail.unbound_ingots)
+                mail.silver, mail.bound_ingots, mail.unbound_ingots, source_guid)
     previous = database.execute("""
-        SELECT role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots
+        SELECT role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots, source_guid
         FROM global_mail WHERE guid = ?
     """, (mail.guid,)).fetchone()
     if previous is not None:
@@ -244,9 +282,9 @@ def deliver(database, mail):
     saved = database.execute("""
         INSERT INTO global_mail (
             guid, role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots,
-            expires_at, bound
+            source_guid, expires_at, bound
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (mail.guid, *delivery, expires_at, mail.bound))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save mail delivery")
@@ -334,7 +372,7 @@ def send_player_attachment(database, account_id, role_id, bag, body, now, *, sta
         require(not stack.bound and stack.item_id in bag.items and slot < bag.slots, "mail_stack_unavailable")
         mail = replace(mail, item_id=stack.item_id, quantity=stack.quantity)
         slots = consume_item_stack(database, role_id, slot, stack, stack.quantity)
-    if not deliver(database, mail):
+    if not deliver(database, mail, source_guid=None if is_currency else guid):
         raise IntegrityError("Could not save player mail")
     if not is_currency:
         until = global_resale.deadline(database, guid)
@@ -439,6 +477,28 @@ def delete(database, role_id, guid, now):
     return True
 
 
+def restore_sack(database, role_id, bag, mail, source_guid):
+    """Restore a transferred empty Sack without assigning it a new identity."""
+    if mail.quantity != 1 or not 0 < source_guid <= MAX_BAG_GUID:
+        return None
+    locations = {"global_bag", "global_equipment", "global_depot", "global_account_storage",
+                 "global_guild_storage", "global_kitbag", "global_equipped_container"}
+    tables = {name for name, in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    for table in locations & tables:
+        if database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (source_guid,)).fetchone():
+            return None
+    occupied = load_bag(database, role_id)
+    slot = next((i for i in range(bag.slots) if i not in occupied), None)
+    if slot is None:
+        return None
+    saved = database.execute("""
+        INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, ?, ?, 1)
+    """, (source_guid, role_id, slot, mail.item_id, mail.bound))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not restore the mailed Sack")
+    return {slot: Stack(mail.item_id, source_guid, bool(mail.bound), 1)}
+
+
 def claim(database, role_id, guid, now, bag, wallet_defaults):
     """Grant the attachment from one active letter.
 
@@ -475,7 +535,12 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
     if mail.item_id is not None:
         if bag is None or mail.item_id not in bag.items:
             return None
-        slots = add_items(database, role_id, bag, mail.item_id, mail.quantity, bound=bool(mail.bound))
+        source_guid, = database.execute("SELECT source_guid FROM global_mail WHERE guid = ?", (guid,)).fetchone()
+        if (source_guid is not None and bag.container and bag.container.native_sack_slot
+                and bag.container.item_id == mail.item_id):
+            slots = restore_sack(database, role_id, bag, mail, source_guid)
+        else:
+            slots = add_items(database, role_id, bag, mail.item_id, mail.quantity, bound=bool(mail.bound))
         if slots is None:
             return None
         until = global_resale.deadline(database, guid, kind="mail")

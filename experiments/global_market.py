@@ -5,13 +5,13 @@ from sqlite3 import IntegrityError
 
 import global_resale
 from global_inventory import Stack, positive_item_integer
-from global_mail import Mail, deliver
+from global_mail import MARKET_MAIL_BASE, Mail, deliver
 from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 
 
 GOLD_INGOTS = 2
 LOT_GUID_BASE = 2**32
-MAIL_GUID_BASE = 2**48
+MAIL_GUID_BASE = MARKET_MAIL_BASE
 
 
 @dataclass(frozen=True)
@@ -140,7 +140,7 @@ def initialize_market(database):
         CREATE TABLE IF NOT EXISTS global_market_lots (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             market_id INTEGER NOT NULL REFERENCES global_markets (id) ON DELETE CASCADE,
-            source_guid INTEGER NOT NULL UNIQUE,
+            source_guid INTEGER NOT NULL,
             item_id INTEGER NOT NULL,
             quantity INTEGER NOT NULL CHECK (quantity > 0),
             unit_price INTEGER NOT NULL CHECK (unit_price > 0),
@@ -165,6 +165,7 @@ def initialize_market(database):
 
     if not any(row[1] == "approval_due" for row in database.execute("PRAGMA table_info(global_market_deals)")):
         database.execute("ALTER TABLE global_market_deals ADD COLUMN approval_due INTEGER NOT NULL DEFAULT 0")
+    global_resale.allow_relisting(database, "global_market_lots", "global_market_deals")
 
 
 def due_deals(database, now):
@@ -270,9 +271,9 @@ def active_lot(database, lot_guid):
     return Lot(*row) if row is not None else None
 
 
-def deliver_market_mail(database, lot_id, offset, recipient, content, now, **attachment):
+def deliver_market_mail(database, lot_id, offset, recipient, content, now, *, source_guid=None, **attachment):
     mail = Mail(MAIL_GUID_BASE + 3 * lot_id + offset, recipient, "Riverside Market", content, now, **attachment)
-    if not deliver(database, mail):
+    if not deliver(database, mail, source_guid=source_guid):
         raise ValueError(f"Market mail GUID {mail.guid} already used")
     return mail
 
@@ -301,7 +302,7 @@ def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
         VALUES (?, ?, ?, ?, ?, ?)
     """, (lot.id, buyer_id, total, proceeds, now, now + profile.approval_delay_seconds))
     mail = deliver_market_mail(database, lot.id, 0, buyer_id, "Please claim your purchase.", now,
-                               item_id=lot.item_id, quantity=quantity)
+                               item_id=lot.item_id, quantity=quantity, source_guid=lot.source_guid)
     if profile.resale_cooldown_seconds:
         global_resale.restrict(database, mail.guid, now + profile.resale_cooldown_seconds, kind="mail")
     payout = None
@@ -339,7 +340,7 @@ def approve(database, deal_id, now):
 def return_lot(database, owner_id, lot, now):
     _write_one(database, "UPDATE global_market_lots SET listed = 0 WHERE id = ? AND listed = 1", (lot.id,))
     return deliver_market_mail(database, lot.id, 2, owner_id, "Please claim your unsold item.", now,
-                               item_id=lot.item_id, quantity=lot.quantity)
+                               item_id=lot.item_id, quantity=lot.quantity, source_guid=lot.source_guid)
 
 
 def cancel(database, owner_id, lot_guid, now):

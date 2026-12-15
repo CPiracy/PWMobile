@@ -7,7 +7,7 @@ from sqlite3 import IntegrityError
 import global_resale
 from global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item_stack, positive_item_integer
 from global_item_data import read_selected_rows, require_rows
-from global_mail import Mail, deliver
+from global_mail import AUCTION_MAIL_BASE, Mail, deliver
 from global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from global_wire import HEADER, MAX_FRAME, blob, integer, scalar_fields
 import local_auction_bid
@@ -47,7 +47,7 @@ LOOK_PAGE_SIZE = 24
 OWN_LIST_SIZE = 20
 MISSING_INT = 2**64 - 1
 LOT_GUID_BASE = 2**40
-RETURN_MAIL_GUID_BASE = 2**42
+RETURN_MAIL_GUID_BASE = AUCTION_MAIL_BASE
 DAILY_SETTLEMENT = (1200, 2000)
 REQUEST_FIELDS = {
     SELL_INFO: {1: 0, 2: 0},
@@ -62,7 +62,7 @@ SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_auction_lots (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         owner_id INTEGER NOT NULL REFERENCES global_roles (character_id),
-        source_guid INTEGER NOT NULL UNIQUE,
+        source_guid INTEGER NOT NULL,
         item_id INTEGER NOT NULL CHECK (item_id > 0),
         quantity INTEGER NOT NULL CHECK (quantity > 0),
         base_price INTEGER NOT NULL CHECK (base_price > 0),
@@ -81,6 +81,13 @@ BUYOUT_SCHEMA = """
         purchased_at INTEGER NOT NULL
     )
 """
+
+
+def initialize_auction(database):
+    """Prepare listings and their purchase history for repeated transfers."""
+    database.execute(SCHEMA)
+    database.execute(BUYOUT_SCHEMA)
+    global_resale.allow_relisting(database, "global_auction_lots", "lab_auction_sales")
 
 
 @dataclass(frozen=True)
@@ -451,7 +458,7 @@ def return_listing(database, lot, now, message):
     """
     mail = Mail(RETURN_MAIL_GUID_BASE + lot["id"], lot["owner_id"], "World Auction", message, now,
                 item_id=lot["item_id"], quantity=lot["quantity"])
-    if not deliver(database, mail):
+    if not deliver(database, mail, source_guid=lot["source_guid"]):
         return None
     updated = database.execute("UPDATE global_auction_lots SET cancelled_at = ? WHERE id = ?", (now, lot["id"]))
     if updated.rowcount != 1:
@@ -523,7 +530,7 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         save_wallet_balance(database, seller, YUANBAO, proceeds)
         mail = Mail(mail_guid, role_id, "Local auction", "Your purchase is ready to claim.", now,
                     item_id=lot["item_id"], quantity=lot["quantity"])
-        if not deliver(database, mail):
+        if not deliver(database, mail, source_guid=lot["source_guid"]):
             raise IntegrityError("Could not save auction purchase letter")
         sale = database.execute("""
             INSERT INTO lab_auction_sales (lot_id, buyer_id, price, balance_after, purchased_at)

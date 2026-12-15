@@ -13,6 +13,48 @@ SCHEMA = """
 """
 
 
+def allow_relisting(database, lots, sales):
+    """Remove lifetime uniqueness of source item IDs while retaining completed sales."""
+    original = database.execute("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", (lots,)).fetchone()
+    if not original or "source_guid INTEGER NOT NULL UNIQUE" not in original[0]:
+        return
+    database.execute("SAVEPOINT allow_relisting")
+    try:
+        schema = database.execute("""
+            SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?
+        """, (sales,)).fetchone()[0]
+        extras = database.execute("""
+            SELECT sql FROM sqlite_schema
+            WHERE tbl_name IN (?, ?) AND type IN ('index', 'trigger') AND sql IS NOT NULL
+        """, (lots, sales)).fetchall()
+        sequences = database.execute(
+            "SELECT name, seq FROM sqlite_sequence WHERE name IN (?, ?)", (lots, sales)
+        ).fetchall()
+        database.execute(f"CREATE TEMP TABLE saved_sales AS SELECT * FROM {sales}")
+        database.execute(f"CREATE TEMP TABLE saved_lots AS SELECT * FROM {lots}")
+        database.execute(f"DROP TABLE {sales}")
+        database.execute(f"DROP TABLE {lots}")
+        database.execute(original[0].replace("source_guid INTEGER NOT NULL UNIQUE", "source_guid INTEGER NOT NULL"))
+        database.execute(f"INSERT INTO {lots} SELECT * FROM temp.saved_lots")
+        database.execute(schema)
+        database.execute(f"INSERT INTO {sales} SELECT * FROM temp.saved_sales")
+        for sql, in extras:
+            database.execute(sql)
+        for name, sequence in sequences:
+            database.execute("DELETE FROM sqlite_sequence WHERE name = ?", (name,))
+            database.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (name, sequence))
+        for table in (lots, sales):
+            if database.execute(f"PRAGMA foreign_key_check({table})").fetchone():
+                raise IntegrityError("Invalid sale history after relisting migration")
+        database.execute("DROP TABLE temp.saved_lots")
+        database.execute("DROP TABLE temp.saved_sales")
+    except Exception:
+        database.execute("ROLLBACK TO allow_relisting")
+        raise
+    finally:
+        database.execute("RELEASE allow_relisting")
+
+
 def deadline(database, guid, *, kind="stack"):
     """Read the deadline for a named object, including in profiles without a market."""
     if not database.execute("SELECT 1 FROM sqlite_schema WHERE name = 'global_resale_deadlines'").fetchone():

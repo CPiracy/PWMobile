@@ -10765,8 +10765,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.market is not None:
                 initialize_market(database)
             if self.auction is not None:
-                database.execute(global_auction.SCHEMA)
-                database.execute(global_auction.BUYOUT_SCHEMA)
+                global_auction.initialize_auction(database)
             if self.craft is not None:
                 if self.craft.source.scene_class not in self.scenes:
                     raise ValueError("Gather source scene is missing from the game profile")

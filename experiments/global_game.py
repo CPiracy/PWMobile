@@ -5996,7 +5996,8 @@ class GameHandler(BaseRequestHandler):
                                           replace=message == spirit.REPLACE)
                     reply = spirit.SYNC_PACK
                 else:
-                    result = global_eidolons.learn(database, self.role_id, self.server.eidolon_missions, payload)
+                    result = global_eidolons.learn(database, self.role_id, self.server.eidolon_missions,
+                                                   self.server.eidolon_roster, payload)
                     reply = global_eidolons.LEARNED
         except sqlite3.Error as error:
             record("game_companion_learn_failed", message=message, role_id=self.role_id, reason=type(error).__name__)

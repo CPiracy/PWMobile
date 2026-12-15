@@ -431,6 +431,7 @@
       "76.2"
     ],
     "cases": {
+      "swinging_strike_ii": "partial",
       "moon_shift": "partial"
     }
   },

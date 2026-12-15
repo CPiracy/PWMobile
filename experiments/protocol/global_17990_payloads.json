@@ -1464,21 +1464,21 @@
         "fields": {"size": 1, "open_ui": true}
       },
       "earned": {
-        "body_hex": ["08 01 10 00 1a 06 08 01 10 00 30 01 20 00"],
-        "fields": {"size": 1, "indices": [0], "companions": [{"guid": 1, "data_id": 0, "level": 1}], "open_ui": false}
+        "body_hex": ["08 01 10 00 1a 06 08 01 10 17 30 01 20 00"],
+        "fields": {"size": 1, "indices": [0], "companions": [{"guid": 1, "data_id": 23, "level": 1}], "open_ui": false}
       },
       "learned": {
-        "body_hex": ["08 01 10 00 1a 0d 08 01 10 00 30 01 d2 02 04 08 19 10 01 20 00"],
+        "body_hex": ["08 01 10 00 1a 0d 08 01 10 17 30 01 ca 02 04 08 19 10 01 20 00"],
         "fields": {
           "size": 1, "indices": [0], "open_ui": false,
-          "companions": [{"guid": 1, "data_id": 0, "level": 1, "passive_skills": [{"skill_id": 25, "level": 1}]}]
+          "companions": [{"guid": 1, "data_id": 23, "level": 1, "core_skills": [{"skill_id": 25, "level": 1}]}]
         }
       },
       "reopen": {
-        "body_hex": ["08 01 10 00 1a 0d 08 01 10 00 30 01 d2 02 04 08 19 10 01 20 01"],
+        "body_hex": ["08 01 10 00 1a 0d 08 01 10 17 30 01 ca 02 04 08 19 10 01 20 01"],
         "fields": {
           "size": 1, "indices": [0], "open_ui": true,
-          "companions": [{"guid": 1, "data_id": 0, "level": 1, "passive_skills": [{"skill_id": 25, "level": 1}]}]
+          "companions": [{"guid": 1, "data_id": 23, "level": 1, "core_skills": [{"skill_id": 25, "level": 1}]}]
         }
       }
     }
@@ -1487,6 +1487,10 @@
     "message": "EidolonLearnSkill",
     "direction": "client_to_server",
     "cases": {
+      "swinging_strike_ii": {
+        "body_hex": ["08 01 10 a5 03 18 00"],
+        "fields": {"companion_guid": 1, "skill_id": 421, "learn_type": 0}
+      },
       "moon_shift": {
         "body_hex": ["08 01 10 19 18 00"],
         "fields": {"companion_guid": 1, "skill_id": 25, "learn_type": 0}
@@ -1497,6 +1501,10 @@
     "message": "EidolonLearnSkillResult",
     "direction": "server_to_client",
     "cases": {
+      "swinging_strike_ii": {
+        "body_hex": ["08 01 10 a5 03 18 00"],
+        "fields": {"companion_guid": 1, "skill_id": 421, "learn_type": 0}
+      },
       "moon_shift": {
         "body_hex": ["08 01 10 19 18 00"],
         "fields": {"companion_guid": 1, "skill_id": 25, "learn_type": 0}

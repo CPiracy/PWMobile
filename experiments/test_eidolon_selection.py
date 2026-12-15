@@ -3,6 +3,7 @@
 from contextlib import closing
 from functools import partial
 import unittest
+from unittest.mock import patch
 
 from global_game import GlobalGameServer
 from global_wire import integer, scalar_fields
@@ -103,8 +104,9 @@ class EidolonSelectionTest(unittest.TestCase):
         quest = {"mission_id": 7501, "scene_class": 11,
                  "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
                  "action": {"complete_on_accept": True}, "items": [{"item_id": 11550, "quantity": 2}]}
-        bag = {"slots": 4, "items": {"11550": {"max_stack": 10, "bound": True}}}
-        factory = partial(GlobalGameServer, eidolon_missions={"1": {"mission_id": 7501, "data_id": 0}})
+        bag = {"slots": 4, "items": {str(book): {"max_stack": 999, "bound": True} for book in (11550, 12276)}}
+        factory = partial(GlobalGameServer, eidolon_missions={
+            "1": {"mission_id": 7501, "data_id": 23, "mutant": True}})
         serve = partial(self.serve, game_factory=factory, quest=quest, bag=bag,
                         starting_stats=fixture.LAB_STARTING_STATS)
         learn = example_body(11276, "moon_shift")
@@ -130,10 +132,17 @@ class EidolonSelectionTest(unittest.TestCase):
             earned = dict(self.replies(client))
             self.assertIn(10408, earned)
             self.assertEqual(earned[11652], example_body(11652, "earned"))
+            with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level=100 WHERE character_id=?", (role,))
             self.assertEqual(attempt(client, learn), [])
             client.send(10365, integer(1, 1))
             self.assertIn(11999, dict(self.replies(client)))
+            for level in (99, 1000):
+                with closing(web.connect()) as db, db:
+                    db.execute("UPDATE global_role_stats SET level=? WHERE character_id=?", (level, role))
+                self.assertEqual(attempt(client, learn), [])
             with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level=100 WHERE character_id=?", (role,))
                 db.execute("UPDATE global_bag SET item_id = 11006 WHERE character_id = ?", (role,))
             self.assertEqual(attempt(client, learn), [])
             with closing(web.connect()) as db, db:
@@ -163,7 +172,7 @@ class EidolonSelectionTest(unittest.TestCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.take(client, 12354)
-            self.read_scene(client, role)
+            self.read_scene(client, role, level=100)
             client.send(10276, integer(1, 1))
             restored = dict(self.replies(client))
             self.assertIn(11999, restored)
@@ -179,12 +188,109 @@ class EidolonSelectionTest(unittest.TestCase):
                     "SELECT skill_id FROM global_eidolon_skills WHERE character_id = ? AND guid = '1'",
                     (role,)).fetchone()[0], 25)
 
+            self.assertTrue(game.grant_item("local", role, 12276, 1))
+            self.replies(client)
+            learned = dict(attempt(client, example_body(11276, "swinging_strike_ii")))
+            self.assertEqual(learned[12923], example_body(12923, "swinging_strike_ii"))
+            companion = dict(scalar_fields(dict(scalar_fields(learned[11652]))[3]))
+            self.assertEqual(companion[41], integer(1, 25) + integer(2, 1))
+            self.assertEqual(companion[42], integer(1, 421) + integer(2, 1))
+
+    def test_event_purchase_learns_swinging_strike_once_after_relogin(self):
+        """Apply a purchased superior book to the active quest companion."""
+        quest = {"mission_id": 7501, "scene_class": 11,
+                 "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
+                 "action": {"complete_on_accept": True}}
+        shop = {"version": 147, "start": 20261125000000, "end": 20261201235959, "min_level": 30,
+                "starting_yuanbao": 2500, "coin_price": 25, "coin_limit": 1000, "token_limit": 10000,
+                "max_save_index": 57, "offer": {"goods_id": 1, "save_index": 1, "item_id": 12276,
+                                               "stack": 1, "count_limit": 1, "min_level": 100, "price": 100}}
+        bag = {"slots": 4, "items": {"12276": {"max_stack": 999, "bound": False}}}
+        factory = partial(GlobalGameServer, eidolon_missions={
+            "1": {"mission_id": 7501, "data_id": 0, "mutant": True}})
+        serve = partial(self.serve, game_factory=factory, quest=quest, bag=bag, token_shop=shop,
+                        starting_stats=fixture.LAB_STARTING_STATS)
+        learn = example_body(11276, "swinging_strike_ii")
+        for restored in (False, True):
+            with (patch("global_game.time", return_value=1795536000), serve() as (web, game),
+                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                  closing(web.connect()) as db):
+                self.take(client, 10003)
+                if restored:
+                    client.send(11271, integer(1, role))
+                else:
+                    role = self.create(client, "SwingOwner")
+                self.replies(client)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                if not restored:
+                    with db:
+                        db.execute("UPDATE global_role_stats SET level=100 WHERE character_id=?", (role,))
+                    client.send(11257, integer(1, 7501))
+                    self.replies(client)
+                    client.send(12895, integer(1, 7501))
+                    self.assertIn(11652, dict(self.replies(client)))
+                    client.send(12824, integer(1, 100))
+                    self.assertIn(10443, dict(self.replies(client)))
+                    client.send(10400, integer(1, 1) + integer(2, 1) + integer(3, 100))
+                    self.assertIn(10408, dict(self.replies(client)))
+                    client.send(11276, learn)
+                    self.assertNotIn(12923, dict(self.replies(client)))
+                    client.send(10365, integer(1, 1))
+                    self.assertIn(11999, dict(self.replies(client)))
+                    with db:
+                        db.execute("UPDATE global_role_stats SET level=99 WHERE character_id=?", (role,))
+                    client.send(11276, learn)
+                    self.assertNotIn(12923, dict(self.replies(client)))
+                    with db:
+                        db.execute("UPDATE global_role_stats SET level=100 WHERE character_id=?", (role,))
+                    client.send(11276, example_body(11276, "swinging_strike_ii"))
+                    result = dict(self.replies(client))
+                    self.assertEqual(result[12923], example_body(12923, "swinging_strike_ii"))
+                    self.assertIn(10408, result)
+                client.send(12770, b"")
+                roster = dict(scalar_fields(dict(self.replies(client))[11652]))
+                self.assertEqual(dict(scalar_fields(roster[3]))[42], integer(1, 421) + integer(2, 1))
+                self.assertFalse(db.execute("SELECT 1 FROM global_bag WHERE character_id=?", (role,)).fetchone())
+                client.send(11276, learn)
+                self.assertNotIn(12923, dict(self.replies(client)))
+
+    def test_other_species_and_first_generation_keep_both_books(self):
+        quest = {"mission_id": 7501, "scene_class": 11,
+                 "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
+                 "action": {"complete_on_accept": True},
+                 "items": [{"item_id": book, "quantity": 1} for book in (11550, 12276)]}
+        bag = {"slots": 4, "items": {str(book): {"max_stack": 999, "bound": False} for book in (11550, 12276)}}
+        factory = partial(GlobalGameServer, eidolon_missions={"1": {"mission_id": 7501, "data_id": 0}})
+        with (self.serve(game_factory=factory, quest=quest, bag=bag,
+                         starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
+            self.take(client, 10003)
+            role = self.create(client, "FirstGen")
+            self.replies(client)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            with db:
+                db.execute("UPDATE global_role_stats SET level=100 WHERE character_id=?", (role,))
+            client.send(11257, integer(1, 7501))
+            self.replies(client)
+            client.send(12895, integer(1, 7501))
+            self.assertIn(11652, dict(self.replies(client)))
+            client.send(10365, integer(1, 1))
+            self.assertIn(11999, dict(self.replies(client)))
+            for case in ("moon_shift", "swinging_strike_ii"):
+                client.send(11276, example_body(11276, case))
+                self.assertFalse({10408, 12923, 11652}.intersection(dict(self.replies(client))))
+            items = db.execute("SELECT item_id FROM global_bag WHERE character_id=?", (role,))
+            self.assertEqual(sorted(row[0] for row in items), [11550, 12276])
+
     def test_profile_requires_real_missions_and_canonical_guids(self):
         """Reject ambiguous IDs, sentinels and references to absent missions."""
         quest = {"mission_id": 1, "scene_class": 11,
                  "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
                  "action": {"complete_on_accept": True}}
         for value in ({"1": 2}, {"1": True}, {"0": 1}, {"01": 1}, {str(2**64 - 1): 1}, [], {},
+                      {"1": {"mission_id": 1, "data_id": 0, "mutant": 1}},
                       {"1": {"mission_id": 1, "data_id": -1}}, {"1": {"mission_id": 1, "data_id": True}},
                       {"1": {"mission_id": 1}}, {"1": {"mission_id": 1, "data_id": 0}, "2": 1}):
             factory = partial(GlobalGameServer, eidolon_missions=value)

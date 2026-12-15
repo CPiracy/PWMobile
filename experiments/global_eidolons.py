@@ -1,5 +1,6 @@
 """Select quest-earned companions independently of ordinary pet slots."""
 
+from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from global_inventory import spend_material
@@ -13,7 +14,10 @@ SELECT = 10365
 SYNC = 11999
 LEARN = 11276
 LEARNED = 12923
-SKILL_BOOKS = {(25, 0): 11550}
+MOON_DEITY = 23
+MOON_SHIFT = 25
+SWINGING_STRIKE_II = 421
+SKILL_BOOKS = {(MOON_SHIFT, 0): 11550, (SWINGING_STRIKE_II, 0): 12276}
 SKILL_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_eidolon_skills (
         character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
@@ -33,6 +37,12 @@ SCHEMA = """
 """
 
 
+@dataclass(frozen=True)
+class Companion:
+    data_id: int
+    mutant: bool = False
+
+
 def parse(profile, missions):
     """Validate a map from unsigned decimal companion IDs to required quests.
 
@@ -41,7 +51,7 @@ def parse(profile, missions):
         missions: Configured mission definitions indexed by ID.
 
     Returns:
-        Mission and optional roster data IDs keyed by unsigned companion GUID.
+        Mission and optional roster entries keyed by unsigned companion GUID.
 
     Raises:
         ValueError: If an ID or a quest reference is invalid.
@@ -51,18 +61,20 @@ def parse(profile, missions):
     result = {}
     roster = {}
     for key, mission in profile.items():
-        data_id = None
+        companion = None
         if isinstance(mission, dict):
-            if (mission.keys() != {"mission_id", "data_id"} or type(mission["data_id"]) is not int
+            if (mission.keys() - {"mutant"} != {"mission_id", "data_id"}
+                    or type(mission.get("mutant", False)) is not bool or type(mission["data_id"]) is not int
                     or not 0 <= mission["data_id"] < 2**31):
                 raise ValueError("Expected a mission ID and nonnegative Eidolon data ID")
-            data_id, mission = mission["data_id"], mission["mission_id"]
+            companion = Companion(mission["data_id"], mission.get("mutant", False))
+            mission = mission["mission_id"]
         if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or key.startswith("0")
                 or len(key) > 20 or int(key) >= 2**64 - 1 or type(mission) is not int or mission not in missions):
             raise ValueError("Expected a valid companion GUID and a configured mission")
         result[int(key)] = mission
-        if data_id is not None:
-            roster[int(key)] = data_id
+        if companion is not None:
+            roster[int(key)] = companion
     if roster and len(roster) != len(result):
         raise ValueError("Supply data IDs for all companions or none")
     return result, roster
@@ -75,7 +87,7 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
         database: World connection holding a snapshot or a write transaction.
         role_id: Owner of the companion list.
         missions: Required mission per companion GUID.
-        roster: Data IDs for the configured slots.
+        roster: Companion records for the configured slots.
         open_ui: Whether the player explicitly requested the list.
 
     Returns:
@@ -87,13 +99,14 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
         mission = missions[guid]
         if not mission_is_turned_in(database, role_id, mission):
             continue
-        entry = integer(1, guid) + integer(2, roster[guid]) + integer(6, 1)
+        entry = integer(1, guid) + integer(2, roster[guid].data_id) + integer(6, 1)
         skills = database.execute("""
             SELECT skill_id FROM global_eidolon_skills
             WHERE character_id=? AND guid=? AND mission_id=? ORDER BY skill_id
         """, (role_id, str(guid), mission))
         for skill, in skills:
-            entry += blob(42, integer(1, skill) + integer(2, 1))
+            tag = 41 if skill == MOON_SHIFT and roster[guid].data_id == MOON_DEITY else 42
+            entry += blob(tag, integer(1, skill) + integer(2, 1))
         indices.extend(integer(2, slot))
         companions.extend(blob(3, entry))
     if companions or open_ui:
@@ -156,13 +169,14 @@ def selection(database, role_id, missions, payload=None):
     return integer(1, 0) + integer(2, guid)
 
 
-def learn(database, role_id, missions, payload):
-    """Teach a selected quest companion its first supported passive skill.
+def learn(database, role_id, missions, roster, payload):
+    """Teach a selected quest companion a supported core or general trait.
 
     Args:
         database: Connection in the caller's immediate transaction.
         role_id: Owner of the companion and book.
         missions: Configured companion GUID to quest mapping.
+        roster: Species and mutation status by GUID.
         payload: Companion GUID, skill ID and learning type.
 
     Returns:
@@ -177,14 +191,21 @@ def learn(database, role_id, missions, payload):
         return None
     guid, skill, kind = values[1], values[2], values[3]
     book = SKILL_BOOKS.get((skill, kind))
-    if book is None or guid not in missions:
+    companion = roster.get(guid)
+    if book is None or companion is None or active_guid(database, role_id, missions) != guid:
         return None
-    if active_guid(database, role_id, missions) != guid:
+    if skill == MOON_SHIFT and companion.data_id != MOON_DEITY:
+        return None
+    if skill == SWINGING_STRIKE_II and not companion.mutant:
+        return None
+    if not database.execute(
+            "SELECT 1 FROM global_role_stats WHERE character_id=? AND level BETWEEN 100 AND 999",
+            (role_id,)).fetchone():
         return None
     owner = role_id, str(guid), missions[guid]
     if database.execute("""
-        SELECT 1 FROM global_eidolon_skills WHERE character_id = ? AND guid = ? AND mission_id = ?
-    """, owner).fetchone():
+        SELECT 1 FROM global_eidolon_skills WHERE character_id=? AND guid=? AND mission_id=? AND skill_id=?
+    """, (*owner, skill)).fetchone():
         return None
     slots = spend_material(database, role_id, book, 1)
     if slots is None:

@@ -160,9 +160,16 @@ class GuildSignupTest(unittest.TestCase):
                 entry = dict(scalar_fields(dict(self.replies(peers[role]))[10954]))
                 self.assertEqual((entry[1], entry[2], entry[5]), (147, 46, role))
                 self.assertEqual(struct.unpack("<f", entry[6])[0], 0.0 if role in rosters[0] else 1.0)
+                if full_rosters and role == 36:
+                    web.clock = lambda: 1009
                 peers[role].send(10276, integer(1, 1))
                 packets = dict(self.replies(peers[role]))
-                self.assertEqual(packets[11155], example_body(11155, "cedar" if role in rosters[0] else "birch"))
+                start = example_body(11155, "cedar" if role in rosters[0] else "birch")
+                if full_rosters and role == 36:
+                    expected = dict(scalar_fields(start)) | {4: 1009}
+                    self.assertEqual(dict(scalar_fields(packets[11155])), expected)
+                else:
+                    self.assertEqual(packets[11155], start)
                 side = "cedar_initial" if role in rosters[0] else "birch_initial"
                 self.assertEqual(packets[13057], example_body(13057, side))
                 scores = dict(scalar_fields(packets[13057]))
@@ -176,6 +183,11 @@ class GuildSignupTest(unittest.TestCase):
 
             attack = integer(1, 9762) + integer(2, 9761)
             if full_rosters:
+                peers[35].send(13032, fixture.position((0.5, 0, 0)))
+                self.replies(peers[35])
+                peers[35].send(12890, attack)
+                for role in (35, 1, 36):
+                    self.assertTrue({10672, 13057, 10943}.isdisjoint(dict(self.replies(peers[role]))))
                 web.clock = lambda: 1010
                 peers[36].send(12890, attack)
                 self.assertNotIn(10943, dict(self.replies(peers[36])))

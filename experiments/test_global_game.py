@@ -11190,7 +11190,7 @@ class GlobalGameTest(unittest.TestCase):
         ground = (SPAWN[0] + 6, SPAWN[1], SPAWN[2])
 
         def pickup(client, obj_id, *, result=1):
-            client.send(10483, integer(1, obj_id))
+            client.send(10483, example_body(10483, "personal_drop"))
             client.send(1)
             if result == 0:
                 update = self.take(client, 10408)
@@ -11198,7 +11198,9 @@ class GlobalGameTest(unittest.TestCase):
                 item = dict(scalar_fields(update[3]))
                 self.assertGreater(item.pop(2), 0)
                 self.assertEqual(item, {1: 6000, 3: 1, 4: 2})
-            self.assertEqual(self.take(client, 12749), {1: obj_id, 2: result})
+            reply = self.take_body(client, 12749)
+            self.assertEqual(dict(scalar_fields(reply)), {1: obj_id, 2: result})
+            self.assertEqual(reply, example_body(12749, "retry" if result else "picked_up"))
             self.assertEqual(self.take(client, 2), {})
 
         with self.serve(bag=bag) as (web, game):
@@ -11215,7 +11217,8 @@ class GlobalGameTest(unittest.TestCase):
                              integer(1, 123) + integer(1, 124), integer(1, 123) + integer(2, 1)):
                     client.send(10483, body)
                     self.flush_commands(client)
-                pickup(client, 123)
+                client.send(10483, example_body(10483, "absent_object"))
+                self.assertEqual(self.take_body(client, 12749), example_body(12749, "absent_object"))
 
                 self.assertIsNone(game.spawn_bag_drop("second", role, 6000, 2))
                 self.assertIsNone(game.spawn_bag_drop("local", role, 6000, 6))
@@ -11225,7 +11228,9 @@ class GlobalGameTest(unittest.TestCase):
                 coordinates = {4 + index: struct.pack("<f", axis) for index, axis in enumerate(ground)}
                 expected = {1: obj_id, 2: role, 3: 6000, 7: 1, 8: 2, **coordinates,
                             **{field + 5: value for field, value in coordinates.items()}}
-                self.assertEqual(self.take(client, 11292), expected)
+                announcement = self.take_body(client, 11292)
+                self.assertEqual(announcement, example_body(11292, "personal_drop"))
+                self.assertEqual(dict(scalar_fields(announcement)), expected)
 
                 _, other_ticket = self.ticket(web, OTHER_KEY)
                 with self.connect(game, other_ticket) as other:
@@ -11257,7 +11262,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, role)
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
-                self.assertEqual(self.take(client, 11292), expected)
+                announcement = self.take_body(client, 11292)
+                self.assertEqual(announcement, example_body(11292, "personal_drop"))
+                self.assertEqual(dict(scalar_fields(announcement)), expected)
                 pickup(client, obj_id, result=0)
                 pickup(client, obj_id)
             with closing(web.connect()) as database:

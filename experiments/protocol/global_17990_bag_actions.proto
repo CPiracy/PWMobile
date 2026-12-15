@@ -27,3 +27,29 @@ message BagUse {
   optional int32 item_count = 3;
   optional bool quick_same_item = 4;
 }
+
+// GC_DROPITEM_INFO (11292).
+message GroundItem {
+  optional int32 object_id = 1;
+  optional uint64 owner_guid = 2;
+  optional int32 item_id = 3;
+  optional float x = 4;
+  optional float y = 5;
+  optional float z = 6;
+  optional int32 drop_type = 7;
+  optional int32 quantity = 8;
+  optional float origin_x = 9;
+  optional float origin_y = 10;
+  optional float origin_z = 11;
+}
+
+// CG_ASK_PICKUP_ITEM (10483).
+message PickupItem {
+  optional int32 object_id = 1;
+}
+
+// GC_RET_PICKUP_ITEM (12749).
+message PickupResult {
+  optional int32 object_id = 1;
+  optional int32 result = 2;
+}

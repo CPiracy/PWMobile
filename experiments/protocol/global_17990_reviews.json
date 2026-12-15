@@ -1,4 +1,10 @@
 {
+  "10483": {
+    "issues": [108],
+    "criteria": ["111.2"],
+    "cases": {"personal_drop": "local", "absent_object": "rejected"},
+    "client_observations": {"personal_drop": "inventory-ground-items.md#проверка-в-apk"}
+  },
   "10310": {
     "criteria": [
       "111.1"

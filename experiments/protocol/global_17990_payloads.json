@@ -53,6 +53,41 @@
       }
     }
   },
+  "11292": {
+    "message": "GroundItem",
+    "direction": "server_to_client",
+    "cases": {
+      "personal_drop": {
+        "body_hex": [
+          "08 81 80 80 80 04 10 01 18 f0 2e",
+          "25 85 6b 54 43 2d 44 bb a1 43 35 00 00 49 43",
+          "38 01 40 02 4d 85 6b 54 43 55 44 bb a1 43 5d 00 00 49 43"
+        ],
+        "fields": {
+          "object_id": 1073741825, "owner_guid": 1, "item_id": 6000,
+          "x": 212.42, "y": 323.463, "z": 201.0, "drop_type": 1, "quantity": 2,
+          "origin_x": 212.42, "origin_y": 323.463, "origin_z": 201.0
+        }
+      }
+    }
+  },
+  "10483": {
+    "message": "PickupItem",
+    "direction": "client_to_server",
+    "cases": {
+      "personal_drop": {"body_hex": ["08 81 80 80 80 04"], "fields": {"object_id": 1073741825}},
+      "absent_object": {"body_hex": ["08 7b"], "fields": {"object_id": 123}}
+    }
+  },
+  "12749": {
+    "message": "PickupResult",
+    "direction": "server_to_client",
+    "cases": {
+      "retry": {"body_hex": ["08 81 80 80 80 04 10 01"], "fields": {"object_id": 1073741825, "result": 1}},
+      "picked_up": {"body_hex": ["08 81 80 80 80 04 10 00"], "fields": {"object_id": 1073741825, "result": 0}},
+      "absent_object": {"body_hex": ["08 7b 10 01"], "fields": {"object_id": 123, "result": 1}}
+    }
+  },
   "10310": {
     "message": "SelectedBagStack",
     "direction": "client_to_server",

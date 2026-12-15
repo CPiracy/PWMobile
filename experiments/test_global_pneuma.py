@@ -7,6 +7,7 @@ import unittest
 from global_game import Scene
 from global_inventory import USE_ITEM
 from global_wire import integer, scalar_fields
+from protocol.examples import example_body
 import test_global_game as fixture
 
 
@@ -36,6 +37,8 @@ class SnowfoxTest(unittest.TestCase):
                 if packet[0] == 11109:
                     data = dict(scalar_fields(packet[1]))
                     card = dict(scalar_fields(data[1]))
+                    case = {3: "activated", 4: "duplicate_scroll", 0: "restored"}[data[3]]
+                    self.assertEqual(packet[1], example_body(11109, case))
                     updates.append((data[3], card[1], card[2], card[4], card[7]))
             return updates
 

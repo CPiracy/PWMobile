@@ -1652,5 +1652,74 @@
         }
       }
     }
+  },
+  "11109": {
+    "message": "PneumaSync",
+    "direction": "server_to_client",
+    "cases": {
+      "activated": {
+        "body_hex": [
+          "0a 22 08 01 10 01 18 01 20 00 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 03"
+        ],
+        "fields": {
+          "cards": [
+            {
+              "card_id": 1,
+              "stars": 1,
+              "level": 1,
+              "shards": 0,
+              "experience": 0,
+              "slot": -1,
+              "active": true,
+              "formation": -1
+            }
+          ],
+          "sync_type": 3
+        }
+      },
+      "duplicate_scroll": {
+        "body_hex": [
+          "0a 22 08 01 10 01 18 01 20 32 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 04"
+        ],
+        "fields": {
+          "cards": [
+            {
+              "card_id": 1,
+              "stars": 1,
+              "level": 1,
+              "shards": 50,
+              "experience": 0,
+              "slot": -1,
+              "active": true,
+              "formation": -1
+            }
+          ],
+          "sync_type": 4
+        }
+      },
+      "restored": {
+        "body_hex": [
+          "0a 22 08 01 10 01 18 01 20 32 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 00"
+        ],
+        "fields": {
+          "cards": [
+            {
+              "card_id": 1,
+              "stars": 1,
+              "level": 1,
+              "shards": 50,
+              "experience": 0,
+              "slot": -1,
+              "active": true,
+              "formation": -1
+            }
+          ],
+          "sync_type": 0
+        }
+      }
+    }
   }
 }

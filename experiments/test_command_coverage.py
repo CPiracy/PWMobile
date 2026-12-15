@@ -12,7 +12,7 @@ from global_homestead import requested_home_function
 from global_inventory import backpack_sort_categories
 from protocol.examples import example_body
 from command_coverage import (
-    client_commands, dispatch_sites, inventory, literal_response_checks, literal_sends, validate_directions,
+    client_commands, dispatch_sites, evidence_counts, inventory, literal_response_checks, literal_sends, validate_directions,
 )
 
 
@@ -45,6 +45,21 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         self.assertIsNone(rows["CG_OTHER"]["dispatch_line"])
         self.assertEqual(rows["CG_OTHER"]["fixture"], "Other")
         self.assertTrue(rows["CG_OTHER"]["test_send"])
+
+    def test_evidence_counts_keep_unreviewed_cases_and_optional_routes_separate(self):
+        """A route, a fixture and a passing gameplay case are independent observations."""
+        commands = {str(n): (n, True, []) for n in (11369, 12274, 12551, 10562, 998, 999)}
+        fixtures = {str(n): {"direction": "client_to_server", "cases": {"one": {}, "two": {}}}
+                    for n in (11369, 12274, 12551, 10562)}
+        reviews = {"11369": {"cases": {"one": "partial"}},
+                   "12551": {"cases": {"one": "local", "two": "local"}},
+                   "10562": {"cases": {"one": "rejected", "two": "partial"}}}
+        rows = list(inventory(commands, {11369: 10, 10562: 15, 998: 16}, {}, fixtures, reviews))
+        self.assertEqual(evidence_counts(rows), {
+            "main": 3, "optional_only": 2, "no_dispatch_match": 1,
+            "matched_without_cases": 1, "without_cases": 2, "reviewed_commands": 3,
+            "commands_with_local_case": 1, "unchecked_cases": 3,
+        })
 
     def test_optional_guild_routes_do_not_inflate_default_dispatch_coverage(self):
         """Keep the optional guild handler separate even where both servers respond."""

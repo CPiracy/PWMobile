@@ -234,6 +234,31 @@ def inventory(commands, sites, sends, fixtures, variants=None, *, example_sites=
                    fixture=fixture.get("message"), cases=sorted(fixture.get("cases", {})))
 
 
+def evidence_counts(rows):
+    """Count distinct commands separately from their reviewed request variants.
+
+    Args:
+        rows: Materialized command inventory, including commands without examples.
+
+    Returns:
+        Disjoint route counts and independent measures of missing case evidence.
+    """
+    main = sum(row["dispatch_line"] is not None for row in rows)
+    optional_only = sum(bool(row["optional_handler"]) and row["dispatch_line"] is None for row in rows)
+    outcomes = [row["variants"].values() for row in rows]
+    return {
+        "main": main,
+        "optional_only": optional_only,
+        "no_dispatch_match": len(rows) - main - optional_only,
+        "matched_without_cases": sum(not row["cases"] and bool(row["dispatch_line"] or row["optional_handler"])
+                                     for row in rows),
+        "without_cases": sum(not row["cases"] for row in rows),
+        "reviewed_commands": sum(any(value != "unchecked" for value in cases) for cases in outcomes),
+        "commands_with_local_case": sum("local" in cases for cases in outcomes),
+        "unchecked_cases": sum(value == "unchecked" for cases in outcomes for value in cases),
+    }
+
+
 def main():
     """Print a coverage summary and optionally save a local inventory."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -284,7 +309,7 @@ def main():
         print(key, sum(r[key] is not None and r[key] is not False for r in rows))
     print("scope", dict(Counter(r["scope"] for r in rows)))
     print("commands with criteria", sum(bool(r["criteria"]) for r in rows))
-    print("reviewed commands", sum(bool(r["variants"]) for r in rows))
+    print("evidence", evidence_counts(rows))
     print("variants", dict(Counter(v for r in rows for v in r["variants"].values())))
     cases = sum(len(r["cases"]) for r in rows)
     observed = sum(len(r["client_observations"]) for r in rows)

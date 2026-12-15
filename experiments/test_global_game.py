@@ -12069,6 +12069,28 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
                 self.assertEqual(dict(db.execute("SELECT currency_type, balance FROM global_wallet")), {0: 20000, 3: 294})
 
+    def test_use_four_silver_depends_on_available_quantity(self):
+        """Apply the same request only after the fourth item joins the stack."""
+        with self.serve(bag=self.currency_items_from_tables()) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SilverStack")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432)[10], 0)
+                for amount, total in ((3, 3), (1, 4)):
+                    self.assertTrue(game.grant_item("local", role, 802, amount))
+                    stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual((stack[2], stack[4]), (1, total))
+                    client.send(10894, example_body(10894, "use_four_silver"))
+                    if total == 3:
+                        self.flush_commands(client)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 0)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 40000})
+                client.send(10894, example_body(10894, "use_four_silver"))
+                self.flush_commands(client)
+
     def test_currency_items_use_their_source_wallet_fields_and_survive_reconnect(self):
         bag = self.currency_items_from_tables()
         amounts = {511: (11, 1000), 545: (12, 1), 512: (13, 98), 549: (51, 20)}
@@ -12094,7 +12116,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(silver_guid, 1)
                 client.send(10894, example_body(10894, "quick_same_item"))
                 self.flush_commands(client)
-                client.send(10894, example_body(10894, "insufficient_stack"))
+                client.send(10894, example_body(10894, "use_four_silver"))
                 self.flush_commands(client)
                 client.send(10894, example_body(10894, "use_two_silver"))
                 self.assertEqual(read_stack(client), {1: 802, 2: silver_guid, 3: 1, 4: 1})

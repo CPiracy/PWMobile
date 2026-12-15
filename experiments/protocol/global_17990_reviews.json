@@ -425,7 +425,7 @@
       "use_two_silver": "local",
       "use_one_spirit": "local",
       "quick_same_item": "rejected",
-      "insufficient_stack": "rejected"
+      "use_four_silver": "local"
     }
   }
 }

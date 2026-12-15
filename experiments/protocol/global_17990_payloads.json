@@ -1737,7 +1737,7 @@
           "quick_same_item": true
         }
       },
-      "insufficient_stack": {
+      "use_four_silver": {
         "body_hex": [
           "08 00 10 01 18 04"
         ],

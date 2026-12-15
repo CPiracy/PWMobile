@@ -1,4 +1,24 @@
 {
+  "10922": {
+    "criteria": ["73.2"],
+    "cases": {"claim_option": "unrouted"},
+    "client_observations": {"claim_option": "npc-dialogs.md#выдача-жемчужины-у-conrad"}
+  },
+  "12993": {
+    "criteria": ["73.2", "73.3"],
+    "cases": {"claim": "local"},
+    "client_observations": {"claim": "npc-dialogs.md#выдача-жемчужины-у-conrad"}
+  },
+  "12857": {
+    "criteria": ["53.1"],
+    "cases": {"aura": "unrouted"},
+    "client_observations": {"aura": "quest-runtime.md#aura-of-artifact-после-earthguard-chief"}
+  },
+  "12040": {
+    "criteria": ["53.1"],
+    "cases": {"finish_aura": "local"},
+    "client_observations": {"finish_aura": "quest-runtime.md#aura-of-artifact-после-earthguard-chief"}
+  },
   "11369": {
     "criteria": ["9.2"],
     "cases": {"guild": "partial"}

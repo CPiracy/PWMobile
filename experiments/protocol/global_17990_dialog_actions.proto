@@ -1,0 +1,36 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// CG_DIALOG_OPTION_CLICK (10922).
+message DialogOptionClick {
+  optional int32 dialog_id = 1;
+  optional int32 option_id = 2;
+}
+
+// GC_DIALOG_OPTION_TOGGLE (12794).
+message DialogOptionToggle {
+  optional int32 dialog_id = 1;
+  optional int32 option_id = 2;
+  optional bool active = 3;
+}
+
+// CG_TOURNAMENT_REQ_LOTTERY (12993).
+message TournamentLotteryRequest {}
+
+// GC_TOURNAMENT_RET_LOTTERY (11229).
+message TournamentLotteryResult {
+  optional int32 stone_id = 1;
+}
+
+// CG_NEW_PLAYER_BEHAVIOR_MISSION (12857).
+message NewPlayerMission {
+  optional int32 mission_id = 1;
+}
+
+// CG_MISSION_STATE (12040) and GC_MISSION_STATE (11827).
+message MissionTargetState {
+  optional int32 mission_id = 1;
+  optional int32 target_index = 2;
+  optional int32 state = 3;
+}

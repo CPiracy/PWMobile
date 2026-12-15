@@ -3435,7 +3435,7 @@ class GlobalGameTest(unittest.TestCase):
         conrad = SceneNpc(2003417, 3417, (10, 0, 0), 1, 0)
         near, far = (9, 0, 0), (6.5, 0, 0)
         scene = Scene(41, near, npcs=(conrad,))
-        pearl = 870319
+        pearl = 6006
         bag = {"slots": 1, "items": {str(pearl): {"max_stack": 5, "bound": True}}}
         profile = {"scene_class": 41, "radius": 2, "stone_id": pearl}
         serve = partial(self.serve, scene, bag=bag,
@@ -3456,7 +3456,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], conrad.server_id)
             self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 0})
             bag_update = self.take_body(client, 10408) if bag_sync else None
-            self.assertEqual(self.take(client, 12794), {1: 319, 2: 1, 3: int(option_active)})
+            self.assertEqual(self.take_body(client, 12794), example_body(12794, "show" if option_active else "hide"))
             return bag_update
 
         def saved_bag(web, role):
@@ -3483,10 +3483,13 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
                 self.assertEqual(saved_bag(web, role), [])
 
-                client.send(12993)
+                client.send(10922, example_body(10922, "claim_option"))
+                self.flush_commands(client)
+                self.assertEqual(saved_bag(web, role), [])
+                client.send(12993, example_body(12993, "claim"))
                 granted = self.take_body(client, 10408)
-                self.assertEqual(self.take(client, 11229), {1: pearl})
-                self.assertEqual(self.take(client, 12794), {1: 319, 2: 1, 3: False})
+                self.assertEqual(self.take_body(client, 11229), example_body(11229, "healing_pearl"))
+                self.assertEqual(self.take_body(client, 12794), example_body(12794, "hide"))
                 saved = saved_bag(web, role)
                 self.assertEqual([row[1:] for row in saved], [(0, pearl, 1, 1)])
                 client.send(12993)
@@ -3500,7 +3503,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                 self.read_scene(client, role, class_id=scene.class_id)
                 acknowledge(client, False, bag_sync=True)
-                client.send(10922, integer(1, 319) + integer(2, 1))
+                client.send(10922, example_body(10922, "claim_option"))
                 self.flush_commands(client)
                 self.assertEqual(saved_bag(web, role), saved)
                 client.send(12993)
@@ -27395,7 +27398,7 @@ class GlobalGameTest(unittest.TestCase):
 
                 client.send(11257, mission)
                 self.assert_mission_entry(self.take(client, 10482)[1], 5605, 1)
-                self.assertEqual(self.take(client, 11827), {1: 5605, 2: 0, 3: 1})
+                self.assertEqual(self.take_body(client, 11827), example_body(11827, "started"))
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
                 client.send(12040, completion)
@@ -27409,10 +27412,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assert_mission_entry(self.take(client, 10482)[1], 5999, 1)
                 client.send(13032, position(objective))
                 client.send(12040, integer(1, 5999) + integer(2, 0) + integer(3, 2))
-                client.send(12857, mission)
+                client.send(12857, example_body(12857, "aura"))
                 self.flush_commands(client)
-                client.send(12040, completion)
-                self.assertEqual(self.take(client, 11827), {1: 5605, 2: 0, 3: 2})
+                client.send(12040, example_body(12040, "finish_aura"))
+                self.assertEqual(self.take_body(client, 11827), example_body(11827, "completed"))
                 client.send(12040, completion)
                 self.flush_commands(client)
 

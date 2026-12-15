@@ -1,4 +1,47 @@
 {
+  "10922": {
+    "message": "DialogOptionClick",
+    "direction": "client_to_server",
+    "cases": {"claim_option": {"body_hex": ["08 bf 02 10 01"], "fields": {"dialog_id": 319, "option_id": 1}}}
+  },
+  "12794": {
+    "message": "DialogOptionToggle",
+    "direction": "server_to_client",
+    "cases": {
+      "show": {"body_hex": ["08 bf 02 10 01 18 01"], "fields": {"dialog_id": 319, "option_id": 1, "active": true}},
+      "hide": {"body_hex": ["08 bf 02 10 01 18 00"], "fields": {"dialog_id": 319, "option_id": 1, "active": false}}
+    }
+  },
+  "12993": {
+    "message": "TournamentLotteryRequest",
+    "direction": "client_to_server",
+    "cases": {"claim": {"body_hex": [""], "fields": {}}}
+  },
+  "11229": {
+    "message": "TournamentLotteryResult",
+    "direction": "server_to_client",
+    "cases": {"healing_pearl": {"body_hex": ["08 f6 2e"], "fields": {"stone_id": 6006}}}
+  },
+  "12857": {
+    "message": "NewPlayerMission",
+    "direction": "client_to_server",
+    "cases": {"aura": {"body_hex": ["08 e5 2b"], "fields": {"mission_id": 5605}}}
+  },
+  "12040": {
+    "message": "MissionTargetState",
+    "direction": "client_to_server",
+    "cases": {
+      "finish_aura": {"body_hex": ["08 e5 2b 10 00 18 02"], "fields": {"mission_id": 5605, "target_index": 0, "state": 2}}
+    }
+  },
+  "11827": {
+    "message": "MissionTargetState",
+    "direction": "server_to_client",
+    "cases": {
+      "started": {"body_hex": ["08 e5 2b 10 00 18 01"], "fields": {"mission_id": 5605, "target_index": 0, "state": 1}},
+      "completed": {"body_hex": ["08 e5 2b 10 00 18 02"], "fields": {"mission_id": 5605, "target_index": 0, "state": 2}}
+    }
+  },
   "11369": {
     "message": "GuildInfoRequest",
     "direction": "client_to_server",

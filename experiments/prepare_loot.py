@@ -22,6 +22,21 @@ def read_models(stream):
     return models
 
 
+def shared_pools(rules):
+    """Expand disjoint groups before applying individual pool overrides."""
+    pools = {}
+    for group in rules.get("groups", []):
+        VictoryDropPool.parse(group["pool"])
+        for pool in group["ids"]:
+            if type(pool) is not int or pool <= 0:
+                raise ValueError(f"Invalid shared loot pool {pool}")
+            if str(pool) in pools:
+                raise ValueError(f"Duplicate shared loot pool {pool}")
+            pools[str(pool)] = group["pool"]
+    pools.update(rules.get("overrides", {}))
+    return pools
+
+
 def generate(combat, scenes, models, rules):
     """Return a combat profile with shared pools for independent respawning targets.
 
@@ -31,9 +46,9 @@ def generate(combat, scenes, models, rules):
     npcs = {(scene_id, npc.server_id): npc.data_id
             for scene_id, scene in scenes.items() for npc in scene.npcs}
     pools = dict(combat.get("victory_drop_pools", {}))
-    overrides = rules.get("overrides", {})
+    overrides = shared_pools(rules)
     bands = {int(kind): {int(level): pool for level, pool in tiers.items()}
-             for kind, tiers in rules["bands"].items()}
+             for kind, tiers in rules.get("bands", {}).items()}
     targets = []
     for source in combat["targets"]:
         target = source.copy()

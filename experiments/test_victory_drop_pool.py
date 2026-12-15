@@ -1,6 +1,8 @@
 """Verify independent authored loot rolls and an empty outcome over TCP."""
 
 from functools import partial
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import call, patch
 
@@ -8,6 +10,7 @@ from global_combat import VictoryDropPool, parse_combat
 from global_game import GlobalGameServer, Scene, SceneNpc
 from global_inventory import BagItem, BagProfile
 from global_wire import integer, scalar_fields
+from prepare_loot import generate
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 
@@ -181,3 +184,32 @@ class VictoryDropPoolTest(unittest.TestCase):
             VictoryDropPool.parse(profile | {"no_drop_weight": 1})
         with self.assertRaises(ValueError):
             VictoryDropPool.parse(profile | {"entries": [profile["entries"][0] | {"first_roll_only": 1}]})
+
+    def test_generated_pool_22000_has_empty_single_and_double_outcomes(self):
+        scene_id, skill = 592, 9374
+        actors = (6667, 6671, 6672)
+        scene = Scene(scene_id, (0, 0, 0), npcs=tuple(SceneNpc(i, 22964, (1, 0, 0), 1, 2) for i in actors))
+        base = {"attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                             "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+                "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 1,
+                             "shared_respawn_ms": 60000} for actor in actors]}
+        rules = Path(__file__).resolve().parents[1] / "config" / "loot" / "estimated.json"
+        combat = generate(base, {scene_id: scene}, {22964: (22000, 0, 1)}, json.loads(rules.read_text()))
+        bag = BagProfile(4, {i: BagItem(9999, True, pickup_bound=True) for i in (6000, 6100)})
+        now = 100
+        with (self.serve(scene, combat=combat, bag=bag, starting_stats=fixture.LAB_STARTING_STATS,
+                         game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
+              patch("local_world.time", lambda: now), patch("global_game.time_ns", lambda: now * 1_000_000_000),
+              patch("global_combat.randrange", side_effect=[59, 60, 39, 95, 40, 0]),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "SharedList")
+            self.read_scene(client, role, class_id=scene_id)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            for actor, expected in zip(actors, ([], [6000], [6100, 6000]), strict=True):
+                client.send(12890, integer(1, skill) + integer(2, actor))
+                packets = self.replies(client)
+                self.assertIn(10639, dict(packets))
+                self.assertEqual([dict(scalar_fields(body))[3] for op, body in packets if op == 11292], expected)
+                now += 2

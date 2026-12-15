@@ -1,0 +1,23 @@
+{
+  "supplies": [
+    [6000, 6100], [6001, 6101], [6002, 6102], [6003, 6103], [6005, 6105],
+    [6007, 6107], [6008, 6108], [6010, 6110], [6012, 6112], [6014, 6114],
+    [6016, 6116], [6018, 6118], [6020, 6120], [6022, 6122], [6024, 6124],
+    [6026, 6126], [6028, 6128], [6030, 6130], [6032, 6132], [6034, 6134]
+  ],
+  "bonuses": [
+    {"item_id": 2000, "weight": 8, "boss_only": false},
+    {"item_id": 9500, "weight": 5, "boss_only": false},
+    {"item_id": 9501, "weight": 5, "boss_only": false},
+    {"item_id": 2003, "weight": 6, "boss_only": true},
+    {"item_id": 2005, "weight": 4, "boss_only": true},
+    {"item_id": 9531, "weight": 6, "boss_only": true}
+  ],
+  "profiles": {
+    "0": {"rolls": 1, "count_weights": [60, 35, 5, 0]},
+    "1": {"rolls": 1, "count_weights": [45, 45, 10, 0]},
+    "2": {"rolls": 1, "count_weights": [35, 45, 15, 5]},
+    "3": {"rolls": 1, "count_weights": [30, 50, 15, 5]},
+    "boss": {"rolls": 2, "count_weights": [5, 45, 35, 15]}
+  }
+}

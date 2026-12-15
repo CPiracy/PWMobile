@@ -8,6 +8,7 @@ from global_game import GlobalGameServer, Scene, SceneNpc
 from global_wire import integer, scalar_fields
 import local_guild
 import local_party
+from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice
 
@@ -44,7 +45,7 @@ class GuildSignupTest(unittest.TestCase):
                     assignments[peer] = fields[1], fields[2], fields[5]
             return [list(scalar_fields(body)) for message, body in packets if message == 12110]
 
-        def send(role, message=12674, payload=integer(1, 1)):
+        def send(role, message=12674, payload=example_body(12674, "league")):
             """Resolve a command before inspecting other participants."""
             peer = clients[role - 1]
             peer.send(message, payload)
@@ -92,7 +93,7 @@ class GuildSignupTest(unittest.TestCase):
             with closing(web.connect()) as db, db:
                 db.execute("UPDATE global_role_stats SET level = 55 WHERE character_id = 18")
             self.assertEqual(send(2), [])
-            self.assertEqual(send(1, 12674, integer(1, 0)), [])
+            self.assertEqual(send(1, 12674, example_body(12674, "other_mode")), [])
             initial = expected([1] + [0] * 17, new=True)
             self.assertEqual(send(1), [initial])
             for peer in clients[1:18]:
@@ -101,7 +102,7 @@ class GuildSignupTest(unittest.TestCase):
             self.assertEqual(send(19, 10422, b""), [])
             self.assertEqual(send(2, 10422, integer(1, 1)), [])
             now += 19
-            self.assertEqual(send(2, 11646, b""), [expected([1, 2] + [0] * 16)])
+            self.assertEqual(send(2, 11646, example_body(11646, "decline")), [expected([1, 2] + [0] * 16)])
             self.assertEqual(states(clients[0]), [expected([1, 2] + [0] * 16)])
             self.assertEqual(send(2, 10422, b""), [])
             self.assertEqual(send(1), [initial])
@@ -121,7 +122,7 @@ class GuildSignupTest(unittest.TestCase):
                 """)
             self.assertEqual(send(1), [initial])
             for role in range(2, 19):
-                self.assertEqual(send(role, 10422, b"")[-1], expected([1] * role + [0] * (18 - role)))
+                self.assertEqual(send(role, 10422, example_body(10422, "confirm"))[-1], expected([1] * role + [0] * (18 - role)))
             self.assertFalse(assignments)
             with closing(web.connect()) as db, db:
                 count = db.execute("SELECT COUNT(*) FROM global_roles WHERE scene_class = 6").fetchone()[0]
@@ -139,7 +140,7 @@ class GuildSignupTest(unittest.TestCase):
             for peer in clients[1:24]:
                 states(peer)
             for role in range(2, 25):
-                self.assertEqual(send(role, 10422, b"")[-1], expected([1] * role + [0] * (24 - role)))
+                self.assertEqual(send(role, 10422, example_body(10422, "confirm"))[-1], expected([1] * role + [0] * (24 - role)))
             self.assertEqual(states(clients[0])[-1], expected([1] * 24))
             self.assertEqual(states(clients[24]), [])
             self.assertEqual(send(24, 10422, b""), [])
@@ -159,11 +160,11 @@ class GuildSignupTest(unittest.TestCase):
                 returning.send(13059, integer(1, 1))
                 self.assertEqual(states(returning), [])
                 self.assertNotIn(returning, assignments)
-                returning.send(13059, b"")
+                returning.send(13059, example_body(13059, "leave_lounge"))
                 states(returning)
                 self.assertEqual(assignments.pop(returning), (6, 1, 1))
                 returning.send(10276, integer(1, 1))
-                returning.send(13059, b"")
+                returning.send(13059, example_body(13059, "leave_lounge"))
                 states(returning)
                 self.assertNotIn(returning, assignments)
             with closing(web.connect()) as db:

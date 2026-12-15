@@ -1,0 +1,23 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// CG_DARKSHADOW_REQ (12933). Door selections accept either repeated encoding.
+message SoloFloorAction {
+  optional int32 operation = 1;
+  repeated int32 parameters = 2 [packed = false];
+}
+
+// CG_REQ_GUILD_WAR_SIGN_UP (12674).
+message GuildWarRegistration {
+  optional int32 war_type = 1;
+}
+
+// CG_GUILD_WAR_AGREE_SIGN_UP (10422).
+message GuildWarAgreement {}
+
+// CG_GUILD_WAR_REFUSE_SIGN_UP (11646).
+message GuildWarRefusal {}
+
+// CG_GUILD_REQ_ENTER_GUILD_CITY (13059), used to leave the preparation area.
+message GuildCityRequest {}

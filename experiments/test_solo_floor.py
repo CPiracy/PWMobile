@@ -6,7 +6,8 @@ import unittest
 
 from global_game import GlobalGameServer, Scene, SceneNpc
 from global_solo_floor import Door, SoloFloor
-from global_wire import blob, integer, scalar_fields
+from global_wire import integer, scalar_fields
+from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice
 
@@ -84,9 +85,9 @@ class SoloFloorTest(unittest.TestCase):
                 self.assertEqual(dict(scalar_fields(updates[0])), {
                     1: 18, 2: integer(1, 0), 3: integer(1, 0), 4: 10, 5: 2, 6: 0,
                 })
-                client.send(12933, integer(1, 8))
+                client.send(12933, example_body(12933, "rankings"))
                 self.assertNotIn(10954, dict(self.replies(client)))
-                client.send(12933, integer(1, 0))
+                client.send(12933, example_body(12933, "challenge"))
                 entry = dict(scalar_fields(dict(self.replies(client))[10954]))
                 self.assertEqual((entry[1], entry[2], entry[5]), (3553, 37, role))
 
@@ -159,7 +160,7 @@ class SoloFloorTest(unittest.TestCase):
                 self.replies(client)
                 with closing(web.connect()) as db, db:
                     db.execute("UPDATE global_role_stats SET level = 119")
-                client.send(12933, integer(1, 0))
+                client.send(12933, example_body(12933, "challenge"))
                 packets = dict(self.replies(client))
                 if expected is None:
                     self.assertNotIn(10954, packets)
@@ -181,7 +182,7 @@ class SoloFloorTest(unittest.TestCase):
                 role = self.create(client, name)
                 self.read_scene(client, role, class_id=3551)
                 self.assertNotIn(10358, self.acknowledge(client, 1, 1))
-            a.send(12933, choose + integer(2, 0))
+            a.send(12933, example_body(12933, "first_door"))
             self.assertNotIn(10954, dict(self.replies(a)))
             a.send(12890, attack)
             packets = self.replies(a)
@@ -200,11 +201,11 @@ class SoloFloorTest(unittest.TestCase):
             with closing(web.connect()) as db:
                 db.execute("""CREATE TRIGGER reject_floor BEFORE UPDATE OF scene_class ON global_roles
                               WHEN NEW.scene_class = 3552 BEGIN SELECT RAISE(ABORT, 'busy'); END""")
-                a.send(12933, choose + integer(2, 0))
+                a.send(12933, example_body(12933, "first_door"))
                 self.assertNotIn(10954, dict(self.replies(a)))
                 self.assertEqual(game.role("local", 1)["scene_class"], 3551)
                 db.execute("DROP TRIGGER reject_floor")
-            a.send(12933, choose + integer(2, 0))
+            a.send(12933, example_body(12933, "first_door"))
             self.assertEqual(dict(scalar_fields(dict(self.replies(a))[10954]))[1], 3552)
             self.assertNotIn(10358, self.acknowledge(a, 2, 2))
         with self.floor_server() as (web, game):
@@ -218,7 +219,7 @@ class SoloFloorTest(unittest.TestCase):
                     view = self.acknowledge(client, 2 if role == 1 else 1, region)
                     if role == 2:
                         self.assertEqual(view[10358], doors)
-                        client.send(12933, choose + blob(2, b"\x01"))
+                        client.send(12933, example_body(12933, "second_door_packed"))
                         self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 3557)
                         self.acknowledge(client, 2, 7)
                     client.send(10449)

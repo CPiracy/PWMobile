@@ -65,5 +65,49 @@
     "cases": {
       "manual_withdrawal": "local"
     }
+  },
+  "12933": {
+    "issues": [
+      15
+    ],
+    "cases": {
+      "challenge": "local",
+      "rankings": "partial",
+      "first_door": "local",
+      "second_door_packed": "local"
+    }
+  },
+  "12674": {
+    "issues": [
+      22
+    ],
+    "cases": {
+      "league": "local",
+      "other_mode": "rejected"
+    }
+  },
+  "10422": {
+    "issues": [
+      22
+    ],
+    "cases": {
+      "confirm": "local"
+    }
+  },
+  "11646": {
+    "issues": [
+      22
+    ],
+    "cases": {
+      "decline": "local"
+    }
+  },
+  "13059": {
+    "issues": [
+      22
+    ],
+    "cases": {
+      "leave_lounge": "local"
+    }
   }
 }

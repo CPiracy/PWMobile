@@ -838,5 +838,104 @@
         }
       }
     }
+  },
+  "12933": {
+    "message": "SoloFloorAction",
+    "direction": "client_to_server",
+    "cases": {
+      "challenge": {
+        "body_hex": [
+          "08 00"
+        ],
+        "fields": {
+          "operation": 0
+        }
+      },
+      "rankings": {
+        "body_hex": [
+          "08 08"
+        ],
+        "fields": {
+          "operation": 8
+        }
+      },
+      "first_door": {
+        "body_hex": [
+          "08 01 10 00"
+        ],
+        "fields": {
+          "operation": 1,
+          "parameters": [
+            0
+          ]
+        }
+      },
+      "second_door_packed": {
+        "body_hex": [
+          "08 01 12 01 01"
+        ],
+        "fields": {
+          "operation": 1,
+          "parameters": [
+            1
+          ]
+        },
+        "encoded_hex": [
+          "08 01 10 01"
+        ]
+      }
+    }
+  },
+  "12674": {
+    "message": "GuildWarRegistration",
+    "direction": "client_to_server",
+    "cases": {
+      "league": {
+        "body_hex": [
+          "08 01"
+        ],
+        "fields": {
+          "war_type": 1
+        }
+      },
+      "other_mode": {
+        "body_hex": [
+          "08 00"
+        ],
+        "fields": {
+          "war_type": 0
+        }
+      }
+    }
+  },
+  "10422": {
+    "message": "GuildWarAgreement",
+    "direction": "client_to_server",
+    "cases": {
+      "confirm": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
+  "11646": {
+    "message": "GuildWarRefusal",
+    "direction": "client_to_server",
+    "cases": {
+      "decline": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
+  "13059": {
+    "message": "GuildCityRequest",
+    "direction": "client_to_server",
+    "cases": {
+      "leave_lounge": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
   }
 }

@@ -29,6 +29,9 @@ def record(database, scene, battle, winner):
         battle: Authored schedule and army pair.
         winner: Winning army, or None for a draw.
 
+    Returns:
+        True only when this transaction first records the match result.
+
     Raises:
         IntegrityError: A previous settlement conflicts or a write was ignored.
     """
@@ -42,13 +45,14 @@ def record(database, scene, battle, winner):
     if existing is not None:
         if tuple(existing) != result:
             raise IntegrityError("Conflicting final army result")
-        return
+        return False
     if database.execute("""
         INSERT INTO global_battle_standings
             (scene_class, scene_instance, start_at, first_army, second_army, winner)
         VALUES (?, ?, ?, ?, ?, ?)
     """, (*key, *result)).rowcount != 1:
         raise IntegrityError("Missing army result")
+    return True
 
 
 def leaders(database, *, scene_class, seasons=None, at=None):

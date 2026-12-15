@@ -110,7 +110,7 @@ from global_craft import (
 from global_depot import (
     ACCOUNT_STORAGE_SCHEMA, DEPOT_FLAGS_SCHEMA, DEPOT_PACK, DEPOT_SCHEMA,
     PUT_DEPOT_ITEM, QUICK_DEPOT_DEPOSIT, SET_DEPOT_FLAG, SYNC_DEPOT_FLAGS, TAKE_DEPOT_ITEM,
-    depot_flags_message, depot_item_guid, load_depot, load_shared_storage, move_depot,
+    depot_flags_message, depot_item_guid, guild_storage_eligible, load_depot, load_shared_storage, move_depot,
     move_quick_depot, move_shared_storage, set_depot_flag,
 )
 from global_equipment import (
@@ -949,6 +949,7 @@ class PracticeAdmission:
     use_active_round: bool = False
     match_parties: bool = False
     guild_rosters: tuple[tuple[int, ...], tuple[int, ...]] | None = None
+    auction_reward: dict[str, int | bool] | None = None
 
     def __post_init__(self):
         """Validate the destination, invited roles and optional battle."""
@@ -956,6 +957,14 @@ class PracticeAdmission:
             raise ValueError("Party signup requires active round routing")
         if type(self.use_active_round) is not bool:
             raise ValueError("Invalid active round setting")
+        if self.auction_reward is not None:
+            rule = self.auction_reward
+            if (self.guild_rosters is None or not isinstance(rule, dict)
+                    or rule.keys() != {"item_id", "exclusive", "guild_duration", "world_duration"}
+                    or type(rule["exclusive"]) is not bool
+                    or not all(positive_item_integer(rule[k]) for k in ("item_id", "guild_duration", "world_duration"))
+                    or rule["guild_duration"] <= local_auction_bid.GUILD_LEAGUE_OPENING_SECONDS):
+                raise ValueError("Invalid guild auction reward")
         if self.guild_rosters is not None:
             sides = self.guild_rosters
             if (self.role_ids is not None or self.guild_ids is None or self.battle is None
@@ -987,6 +996,8 @@ class PracticeAdmission:
             object.__setattr__(self, "guild_ids", tuple(self.guild_ids))
         if self.battle is not None and not isinstance(self.battle, PracticeBattle):
             object.__setattr__(self, "battle", PracticeBattle(**self.battle))
+        if self.auction_reward and (self.battle.reward or self.battle.score_target is None):
+            raise ValueError("Guild auction requires a score target and replaces the individual reward")
         if self.guild_rosters and self.battle.reward and not self.battle.finish_on_target:
             raise ValueError("A single roster reward requires a decisive objective")
 
@@ -10400,6 +10411,11 @@ class GlobalGameServer(ThreadingTCPServer):
                                  if admission.battle.score_target is not None}
         self.practice_battle_conflicts = set()
         for admission in self.practice_battles.values():
+            if rule := admission.auction_reward:
+                item = rule["item_id"]
+                if (not self.test_guild_auction or not self.bag or not guild_storage_eligible(self.bag, item)
+                        or self.bag.items[item].bound or (not rule["exclusive"] and not self.guild_storage_slots)):
+                    raise ValueError("Guild reward needs bidding, an unbound item and storage for public lots")
             reward = admission.battle.reward
             if reward is not None and (admission.battle.score_target is None or self.bag is None
                                         or reward["item_id"] not in self.bag.items):
@@ -11067,6 +11083,18 @@ class GlobalGameServer(ThreadingTCPServer):
             return {player.role["id"]: (peer, player) for peer in self.connections
                     if (player := peer.scene_player) is not None and peer.owns_scene_player(player)}
 
+    def settle_guild_reward(self, database, admission, match, winner, players, now):
+        """Freeze only admitted participants of the winning side on first settlement."""
+        key = "league:" + ":".join(map(str, match))
+        side = admission.battle.armies.index(winner)
+        roster = [role for role in admission.sides[side] if role in players]
+        if not roster:
+            return
+        rule = admission.auction_reward
+        local_auction_bid.create_event_reward(
+            database, key, admission.guild_ids[side], roster, rule["item_id"], self.bag,
+            now, now + rule["guild_duration"], exclusive=rule["exclusive"], world_duration=rule["world_duration"])
+
     def grant_practice_winner_reward(self, database, scene, battle, winner_role):
         """Store the winner's items and receipt together.
 
@@ -11169,7 +11197,9 @@ class GlobalGameServer(ThreadingTCPServer):
                             winner_role = admission.role_ids[0 if points_a > points_b else 1]
                     if finished:
                         global_practice_battle.remember(database, match, admission.battle_entry_key(scene))
-                        global_battle_standings.record(database, scene, admission.battle, winner)
+                        first_result = global_battle_standings.record(database, scene, admission.battle, winner)
+                        if first_result and winner is not None and admission.auction_reward:
+                            self.settle_guild_reward(database, admission, match, winner, players, now)
                     member_rows = ()
                     if finished and scene.class_id == GUILD_LEAGUE_SCENE:
                         member_rows = global_practice_battle.member_results(database, admission, players, scorers)

@@ -34,6 +34,13 @@ class GuildSignupTest(unittest.TestCase):
         arena = Scene(147, (0, 0, 0), instance=46)
         first, second = list(range(1, 19)), list(range(19, 43))
         config = dict(scene_class=147, guild_ids=[1, 2], battle=battle, guild_rosters=[first, second])
+        rule = {"item_id": 71001, "exclusive": False, "guild_duration": 300, "world_duration": 600}
+        for change in ({"exclusive": 1}, {"item_id": 0}, {"guild_duration": 60}, {"world_duration": -1}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                PracticeAdmission(**config, auction_reward=rule | change)
+        with self.assertRaises(ValueError):
+            PracticeAdmission(**(config | {"battle": battle | {"reward": {"item_id": 71001, "quantity": 1}}}),
+                              auction_reward=rule)
         match = PracticeAdmission(**config)
         self.assertFalse(match.second_side_first(18))
         self.assertTrue(match.second_side_first(19))
@@ -70,6 +77,13 @@ class GuildSignupTest(unittest.TestCase):
                   "targets": [{"scene_class": 147, "server_id": 9761, "hp": 1}]}
         rosters = [list(range(1, 19)), list(range(19, 37))]
         assignments = {"guild_rosters": rosters} if full_rosters else {"role_ids": [1, 19]}
+        settings = {}
+        bag = None
+        if full_rosters:
+            assignments["auction_reward"] = {"item_id": 71001, "exclusive": False,
+                                             "guild_duration": 300, "world_duration": 600}
+            settings = {"test_guild_auction": True, "test_bid_credits": 100, "guild_storage_slots": 2}
+            bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False}}}
         lounge = Scene(517, fixture.SPAWN, instance=37, exit_to=6, practice_admission={
             "scene_class": 147, **assignments, "guild_ids": [1, 2],
             "battle": {"start_at": 1010, "spawn_at_home": True, "score_target": 9761,
@@ -78,8 +92,8 @@ class GuildSignupTest(unittest.TestCase):
                                   {"id": 9766, "name": "Birch", "home": (1, 0, 0)}]},
         })
         peers = {}
-        factory = partial(GlobalGameServer, scene_players=True)
-        with self.serve(city, accounts=accounts, game_factory=factory, extra_scenes=(lounge, arena), combat=combat,
+        factory = partial(GlobalGameServer, scene_players=True, **settings)
+        with self.serve(city, accounts=accounts, game_factory=factory, extra_scenes=(lounge, arena), combat=combat, bag=bag,
                         starting_stats=fixture.LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
             game.daemon_threads = False
             web.clock = lambda: 1000
@@ -87,7 +101,7 @@ class GuildSignupTest(unittest.TestCase):
                 client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
                 self.take(client, 10003)
                 role = self.create(client, "Route" + chr(65 + index // 18) + chr(65 + index % 18))
-                self.read_scene(client, role, class_id=6)
+                self.read_scene(client, role, class_id=6, config={587: 0, 484: 1} if full_rosters else None)
                 client.send(10276, integer(1, 1))
                 self.replies(client)
                 peers[role] = client
@@ -203,6 +217,13 @@ class GuildSignupTest(unittest.TestCase):
                     self.assertEqual([body for code, body in frames if code == 10943], [integer(1, 9766)])
                     score = dict(scalar_fields(dict(frames)[13057]))
                     self.assertEqual((score[2], score[4]), (0, 1) if role <= 18 else (1, 0))
+                with closing(web.connect()) as db:
+                    lot, = db.execute("SELECT lot_id, guild_id, guild_until FROM lab_auction_event_rewards")
+                    self.assertEqual((lot["guild_id"], lot["guild_until"]), (2, 1310))
+                    members = db.execute("SELECT role_id FROM lab_auction_event_shares WHERE lot_id = ? ORDER BY role_id",
+                                         (lot["lot_id"],))
+                    self.assertEqual([row[0] for row in members], rosters[1])
+                    self.assertFalse(db.execute("SELECT 1 FROM global_bag WHERE item_id = 71001").fetchone())
                 return
             peers[1].send(13032, fixture.position((0.5, 0, 0)))
             self.replies(peers[1])

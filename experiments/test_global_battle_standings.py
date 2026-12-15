@@ -19,9 +19,11 @@ class ArmyStandingsTest(unittest.TestCase):
             database.row_factory = sqlite3.Row
             database.execute(standings.SCHEMA)
             with database:
+                recorded = []
                 for start, winner in ((99, second), (100, first), (199, first), (200, second), (299, None),
                                       (300, first), (200, second)):
-                    standings.record(database, scene, PracticeBattle(start, (first, second)), winner)
+                    recorded.append(standings.record(database, scene, PracticeBattle(start, (first, second)), winner))
+                self.assertEqual(recorded, [True] * 6 + [False])
             for now, expected in ((99, []), (100, [(1, 1), (2, 0)]), (199, [(1, 2), (2, 0)]),
                                   (200, [(2, 1), (1, 0)]), (299, [(2, 1), (1, 0)]), (300, []), (400, [])):
                 with self.subTest(now=now):

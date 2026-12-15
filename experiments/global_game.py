@@ -10604,7 +10604,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 """)
             for profession, sex in self.starting_stats:
                 self.initialize_missing_stats(database, profession, sex)
-            if self.missions or any(node.mission_id is not None for node in self.practice.values()):
+            if (self.missions or any(node.mission_id is not None for node in self.practice.values())
+                    or any(node.breakthrough.required_mission for node in self.practice_pills.values())):
                 initialize_missions(database)
             if self.talismans:
                 database.execute(global_talismans.SCHEMA)

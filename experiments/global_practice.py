@@ -60,6 +60,7 @@ class Breakthrough:
     luck_bonus: int = 0
     pill_id: int | None = None
     chance_per_pill: int = 100
+    required_mission: int | None = None
 
     @classmethod
     def parse(cls, config):
@@ -79,7 +80,9 @@ class Breakthrough:
             raise ValueError("Invalid Practice breakthrough stage or luck bonus")
         if "pill_id" in config:
             chance = config.get("chance_per_pill", 100)
-            if (config.keys() - {"stage", "luck_bonus", "pill_id", "chance_per_pill"}
+            mission = config.get("required_mission")
+            if (config.keys() - {"stage", "luck_bonus", "pill_id", "chance_per_pill", "required_mission"}
+                    or ("required_mission" in config and (not positive_item_integer(mission) or mission > MAX_MISSION_ID))
                     or not positive_item_integer(config["pill_id"]) or type(chance) is not int or not 1 <= chance <= 100):
                 raise ValueError("Invalid Practice pill or chance per pill")
             return cls(silver_cost=None, **config)
@@ -87,6 +90,11 @@ class Breakthrough:
                 or type(config["silver_cost"]) is not int or not 0 < config["silver_cost"] <= MAX_BALANCE):
             raise ValueError("Invalid Practice breakthrough silver cost")
         return cls(**config)
+
+    def allows_pills(self, database, role):
+        """Check the level and optional turn-in independently of the ordinary rank."""
+        return role["level"] >= PILL_MIN_LEVEL and (
+            self.required_mission is None or mission_is_turned_in(database, role["id"], self.required_mission))
 
     def charge(self, database, role_id, node_id):
         """Read accumulated percentage points for one stage of a learned node."""
@@ -251,7 +259,7 @@ class Practice:
         """Add one pill in the same transaction that consumes its backpack stack."""
         rule = self.breakthrough
         key = role["id"], self.node_id, rule.stage
-        if (not role["hp"] or role["level"] < max(PILL_MIN_LEVEL, self.min_level)
+        if (not role["hp"] or role["level"] < self.min_level or not rule.allows_pills(database, role)
                 or not self.learned(database, role["id"]) or rule.completed(database, role["id"], self.node_id)):
             return None
         current = rule.charge(database, role["id"], self.node_id)
@@ -286,7 +294,7 @@ class Practice:
         remaining = None
         if breakthrough.pill_id is not None:
             chance = breakthrough.charge(database, role_id, self.node_id)
-            if role["level"] < PILL_MIN_LEVEL or not chance:
+            if not chance or not breakthrough.allows_pills(database, role):
                 return None
             spent = database.execute("""
                 DELETE FROM global_practice_charges WHERE character_id=? AND node_id=? AND stage=?

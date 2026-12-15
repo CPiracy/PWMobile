@@ -417,7 +417,7 @@ class GlobalPracticeTest(unittest.TestCase):
         rule = {"stage": 2, "pill_id": 2075}
         self.assertEqual(Breakthrough.parse(rule).chance_per_pill, 100)
         for setting in ({"silver_cost": 3}, {"chance_per_pill": 0}, {"chance_per_pill": 101},
-                        {"chance_per_pill": True}, {"pill_id": 0}):
+                        {"chance_per_pill": True}, {"pill_id": 0}, {"required_mission": 8192}):
             with self.subTest(setting=setting), self.assertRaises(ValueError):
                 Breakthrough.parse(rule | setting)
         factory = partial(GlobalGameServer, practice=PROFILE | {"breakthrough": rule})
@@ -428,7 +428,8 @@ class GlobalPracticeTest(unittest.TestCase):
 
     def test_charge_uses_one_pill_and_restores_the_configured_chance(self):
         stage = integer(1, 2)
-        profile = PROFILE | {"breakthrough": {"stage": 2, "pill_id": 2075, "chance_per_pill": 60}}
+        profile = PROFILE | {"breakthrough": {"stage": 2, "pill_id": 2075, "chance_per_pill": 60,
+                                              "required_mission": 4212}}
         factory = partial(GlobalGameServer, practice=profile)
         bag = {"slots": 2, "items": {"2075": {"max_stack": 10, "bound": True}}}
 
@@ -445,6 +446,8 @@ class GlobalPracticeTest(unittest.TestCase):
                     with db:
                         db.execute("UPDATE global_role_stats SET level = 178")
                         db.execute("INSERT INTO global_practice_ranks VALUES (?, ?)", (role, NODE))
+                        db.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 4212, 3)",
+                                   (role,))
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 replies = dict(self.replies(client))
@@ -460,6 +463,11 @@ class GlobalPracticeTest(unittest.TestCase):
                     self.assertIsNone(charge())
                     with db:
                         db.execute("UPDATE global_role_stats SET level = 179")
+                        db.execute("UPDATE global_missions SET stage=2 WHERE character_id=? AND mission_id=4212", (role,))
+                    self.assertIsNone(charge())
+                    self.assertEqual(load_bag(db, role)[0].quantity, 4)
+                    with db:
+                        db.execute("UPDATE global_missions SET stage=3 WHERE character_id=? AND mission_id=4212", (role,))
                     client.send(10393, stage)
                     self.assertFalse(self.replies(client))
                     db.execute("""CREATE TRIGGER reject_pill BEFORE UPDATE ON global_bag
@@ -471,6 +479,14 @@ class GlobalPracticeTest(unittest.TestCase):
                     self.assertEqual(charge(), state(60))
                     self.assertEqual(load_bag(db, role)[0].quantity, 3)
                 elif phase == "retry":
+                    with db:
+                        db.execute("UPDATE global_missions SET stage=2 WHERE character_id=? AND mission_id=4212", (role,))
+                    before = tuple(db.iterdump())
+                    client.send(10393, stage)
+                    self.assertFalse(self.replies(client))
+                    self.assertEqual(tuple(db.iterdump()), before)
+                    with db:
+                        db.execute("UPDATE global_missions SET stage=3 WHERE character_id=? AND mission_id=4212", (role,))
                     with patch("global_practice.randrange", return_value=60):
                         client.send(10393, stage)
                         self.assertEqual(self.replies(client), [(10481, state(0))])

@@ -1,7 +1,7 @@
 """Measure fields present in the local Global 17990 payload corpus."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +10,7 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.descriptor import FieldDescriptor
 from grpc_tools import protoc
 
-from protocol.examples import PACKETS, example_body
+from protocol.examples import PACKETS
 
 
 PREFIX = "pwmobile.global17990."
@@ -121,6 +121,30 @@ def field_shapes(pool, rows):
         yield row["id"], sorted((schema - client).elements()), sorted((client - schema).elements())
 
 
+def field_evidence(pool, reviews, packets):
+    """Group observed fields by the outcome of each request or by response direction.
+
+    Args:
+        pool: Compiled descriptor pool.
+        reviews: Request case outcomes indexed by message number.
+        packets: Selected entries from the local example corpus.
+
+    Returns:
+        Overlapping sets of observed fields by case outcome.
+    """
+    evidence = defaultdict(set)
+    for number, packet in packets.items():
+        descriptor = pool.FindMessageTypeByName(PREFIX + packet["message"])
+        cls = message_factory.GetMessageClass(descriptor)
+        outcomes = reviews.get(number, {}).get("cases", {})
+        for name, case in packet["cases"].items():
+            outcome = ("response" if packet["direction"] == "server_to_client"
+                       else outcomes.get(name, "unchecked"))
+            body = bytes.fromhex(" ".join(case["body_hex"]))
+            evidence[outcome].update(observed_fields(cls.FromString(body)))
+    return evidence
+
+
 def main():
     """List unexercised schema fields without treating them as gameplay failures."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -132,14 +156,15 @@ def main():
         pool, declared = load_schemas(descriptor_set=args.descriptor_set)
     except FileExistsError:
         parser.error("Choose a new file for the descriptor set")
-    observed = set()
-    for number, packet in PACKETS.items():
-        descriptor = pool.FindMessageTypeByName(PREFIX + packet["message"])
-        cls = message_factory.GetMessageClass(descriptor)
-        for name in packet["cases"]:
-            observed.update(observed_fields(cls.FromString(example_body(number, name))))
+    reviews = json.loads(Path(__file__).with_name("global_17990_reviews.json").read_text(encoding="utf-8"))
+    evidence = field_evidence(pool, reviews, PACKETS)
+    observed = set().union(*evidence.values())
     print("Opcodes", len(PACKETS), "examples", sum(len(p["cases"]) for p in PACKETS.values()))
     print("Declared fields", len(declared), "observed", len(observed))
+    print("Fields by case outcome (overlap allowed)", {key: len(evidence[key]) for key in sorted(evidence)})
+    other = set().union(*(fields for key, fields in evidence.items() if key != "rejected"))
+    for name in sorted(evidence["rejected"] - other):
+        print("Only in rejected examples", name)
     for name in sorted(declared - observed):
         print("Missing example", name)
     for path in args.inventory:

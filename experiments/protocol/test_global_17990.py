@@ -7,7 +7,7 @@ import unittest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
-from protocol.coverage_report import field_counts, field_shapes, load_schemas, observed_fields
+from protocol.coverage_report import field_counts, field_evidence, field_shapes, load_schemas, observed_fields
 from protocol.examples import PACKETS, example_body
 
 
@@ -41,6 +41,14 @@ class Global17990ProtocolTest(unittest.TestCase):
             "MissionTarget.state", "MissionTarget.parameters",
         })
         self.assertEqual(observed_fields(cls()), set())
+
+    def test_rejected_fields_are_not_counted_as_supported_by_a_sibling_case(self):
+        """Keep zero-valued options in negative examples separate from accepted fields."""
+        reviews = {"10426": {"cases": {"phoenix": "local", "grade_zero": "rejected"}}}
+        evidence = field_evidence(self.pool, reviews, {"10426": PACKETS["10426"]})
+        self.assertEqual(evidence["local"], {"OpenCopyScene.scene_id", "OpenCopyScene.mode"})
+        self.assertEqual(evidence["rejected"] - evidence["local"], {"OpenCopyScene.grade"})
+        self.assertEqual(evidence["unchecked"], evidence["local"])
 
     def test_compare_top_level_fields_by_number_without_guessing_tags(self):
         rows = [

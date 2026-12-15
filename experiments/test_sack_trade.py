@@ -8,6 +8,7 @@ import unittest
 
 import global_auction as auction
 import global_market as market
+import local_auction_bid as bid
 from global_equipment import (
     EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, load_equipped_container, move_container_stack, move_equipment,
 )
@@ -152,6 +153,28 @@ class SackTradeTest(unittest.TestCase):
 
     def test_pending_market_letters_recover_the_original_guid_on_mail_upgrade(self):
         self.check_transfer(world=False, legacy=True)
+
+    def test_bid_return_and_sale_use_original_sack_guid_across_restart(self):
+        bid.initialize(self.db)
+        self.db.execute("ALTER TABLE lab_auction_bid_deliveries DROP COLUMN sack_guid")
+        bid.initialize(self.db)
+        with self.db:
+            move_container_stack(self.db, self.bag, 1, self.sack.guid, self.charm.guid, deposit=False)
+            move_equipment(self.db, self.bag, SELLER, self.sack.guid, equip=False)
+        for sold in (False, True):
+            with self.subTest(sold=sold):
+                lot = bid.create_bid_lot(self.db, 1, NOW + 100, lambda: NOW, bag=self.bag, item_guid=self.sack.guid)
+                if sold:
+                    bid.place_bid(self.db, lot, 2, 50, lambda: NOW + 1, initial=100, bag=self.bag)
+                self.db.close()
+                self.connect()
+                bid.initialize(self.db)
+                for expected in (True, False):
+                    self.assertEqual(bid.close_bid_lot(self.db, lot, lambda: NOW + 100, initial=100,
+                                                       owner_id=1, bag=self.bag), expected)
+                recipient = 2 if sold else 1
+                self.assertIn(self.sack, load_bag(self.db, recipient).values())
+                self.assertNotIn(self.sack, load_bag(self.db, 3 - recipient).values())
 
     def test_world_auction(self):
         self.check_transfer(world=True)

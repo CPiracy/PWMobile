@@ -6,7 +6,7 @@ import secrets
 from sqlite3 import IntegrityError
 
 import global_resale
-from global_inventory import MAX_BAG_GUID, Stack, add_items, consume_item_stack, load_bag, positive_item_integer
+from global_inventory import MAX_BAG_GUID, Stack, add_items, consume_item_stack, load_bag, positive_item_integer, restore_sack
 from global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from global_wire import MAX_FRAME, blob, integer, scalar_fields
 from local_rules import require
@@ -477,28 +477,6 @@ def delete(database, role_id, guid, now):
     return True
 
 
-def restore_sack(database, role_id, bag, mail, source_guid):
-    """Restore a transferred empty Sack without assigning it a new identity."""
-    if mail.quantity != 1 or not 0 < source_guid <= MAX_BAG_GUID:
-        return None
-    locations = {"global_bag", "global_equipment", "global_depot", "global_account_storage",
-                 "global_guild_storage", "global_kitbag", "global_equipped_container"}
-    tables = {name for name, in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    for table in locations & tables:
-        if database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (source_guid,)).fetchone():
-            return None
-    occupied = load_bag(database, role_id)
-    slot = next((i for i in range(bag.slots) if i not in occupied), None)
-    if slot is None:
-        return None
-    saved = database.execute("""
-        INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, ?, ?, 1)
-    """, (source_guid, role_id, slot, mail.item_id, mail.bound))
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not restore the mailed Sack")
-    return {slot: Stack(mail.item_id, source_guid, bool(mail.bound), 1)}
-
-
 def claim(database, role_id, guid, now, bag, wallet_defaults):
     """Grant the attachment from one active letter.
 
@@ -538,7 +516,9 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
         source_guid, = database.execute("SELECT source_guid FROM global_mail WHERE guid = ?", (guid,)).fetchone()
         if (source_guid is not None and bag.container and bag.container.native_sack_slot
                 and bag.container.item_id == mail.item_id):
-            slots = restore_sack(database, role_id, bag, mail, source_guid)
+            if mail.quantity != 1:
+                return None
+            slots = restore_sack(database, role_id, bag, mail.item_id, source_guid, bound=mail.bound)
         else:
             slots = add_items(database, role_id, bag, mail.item_id, mail.quantity, bound=bool(mail.bound))
         if slots is None:

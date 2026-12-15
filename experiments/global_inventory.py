@@ -982,6 +982,28 @@ def split_stack(database, role_id, profile, guid, quantity, destination_slot):
     return changes
 
 
+def restore_sack(database, role_id, bag, item_id, source_guid, *, bound=False):
+    """Restore a transferred empty Sack without assigning it a new identity."""
+    if not 0 < source_guid <= MAX_BAG_GUID:
+        return None
+    locations = {"global_bag", "global_equipment", "global_depot", "global_account_storage",
+                 "global_guild_storage", "global_kitbag", "global_equipped_container"}
+    tables = {name for name, in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    for table in locations & tables:
+        if database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (source_guid,)).fetchone():
+            return None
+    occupied = load_bag(database, role_id)
+    slot = next((i for i in range(bag.slots) if i not in occupied), None)
+    if slot is None:
+        return None
+    saved = database.execute("""
+        INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, ?, ?, 1)
+    """, (source_guid, role_id, slot, item_id, bound))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not restore the transferred Sack")
+    return {slot: Stack(item_id, source_guid, bool(bound), 1)}
+
+
 def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitbag=False):
     """Add an entire grant inside the caller's write transaction if it fits."""
     result = store_items(database, role_id, profile, item_id, quantity, bound=bound, kitbag=kitbag)

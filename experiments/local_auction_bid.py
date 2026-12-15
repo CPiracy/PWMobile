@@ -6,6 +6,7 @@ from sqlite3 import IntegrityError
 
 from global_inventory import (
     MAX_BAG_GUID, MAX_ITEM_INTEGER, BagItem, add_items, consume_item_stack, owned_bag_stack, positive_item_integer,
+    restore_sack,
 )
 from global_shop import MAX_BALANCE, save_wallet_balance, wallet_balance
 from local_guild import membership
@@ -36,6 +37,7 @@ DELIVERY_SCHEMA = f"""
     CREATE TABLE IF NOT EXISTS lab_auction_bid_deliveries (
         lot_id INTEGER PRIMARY KEY REFERENCES lab_auction_bid_lots (id) ON DELETE CASCADE,
         item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND {MAX_ITEM_INTEGER}),
+        sack_guid INTEGER,
         recipient_id INTEGER REFERENCES global_roles (character_id),
         price INTEGER CHECK (price BETWEEN 0 AND {MAX_BID_CREDITS}),
         CHECK ((recipient_id IS NULL) = (price IS NULL))
@@ -54,6 +56,8 @@ def initialize(database):
     """
     database.execute(SCHEMA)
     database.execute(DELIVERY_SCHEMA)
+    if "sack_guid" not in {row[1] for row in database.execute("PRAGMA table_info(lab_auction_bid_deliveries)")}:
+        database.execute("ALTER TABLE lab_auction_bid_deliveries ADD COLUMN sack_guid INTEGER")
     database.execute("""
         CREATE TABLE IF NOT EXISTS lab_auction_event_shares (
             lot_id INTEGER NOT NULL REFERENCES lab_auction_bid_deliveries (lot_id) ON DELETE CASCADE,
@@ -121,9 +125,10 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
         if saved.rowcount != 1:
             raise IntegrityError("Could not save auction bid lot")
         if item_guid is not None:
+            sack = bag.container and bag.container.native_sack_slot and stack.item_id == bag.container.item_id
             held = database.execute("""
-                INSERT INTO lab_auction_bid_deliveries (lot_id, item_id) VALUES (?, ?)
-            """, (saved.lastrowid, stack.item_id))
+                INSERT INTO lab_auction_bid_deliveries (lot_id, item_id, sack_guid) VALUES (?, ?, ?)
+            """, (saved.lastrowid, stack.item_id, stack.guid if sack else None))
             if held.rowcount != 1:
                 raise IntegrityError("Could not save auction bid delivery")
             if event_participants:
@@ -412,13 +417,13 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
     with database:
         now = int(clock())
         lot = database.execute("""
-            SELECT l.owner_id, l.expires_at, l.bidder_id, l.amount, d.item_id, l.guild_id
+            SELECT l.owner_id, l.expires_at, l.bidder_id, l.amount, d.item_id, l.guild_id, d.sack_guid
             FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
             WHERE l.id = ? AND l.closed_at IS NULL AND (l.expires_at <= ? OR l.owner_id = ?)
         """, (lot_id, now, owner_id)).fetchone()
         if lot is None:
             return False
-        seller, expires_at, bidder_id, amount, item_id, guild_id = lot
+        seller, expires_at, bidder_id, amount, item_id, guild_id, sack_guid = lot
         actor_id = owner_id if owner_id is not None else viewer_id
         if required_guild_id is not None:
             if guild_id != required_guild_id or not role_selected or not _is_guild_member(database, guild_id, actor_id):
@@ -441,7 +446,10 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
             require(bag is not None, "auction_bid_delivery_unavailable")
             if item_id not in bag.items:
                 bag = replace(bag, items=bag.items | {item_id: BagItem(max_stack=1, bound=False)})
-            slots = add_items(database, recipient, bag, item_id, 1, bound=False)
+            if sack_guid is None:
+                slots = add_items(database, recipient, bag, item_id, 1, bound=False)
+            else:
+                slots = restore_sack(database, recipient, bag, item_id, sack_guid)
             require(slots is not None, "auction_bid_delivery_no_space")
             if publish_delivery is not None:
                 account_id, = database.execute("SELECT account_id FROM characters WHERE id = ?", (recipient,)).fetchone()

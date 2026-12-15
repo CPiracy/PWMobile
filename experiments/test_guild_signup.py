@@ -26,6 +26,83 @@ class GuildSignupTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice.GlobalPracticeTest.replies
 
+    def test_two_confirmed_armies_route_only_their_assigned_leaders_to_the_arena(self):
+        """Check a configured pair through live signup, lounge and arena entry."""
+        accounts = {f"player{i}": f"league-route-synthetic-test-player-key-{i}" for i in range(36)}
+        city = Scene(6, fixture.SPAWN, npcs=(SceneNpc(99101, 3415, fixture.SPAWN, 1, 0),))
+        arena = Scene(147, (0, 0, 0), instance=46, exit_to=517,
+                      npcs=(SceneNpc(9761, 9764, (1, 0, 0), 1, 2),))
+        combat = {"attacks": [{"profession": 1, "skill_id": 9762, "min_level": 1,
+                               "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 147, "server_id": 9761, "hp": 1}]}
+        lounge = Scene(517, fixture.SPAWN, instance=37, exit_to=6, practice_admission={
+            "scene_class": 147, "role_ids": [1, 19], "guild_ids": [1, 2],
+            "battle": {"start_at": 1000, "spawn_at_home": True, "score_target": 9761,
+                       "armies": [{"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
+                                  {"id": 9766, "name": "Birch", "home": (1, 0, 0)}]},
+        })
+        peers = {}
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(city, accounts=accounts, game_factory=factory, extra_scenes=(lounge, arena), combat=combat,
+                        starting_stats=fixture.LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+            web.clock = lambda: 1000
+            for index, key in enumerate(accounts.values()):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                self.take(client, 10003)
+                role = self.create(client, "Route" + chr(65 + index // 18) + chr(65 + index % 18))
+                self.read_scene(client, role, class_id=6)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                peers[role] = client
+            for leader, name in ((1, "Cedar"), (19, "Birch")):
+                members = range(leader, leader + 18)
+                with closing(web.connect()) as db, db:
+                    team = local_party.create(db, leader)
+                    local_guild.create(db, leader, name)
+                    founder = local_guild.membership(db, leader)
+                    for role in members[1:]:
+                        local_guild.invite(db, founder, f"player{leader - 1}", role)
+                        local_guild.accept(db, role, founder["id"])
+                        local_party.join(db, role, team)
+                    db.execute("UPDATE parties SET is_group = 1 WHERE id = ?", (team,))
+                    db.execute("UPDATE global_role_stats SET level = 55")
+                peers[leader].send(11449, example_body(11449, "enter_battle"))
+                self.assertNotIn(10954, dict(self.replies(peers[leader])))
+                peers[leader].send(12674, example_body(12674, "league"))
+                self.assertIn(12110, dict(self.replies(peers[leader])))
+                for role in members[1:]:
+                    peers[role].send(10422, example_body(10422, "confirm"))
+                    frames = dict(self.replies(peers[role]))
+                    if role != members[-1]:
+                        self.assertNotIn(10954, frames)
+                for role in members:
+                    packets = frames if role == members[-1] else dict(self.replies(peers[role]))
+                    self.assertIn(10954, packets, role)
+                    entry = dict(scalar_fields(packets[10954]))
+                    self.assertEqual((entry[1], entry[2], entry[5]), (517, 37, role))
+                    peers[role].send(10276, integer(1, 1))
+                    self.assertNotIn(11155, dict(self.replies(peers[role])))
+            for role in (2, 20):
+                peers[role].send(11449, example_body(11449, "enter_battle"))
+                self.assertNotIn(10954, dict(self.replies(peers[role])))
+            for role in (1, 19):
+                peers[role].send(11449, example_body(11449, "enter_battle"))
+                entry = dict(scalar_fields(dict(self.replies(peers[role]))[10954]))
+                self.assertEqual((entry[1], entry[2], entry[5]), (147, 46, role))
+                peers[role].send(10276, integer(1, 1))
+                packets = dict(self.replies(peers[role]))
+                self.assertEqual(dict(scalar_fields(packets[11155]))[3], 1000)
+                side = "cedar_initial" if role == 1 else "birch_initial"
+                self.assertEqual(packets[13057], example_body(13057, side))
+                scores = dict(scalar_fields(packets[13057]))
+                self.assertEqual({scores[1], scores[3]}, {9765, 9766})
+                self.assertEqual((scores[2], scores[4]), (0, 0))
+            with closing(web.connect()) as db:
+                rooms = db.execute("SELECT character_id, scene_class, scene_instance FROM global_roles").fetchall()
+            self.assertEqual({tuple(row) for row in rooms}, {
+                (role, 147, 46) if role in (1, 19) else (role, 517, 37) for role in peers
+            })
+
     def test_league_checks_every_member_and_collects_only_live_replies(self):
         """Check size, eligibility, refusal, expiry and unanimous response over TCP."""
         accounts = {f"player{i}": f"guild-league-signup-test-account-{i}" for i in range(25)}

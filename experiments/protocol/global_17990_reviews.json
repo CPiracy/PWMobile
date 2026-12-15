@@ -218,5 +218,13 @@
     "cases": {
       "moon_shift": "partial"
     }
+  },
+  "11449": {
+    "issues": [
+      22
+    ],
+    "cases": {
+      "enter_battle": "local"
+    }
   }
 }

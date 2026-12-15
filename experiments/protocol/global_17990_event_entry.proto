@@ -57,3 +57,14 @@ message GuildWarReadiness {
   repeated int32 states = 2 [packed = false];
   optional bool created = 3;
 }
+
+// CG_REQ_ENTER_GUILD_WAR (11449).
+message GuildWarEntry {}
+
+// GC_GUILDWAR_SCORE (13057). The local participant's army appears first.
+message GuildWarScore {
+  optional int32 army_a = 1;
+  optional int32 score_a = 2;
+  optional int32 army_b = 3;
+  optional int32 score_b = 4;
+}

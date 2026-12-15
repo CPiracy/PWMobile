@@ -1037,5 +1037,43 @@
         }
       }
     }
+  },
+  "11449": {
+    "message": "GuildWarEntry",
+    "direction": "client_to_server",
+    "cases": {
+      "enter_battle": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
+  "13057": {
+    "message": "GuildWarScore",
+    "direction": "server_to_client",
+    "cases": {
+      "cedar_initial": {
+        "body_hex": [
+          "08 a5 4c 10 00 18 a6 4c 20 00"
+        ],
+        "fields": {
+          "army_a": 9765,
+          "score_a": 0,
+          "army_b": 9766,
+          "score_b": 0
+        }
+      },
+      "birch_initial": {
+        "body_hex": [
+          "08 a6 4c 10 00 18 a5 4c 20 00"
+        ],
+        "fields": {
+          "army_a": 9766,
+          "score_a": 0,
+          "army_b": 9765,
+          "score_b": 0
+        }
+      }
+    }
   }
 }

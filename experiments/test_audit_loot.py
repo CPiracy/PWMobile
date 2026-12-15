@@ -148,6 +148,31 @@ class AuditLootTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "5"):
                 check()
 
+    def test_mission_must_fit_the_whole_reward_before_unlocking_follow_up(self):
+        quests = [{"scene_class": 11, "mission_id": 101, "npc": None, "start_professions": [4],
+                   "turn_in_on_interaction": True,
+                   "action": {"position": [1, 0, 0], "radius": 2, "requires_interaction": True},
+                   "items": [{"item_id": 1, "quantity": 3}, {"item_id": 1, "quantity": 2},
+                             {"item_id": 2, "quantity": 1}]},
+                  {"scene_class": 11, "mission_id": 102, "npc": None, "prerequisite_id": 101,
+                   "client_accept": {"logic_id": 865, "min_level": 10, "profession": 4},
+                   "turn_in_on_interaction": True,
+                   "action": {"position": [2, 0, 0], "radius": 2, "requires_interaction": True},
+                   "items": [{"item_id": 3, "quantity": 1}]}]
+        manifest = {"catalog": {"1": "Ore", "2": "Stone", "3": "Medal"}, "level": 10, "profession": 4,
+                    "available_targets": [], "available_missions": [101, 102]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for slots, limit, fits in [(1, 5, False), (2, 5, True), (2, 4, False), (3, 4, True)]:
+                with self.subTest(slots=slots, limit=limit):
+                    bag = BagProfile(slots, {k: BagItem(limit, True) for k in (1, 2, 3)})
+                    code = report({"targets": []}, manifest, output, missions=quests, bag=bag)
+                    self.assertEqual(code, int(not fits))
+                    rows = json.loads(output.read_text())
+                    self.assertEqual([r["status"] for r in rows], ["reachable" if fits else "missing"] * 3)
+                    if not fits:
+                        self.assertIn("requires", rows[0]["reason"])
+
     def test_available_mission_still_requires_profession_level_and_prior_turn_in(self):
         quests = [{"scene_class": 11, "mission_id": 101, "npc": None, "start_professions": [4],
                    "turn_in_on_interaction": True,

@@ -152,10 +152,21 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
             key = mission.scene_class, mission.loot.npc_data_id
             count = victories[key, None] + victories[key, mission.mission_id]
             available = count * mission.loot.per_defeat >= mission.loot.count
+        name = f"Mission {mission.mission_id}"
+        rewards = Counter()
+        for item, quantity in mission.items:
+            rewards[item] += quantity
+        if bag:
+            if unknown := rewards.keys() - bag.items.keys():
+                raise ValueError(f"{name} has unknown reward items {sorted(unknown)}")
+            slots = sum(1 + (amount - 1) // bag.items[item].max_stack for item, amount in rewards.items())
+            if slots > bag.slots:
+                available = False
+                name += f" (requires {slots} bag slots, has {bag.slots})"
         if available:
             unlocked.add(mission.mission_id)
-        for item, quantity in mission.items:
-            yield {"name": f"Mission {mission.mission_id}", "item_id": item, "available": available}
+        for item, quantity in rewards.items():
+            yield {"name": name, "item_id": item, "available": available}
             if available:
                 yield from _exchange_sources(daily, bag, item, manifest.get("level", 1), quantity=quantity)
     if shop is None:

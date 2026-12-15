@@ -14,6 +14,34 @@ from global_shop import GLORY_COIN, HONOR_COIN
 
 
 class AuditLootTest(unittest.TestCase):
+    def test_craft_preserves_surplus_and_requires_room_for_both_products(self):
+        manifest = {"catalog": {"1": "Herb", "2": "Tea", "3": "Residue"},
+                    "available_targets": [], "available_gather_points": [[592, 7, 0]], "level": 9}
+        bag = {"slots": 1, "items": {key: {"bound": False, "max_stack": 10}
+                                    for key in manifest["catalog"]}}
+        craft = {"starting_vigor": 20, "min_role_level": 9, "gather_level": 1, "cooking_level": 2,
+                 "source": {"scene_class": 592, "pos_id": 7, "index": 0, "position": [1, 0, 0],
+                            "radius": 2, "item_id": 1, "quantity": 2, "vigor": 4, "skill_level": 1},
+                 "recipe": {"item_id": 2, "quantity": 1, "material_id": 1, "material_quantity": 1,
+                            "vigor": 3, "skill_level": 2}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def missing():
+                report({"targets": []}, manifest, output, bag=bag, craft=craft)
+                return [row["item_id"] for row in json.loads(output.read_text(encoding="utf-8"))
+                        if row["status"] == "missing"]
+
+            self.assertEqual(missing(), [2, 3])
+            craft["recipe"]["material_quantity"] = 2
+            self.assertEqual(missing(), [3])
+            craft["recipe"]["byproduct"] = {"item_id": 3, "quantity": 1, "chance": 1}
+            self.assertEqual(missing(), [2, 3])
+            craft["recipe"]["byproduct"]["chance"] = 0.5
+            self.assertEqual(missing(), [3])
+            bag["slots"] = 2
+            self.assertEqual(missing(), [])
+
     def test_external_catalog_detects_unreviewed_items_without_inventing_sources(self):
         manifest = {"catalog": {"11": "Ore", "12": "Ring"}, "available_targets": [],
                     "sources": [{"item_id": 11, "name": "Mine"}], "excluded": {"12": "Retired"}}

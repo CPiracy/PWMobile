@@ -4,6 +4,7 @@ import argparse
 import csv
 from collections import Counter
 from contextlib import closing
+from dataclasses import replace
 from graphlib import TopologicalSorter
 import json
 from math import dist
@@ -12,7 +13,7 @@ import sqlite3
 
 from global_activeness import ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness
 from global_combat import VictoryDropPool, parse_combat
-from global_craft import COOKING, parse_craft
+from global_craft import COOKING, make_recipe, parse_craft
 from global_daily_sign_in import parse_daily_sign_in
 from global_exchange import HERO_OFFER, parse_exchange
 from global_game import load_scene, valid_position
@@ -28,27 +29,44 @@ from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_tok
 from loot_reachability import audit, recipe_routes
 
 
-def _craft_sources(manifest, profile):
-    """Check a complete gather-to-recipe route using only the initial vigor budget."""
+def _craft_sources(manifest, profile, bag):
+    """Replay gathering and crafting with the initial vigor and an empty backpack."""
     point, recipe = profile.source, profile.recipe
     key = [point.scene_class, point.pos_id, point.index]
     can_gather = (key in manifest.get("available_gather_points", [])
                   and manifest.get("level", 1) >= profile.min_role_level
                   and profile.gather_level >= point.skill_level and profile.starting_vigor >= point.vigor)
-    yield {"name": f"Gather {point.scene_class}/{point.pos_id}/{point.index}",
-           "item_id": point.item_id, "available": can_gather}
     gathers = (recipe.material_quantity + point.quantity - 1) // point.quantity
     level = profile.cooking_level if recipe.skill_type == COOKING else profile.potion_level
     can_make = (can_gather and level >= recipe.skill_level
                 and (gathers == 1 or point.respawn_seconds is not None)
                 and (profile.gather_limit is None or gathers <= profile.gather_limit)
                 and profile.starting_vigor >= gathers * point.vigor + recipe.vigor)
+    with closing(sqlite3.connect(":memory:")) as database:
+        database.execute(BAG_SCHEMA)
+        if can_gather:
+            can_gather = add_items(database, 1, bag, point.item_id, point.quantity) is not None
+            database.rollback()
+        yield {"name": f"Gather {point.scene_class}/{point.pos_id}/{point.index}",
+               "item_id": point.item_id, "available": can_gather}
+        can_make = can_make and can_gather
+        if can_make:
+            material = add_items(database, 1, bag, point.item_id, gathers * point.quantity)
+            can_make = material is not None and make_recipe(
+                database, 1, bag, replace(recipe, byproduct=None),
+            ) is not None
+        can_bonus = can_make
+        if can_bonus and recipe.byproduct and recipe.byproduct.chance > 0:
+            bonus = recipe.byproduct
+            can_bonus = add_items(database, 1, bag, bonus.item_id, bonus.quantity) is not None
+            if bonus.chance == 1:
+                can_make = can_bonus
     source = {"name": f"Craft {recipe.item_id}", "item_id": recipe.item_id,
               "requires": [point.item_id], "available": can_make}
     yield source
     if recipe.byproduct:
         yield source | {"name": f"Byproduct of {recipe.item_id}", "item_id": recipe.byproduct.item_id,
-                        "weight": recipe.byproduct.chance}
+                        "weight": recipe.byproduct.chance, "available": can_bonus}
 
 
 def _exchange_sources(daily, bag, quantities, level):
@@ -430,7 +448,7 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     event = parse_token_shop(token_shop, bag)
     sources.extend(_profile_sources(manifest, bag, missions, shop, victories, daily))
     if craft is not None:
-        sources.extend(_craft_sources(manifest, parse_craft(craft, bag)))
+        sources.extend(_craft_sources(manifest, parse_craft(craft, bag), bag))
     if daily:
         offer = daily.offers[HERO_OFFER]
         sources.append({"name": "Hero's Order", "item_id": offer.item_id,

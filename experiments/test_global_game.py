@@ -23,6 +23,7 @@ import local_guild
 import local_party
 from global_bigworld_chat import LocalRelay
 from global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect, parse_skill_bars
+from protocol.examples import example_body
 from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_inventory import add_items
 from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
@@ -35,9 +36,6 @@ OTHER_KEY = "second-account-test-key-for-native-protocol"
 SPAWN = (206.42, 323.463, 201.0)
 ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
 SERVER_MASK = b"separate-server-packet-mask-for-tests"
-GLOBAL_17990_PAYLOADS = json.loads(
-    (Path(__file__).parent / "protocol/global_17990_payloads.json").read_text(encoding="utf-8")
-)
 LAB_STARTING_STATS = {
     "1:0": {"max_hp": 49, "max_mp": 61, "strength": 7, "dexterity": 9, "vitality": 8, "magic": 6},
 }
@@ -59,20 +57,6 @@ LAB_QUEST = {
     "action": {"position": [3, 0, 0], "radius": 0.5},
     "experience": 7,
 }
-
-
-def protocol_body(opcode, case):
-    """Return a recorded payload for a local Global 17990 exchange.
-
-    Args:
-        opcode: Numeric opcode for the selected message.
-        case: Name of the scenario within that opcode's fixtures.
-
-    Returns:
-        The protobuf payload bytes without transport framing.
-    """
-    chunks = GLOBAL_17990_PAYLOADS[str(opcode)]["cases"][case]["body_hex"]
-    return bytes.fromhex(" ".join(chunks))
 
 
 def integer(field, value):
@@ -5766,7 +5750,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 12432)
 
         def history(client, entries):
-            client.send(11627)
+            client.send(11627, example_body(11627, "record_button"))
             client.send(1)
             fields = [
                 (field, value) for kind, other, name, price, when in entries
@@ -8305,16 +8289,16 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 100})
 
-                order = protocol_body(12131, "forger_purchase")
+                order = example_body(12131, "forger_purchase")
                 purchase_sequence = client.sequence
                 client.send(12131, order)
                 body = self.take_body(client, 10408)
-                self.assertEqual(body, protocol_body(10408, "forger_first_purchase"))
+                self.assertEqual(body, example_body(10408, "forger_first_purchase"))
                 slot = dict(scalar_fields(body))
                 self.assertEqual((slot[1], slot[2]), (0, 0))
                 item = dict(scalar_fields(slot[3]))
                 self.assertEqual((item[1], item[3], item[4]), (96568, 1, 1))
-                self.assertEqual(self.take_body(client, 12432), protocol_body(12432, "forger_first_purchase"))
+                self.assertEqual(self.take_body(client, 12432), example_body(12432, "forger_first_purchase"))
 
                 next_sequence = client.sequence
                 client.sequence = purchase_sequence
@@ -8323,8 +8307,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
                 client.send(12131, order)
-                self.assertEqual(self.take_body(client, 10408), protocol_body(10408, "forger_second_purchase"))
-                self.assertEqual(self.take_body(client, 12432), protocol_body(12432, "forger_second_purchase"))
+                self.assertEqual(self.take_body(client, 10408), example_body(10408, "forger_second_purchase"))
+                self.assertEqual(self.take_body(client, 12432), example_body(12432, "forger_second_purchase"))
 
             with closing(web.connect()) as database:
                 items = database.execute(
@@ -8727,9 +8711,9 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_bag_grants_fill_stacks_atomically_and_survive_restart(self):
         """Verify live and restored backpack slots against captured TCP payloads."""
-        first_stack = protocol_body(10408, "inserted")
-        full_stack = protocol_body(10408, "filled")
-        overflow_stack = protocol_body(10408, "overflow")
+        first_stack = example_body(10408, "inserted")
+        full_stack = example_body(10408, "filled")
+        overflow_stack = example_body(10408, "overflow")
         bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
         with self.serve(bag=bag) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -8782,7 +8766,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 for slot, case in enumerate(("empty_first", "empty_second")):
                     payload = self.take_body(client, 10408)
-                    self.assertEqual(payload, protocol_body(10408, case))
+                    self.assertEqual(payload, example_body(10408, case))
                     cleared = dict(scalar_fields(payload))
                     self.assertEqual((cleared[1], cleared[2], cleared[4]), (0, slot, 0))
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
@@ -9487,8 +9471,8 @@ class GlobalGameTest(unittest.TestCase):
         other = Scene(38, (19, 0, 0), npcs=(merchant,))
         bag = {"slots": 1, "items": {"6000": {"max_stack": 5, "bound": True}}}
         factory = partial(GlobalGameServer, depot=DepotProfile(1, frozenset({6000}), {3419: 2, 5683: 2}))
-        deposit = protocol_body(10404, "manual_deposit")
-        withdrawal = protocol_body(12535, "manual_withdrawal")
+        deposit = example_body(10404, "manual_deposit")
+        withdrawal = example_body(12535, "manual_withdrawal")
 
         def acknowledge(client, npc):
             client.send(10276, integer(1, 1))
@@ -9503,7 +9487,7 @@ class GlobalGameTest(unittest.TestCase):
                 client: Game client receiving the update.
                 case: Scenario name in the slot update fixtures.
             """
-            self.assertEqual(self.take_body(client, 10408), protocol_body(10408, case))
+            self.assertEqual(self.take_body(client, 10408), example_body(10408, case))
 
         with self.serve(archosaur, bag=bag, game_factory=factory) as (web, game):
             with closing(web.connect()) as database:
@@ -11506,9 +11490,7 @@ class GlobalGameTest(unittest.TestCase):
             (4, 6001, 55, 1, 1), (5, 6001, 56, 0, 1), (6, 6001, 57, 0, 1),
         )
         merged = (0, 6000, 6, 1, 5)
-        path = Path(__file__).parent / "protocol/global_17990_payloads.json"
-        examples = json.loads(path.read_text(encoding="utf-8"))["12172"]["cases"]
-        merge = bytes.fromhex(" ".join(examples[case]["body_hex"]))
+        merge = example_body(12172, case)
 
         def read_slot(client):
             packet = self.take(client, 10408)
@@ -12572,7 +12554,7 @@ class GlobalGameTest(unittest.TestCase):
             "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],
         })
         config = {587: 0, 801: 1}
-        request = integer(1, 14)
+        request = example_body(12139, "select_owned_gale")
         no_mount = 2**64 - 1
         serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS)
 
@@ -17209,15 +17191,15 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, first_ticket) as first, self.connect(game, second_ticket) as second:
                 self.take(first, 10003)
                 self.take(second, 10003)
-                first.send(10004, protocol_body(10004, "appearance"))
+                first.send(10004, example_body(10004, "appearance"))
                 created = self.take_body(first, 10005)
-                self.assertEqual(created, protocol_body(10005, "created"))
+                self.assertEqual(created, example_body(10005, "created"))
                 first_role = dict(scalar_fields(created))[5]
                 self.read_scene(first, first_role)
                 second.send(11271, integer(1, first_role))
                 self.assertNotEqual(self.take(second, 12354)[1], 0)
                 second.send(10004, text(1, "FirstRole") + integer(2, 0) + integer(3, 1))
-                self.assertEqual(self.take_body(second, 10005), protocol_body(10005, "duplicate_name"))
+                self.assertEqual(self.take_body(second, 10005), example_body(10005, "duplicate_name"))
                 self.flush_commands(second)
                 second_role = self.create(second, "SecondRole")
                 self.read_scene(second, second_role)
@@ -22419,7 +22401,7 @@ class GlobalGameTest(unittest.TestCase):
         serve = partial(self.serve, scene, extra_scenes=(destination,), combat=combat, bag=bag,
                         starting_stats=LAB_STARTING_STATS, world_chat_cooldown=0)
         attack = integer(1, skill) + integer(2, target)
-        recover = integer(1, 2)
+        recover = example_body(12399, "city_relive_synthetic")
         role = None
         drop_id = None
 
@@ -22531,7 +22513,7 @@ class GlobalGameTest(unittest.TestCase):
                         WHEN NEW.x = 0 BEGIN INSERT INTO practice_checkpoint_writes VALUES (NEW.x); END
                     """)
                 with enter(web, game, defeat_position, 0, 56) as client:
-                    client.send(12399, integer(1, 5))
+                    client.send(12399, example_body(12399, "near_relive_synthetic"))
                     self.assertEqual(self.read_scene(client, role, class_id=scene.class_id, include_config=False),
                                      checkpoint)
                     acknowledge(client, 49, 61, has_item=True)
@@ -23897,8 +23879,8 @@ class GlobalGameTest(unittest.TestCase):
                     ("permitted", "abandoned"),
                     ("permitted", "already_abandoned"),
                 ):
-                    client.send(12918, protocol_body(12918, command))
-                    self.assertEqual(self.take_body(client, 11347), protocol_body(11347, response))
+                    client.send(12918, example_body(12918, command))
+                    self.assertEqual(self.take_body(client, 11347), example_body(11347, response))
 
         with self.serve(scene, quest=quests, starting_stats=LAB_STARTING_STATS) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -23911,7 +23893,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[10], 0)
                 self.assertEqual(self.take(client, 12432)[9], 0)
                 snapshot_body = self.take_body(client, 11306)
-                self.assertEqual(snapshot_body, protocol_body(11306, "restored_active"))
+                self.assertEqual(snapshot_body, example_body(11306, "restored_active"))
                 snapshot = list(scalar_fields(snapshot_body))
                 self.assertEqual([field for field, _ in snapshot[:2]], [1, 1])
                 for (_, entry), mission_id in zip(snapshot[:2], (105, 110), strict=True):

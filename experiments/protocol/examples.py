@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 
 
+_PACKETS = json.loads(Path(__file__).with_name("global_17990_payloads.json").read_text(encoding="utf-8"))
+
+
 def example_body(number, name):
     """Return original example bytes before any serialization normalization.
 
@@ -14,6 +17,4 @@ def example_body(number, name):
     Returns:
         Payload bytes without a transport envelope.
     """
-    path = Path(__file__).with_name("global_17990_payloads.json")
-    packets = json.loads(path.read_text(encoding="utf-8"))
-    return bytes.fromhex(" ".join(packets[str(number)]["cases"][name]["body_hex"]))
+    return bytes.fromhex(" ".join(_PACKETS[str(number)]["cases"][name]["body_hex"]))

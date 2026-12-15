@@ -1,4 +1,3 @@
-import json
 import sqlite3
 import tempfile
 import unittest
@@ -12,6 +11,7 @@ from global_depot import (
     move_quick_depot, set_depot_flag,
 )
 from global_game import GameHandler
+from protocol.examples import example_body
 from global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
 from global_wire import integer, transform
 
@@ -47,18 +47,12 @@ class QuickDepotTest(unittest.TestCase):
 
     def test_protocol_examples_round_trip_category_choices(self):
         """Apply the request examples and compare the resulting snapshot bytes."""
-        path = Path(__file__).parent / "protocol/global_17990_payloads.json"
-        packets = json.loads(path.read_text(encoding="utf-8"))
-
-        def payload(number, name):
-            return bytes.fromhex(" ".join(packets[number]["cases"][name]["body_hex"]))
-
         for action, snapshot in (("enable_group_two", "second_group_only"),
                                  ("disable_group_two", None), ("enable_same_item", "same_item_only")):
             with self.subTest(action=action), self.database:
-                self.assertTrue(set_depot_flag(self.database, 1, self.depot, 10, payload("11579", action)))
+                self.assertTrue(set_depot_flag(self.database, 1, self.depot, 10, example_body(11579, action)))
                 if snapshot:
-                    self.assertEqual(depot_flags_message(self.database, 1, self.depot), payload("11057", snapshot))
+                    self.assertEqual(depot_flags_message(self.database, 1, self.depot), example_body(11057, snapshot))
 
     def test_selected_category_survives_reopen_and_moves_only_eligible_stacks(self):
         bag_before = load_bag(self.database, 1)

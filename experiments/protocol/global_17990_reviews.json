@@ -109,5 +109,71 @@
     "cases": {
       "leave_lounge": "local"
     }
+  },
+  "10004": {
+    "issues": [
+      11
+    ],
+    "cases": {
+      "appearance": "local"
+    }
+  },
+  "11627": {
+    "issues": [
+      18
+    ],
+    "cases": {
+      "record_button": "local"
+    }
+  },
+  "12131": {
+    "issues": [
+      17
+    ],
+    "cases": {
+      "forger_purchase": "local"
+    }
+  },
+  "12139": {
+    "issues": [
+      23
+    ],
+    "cases": {
+      "select_owned_gale": "local"
+    }
+  },
+  "12384": {
+    "issues": [
+      3
+    ],
+    "cases": {
+      "reset_request": "local"
+    }
+  },
+  "12399": {
+    "issues": [
+      13
+    ],
+    "cases": {
+      "city_relive_synthetic": "local",
+      "near_relive_synthetic": "partial"
+    }
+  },
+  "12918": {
+    "issues": [
+      14
+    ],
+    "cases": {
+      "protected": "local",
+      "permitted": "local"
+    }
+  },
+  "10120": {
+    "issues": [
+      62
+    ],
+    "cases": {
+      "sign_up": "local"
+    }
   }
 }

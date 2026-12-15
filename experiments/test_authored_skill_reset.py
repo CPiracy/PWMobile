@@ -8,6 +8,7 @@ from global_game import Scene, SceneNpc
 from global_inventory import load_bag
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
+from protocol.examples import example_body
 import test_global_game as game_tests
 
 
@@ -129,7 +130,7 @@ class AuthoredSkillResetTest(unittest.TestCase):
                 self.assert_skills(self.replies(client), RANK_TWO, 2, 2**64 - 1)
                 client.send(10579, integer(1, 2) + integer(2, RANK_TWO))
                 self.assertEqual(self.take(client, 12914, repeated=True)[2], (1, RANK_TWO))
-                client.send(12384)
+                client.send(12384, example_body(12384, "reset_request"))
                 self.assertEqual(self.replies(client), [])
                 self.assert_balances(game, role, tokens=0, silver=18, spirit=7)
 
@@ -146,7 +147,7 @@ class AuthoredSkillResetTest(unittest.TestCase):
                             SELECT RAISE(ABORT, 'fixture interrupted reset');
                         END
                     """)
-                client.send(12384)
+                client.send(12384, example_body(12384, "reset_request"))
                 self.assertIsNone(client.receive_before_disconnect())
                 self.assert_balances(game, role, tokens=2, silver=18, spirit=7)
                 with closing(game.world.connect()) as database:
@@ -156,12 +157,12 @@ class AuthoredSkillResetTest(unittest.TestCase):
             _, ticket = self.ticket(web, game_tests.TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.assert_skills(self.enter(client, role), RANK_TWO, 2, RANK_TWO)
-                client.send(12384)
+                client.send(12384, example_body(12384, "reset_request"))
                 messages = self.replies(client)
                 self.assertEqual([message for message, _ in messages], [10408, 11754, 12914])
                 self.assert_skills(messages, SKILL, 1, SKILL)
                 self.assert_balances(game, role, tokens=1, silver=18, spirit=7)
-                client.send(12384)
+                client.send(12384, example_body(12384, "reset_request"))
                 self.assertEqual(self.replies(client), [])
                 client.send(12890, integer(1, RANK_TWO) + integer(2, TARGET))
                 self.assertEqual(self.replies(client), [])

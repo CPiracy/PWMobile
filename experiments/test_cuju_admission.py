@@ -6,6 +6,7 @@ import unittest
 
 from global_game import GlobalGameServer, Scene
 from global_wire import integer, real, scalar_fields
+from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 
@@ -98,7 +99,7 @@ class CujuAdmissionTest(unittest.TestCase):
             verify_denied(visitor)
 
             for role, client in enumerate((first, second), 1):
-                client.send(10120)
+                client.send(10120, example_body(10120, "sign_up"))
                 assigned, = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 10954]
                 self.assertEqual((assigned[1], assigned[2], assigned[5]), (arena_id, arena.instance, role))
                 client.send(10276, integer(1, 1))
@@ -167,7 +168,7 @@ class CujuAdmissionTest(unittest.TestCase):
 
         def signup(client, role):
             """Acknowledge assignment to the Cuju arena and return its board."""
-            client.send(10120)
+            client.send(10120, example_body(10120, "sign_up"))
             assignment = dict(scalar_fields(dict(self.replies(client))[10954]))
             self.assertEqual((assignment[1], assignment[2], assignment[5]), (464, 37, role))
             client.send(10276, integer(1, 1))

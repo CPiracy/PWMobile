@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
+from random import randrange
 from sqlite3 import IntegrityError
 
 from global_inventory import positive_item_integer
@@ -26,6 +27,18 @@ PRACTICE_SCHEMA = """
         PRIMARY KEY (character_id, node_id)
     )
 """
+PILL_MIN_LEVEL = 179
+CHARGE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_charges (
+        character_id INTEGER NOT NULL,
+        node_id INTEGER NOT NULL,
+        stage INTEGER NOT NULL,
+        chance INTEGER NOT NULL CHECK (chance BETWEEN 1 AND 100),
+        PRIMARY KEY (character_id, node_id, stage),
+        FOREIGN KEY (character_id, node_id) REFERENCES global_practice_ranks (character_id, node_id)
+            ON DELETE CASCADE
+    )
+"""
 BREAKTHROUGH_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_breakthroughs (
         character_id INTEGER NOT NULL,
@@ -43,15 +56,17 @@ class Breakthrough:
     """Define one authored breakthrough and its optional luck bonus."""
 
     stage: int
-    silver_cost: int
+    silver_cost: int | None
     luck_bonus: int = 0
+    pill_id: int | None = None
+    chance_per_pill: int = 100
 
     @classmethod
     def parse(cls, config):
-        """Validate the stage, separate price, and optional luck bonus.
+        """Validate one silver-funded or pill-funded breakthrough.
 
         Args:
-            config: Stage, silver cost and optional luck bonus, or None.
+            config: Stage, funding rule and optional luck bonus, or None.
         Returns:
             The configured breakthrough, or None if disabled.
         Raises:
@@ -59,12 +74,28 @@ class Breakthrough:
         """
         if config is None:
             return None
-        if (not isinstance(config, dict) or config.keys() - {"luck_bonus"} != {"stage", "silver_cost"}
-                or not positive_item_integer(config["stage"])
-                or type(config["silver_cost"]) is not int or not 0 < config["silver_cost"] <= MAX_BALANCE
+        if (not isinstance(config, dict) or not positive_item_integer(config.get("stage"))
                 or ("luck_bonus" in config and not positive_item_integer(config["luck_bonus"]))):
-            raise ValueError("Invalid Practice breakthrough stage, silver cost or luck bonus")
-        return cls(config["stage"], config["silver_cost"], config.get("luck_bonus", 0))
+            raise ValueError("Invalid Practice breakthrough stage or luck bonus")
+        if "pill_id" in config:
+            chance = config.get("chance_per_pill", 100)
+            if (config.keys() - {"stage", "luck_bonus", "pill_id", "chance_per_pill"}
+                    or not positive_item_integer(config["pill_id"]) or type(chance) is not int or not 1 <= chance <= 100):
+                raise ValueError("Invalid Practice pill or chance per pill")
+            return cls(silver_cost=None, **config)
+        if (config.keys() - {"luck_bonus"} != {"stage", "silver_cost"}
+                or type(config["silver_cost"]) is not int or not 0 < config["silver_cost"] <= MAX_BALANCE):
+            raise ValueError("Invalid Practice breakthrough silver cost")
+        return cls(**config)
+
+    def charge(self, database, role_id, node_id):
+        """Read accumulated percentage points for one stage of a learned node."""
+        if self.pill_id is None:
+            return 0
+        row = database.execute("""
+            SELECT chance FROM global_practice_charges WHERE character_id=? AND node_id=? AND stage=?
+        """, (role_id, node_id, self.stage)).fetchone()
+        return row[0] if row else 0
 
     def completed(self, database, role_id, node_id):
         """Check the selected character's saved breakthrough.
@@ -80,16 +111,17 @@ class Breakthrough:
             SELECT 1 FROM global_practice_breakthroughs WHERE character_id = ? AND node_id = ? AND stage = ?
         """, (role_id, node_id, self.stage)).fetchone() is not None
 
-    def state_payload(self, *, learned, completed):
+    def state_payload(self, *, learned, completed, charge=0):
         """Encode one breakthrough row for the full snapshot or update.
 
         Args:
             learned: Whether the character has the ordinary Practice rank.
             completed: Whether the character has completed this breakthrough.
+            charge: Saved percentage points for a pill-funded attempt.
         Returns:
             The protobuf list containing the stage's breakthrough state.
         """
-        success_rate = 100 if learned and not completed else 0
+        success_rate = (100 if self.pill_id is None else charge) if learned and not completed else 0
         return blob(1, integer(1, self.stage) + integer(2, learned) + integer(3, completed) + integer(4, success_rate))
 
     def result_payload(self, node_id):
@@ -215,6 +247,25 @@ class Practice:
                 raise IntegrityError("Could not save Practice maximum health")
         return remaining
 
+    def charge_breakthrough(self, database, role):
+        """Add one pill in the same transaction that consumes its backpack stack."""
+        rule = self.breakthrough
+        key = role["id"], self.node_id, rule.stage
+        if (not role["hp"] or role["level"] < max(PILL_MIN_LEVEL, self.min_level)
+                or not self.learned(database, role["id"]) or rule.completed(database, role["id"], self.node_id)):
+            return None
+        current = rule.charge(database, role["id"], self.node_id)
+        if current == 100:
+            return None
+        chance = min(100, current + rule.chance_per_pill)
+        saved = database.execute("""
+            INSERT INTO global_practice_charges (character_id, node_id, stage, chance) VALUES (?, ?, ?, ?)
+            ON CONFLICT(character_id, node_id, stage) DO UPDATE SET chance=excluded.chance
+        """, (*key, chance))
+        if saved.rowcount != 1:
+            raise IntegrityError("Missing Practice charge")
+        return rule.state_payload(learned=True, completed=False, charge=chance)
+
     def purchase_breakthrough(self, database, role, starting_silver):
         """Complete the authored breakthrough within the caller's write transaction.
 
@@ -223,7 +274,7 @@ class Practice:
             role: Authenticated character read in the current transaction.
             starting_silver: Balance to use before a wallet row has been saved.
         Returns:
-            The new silver balance, or None when the request is ineligible.
+            Success and the optional new silver balance, or None for an ineligible attempt.
         Raises:
             IntegrityError: A wallet or breakthrough write was rejected.
         """
@@ -232,16 +283,45 @@ class Practice:
         if (breakthrough is None or not role["hp"] or role["level"] < self.min_level
                 or not self.learned(database, role_id) or breakthrough.completed(database, role_id, self.node_id)):
             return None
-        remaining = wallet_balance(database, role_id, SILVER_COIN, starting_silver) - breakthrough.silver_cost
-        if remaining < 0:
-            return None
-        save_wallet_balance(database, role_id, SILVER_COIN, remaining)
+        remaining = None
+        if breakthrough.pill_id is not None:
+            chance = breakthrough.charge(database, role_id, self.node_id)
+            if role["level"] < PILL_MIN_LEVEL or not chance:
+                return None
+            spent = database.execute("""
+                DELETE FROM global_practice_charges WHERE character_id=? AND node_id=? AND stage=?
+            """, (role_id, self.node_id, breakthrough.stage))
+            if spent.rowcount != 1:
+                raise IntegrityError("Missing Practice attempt")
+            if randrange(100) >= chance:
+                return False, None
+        else:
+            remaining = wallet_balance(database, role_id, SILVER_COIN, starting_silver) - breakthrough.silver_cost
+            if remaining < 0:
+                return None
+            save_wallet_balance(database, role_id, SILVER_COIN, remaining)
         saved = database.execute("""
             INSERT INTO global_practice_breakthroughs (character_id, node_id, stage) VALUES (?, ?, ?)
         """, (role_id, self.node_id, breakthrough.stage))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save Practice breakthrough")
-        return remaining
+        return True, remaining
+
+
+def pill_nodes(nodes, items, reserved):
+    """Reject ambiguous pill routing and backpack items with another use effect."""
+    pills = {}
+    for node in nodes:
+        pill = node.breakthrough.pill_id
+        if pill is None:
+            continue
+        item = items.get(pill)
+        if (item is None or pill in pills or pill in reserved or item.wallet_credit is not None
+                or item.restore_resource is not None or item.mount_skin is not None or item.costume is not None
+                or item.exp_rune_card is not None or item.auto_use_category is not None):
+            raise ValueError("Practice needs a unique backpack pill with no other use effect")
+        pills[pill] = node
+    return pills
 
 
 def parse_nodes(config):

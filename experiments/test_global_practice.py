@@ -5,9 +5,11 @@ from functools import partial
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from global_game import GlobalGameServer
-from global_inventory import BagProfile
+from global_inventory import BagItem, BagProfile, load_bag
+from global_practice import Breakthrough
 from global_wire import blob, integer, scalar_fields
 import test_global_game as fixture
 
@@ -410,6 +412,89 @@ class GlobalPracticeTest(unittest.TestCase):
                 client.send(10393, requested)
                 self.assertEqual(self.replies(client), [])
                 self.assertIsNone(displayed_luck(client))
+
+    def test_pill_rule_defaults_to_full_charge_and_rejects_conflicting_effects(self):
+        rule = {"stage": 2, "pill_id": 2075}
+        self.assertEqual(Breakthrough.parse(rule).chance_per_pill, 100)
+        for setting in ({"silver_cost": 3}, {"chance_per_pill": 0}, {"chance_per_pill": 101},
+                        {"chance_per_pill": True}, {"pill_id": 0}):
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                Breakthrough.parse(rule | setting)
+        factory = partial(GlobalGameServer, practice=PROFILE | {"breakthrough": rule})
+        bag = BagProfile(2, {2075: BagItem(10, True, wallet_credit=(0, 100))})
+        with self.assertRaisesRegex(ValueError, "pill"):
+            with self.serve(game_factory=factory, bag=bag, starting_stats=STATS):
+                pass
+
+    def test_charge_uses_one_pill_and_restores_the_configured_chance(self):
+        stage = integer(1, 2)
+        profile = PROFILE | {"breakthrough": {"stage": 2, "pill_id": 2075, "chance_per_pill": 60}}
+        factory = partial(GlobalGameServer, practice=profile)
+        bag = {"slots": 2, "items": {"2075": {"max_stack": 10, "bound": True}}}
+
+        def state(chance, completed=False):
+            return blob(1, stage + integer(2, 1) + integer(3, completed) + integer(4, chance))
+
+        for phase in ("charge", "retry", "done"):
+            with (self.serve(game_factory=factory, bag=bag, starting_stats=STATS) as (web, game),
+                  closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                if phase == "charge":
+                    role = game.create_role("local", "PillPractice", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                    self.assertTrue(game.grant_item("local", role, 2075, 4))
+                    use = integer(1, 0) + integer(2, load_bag(db, role)[0].guid) + integer(3, 1)
+                    with db:
+                        db.execute("UPDATE global_role_stats SET level = 178")
+                        db.execute("INSERT INTO global_practice_ranks VALUES (?, ?)", (role, NODE))
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                replies = dict(self.replies(client))
+                self.assertEqual(replies[10698], state(60 if phase == "retry" else 0, phase == "done"))
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+
+                def charge():
+                    client.send(10894, use)
+                    return dict(self.replies(client)).get(10481)
+
+                if phase == "charge":
+                    self.assertIsNone(charge())
+                    with db:
+                        db.execute("UPDATE global_role_stats SET level = 179")
+                    client.send(10393, stage)
+                    self.assertFalse(self.replies(client))
+                    db.execute("""CREATE TRIGGER reject_pill BEFORE UPDATE ON global_bag
+                                  BEGIN SELECT RAISE(IGNORE); END""")
+                    before = tuple(db.iterdump())
+                    self.assertIsNone(charge())
+                    self.assertEqual(tuple(db.iterdump()), before)
+                    db.execute("DROP TRIGGER reject_pill")
+                    self.assertEqual(charge(), state(60))
+                    self.assertEqual(load_bag(db, role)[0].quantity, 3)
+                elif phase == "retry":
+                    with patch("global_practice.randrange", return_value=60):
+                        client.send(10393, stage)
+                        self.assertEqual(self.replies(client), [(10481, state(0))])
+                    self.assertEqual(charge(), state(60))
+                    self.assertEqual(charge(), state(100))
+                    self.assertIsNone(charge())
+                    db.execute("""CREATE TRIGGER reject_win BEFORE INSERT ON global_practice_breakthroughs
+                                  BEGIN SELECT RAISE(IGNORE); END""")
+                    before = tuple(db.iterdump())
+                    client.send(10393, stage)
+                    self.assertFalse(self.replies(client))
+                    self.assertEqual(tuple(db.iterdump()), before)
+                    db.execute("DROP TRIGGER reject_win")
+                    client.send(10393, stage)
+                    packets = dict(self.replies(client))
+                    self.assertEqual(packets[10481], state(0, True))
+                    self.assertIn(12955, packets)
+                    self.assertNotIn(12432, packets)
+                else:
+                    self.assertIsNone(charge())
+                    client.send(10393, stage)
+                    self.assertFalse(self.replies(client))
+                    self.assertEqual(load_bag(db, role)[0].quantity, 1)
+                    self.assertIsNone(db.execute("SELECT 1 FROM global_wallet WHERE character_id=?", (role,)).fetchone())
 
     def test_unconfigured_server_ignores_practice_packet(self):
         """Verify the same wire request leaves an ordinary profile unchanged."""

@@ -136,7 +136,7 @@ from global_homestead import (
 )
 from global_inventory import (
     AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE,
-    AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_MANUAL_PAGES, AUTO_USE_RANK_ONE,
+    AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_MANUAL_PAGES, AUTO_USE_PAPERCLIP, AUTO_USE_RANK_ONE,
     AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_TALISMAN_SHARDS,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
@@ -6723,7 +6723,8 @@ class GameHandler(BaseRequestHandler):
                         and item.auto_use_category in categories)
             is_rune = formation and item.exp_rune_card is not None and item.auto_use_category in categories
             if not (is_rune or is_shard or is_pill or is_contribution or is_reputation
-                    or (item.wallet_credit and item.wallet_credit[0] in selected)):
+                    or (item.wallet_credit and (item.wallet_credit[0] in selected
+                                                or item.auto_use_category == AUTO_USE_PAPERCLIP))):
                 continue
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
                 continue

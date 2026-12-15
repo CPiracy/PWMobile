@@ -8,10 +8,11 @@ from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
 from global_inventory import (
     AUTO_USE_A_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_DRAGON_TREASURE, AUTO_USE_EXP_RUNES, AUTO_USE_LOW_GRADE_SHARDS,
-    AUTO_USE_TALISMAN_SHARDS, MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
+    AUTO_USE_PAPERCLIP, AUTO_USE_TALISMAN_SHARDS, MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule,
+    parse_bag, positive_item_integer,
 )
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
-from global_shop import BOUNTY_ORDERS, GED_COIN, HONOR_COIN
+from global_shop import BOUNTY_ORDERS, GED_COIN, HONOR_COIN, SILVER_COIN
 
 
 AP_POTION_SCRIPT = "283"
@@ -63,7 +64,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     Args:
         directory: Directory containing the selected item tables.
         selection: Capacity, item bindings and optional discard, strength,
-            physical attack ranges, equipment set, refinement, gem socket, and chat frame settings.
+            physical attack ranges, equipment set, refinement, gem socket, chat frame settings and local Paperclip payouts.
         mount_skins: Optional profile for mount appearance definitions.
 
     Returns:
@@ -73,9 +74,13 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         ValueError: The selection, item data, or optional profile is invalid.
     """
     skin_definitions = {} if mount_skins is None else parse_mount_skin_profile(mount_skins)
-    optional = {"refinement", "chat_frame", "equipment_set", "gem_socket", "physical_attack_base", "auto_sell"}
+    optional = {"refinement", "chat_frame", "equipment_set", "gem_socket", "physical_attack_base", "auto_sell",
+                "paperclip_book_silver"}
     if not isinstance(selection, dict) or selection.keys() - optional != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
+    book_silver = selection.get("paperclip_book_silver")
+    if "paperclip_book_silver" in selection and not positive_item_integer(book_silver):
+        raise ValueError("Paperclip silver per volume must be a positive integer")
     items = selection["items"]
     if not isinstance(items, dict) or any(
         not isinstance(key, str) or not key.isascii() or not key.isdecimal()
@@ -143,6 +148,12 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     currency_items = {key: use for key, use in usable.items()
                       if use["ScriptId"] == CURRENCY_ITEM_SCRIPT and use["CoolDownId"] == "-1"
                       and use["UseParamA"] in ITEM_WALLET_CURRENCIES}
+    paperclip = {
+        key for key, use in usable.items()
+        if book_silver and use.get("NeatenAutoUseType") == str(AUTO_USE_PAPERCLIP)
+        and (use["ScriptId"], use["UseParamB"], use["CoolDownId"]) == ("267", "91018", "-1")
+        and 70211 <= int(key) <= 70219 and use["UseParamA"] == str(22041 + int(key) - 70211)
+    }
     credits = {}
     for key, use in usable.items():
         if key in posters:
@@ -230,9 +241,11 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                 "restore_resource": "pneuma_scroll" if key in scrolls else "pneuma_shards",
                 "can_batch_use": key not in scrolls and row.get("IsCanBatchUse") == "1",
             }
-        elif key in currency_items or key in credits:
+        elif key in currency_items or key in credits or key in paperclip:
             use = usable[key]
-            if key in credits:
+            if key in paperclip:
+                currency, amount = SILVER_COIN, book_silver
+            elif key in credits:
                 currency, amount = credits[key], int(use["UseParamA"])
             else:
                 currency, amount = int(use["UseParamA"]), int(use["UseParamB"])
@@ -269,7 +282,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                     "min_level": minimum, "max_level": maximum,
                 }
     profile = parse_bag({key: value for key, value in selection.items()
-                         if key not in {"equipment_set", "physical_attack_base"}} | {"items": result})
+                         if key not in {"equipment_set", "physical_attack_base", "paperclip_book_silver"}} | {"items": result})
     for key, use in usable.items():
         if "NeatenAutoUseType" in use:
             table_effects.setdefault(int(key), {})["auto_use_category"] = int(use["NeatenAutoUseType"] or -1)

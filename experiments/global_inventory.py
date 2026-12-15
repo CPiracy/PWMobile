@@ -20,6 +20,7 @@ AUTO_USE_SILVER = 1
 AUTO_USE_SPIRIT = 2
 AUTO_USE_CONTRIBUTION = 3
 AUTO_USE_HONOR = 4
+AUTO_USE_PAPERCLIP = 5
 AUTO_USE_LOW_GRADE_SHARDS = 6
 AUTO_USE_EXP_RUNES = 7
 AUTO_USE_BOUNTY = 8
@@ -494,7 +495,8 @@ def backpack_sort_request(payload):
     if (len(fields) != len(categories) + len(options) or options.get(1) != BACKPACK
             or options.get(2) != 1 or options.get(4) not in (0, 1, 2**64 - 1)
             or not categories <= {AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_CONTRIBUTION,
-                                   AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
+                                   AUTO_USE_HONOR, AUTO_USE_PAPERCLIP, AUTO_USE_LOW_GRADE_SHARDS,
+                                   AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
                                    AUTO_USE_DRAGON_TREASURE, AUTO_USE_REPUTATION, AUTO_USE_INGOTS,
                                    AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_RANK_ONE,
                                    AUTO_USE_TALISMAN_SHARDS, AUTO_USE_MANUAL_PAGES,

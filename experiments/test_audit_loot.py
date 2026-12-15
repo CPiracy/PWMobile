@@ -9,6 +9,7 @@ from unittest.mock import patch
 from audit_loot import report
 from global_game import Scene, SceneNpc
 from global_inventory import BagItem, BagProfile
+from global_shop import GLORY_COIN, HONOR_COIN
 
 
 class AuditLootTest(unittest.TestCase):
@@ -309,6 +310,26 @@ class AuditLootTest(unittest.TestCase):
                     if allowed:
                         self.assertIn("Event 1 offer 9", rows[1]["reason"])
                         self.assertIn("Box 1", rows[1]["reason"])
+
+    def test_exchange_combines_starting_balance_with_one_mission_grant(self):
+        manifest = {"catalog": {"1": "Voucher", "2": "Order"}, "available_targets": [],
+                    "available_missions": [701]}
+        quest = {"scene_class": 41, "mission_id": 701,
+                 "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 1},
+                 "action": {"position": [3, 0, 0], "radius": 0.5}, "items": [{"item_id": 1, "quantity": 1}]}
+        offer = {"item_id": 2, "price": 10, "daily_limit": 1, "max_purchase": 1, "min_level": 1, "bound": True}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for balance, currency, expected in ((6, GLORY_COIN, 0), (5, GLORY_COIN, 1), (6, HONOR_COIN, 1)):
+                with self.subTest(balance=balance, currency=currency):
+                    bag = BagProfile(2, {1: BagItem(1, True, wallet_credit=(currency, 4)), 2: BagItem(1, True)})
+                    exchange = {"starting_glory_coins": balance, "day_start_hour_utc": 4, "offers": {"1": offer}}
+                    code = report({"targets": []}, manifest, output, missions=quest, bag=bag, exchange=exchange)
+                    self.assertEqual(code, expected)
+                    if not expected:
+                        reason = json.loads(output.read_text())[1]["reason"]
+                        self.assertIn("Mission 701 -> Exchange 1", reason)
+                        self.assertIn("plus 6 starting GloryCoins", reason)
 
     def test_from_start_gather_make_byproduct_and_hero_exchange(self):
         manifest = {"catalog": {"1": "Herb", "2": "Tea", "3": "Residue", "4": "Prize"},

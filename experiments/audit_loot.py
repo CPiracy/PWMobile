@@ -21,7 +21,7 @@ from global_item_combine import combine_items, parse_item_combine
 from global_item_data import backpack_from_tables
 from global_missions import parse_missions
 from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
-from global_shop import SILVER_COIN, WALLET_SCHEMA, parse_shop
+from global_shop import GLORY_COIN, SILVER_COIN, WALLET_SCHEMA, parse_shop
 from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
 from loot_reachability import audit, recipe_routes
 
@@ -60,9 +60,13 @@ def _exchange_sources(daily, bag, item, level, *, quantity=None):
     for key, offer in daily.offers.items():
         if offer.currency != currency or level < offer.min_level or amount <= 0:
             continue
-        units = (offer.price + amount - 1) // amount
+        initial = daily.starting_glory_coins if currency == GLORY_COIN else 0
+        if initial >= offer.price:
+            continue
+        units = (offer.price - initial + amount - 1) // amount
         if quantity is None or quantity >= units:
-            yield {"name": f"Exchange {key} via {units} units of {item}",
+            funding = f" plus {initial} starting GloryCoins" if initial else ""
+            yield {"name": f"Exchange {key} via {units} units of {item}{funding}",
                    "item_id": offer.item_id, "requires": [item]}
 
 

@@ -132,7 +132,7 @@ from global_homestead import (
 )
 from global_inventory import (
     AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE, AUTO_USE_HONOR, AUTO_USE_INGOTS,
-    AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
+    AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -6514,7 +6514,7 @@ class GameHandler(BaseRequestHandler):
             is_reputation = item.restore_resource == "reputation" and AUTO_USE_REPUTATION in categories
             is_spirit = item.restore_resource == "skill_soul" and AUTO_USE_SPIRIT in categories
             is_shard = (self.server.pneuma and item.restore_resource == "pneuma_shards"
-                        and AUTO_USE_LOW_GRADE_SHARDS in categories)
+                        and item.auto_use_category in categories)
             if not (is_shard or is_spirit or is_contribution or is_reputation
                     or (item.wallet_credit and item.wallet_credit[0] in selected)):
                 continue

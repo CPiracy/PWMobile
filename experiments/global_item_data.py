@@ -6,7 +6,7 @@ from dataclasses import replace
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
 from global_inventory import (
-    AUTO_USE_BOUNTY, AUTO_USE_DRAGON_TREASURE, AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule,
+    AUTO_USE_A_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_DRAGON_TREASURE, AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule,
     EquipmentSetRule, parse_bag, positive_item_integer,
 )
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
@@ -146,17 +146,18 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     result = {}
     shard_rows = {
         key: row for key, row in usable.items()
-        if row.get("NeatenAutoUseType") == str(AUTO_USE_LOW_GRADE_SHARDS)
+        if row.get("NeatenAutoUseType") in (str(AUTO_USE_LOW_GRADE_SHARDS), str(AUTO_USE_A_SHARDS))
         and row["ScriptId"] == "292" and row["CoolDownId"] == "-1"
     }
     shards = {key: row["UseParamA"] for key, row in shard_rows.items()
               if row["UseParamB"] == "1" and positive_item_integer(int(row["UseParamA"]))}
     universal = {key: int(row["UseParamB"]) for key, row in shard_rows.items()
-                 if row["UseParamA"] == "-1" and row["UseParamB"] in ("2", "3")}
+                 if row["NeatenAutoUseType"] == str(AUTO_USE_LOW_GRADE_SHARDS)
+                 and row["UseParamA"] == "-1" and row["UseParamB"] in ("2", "3")}
     scrolls = {
         key for key, row in usable.items()
         if row["ScriptId"] == "291" and row["UseParamA"] in shards.values()
-        and row["UseParamB"] == "1" and row["CoolDownId"] == "-1"
+        and row["UseParamB"] == "1" and row.get("UseParamC", "0") == "0" and row["CoolDownId"] == "-1"
     }
     table_effects = {}
     for key, entry in items.items():

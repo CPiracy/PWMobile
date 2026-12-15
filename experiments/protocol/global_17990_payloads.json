@@ -425,6 +425,10 @@
         "body_hex": ["08 00 10 01 18 04 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [4], "auto_sell_type": 0}
       },
+      "sort_a_shards": {
+        "body_hex": ["08 00 10 01 18 0e 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [14], "auto_sell_type": 0}
+      },
       "sort_low_grade_shards": {
         "body_hex": ["08 00 10 01 18 06 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [6], "auto_sell_type": 0}

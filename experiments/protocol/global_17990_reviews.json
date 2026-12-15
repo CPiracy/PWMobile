@@ -81,6 +81,7 @@
       "sort_silver_and_ingots": "local",
       "sort_silver_and_spirit": "local",
       "sort_silver_and_contribution": "local",
+      "sort_a_shards": "partial",
       "sort_low_grade_shards": "local",
       "sort_bounty": "local",
       "sort_dragon_treasure": "local",

@@ -31,19 +31,21 @@ class SnowfoxTest(unittest.TestCase):
 
     def low_grade_bag(self):
         """Prepare two ordinary cards, a higher grade and a shard without a specific card."""
-        keys = (13000, 13012, 13020, 13032, 13072, 14954, 14955)
+        keys = (13000, 13012, 13020, 13032, 13060, 13066, 13072, 14954, 14955)
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
                   "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
                   + "".join(f"{key}\t999\t1\t40\t999\t-1\t0\t-1\t-1\t{int(key != 13000)}\n"
                             for key in keys))
-        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
-                "13000\t291\t0\t1\t1\t1\t-1\t-1\n"
-                "13012\t292\t0\t1\t1\t1\t-1\t6\n"
-                "13020\t291\t0\t1\t2\t1\t-1\t-1\n"
-                "13032\t292\t0\t1\t2\t1\t-1\t6\n"
-                "14954\t292\t0\t1\t-1\t3\t-1\t6\n"
-                "14955\t292\t0\t1\t-1\t2\t-1\t6\n"
-                "13072\t292\t0\t1\t4\t1\t-1\t14\n")
+        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\tUseParamC\n"
+                "13000\t291\t0\t1\t1\t1\t-1\t-1\t0\n"
+                "13012\t292\t0\t1\t1\t1\t-1\t6\t0\n"
+                "13020\t291\t0\t1\t2\t1\t-1\t-1\t0\n"
+                "13032\t292\t0\t1\t2\t1\t-1\t6\t0\n"
+                "14954\t292\t0\t1\t-1\t3\t-1\t6\t0\n"
+                "14955\t292\t0\t1\t-1\t2\t-1\t6\t0\n"
+                "13060\t291\t0\t1\t4\t1\t-1\t-1\t0\n"
+                "13066\t291\t0\t1\t4\t1\t-1\t-1\t1\n"
+                "13072\t292\t0\t1\t4\t1\t-1\t14\t0\n")
         for table, content in (("CommonItem", common), ("UsableItem", uses)):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         items = {str(k): {"bound": True} for k in keys}
@@ -57,6 +59,39 @@ class SnowfoxTest(unittest.TestCase):
             if packet[0] == 11109:
                 replies.append(packet[1])
         return replies
+
+    def test_firephoenix_shards_require_the_ordinary_card_and_selected_grade(self):
+        """Keep SP scrolls and unowned shards intact when sorting ordinary A cards."""
+        bag = self.low_grade_bag()
+        with (self.serve(Scene(41, (0, 0, 0)), bag=bag, quest=QUEST, starting_stats=fixture.LAB_STARTING_STATS)
+              as (web, game), closing(web.connect()) as db,
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "PhoenixSort")
+            self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
+            client.send(10276, integer(1, 1))
+            self.updates(client)
+            with db:
+                db.execute("UPDATE global_role_stats SET level = 40 WHERE character_id = ?", (role,))
+            for commit in (False, True):
+                self.assertIsNotNone(game.change_mission("local", role, game.missions[1938], commit=commit))
+            for key, count in ((13072, 3), (13066, 1), (13060, 1)):
+                self.assertTrue(game.grant_item("local", role, key, count))
+            for item in (13066, 13060):
+                guid = db.execute("SELECT guid FROM global_bag WHERE item_id=?", (item,)).fetchone()[0]
+                client.send(USE_ITEM, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                self.assertEqual(len(self.updates(client)), int(item == 13060))
+                if item == 13066:
+                    client.send(10562, example_body(10562, "sort_a_shards"))
+                    self.assertEqual(self.updates(client), [])
+            client.send(10562, example_body(10562, "sort_low_grade_shards"))
+            self.assertEqual(self.updates(client), [])
+            client.send(10562, example_body(10562, "sort_a_shards"))
+            self.assertEqual(len(self.updates(client)), 1)
+            self.assertEqual(dict(db.execute("SELECT card_id, shards FROM global_pneuma")), {4: 3})
+            self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")), {13000: 1, 13066: 1})
+            client.send(10562, example_body(10562, "sort_a_shards"))
+            self.assertEqual(self.updates(client), [])
 
     def test_universal_shards_are_stored_by_grade_without_assigning_a_card(self):
         """Keep separate A and S balances on manual use, sort and reconnect."""

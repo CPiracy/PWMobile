@@ -131,7 +131,7 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE, AUTO_USE_HONOR, AUTO_USE_INGOTS,
+    AUTO_USE_A_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE, AUTO_USE_HONOR, AUTO_USE_INGOTS,
     AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
@@ -186,7 +186,7 @@ from global_personal_chat import (
 from global_shop import (
     ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
     BOUNTY_ORDERS, GED_COIN, GLORY_COIN, GOLD_COIN, HONOR_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL,
-    SILVER_COIN, SILVER_INGOTS,
+    SILVER_COIN, SILVER_INGOTS, SOULDUST,
     WALLET_FIELDS, YUANBAO, ZHENBAO_COIN, initialize_wallet, load_buyback, parse_shop,
     save_wallet_balance, shop_arguments, wallet_balance,
 )
@@ -6543,7 +6543,8 @@ class GameHandler(BaseRequestHandler):
                 continue
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
                 continue
-            if is_shard:
+            credit = self.server.item_credit(database, role, item)
+            if is_shard and credit is None:
                 update = global_pneuma.card_update(database, role, item.pneuma_card,
                                                    add_shards=stack.quantity, grade=item.pneuma_grade)
                 if update is None:
@@ -6566,8 +6567,8 @@ class GameHandler(BaseRequestHandler):
                 contribution += item.restore_amount * stack.quantity
                 if contribution > MAX_ITEM_INTEGER:
                     raise sqlite3.IntegrityError("Sorted Contribution exceeds the role limit")
-            else:
-                currency, amount = item.wallet_credit
+            if credit is not None:
+                currency, amount = credit
                 if currency not in balances:
                     balances[currency] = wallet_balance(database, role["id"], currency,
                                                          self.server.wallet_defaults[currency])
@@ -9934,6 +9935,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.mail is not None or self.vouchers is not None or self.test_recharges is not None:
             self.wallet_defaults.setdefault(BOUND_INGOTS, 0)
         for item in bag_items.values():
+            if self.pneuma and item.auto_use_category == AUTO_USE_A_SHARDS and item.pneuma_color == 4:
+                self.wallet_defaults.setdefault(SOULDUST, 0)
             if item.wallet_credit is not None:
                 self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
         if any(book.compose or book.upgrade and book.upgrade.silver_cost for book in self.sacred_books.values()):
@@ -14677,6 +14680,14 @@ class GlobalGameServer(ThreadingTCPServer):
         if saved.rowcount != 1:
             raise sqlite3.IntegrityError("Could not save Spirit")
 
+    def item_credit(self, database, role, item):
+        """Resolve the same balance credit for manual use and automatic sorting."""
+        if (self.pneuma and item.restore_resource == "pneuma_shards"
+                and item.auto_use_category == AUTO_USE_A_SHARDS and item.pneuma_color == 4
+                and global_pneuma.can_dismantle(database, role, item.pneuma_card)):
+            return SOULDUST, global_pneuma.DUST_PER_A_SHARD
+        return item.wallet_credit
+
     def use_inventory_item(self, account_id, role_id, guid, count=1):
         """Commit a consumable's effect, stack and any cooldown together.
 
@@ -14716,7 +14727,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             intro_scroll = self.pneuma and stack.item_id == global_pneuma.SNOWFOX_ITEM
             scroll = intro_scroll or item.restore_resource == "pneuma_scroll"
-            if scroll or item.restore_resource == "pneuma_shards":
+            credit = self.item_credit(database, role, item)
+            if scroll or (item.restore_resource == "pneuma_shards" and credit is None):
                 if not self.pneuma or (scroll and count != 1):
                     return None
                 card_id = global_pneuma.SNOWFOX if intro_scroll else item.pneuma_card
@@ -14799,8 +14811,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 slots = consume_item_stack(database, role_id, slot, stack, count)
                 self.save_skill_soul(database, role_id, amount)
                 return dict(role, skill_soul=amount), slots, item, {}
-            if item.wallet_credit is not None:
-                currency, amount = item.wallet_credit
+            if credit is not None:
+                currency, amount = credit
                 balance = wallet_balance(database, role_id, currency, self.wallet_defaults[currency]) + amount * count
                 if balance > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
                     return None

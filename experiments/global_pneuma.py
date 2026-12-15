@@ -20,6 +20,7 @@ STAR_COSTS = {2: (5, 10), 3: (20, 25, 30, 35, 40), 4: (20, 25, 30, 35, 40)}
 INITIAL, ACTIVATED, SHARDS_CHANGED = 0, 3, 4
 UNIVERSAL_CHANGED = 15
 DUPLICATE_SHARDS = 50
+DUST_PER_A_SHARD = 4
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_pneuma (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -87,6 +88,14 @@ def star_up(database, role_id, card, costs):
     """, (cost, role_id, card, stars, cost))
     if result.rowcount == 1:
         return blob(1, card_record(card, shards - cost, stars + 1)) + integer(3, STARS_CHANGED)
+
+
+def can_dismantle(database, role, card):
+    """Require the unlocked collection and a fully starred A card for automatic conversion."""
+    return (role["level"] >= MIN_LEVEL and mission_is_turned_in(database, role["id"], MISSION)
+            and database.execute(
+                "SELECT 1 FROM global_pneuma WHERE character_id=? AND card_id=? AND stars=6",
+                (role["id"], card)).fetchone() is not None)
 
 
 def card_record(card_id, shards, stars):

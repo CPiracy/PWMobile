@@ -25,12 +25,13 @@ GED_COIN = 5
 GLORY_COIN = 6
 HONOR_COIN = 7
 BOUNTY_ORDERS = 8
+SOULDUST = 9
 ZHENBAO_COIN = 20
 WALLET_FIELDS = {
     SILVER_COIN: 10, GOLD_COIN: 11, YUANBAO: 12, SILVER_INGOTS: 13, BOUND_INGOTS: 51,
-    GED_COIN: 143, GLORY_COIN: 49, HONOR_COIN: 53, BOUNTY_ORDERS: 80, ZHENBAO_COIN: 112,
+    GED_COIN: 143, GLORY_COIN: 49, HONOR_COIN: 53, BOUNTY_ORDERS: 80, SOULDUST: 85, ZHENBAO_COIN: 112,
 }
-CURRENCY_BALANCE_LIMITS = dict.fromkeys((GED_COIN, GLORY_COIN, HONOR_COIN, BOUNTY_ORDERS, ZHENBAO_COIN), 2**31 - 1)
+CURRENCY_BALANCE_LIMITS = dict.fromkeys((GED_COIN, GLORY_COIN, HONOR_COIN, BOUNTY_ORDERS, SOULDUST, ZHENBAO_COIN), 2**31 - 1)
 CURRENCY_IDS = {str(currency) for currency in range(GLORY_COIN + 1)}
 OFFER_INDICES = {str(index) for index in range(80)}
 WALLET_SCHEMA = """
@@ -82,7 +83,7 @@ def initialize_wallet(database, starting_balances):
             SELECT 1 FROM global_wallet WHERE currency_type = ? AND balance > ? LIMIT 1
         """, (currency, CURRENCY_BALANCE_LIMITS[currency])).fetchone():
             name = {GED_COIN: "GEDCoin", GLORY_COIN: "GloryCoins", HONOR_COIN: "HonorCoins",
-                    BOUNTY_ORDERS: "BountyMoney", ZHENBAO_COIN: "ZhenBaoCoin"}[currency]
+                    BOUNTY_ORDERS: "BountyMoney", SOULDUST: "ServantDust", ZHENBAO_COIN: "ZhenBaoCoin"}[currency]
             raise ValueError(f"Stored {name} balance exceeds the client field range")
 
 

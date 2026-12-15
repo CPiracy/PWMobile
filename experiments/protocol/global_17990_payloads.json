@@ -813,6 +813,10 @@
         "body_hex": ["08 01 f8 08 e9 07"],
         "fields": {"object_id": 1, "ged_coin": 1001}
       },
+      "sorted_souldust": {
+        "body_hex": ["08 01 a8 05 0c"],
+        "fields": {"object_id": 1, "servant_dust": 12}
+      },
       "sorted_honor": {
         "body_hex": ["08 01 a8 03 ca 01"],
         "fields": {"object_id": 1, "honor_coins": 202}

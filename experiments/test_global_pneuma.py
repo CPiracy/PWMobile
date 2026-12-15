@@ -258,6 +258,44 @@ class SnowfoxTest(unittest.TestCase):
             self.assertEqual(self.updates(client), [])
             self.assertEqual(dict(db.execute("SELECT grade, shards FROM global_pneuma_universal")), {2: 2})
 
+            self.assertTrue(game.grant_item("local", role, 13072, 3))
+            db.execute("""CREATE TRIGGER skip_dust BEFORE INSERT ON global_wallet
+                          WHEN NEW.currency_type=9 BEGIN SELECT RAISE(IGNORE); END""")
+            client.send(10562, example_body(10562, "sort_a_shards"))
+            self.assertEqual(self.updates(client), [])
+            self.assertEqual(db.execute("SELECT quantity FROM global_bag WHERE item_id=13072").fetchone()[0], 3)
+            db.execute("DROP TRIGGER skip_dust")
+            client.send(10562, example_body(10562, "sort_a_shards"))
+            self.take(client, 10408)
+            self.assertEqual(self.take_body(client, 12432), example_body(12432, "sorted_souldust"))
+            client.send(10562, example_body(10562, "sort_a_shards"))
+            self.assertEqual(self.updates(client), [])
+            self.assertEqual(dict(db.execute("SELECT currency_type, balance FROM global_wallet")), {9: 12})
+            self.assertEqual(tuple(db.execute("SELECT stars, shards FROM global_pneuma").fetchone()), (6, 0))
+            self.assertIsNone(db.execute("SELECT 1 FROM global_bag WHERE item_id=13072").fetchone())
+
+        with (self.serve(Scene(41, (0, 0, 0)), bag=self.low_grade_bag(), quest=QUEST,
+                         starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, 40, class_id=41, config={587: 0, 1445: 1})
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 10408)
+            self.assertEqual(self.take_body(client, 12432), example_body(12432, "sorted_souldust"))
+
+            self.updates(client)
+            self.assertTrue(game.grant_item("local", role, 13072, 2))
+            guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+            client.send(USE_ITEM, integer(1, 0) + integer(2, guid) + integer(3, 2))
+            self.take(client, 10408)
+            self.assertEqual(self.updates(client), [])
+            with closing(web.connect()) as db:
+                self.assertEqual(dict(db.execute("SELECT currency_type, balance FROM global_wallet")), {9: 20})
+                self.assertEqual(tuple(db.execute("SELECT stars, shards FROM global_pneuma").fetchone()), (6, 0))
+
     def test_star_up_spends_only_owned_shards_and_restores_the_capped_card(self):
         """Keep the saved star and shard count together on rejection, failure and reentry."""
         serve = partial(self.serve, Scene(41, (0, 0, 0)), bag=BAG, quest=QUEST,

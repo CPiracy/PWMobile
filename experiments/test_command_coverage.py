@@ -73,6 +73,25 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         self.assertEqual(new["test_sites"], [])
         self.assertEqual(new["issues"], [])
 
+    def test_command_scope_is_independent_of_dispatch_and_examples(self):
+        """Keep unassigned requests separate from intentionally excluded operations."""
+        commands = {"CG_ENTRY": (101, True, []), "CG_DISABLED": (102, True, []),
+                    "CG_CHAT": (103, True, []), "CG_UNKNOWN": (104, True, [])}
+        decisions = {
+            "101": {"scope": "service", "criteria": ["11.1"]},
+            "102": {"scope": "unavailable"},
+            "103": {"scope": "deferred", "criteria": ["10.1", "10.3"]},
+        }
+        rows = list(inventory(commands, {102: 55}, {}, {}, decisions))
+        self.assertEqual([r["scope"] for r in rows], ["service", "unavailable", "deferred", "unknown"])
+        self.assertEqual(rows[1]["dispatch_line"], 55)
+        self.assertEqual(rows[2]["issues"], [10])
+        self.assertEqual(rows[2]["criteria"], ["10.1", "10.3"])
+        for key, review in (("109", {"scope": "service"}), ("101", {"scope": "invented"}),
+                            ("101", {"scope": "deferred", "criteria": ["10.0"]})):
+            with self.subTest(key=key, review=review), self.assertRaisesRegex(ValueError, key):
+                list(inventory(commands, {}, {}, {}, {key: review}))
+
     def test_client_observations_are_separate_from_server_outcomes(self):
         """Keep partial actions visible and reject orphaned client evidence."""
         commands = {"CG_FLOOR": (12933, True, [])}

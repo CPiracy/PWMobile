@@ -158,25 +158,35 @@ def inventory(commands, sites, sends, fixtures, variants=None):
         One JSON-compatible record per command.
     """
     variants = variants or {}
+    known = {str(number) for number, _, _ in commands.values() if number is not None}
     for key, review in variants.items():
+        scope = review.get("scope", "gameplay")
+        if key not in known or scope not in {"gameplay", "service", "unavailable", "deferred"}:
+            raise ValueError(f"Unknown command or scope for {key}")
+        if any(not re.fullmatch(r"[1-9]\d*[.][1-9]\d*", ref) for ref in review.get("criteria", [])):
+            raise ValueError(f"Invalid criterion for {key}")
+        cases = review.get("cases", {})
         packet = fixtures.get(key, {})
         for case, link in review.get("client_observations", {}).items():
-            if case not in review["cases"] or not has_research_heading(link):
+            if case not in cases or not has_research_heading(link):
                 raise ValueError(f"Unknown case or client evidence for {key}: {case}")
-        if "unrouted" in review["cases"].values() and int(key) in sites:
+        if "unrouted" in cases.values() and int(key) in sites:
             raise ValueError(f"Review the new dispatch route for {key}")
-        if (packet.get("direction") != "client_to_server"
-                or not review["cases"].keys() <= packet["cases"].keys()
-                or not set(review["cases"].values()) <= {"local", "rejected", "partial", "unrouted"}):
+        if cases and (packet.get("direction") != "client_to_server"
+                      or not cases.keys() <= packet["cases"].keys()
+                      or not set(cases.values()) <= {"local", "rejected", "partial", "unrouted"}):
             raise ValueError(f"Unknown request, case or outcome for {key}")
     for name, (number, wrapper, fields) in commands.items():
         review = variants.get(str(number), {})
         fixture = fixtures.get(str(number), {})
         if fixture.get("direction") != "client_to_server":
             fixture = {}
+        criteria = review.get("criteria", [])
+        issues = set(review.get("issues", [])) | {int(ref.split(".")[0]) for ref in criteria}
         yield dict(name=name, id=number, direction="client_to_server", wrapper=wrapper, fields=fields,
+                   scope=review.get("scope", "gameplay" if review else "unknown"), criteria=criteria,
                    dispatch_line=sites.get(number), test_send=number in sends,
-                   test_sites=sorted(sends.get(number, [])), issues=review.get("issues", []),
+                   test_sites=sorted(sends.get(number, [])), issues=sorted(issues),
                    client_observations=review.get("client_observations", {}),
                    variants={case: review.get("cases", {}).get(case, "unchecked")
                              for case in sorted(fixture.get("cases", {}))},
@@ -222,7 +232,9 @@ def main():
     print("commands", len(rows), "dispatcher IDs", len(sites))
     for key in ("id", "wrapper", "fields", "dispatch_line", "test_send", "fixture"):
         print(key, sum(r[key] is not None and r[key] is not False for r in rows))
-    print("reviewed commands", sum(bool(r["issues"]) for r in rows))
+    print("scope", dict(Counter(r["scope"] for r in rows)))
+    print("commands with criteria", sum(bool(r["criteria"]) for r in rows))
+    print("reviewed commands", sum(bool(r["variants"]) for r in rows))
     print("variants", dict(Counter(v for r in rows for v in r["variants"].values())))
     cases = sum(len(r["cases"]) for r in rows)
     observed = sum(len(r["client_observations"]) for r in rows)

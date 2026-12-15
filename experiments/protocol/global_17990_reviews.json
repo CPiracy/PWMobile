@@ -1,8 +1,10 @@
 {
   "10310": {
+    "criteria": [
+      "111.1"
+    ],
     "issues": [
-      2,
-      111
+      2
     ],
     "cases": {
       "discard_bound_stack": "partial",
@@ -10,6 +12,9 @@
     }
   },
   "10404": {
+    "criteria": [
+      "2.2"
+    ],
     "issues": [
       48
     ],
@@ -18,8 +23,9 @@
     }
   },
   "10562": {
-    "issues": [
-      2
+    "criteria": [
+      "2.2",
+      "274.3"
     ],
     "client_observations": {
       "sort_backpack_without_auto_actions": "inventory.md#проверка-сортировки-в-apk"
@@ -35,8 +41,11 @@
     }
   },
   "11541": {
+    "criteria": [
+      "2.2",
+      "274.3"
+    ],
     "issues": [
-      2,
       48
     ],
     "cases": {
@@ -44,8 +53,11 @@
     }
   },
   "11579": {
+    "criteria": [
+      "2.2",
+      "274.3"
+    ],
     "issues": [
-      2,
       48
     ],
     "cases": {
@@ -55,8 +67,8 @@
     }
   },
   "12172": {
-    "issues": [
-      2
+    "criteria": [
+      "2.2"
     ],
     "cases": {
       "merge_selected_bound_stack": "local",
@@ -64,6 +76,9 @@
     }
   },
   "12535": {
+    "criteria": [
+      "2.2"
+    ],
     "issues": [
       48
     ],
@@ -72,8 +87,8 @@
     }
   },
   "12933": {
-    "issues": [
-      15
+    "criteria": [
+      "15.1"
     ],
     "client_observations": {
       "challenge": "dungeon-coverage.md#вход-по-карточке-elemental-frenzy",
@@ -90,8 +105,8 @@
     }
   },
   "12674": {
-    "issues": [
-      22
+    "criteria": [
+      "22.1"
     ],
     "client_observations": {
       "league": "ui-acceptance.md#подтверждение-рейда-у-patriot"
@@ -102,48 +117,49 @@
     }
   },
   "10422": {
-    "issues": [
-      22
+    "criteria": [
+      "22.1"
     ],
     "cases": {
       "confirm": "local"
     }
   },
   "11646": {
-    "issues": [
-      22
+    "criteria": [
+      "22.1"
     ],
     "cases": {
       "decline": "local"
     }
   },
   "13059": {
-    "issues": [
-      22
+    "criteria": [
+      "22.1"
     ],
     "cases": {
       "leave_lounge": "local"
     }
   },
   "10004": {
-    "issues": [
-      11
+    "criteria": [
+      "11.1",
+      "11.2"
     ],
     "cases": {
       "appearance": "local"
     }
   },
   "11627": {
-    "issues": [
-      18
+    "criteria": [
+      "18.2"
     ],
     "cases": {
       "record_button": "local"
     }
   },
   "12131": {
-    "issues": [
-      17
+    "criteria": [
+      "17.1"
     ],
     "client_observations": {
       "forger_purchase": "ui-acceptance.md#вход-от-forger-в-global-17990"
@@ -153,24 +169,24 @@
     }
   },
   "12139": {
-    "issues": [
-      23
+    "criteria": [
+      "23.2"
     ],
     "cases": {
       "select_owned_gale": "local"
     }
   },
   "12384": {
-    "issues": [
-      3
+    "criteria": [
+      "3.1"
     ],
     "cases": {
       "reset_request": "local"
     }
   },
   "12399": {
-    "issues": [
-      13
+    "criteria": [
+      "13.2"
     ],
     "cases": {
       "onsite": "local",
@@ -181,8 +197,8 @@
     }
   },
   "12918": {
-    "issues": [
-      14
+    "criteria": [
+      "14.2"
     ],
     "cases": {
       "protected": "local",
@@ -190,24 +206,25 @@
     }
   },
   "10120": {
-    "issues": [
-      62
+    "criteria": [
+      "62.1"
     ],
     "cases": {
       "sign_up": "local"
     }
   },
   "11967": {
-    "issues": [
-      3
+    "criteria": [
+      "3.1"
     ],
     "cases": {
       "tiger_maw_normal_form_synthetic": "local"
     }
   },
   "12500": {
-    "issues": [
-      18
+    "criteria": [
+      "18.2",
+      "18.3"
     ],
     "cases": {
       "displayed_world_buyout": "local",
@@ -216,16 +233,16 @@
     }
   },
   "10984": {
-    "issues": [
-      41
+    "criteria": [
+      "24.1"
     ],
     "cases": {
       "selected_hue_house_example": "local"
     }
   },
   "10053": {
-    "issues": [
-      76
+    "criteria": [
+      "76.2"
     ],
     "cases": {
       "normal_book_example": "rejected",
@@ -233,29 +250,92 @@
     }
   },
   "11276": {
-    "issues": [
-      76
+    "criteria": [
+      "76.2"
     ],
     "cases": {
       "moon_shift": "partial"
     }
   },
   "11449": {
-    "issues": [
-      22
+    "criteria": [
+      "22.1"
     ],
     "cases": {
       "enter_battle": "local"
     }
   },
   "10365": {
-    "issues": [
-      23,
-      76
+    "criteria": [
+      "23.2",
+      "76.2"
     ],
     "cases": {
       "quest_companion": "local",
       "unsigned_guid": "local"
     }
+  },
+  "10002": {
+    "scope": "service",
+    "criteria": [
+      "11.1"
+    ]
+  },
+  "12151": {
+    "scope": "unavailable"
+  },
+  "12195": {
+    "scope": "deferred",
+    "criteria": [
+      "10.3"
+    ]
+  },
+  "10266": {
+    "scope": "deferred",
+    "criteria": [
+      "10.1"
+    ]
+  },
+  "10349": {
+    "scope": "deferred",
+    "criteria": [
+      "10.3"
+    ]
+  },
+  "11404": {
+    "scope": "deferred",
+    "criteria": [
+      "10.3"
+    ]
+  },
+  "12265": {
+    "scope": "deferred",
+    "criteria": [
+      "10.3"
+    ]
+  },
+  "12569": {
+    "scope": "deferred",
+    "criteria": [
+      "10.3"
+    ]
+  },
+  "12567": {
+    "scope": "deferred",
+    "criteria": [
+      "10.1"
+    ]
+  },
+  "11076": {
+    "scope": "deferred",
+    "criteria": [
+      "10.1"
+    ]
+  },
+  "11875": {
+    "scope": "deferred",
+    "criteria": [
+      "10.3"
+    ]
   }
 }

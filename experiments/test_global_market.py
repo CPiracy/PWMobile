@@ -177,6 +177,18 @@ class GlobalMarketTest(unittest.TestCase):
             self.assertIsNone(reserve(restored, self.profile, BUYER, stack.guid, 100, 3, NOW + 119))
             self.assertIsNotNone(reserve(restored, self.profile, BUYER, stack.guid, 100, 3, NOW + 120))
 
+    def test_existing_pending_sale_without_deadline_can_settle_after_upgrade(self):
+        self.profile = replace(self.profile, approval_delay_seconds=60)
+        bought = self.purchase(self.reserve().lot)
+        with self.database:
+            self.database.execute("ALTER TABLE global_market_deals DROP COLUMN approval_due")
+            initialize_market(self.database)
+            initialize_market(self.database)
+            self.assertIsNone(approve(self.database, bought.deal.id, NOW - 1))
+            self.assertEqual(approve(self.database, bought.deal.id, NOW).bound_ingots, 180)
+            self.assertIsNone(approve(self.database, bought.deal.id, NOW + 60))
+            self.assertEqual(len(inbox(self.database, SELLER, NOW + 60)), 1)
+
     def test_purchase_then_review_delivers_each_recipient_only_once(self):
         self.profile = replace(self.profile, approval_delay_seconds=1)
         listing = self.reserve()

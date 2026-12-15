@@ -79,6 +79,8 @@ def initialize(database):
             guild_until INTEGER NOT NULL
         )
     """)
+    if "payout" not in {row[1] for row in database.execute("PRAGMA table_info(lab_auction_event_shares)")}:
+        database.execute("ALTER TABLE lab_auction_event_shares ADD COLUMN payout INTEGER CHECK (payout >= 0)")
     columns = {row[1] for row in database.execute("PRAGMA table_info(lab_auction_bid_lots)")}
     if "guild_id" not in columns:
         database.execute("ALTER TABLE lab_auction_bid_lots ADD COLUMN guild_id INTEGER CHECK (guild_id > 0)")
@@ -377,8 +379,23 @@ def sale_history(database, role_id):
     """
     fields = {"lot_id": "lot_id", "item_id": "item_id", "price": "price", "closed_at": "purchased_at",
               "guild_id": "guild_id", "side": "side"}
-    return [{key: row[field] for key, field in fields.items() if row[field] is not None}
-            for row in sale_rows(database, role_id)]
+    history = [{key: row[field] for key, field in fields.items() if row[field] is not None}
+               for row in sale_rows(database, role_id)]
+    events = database.execute("""
+        SELECT l.id AS lot_id, d.item_id, e.guild_id, d.price, l.closed_at,
+               CASE WHEN d.recipient_id = :role THEN 'buyer' ELSE 'participant' END AS side,
+               own.payout, d.price - (
+                   SELECT sum(s.payout) FROM lab_auction_event_shares s WHERE s.lot_id = l.id
+               ) AS fee
+        FROM lab_auction_event_rewards e
+        JOIN lab_auction_bid_lots l ON l.id = e.lot_id
+        JOIN lab_auction_bid_deliveries d ON d.lot_id = l.id
+        LEFT JOIN lab_auction_event_shares own ON own.lot_id = l.id AND own.role_id = :role
+        WHERE l.closed_at IS NOT NULL AND d.price > 0 AND (d.recipient_id = :role OR own.role_id IS NOT NULL)
+    """, {"role": role_id})
+    for row in events:
+        history.append({k: v for k, v in dict(row).items() if v is not None} | {"currency": BID_CREDIT_CURRENCY})
+    return sorted(history, key=lambda row: (row["closed_at"], row["lot_id"]), reverse=True)
 
 
 def sale_rows(database, role_id):
@@ -544,6 +561,13 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
                 "SELECT role_id FROM lab_auction_event_shares WHERE lot_id = ?", (lot_id,)
             )]
             payouts = event_payouts(amount, participants) if participants else {seller: amount}
+            if participants:
+                saved = database.executemany("""
+                    UPDATE lab_auction_event_shares SET payout = ?
+                    WHERE lot_id = ? AND role_id = ? AND payout IS NULL
+                """, [(share, lot_id, role) for role, share in payouts.items()])
+                if saved.rowcount != len(participants):
+                    raise IntegrityError("Incomplete auction payout receipt")
             for role, share in payouts.items():
                 if share:
                     _credit_bid_wallet(database, role, share, initial)

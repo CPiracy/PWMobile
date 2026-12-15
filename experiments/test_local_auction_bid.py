@@ -7,7 +7,7 @@ from global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, add_items, load_bag, par
 from global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
 from local_auction_bid import (
     BID_CREDIT_CURRENCY, MAX_BID_CREDITS, active_world_item_lots, advance_event_rewards, close_bid_lot, create_bid_lot,
-    create_event_reward, event_payouts, initialize, place_bid, read_bid_lot,
+    create_event_reward, event_payouts, initialize, place_bid, read_bid_lot, sale_history,
 )
 from local_rules import RuleError
 
@@ -219,6 +219,54 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.assertEqual(self.balances(), (115, 0))
         self.assertEqual([s.item_id for s in load_bag(self.database, 3).values()], [820702])
         self.assertEqual(self.reward(), lot)
+
+    def test_legacy_event_history_never_reconstructs_random_shares(self):
+        self.prepare_storage()
+        self.database.execute("ALTER TABLE characters ADD COLUMN name TEXT")
+        lot = self.reward()
+        place_bid(self.database, lot, 3, 10, lambda: 14400, initial=0, bag=self.bag)
+        self.assertTrue(close_bid_lot(self.database, lot, lambda: 15000, initial=0, viewer_id=3, bag=self.bag))
+        self.database.execute("ALTER TABLE lab_auction_event_shares DROP COLUMN payout")
+        self.database.row_factory = sqlite3.Row
+        initialize(self.database)
+        receipt, = sale_history(self.database, 1)
+        self.assertEqual(receipt["price"], 10)
+        self.assertNotIn("payout", receipt)
+        self.assertNotIn("fee", receipt)
+
+    def test_event_history_retains_drawn_shares_after_reopen_and_rejects_partial_recording(self):
+        self.prepare_storage()
+        self.database.execute("ALTER TABLE characters ADD COLUMN name TEXT")
+        lot = self.reward()
+        place_bid(self.database, lot, 3, 10, lambda: 14400, initial=0, bag=self.bag)
+        self.database.execute("""
+            CREATE TRIGGER skip_share_update BEFORE UPDATE OF payout ON lab_auction_event_shares
+            WHEN NEW.role_id = 2 BEGIN SELECT RAISE(IGNORE); END
+        """)
+        before = tuple(self.database.iterdump())
+        with self.assertRaises(sqlite3.IntegrityError):
+            close_bid_lot(self.database, lot, lambda: 15000, initial=0, viewer_id=3, bag=self.bag)
+        self.assertEqual(tuple(self.database.iterdump()), before)
+        self.database.execute("DROP TRIGGER skip_share_update")
+        with patch("local_auction_bid.sample", return_value=[2]):
+            self.assertTrue(close_bid_lot(self.database, lot, lambda: 15000, initial=0, viewer_id=3, bag=self.bag))
+        reopened = sqlite3.connect(":memory:")
+        self.addCleanup(reopened.close)
+        self.database.backup(reopened)
+        reopened.row_factory = sqlite3.Row
+        initialize(reopened)
+        self.assertEqual(self.balances(), (75, 90))
+        self.assertEqual(wallet_balance(reopened, 1, BID_CREDIT_CURRENCY, 0), 4)
+        self.assertEqual(wallet_balance(reopened, 3, YUANBAO, 0), 1000)
+        for role, payout in ((1, 4), (2, 5), (3, None)):
+            history, = sale_history(reopened, role)
+            self.assertEqual(history["price"], 10)
+            self.assertEqual(history["guild_id"], 9)
+            self.assertEqual(history["currency"], BID_CREDIT_CURRENCY)
+            self.assertEqual(history["fee"], 1)
+            self.assertEqual(history["side"], "buyer" if role == 3 else "participant")
+            self.assertEqual(history.get("payout"), payout)
+        self.assertEqual(sale_history(reopened, 4), [])
 
     def test_first_world_bid_after_reset_does_not_depend_on_viewing_the_list(self):
         self.database.execute(BAG_SCHEMA)

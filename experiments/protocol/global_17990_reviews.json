@@ -72,6 +72,9 @@
     "criteria": [
       "15.1"
     ],
+    "client_observations": {
+      "leave": "dungeon-coverage.md#вход-по-карточке-elemental-frenzy"
+    },
     "cases": {
       "leave": "local"
     }
@@ -191,6 +194,9 @@
     "issues": [
       48
     ],
+    "client_observations": {
+      "quick_deposit_button": "inventory.md#быстрый-deposit-в-global-17990"
+    },
     "cases": {
       "quick_deposit_button": "local"
     }

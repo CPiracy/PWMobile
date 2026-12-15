@@ -6,16 +6,17 @@ from dataclasses import replace
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
 from global_inventory import (
-    AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
+    AUTO_USE_BOUNTY, AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
 )
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
-from global_shop import HONOR_COIN
+from global_shop import BOUNTY_ORDERS, HONOR_COIN
 
 
 AP_POTION_SCRIPT = "283"
 CONTRIBUTION_SCRIPT = "232"
 CURRENCY_ITEM_SCRIPT = "233"
 HONOR_SCRIPT = "276"
+BOUNTY_SCRIPT = "289"
 REPUTATION_SCRIPT = "265"
 SPIRIT_PILL_SCRIPT = "4025"
 FASHION_ITEM_SCRIPT = "221"
@@ -92,9 +93,13 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     uses = read_selected_rows(directory, "UsableItem", use_fields, items,
                               optional_blank=("UseParamC", "UseParamD", "UseParamE", "UseParamF", "NeatenAutoUseType"))
     restore_fields = {"1": "restore_hp", "2": "restore_mp"}
+    posters = {key for key, use in uses.items()
+               if use["ScriptId"] == BOUNTY_SCRIPT and use["IsSkillUse"] == "-1"
+               and use.get("NeatenAutoUseType") == str(AUTO_USE_BOUNTY)
+               and use["UseParamB"] == "-1" and use["CoolDownId"] == "-1"}
     usable = {
         key: use for key, use in uses.items()
-        if (use["IsSkillUse"], use["ConsumeFlag"]) == ("0", "1")
+        if use["ConsumeFlag"] == "1" and (use["IsSkillUse"] == "0" or key in posters)
         and (common[key]["CanUse"], common[key]["NeedXiuZhenLv"], common[key]["IsSeasonLimit"],
              common[key]["ProfessionRequire"], common[key]["SexReq"]) == ("1", "-1", "0", "-1", "-1")
     }
@@ -184,9 +189,11 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                 "restore_resource": "pneuma_scroll" if key in scrolls else "pneuma_shards",
                 "can_batch_use": key not in scrolls and row.get("IsCanBatchUse") == "1",
             }
-        elif key in currency_items or key in honor_items:
+        elif key in currency_items or key in honor_items or (key in posters and key in usable):
             use = usable[key]
-            if key in honor_items:
+            if key in posters:
+                currency, amount = BOUNTY_ORDERS, int(use["UseParamA"])
+            elif key in honor_items:
                 currency, amount = HONOR_COIN, int(use["UseParamA"])
             else:
                 currency, amount = int(use["UseParamA"]), int(use["UseParamB"])

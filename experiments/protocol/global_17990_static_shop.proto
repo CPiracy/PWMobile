@@ -30,6 +30,7 @@ message RoleSilverBalance {
   optional int32 glory_coins = 49;
   optional int64 bound_ingots = 51;
   optional int32 honor_coins = 53;
+  optional int32 bounty_orders = 80;
   optional int32 zhenbao_coin = 112;
   optional int32 ged_coin = 143;
 }

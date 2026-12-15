@@ -11937,6 +11937,69 @@ class GlobalGameTest(unittest.TestCase):
         return backpack_from_tables(self.directory, {"slots": 8, "items": {str(item): {"bound": True}
                                                                           for item, _, _ in items}})
 
+    def test_bounty_poster_exception_does_not_unlock_other_non_skill_rows(self):
+        """Require the consumption flag, poster script, category and role eligibility together."""
+        from global_item_data import backpack_from_tables
+
+        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+                  "ProfessionRequire\tSexReq\n")
+        uses = "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
+        for key in range(1, 6):
+            common += f"{key}\t9999\t1\t1\t999\t-1\t{int(key == 5)}\t-1\t-1\n"
+            uses += f"{key}\t{276 if key == 2 else 289}\t-1\t{int(key != 3)}\t5\t-1\t-1\t{4 if key == 4 else 8}\n"
+        for table, content in (("CommonItem", common), ("UsableItem", uses)):
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        items = {str(k): {"bound": True} for k in range(1, 6)}
+        bag = backpack_from_tables(self.directory, {"slots": 5, "items": items})
+        self.assertEqual({k: item.wallet_credit for k, item in bag.items.items() if item.wallet_credit}, {1: (8, 5)})
+
+    def test_bounty_orders_use_all_five_grades_once_and_restore_balance(self):
+        """Exchange posters in the bag without treating them as skill books."""
+        from global_item_data import backpack_from_tables
+
+        values = {1255: 50, 1256: 100, 1257: 200, 1258: 300, 1264: 5}
+        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n")
+        uses = "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
+        for item, amount in values.items():
+            common += f"{item}\t9999\t1\t1\t999\t-1\t0\t-1\t-1\t1\n"
+            uses += f"{item}\t289\t-1\t1\t{amount}\t-1\t-1\t8\n"
+        for table, content in (("CommonItem", common), ("UsableItem", uses)):
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        bag = backpack_from_tables(self.directory, {"slots": 5, "items": {str(k): {"bound": True} for k in values}})
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "BountySort")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 12432), {1: role, 80: 0})
+            self.take(client, 12432)
+            for item in values:
+                self.assertTrue(game.grant_item("local", role, item, 1))
+                self.take(client, 10408)
+            client.send(10562, example_body(10562, "sort_bounty"))
+            for _ in values:
+                self.take(client, 10408)
+            self.assertEqual(self.take_body(client, 12432), example_body(12432, "sorted_bounty"))
+            self.assertTrue(game.grant_item("local", role, 1264, 1))
+            guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 80: 655})
+            self.take(client, 12432)
+            client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+            self.take(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 80: 660})
+
     def test_sort_honor_respects_level_wallet_limit_and_manual_use_after_restart(self):
         """Keep Honor separate from Glory and reject overflow before consuming items."""
         from global_item_data import backpack_from_tables

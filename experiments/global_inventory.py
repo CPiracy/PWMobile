@@ -20,6 +20,7 @@ AUTO_USE_SPIRIT = 2
 AUTO_USE_CONTRIBUTION = 3
 AUTO_USE_HONOR = 4
 AUTO_USE_LOW_GRADE_SHARDS = 6
+AUTO_USE_BOUNTY = 8
 AUTO_USE_REPUTATION = 12
 AUTO_USE_INGOTS = 13
 MERGE_ITEM = 12172
@@ -460,7 +461,8 @@ def backpack_sort_categories(payload):
     if (len(fields) != len(categories) + len(options) or options.get(1) != BACKPACK
             or options.get(2) != 1 or options.get(4) not in (0, 2**64 - 1)
             or not categories <= {AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_CONTRIBUTION,
-                                   AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_REPUTATION, AUTO_USE_INGOTS}):
+                                   AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_BOUNTY,
+                                   AUTO_USE_REPUTATION, AUTO_USE_INGOTS}):
         return None
     return categories
 

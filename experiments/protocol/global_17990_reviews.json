@@ -163,14 +163,16 @@
       "274.3"
     ],
     "client_observations": {
-      "sort_backpack_without_auto_actions": "inventory.md#проверка-сортировки-в-apk"
+      "sort_backpack_without_auto_actions": "inventory.md#проверка-сортировки-в-apk",
+      "sort_with_one_auto_use_category_synthetic": "inventory.md#автоматические-действия-sort-15-декабря",
+      "sort_temper_shards": "inventory.md#автоматические-действия-sort-15-декабря"
     },
     "cases": {
       "sort_backpack_without_auto_actions": "local",
       "sort_decline_auto_sell_synthetic": "local",
       "sort_accept_auto_sell_synthetic": "local",
       "sort_paperclip_books": "partial",
-      "sort_temper_shards": "partial",
+      "sort_temper_shards": "local",
       "sort_rank_one_books": "local",
       "sort_manual_pages": "local",
       "sort_talisman_surplus": "local",
@@ -212,6 +214,10 @@
     "issues": [
       48
     ],
+    "client_observations": {
+      "enable_group_two": "inventory.md#два-клиента-у-банкира-15-декабря",
+      "disable_group_two": "inventory.md#два-клиента-у-банкира-15-декабря"
+    },
     "cases": {
       "enable_group_two": "local",
       "disable_group_two": "local",
@@ -444,6 +450,9 @@
     "criteria": [
       "76.2"
     ],
+    "client_observations": {
+      "dexterity": "local-prototype.md#изучение-dexterity-в-двухместном-стенде-15-декабря"
+    },
     "cases": {
       "normal_book_example": "rejected",
       "dexterity": "partial",

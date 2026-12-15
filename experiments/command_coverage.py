@@ -132,6 +132,18 @@ def literal_sends(paths):
     return result
 
 
+def has_research_heading(link):
+    """Check a local evidence link to a simple Markdown section heading."""
+    filename, _, anchor = link.partition("#")
+    if not anchor or not re.fullmatch(r"[a-z0-9-]+[.]md", filename):
+        return False
+    path = ROOT.parent / "research" / filename
+    if not path.is_file():
+        return False
+    headings = re.findall(r"^#{1,6} (.+)$", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    return any(title.lower().replace(" ", "-") == anchor for title in headings)
+
+
 def inventory(commands, sites, sends, fixtures, variants=None):
     """Join independent sources without assigning gameplay completion.
 
@@ -148,6 +160,9 @@ def inventory(commands, sites, sends, fixtures, variants=None):
     variants = variants or {}
     for key, review in variants.items():
         packet = fixtures.get(key, {})
+        for case, link in review.get("client_observations", {}).items():
+            if case not in review["cases"] or not has_research_heading(link):
+                raise ValueError(f"Unknown case or client evidence for {key}: {case}")
         if "unrouted" in review["cases"].values() and int(key) in sites:
             raise ValueError(f"Review the new dispatch route for {key}")
         if (packet.get("direction") != "client_to_server"
@@ -162,6 +177,7 @@ def inventory(commands, sites, sends, fixtures, variants=None):
         yield dict(name=name, id=number, direction="client_to_server", wrapper=wrapper, fields=fields,
                    dispatch_line=sites.get(number), test_send=number in sends,
                    test_sites=sorted(sends.get(number, [])), issues=review.get("issues", []),
+                   client_observations=review.get("client_observations", {}),
                    variants={case: review.get("cases", {}).get(case, "unchecked")
                              for case in sorted(fixture.get("cases", {}))},
                    fixture=fixture.get("message"), cases=sorted(fixture.get("cases", {})))
@@ -208,7 +224,9 @@ def main():
         print(key, sum(r[key] is not None and r[key] is not False for r in rows))
     print("reviewed commands", sum(bool(r["issues"]) for r in rows))
     print("variants", dict(Counter(v for r in rows for v in r["variants"].values())))
-    print("request cases", sum(len(r["cases"]) for r in rows))
+    cases = sum(len(r["cases"]) for r in rows)
+    observed = sum(len(r["client_observations"]) for r in rows)
+    print("request cases", cases, "client observations", observed, "without linked observation", cases - observed)
     print("dispatch and literal send", sum(bool(r["dispatch_line"] and r["test_send"]) for r in rows))
 
 

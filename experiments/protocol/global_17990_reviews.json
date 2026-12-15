@@ -21,6 +21,9 @@
     "issues": [
       2
     ],
+    "client_observations": {
+      "sort_backpack_without_auto_actions": "inventory.md#проверка-сортировки-в-apk"
+    },
     "cases": {
       "sort_backpack_without_auto_actions": "local",
       "sort_decline_auto_sell_synthetic": "local",
@@ -72,6 +75,10 @@
     "issues": [
       15
     ],
+    "client_observations": {
+      "challenge": "dungeon-coverage.md#вход-по-карточке-elemental-frenzy",
+      "rankings": "dungeon-coverage.md#вход-по-карточке-elemental-frenzy"
+    },
     "cases": {
       "challenge": "local",
       "rankings": "partial",
@@ -86,6 +93,9 @@
     "issues": [
       22
     ],
+    "client_observations": {
+      "league": "ui-acceptance.md#подтверждение-рейда-у-patriot"
+    },
     "cases": {
       "league": "local",
       "other_mode": "rejected"
@@ -135,6 +145,9 @@
     "issues": [
       17
     ],
+    "client_observations": {
+      "forger_purchase": "ui-acceptance.md#вход-от-forger-в-global-17990"
+    },
     "cases": {
       "forger_purchase": "local"
     }

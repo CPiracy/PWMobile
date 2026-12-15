@@ -73,6 +73,20 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         self.assertEqual(new["test_sites"], [])
         self.assertEqual(new["issues"], [])
 
+    def test_client_observations_are_separate_from_server_outcomes(self):
+        """Keep partial actions visible and reject orphaned client evidence."""
+        commands = {"CG_FLOOR": (12933, True, [])}
+        fixtures = {"12933": {"direction": "client_to_server", "cases": {"rankings": {}, "other": {}}}}
+        link = "dungeon-coverage.md#вход-по-карточке-elemental-frenzy"
+        review = {"cases": {"rankings": "partial", "other": "local"}, "client_observations": {"rankings": link}}
+        row, = inventory(commands, {}, {}, fixtures, {"12933": review})
+        self.assertEqual(row["client_observations"], {"rankings": link})
+        self.assertEqual(row["variants"], {"rankings": "partial", "other": "local"})
+        for evidence in ({"missing": link}, {"rankings": ""}, {"rankings": "absent.md#section"},
+                         {"rankings": "dungeon-coverage.md#missing"}):
+            with self.subTest(evidence=evidence), self.assertRaisesRegex(ValueError, "12933"):
+                list(inventory(commands, {}, {}, fixtures, {"12933": review | {"client_observations": evidence}}))
+
     def test_stale_case_name_cannot_inflate_coverage(self):
         """Fail if a reviewed example disappears from the fixture set."""
         with self.assertRaisesRegex(ValueError, "10562"):

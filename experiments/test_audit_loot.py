@@ -192,6 +192,26 @@ class AuditLootTest(unittest.TestCase):
                             self.assertIn(expected, row["reason"])
                             self.assertIn("Shop 91", row["reason"])
 
+    def test_gold_vouchers_require_the_correct_currency_level_and_number_of_claims(self):
+        manifest = {"catalog": {"511": "Voucher", "7": "Goods"}, "available_targets": [],
+                    "available_shops": [91], "level": 9}
+        shop = {"shop_id": 91, "scene_class": 41, "npc_data_id": 612, "radius": 2,
+                "starting_balances": {"0": 5000, "1": 1500},
+                "offers": {"62": {"item_id": 7, "buy_currency": 1, "buy_price": 3500,
+                                  "sell_currency": 0, "sell_price": 1}}}
+        calendar = {"starts_at": 86400, "rewards": [{"item_id": 511, "quantity": 1}] * 2}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for currency, level, visits, expected in ((1, 9, 2, 0), (0, 9, 2, 1), (1, 10, 2, 1), (1, 9, 1, 1)):
+                with self.subTest(currency=currency, level=level, visits=visits):
+                    bag = BagProfile(1, {511: BagItem(10, True, min_level=level, wallet_credit=(currency, 1000)),
+                                         7: BagItem(1, True)})
+                    code = report({"targets": []}, manifest | {"visit_times": [86400, 172800][:visits]},
+                                  output, bag=bag, shop=shop, daily_sign_in=calendar)
+                    self.assertEqual(code, expected)
+                    if not expected:
+                        self.assertIn("2 x 511", json.loads(output.read_text())[0]["reason"])
+
     def test_listed_shop_requires_reaching_the_vendor_in_the_start_scene(self):
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(6001, 612, (3, 0, 0), 1, 2),))
         combat = {"targets": []}

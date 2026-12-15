@@ -18,14 +18,15 @@ from global_daily_sign_in import parse_daily_sign_in
 from global_exchange import HERO_OFFER, parse_exchange
 from global_game import load_scene, valid_position
 from global_ground_items import PICKUP_RADIUS
-from global_inventory import (BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, exchange_festival_item, load_bag,
-                              parse_bag, positive_item_integer)
+from global_inventory import (BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack, exchange_festival_item,
+                              item_for_use, load_bag, parse_bag, positive_item_integer)
 from global_item_combine import combine_items, parse_item_combine
 from global_item_data import backpack_from_tables
 from global_missions import parse_missions
 from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
 from global_shop import (ACCOUNT_DAILY_PURCHASE_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
-                         GLORY_COIN, SILVER_COIN, WALLET_SCHEMA, parse_shop)
+                         GLORY_COIN, GOLD_COIN, MAX_BALANCE, SILVER_COIN, WALLET_SCHEMA, parse_shop,
+                         save_wallet_balance, wallet_balance)
 from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
 from loot_reachability import audit, recipe_routes
 
@@ -157,19 +158,44 @@ def _festival_sources(database, bag, visits, drops):
         yield {"name": " -> ".join([*steps, name]), "item_id": reward, "available": available}
 
 
-def _silver_purchases(database, vendor, manifest, bag, role_id, now, source):
+def _redeem_coins(database, role, bag, currency, initial):
+    """Use eligible coin stacks in the temporary purchase transaction."""
+    balance = wallet_balance(database, role["id"], currency, initial)
+    spent = Counter()
+    for slot, stack in load_bag(database, role["id"]).items():
+        credit = bag.items[stack.item_id].wallet_credit
+        if not credit or credit[0] != currency or credit[1] <= 0:
+            continue
+        if not item_for_use(database, role, bag, stack.guid, 1):
+            continue
+        units = min(stack.quantity, (MAX_BALANCE - balance) // credit[1])
+        if units:
+            consume_item_stack(database, role["id"], slot, stack, units)
+            spent[stack.item_id] += units
+            balance += units * credit[1]
+    if spent:
+        save_wallet_balance(database, role["id"], currency, balance)
+    return spent
+
+
+def _reward_purchases(database, vendor, manifest, bag, role_id, now, source):
     """Try one independent purchase after a committed award, retaining the actual bag."""
     role = {"id": role_id, "level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for shop_id, offers in vendor.catalogs.items():
         if shop_id not in manifest.get("available_shops", []):
             continue
         for index, offer in offers.items():
-            if offer.buy_currency != SILVER_COIN or offer.buy_price <= vendor.starting_balances[SILVER_COIN]:
+            currency = offer.buy_currency
+            initial = vendor.starting_balances[currency]
+            if currency not in (SILVER_COIN, GOLD_COIN) or offer.buy_price <= initial:
                 continue
+            spent = _redeem_coins(database, role, bag, currency, initial)
             trade = vendor.buy(database, role, bag, shop_id, index, 1, account_id="audit", clock=lambda: now)
             database.rollback()
             if trade:
-                yield {"name": f"{source} -> Shop {shop_id}/{index}", "item_id": offer.item_id}
+                payments = [f"{amount} x {item}" for item, amount in spent.items()]
+                route = " -> ".join([source, *payments, f"Shop {shop_id}/{index}"])
+                yield {"name": route, "item_id": offer.item_id}
 
 
 def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor):
@@ -197,8 +223,8 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor
                 if calendar.can_claim(day, day, calendar.claims(database, 1), 0):
                     with database:
                         grant = calendar.grant(database, 1, bag, day, claimed_on=day, starting_silver=starting)
-                    if vendor and grant and grant[1] is not None:
-                        yield from _silver_purchases(database, vendor, manifest, bag, 1, now, f"Sign-in day {day}")
+                    if vendor and grant:
+                        yield from _reward_purchases(database, vendor, manifest, bag, 1, now, f"Sign-in day {day}")
             claimed = calendar.claims(database, 1)
             for day, reward in enumerate(calendar.rewards, 1):
                 if reward.item_id:
@@ -211,8 +237,8 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor
                     grant = gift.claim(database, 2, gift.day(now), bag, starting)
                 if grant is not None:
                     count += 1
-                    if vendor and grant[1] is not None:
-                        yield from _silver_purchases(database, vendor, manifest, bag, 2, now, f"Gift {count}")
+                    if vendor:
+                        yield from _reward_purchases(database, vendor, manifest, bag, 2, now, f"Gift {count}")
             for index, bundle in enumerate(gift.rewards, 1):
                 for item, _ in bundle:
                     if item != SILVER_COIN:

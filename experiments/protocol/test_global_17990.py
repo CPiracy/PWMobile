@@ -96,6 +96,27 @@ public class _HOME_FUNCTION
                                       additional_attribute_types=[2], dynamic_extra_7=8, dynamic_extra_8=9))
         self.assertEqual(decoded.SerializeToString(deterministic=True), data)
 
+    def test_companion_records_keep_skill_groups_equipment_and_long_ids_separate(self):
+        """Check nested records independently of the companion skills enabled in gameplay."""
+        for name, body, expected in (
+            ("FairySlot", "45 00 00 c0 3f c0 03 00 c0 03 01 82 05 04 08 01 10 02 "
+                          "8a 05 06 38 81 80 80 80 10 b0 05 07 b0 05 08 b8 05 09",
+             dict(growth=1.5, senior_cores=[False, True], equipment=[dict(data_id=1, guid=2)],
+                  evolution=dict(submitted_guid=4294967297), active_eidolons=[7, 8], last_inherit_time=9)),
+            ("EidolonSlot", "4d 00 00 00 3f ca 02 02 08 01 d2 02 02 08 02 da 02 02 08 03 "
+                            "e2 02 02 28 00 b2 03 02 08 04 d0 03 81 80 80 80 10",
+             dict(growth=0.5, core_skills=[dict(skill_id=1)], passive_skills=[dict(skill_id=2)],
+                  variant_skills=[dict(skill_id=3)], breeding=dict(cooldown=False),
+                  elemental_skills=[dict(skill_id=4)], cores=[4294967297])),
+        ):
+            with self.subTest(message=name):
+                descriptor = self.pool.FindMessageTypeByName(f"pwmobile.global17990.{name}")
+                cls = message_factory.GetMessageClass(descriptor)
+                data = bytes.fromhex(body)
+                decoded = cls.FromString(data)
+                self.assertEqual(decoded, cls(**expected))
+                self.assertEqual(decoded.SerializeToString(deterministic=True), data)
+
     def test_compare_top_level_fields_by_number_without_guessing_tags(self):
         rows = [
             {"id": None, "fields": []},

@@ -2,6 +2,8 @@ syntax = "proto2";
 
 package pwmobile.global17990;
 
+import "global_17990_item_update.proto";
+
 // CG_LEARN_FAIRY_SKILL (10053).
 message FairyLearnSkill {
   optional uint64 companion_guid = 1;
@@ -80,19 +82,98 @@ message FairySlot {
   optional int32 agility = 10;
   optional int32 vitality = 11;
   optional int32 spirit = 12;
+  optional int32 strength_points = 13;
+  optional int32 agility_points = 14;
+  optional int32 vitality_points = 15;
+  optional int32 spirit_points = 16;
+  optional int32 available_points = 17;
   repeated int32 core_skills = 18 [packed = false];
   repeated int32 core_levels = 19 [packed = false];
   repeated int32 passive_skills = 20 [packed = false];
   repeated int32 passive_levels = 21 [packed = false];
+  optional int32 strength_adjustment = 22;
+  optional int32 agility_adjustment = 23;
+  optional int32 vitality_adjustment = 24;
+  optional int32 spirit_adjustment = 25;
   optional int32 combat_value = 26;
+  optional int32 base_strength_points = 27;
+  optional int32 base_agility_points = 28;
+  optional int32 base_vitality_points = 29;
+  optional int32 base_spirit_points = 30;
+  optional bool first_use = 31;
+  optional bool locked = 32;
+  optional int32 locked_skill = 33;
+  optional int32 locked_skill_1 = 34;
+  optional int32 locked_skill_2 = 35;
   optional int32 physical_attack = 36;
+  optional int32 magic_attack = 37;
   optional int32 attack_time = 38;
+  optional int32 healing = 39;
+  optional int32 physical_critical = 40;
+  optional int32 magic_critical = 41;
+  optional int32 physical_penetration = 42;
+  optional int32 magic_penetration = 43;
+  optional int32 skill_rate_adjustment = 44;
+  optional int32 total_strength = 45;
+  optional int32 total_agility = 46;
+  optional int32 total_vitality = 47;
+  optional int32 total_spirit = 48;
+  optional int32 locked_skill_3 = 49;
+  optional int32 evolution_phase = 50;
+  optional int32 ignore_block = 51;
+  optional int32 ignore_physical = 52;
+  optional int32 ignore_magic = 53;
+  optional int32 critical_rate = 54;
+  optional int32 monster_attack = 55;
+  repeated bool senior_cores = 56 [packed = false];
+  repeated int32 core_ranks = 57 [packed = false];
+  repeated int32 core_experience = 58 [packed = false];
+  repeated int32 core_ids = 59 [packed = false];
+  repeated int32 feed_ids = 60 [packed = false];
+  optional int64 last_evolution_time = 61;
   repeated int32 real_levels = 62 [packed = false];
+  optional int32 attack_adjustment = 63;
+  optional int32 hit_adjustment = 64;
+  optional int32 dodge_adjustment = 65;
+  optional int32 player_attack = 66;
+  optional int32 player_critical = 67;
+  optional int32 stun_control = 68;
+  optional int32 sleep_control = 69;
+  optional int32 silence_control = 70;
+  optional int32 halt_control = 71;
+  optional int32 slow_control = 72;
+  optional int32 locked_skill_4 = 73;
+  optional int32 locked_skill_5 = 74;
+  optional int32 locked_skill_6 = 75;
   optional int32 visual = 76;
+  repeated int32 extra_skills = 77 [packed = false];
+  repeated int32 extra_skill_levels = 78 [packed = false];
+  repeated int32 extra_real_levels = 79 [packed = false];
+  repeated ItemStack equipment = 80;
   optional FairyEvolution evolution = 81;
+  optional int32 base_intelligence_points = 82;
+  optional int32 intelligence_points = 83;
+  optional int32 intelligence = 84;
+  optional int32 weak_point_damage = 85;
+  repeated uint64 active_eidolons = 86 [packed = false];
+  optional int32 last_inherit_time = 87;
 }
 
-message FairyEvolution {}
+message FairyEvolution {
+  optional int32 root = 1;
+  optional int32 evolution_count = 2;
+  optional int32 stars = 3;
+  optional int32 state = 4;
+  optional int64 end_time = 5;
+  optional int64 solo_receive_time = 6;
+  optional uint64 submitted_guid = 7;
+  optional int32 fairy_id = 8;
+  optional uint64 partner_guid = 9;
+  optional string partner_name = 10;
+  optional int32 final_stars = 11;
+  optional int32 maximum_stars = 12;
+  optional int32 evolution_type = 13;
+}
 
 // CG_REQ_SYNC_EIDOLON_PACK (12770).
 message OpenEidolonRoster {}
@@ -109,11 +190,78 @@ message EidolonRoster {
 message EidolonSlot {
   optional uint64 guid = 1;
   optional int32 data_id = 2;
+  optional int32 growth_id = 3;
+  optional string name = 4;
+  optional int64 experience = 5;
   optional int32 level = 6;
+  optional int32 variant_level = 7;
+  optional int32 character_type = 8;
+  optional float growth = 9;
+  optional int32 strength = 10;
+  optional int32 agility = 11;
+  optional int32 vitality = 12;
+  optional int32 spirit = 13;
+  optional int32 physique = 14;
+  optional int32 strength_points = 15;
+  optional int32 agility_points = 16;
+  optional int32 vitality_points = 17;
+  optional int32 spirit_points = 18;
+  optional int32 physique_points = 19;
+  optional int32 available_points = 20;
+  optional int32 strength_adjustment = 21;
+  optional int32 agility_adjustment = 22;
+  optional int32 vitality_adjustment = 23;
+  optional int32 spirit_adjustment = 24;
+  optional int32 physique_adjustment = 25;
+  optional int32 combat_value = 26;
+  optional int32 base_strength_points = 27;
+  optional int32 base_agility_points = 28;
+  optional int32 base_vitality_points = 29;
+  optional int32 base_spirit_points = 30;
+  optional int32 base_physique_points = 31;
+  optional bool first_use = 32;
+  optional bool locked = 33;
+  repeated int32 locked_skills = 34 [packed = false];
+  optional int32 total_strength = 35;
+  optional int32 total_agility = 36;
+  optional int32 total_vitality = 37;
+  optional int32 total_spirit = 38;
+  optional int32 total_physique = 39;
+  optional int32 visual = 40;
+  repeated EidolonSkill core_skills = 41;
   repeated EidolonSkill passive_skills = 42;
+  repeated EidolonSkill variant_skills = 43;
+  optional EidolonBreeding breeding = 44;
+  optional int32 affinity = 45;
+  optional int32 current_hp = 46;
+  optional int64 revive_time = 47;
+  optional int32 last_encode_time = 48;
+  optional int32 soul_level = 49;
+  optional int32 soul_value = 50;
+  optional int32 inherit_cooldown_end = 51;
+  optional int64 main_skill_cooldown = 52;
+  optional bool finding = 53;
+  repeated EidolonSkill elemental_skills = 54;
+  optional int32 skill_edit_time = 55;
+  repeated int32 locked_elemental_skills = 56 [packed = false];
+  repeated int32 refinement_values = 57 [packed = false];
+  repeated uint64 cores = 58 [packed = false];
 }
 
 message EidolonSkill {
   optional int32 skill_id = 1;
   optional int32 level = 2;
+}
+
+message EidolonBreeding {
+  optional int32 count = 1;
+  optional int32 state = 2;
+  optional int64 end_time = 3;
+  optional int64 solo_receive_time = 4;
+  optional bool cooldown = 5;
+  optional uint64 partner_eidolon_guid = 6;
+  optional uint64 partner_guid = 7;
+  optional string partner_name = 8;
+  optional int32 breeding_type = 9;
+  optional int32 new_variant_level = 10;
 }

@@ -840,6 +840,10 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 
 ### Быстрый Deposit в Global 17990
 
+[Проверка сервера по TCP](../experiments/test_quick_depot_tcp.py) охватывает выбор категории (11579), восстановление настроек после перезапуска (11057) и повторный Deposit (11541). В пределах доступа к банкиру переносятся подходящие целые стопки в свободные ячейки личного склада. Сохраняются идентификатор, количество и привязка. [Локальные тесты](../experiments/test_quick_depot.py) проверяют ограничения. Для включения нужны обе таблицы StorageItemGroup и StorageItem рядом с CommonItem. Новый сценарий ещё не проверен на экране клиента.
+
+Наблюдения до реализации обработчика
+
 На копии LabForger первого уровня в Tellus City использован Windows `emulator-5582`, Global AppGallery 17990 и ASTC 3715. Стенд передал временный срок переносного склада через `GC_MOVABLE_STORAGEPACK_INFO` 12565. В обычной Bag открылись два стака, включая четыре Healing Pill с GUID 3 и привязкой. Таблица `CommonItem[6000]` разрешает хранение (`IsCanStorage=1`).
 
 Нажатие `Bag → Deposit` в 17:28:14 UTC отправило `CG_REQ_QUICK_STORAGEITEM` 11541 с пустым телом. Это соответствует `KnapsackWindow.OnClickQuickStorage` (`0x32C1548`) и сериализатору `0x4D63D68`. Справка `StrDictionary[46833]` связывает действие с включёнными категориями автопереноса и доступом к Depot. На стенде число занятых ячеек осталось `2/60`, в подсказке Healing Pill отображались `Use`, `Quick-Equip` и `Sell`. [Bag после Deposit](screenshots/inventory/labforger-quick-deposit.png) · [Подсказка Healing Pill](screenshots/inventory/labforger-quick-deposit-item.png)

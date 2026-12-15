@@ -103,8 +103,10 @@ from global_craft import (
     save_craft_contribution, save_craft_state, source_available,
 )
 from global_depot import (
-    ACCOUNT_STORAGE_SCHEMA, DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
-    depot_item_guid, load_depot, load_shared_storage, move_depot, move_shared_storage,
+    ACCOUNT_STORAGE_SCHEMA, DEPOT_FLAGS_SCHEMA, DEPOT_PACK, DEPOT_SCHEMA,
+    PUT_DEPOT_ITEM, QUICK_DEPOT_DEPOSIT, SET_DEPOT_FLAG, SYNC_DEPOT_FLAGS, TAKE_DEPOT_ITEM,
+    depot_flags_message, depot_item_guid, load_depot, load_shared_storage, move_depot,
+    move_quick_depot, move_shared_storage, set_depot_flag,
 )
 from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, EQUIP_ITEM, KIT_PACK_SLOTS, SACK_CLIENT_SLOT,
@@ -2976,6 +2978,11 @@ class GameHandler(BaseRequestHandler):
         if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
             self.transfer_depot_item(transform(body, self.nonce), deposit=message == PUT_DEPOT_ITEM)
             return
+        if message in (SET_DEPOT_FLAG, QUICK_DEPOT_DEPOSIT):
+            depot = self.server.depot
+            if depot is not None and depot.group_levels and self.scene_acknowledged and not self.role_selection_pending:
+                self.handle_quick_depot(message, transform(body, self.nonce))
+            return
         if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
             self.trade_at_market(message, transform(body, self.nonce))
             return
@@ -5245,6 +5252,7 @@ class GameHandler(BaseRequestHandler):
         """Publish the selected role's inventory and active item cooldowns."""
         buyback = None
         depot = None
+        depot_flags = None
         kitbag = None
         kit_pack = None
         with closing(self.server.world.connect()) as database:
@@ -5258,6 +5266,8 @@ class GameHandler(BaseRequestHandler):
                 buyback = load_buyback(database, self.role_id)
             if self.server.depot is not None:
                 depot = load_depot(database, self.role_id)
+                if self.server.depot.group_levels:
+                    depot_flags = depot_flags_message(database, self.role_id, self.server.depot)
             if self.server.kitbag_items is not None:
                 kitbag = load_bag(database, self.role_id, kitbag=True)
             if (rule := self.native_kit_pack_rule()) is not None:
@@ -5279,6 +5289,8 @@ class GameHandler(BaseRequestHandler):
             depot.update(dict.fromkeys(self.depot_slots - depot.keys()))
             for slot, stack in sorted(depot.items()):
                 self.publish_depot_slot(slot, stack)
+        if depot_flags is not None:
+            self.reply(SYNC_DEPOT_FLAGS, depot_flags)
         if buyback is not None:
             buyback.update(dict.fromkeys(self.buyback_slots - buyback.keys()))
             self.publish_buyback_slots(buyback)
@@ -5467,6 +5479,40 @@ class GameHandler(BaseRequestHandler):
             self.publish_depot_slot(source, None)
             self.publish_bag_slots({destination: stack}, kitbag=kitbag)
         record("game_depot_transfer", role_id=self.role_id, deposit=deposit, guid=guid, item_id=stack.item_id)
+
+    def handle_quick_depot(self, message, payload):
+        """Save a category selection or deposit the selected categories near a banker.
+
+        Persist the whole transfer before sending client slot updates.
+
+        Args:
+            message: Native category change or quick Deposit message ID.
+            payload: Decoded request body.
+        """
+        depot = self.server.depot
+        if message == QUICK_DEPOT_DEPOSIT and (payload or not depot.nearby(self.scene.npcs, self.position)):
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                if message == SET_DEPOT_FLAG:
+                    if not set_depot_flag(database, self.role_id, depot, role["level"], payload):
+                        return
+                    flags = depot_flags_message(database, self.role_id, depot)
+                else:
+                    moved = move_quick_depot(database, self.role_id, self.server.bag, depot, role["level"],
+                                             include_kitbag=self.server.kitbag_items is not None)
+        except sqlite3.IntegrityError:
+            return
+        if message == SET_DEPOT_FLAG:
+            self.reply(SYNC_DEPOT_FLAGS, flags)
+        else:
+            for kitbag, source, destination, stack in moved:
+                self.publish_bag_slots({source: None}, kitbag=kitbag)
+                self.publish_depot_slot(destination, stack)
 
     def publish_buyback_slots(self, slots):
         for slot, stack in sorted(slots.items()):
@@ -10138,6 +10184,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(lab_test_recharges.WEEKLY_REWARD_SCHEMA)
             if self.depot is not None:
                 database.execute(DEPOT_SCHEMA)
+                if self.depot.group_levels:
+                    database.execute(DEPOT_FLAGS_SCHEMA)
             if self.tournament_lottery is not None:
                 database.execute(TOURNAMENT_LOTTERY_SCHEMA)
             if self.practice_scoring:

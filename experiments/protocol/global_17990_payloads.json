@@ -618,6 +618,10 @@
         "body_hex": ["08 00 10 01 18 0d 18 01 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [13, 1], "auto_sell_type": 0}
       },
+      "sort_exp_runes": {
+        "body_hex": ["08 00 10 01 18 07 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [7], "auto_sell_type": 0}
+      },
       "sort_silver_and_spirit": {
         "body_hex": ["08 00 10 01 18 01 18 02 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [1, 2], "auto_sell_type": 0}

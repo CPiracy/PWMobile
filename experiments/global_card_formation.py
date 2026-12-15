@@ -21,6 +21,7 @@ UNEQUIPPED = 5
 OPEN_ARRAY = 7
 CLOSE_ARRAY = 8
 BATTLEARRAY = 6
+RUNE_CAPACITY = 200
 ORDINARY_SLOT_COUNT = 5
 SLOT_COUNT = 6
 SCHEMA = """
@@ -61,6 +62,14 @@ def initialize(database):
     Raises:
         sqlite3.Error: A schema migration or table creation fails.
     """
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS global_exp_runes (
+            character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
+            card_id INTEGER NOT NULL CHECK (card_id BETWEEN 3001 AND 3006),
+            quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
+            PRIMARY KEY (character_id, card_id)
+        )
+    """)
     slot_columns = {row[1]: row[5] for row in database.execute("PRAGMA table_info(global_card_formation_slot)")}
     if slot_columns and not slot_columns.get("card_guid"):
         database.execute("ALTER TABLE global_card_formation_slot RENAME TO global_card_formation_slot_legacy")
@@ -224,6 +233,24 @@ class CardFormation:
             Whether the configured role has earned the cards or starts with them.
         """
         return self.reward_mission_id is None or mission_is_turned_in(database, self.role_id, self.reward_mission_id)
+
+    def grant_exp_runes(self, database, role_id, card_id, count):
+        """Credit one EXP template in the owner's open inventory transaction."""
+        if role_id != self.role_id or not self.available(database):
+            return False
+        templates = {row[0] for row in database.execute(
+            "SELECT card_id FROM global_exp_runes WHERE character_id = ?", (role_id,))}
+        if card_id not in templates:
+            duplicate = self.rank_material_guid is not None and not self.card_rank(database)
+            if 1 + len(self.additional_cards) + duplicate + len(templates) >= RUNE_CAPACITY:
+                return False
+        saved = database.execute("""
+            INSERT INTO global_exp_runes (character_id, card_id, quantity) VALUES (?, ?, ?)
+            ON CONFLICT (character_id, card_id) DO UPDATE SET quantity = quantity + excluded.quantity
+        """, (role_id, card_id, count))
+        if saved.rowcount != 1:
+            raise sqlite3.IntegrityError("EXP rune grant was skipped")
+        return True
 
     def requested_change(self, payload):
         """Accept placement or removal of the prepared card in a valid slot.
@@ -429,5 +456,13 @@ class CardFormation:
         cards = b"".join(
             blob(1, integer(1, guid) + integer(2, template) + integer(3, level) + integer(4, 1) + integer(6, 1))
             for guid, template, level in records
+        )
+        stacks = database.execute("""
+            SELECT card_id, quantity FROM global_exp_runes WHERE character_id = ? ORDER BY card_id
+        """, (self.role_id,))
+        cards += b"".join(
+            blob(1, integer(1, (1 << 63) | card_id) + integer(2, card_id)
+                 + integer(3, 0) + integer(4, 1) + integer(6, quantity))
+            for card_id, quantity in stacks
         )
         return cards + arrays + integer(3, active_idx) + integer(4, 0) + integer(5, sync_type)

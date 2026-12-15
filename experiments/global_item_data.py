@@ -6,8 +6,8 @@ from dataclasses import replace
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
 from global_inventory import (
-    AUTO_USE_A_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_DRAGON_TREASURE, AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule,
-    EquipmentSetRule, parse_bag, positive_item_integer,
+    AUTO_USE_A_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_DRAGON_TREASURE, AUTO_USE_EXP_RUNES, AUTO_USE_LOW_GRADE_SHARDS,
+    MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
 )
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
 from global_shop import BOUNTY_ORDERS, GED_COIN, HONOR_COIN
@@ -19,6 +19,7 @@ CURRENCY_ITEM_SCRIPT = "233"
 HONOR_SCRIPT = "276"
 DRAGON_TREASURE_SCRIPT = "4813"
 BOUNTY_SCRIPT = "289"
+EXP_RUNE_SCRIPT = "334"
 REPUTATION_SCRIPT = "265"
 SPIRIT_PILL_SCRIPT = "4025"
 DIVINITY_PILL_SCRIPT = "4753"
@@ -100,9 +101,16 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                if use["ScriptId"] == BOUNTY_SCRIPT and use["IsSkillUse"] == "-1"
                and use.get("NeatenAutoUseType") == str(AUTO_USE_BOUNTY)
                and use["UseParamB"] == "-1" and use["CoolDownId"] == "-1"}
+    exp_runes = {
+        key: int(use["UseParamA"]) for key, use in uses.items()
+        if use["ScriptId"] == EXP_RUNE_SCRIPT and use["IsSkillUse"] == "-1"
+        and use.get("NeatenAutoUseType") == str(AUTO_USE_EXP_RUNES) and use["CoolDownId"] == "-1"
+        and (use["UseParamB"], use.get("UseParamC"), use.get("UseParamD")) == ("0", "1", "1")
+        and 3001 <= int(use["UseParamA"]) <= 3006
+    }
     usable = {
         key: use for key, use in uses.items()
-        if use["ConsumeFlag"] == "1" and (use["IsSkillUse"] == "0" or key in posters)
+        if use["ConsumeFlag"] == "1" and (use["IsSkillUse"] == "0" or key in posters or key in exp_runes)
         and (common[key]["CanUse"], common[key]["NeedXiuZhenLv"], common[key]["IsSeasonLimit"],
              common[key]["ProfessionRequire"], common[key]["SexReq"]) == ("1", "-1", "0", "-1", "-1")
     }
@@ -195,6 +203,9 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
             table_effects[int(key)] = {"restore_resource": resource, "restore_amount": amount,
                                        "can_batch_use": row.get("IsCanBatchUse") == "1"}
+        elif key in usable and key in exp_runes:
+            item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
+            table_effects[int(key)] = {"exp_rune_card": exp_runes[key], "can_batch_use": row.get("IsCanBatchUse") == "1"}
         elif key in shards or key in scrolls or key in universal:
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
             table_effects[int(key)] = {

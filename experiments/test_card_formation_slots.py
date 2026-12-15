@@ -4,7 +4,7 @@ from contextlib import closing
 import sqlite3
 import unittest
 
-from global_card_formation import CardFormation, initialize
+from global_card_formation import RANK_SCHEMA, CardFormation, initialize
 
 
 class CardFormationSlotsTest(unittest.TestCase):
@@ -27,6 +27,23 @@ class CardFormationSlotsTest(unittest.TestCase):
             "INSERT INTO global_card_formation_slot VALUES (?, ?, ?, ?)",
             ((1, 0, 100, 2), (1, 1, 101, 4), (2, 0, 102, 3)),
         )
+
+    def test_exp_rune_stacks_respect_owner_and_existing_card_capacity(self):
+        """Refuse a new template at capacity but keep crediting an existing stack."""
+        initialize(self.database)
+        self.database.execute(RANK_SCHEMA)
+        profile = {"role_id": 1, "guid": 100, "card_id": 1, "slots": [0],
+                   "rank_material_guid": 101}
+        formation = CardFormation.parse(profile)
+        self.assertFalse(formation.grant_exp_runes(self.database, 2, 3001, 1))
+        self.assertTrue(formation.grant_exp_runes(self.database, 1, 3001, 1))
+        extra = [{"guid": 1000 + n, "card_id": n + 2, "slots": [0]} for n in range(197)]
+        full = CardFormation.parse(dict(profile, additional_cards=extra))
+        self.assertFalse(full.grant_exp_runes(self.database, 1, 3002, 1))
+        self.assertTrue(full.grant_exp_runes(self.database, 1, 3001, 2))
+        self.assertEqual(self.database.execute("SELECT * FROM global_exp_runes").fetchall(), [(1, 3001, 3)])
+        full.save_rank(self.database)
+        self.assertTrue(full.grant_exp_runes(self.database, 1, 3002, 1))
 
     def test_parse_accepts_resonance_for_configured_ordinary_cards(self):
         profile = {

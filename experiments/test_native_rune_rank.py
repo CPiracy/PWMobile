@@ -21,6 +21,76 @@ class NativeRuneRankTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     replies = test_authored_meridians.AuthoredMeridianTest.replies
 
+    def test_exp_runes_move_to_the_owners_rune_bag_once_and_survive_restart(self):
+        """Keep EXP runes out of equipment and roll back mixed stacks on a failed grant."""
+        from global_inventory import load_bag
+        from global_item_data import backpack_from_tables
+
+        ids = range(156500, 156506)
+        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+                  + "".join(f"{key}\t999\t1\t145\t999\t-1\t0\t-1\t-1\t1\n" for key in ids))
+        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tUseParamC\tUseParamD\tCoolDownId\tNeatenAutoUseType\n"
+                + "".join(f"{key}\t334\t-1\t1\t{card}\t0\t1\t1\t-1\t7\n" for card, key in enumerate(ids, 3001)))
+        for table, content in (("CommonItem", common), ("UsableItem", uses)):
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        bag = backpack_from_tables(self.directory, {"slots": 7, "items": {str(k): {"bound": True} for k in ids}})
+        profile = {"role_id": 1, "guid": 410001, "card_id": 1, "slots": [0]}
+        serve = partial(self.serve, game_factory=partial(GlobalGameServer, card_formations=profile),
+                        bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+
+        def quantities(replies):
+            fields = list(scalar_fields(dict(replies)[11656]))
+            cards = [dict(scalar_fields(value)) for tag, value in fields if tag == 1]
+            self.assertEqual(len({card[1] for card in cards}), len(cards))
+            self.assertEqual(cards[0][1], 410001)
+            return {card[2]: card[6] for card in cards[1:]}
+
+        sort = example_body(10562, "sort_exp_runes")
+        expected = {key: 2 for key in range(3001, 3007)}
+        for restored in (False, True):
+            with (serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                  closing(web.connect()) as db):
+                if not restored:
+                    role = game.create_role("local", "RuneBag", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                    db.execute("UPDATE global_role_stats SET level = 144 WHERE character_id = ?", (role,))
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=145 if restored else 144, config={587: 0, 1306: 1})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(quantities(self.replies(client)), expected if restored else {})
+                if restored:
+                    self.assertFalse(load_bag(db, role))
+                    break
+                for item_id in ids:
+                    self.assertTrue(game.grant_item("local", role, item_id, 2))
+                    self.take(client, 10408)
+                stacks = load_bag(db, role)
+                guid = next(stack.guid for stack in stacks.values() if stack.item_id == 156500)
+                use = integer(1, 0) + integer(2, guid) + integer(3, 1)
+                client.send(10894, use)
+                client.send(10562, sort)
+                self.assertNotIn(11656, dict(self.replies(client)))
+                self.assertEqual(load_bag(db, role), stacks)
+                db.execute("UPDATE global_role_stats SET level = 145 WHERE character_id = ?", (role,))
+                client.send(10894, use)
+                self.assertEqual(quantities(self.replies(client)), {3001: 1})
+                db.execute("""
+                    CREATE TRIGGER skip_rune BEFORE INSERT ON global_exp_runes
+                    WHEN NEW.card_id = 3006 BEGIN SELECT RAISE(IGNORE); END
+                """)
+                before = tuple(db.iterdump())
+                client.send(10562, sort)
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(tuple(db.iterdump()), before)
+                db.execute("DROP TRIGGER skip_rune")
+                client.send(10562, example_body(10562, "sort_exp_runes"))
+                self.assertEqual(quantities(self.replies(client)), expected)
+                self.assertFalse(load_bag(db, role))
+                client.send(10562, sort)
+                self.assertNotIn(11656, dict(self.replies(client)))
+
     def test_mission_grants_the_pair_once_and_preserves_the_spent_duplicate(self):
         """Grant both cards on hand-in and restore only the promoted card."""
         target, material = 410001, 410002

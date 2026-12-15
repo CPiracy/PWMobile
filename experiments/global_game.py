@@ -1846,6 +1846,7 @@ class BackpackSort:
     pills: dict[str, int] = field(default_factory=dict)
     reputation: bytes | None = None
     pneuma: dict[int | None, bytes] = field(default_factory=dict)
+    runes: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -6511,6 +6512,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet(result.balances, contribution=result.contribution, pills=result.pills)
         if result.reputation is not None:
             self.reply(global_reputation.SYNC, result.reputation)
+        if result.runes is not None:
+            self.reply(global_card_formation.SYNC_CARD, result.runes)
         for update in result.pneuma.values():
             self.reply(global_pneuma.SYNC_PNEUMA, update)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(result.slots))
@@ -6531,6 +6534,8 @@ class GameHandler(BaseRequestHandler):
                    AUTO_USE_HONOR: HONOR_COIN, AUTO_USE_BOUNTY: BOUNTY_ORDERS, AUTO_USE_DRAGON_TREASURE: GED_COIN}
         selected = {mapping[key] for key in categories if key in mapping}
         slots, balances = result.slots, result.balances
+        formation = self.server.card_formation
+        runes_changed = False
         contribution = None
         now = self.server.world.clock()
         for slot, stack in load_bag(database, role["id"]).items():
@@ -6543,7 +6548,8 @@ class GameHandler(BaseRequestHandler):
             is_pill = item.restore_resource in PILL_FIELDS and AUTO_USE_SPIRIT in categories
             is_shard = (self.server.pneuma and item.restore_resource == "pneuma_shards"
                         and item.auto_use_category in categories)
-            if not (is_shard or is_pill or is_contribution or is_reputation
+            is_rune = formation and item.exp_rune_card is not None and item.auto_use_category in categories
+            if not (is_rune or is_shard or is_pill or is_contribution or is_reputation
                     or (item.wallet_credit and item.wallet_credit[0] in selected)):
                 continue
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
@@ -6555,6 +6561,10 @@ class GameHandler(BaseRequestHandler):
                 if update is None:
                     continue
                 result.pneuma[item.pneuma_card] = update
+            elif is_rune:
+                if not formation.grant_exp_runes(database, role["id"], item.exp_rune_card, stack.quantity):
+                    continue
+                runes_changed = True
             elif is_reputation:
                 update = global_reputation.sync(database, role["id"], now, credit=item.restore_amount * stack.quantity)
                 if update is None:
@@ -6584,6 +6594,8 @@ class GameHandler(BaseRequestHandler):
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
             if len(slots) == SORT_AUTO_USE_SLOT_LIMIT:
                 break
+        if runes_changed:
+            result.runes = formation.snapshot(database)
         for currency, balance in balances.items():
             save_wallet_balance(database, role["id"], currency, balance)
         if contribution is not None:
@@ -6990,6 +7002,10 @@ class GameHandler(BaseRequestHandler):
         if "reputation_update" in role.keys():
             self.publish_bag_slots(slots)
             self.reply(global_reputation.SYNC, role["reputation_update"])
+            return
+        if "rune_update" in role.keys():
+            self.publish_bag_slots(slots)
+            self.reply(global_card_formation.SYNC_CARD, role["rune_update"])
             return
         if "pneuma_update" in role.keys():
             self.publish_bag_slots(slots)
@@ -14736,6 +14752,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 if stack.quantity == 1:
                     return dict(role, reward_box_guid=guid), {}, item, {}
                 return None
+            if item.exp_rune_card is not None:
+                formation = self.card_formation
+                try:
+                    if not formation or not formation.grant_exp_runes(database, role_id, item.exp_rune_card, count):
+                        return None
+                    slots = consume_item_stack(database, role_id, slot, stack, count)
+                    return dict(role, rune_update=formation.snapshot(database)), slots, item, {}
+                except sqlite3.IntegrityError:
+                    database.rollback()
+                    return None
             intro_scroll = self.pneuma and stack.item_id == global_pneuma.SNOWFOX_ITEM
             scroll = intro_scroll or item.restore_resource == "pneuma_scroll"
             credit = self.item_credit(database, role, item)

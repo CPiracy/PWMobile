@@ -20,6 +20,7 @@ AUTO_USE_SPIRIT = 2
 AUTO_USE_CONTRIBUTION = 3
 AUTO_USE_HONOR = 4
 AUTO_USE_LOW_GRADE_SHARDS = 6
+AUTO_USE_EXP_RUNES = 7
 AUTO_USE_BOUNTY = 8
 AUTO_USE_DRAGON_TREASURE = 11
 AUTO_USE_REPUTATION = 12
@@ -102,6 +103,7 @@ class BagItem:
     pneuma_card: int | None = None
     pneuma_grade: int | None = None
     pneuma_color: int | None = None
+    exp_rune_card: int | None = None
 
 
 @dataclass(frozen=True)
@@ -464,7 +466,7 @@ def backpack_sort_categories(payload):
     if (len(fields) != len(categories) + len(options) or options.get(1) != BACKPACK
             or options.get(2) != 1 or options.get(4) not in (0, 2**64 - 1)
             or not categories <= {AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_CONTRIBUTION,
-                                   AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_BOUNTY,
+                                   AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
                                    AUTO_USE_DRAGON_TREASURE, AUTO_USE_REPUTATION, AUTO_USE_INGOTS,
                                    AUTO_USE_A_SHARDS}):
         return None
@@ -695,7 +697,7 @@ def item_for_use(database, role, profile, guid, count, *, additional_item_ids=()
     if (profile.chat_frame and stack.item_id == CHAT_FRAME_ITEM) or stack.item_id in additional_item_ids:
         return (slot, stack, item) if count == 1 else None
     if (item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None
-            and item.costume is None):
+            and item.costume is None and item.exp_rune_card is None):
         return None
     if count != 1 and item.restore_resource != "vigor" and not item.can_batch_use:
         return None

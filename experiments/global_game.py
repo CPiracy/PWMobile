@@ -473,6 +473,7 @@ NO_TRANSFORMATION = -1
 CREATE_PLAYER_AIRCRAFT_FIELD = 47
 NO_TEAM_BIND_PARENT = -1
 SKILL_SOUL_FIELD = 15
+SORT_AUTO_USE_SLOT_LIMIT = 30
 PHYSICAL_ATTACK_FIELD = 39
 ROLE_VIEW_ATTACK_ATTRIBUTES = ((67, "physical_attack_min"), (68, "physical_attack_max"))
 ROLE_VIEW_METAL_ATTACK = 170
@@ -6440,6 +6441,8 @@ class GameHandler(BaseRequestHandler):
                 if balances[currency] > MAX_BALANCE:
                     raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
+            if len(slots) == SORT_AUTO_USE_SLOT_LIMIT:
+                break
         for currency, balance in balances.items():
             save_wallet_balance(database, role["id"], currency, balance)
         if contribution is not None:

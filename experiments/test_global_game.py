@@ -11967,6 +11967,33 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 15: 11005})
                 self.assertEqual(db.execute("SELECT skill_soul FROM global_roles").fetchone()[0], 11005)
 
+    def test_sort_redeems_at_most_thirty_eligible_slots_per_request(self):
+        """Count selected stacks rather than items or unselected occupied slots."""
+        from dataclasses import replace
+
+        bag = replace(self.currency_items_from_tables(), slots=32)
+        request = example_body(10562, "sort_with_one_auto_use_category_synthetic")
+        with self.serve(bag=bag) as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "BatchSort")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 12432)
+            with closing(web.connect()) as db, db:
+                db.executemany("""
+                    INSERT INTO global_bag (character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, 1, 2)
+                """, [(role, slot, 802 if slot else 511) for slot in range(32)])
+            client.send(10562, request)
+            for _ in range(31):
+                self.take(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: 600000})
+            client.send(10562, request)
+            self.assertEqual(self.take(client, 10408)[2], 1)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: 620000})
+            client.send(10562, request)
+            self.flush_commands(client)
+
     def test_sort_uses_only_selected_silver_stacks_and_commits_before_reply(self):
         """Keep gold in the bag and never grant silver twice after retrying a sort."""
         bag = self.currency_items_from_tables()

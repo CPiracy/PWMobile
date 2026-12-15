@@ -8,7 +8,7 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
 from protocol.coverage_report import (
-    field_counts, field_evidence, field_shapes, load_schemas, nested_field_counts, observed_fields,
+    field_counts, field_evidence, field_shapes, load_schemas, nested_field_layouts, observed_fields,
 )
 from protocol.examples import PACKETS, example_body
 
@@ -102,12 +102,26 @@ public class _HOME_FUNCTION
 {
 }
 """
-        counts = {name: (local, client) for name, _, local, client in nested_field_counts(self.pool, listing)}
-        self.assertEqual(counts["HomeElement"], (6, 2))
-        self.assertEqual(counts["HomeFunction"], (2, 0))
-        self.assertEqual(counts["HomeFurniture"], (2, None))
+        layouts = {name: (schema, client)
+                   for name, _, schema, client in nested_field_layouts(self.pool, listing)}
+        self.assertEqual(layouts["HomeElement"], (
+            ["ulong", "int", "int", "float", "float", "float"], ["ulong", "List<int>"]))
+        self.assertEqual(layouts["HomeFunction"], (["ulong", "int"], []))
+        self.assertEqual(layouts["HomeFurniture"], (["int", "int"], None))
         with self.assertRaisesRegex(ValueError, "Ambiguous type declaration"):
-            list(nested_field_counts(self.pool, listing + listing))
+            list(nested_field_layouts(self.pool, listing + listing))
+
+    def test_nested_layouts_expose_equal_size_type_swaps(self):
+        """Keep declaration order visible for review without inferring tag numbers."""
+        listing = """public class _HOME_FUNCTION
+{
+    private int m_Id;
+    private ulong m_Guid;
+}
+"""
+        matches = [(schema, client) for name, _, schema, client in nested_field_layouts(self.pool, listing)
+                   if name == "HomeFunction"]
+        self.assertEqual(matches, [(["ulong", "int"], ["int", "ulong"])])
 
     def test_solo_progress_round_trips_large_damage_and_repeated_skills(self):
         """Check the codec independently of the server's current reward calculation."""
@@ -162,6 +176,24 @@ public class _HOME_FUNCTION
         self.assertEqual(list(field_counts(self.pool, rows)), [
             (11541, "QuickDepotRequest", 0, 0), (10562, "BagSort", 4, 5),
             (10004, "CreateRole", 9, None),
+        ])
+
+    def test_field_shapes_distinguish_named_messages_and_enums(self):
+        """Check message identity and repetition even when cardinality stays constant."""
+        rows = [
+            {"id": 10358, "fields": ["_DARKSHADOWDOOR first", "_DARKSHADOWDOOR second"]},
+            {"id": 10358, "fields": ["_DARKSHADOWDOOR first", "_DARKSHADOW_FIGHTDATA second"]},
+            {"id": 11306, "fields": ["_MISSION missions", "List<uint> flags"]},
+            {"id": 11999, "fields": ["GC_EIDOLON_FIGHT.RET_TYPE result", "ulong guid"]},
+            {"id": 11999, "fields": ["int result", "ulong guid"]},
+            {"id": 11999, "fields": ["Unknown.Type result", "ulong guid"]},
+        ]
+        self.assertEqual(list(field_shapes(self.pool, rows)), [
+            (10358, [], []),
+            (10358, ["_DARKSHADOWDOOR"], ["_DARKSHADOW_FIGHTDATA"]),
+            (11306, ["List<_MISSION>"], ["_MISSION"]),
+            (11999, [], []),
+            (11999, ["GC_EIDOLON_FIGHT.RET_TYPE"], ["int"]),
         ])
 
     def test_field_shapes_check_width_and_repetition_without_assuming_tag_order(self):

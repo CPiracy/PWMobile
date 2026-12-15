@@ -124,7 +124,25 @@ NESTED_TYPES = {
 }
 
 
-def nested_field_counts(pool, listing):
+SCALAR_TYPES = {
+    FieldDescriptor.TYPE_INT32: "int", FieldDescriptor.TYPE_UINT32: "uint",
+    FieldDescriptor.TYPE_INT64: "long", FieldDescriptor.TYPE_UINT64: "ulong",
+    FieldDescriptor.TYPE_FLOAT: "float", FieldDescriptor.TYPE_DOUBLE: "double",
+    FieldDescriptor.TYPE_BOOL: "bool", FieldDescriptor.TYPE_STRING: "string",
+    FieldDescriptor.TYPE_BYTES: "byte[]",
+}
+NAMED_TYPES = {PREFIX + local: name for name, local in NESTED_TYPES.items()}
+NAMED_TYPES[PREFIX + "EidolonSelectionResult.Result"] = "GC_EIDOLON_FIGHT.RET_TYPE"
+
+
+def client_field_type(field):
+    """Return a known client declaration type, preserving repeated fields."""
+    named = field.message_type or field.enum_type
+    kind = NAMED_TYPES.get(named.full_name) if named else SCALAR_TYPES.get(field.type)
+    return f"List<{kind}>" if kind and field.is_repeated else kind
+
+
+def nested_field_layouts(pool, listing):
     """Compare nested records separately from the count of their parent fields.
 
     Args:
@@ -132,29 +150,32 @@ def nested_field_counts(pool, listing):
         listing: Local Global type listing.
 
     Yields:
-        Schema name, client name, declared count and optional client field count.
+        Schema name, client name and type lists in declaration order.
+        An absent client declaration yields None instead of an empty list.
     """
-    counts = {}
+    layouts = {}
     active = None
     for line in listing.splitlines():
         if line.startswith("public class _"):
             name = line.split()[2]
             active = name if name in NESTED_TYPES else None
             if active:
-                if active in counts:
+                if active in layouts:
                     raise ValueError(f"Ambiguous type declaration: {active}")
-                counts[active] = 0
+                layouts[active] = []
         elif active and line.strip() == "}":
             active = None
-        elif active and re.match(r"\s*private .+? m_(?!isHave_)\w+;", line):
-            counts[active] += 1
+        elif active:
+            match = re.match(r"\s*private (.+?) m_(?!isHave_)\w+;", line)
+            if match:
+                layouts[active].append(match.group(1))
     for name, local in NESTED_TYPES.items():
         descriptor = pool.FindMessageTypeByName(PREFIX + local)
-        yield local, name, len(descriptor.fields), counts.get(name)
+        yield local, name, list(map(client_field_type, descriptor.fields)), layouts.get(name)
 
 
 def field_shapes(pool, rows):
-    """Compare complete scalar layouts without treating listing order as wire order.
+    """Compare complete field layouts without treating listing order as wire order.
 
     Args:
         pool: Compiled descriptor pool.
@@ -162,27 +183,23 @@ def field_shapes(pool, rows):
 
     Yields:
         Message ID and surplus type names in the schema and client, respectively.
-        Skip unequal totals, absent listings and unsupported or nested types.
+        Skip unequal totals, absent listings and unsupported types.
     """
-    scalars = {
-        FieldDescriptor.TYPE_INT32: "int", FieldDescriptor.TYPE_UINT32: "uint",
-        FieldDescriptor.TYPE_INT64: "long", FieldDescriptor.TYPE_UINT64: "ulong",
-        FieldDescriptor.TYPE_FLOAT: "float", FieldDescriptor.TYPE_DOUBLE: "double",
-        FieldDescriptor.TYPE_BOOL: "bool", FieldDescriptor.TYPE_STRING: "string",
-        FieldDescriptor.TYPE_BYTES: "byte[]",
-    }
-    supported = set(scalars.values()) | {f"List<{kind}>" for kind in scalars.values()}
+    kinds = set(SCALAR_TYPES.values()) | set(NAMED_TYPES.values())
+    supported = kinds | {f"List<{kind}>" for kind in kinds}
     for row in rows:
         packet = PACKETS.get(str(row["id"]))
         if packet is None or row["fields"] is None:
             continue
         fields = pool.FindMessageTypeByName(PREFIX + packet["message"]).fields
-        if len(fields) != len(row["fields"]) or any(field.type not in scalars for field in fields):
+        if len(fields) != len(row["fields"]):
             continue
         client = Counter(text.partition(" ")[0] for text in row["fields"])
         if not client.keys() <= supported:
             continue
-        schema = Counter(f"List<{scalars[f.type]}>" if f.is_repeated else scalars[f.type] for f in fields)
+        schema = Counter(map(client_field_type, fields))
+        if None in schema:
+            continue
         yield row["id"], sorted((schema - client).elements()), sorted((client - schema).elements())
 
 
@@ -235,17 +252,20 @@ def main():
         print("Missing example", name)
     if args.client_types:
         listing = args.client_types.read_text(encoding="utf-8-sig")
-        for local, name, size, client in nested_field_counts(pool, listing):
-            print("Nested fields", local, name, "schema", size, "client", client)
+        for local, name, schema, client in nested_field_layouts(pool, listing):
+            size = None if client is None else len(client)
+            print("Nested fields", local, name, "schema", len(schema), "client", size)
+            if size == len(schema) and schema != client:
+                print("Nested declaration order differs", local, "schema", schema, "client", client)
     for path in args.inventory:
         rows = json.loads(path.read_text(encoding="utf-8"))
         counts = list(field_counts(pool, rows))
         print(path.name, "matched IDs", len(counts))
         shapes = list(field_shapes(pool, rows))
-        print("Scalar layouts compared", len(shapes), "skipped", len(counts) - len(shapes))
+        print("Field layouts compared", len(shapes), "skipped", len(counts) - len(shapes))
         for number, extra, missing in shapes:
             if extra or missing:
-                print("Scalar type mismatch", number, "schema surplus", extra, "client surplus", missing)
+                print("Field type mismatch", number, "schema surplus", extra, "client surplus", missing)
         for number, name, local, client in counts:
             if local != client:
                 print("Field count mismatch", number, name, "schema", local, "client", client)

@@ -11769,7 +11769,7 @@ class GlobalGameTest(unittest.TestCase):
                     b"", sort_request[:-1], integer(1, 10) + integer(2, 1) + no_auto_sell,
                     integer(1, 0) + integer(2, 2) + no_auto_sell,
                     integer(1, 0) + integer(2, 1) + integer(4, 1),
-                    integer(1, 0) + integer(2, 1) + integer(3, 4) + integer(4, 0),
+                    integer(1, 0) + integer(2, 1) + integer(3, 99) + integer(4, 0),
                     sort_request + integer(3, 1) * 2, sort_request + integer(5, role),
                     sort_request + integer(1, 0),
                 ):
@@ -11918,6 +11918,67 @@ class GlobalGameTest(unittest.TestCase):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         return backpack_from_tables(self.directory, {"slots": 8, "items": {str(item): {"bound": True}
                                                                           for item, _, _ in items}})
+
+    def test_sort_honor_respects_level_wallet_limit_and_manual_use_after_restart(self):
+        """Keep Honor separate from Glory and reject overflow before consuming items."""
+        from global_item_data import backpack_from_tables
+
+        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+                  "708\t999\t1\t27\t999\t-1\t0\t-1\t-1\t1\n736\t999\t1\t27\t999\t-1\t0\t-1\t-1\t1\n")
+        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
+                "708\t276\t0\t1\t1\t0\t-1\t4\n736\t276\t0\t1\t100\t0\t-1\t4\n")
+        for table, content in (("CommonItem", common), ("UsableItem", uses)):
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        bag = backpack_from_tables(self.directory, {"slots": 4, "items": {"708": {"bound": True},
+                                                                          "736": {"bound": True}}})
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with (serve() as (web, game), closing(web.connect()) as db,
+              self.connect(game, self.ticket(web, TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "HonorSort")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 12432), {1: role, 53: 0})
+            self.take(client, 12432)
+            for item in (708, 736):
+                self.assertTrue(game.grant_item("local", role, item, 2))
+                self.take(client, 10408)
+            client.send(10562, example_body(10562, "sort_honor"))
+            self.flush_commands(client)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 2)
+            with db:
+                db.execute("UPDATE global_role_stats SET level = 27 WHERE character_id = ?", (role,))
+            client.send(10562, example_body(10562, "sort_honor"))
+            self.take(client, 10408)
+            self.take(client, 10408)
+            self.assertEqual(self.take_body(client, 12432), example_body(12432, "sorted_honor"))
+            self.assertTrue(game.grant_item("local", role, 736, 2))
+            guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+            use = integer(1, 0) + integer(2, guid) + integer(3, 1)
+            with db:
+                db.execute("UPDATE global_wallet SET balance = 2147483548")
+            client.send(10894, use)
+            client.send(10562, example_body(10562, "sort_honor"))
+            self.flush_commands(client)
+            self.assertEqual(db.execute("SELECT quantity FROM global_bag").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT balance FROM global_wallet").fetchone()[0], 2147483548)
+            with db:
+                db.execute("UPDATE global_wallet SET balance = 202")
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, level=27)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 53: 202})
+            self.take(client, 12432)
+            client.send(10894, use)
+            self.take(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 53: 302})
 
     def test_sort_redeems_only_selected_spirit_pills_and_rolls_back_both_balances(self):
         """Use table categories and script IDs together, preserving ineligible stacks."""

@@ -15,7 +15,6 @@ BUYBACK_PACK = 2
 BUYBACK_CAPACITY = 8
 MAX_BALANCE = 2**63 - 1
 MAX_PURCHASE_QUANTITY = 999
-WALLET_FIELDS = (10, 11, 12, 13, 51, 143, 49)
 SILVER_COIN = 0
 GOLD_COIN = 1
 YUANBAO = 2
@@ -23,10 +22,14 @@ SILVER_INGOTS = 3
 BOUND_INGOTS = 4
 GED_COIN = 5
 GLORY_COIN = 6
+HONOR_COIN = 7
 ZHENBAO_COIN = 20
-ZHENBAO_COIN_FIELD = 112
-CURRENCY_BALANCE_LIMITS = dict.fromkeys((GED_COIN, GLORY_COIN, ZHENBAO_COIN), 2**31 - 1)
-CURRENCY_IDS = {str(currency) for currency in range(len(WALLET_FIELDS))}
+WALLET_FIELDS = {
+    SILVER_COIN: 10, GOLD_COIN: 11, YUANBAO: 12, SILVER_INGOTS: 13, BOUND_INGOTS: 51,
+    GED_COIN: 143, GLORY_COIN: 49, HONOR_COIN: 53, ZHENBAO_COIN: 112,
+}
+CURRENCY_BALANCE_LIMITS = dict.fromkeys((GED_COIN, GLORY_COIN, HONOR_COIN, ZHENBAO_COIN), 2**31 - 1)
+CURRENCY_IDS = {str(currency) for currency in range(GLORY_COIN + 1)}
 OFFER_INDICES = {str(index) for index in range(80)}
 WALLET_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_wallet (
@@ -76,7 +79,8 @@ def initialize_wallet(database, starting_balances):
         if database.execute("""
             SELECT 1 FROM global_wallet WHERE currency_type = ? AND balance > ? LIMIT 1
         """, (currency, CURRENCY_BALANCE_LIMITS[currency])).fetchone():
-            name = {GED_COIN: "GEDCoin", GLORY_COIN: "GloryCoins", ZHENBAO_COIN: "ZhenBaoCoin"}[currency]
+            name = {GED_COIN: "GEDCoin", GLORY_COIN: "GloryCoins", HONOR_COIN: "HonorCoins",
+                    ZHENBAO_COIN: "ZhenBaoCoin"}[currency]
             raise ValueError(f"Stored {name} balance exceeds the client field range")
 
 

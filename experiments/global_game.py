@@ -130,7 +130,7 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_CONTRIBUTION, AUTO_USE_INGOTS, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
+    AUTO_USE_CONTRIBUTION, AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -182,9 +182,9 @@ from global_personal_chat import (
     tell_chat_delivery, tell_chat_request,
 )
 from global_shop import (
-    ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, GLORY_COIN,
-    GOLD_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN, SILVER_INGOTS,
-    WALLET_FIELDS, YUANBAO, ZHENBAO_COIN, ZHENBAO_COIN_FIELD, initialize_wallet, load_buyback, parse_shop,
+    ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
+    GLORY_COIN, GOLD_COIN, HONOR_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN, SILVER_INGOTS,
+    WALLET_FIELDS, YUANBAO, ZHENBAO_COIN, initialize_wallet, load_buyback, parse_shop,
     save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_star_shift import (
@@ -4928,8 +4928,7 @@ class GameHandler(BaseRequestHandler):
             contribution: Optional shared Contribution amount.
             skill_soul: Optional updated Spirit balance.
         """
-        fields = {ZHENBAO_COIN_FIELD if currency == ZHENBAO_COIN else WALLET_FIELDS[currency]: balance
-                  for currency, balance in balances.items()}
+        fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         if contribution is not None:
             fields[GUILD_CONTRIBUTION_FIELD] = contribution
         if skill_soul is not None:
@@ -6467,7 +6466,7 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.IntegrityError: A credit would exceed the balance limit.
         """
-        mapping = {AUTO_USE_SILVER: SILVER_COIN, AUTO_USE_INGOTS: SILVER_INGOTS}
+        mapping = {AUTO_USE_SILVER: SILVER_COIN, AUTO_USE_INGOTS: SILVER_INGOTS, AUTO_USE_HONOR: HONOR_COIN}
         selected = {mapping[key] for key in categories if key in mapping}
         slots, balances = result.slots, result.balances
         contribution = skill_soul = None
@@ -6509,7 +6508,7 @@ class GameHandler(BaseRequestHandler):
                     balances[currency] = wallet_balance(database, role["id"], currency,
                                                          self.server.wallet_defaults[currency])
                 balances[currency] += amount * stack.quantity
-                if balances[currency] > MAX_BALANCE:
+                if balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
                     raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
             if len(slots) == SORT_AUTO_USE_SLOT_LIMIT:
@@ -14715,7 +14714,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if item.wallet_credit is not None:
                 currency, amount = item.wallet_credit
                 balance = wallet_balance(database, role_id, currency, self.wallet_defaults[currency]) + amount * count
-                if balance > MAX_BALANCE:
+                if balance > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
                     return None
                 slots = consume_item_stack(database, role_id, slot, stack, count)
                 save_wallet_balance(database, role_id, currency, balance)

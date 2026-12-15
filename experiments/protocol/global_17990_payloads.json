@@ -332,6 +332,10 @@
         "body_hex": ["08 00 10 01 18 01 18 02 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [1, 2], "auto_sell_type": 0}
       },
+      "sort_honor": {
+        "body_hex": ["08 00 10 01 18 04 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [4], "auto_sell_type": 0}
+      },
       "sort_low_grade_shards": {
         "body_hex": ["08 00 10 01 18 06 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [6], "auto_sell_type": 0}
@@ -669,6 +673,10 @@
       "sort_silver_and_ingots": {
         "body_hex": ["08 01 50 a0 9c 01 68 a6 02"],
         "fields": {"object_id": 1, "silver_coin": 20000, "silver_ingots": 294}
+      },
+      "sorted_honor": {
+        "body_hex": ["08 01 a8 03 ca 01"],
+        "fields": {"object_id": 1, "honor_coins": 202}
       },
       "sort_silver_and_spirit": {
         "body_hex": ["08 01 50 90 4e 78 95 4e"],

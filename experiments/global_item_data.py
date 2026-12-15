@@ -9,11 +9,13 @@ from global_inventory import (
     AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
 )
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
+from global_shop import HONOR_COIN
 
 
 AP_POTION_SCRIPT = "283"
 CONTRIBUTION_SCRIPT = "232"
 CURRENCY_ITEM_SCRIPT = "233"
+HONOR_SCRIPT = "276"
 SPIRIT_PILL_SCRIPT = "4025"
 FASHION_ITEM_SCRIPT = "221"
 ITEM_WALLET_CURRENCIES = {"0", "1", "2", "3", "4"}
@@ -111,6 +113,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     currency_items = {key: use for key, use in usable.items()
                       if use["ScriptId"] == CURRENCY_ITEM_SCRIPT and use["CoolDownId"] == "-1"
                       and use["UseParamA"] in ITEM_WALLET_CURRENCIES}
+    honor_items = {key: use for key, use in usable.items()
+                   if use["ScriptId"] == HONOR_SCRIPT and use["CoolDownId"] == "-1" and use["UseParamB"] == "0"}
     mount_items = {
         key: use for key, use in usable.items() if skin_definitions
         and (use["ScriptId"], use["CoolDownId"]) == (FASHION_ITEM_SCRIPT, "-1")
@@ -177,13 +181,16 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                 "restore_resource": "pneuma_scroll" if key in scrolls else "pneuma_shards",
                 "can_batch_use": key not in scrolls and row.get("IsCanBatchUse") == "1",
             }
-        elif key in currency_items:
-            use = currency_items[key]
-            amount = int(use["UseParamB"])
+        elif key in currency_items or key in honor_items:
+            use = usable[key]
+            if key in honor_items:
+                currency, amount = HONOR_COIN, int(use["UseParamA"])
+            else:
+                currency, amount = int(use["UseParamA"]), int(use["UseParamB"])
             minimum, maximum = int(row["MinLevelRequire"]), int(row["MaxLevelRequire"])
             if not positive_item_integer(amount) or not positive_item_integer(maximum) or not 0 <= minimum <= maximum:
                 raise ValueError("Invalid currency item amount or level limits")
-            table_effects[int(key)] = {"wallet_credit": (int(use["UseParamA"]), amount),
+            table_effects[int(key)] = {"wallet_credit": (currency, amount),
                                        "min_level": minimum, "max_level": maximum,
                                        "can_batch_use": row.get("IsCanBatchUse") == "1"}
         elif key in mount_items:

@@ -44,7 +44,7 @@
       "sort_silver_and_ingots": "local",
       "sort_silver_and_spirit": "local",
       "sort_silver_and_contribution": "local",
-      "sort_low_grade_shards": "partial",
+      "sort_low_grade_shards": "local",
       "sort_with_auto_use_and_auto_sell_synthetic": "rejected"
     }
   },

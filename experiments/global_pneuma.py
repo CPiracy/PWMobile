@@ -14,6 +14,7 @@ SNOWFOX = 1
 OPEN_PNEUMA = 1445
 SYNC_PNEUMA = 11109
 INITIAL, ACTIVATED, SHARDS_CHANGED = 0, 3, 4
+UNIVERSAL_CHANGED = 15
 DUPLICATE_SHARDS = 50
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_pneuma (
@@ -21,6 +22,14 @@ SCHEMA = """
         card_id INTEGER NOT NULL,
         shards INTEGER NOT NULL CHECK (shards BETWEEN 0 AND 2147483647),
         PRIMARY KEY (character_id, card_id)
+    )
+"""
+UNIVERSAL_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_pneuma_universal (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        grade INTEGER NOT NULL CHECK (grade IN (2, 3)),
+        shards INTEGER NOT NULL CHECK (shards BETWEEN 0 AND 2147483647),
+        PRIMARY KEY (character_id, grade)
     )
 """
 
@@ -39,11 +48,28 @@ def card_record(card_id, shards):
             + integer(5, 0) + integer(6, -1) + integer(7, 1) + integer(9, -1))
 
 
-def card_update(database, role, card_id=None, *, acquire=False, add_shards=0):
+def universal_counts(database, role_id):
+    """Encode the balance vector in grade order, including empty grades."""
+    counts = dict(database.execute(
+        "SELECT grade, shards FROM global_pneuma_universal WHERE character_id=?", (role_id,)))
+    return b"".join(integer(9, counts.get(grade, 0)) for grade in range(5)) if counts else b""
+
+
+def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, grade=None):
     """Restore the collection or update one owned card in the caller's transaction."""
     role_id = role["id"]
     if role["level"] < MIN_LEVEL or not mission_is_turned_in(database, role_id, MISSION):
         return None
+    if grade is not None:
+        if grade not in (2, 3) or card_id is not None or acquire or add_shards <= 0:
+            return None
+        saved = database.execute("""
+            INSERT INTO global_pneuma_universal (character_id, grade, shards) VALUES (?, ?, ?)
+            ON CONFLICT(character_id, grade) DO UPDATE SET shards=shards+excluded.shards
+        """, (role_id, grade, add_shards))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save universal Pneuma shards")
+        return integer(3, UNIVERSAL_CHANGED) + universal_counts(database, role_id)
     if card_id is None:
         if acquire or add_shards:
             return None
@@ -51,7 +77,8 @@ def card_update(database, role, card_id=None, *, acquire=False, add_shards=0):
             SELECT card_id, shards FROM global_pneuma WHERE character_id=? ORDER BY card_id
         """, (role_id,))
         records = b"".join(blob(1, card_record(key, count)) for key, count in cards)
-        return records + integer(3, INITIAL) if records else None
+        counts = universal_counts(database, role_id)
+        return records + integer(3, INITIAL) + counts if records or counts else None
     row = database.execute("SELECT shards FROM global_pneuma WHERE character_id = ? AND card_id = ?",
                            (role_id, card_id)).fetchone()
     if row is None:

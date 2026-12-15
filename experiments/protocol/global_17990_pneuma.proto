@@ -2,10 +2,11 @@ syntax = "proto2";
 
 package pwmobile.global17990;
 
-// GC_SYNC_SERVANT (11109), fields used by the local Snowfox profile.
+// GC_SYNC_SERVANT (11109), fields used by the local collection.
 message PneumaSync {
   repeated PneumaCard cards = 1;
   optional int32 sync_type = 3;
+  repeated int32 universal_shards = 9 [packed = false];
 }
 
 message PneumaCard {

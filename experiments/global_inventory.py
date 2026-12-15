@@ -95,6 +95,7 @@ class BagItem:
     costume_visual: int | None = None
     auto_use_category: int | None = None
     pneuma_card: int | None = None
+    pneuma_grade: int | None = None
 
 
 @dataclass(frozen=True)

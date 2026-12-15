@@ -1835,7 +1835,7 @@ class BackpackSort:
     balances: dict = field(default_factory=dict)
     contribution: int | None = None
     skill_soul: int | None = None
-    pneuma: dict[int, bytes] = field(default_factory=dict)
+    pneuma: dict[int | None, bytes] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -6486,7 +6486,8 @@ class GameHandler(BaseRequestHandler):
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
                 continue
             if is_shard:
-                update = global_pneuma.card_update(database, role, item.pneuma_card, add_shards=stack.quantity)
+                update = global_pneuma.card_update(database, role, item.pneuma_card,
+                                                   add_shards=stack.quantity, grade=item.pneuma_grade)
                 if update is None:
                     continue
                 result.pneuma[item.pneuma_card] = update
@@ -10269,6 +10270,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(schema)
             if self.pneuma:
                 database.execute(global_pneuma.SCHEMA)
+                database.execute(global_pneuma.UNIVERSAL_SCHEMA)
             database.execute(TITLE_SCHEMA)
             database.execute(TITLE_SELECTION_SCHEMA)
             if self.chat_frame:
@@ -14644,7 +14646,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 card_id = global_pneuma.SNOWFOX if intro_scroll else item.pneuma_card
                 try:
                     update = global_pneuma.card_update(database, role, card_id, acquire=scroll,
-                                                       add_shards=0 if scroll else count)
+                                                       add_shards=0 if scroll else count, grade=item.pneuma_grade)
                     if update is None:
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)

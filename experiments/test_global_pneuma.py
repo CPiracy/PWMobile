@@ -31,7 +31,7 @@ class SnowfoxTest(unittest.TestCase):
 
     def low_grade_bag(self):
         """Prepare two ordinary cards, a higher grade and a shard without a specific card."""
-        keys = (13000, 13012, 13020, 13032, 13072, 14954)
+        keys = (13000, 13012, 13020, 13032, 13072, 14954, 14955)
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
                   "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
                   + "".join(f"{key}\t999\t1\t40\t999\t-1\t0\t-1\t-1\t{int(key != 13000)}\n"
@@ -42,11 +42,63 @@ class SnowfoxTest(unittest.TestCase):
                 "13020\t291\t0\t1\t2\t1\t-1\t-1\n"
                 "13032\t292\t0\t1\t2\t1\t-1\t6\n"
                 "14954\t292\t0\t1\t-1\t3\t-1\t6\n"
+                "14955\t292\t0\t1\t-1\t2\t-1\t6\n"
                 "13072\t292\t0\t1\t4\t1\t-1\t14\n")
         for table, content in (("CommonItem", common), ("UsableItem", uses)):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         items = {str(k): {"bound": True} for k in keys}
         return backpack_from_tables(self.directory, {"slots": 6, "items": items})
+
+    def updates(self, client):
+        client.send(1)
+        replies = []
+        while (packet := client.receive()) != (2, b""):
+            self.assertIsNotNone(packet)
+            if packet[0] == 11109:
+                replies.append(packet[1])
+        return replies
+
+    def test_universal_shards_are_stored_by_grade_without_assigning_a_card(self):
+        """Keep separate A and S balances on manual use, sort and reconnect."""
+        serve = partial(self.serve, Scene(41, (0, 0, 0)), bag=self.low_grade_bag(), quest=QUEST,
+                        starting_stats=fixture.LAB_STARTING_STATS)
+        with (serve() as (web, game), closing(web.connect()) as db,
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "Universal")
+            self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
+            client.send(10276, integer(1, 1))
+            self.updates(client)
+            with db:
+                db.execute("UPDATE global_role_stats SET level = 40 WHERE character_id = ?", (role,))
+            for commit in (False, True):
+                self.assertIsNotNone(game.change_mission("local", role, game.missions[1938], commit=commit))
+            for key, quantity in ((14954, 3), (14955, 5)):
+                self.assertTrue(game.grant_item("local", role, key, quantity))
+            guid = db.execute("SELECT guid FROM global_bag WHERE item_id=14954").fetchone()[0]
+            client.send(USE_ITEM, integer(1, 0) + integer(2, guid) + integer(3, 1))
+            self.assertEqual(self.updates(client), [example_body(11109, "universal_s")])
+            db.execute("""CREATE TRIGGER skip_grade BEFORE INSERT ON global_pneuma_universal
+                          WHEN NEW.grade=2 BEGIN SELECT RAISE(IGNORE); END""")
+            client.send(10562, example_body(10562, "sort_low_grade_shards"))
+            self.assertEqual(self.updates(client), [])
+            self.assertEqual(dict(db.execute("SELECT grade, shards FROM global_pneuma_universal")), {3: 1})
+            self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")),
+                             {13000: 1, 14954: 2, 14955: 5})
+            db.execute("DROP TRIGGER skip_grade")
+            client.send(10562, example_body(10562, "sort_low_grade_shards"))
+            self.assertEqual(self.updates(client), [example_body(11109, "both_grades")])
+            client.send(10562, example_body(10562, "sort_low_grade_shards"))
+            self.assertEqual(self.updates(client), [])
+            self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")), {13000: 1})
+            self.assertIsNone(db.execute("SELECT 1 FROM global_pneuma").fetchone())
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, 40, class_id=41, config={587: 0, 1445: 1})
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.updates(client), [example_body(11109, "grades_restored")])
 
     def test_sort_updates_only_owned_low_grade_cards_and_restores_both(self):
         """Apply selected shards once, retaining the bag on a failed card write."""
@@ -55,22 +107,13 @@ class SnowfoxTest(unittest.TestCase):
                         starting_stats=fixture.LAB_STARTING_STATS)
         request = example_body(10562, "sort_low_grade_shards")
 
-        def updates(client):
-            client.send(1)
-            replies = []
-            while (packet := client.receive()) != (2, b""):
-                self.assertIsNotNone(packet)
-                if packet[0] == 11109:
-                    replies.append(packet[1])
-            return replies
-
         with serve() as (web, game), closing(web.connect()) as db:
             with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "WinterFox")
                 self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
                 client.send(10276, integer(1, 1))
-                updates(client)
+                self.updates(client)
                 with db:
                     db.execute("UPDATE global_role_stats SET level = 40 WHERE character_id = ?", (role,))
                 for commit in (False, True):
@@ -78,32 +121,32 @@ class SnowfoxTest(unittest.TestCase):
                 for key, count in ((13012, 4), (13072, 2)):
                     self.assertTrue(game.grant_item("local", role, key, count))
                 client.send(10562, request)
-                self.assertEqual(updates(client), [])
+                self.assertEqual(self.updates(client), [])
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 3)
                 scroll = db.execute("SELECT guid FROM global_bag WHERE item_id=13000").fetchone()[0]
                 client.send(USE_ITEM, integer(1, 0) + integer(2, scroll) + integer(3, 1))
-                self.assertEqual(updates(client), [example_body(11109, "activated")])
+                self.assertEqual(self.updates(client), [example_body(11109, "activated")])
                 db.execute("""CREATE TRIGGER skip_shards BEFORE UPDATE ON global_pneuma
                               BEGIN SELECT RAISE(IGNORE); END""")
                 client.send(10562, request)
-                self.assertEqual(updates(client), [])
+                self.assertEqual(self.updates(client), [])
                 self.assertEqual(db.execute("SELECT quantity FROM global_bag WHERE item_id=13012").fetchone()[0], 4)
                 db.execute("DROP TRIGGER skip_shards")
                 shard = db.execute("SELECT guid FROM global_bag WHERE item_id=13012").fetchone()[0]
                 client.send(USE_ITEM, integer(1, 0) + integer(2, shard) + integer(3, 1))
-                self.assertEqual(updates(client), [example_body(11109, "one_shard")])
+                self.assertEqual(self.updates(client), [example_body(11109, "one_shard")])
                 client.send(10562, request)
-                self.assertEqual(updates(client), [example_body(11109, "four_shards")])
+                self.assertEqual(self.updates(client), [example_body(11109, "four_shards")])
                 client.send(10562, request)
-                self.assertEqual(updates(client), [])
+                self.assertEqual(self.updates(client), [])
                 self.assertEqual([tuple(r) for r in db.execute("SELECT item_id, quantity FROM global_bag")],
                                  [(13072, 2)])
-                for key, quantity in ((13012, 3), (13020, 2), (14954, 2)):
+                for key, quantity in ((13012, 3), (13020, 2)):
                     self.assertTrue(game.grant_item("local", role, key, quantity))
                 scroll = db.execute("SELECT guid FROM global_bag WHERE item_id=13020").fetchone()[0]
                 for count, expected in ((2, None), (1, 0), (1, 50)):
                     client.send(USE_ITEM, integer(1, 0) + integer(2, scroll) + integer(3, count))
-                    packets = updates(client)
+                    packets = self.updates(client)
                     if expected is None:
                         self.assertFalse(packets)
                     else:
@@ -114,20 +157,20 @@ class SnowfoxTest(unittest.TestCase):
                 db.execute("""CREATE TRIGGER reject_second_card BEFORE UPDATE ON global_pneuma
                               WHEN NEW.card_id=2 BEGIN SELECT RAISE(ABORT, 'card unavailable'); END""")
                 client.send(10562, request)
-                self.assertEqual(updates(client), [])
+                self.assertEqual(self.updates(client), [])
                 self.assertEqual(dict(db.execute("SELECT card_id, shards FROM global_pneuma")), {1: 4, 2: 50})
                 db.execute("DROP TRIGGER reject_second_card")
                 client.send(10562, request)
-                changed = [dict(scalar_fields(dict(scalar_fields(body))[1])) for body in updates(client)]
+                changed = [dict(scalar_fields(dict(scalar_fields(body))[1])) for body in self.updates(client)]
                 self.assertCountEqual([(card[1], card[4]) for card in changed], [(1, 7), (2, 56)])
-                self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")), {13072: 2, 14954: 2})
+                self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")), {13072: 2})
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.take(client, 12354)
             self.read_scene(client, role, 40, class_id=41, config={587: 0, 1445: 1})
             client.send(10276, integer(1, 1))
-            snapshot, = updates(client)
+            snapshot, = self.updates(client)
             self.assertEqual(snapshot, example_body(11109, "two_cards_restored"))
             cards = [dict(scalar_fields(body)) for tag, body in scalar_fields(snapshot) if tag == 1]
             self.assertEqual([(card[1], card[4]) for card in cards], [(1, 7), (2, 56)])

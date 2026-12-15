@@ -16,7 +16,8 @@ from global_daily_sign_in import parse_daily_sign_in
 from global_exchange import HERO_OFFER, parse_exchange
 from global_game import load_scene, valid_position
 from global_ground_items import PICKUP_RADIUS
-from global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag, positive_item_integer
+from global_inventory import (BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, exchange_festival_item, load_bag,
+                              parse_bag, positive_item_integer)
 from global_item_combine import combine_items, parse_item_combine
 from global_item_data import backpack_from_tables
 from global_missions import parse_missions
@@ -91,7 +92,40 @@ def _event_offer(database, shop, bag, visits, level):
     return source | {"available": False, "name": f"{source['name']} ({reason})"}
 
 
-def _calendar_sources(manifest, bag, calendar, gift, daily, event):
+def _festival_sources(database, bag, visits, drops):
+    """Replay whole repeatable pickups and one exchange per reward in isolation."""
+    run = bag.festival
+    now = next((t for t in visits if run.starts_at <= t < run.ends_at), None)
+    database.execute(FESTIVAL_SCHEMA)
+    for reward, (_, materials) in run.offers.items():
+        name = f"Festival {run.run_id} offer {reward}"
+        if now is None:
+            yield {"name": name + " (no active visit)", "item_id": reward, "available": False}
+            continue
+        steps = []
+        available = False
+        for item, cost in materials.items():
+            entry = bag.items[item]
+            options = drops.get(item, {})
+            units = min((q for q in options if 0 < q <= entry.max_stack),
+                        key=lambda q: ((cost + q - 1) // q * q, -q), default=None)
+            if units is None or entry.pickup_bound is None:
+                steps.append(f"no repeatable pickup for {item}")
+                break
+            count = (cost + units - 1) // units
+            steps.append(f"{options[units]} ({count} pickups of {item})")
+            if add_items(database, 4, bag, item, count * units, bound=entry.pickup_bound) is None:
+                steps.append("materials do not fit")
+                break
+        else:
+            available = exchange_festival_item(database, 4, bag, now, run.run_id, reward) is not None
+            if not available:
+                steps.append("reward does not fit")
+        database.rollback()
+        yield {"name": " -> ".join([*steps, name]), "item_id": reward, "available": available}
+
+
+def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops):
     """Replay independent timed rewards with fresh bags and no catch-up claims."""
     visits = manifest.get("visit_times", [])
     if (not isinstance(visits, list) or any(type(t) is not int or not 0 <= t < 2**53 for t in visits)
@@ -99,10 +133,12 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event):
         raise ValueError("visit_times must contain chronological Unix timestamps in seconds")
     with closing(sqlite3.connect(":memory:")) as database:
         database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
-        database.execute("INSERT INTO global_roles VALUES (1), (2), (3)")
+        database.execute("INSERT INTO global_roles VALUES (1), (2), (3), (4)")
         database.execute(BAG_SCHEMA)
         database.execute(WALLET_SCHEMA)
         database.commit()
+        if bag and bag.festival:
+            yield from _festival_sources(database, bag, visits, drops)
         if calendar:
             calendar.create_schema(database)
             for now in visits:
@@ -342,8 +378,6 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     daily = parse_exchange(exchange, bag)
     event = parse_token_shop(token_shop, bag)
-    if calendar or gift or event:
-        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event))
     sources.extend(_profile_sources(manifest, bag, missions, shop, victories, daily))
     if craft is not None:
         sources.extend(_craft_sources(manifest, parse_craft(craft, bag)))
@@ -375,6 +409,8 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
             if available and positive_item_integer(target.get("shared_respawn_ms")):
                 drops.setdefault(item, {}).setdefault(quantity, name)
                 sources.extend(_exchange_sources(daily, bag, item, level))
+    if calendar or gift or event or (bag and bag.festival):
+        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event, drops))
     sources.extend(_combine_sources(recipes, drops, bag))
     referenced = set(excluded) if common_items is None else set()
     for source in sources:

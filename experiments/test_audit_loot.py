@@ -1,5 +1,6 @@
 """Verify the acquisition report against active targets and authored sources."""
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -8,7 +9,7 @@ from unittest.mock import patch
 
 from audit_loot import report
 from global_game import Scene, SceneNpc
-from global_inventory import BagItem, BagProfile
+from global_inventory import BagItem, BagProfile, parse_bag
 from global_shop import GLORY_COIN, HONOR_COIN
 
 
@@ -234,6 +235,37 @@ class AuditLootTest(unittest.TestCase):
                     profile = {"catalog": {"1": "Completion reward"}, "available_targets": [],
                                "available_missions": [321], "profession": profession, "level": level}
                     self.assertEqual(report({"targets": []}, profile, output, missions=quest), status)
+
+    def test_festival_exchange_needs_an_open_visit_and_room_for_surplus_materials(self):
+        manifest = {"catalog": {"1": "Leaf", "2": "Berry", "3": "Box", "4": "Book", "5": "Stone"},
+                    "available_targets": [[11, 12], [11, 13]], "visit_times": [100]}
+        items = {i: BagItem(1 if i == 3 else 10, True, pickup_bound=True) for i in range(1, 6)}
+        festival = {"run_id": 41, "starts_at": 100, "ends_at": 200,
+                    "offers": {"3": {"materials": {"1": 3, "2": 1}}}}
+        profile = {"slots": 2, "items": {str(i): {"max_stack": item.max_stack, "bound": True}
+                                        for i, item in items.items()},
+                   "reward_box": {"item_id": 3, "choices": [4, 5]}, "festival": festival}
+        combat = {"targets": [{"scene_class": 11, "server_id": 11 + i, "shared_respawn_ms": 1000,
+                               "victory_drop": {"item_id": i, "quantity": 2}} for i in (1, 2)]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def check(slots, expected):
+                bag = replace(parse_bag(profile), slots=slots, items=items)
+                code = report(combat, manifest, output, bag=bag)
+                self.assertEqual(code, int(len(expected) != 5))
+                rows = json.loads(output.read_text())
+                self.assertEqual([r["item_id"] for r in rows if r["status"] == "reachable"], expected)
+                return rows
+
+            check(2, [1, 2])
+            rows = check(3, [1, 2, 3, 4, 5])
+            self.assertIn("Festival 41", rows[3]["reason"])
+            manifest["visit_times"] = [99, 200]
+            check(3, [1, 2])
+            manifest["visit_times"] = [199]
+            manifest["available_targets"].pop()
+            check(3, [1])
 
     def test_calendar_sources_follow_visit_days_and_gift_reset(self):
         manifest = {"catalog": {"1": "First", "2": "Next", "3": "Gift", "4": "Last"},

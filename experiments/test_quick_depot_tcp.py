@@ -8,6 +8,7 @@ from global_depot import DepotProfile, load_depot
 from global_game import GlobalGameServer, Scene, SceneNpc
 from global_inventory import item_message, load_bag
 from global_wire import integer, scalar_fields
+from protocol.examples import example_body
 import test_global_game as fixture
 
 
@@ -30,7 +31,7 @@ class QuickDepotTcpTest(unittest.TestCase):
         bag = {"slots": 2, "items": {str(item): {"max_stack": 99, "bound": True}
                                     for item in (selected_item, other_item)}}
         depot = DepotProfile(2, frozenset({selected_item, other_item}), {3419: 2},
-                             {1: 1, 2: 1}, {selected_item: 2})
+                             {1: 1, 2: 1}, {selected_item: 2}, frozenset({selected_item}))
         factory = partial(GlobalGameServer, depot=depot)
 
         def acknowledge(client, backpack):
@@ -50,7 +51,7 @@ class QuickDepotTcpTest(unittest.TestCase):
                 role = self.create(client, "QuickDepot")
                 self.read_scene(client, role, class_id=scene.class_id)
                 self.assertEqual(acknowledge(client, {}), [(1, 0), (2, 0), (2, 0), (2, 0)])
-                client.send(11579, integer(1, 2) + integer(2, 1))
+                client.send(11579, example_body(11579, "enable_group_two"))
                 self.assertEqual(self.take(client, 11057, repeated=True), [(1, 0), (2, 0), (2, 0), (2, 1)])
                 self.assertTrue(game.grant_item("local", role, other_item, 4))
                 self.assertTrue(game.grant_item("local", role, selected_item, 3))
@@ -69,11 +70,30 @@ class QuickDepotTcpTest(unittest.TestCase):
                 self.read_scene(client, role, class_id=scene.class_id)
                 self.assertEqual(acknowledge(client, backpack), [(1, 0), (2, 0), (2, 0), (2, 1)])
 
-                client.send(11541)
+                client.send(11541, example_body(11541, "quick_deposit_button"))
                 self.assertEqual(self.take_body(client, 10408), item_message(1, None))
                 self.assertEqual(self.take_body(client, 10408), item_message(0, backpack[1], pack_type=3))
-                client.send(11541)
+                client.send(11541, example_body(11541, "quick_deposit_button"))
                 self.flush_commands(client)
                 with closing(web.connect()) as database:
                     self.assertEqual(load_bag(database, role), {0: backpack[0]})
                     self.assertEqual(load_depot(database, role), {0: backpack[1]})
+
+                client.send(11579, example_body(11579, "disable_group_two"))
+                self.assertEqual(self.take(client, 11057, repeated=True), [(1, 0), (2, 0), (2, 0), (2, 0)])
+                self.assertTrue(game.grant_item("local", role, selected_item, 1))
+                with closing(web.connect()) as database:
+                    fresh = load_bag(database, role)[1]
+                self.assertNotEqual(fresh.guid, backpack[1].guid)
+                self.assertEqual(self.take_body(client, 10408), item_message(1, fresh))
+                client.send(11541, example_body(11541, "quick_deposit_button"))
+                self.flush_commands(client)
+                client.send(11579, example_body(11579, "enable_same_item"))
+                self.assertEqual(self.take(client, 11057, repeated=True), [(1, 1), (2, 0), (2, 0), (2, 0)])
+                client.send(11541, example_body(11541, "quick_deposit_button"))
+                self.assertEqual(self.take_body(client, 10408), item_message(1, None))
+                self.assertEqual(self.take_body(client, 10408), item_message(1, fresh, pack_type=3))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertEqual(load_bag(database, role), {0: backpack[0]})
+                    self.assertEqual(load_depot(database, role), {0: backpack[1], 1: fresh})

@@ -2,6 +2,8 @@ syntax = "proto2";
 
 package pwmobile.global17990;
 
+import "global_17990_item_update.proto";
+
 // CG_P2PSALE_START (10974).
 message RiversideOpen {
   optional string name = 1;
@@ -38,4 +40,51 @@ message RiversidePurchase {
   optional int32 market_id = 1;
   optional uint64 lot_guid = 2;
   optional int32 quantity = 3;
+}
+
+message RiversideOffer {
+  optional int32 unit_price = 1;
+  optional ItemStack item = 2;
+}
+
+// GC_P2PSALE_MARKET_INFO (10486).
+message RiversidePublic {
+  optional string market_name = 1;
+  optional string owner_name = 2;
+  optional uint64 owner_guid = 3;
+  optional int32 deal_tax = 4;
+  optional int32 slots = 5;
+  optional int64 quota_used = 6;
+  optional int64 quota_max = 7;
+  optional bool delegated = 8;
+  repeated RiversideOffer lots = 9;
+  optional int32 market_id = 11;
+  optional int32 scene_class = 12;
+  optional float x = 13;
+  optional float y = 14;
+  optional float z = 15;
+}
+
+// GC_P2PSALE_MINE_INFO (12599).
+message RiversideOwner {
+  optional bool has_market = 1;
+  optional string market_name = 2;
+  optional int32 deal_tax = 3;
+  optional int32 slots = 4;
+  optional int64 quota_used = 5;
+  optional int64 quota_max = 6;
+  optional bool delegated = 7;
+  optional bool enabled = 8;
+  optional bool can_list = 9;
+  optional bool can_withdraw = 10;
+  optional int32 fee_currency = 14;
+  optional int32 fee_count = 15;
+  optional int32 listing_tax = 16;
+  optional int32 sale_tax = 17;
+  repeated RiversideOffer lots = 20;
+  optional int32 market_id = 23;
+  optional int32 scene_class = 24;
+  optional float x = 25;
+  optional float y = 26;
+  optional float z = 27;
 }

@@ -1471,5 +1471,130 @@
         }
       }
     }
+  },
+  "10486": {
+    "message": "RiversidePublic",
+    "direction": "server_to_client",
+    "cases": {
+      "visit": {
+        "body_hex": [
+          "0a 06 53 75 70 70 6c 79 12 06 53 65 6c 6c 65 72 18 15 20 0a 28 02 30 14",
+          "38 3c 40 00 4a 17 08 64 12 13 08 fd 11 10 81 80 80 80 10 18 00 20 02 28",
+          "80 9d 80 cc 06 58 07 60 0b 6d 00 00 c0 3f 75 00 00 00 00 7d 00 00 00 c0"
+        ],
+        "fields": {
+          "market_name": "Supply",
+          "owner_name": "Seller",
+          "owner_guid": 21,
+          "market_id": 7,
+          "lots": [
+            {
+              "unit_price": 100,
+              "item": {
+                "data_id": 2301,
+                "guid": 4294967297,
+                "bind_flag": 0,
+                "stack_count": 2,
+                "create_time": 1770000000
+              }
+            }
+          ],
+          "deal_tax": 10,
+          "slots": 2,
+          "quota_used": 20,
+          "quota_max": 60,
+          "delegated": false,
+          "scene_class": 11,
+          "x": 1.5,
+          "y": 0.0,
+          "z": -2.0
+        }
+      },
+      "closed": {
+        "body_hex": [
+          "0a 00 12 00 18 15 58 ff ff ff ff ff ff ff ff ff 01"
+        ],
+        "fields": {
+          "market_name": "",
+          "owner_name": "",
+          "owner_guid": 21,
+          "market_id": -1
+        }
+      }
+    }
+  },
+  "12599": {
+    "message": "RiversideOwner",
+    "direction": "server_to_client",
+    "cases": {
+      "open": {
+        "body_hex": [
+          "08 01 12 06 53 75 70 70 6c 79 18 0a 20 02 28 14 30 3c 38 00 40 01 48 01",
+          "50 01 70 00 78 00 80 01 0a 88 01 0a a2 01 17 08 64 12 13 08 fd 11 10 81",
+          "80 80 80 10 18 00 20 02 28 80 9d 80 cc 06 b8 01 07 c0 01 0b cd 01 00 00",
+          "c0 3f d5 01 00 00 00 00 dd 01 00 00 00 c0"
+        ],
+        "fields": {
+          "has_market": true,
+          "market_name": "Supply",
+          "enabled": true,
+          "can_list": true,
+          "can_withdraw": true,
+          "market_id": 7,
+          "lots": [
+            {
+              "unit_price": 100,
+              "item": {
+                "data_id": 2301,
+                "guid": 4294967297,
+                "bind_flag": 0,
+                "stack_count": 2,
+                "create_time": 1770000000
+              }
+            }
+          ],
+          "deal_tax": 10,
+          "slots": 2,
+          "quota_used": 20,
+          "quota_max": 60,
+          "delegated": false,
+          "scene_class": 11,
+          "x": 1.5,
+          "y": 0.0,
+          "z": -2.0,
+          "fee_currency": 0,
+          "fee_count": 0,
+          "listing_tax": 10,
+          "sale_tax": 10
+        }
+      },
+      "closed": {
+        "body_hex": [
+          "08 00 12 00 18 0a 20 02 28 14 30 3c 38 00 40 00 48 00 50 00 70 00 78 00",
+          "80 01 0a 88 01 0a c0 01 0b cd 01 00 00 c0 3f d5 01 00 00 00 00 dd 01 00",
+          "00 00 c0"
+        ],
+        "fields": {
+          "has_market": false,
+          "market_name": "",
+          "enabled": false,
+          "can_list": false,
+          "can_withdraw": false,
+          "deal_tax": 10,
+          "slots": 2,
+          "quota_used": 20,
+          "quota_max": 60,
+          "delegated": false,
+          "scene_class": 11,
+          "x": 1.5,
+          "y": 0.0,
+          "z": -2.0,
+          "fee_currency": 0,
+          "fee_count": 0,
+          "listing_tax": 10,
+          "sale_tax": 10
+        }
+      }
+    }
   }
 }

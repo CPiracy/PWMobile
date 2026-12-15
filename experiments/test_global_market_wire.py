@@ -1,13 +1,27 @@
 import unittest
 
+from global_market import Lot, Market, MarketProfile
 from global_market_wire import (
     BUY_MARKET_ITEM, CLOSE_MARKET, GET_MARKET, OPEN_MARKET, RESERVE_MARKET_ITEM, RETURN_MARKET_ITEM,
-    market_arguments, market_lot_message,
+    closed_market_message, market_arguments, market_lot_message, own_market_message, public_market_message,
 )
 from global_wire import blob, integer, scalar_fields
+from protocol.examples import example_body
 
 
 class MarketWireTest(unittest.TestCase):
+    def test_visitor_and_owner_receive_distinct_open_and_closed_snapshots(self):
+        lab = MarketProfile({}, 2, 10, 10, {})
+        stall = Market(7, 21, "Supply", 40, 60)
+        lots = [Lot(1, 7, 912, 2301, 2, 100, 2, 20, 1770000000)]
+        pos = (1.5, 0.0, -2.0)
+        self.assertEqual(public_market_message(stall, "Seller", lab, 11, pos, lots), example_body(10486, "visit"))
+        self.assertEqual(closed_market_message(21), example_body(10486, "closed"))
+        self.assertEqual(own_market_message(stall, 40, 60, lab, 11, pos, lots, available=True),
+                         example_body(12599, "open"))
+        self.assertEqual(own_market_message(None, 40, 60, lab, 11, pos, [], available=False),
+                         example_body(12599, "closed"))
+
     def test_requests_keep_market_lot_and_source_guids_distinct(self):
         cases = (
             (OPEN_MARKET, blob(1, b"Field Supplies"), ("Field Supplies",)),

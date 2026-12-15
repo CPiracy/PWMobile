@@ -139,12 +139,21 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
         box = bag.reward_box
         for item in box.choices:
             yield {"name": f"Box {box.item_id}", "item_id": item, "requires": [box.item_id]}
-    unlocked = set()
+    tracked = {key for mission in missions.values() if mission.copy_scene
+               for key in mission.copy_scene.excluded_missions}
+    histories = {}
     role = {"level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for mission in missions.values():
         copy = mission.copy_scene
-        available = (mission.mission_id in manifest.get("available_missions", [])
-                     and (not mission.prerequisites or not unlocked.isdisjoint(mission.prerequisites))
+        paths = {frozenset()}
+        if mission.prerequisites:
+            paths = {path for key in mission.prerequisites for path in histories.get(key, ())}
+        name = f"Mission {mission.mission_id}"
+        if copy and copy.excluded_missions and paths:
+            paths = {path for path in paths if path.isdisjoint(copy.excluded_missions)}
+            if not paths:
+                name += f" (all prerequisite paths conflict with {copy.excluded_missions})"
+        available = (bool(paths) and mission.mission_id in manifest.get("available_missions", [])
                      and (not mission.start_professions or role["profession"] in mission.start_professions)
                      and (not mission.client_accept or mission.client_accept.admits(role))
                      and (not copy or (role["level"] >= copy.min_level and role["profession"] == copy.profession)))
@@ -152,7 +161,6 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
             key = mission.scene_class, mission.loot.npc_data_id
             count = victories[key, None] + victories[key, mission.mission_id]
             available = count * mission.loot.per_defeat >= mission.loot.count
-        name = f"Mission {mission.mission_id}"
         rewards = Counter()
         for item, quantity in mission.items:
             rewards[item] += quantity
@@ -164,7 +172,9 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
                 available = False
                 name += f" (requires {slots} bag slots, has {bag.slots})"
         if available:
-            unlocked.add(mission.mission_id)
+            if mission.mission_id in tracked:
+                paths = {path | {mission.mission_id} for path in paths}
+            histories[mission.mission_id] = paths
         for item, quantity in rewards.items():
             yield {"name": name, "item_id": item, "available": available}
             if available:

@@ -197,6 +197,29 @@ class AuditLootTest(unittest.TestCase):
                     self.assertEqual([row["item_id"] for row in json.loads(output.read_text())
                                       if row["status"] == "reachable"], allowed)
 
+    def test_copy_exclusions_apply_only_to_the_chosen_predecessor_chain(self):
+        intro = {"scene_class": 11, "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 2},
+                 "prerequisite_id": None, "action": {"complete_on_accept": True}}
+        quests = [intro | {"mission_id": key} for key in (101, 102)]
+        quests.append({"scene_class": 11, "mission_id": 103, "npc": intro["npc"],
+                       "action": intro["action"], "prerequisite_any_of": [101, 102]})
+        for key, excluded in ((104, [101]), (105, [102])):
+            quests.append({"scene_class": 11, "mission_id": key, "npc": intro["npc"],
+                           "action": {"copy_scene": {"scene_class": key, "min_level": 30,
+                                                     "profession": 3, "excluded_missions": excluded}},
+                           "items": [{"item_id": key, "quantity": 1}]})
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for branches, expected in (([101], []), ([102], [104]), ([101, 102], [104])):
+                with self.subTest(branches=branches):
+                    manifest = {"catalog": {"104": "Gem", "105": "Seal"}, "available_targets": [],
+                                "available_missions": branches + [103, 104, 105], "level": 30, "profession": 3}
+                    report({"targets": []}, manifest, output, missions=quests)
+                    rows = json.loads(output.read_text())
+                    self.assertEqual([r["item_id"] for r in rows if r["status"] == "reachable"], expected)
+                    if expected:
+                        self.assertIn("conflict with (102,)", rows[1]["reason"])
+
     def test_mission_copy_uses_its_own_level_and_profession(self):
         quest = {"scene_class": 11, "mission_id": 321,
                  "npc": {"data_id": 5657, "position": [0, 0, 0], "radius": 2},

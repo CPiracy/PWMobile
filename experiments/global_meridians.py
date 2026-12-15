@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from sqlite3 import IntegrityError
 
-from global_inventory import positive_item_integer, spend_material
+from global_inventory import AUTO_USE_RANK_ONE, positive_item_integer, spend_material
 from global_wire import blob, integer, scalar_fields
 
 
@@ -55,6 +55,13 @@ MANUAL_LEARNING_SCHEMA = """
 
 
 @dataclass(frozen=True)
+class RankOneSalvage:
+    book_id: int
+    reserve: int
+    reward_id: int
+
+
+@dataclass(frozen=True)
 class MeridianProfile:
     manual_id: int
     manual_level: int
@@ -65,6 +72,7 @@ class MeridianProfile:
     learn_material_id: int | None = None
     page_item_id: int | None = None
     page_salvage: tuple[int, int] | None = None
+    rank_one_salvage: RankOneSalvage | None = None
     node_luck_bonuses: dict[int, int] = field(default_factory=dict)
     node_critical_bonuses: dict[int, int] = field(default_factory=dict)
 
@@ -88,7 +96,8 @@ def parse_profile(raw, bag):
     if raw is None:
         return None
     numeric = {"manual_id", "manual_level", "min_role_level", "material_id"}
-    if (not isinstance(raw, dict) or raw.keys() - {"upgrade_cost", "learn_material_id", "page_item_id", "page_salvage"} != numeric | {"nodes"}
+    optional = {"upgrade_cost", "learn_material_id", "page_item_id", "page_salvage", "rank_one_salvage"}
+    if (not isinstance(raw, dict) or raw.keys() - optional != numeric | {"nodes"}
             or not all(positive_item_integer(raw[key]) for key in numeric)
             or bag is None or raw["material_id"] not in bag.items
             or not isinstance(raw["nodes"], list) or not raw["nodes"]):
@@ -98,6 +107,19 @@ def parse_profile(raw, bag):
         if (not positive_item_integer(page) or page not in bag.items or page == raw["material_id"]
                 or raw["manual_level"] != 1 or {"upgrade_cost", "learn_material_id"} & raw.keys()):
             raise ValueError("Manual pages require a distinct item and replace the old learning and upgrade costs")
+    if "rank_one_salvage" in raw:
+        rule = raw["rank_one_salvage"]
+        if (not isinstance(rule, dict) or rule.keys() != {"book_id", "reserve", "reward_id"}
+                or not all(map(positive_item_integer, rule.values()))):
+            raise ValueError("Rank one salvage needs a book, reserve and reward")
+        salvage = RankOneSalvage(**rule)
+        book = bag.items.get(salvage.book_id)
+        if (book is None or book.max_stack != 1 or book.auto_use_category not in (None, AUTO_USE_RANK_ONE)
+                or salvage.reward_id not in bag.items or salvage.reward_id == salvage.book_id
+                or {salvage.book_id, salvage.reward_id} & {raw["material_id"], raw.get("page_item_id"),
+                                                          raw.get("learn_material_id")}):
+            raise ValueError("Rank one salvage requires distinct book and reward items")
+        raw = raw | {"rank_one_salvage": salvage}
     if "page_salvage" in raw:
         reward = raw["page_salvage"]
         if ("page_item_id" not in raw or not isinstance(reward, dict) or reward.keys() != {"item_id", "quantity"}

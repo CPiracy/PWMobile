@@ -135,7 +135,7 @@ from global_homestead import (
 )
 from global_inventory import (
     AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_BOUNTY, AUTO_USE_CONTRIBUTION, AUTO_USE_DRAGON_TREASURE,
-    AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_MANUAL_PAGES,
+    AUTO_USE_HONOR, AUTO_USE_INGOTS, AUTO_USE_MANUAL_PAGES, AUTO_USE_RANK_ONE,
     AUTO_USE_REPUTATION, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
@@ -6618,8 +6618,13 @@ class GameHandler(BaseRequestHandler):
         study_changed = False
         temper_changed = False
         pages_changed = False
-        recycled_pages = 0
+        salvage_rewards = {}
         manual = self.server.meridians
+        books = manual.rank_one_salvage if manual and AUTO_USE_RANK_ONE in categories else None
+        if books and (role["level"] < manual.min_role_level
+                      or not global_meridians.manual_level(database, role["id"], manual)):
+            books = None
+        retained = 0
         artifacts = self.server.artifacts
         contribution = None
         now = self.server.world.clock()
@@ -6628,6 +6633,14 @@ class GameHandler(BaseRequestHandler):
                 break
             item = self.server.bag.items.get(stack.item_id)
             if not item or (item.auto_use_category is not None and item.auto_use_category not in categories):
+                continue
+            if books and stack.item_id == books.book_id:
+                if stack.bound and item.min_level <= role["level"] <= item.max_level:
+                    if retained < books.reserve:
+                        retained += 1
+                    else:
+                        slots.update(consume_item_stack(database, role["id"], slot, stack, 1))
+                        salvage_rewards[books.reward_id] = salvage_rewards.get(books.reward_id, 0) + 1
                 continue
             if manual and stack.item_id == manual.page_item_id:
                 if AUTO_USE_MANUAL_PAGES in categories:
@@ -6640,7 +6653,8 @@ class GameHandler(BaseRequestHandler):
                           and global_meridians.manual_level(database, role["id"], manual)
                           == len(global_meridians.PAGE_COSTS)):
                         slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
-                        recycled_pages += stack.quantity
+                        reward, count = manual.page_salvage
+                        salvage_rewards[reward] = salvage_rewards.get(reward, 0) + count * stack.quantity
                 continue
             if artifacts and stack.item_id in artifacts.temper:
                 if AUTO_USE_ARTIFACT_SHARDS in categories and item.min_level <= role["level"] <= item.max_level:
@@ -6705,9 +6719,7 @@ class GameHandler(BaseRequestHandler):
                 if balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
                     raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
-        if recycled_pages:
-            reward_id, per_page = manual.page_salvage
-            amount = recycled_pages * per_page
+        for reward_id, amount in salvage_rewards.items():
             if amount > MAX_ITEM_INTEGER:
                 raise sqlite3.IntegrityError("Manual salvage exceeds the item limit")
             added = add_items(database, role["id"], self.server.bag, reward_id, amount)

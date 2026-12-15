@@ -148,3 +148,62 @@ class ManualPagesTest(unittest.TestCase):
             client.send(10562, sort)
             self.replies(client)
             self.assertEqual(load_bag(db, role), rewards)
+
+    def test_sort_only_recycles_surplus_bound_rank_one_books_for_learned_manual(self):
+        profile = PROFILE | {"rank_one_salvage": {"book_id": 9552, "reserve": 3, "reward_id": 9523}}
+        bag = {"slots": 10, "items": BAG["items"] | {
+            "9552": {"max_stack": 1, "bound": True}, "9572": {"max_stack": 1, "bound": True},
+            "9523": {"max_stack": 99, "bound": True}}}
+        factory = partial(GlobalGameServer, meridians=profile)
+        with (self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
+            self.take(client, 10003)
+            role = self.create(client, "RankOne")
+            self.read_scene(client, role, config=meridians.MERIDIAN_CONFIG)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            for item, amount in [(9552, 6), (9572, 1), (9551, 30)]:
+                self.assertTrue(game.grant_item("local", role, item, amount))
+
+            def sort(category):
+                client.send(10562, integer(1, 0) + integer(2, 1) + integer(3, category) + integer(4, 0))
+                return dict(self.replies(client))
+
+            def books():
+                return sorted((s.item_id, s.quantity) for s in load_bag(db, role).values())
+
+            with db:
+                db.execute("UPDATE global_bag SET bound=0 WHERE character_id=? AND slot=0", (role,))
+            initial = books()
+            sort(16)
+            self.assertEqual(books(), initial)
+            with db:
+                db.execute("UPDATE global_role_stats SET level=99")
+            sort(16)
+            self.assertEqual(books(), initial)
+            self.assertIn(10236, sort(18))
+            client.send(12836, integer(1, 1) + integer(2, 1))
+            self.assertIn(10236, dict(self.replies(client)))
+            sort(18)
+            self.assertEqual(books(), [(9552, 1)] * 6 + [(9572, 1)])
+            db.execute("""CREATE TRIGGER reject_reward BEFORE INSERT ON global_bag
+                          WHEN NEW.item_id=9523 BEGIN SELECT RAISE(ABORT, 'reward rejected'); END""")
+            before = tuple(db.iterdump())
+            self.assertEqual(sort(16), {})
+            self.assertEqual(tuple(db.iterdump()), before)
+            db.execute("DROP TRIGGER reject_reward")
+            sort(16)
+            expected = [(9523, 2)] + [(9552, 1)] * 4 + [(9572, 1)]
+            self.assertEqual(books(), expected)
+            self.assertEqual([s.item_id for s in load_bag(db, role).values() if not s.bound], [9552])
+            sort(16)
+            self.assertEqual(books(), expected)
+
+    def test_reject_inconsistent_rank_one_salvage(self):
+        bag = parse_bag(BAG | {"items": BAG["items"] | {"9552": {"max_stack": 1, "bound": True},
+                                                         "9523": {"max_stack": 99, "bound": True}}})
+        rule = {"book_id": 9552, "reserve": 3, "reward_id": 9523}
+        for change in ({"reserve": 0}, {"reserve": True}, {"reward_id": 9552}, {"book_id": 9551},
+                       {"reward_id": 9551}, {"book_id": 777}, {"reward_id": 888}, {"book_id": 9523}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse_profile(PROFILE | {"rank_one_salvage": rule | change}, bag)

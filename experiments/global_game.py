@@ -130,7 +130,7 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_SILVER,
+    AUTO_USE_INGOTS, AUTO_USE_SILVER,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -6349,23 +6349,8 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None:
                     return
-                if AUTO_USE_SILVER in categories and SILVER_COIN in self.server.wallet_defaults:
-                    silver = wallet_balance(database, self.role_id, SILVER_COIN,
-                                            self.server.wallet_defaults[SILVER_COIN])
-                    for slot, stack in load_bag(database, self.role_id).items():
-                        item = self.server.bag.items.get(stack.item_id)
-                        if not item or not item.wallet_credit or item.wallet_credit[0] != SILVER_COIN:
-                            continue
-                        if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
-                            continue
-                        silver += item.wallet_credit[1] * stack.quantity
-                        if silver > MAX_BALANCE:
-                            database.rollback()
-                            return
-                        slots.update(consume_item_stack(database, self.role_id, slot, stack, stack.quantity))
-                    if slots:
-                        save_wallet_balance(database, self.role_id, SILVER_COIN, silver)
-                        balances[SILVER_COIN] = silver
+                if categories:
+                    slots, balances = self.use_sort_currencies(database, role, categories)
                 slots.update(sort_bag(database, self.role_id))
         except sqlite3.Error as error:
             record("game_bag_sort_failed", role_id=self.role_id, reason=type(error).__name__)
@@ -6374,6 +6359,42 @@ class GameHandler(BaseRequestHandler):
         if balances:
             self.publish_wallet(balances)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
+
+    def use_sort_currencies(self, database, role, categories):
+        """Redeem eligible stacks in the caller's backpack transaction.
+
+        Args:
+            database: Connection holding the inventory write lock.
+            role: Owner of the bag and wallet.
+            categories: Validated automatic use selections.
+
+        Returns:
+            Cleared slots and final balances for affected currencies.
+
+        Raises:
+            sqlite3.IntegrityError: A credit would exceed the balance limit.
+        """
+        mapping = {AUTO_USE_SILVER: SILVER_COIN, AUTO_USE_INGOTS: SILVER_INGOTS}
+        selected = {mapping[key] for key in categories}
+        slots = {}
+        balances = {}
+        for slot, stack in load_bag(database, role["id"]).items():
+            item = self.server.bag.items.get(stack.item_id)
+            if not item or not item.wallet_credit or item.wallet_credit[0] not in selected:
+                continue
+            if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
+                continue
+            currency, amount = item.wallet_credit
+            if currency not in balances:
+                balances[currency] = wallet_balance(database, role["id"], currency,
+                                                     self.server.wallet_defaults[currency])
+            balances[currency] += amount * stack.quantity
+            if balances[currency] > MAX_BALANCE:
+                raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
+            slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
+        for currency, balance in balances.items():
+            save_wallet_balance(database, role["id"], currency, balance)
+        return slots, balances
 
     def merge_bag_item(self, payload):
         """Merge the selected stack with a compatible stack owned by this role.

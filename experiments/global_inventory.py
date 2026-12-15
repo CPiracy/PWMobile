@@ -15,6 +15,7 @@ UPDATE_ITEM = 10408
 RESIZE_BAG = 11606
 SORT_BAG = 10562
 AUTO_USE_SILVER = 1
+AUTO_USE_INGOTS = 13
 MERGE_ITEM = 12172
 USE_ITEM = 10894
 OPEN_REWARD_BOX = 10598
@@ -445,14 +446,13 @@ def backpack_sort_categories(payload):
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
     except (IndexError, ValueError):
         return None
-    values = dict(fields)
-    if (len(fields) != len(values) or values.get(1) != BACKPACK or values.get(2) != 1
-            or values.get(4) not in (0, 2**64 - 1)):
+    categories = {value for field, value in fields if field == 3}
+    options = {field: value for field, value in fields if field != 3}
+    if (len(fields) != len(categories) + len(options) or options.get(1) != BACKPACK
+            or options.get(2) != 1 or options.get(4) not in (0, 2**64 - 1)
+            or not categories <= {AUTO_USE_SILVER, AUTO_USE_INGOTS}):
         return None
-    if 3 not in values:
-        return ()
-    if values[3] == AUTO_USE_SILVER:
-        return (AUTO_USE_SILVER,)
+    return categories
 
 
 def sort_bag(database, role_id):

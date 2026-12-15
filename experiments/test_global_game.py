@@ -11892,6 +11892,39 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([tuple(r) for r in db.execute(
                     "SELECT slot, item_id, quantity FROM global_bag")], [(0, 511, 2)])
 
+    def test_sort_credits_silver_and_ingots_together_or_neither(self):
+        """Roll back every selected category on a failed second credit."""
+        request = example_body(10562, "sort_silver_and_ingots")
+        with (self.serve(bag=self.currency_items_from_tables()) as (web, game),
+              self.connect(game, self.ticket(web, TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "SilverMint")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 12432)
+            for item, count in ((802, 2), (512, 3)):
+                self.assertTrue(game.grant_item("local", role, item, count))
+                self.take(client, 10408)
+            with closing(web.connect()) as db:
+                db.execute("""CREATE TRIGGER reject_ingots BEFORE INSERT ON global_wallet
+                              WHEN NEW.currency_type = 3 BEGIN SELECT RAISE(FAIL, 'test second credit'); END""")
+                client.send(10562, request)
+                self.flush_commands(client)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM global_wallet").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT SUM(quantity) FROM global_bag").fetchone()[0], 5)
+                db.execute("DROP TRIGGER reject_ingots")
+                for invalid in (request + integer(3, 1), request + integer(3, 999)):
+                    client.send(10562, invalid)
+                    self.flush_commands(client)
+                client.send(10562, request)
+                self.assertEqual([self.take(client, 10408)[2] for _ in range(2)], [0, 1])
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 20000, 13: 294})
+                client.send(10562, request)
+                self.flush_commands(client)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+                self.assertEqual(dict(db.execute("SELECT currency_type, balance FROM global_wallet")), {0: 20000, 3: 294})
+
     def test_currency_items_use_their_source_wallet_fields_and_survive_reconnect(self):
         bag = self.currency_items_from_tables()
         amounts = {511: (11, 1000), 545: (12, 1), 512: (13, 98), 549: (51, 20)}

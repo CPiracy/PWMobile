@@ -20,6 +20,7 @@ from time import monotonic, time, time_ns
 import global_achievements
 import global_auction
 import global_auto_sell
+import global_study_bag
 import global_resale
 import global_battle_standings
 import global_bigworld_chat
@@ -1849,6 +1850,7 @@ class BackpackSort:
     reputation: bytes | None = None
     pneuma: dict[int | None, bytes] = field(default_factory=dict)
     runes: bytes | None = None
+    study: bytes | None = None
     kitbag_slots: dict = field(default_factory=dict)
 
 
@@ -5393,6 +5395,7 @@ class GameHandler(BaseRequestHandler):
             database.execute("BEGIN")
             slots = load_bag(database, self.role_id)
             preferences = global_auto_sell.settings(database, self.role_id)
+            study = global_study_bag.snapshot(database, self.role_id)
             equipment = load_equipment(database, self.role_id)
             refinement_levels = self.refinement_levels(chain(slots.values(), equipment.values()), database=database)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
@@ -5426,6 +5429,8 @@ class GameHandler(BaseRequestHandler):
                 self.publish_depot_slot(slot, stack)
         if depot_flags is not None:
             self.reply(SYNC_DEPOT_FLAGS, depot_flags)
+        if study:
+            self.reply(global_study_bag.SYNC, study)
         for preference in preferences.values():
             self.reply(global_auto_sell.SAVED, preference)
         if buyback is not None:
@@ -6542,6 +6547,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet(result.balances, contribution=result.contribution, pills=result.pills)
         if result.reputation is not None:
             self.reply(global_reputation.SYNC, result.reputation)
+        if result.study is not None:
+            self.reply(global_study_bag.SYNC, result.study)
         if result.runes is not None:
             self.reply(global_card_formation.SYNC_CARD, result.runes)
         for update in result.pneuma.values():
@@ -6603,11 +6610,20 @@ class GameHandler(BaseRequestHandler):
         slots, balances = result.slots, result.balances
         formation = self.server.card_formation
         runes_changed = False
+        study_changed = False
         contribution = None
         now = self.server.world.clock()
         for slot, stack in load_bag(database, role["id"]).items():
+            if len(slots) == SORT_AUTO_USE_SLOT_LIMIT:
+                break
             item = self.server.bag.items.get(stack.item_id)
             if not item or (item.auto_use_category is not None and item.auto_use_category not in categories):
+                continue
+            if item.auto_use_category == global_study_bag.CATEGORY:
+                count = global_study_bag.store(database, role, item, stack)
+                if count:
+                    slots.update(consume_item_stack(database, role["id"], slot, stack, count))
+                    study_changed = True
                 continue
             is_contribution = (item.restore_resource == "contribution" and AUTO_USE_CONTRIBUTION in categories
                                and self.server.starting_contribution is not None)
@@ -6659,8 +6675,8 @@ class GameHandler(BaseRequestHandler):
                 if balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
                     raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
-            if len(slots) == SORT_AUTO_USE_SLOT_LIMIT:
-                break
+        if study_changed:
+            result.study = global_study_bag.snapshot(database, role["id"])
         if runes_changed:
             result.runes = formation.snapshot(database)
         if contribution is not None:
@@ -10507,6 +10523,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
                 database.execute(global_auto_sell.SCHEMA)
+                database.execute(global_study_bag.SCHEMA)
                 if self.constellation is not None:
                     global_constellation.initialize_slots(database)
                     if self.constellation.star_shift is not None:

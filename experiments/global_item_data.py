@@ -3,6 +3,7 @@
 import csv
 from dataclasses import replace
 
+import global_study_bag
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
 from global_inventory import (
@@ -108,9 +109,15 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         and (use["UseParamB"], use.get("UseParamC"), use.get("UseParamD")) == ("0", "1", "1")
         and 3001 <= int(use["UseParamA"]) <= 3006
     }
+    study = {
+        key for key, use in uses.items()
+        if int(key) in global_study_bag.MATERIALS and use.get("NeatenAutoUseType") == str(global_study_bag.CATEGORY)
+        and (use["ScriptId"], use["IsSkillUse"], use["CoolDownId"]) == ("-1", "-1", "-1")
+    }
     usable = {
         key: use for key, use in uses.items()
-        if use["ConsumeFlag"] == "1" and (use["IsSkillUse"] == "0" or key in posters or key in exp_runes)
+        if use["ConsumeFlag"] == "1" and (use["IsSkillUse"] == "0" or key in posters or key in exp_runes or key in study)
+        and (use.get("NeatenAutoUseType") != str(global_study_bag.CATEGORY) or key in study)
         and (common[key]["CanUse"], common[key]["NeedXiuZhenLv"], common[key]["IsSeasonLimit"],
              common[key]["ProfessionRequire"], common[key]["SexReq"]) == ("1", "-1", "0", "-1", "-1")
     }
@@ -203,6 +210,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
             table_effects[int(key)] = {"restore_resource": resource, "restore_amount": amount,
                                        "can_batch_use": row.get("IsCanBatchUse") == "1"}
+        elif key in usable and key in study:
+            item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         elif key in usable and key in exp_runes:
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
             table_effects[int(key)] = {"exp_rune_card": exp_runes[key], "can_batch_use": row.get("IsCanBatchUse") == "1"}

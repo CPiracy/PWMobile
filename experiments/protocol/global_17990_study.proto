@@ -1,0 +1,8 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+message StudyBag {
+  repeated int32 item_ids = 1;
+  repeated int32 quantities = 2;
+}

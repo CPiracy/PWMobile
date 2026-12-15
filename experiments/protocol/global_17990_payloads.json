@@ -1,4 +1,14 @@
 {
+  "12092": {
+    "message": "StudyBag",
+    "direction": "server_to_client",
+    "cases": {
+      "two_materials": {
+        "body_hex": ["08 9c 4a 08 bd 4a 10 9f 8d 06 10 03"],
+        "fields": {"item_ids": [9500, 9533], "quantities": [99999, 3]}
+      }
+    }
+  },
   "12453": {
     "message": "AutoSellSwitch",
     "direction": "client_to_server",
@@ -746,6 +756,10 @@
       "sort_silver_and_ingots": {
         "body_hex": ["08 00 10 01 18 0d 18 01 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [13, 1], "auto_sell_type": 0}
+      },
+      "sort_study_materials": {
+        "body_hex": ["08 00 10 01 18 09 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [9], "auto_sell_type": 0}
       },
       "sort_exp_runes": {
         "body_hex": ["08 00 10 01 18 07 20 00"],

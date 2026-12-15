@@ -7,6 +7,7 @@ from itertools import chain
 from sqlite3 import IntegrityError
 
 import global_resale
+import global_study_bag
 from global_chat_frames import CHAT_FRAME_ITEM
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin
 from global_wire import blob, integer, scalar_fields
@@ -491,7 +492,7 @@ def backpack_sort_request(payload):
             or not categories <= {AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_CONTRIBUTION,
                                    AUTO_USE_HONOR, AUTO_USE_LOW_GRADE_SHARDS, AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
                                    AUTO_USE_DRAGON_TREASURE, AUTO_USE_REPUTATION, AUTO_USE_INGOTS,
-                                   AUTO_USE_A_SHARDS}):
+                                   AUTO_USE_A_SHARDS, global_study_bag.CATEGORY}):
         return None
     return categories, options[4] == 1
 

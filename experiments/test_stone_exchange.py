@@ -59,6 +59,23 @@ class StoneExchangeTest(unittest.TestCase):
             manifest["available_missions"] = []
             self.assertEqual(reachable(2), set())
 
+    def test_calendar_exchange_requires_two_claimed_posters(self):
+        manifest = {"catalog": {str(k): str(k) for k in BAG.items}, "available_targets": [], "level": 55}
+        calendar = {"starts_at": 86400, "rewards": [{"item_id": 1257, "quantity": 1}] * 2}
+        gift = {"rewards": [{"items": [{"item_id": 1257, "quantity": 1}]}]}
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for visits, expected in (([86400, 86401], False), ([86400, 172800], True)):
+                with self.subTest(visits=visits):
+                    report({"targets": []}, manifest | {"visit_times": visits}, output,
+                           bag=BAG, exchange=PROFILE, daily_sign_in=calendar)
+                    stone = next(row for row in json.loads(output.read_text()) if row["item_id"] == 2033)
+                    self.assertEqual(stone["status"] == "reachable", expected)
+            report({"targets": []}, manifest | {"visit_times": [86400, 172800]}, output,
+                   bag=BAG, exchange=PROFILE, new_server_gift=gift)
+            stone = next(row for row in json.loads(output.read_text()) if row["item_id"] == 2033)
+            self.assertEqual(stone["status"], "missing")
+
     def test_existing_daily_purchases_keep_their_hero_limit(self):
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE global_exchange_counts(character_id, day, purchased, PRIMARY KEY(character_id, day))")

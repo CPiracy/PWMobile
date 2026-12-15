@@ -102,6 +102,54 @@ class AuditLootTest(unittest.TestCase):
                                "available_missions": [321], "profession": profession, "level": level}
                     self.assertEqual(report({"targets": []}, profile, output, missions=quest), status)
 
+    def test_calendar_sources_follow_visit_days_and_gift_reset(self):
+        manifest = {"catalog": {"1": "First", "2": "Next", "3": "Gift", "4": "Last"},
+                    "available_targets": []}
+        bag = {"slots": 4, "items": {key: {"bound": True, "max_stack": 10} for key in manifest["catalog"]}}
+        start = 86400
+        reset = start + 3600
+        calendar = {"starts_at": start, "rewards": [{"item_id": 1, "quantity": 1},
+                                                    {"item_id": 2, "quantity": 2}]}
+        gifts = {"utc_offset_minutes": 180, "rewards": [
+            {"items": [{"item_id": 3, "quantity": 1}], "silver": 99},
+            {"items": [{"item_id": 4, "quantity": 1}]}]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def check(visits, expected):
+                code = report({"targets": []}, manifest | {"visit_times": visits}, output,
+                              bag=bag, daily_sign_in=calendar, new_server_gift=gifts)
+                self.assertEqual(code, int(len(expected) != 4))
+                rows = json.loads(output.read_text())
+                self.assertEqual([row["item_id"] for row in rows if row["status"] == "reachable"], expected)
+                return rows
+
+            check([], [])
+            check([start - 1], [3])
+            check([start, reset - 1], [1, 3])
+            check([start, reset], [1, 3, 4])
+            rows = check([start, reset, start + 86400], [1, 2, 3, 4])
+            self.assertIn("Sign-in day 2", rows[1]["reason"])
+            self.assertIn("Gift 2", rows[3]["reason"])
+            check([start + 86400], [2, 3])
+            check([start + 172800], [3])
+            for visits in ([True], [-1], [start, start - 1], "now"):
+                with self.subTest(visits=visits), self.assertRaises(ValueError):
+                    check(visits, [])
+
+    def test_failed_gift_cannot_unlock_later_bundles_or_leak_one_item(self):
+        manifest = {"catalog": {"1": "A", "2": "B", "3": "C"}, "available_targets": [],
+                    "visit_times": [86400, 172800]}
+        bag = {"slots": 1, "items": {key: {"bound": True, "max_stack": 1} for key in manifest["catalog"]}}
+        gifts = {"rewards": [{"items": [{"item_id": 1, "quantity": 1}, {"item_id": 2, "quantity": 1}]},
+                             {"items": [{"item_id": 3, "quantity": 1}]}]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            self.assertEqual(report({"targets": []}, manifest, output, bag=bag, new_server_gift=gifts), 1)
+            rows = json.loads(output.read_text())
+            self.assertEqual([r["status"] for r in rows], ["missing"] * 3)
+            self.assertIn("Gift 1", rows[0]["reason"])
+
     def test_from_start_gather_make_byproduct_and_hero_exchange(self):
         manifest = {"catalog": {"1": "Herb", "2": "Tea", "3": "Residue", "4": "Prize"},
                     "available_targets": [], "available_gather_points": [[592, 7, 0]], "level": 9}

@@ -2,20 +2,24 @@
 
 import argparse
 from collections import Counter
+from contextlib import closing
 from graphlib import TopologicalSorter
 import json
 from math import dist
 from pathlib import Path
+import sqlite3
 
 from global_combat import VictoryDropPool, parse_combat
 from global_craft import COOKING, parse_craft
+from global_daily_sign_in import parse_daily_sign_in
 from global_exchange import HERO_OFFER, parse_exchange
 from global_game import load_scene, valid_position
 from global_ground_items import PICKUP_RADIUS
-from global_inventory import parse_bag
+from global_inventory import BAG_SCHEMA, load_bag, parse_bag
 from global_item_data import backpack_from_tables
 from global_missions import parse_missions
-from global_shop import parse_shop
+from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
+from global_shop import SILVER_COIN, WALLET_SCHEMA, parse_shop
 from loot_reachability import audit
 
 
@@ -57,6 +61,51 @@ def _exchange_sources(daily, bag, item, level, *, quantity=None):
         if quantity is None or quantity >= units:
             yield {"name": f"Exchange {key} via {units} units of {item}",
                    "item_id": offer.item_id, "requires": [item]}
+
+
+def _calendar_sources(manifest, bag, calendar, gift, daily):
+    """Replay independent login tracks with fresh bags and no catch-up claims."""
+    visits = manifest.get("visit_times", [])
+    if (not isinstance(visits, list) or any(type(t) is not int or not 0 <= t < 2**53 for t in visits)
+            or visits != sorted(visits)):
+        raise ValueError("visit_times must contain chronological Unix timestamps in seconds")
+    with closing(sqlite3.connect(":memory:")) as database:
+        database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
+        database.execute("INSERT INTO global_roles VALUES (1), (2)")
+        database.execute(BAG_SCHEMA)
+        database.execute(WALLET_SCHEMA)
+        database.commit()
+        if calendar:
+            calendar.create_schema(database)
+            for now in visits:
+                day = calendar.day(now)
+                if calendar.can_claim(day, day, calendar.claims(database, 1), 0):
+                    with database:
+                        calendar.grant(database, 1, bag, day, claimed_on=day, starting_silver=0)
+            claimed = calendar.claims(database, 1)
+            for day, reward in enumerate(calendar.rewards, 1):
+                if reward.item_id:
+                    yield {"name": f"Sign-in day {day}", "item_id": reward.item_id, "available": day in claimed}
+        if gift:
+            database.execute(GIFT_SCHEMA)
+            count = 0
+            for now in visits:
+                with database:
+                    if gift.claim(database, 2, gift.day(now), bag, 0) is not None:
+                        count += 1
+            for index, bundle in enumerate(gift.rewards, 1):
+                for item, _ in bundle:
+                    if item != SILVER_COIN:
+                        yield {"name": f"Gift {index}", "item_id": item, "available": index <= count}
+        if daily:
+            for role_id, track in ((1, "Sign-in"), (2, "Gift")):
+                quantities = Counter()
+                for stack in load_bag(database, role_id).values():
+                    quantities[stack.item_id] += stack.quantity
+                for item, quantity in quantities.items():
+                    routes = _exchange_sources(daily, bag, item, manifest.get("level", 1), quantity=quantity)
+                    for route in routes:
+                        yield route | {"name": f"{track} inventory: {route['name']}"}
 
 
 def _profile_sources(manifest, bag, missions, shop, victories, daily):
@@ -137,7 +186,7 @@ def _start_targets(scene, combat, manifest, bag, missions):
 
 
 def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None,
-           start_scene=None):
+           start_scene=None, daily_sign_in=False, new_server_gift=None):
     """Check declared noncombat routes and rewards of explicitly accessible targets.
 
     Returns:
@@ -156,7 +205,11 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
         active, victories = _start_targets(start_scene, combat, manifest, bag, missions)
     if bag and (difference := catalog.keys() ^ bag.items.keys()):
         raise ValueError(f"Catalog differs from bag for items {sorted(difference)}")
+    calendar = parse_daily_sign_in(daily_sign_in, bag)
+    gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     daily = parse_exchange(exchange, bag)
+    if calendar or gift:
+        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily))
     sources.extend(_profile_sources(manifest, bag, missions, shop, victories, daily))
     if craft is not None:
         sources.extend(_craft_sources(manifest, parse_craft(craft, bag)))
@@ -200,9 +253,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("combat", "manifest", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    optional = ("bag", "missions", "shop", "craft", "exchange")
+    optional = ("bag", "missions", "shop", "craft", "exchange", "daily_sign_in", "new_server_gift")
     for name in optional:
-        parser.add_argument("--" + name, type=Path)
+        parser.add_argument("--" + name.replace("_", "-"), type=Path)
     parser.add_argument("--start-scene", type=Path)
     parser.add_argument("--item-tables", type=Path)
     args = parser.parse_args()

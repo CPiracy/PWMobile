@@ -756,6 +756,48 @@
       }
     }
   },
+  "10086": {
+    "message": "OpenFairyRoster",
+    "direction": "client_to_server",
+    "cases": {
+      "open": {"body_hex": [""], "fields": {}}
+    }
+  },
+  "11280": {
+    "message": "SelectBattleFairy",
+    "direction": "client_to_server",
+    "cases": {
+      "fight": {
+        "body_hex": ["08 dc 48"],
+        "fields": {"guid": 9308}
+      },
+      "recall": {
+        "body_hex": ["08 ff ff ff ff ff ff ff ff ff 01"],
+        "fields": {"guid": 18446744073709551615}
+      }
+    }
+  },
+  "12828": {
+    "message": "FairyCapacity",
+    "direction": "server_to_client",
+    "cases": {
+      "four_slots": {"body_hex": ["08 04"], "fields": {"size": 4}}
+    }
+  },
+  "11906": {
+    "message": "BattleFairy",
+    "direction": "server_to_client",
+    "cases": {
+      "fighting": {
+        "body_hex": ["08 dc 48 15 00 00 80 3f 18 01 20 00"],
+        "fields": {"guid": 9308, "hp_rate": 1.0, "level": 1, "solution_id": 0}
+      },
+      "recalled": {
+        "body_hex": ["08 ff ff ff ff ff ff ff ff ff 01 15 00 00 00 00 18 00 20 00"],
+        "fields": {"guid": 18446744073709551615, "hp_rate": 0.0, "level": 0, "solution_id": 0}
+      }
+    }
+  },
   "10053": {
     "message": "FairyLearnSkill",
     "direction": "client_to_server",

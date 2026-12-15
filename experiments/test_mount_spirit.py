@@ -109,8 +109,13 @@ class MountSpiritTest(unittest.TestCase):
             self.assertNotIn(10397, dict(self.replies(client)))
             client.send(10276, integer(1, 1))
             self.replies(client)
-            client.send(10086)
-            self.assertEqual(list(scalar_fields(dict(self.replies(client))[10397])), [(3, 1)])
+            client.send(10086, integer(1, 1))
+            self.assertTrue({12828, 10397, 11906}.isdisjoint(dict(self.replies(client))))
+            client.send(10086, example_body(10086, "open"))
+            initial = dict(self.replies(client))
+            self.assertEqual(initial[12828], example_body(12828, "four_slots"))
+            self.assertEqual(initial[11906], example_body(11906, "recalled"))
+            self.assertEqual(list(scalar_fields(initial[10397])), [(3, 1)])
             for level in (29, 30):
                 with closing(web.connect()) as database, database:
                     database.execute("UPDATE global_role_stats SET level=? WHERE character_id=?", (level, role))
@@ -130,8 +135,8 @@ class MountSpiritTest(unittest.TestCase):
             guid = fairy[1]
             client.send(12895, MISSION)
             self.assertNotIn(10397, dict(self.replies(client)))
-            client.send(11280, integer(1, guid))
-            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[11906]))[1], guid)
+            client.send(11280, example_body(11280, "fight"))
+            self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "fighting"))
             for invalid in (b"", b"\x08\x80", integer(1, guid + 1), integer(1, NONE) * 2, integer(2, NONE)):
                 client.send(11280, invalid)
                 self.assertNotIn(11906, dict(self.replies(client)))
@@ -143,11 +148,11 @@ class MountSpiritTest(unittest.TestCase):
                 self.replies(client)
                 client.send(10276, integer(1, 1))
                 packets = dict(self.replies(client))
-                self.assertEqual(dict(scalar_fields(packets[11906]))[1], expected)
+                self.assertEqual(packets[11906], example_body(11906, "fighting" if expected == guid else "recalled"))
                 self.assertEqual(dict(scalar_fields(packets[10397])), roster)
                 if expected == guid:
-                    client.send(11280, integer(1, NONE))
-                    self.assertEqual(dict(scalar_fields(dict(self.replies(client))[11906]))[1], NONE)
+                    client.send(11280, example_body(11280, "recall"))
+                    self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "recalled"))
 
     def test_tracker_opens_only_for_eligible_characters(self):
         """Start the quest once on entry at level 30 without granting the reward."""

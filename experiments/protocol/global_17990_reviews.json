@@ -242,6 +242,14 @@
       "selected_hue_house_example": "local"
     }
   },
+  "10086": {
+    "criteria": ["76.2"],
+    "cases": {"open": "local"}
+  },
+  "11280": {
+    "criteria": ["76.2"],
+    "cases": {"fight": "local", "recall": "local"}
+  },
   "10053": {
     "criteria": [
       "76.2"

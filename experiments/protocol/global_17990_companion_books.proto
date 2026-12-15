@@ -39,6 +39,27 @@ message EidolonSelectionResult {
   optional uint64 companion_guid = 2;
 }
 
+// CG_ASK_SYN_FAIRY_PACK (10086).
+message OpenFairyRoster {}
+
+// CG_SET_BATTLE_FAIRY (11280).
+message SelectBattleFairy {
+  optional uint64 guid = 1;
+}
+
+// GC_RESIZE_FAIRY_PACK (12828).
+message FairyCapacity {
+  optional int32 size = 1;
+}
+
+// GC_UPDATE_BATTLE_FAIRY (11906).
+message BattleFairy {
+  optional uint64 guid = 1;
+  optional float hp_rate = 2;
+  optional int32 level = 3;
+  optional int32 solution_id = 4;
+}
+
 // GC_SYNC_FAIRY_PACK (10397), local quest reward profile.
 message FairyRoster {
   repeated int32 indices = 1 [packed = false];

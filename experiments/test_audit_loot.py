@@ -64,6 +64,44 @@ class AuditLootTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "5"):
                 check()
 
+    def test_available_mission_still_requires_profession_level_and_prior_turn_in(self):
+        quests = [{"scene_class": 11, "mission_id": 101, "npc": None, "start_professions": [4],
+                   "turn_in_on_interaction": True,
+                   "action": {"position": [1, 0, 0], "radius": 2, "requires_interaction": True},
+                   "items": [{"item_id": 1, "quantity": 1}]},
+                  {"scene_class": 11, "mission_id": 102, "npc": None, "prerequisite_id": 101,
+                   "client_accept": {"logic_id": 865, "min_level": 10, "profession": 4},
+                   "turn_in_on_interaction": True,
+                   "action": {"position": [2, 0, 0], "radius": 2, "requires_interaction": True},
+                   "items": [{"item_id": 2, "quantity": 1}]},
+                  {"scene_class": 11, "mission_id": 103, "npc": {"data_id": 12, "position": [1, 0, 0], "radius": 1},
+                   "action": {"complete_on_accept": True}, "items": [{"item_id": 3, "quantity": 1}]}]
+        manifest = {"catalog": {"1": "Start", "2": "Interaction", "3": "Follow-up"},
+                    "available_targets": [], "available_missions": [101, 102, 103]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for profession, level, allowed in ((None, 10, []), (1, 10, []), (4, 9, [1]), (4, 10, [1, 2, 3])):
+                with self.subTest(profession=profession, level=level):
+                    profile = manifest | {"profession": profession, "level": level}
+                    code = report({"targets": []}, profile, output, missions=quests)
+                    self.assertEqual(code, int(len(allowed) != 3))
+                    self.assertEqual([row["item_id"] for row in json.loads(output.read_text())
+                                      if row["status"] == "reachable"], allowed)
+
+    def test_mission_copy_uses_its_own_level_and_profession(self):
+        quest = {"scene_class": 11, "mission_id": 321,
+                 "npc": {"data_id": 5657, "position": [0, 0, 0], "radius": 2},
+                 "action": {"copy_scene": {"scene_class": 12, "min_level": 30,
+                                           "profession": 3, "excluded_missions": []}},
+                 "items": [{"item_id": 1, "quantity": 1}]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for profession, level, status in ((1, 30, 1), (3, 29, 1), (3, 30, 0)):
+                with self.subTest(profession=profession, level=level):
+                    profile = {"catalog": {"1": "Completion reward"}, "available_targets": [],
+                               "available_missions": [321], "profession": profession, "level": level}
+                    self.assertEqual(report({"targets": []}, profile, output, missions=quest), status)
+
     def test_from_start_gather_make_byproduct_and_hero_exchange(self):
         manifest = {"catalog": {"1": "Herb", "2": "Tea", "3": "Residue", "4": "Prize"},
                     "available_targets": [], "available_gather_points": [[592, 7, 0]], "level": 9}

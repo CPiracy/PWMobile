@@ -65,9 +65,14 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
         for item in box.choices:
             yield {"name": f"Box {box.item_id}", "item_id": item, "requires": [box.item_id]}
     unlocked = set()
+    role = {"level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for mission in missions.values():
-        available = mission.mission_id in manifest.get("available_missions", []) and (
-            not mission.prerequisites or not unlocked.isdisjoint(mission.prerequisites))
+        copy = mission.copy_scene
+        available = (mission.mission_id in manifest.get("available_missions", [])
+                     and (not mission.prerequisites or not unlocked.isdisjoint(mission.prerequisites))
+                     and (not mission.start_professions or role["profession"] in mission.start_professions)
+                     and (not mission.client_accept or mission.client_accept.admits(role))
+                     and (not copy or (role["level"] >= copy.min_level and role["profession"] == copy.profession)))
         if available and victories is not None and mission.loot:
             key = mission.scene_class, mission.loot.npc_data_id
             count = victories[key, None] + victories[key, mission.mission_id]

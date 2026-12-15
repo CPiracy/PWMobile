@@ -185,12 +185,12 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
     role = {"level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for mission in missions.values():
         copy = mission.copy_scene
-        paths = {frozenset()}
+        paths = {(frozenset(), ()): ()}
         if mission.prerequisites:
-            paths = {path for key in mission.prerequisites for path in histories.get(key, ())}
+            paths = {state: path for key in mission.prerequisites for state, path in histories.get(key, {}).items()}
         name = f"Mission {mission.mission_id}"
         if copy and copy.excluded_missions and paths:
-            paths = {path for path in paths if path.isdisjoint(copy.excluded_missions)}
+            paths = {state: path for state, path in paths.items() if state[0].isdisjoint(copy.excluded_missions)}
             if not paths:
                 name += f" (all prerequisite paths conflict with {copy.excluded_missions})"
         available = (bool(paths) and mission.mission_id in manifest.get("available_missions", [])
@@ -211,14 +211,29 @@ def _profile_sources(manifest, bag, missions, shop, victories, daily):
             if slots > bag.slots:
                 available = False
                 name += f" (requires {slots} bag slots, has {bag.slots})"
-        if available:
-            if mission.mission_id in tracked:
-                paths = {path | {mission.mission_id} for path in paths}
-            histories[mission.mission_id] = paths
-        for item, quantity in rewards.items():
+        for item in rewards:
             yield {"name": name, "item_id": item, "available": available}
-            if available:
-                yield from _exchange_sources(daily, bag, item, manifest.get("level", 1), quantity=quantity)
+        if not available:
+            continue
+        histories[mission.mission_id] = {}
+        for (visited, stored), path in paths.items():
+            if mission.mission_id in tracked:
+                visited = visited | {mission.mission_id}
+            if daily:
+                path = (*path, mission.mission_id)
+                if stored is not None:
+                    grants = Counter(dict(stored))
+                    grants.update(rewards)
+                    slots = sum(1 + (amount - 1) // bag.items[key].max_stack for key, amount in grants.items())
+                    stored = tuple(sorted(grants.items())) if slots <= bag.slots else None
+                if stored is None:
+                    histories[mission.mission_id][visited, None] = path
+                    continue
+                for item in rewards:
+                    for source in _exchange_sources(daily, bag, item, role["level"], quantity=grants[item]):
+                        route = " -> ".join(map(str, path))
+                        yield {"name": f"Mission {route} -> {source['name']}", "item_id": source["item_id"]}
+            histories[mission.mission_id][visited, stored] = path
     if shop is None:
         return
     vendor = parse_shop(shop, bag)

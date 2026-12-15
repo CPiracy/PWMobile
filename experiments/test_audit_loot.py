@@ -363,6 +363,32 @@ class AuditLootTest(unittest.TestCase):
                         self.assertIn("Mission 701 -> Exchange 1", reason)
                         self.assertIn("plus 6 starting GloryCoins", reason)
 
+    def test_exchange_funds_follow_one_eligible_mission_path(self):
+        base = {"scene_class": 11, "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 2},
+                "action": {"complete_on_accept": True}}
+        token = [{"item_id": 1, "quantity": 1}]
+        intro = [base | {"mission_id": key, "prerequisite_id": None, "items": token} for key in (101, 102)]
+        choice = base | {"mission_id": 103, "prerequisite_any_of": [101, 102]}
+        follow = base | {"mission_id": 104, "items": token, "action": {"copy_scene": {
+            "scene_class": 104, "min_level": 30, "profession": 3, "excluded_missions": [101]}}}
+        offer = {"item_id": 2, "price": 10, "daily_limit": 1, "max_purchase": 1, "min_level": 1, "bound": True}
+        exchange = {"starting_glory_coins": 2, "day_start_hour_utc": 4, "offers": {"1": offer}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for available, limit, expected in (([101, 102, 103], 2, 1), ([101, 103, 104], 2, 1),
+                                               ([101, 102, 103, 104], 1, 1), ([101, 102, 103, 104], 2, 0)):
+                with self.subTest(available=available, limit=limit):
+                    manifest = {"catalog": {"1": "Voucher", "2": "Order"}, "available_targets": [],
+                                "available_missions": available, "level": 30, "profession": 3}
+                    bag = BagProfile(1, {1: BagItem(limit, True, wallet_credit=(GLORY_COIN, 4)), 2: BagItem(1, True)})
+                    code = report({"targets": []}, manifest, output, missions=[*intro, choice, follow],
+                                  bag=bag, exchange=exchange)
+                    self.assertEqual(code, expected)
+                    if not expected:
+                        reason = json.loads(output.read_text())[1]["reason"]
+                        self.assertIn("102 -> 103 -> 104", reason)
+                        self.assertNotIn("101", reason)
+
     def test_from_start_gather_make_byproduct_and_hero_exchange(self):
         manifest = {"catalog": {"1": "Herb", "2": "Tea", "3": "Residue", "4": "Prize"},
                     "available_targets": [], "available_gather_points": [[592, 7, 0]], "level": 9}

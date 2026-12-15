@@ -833,8 +833,12 @@ class LocalRoundTest(unittest.TestCase):
                 database.execute(global_battle_standings.SCHEMA)
                 database.executemany("INSERT INTO global_battle_standings VALUES (?, 1, ?, 1, 2, ?)",
                                      ((147, 10000, 1), (147, 10005, 2), (800, 10005, 1)))
+                database.execute(global_battle_standings.GUILD_SCHEMA)
+                database.executemany("INSERT INTO global_battle_guilds VALUES (147, 1, ?, ?, ?)",
+                                     ((10000, 10, 20), (10005, 30, 40)))
             old = self.call("GET", route, self.tokens["first"])["current"]
             self.assertEqual(list(old["armies"]), ["147"])
+            self.assertEqual(old["guilds"]["147"][0]["guild_id"], 10)
             self.assertEqual(old["armies"]["147"][0]["army_id"], 1)
             self.assertEqual(old["leaders"], [])
         self.now = 10_005
@@ -848,6 +852,8 @@ class LocalRoundTest(unittest.TestCase):
                 self.assertEqual(current["leaders"], [])
                 self.assertEqual(current["armies"]["147"][0]["army_id"], 2)
                 self.assertEqual(current["armies"]["800"][0]["army_id"], 1)
+                self.assertEqual(list(current["guilds"]), ["147"])
+                self.assertEqual(current["guilds"]["147"][0]["guild_id"], 40)
             self.now = 10_100
             self.assertIsNone(self.call("GET", route, self.tokens["first"])["current"])
 

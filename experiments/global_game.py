@@ -10790,6 +10790,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(PRACTICE_BATTLE_REWARD_SCHEMA)
                 database.execute(global_battle_standings.SCHEMA)
+                database.execute(global_battle_standings.GUILD_SCHEMA)
                 database.execute(PRACTICE_BATTLE_RESULT_SCHEMA)
                 database.execute(global_practice_battle.MATCH_SCHEMA)
                 database.execute(global_practice_battle.TARGET_SCHEMA)
@@ -11248,7 +11249,8 @@ class GlobalGameServer(ThreadingTCPServer):
                             winner_role = admission.role_ids[0 if points_a > points_b else 1]
                     if finished:
                         global_practice_battle.remember(database, match, admission.battle_entry_key(scene))
-                        first_result = global_battle_standings.record(database, scene, admission.battle, winner)
+                        first_result = global_battle_standings.record(
+                            database, scene, admission.battle, winner, guild_ids=admission.guild_ids)
                         if first_result and winner is not None and admission.auction_reward:
                             self.settle_guild_reward(database, admission, match, winner, players, now)
                     member_rows = ()

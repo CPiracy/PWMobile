@@ -1534,6 +1534,9 @@ class WorldHandler(BaseHTTPRequestHandler):
                                 armies = global_battle_standings.season_armies(database, seasons, at)
                                 if armies:
                                     board["armies"] = armies
+                                guilds = global_battle_standings.season_guilds(database, seasons, at)
+                                if guilds:
+                                    board["guilds"] = guilds
                     elif body is None:
                         status, result = 200, rounds.snapshot(database, character_id, now, seasons)
                     else:

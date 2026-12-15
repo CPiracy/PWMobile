@@ -7,8 +7,10 @@ import unittest
 
 from global_game import GlobalGameServer, PracticeAdmission, Scene, SceneNpc
 from global_wire import integer, scalar_fields
+import global_battle_standings
 import local_guild
 import local_party
+from local_round import configure_seasons
 from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice
@@ -218,6 +220,10 @@ class GuildSignupTest(unittest.TestCase):
                     score = dict(scalar_fields(dict(frames)[13057]))
                     self.assertEqual((score[2], score[4]), (0, 1) if role <= 18 else (1, 0))
                 with closing(web.connect()) as db:
+                    seasons = configure_seasons([{"starts_at": 1000, "ends_at": 2000}])
+                    board = global_battle_standings.season_guilds(db, seasons, 1100)["147"]
+                    self.assertEqual([(r["guild_id"], r["wins"], r["losses"]) for r in board],
+                                     [(2, 1, 0), (1, 0, 1)])
                     lot, = db.execute("SELECT lot_id, guild_id, guild_until FROM lab_auction_event_rewards")
                     self.assertEqual((lot["guild_id"], lot["guild_until"]), (2, 1310))
                     members = db.execute("SELECT role_id FROM lab_auction_event_shares WHERE lot_id = ? ORDER BY role_id",

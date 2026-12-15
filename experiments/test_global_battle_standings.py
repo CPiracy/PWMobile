@@ -10,6 +10,31 @@ from global_game import PracticeArmy, PracticeBattle, Scene
 
 
 class ArmyStandingsTest(unittest.TestCase):
+    def test_guild_identity_survives_reused_armies_and_switching_sides(self):
+        seasons = configure_seasons([{"starts_at": 100, "ends_at": 200}, {"starts_at": 200, "ends_at": 300}])
+        first, second = (PracticeArmy(i, str(i), (0, 0, 0)) for i in (2, 1))
+        scene = Scene(147, (0, 0, 0), instance=2)
+        with closing(sqlite3.connect(":memory:")) as database:
+            database.row_factory = sqlite3.Row
+            database.execute(standings.SCHEMA)
+            standings.record(database, scene, PracticeBattle(101, (first, second)), first)
+            self.assertEqual(standings.season_guilds(database, seasons, 110), {})
+            database.execute(standings.GUILD_SCHEMA)
+            with database:
+                for start, guilds, winner in ((110, (10, 20), first), (115, (30, 40), first),
+                                              (120, (20, 10), second), (200, (30, 10), None)):
+                    battle = PracticeBattle(start, (first, second))
+                    self.assertTrue(standings.record(database, scene, battle, winner, guild_ids=guilds))
+                    self.assertFalse(standings.record(database, scene, battle, winner, guild_ids=guilds))
+            board = standings.season_guilds(database, seasons, 199)["147"]
+            self.assertEqual([(r["guild_id"], r["rank"], r["wins"], r["losses"]) for r in board],
+                             [(10, 1, 2, 0), (30, 2, 1, 0), (20, 3, 0, 2), (40, 3, 0, 1)])
+            current = standings.season_guilds(database, seasons, 200)["147"]
+            self.assertEqual([(r["guild_id"], r["draws"]) for r in current], [(10, 1), (30, 1)])
+            self.assertEqual(standings.season_guilds(database, seasons, 300), {})
+            with self.assertRaises(sqlite3.IntegrityError):
+                standings.record(database, scene, battle, None, guild_ids=(10, 30))
+
     def test_season_uses_match_start_and_never_falls_back_to_all_time_in_a_gap(self):
         seasons = configure_seasons([{"starts_at": 200, "ends_at": 300}, {"starts_at": 100, "ends_at": 200},
                                      {"starts_at": 400, "ends_at": 500}])

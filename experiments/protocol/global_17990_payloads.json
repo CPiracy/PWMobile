@@ -1096,6 +1096,13 @@
       }
     }
   },
+  "12052": {
+    "message": "EnterAbyssalRealm",
+    "direction": "client_to_server",
+    "cases": {
+      "first_layer": {"body_hex": ["08 01"], "fields": {"layer": 1}}
+    }
+  },
   "12933": {
     "message": "SoloFloorAction",
     "direction": "client_to_server",

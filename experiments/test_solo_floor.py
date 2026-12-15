@@ -92,6 +92,67 @@ class SoloFloorTest(unittest.TestCase):
                 entry = dict(scalar_fields(dict(self.replies(client))[10954]))
                 self.assertEqual((entry[1], entry[2], entry[5]), (3553, 37, role))
 
+    def test_abyssal_start_requires_an_explicit_timed_private_assignment(self):
+        """Keep unrelated rooms and shared progress out of the first-floor route."""
+        profile = dict(class_id=3503, spawn=fixture.SPAWN, exit_to=6, abyssal_start=True, copy_deadline=1100)
+        for override in ({"class_id": 3500}, {"class_id": 3507}, {"abyssal_start": 1},
+                         {"copy_deadline": None}, {"copy_progress": True}, {"exit_to": 3503},
+                         {"solo_floor": {"layer": 1, "region": 3}}):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                Scene(**(profile | override))
+
+    def test_abyssal_entry_uses_only_the_assigned_first_floor(self):
+        """Check city, level, floor, rollback, instance, return and deadline together."""
+        city = Scene(6, fixture.SPAWN)
+        zone = Scene(3503, fixture.SPAWN, instance=72, exit_to=6, abyssal_start=True, copy_deadline=1100)
+        alternate = Scene(3506, fixture.SPAWN, exit_to=6, abyssal_start=True, copy_deadline=1001)
+        now = 1000
+        with (self.serve(city, extra_scenes=(zone, alternate), starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            web.clock = lambda: now
+            self.take(client, 10003)
+            role = self.create(client, "Voyager")
+            self.read_scene(client, role, class_id=6)
+
+            def acknowledge():
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+
+            def enter(body):
+                client.send(12052, body)
+                return dict(self.replies(client)).get(10954)
+
+            acknowledge()
+            first = example_body(12052, "first_layer")
+            with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level = 99")
+            self.assertIsNone(enter(first))
+            now = 1001
+            with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level = 98")
+            self.assertIsNone(enter(first))
+            with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level = 99")
+            for invalid in (b"", first * 2, integer(1, 0), integer(1, 2), integer(1, 3503), integer(2, 1)):
+                self.assertIsNone(enter(invalid))
+            with closing(web.connect()) as db, db:
+                db.execute("""CREATE TRIGGER reject_abyss BEFORE UPDATE OF scene_class ON global_roles
+                              WHEN NEW.scene_class = 3503 BEGIN SELECT RAISE(ABORT, 'busy'); END""")
+            self.assertIsNone(enter(first))
+            self.assertEqual(game.role("local", role)["scene_class"], 6)
+            with closing(web.connect()) as db, db:
+                db.execute("DROP TRIGGER reject_abyss")
+            entry = dict(scalar_fields(enter(first)))
+            self.assertEqual((entry[1], entry[2], entry[5]), (3503, 72, role))
+            acknowledge()
+            self.assertIsNone(enter(first))
+            client.send(10449, b"")
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
+            acknowledge()
+            now = 1100
+            self.assertIsNone(enter(first))
+            self.assertEqual(game.role("local", role)["scene_class"], 6)
+
     def test_enter_from_city_checks_level_deadline_and_personal_assignment(self):
         """Start at the authored first floor and reopen only while the event is active."""
         city = Scene(6, fixture.SPAWN)

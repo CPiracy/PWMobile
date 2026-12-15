@@ -1176,6 +1176,7 @@ class Scene:
     allow_pole_swim: bool = False
     exit_position: tuple[float, float, float] | None = None
     solo_floor: global_solo_floor.SoloFloor | dict | None = None
+    abyssal_start: bool = False
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1292,6 +1293,11 @@ class Scene:
             object.__setattr__(self, "exit_position", tuple(self.exit_position))
         if self.copy_deadline is not None and (not positive_item_integer(self.copy_deadline) or self.exit_to is None):
             raise ValueError("A copy deadline requires a positive epoch second and an exit destination")
+        if type(self.abyssal_start) is not bool or (self.abyssal_start and (
+                not 3501 <= self.class_id <= 3506 or self.exit_to == self.class_id
+                or self.copy_deadline is None or self.copy_progress or self.random_party_loot
+                or self.solo_floor is not None)):
+            raise ValueError("An Abyssal start requires a private timed room with a return route")
         if self.solo_floor is not None:
             floor = self.solo_floor
             if not isinstance(floor, global_solo_floor.SoloFloor):
@@ -1624,7 +1630,7 @@ class ScenePlayer:
     @property
     def room(self):
         """Include the owner when routing visibility in a private instance."""
-        if self.scene.solo_floor is not None:
+        if self.scene.solo_floor is not None or self.scene.abyssal_start:
             return (*self.assignment, self.role["id"])
         return self.assignment
 
@@ -2775,13 +2781,22 @@ class GameHandler(BaseRequestHandler):
         if (message in (global_phoenix.OPEN, global_phoenix.ANSWER)
                 and self.server.phoenix_readiness is not None):
             return self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
+        if message == 12052:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and transform(body, self.nonce) == integer(1, 1)):
+                now = self.server.world.clock()
+                rooms = [scene for scene in self.server.scenes.values() if scene.abyssal_start
+                         and scene.exit_to == self.scene.class_id and scene.copy_deadline > now]
+                if len(rooms) == 1:
+                    self.enter_solo_floor(rooms[0], 99)
+            return
         if message == global_solo_floor.REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending:
                 payload = transform(body, self.nonce)
                 if self.scene.solo_floor:
                     self.choose_floor_door(payload)
                 elif payload == integer(1, 0):
-                    self.enter_solo_floor()
+                    self.enter_solo_floor(self.active_solo_floor(), global_solo_floor.MIN_LEVEL)
             return
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
@@ -8416,15 +8431,15 @@ class GameHandler(BaseRequestHandler):
                       and scene.exit_to == self.scene.class_id and 3551 <= scene.class_id <= 3557]
         return candidates[0] if len(candidates) == 1 else None
 
-    def enter_solo_floor(self):
+    def enter_solo_floor(self, destination, min_level):
         """Enter the only timed first floor assigned to this city.
 
-        A request does not name the destination. Ambiguous profiles and
-        expired events must never select an arbitrary floor.
+        Args:
+            destination: Unique active first room selected by the event, if any.
+            min_level: Required character level for this event.
         """
         if self.practice_aircraft is not None or self.airbus_ride is not None:
             return
-        destination = self.active_solo_floor()
         if destination is None:
             return
         try:
@@ -8432,7 +8447,7 @@ class GameHandler(BaseRequestHandler):
                 database.execute("BEGIN IMMEDIATE")
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if (role is None or role["scene_class"] != self.scene.class_id or not role["hp"]
-                        or role["level"] < global_solo_floor.MIN_LEVEL
+                        or role["level"] < min_level
                         or self.server.world.clock() >= destination.copy_deadline):
                     return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
@@ -8858,7 +8873,8 @@ class GameHandler(BaseRequestHandler):
             previous_position = position
             position = arrival
             role = dict(role) | dict(zip("xyz", position))
-        elif (scene.copy_progress or scene.solo_floor or scene.mission_portal) and role["scene_instance"] != scene.instance:
+        elif (role["scene_instance"] != scene.instance
+              and (scene.copy_progress or scene.solo_floor or scene.abyssal_start or scene.mission_portal)):
             position_to_save = position
         try:
             scene_entry = self.server.persist_scene_entry(
@@ -10070,6 +10086,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
         for profile in profiles:
+            if profile.abyssal_start and (profile.class_id in self.shared_targets
+                                          or profile.class_id in self.copy_event_quests):
+                raise ValueError("Abyssal entry requires private targets and independent progress")
             floor = profile.solo_floor
             if floor is None:
                 continue
@@ -10082,7 +10101,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         or destination.solo_floor.layer != floor.layer + 1):
                     raise ValueError("A solo floor door must lead to the next layer")
         if any(profile.copy_deadline is not None and profile.class_id not in self.shared_targets
-               and profile.solo_floor is None for profile in profiles):
+               and profile.solo_floor is None and not profile.abyssal_start for profile in profiles):
             raise ValueError("A copy deadline requires shared combat targets")
         for profile in profiles:
             for portal in profile.mission_portals:

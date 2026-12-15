@@ -88,6 +88,10 @@
       "manual_withdrawal": "local"
     }
   },
+  "12052": {
+    "criteria": ["15.1"],
+    "cases": {"first_layer": "partial"}
+  },
   "12933": {
     "criteria": [
       "15.1"

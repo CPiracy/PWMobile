@@ -2,6 +2,11 @@ syntax = "proto2";
 
 package pwmobile.global17990;
 
+// CG_ENTER_FOREIGNLAND (12052), local first-layer hypothesis.
+message EnterAbyssalRealm {
+  optional int32 layer = 1;
+}
+
 // CG_DARKSHADOW_REQ (12933). Door selections accept either repeated encoding.
 message SoloFloorAction {
   optional int32 operation = 1;

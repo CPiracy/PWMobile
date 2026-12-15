@@ -1,6 +1,7 @@
 """Check independent zone assignments against locally supplied terrain and entry hints."""
 
 import argparse
+from contextlib import closing
 import json
 from pathlib import Path
 import unittest
@@ -60,7 +61,8 @@ class ZoneReplay(unittest.TestCase):
             for y in layers:
                 with self.subTest(scene=scene_id, layer=y):
                     zone = Scene(scene_id, (x, y, z), ground=grid, require_ground_contact=True,
-                                 exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14))
+                                 exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14),
+                                 abyssal_start=True, copy_deadline=1100)
                     self.database = self.directory / f"zone-{scene_id}-{y}.sqlite3"
                     self.replay(zone, city)
 
@@ -73,17 +75,27 @@ class ZoneReplay(unittest.TestCase):
         """
         point = zone.spawn
         role = None
+        start, extra = (city, zone) if zone.abyssal_start else (zone, city)
         for expected in (zone, zone, city):
-            with self.serve(zone, extra_scenes=(city,)) as (web, game):
+            with self.serve(start, extra_scenes=(extra,), starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+                web.clock = lambda: 1000
                 with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                     self.take(client, 10003)
                     fresh = role is None
                     if fresh:
                         role = self.create(client, "ZoneVisitor")
+                        if zone.abyssal_start:
+                            self.read_scene(client, role, class_id=city.class_id)
+                            client.send(10276, integer(1, 1))
+                            self.replies(client)
+                            with closing(web.connect()) as db, db:
+                                db.execute("UPDATE global_role_stats SET level=99 WHERE character_id=?", (role,))
+                            client.send(12052, integer(1, 1))
                     else:
                         client.send(11271, integer(1, role))
                         self.take(client, 12354)
-                    saved = self.read_scene(client, role, class_id=expected.class_id)
+                    saved = self.read_scene(client, role, 99 if zone.abyssal_start else 1,
+                                            class_id=expected.class_id, include_config=not (fresh and zone.abyssal_start))
                     for value, reference in zip(saved, point, strict=True):
                         self.assertAlmostEqual(value, reference, delta=0.0001)
                     client.send(10276, integer(1, 1))

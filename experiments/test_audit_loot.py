@@ -72,6 +72,30 @@ class AuditLootTest(unittest.TestCase):
             del target["shared_respawn_ms"]
             check(2, False)
 
+    def test_combine_chain_replays_every_cycle_without_using_a_closed_loop_as_supply(self):
+        manifest = {"catalog": {str(item): str(item) for item in (2003, 2033, 2034, 2038)},
+                    "available_targets": [[592, 9]]}
+        target = {"scene_class": 592, "server_id": 9, "shared_respawn_ms": 2000,
+                  "victory_drop": {"item_id": 2003, "quantity": 1}}
+        recipes = {str(key): {"material": material, "quantity": amount, "product": product}
+                   for key, material, amount, product in [(10, 2038, 1, 2003), (9, 2034, 2, 2038),
+                                                         (8, 2033, 5, 2034), (7, 2003, 6, 2033)]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def check(slots):
+                bag = BagProfile(slots, {int(k): BagItem(99, True, pickup_bound=True) for k in manifest["catalog"]})
+                report({"targets": [target]}, manifest, output, bag=bag, item_combine=recipes)
+                return json.loads(output.read_text(encoding="utf-8"))
+
+            self.assertEqual([r["status"] for r in check(1)], ["reachable", "reachable", "missing", "missing"])
+            rows = check(2)
+            self.assertEqual([r["status"] for r in rows], ["reachable"] * 4)
+            self.assertIn("60 pickups", rows[-1]["reason"])
+            self.assertIn("Combine 7 x10 -> Combine 8 x2 -> Combine 9 x1", rows[-1]["reason"])
+            manifest["available_targets"] = []
+            self.assertEqual([r["status"] for r in check(2)], ["missing"] * 4)
+
     def test_only_active_targets_unlock_recipe_inputs(self):
         manifest = {"catalog": {"1": "Ore", "2": "Bar", "3": "Stone", "4": "Marker"},
                     "excluded": {"4": "Internal"},

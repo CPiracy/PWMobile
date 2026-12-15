@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 from farm_cost import batch_cost, distribution, effort
 from global_combat import VictoryDropPool
+from loot_reachability import recipe_routes
 from prepare_loot import shared_pools
 
 
@@ -24,22 +25,15 @@ def compound_costs(recipes, drops):
         Mapping from (output, base material) to (minimum base cost, formula ID)
         under the scenario of one successful output per operation.
     """
-    costs = {item: {item: (1, None)} for item in drops}
-    changed = True
-    while changed:
-        changed = False
-        for key, row in recipes.items():
-            inputs = [(item, amount) for item, amount in zip(row["m_Stuff"], row["m_StuffCount"], strict=True)
-                      if item > 0]
-            if len(inputs) != 1 or inputs[0][1] <= 0:
-                continue
-            item, amount = inputs[0]
-            for base, (cost, _) in costs.get(item, {}).items():
-                output = costs.setdefault(row["m_ProductId"], {})
-                if base not in output or output[base][0] > amount * cost:
-                    output[base] = (amount * cost, key)
-                    changed = True
-    return {(item, base): record for item, paths in costs.items() for base, record in paths.items() if record[1]}
+    formulas = {}
+    for key, row in recipes.items():
+        inputs = [(item, amount) for item, amount in zip(row["m_Stuff"], row["m_StuffCount"], strict=True)
+                  if item > 0]
+        if len(inputs) == 1 and inputs[0][1] > 0:
+            formulas[key] = (*inputs[0], row["m_ProductId"])
+    costs = recipe_routes(formulas, drops)
+    return {(item, base): (cost, path[-1]) for item, paths in costs.items()
+            for base, (cost, path) in paths.items() if path}
 
 
 def catalog_rows(table, missions, text, rules, gather_yield):

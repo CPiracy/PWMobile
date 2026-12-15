@@ -3,6 +3,21 @@
 from collections import defaultdict
 
 
+def recipe_routes(recipes, drops):
+    """Return minimum base quantities and ordered recipe IDs by product and source item."""
+    costs = {item: {item: (1, ())} for item in drops}
+    changed = True
+    while changed:
+        changed = False
+        for key, (material, quantity, product) in recipes.items():
+            for base, (cost, path) in costs.get(material, {}).items():
+                output = costs.setdefault(product, {})
+                if base not in output or output[base][0] > quantity * cost:
+                    output[base] = (quantity * cost, (*path, key))
+                    changed = True
+    return costs
+
+
 def audit(catalog, sources, excluded):
     """Report one acquisition result per catalog item.
 

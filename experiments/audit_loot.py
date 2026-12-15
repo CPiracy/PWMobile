@@ -23,7 +23,7 @@ from global_missions import parse_missions
 from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
 from global_shop import SILVER_COIN, WALLET_SCHEMA, parse_shop
 from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
-from loot_reachability import audit
+from loot_reachability import audit, recipe_routes
 
 
 def _craft_sources(manifest, profile):
@@ -211,30 +211,57 @@ def _start_targets(scene, combat, manifest, bag, missions):
     return reachable, victories
 
 
+def _replay_recipe(database, bag, recipes, route, material, amount):
+    """Load complete pickups into an empty bag and retain all surplus until the final cycle."""
+    cycles = []
+    needed = 1
+    for key in reversed(route):
+        cycles.append((key, needed))
+        needed *= recipes[key].quantity
+    try:
+        if add_items(database, 1, bag, material, amount, bound=bag.items[material].pickup_bound) is None:
+            return None
+        for key, count in reversed(cycles):
+            for _ in range(count):
+                if combine_items(database, 1, bag, recipes[key], non_bound_only=False) is None:
+                    return None
+        return " -> ".join(f"Combine {key} x{count}" for key, count in reversed(cycles))
+    finally:
+        database.rollback()
+
+
 def _combine_sources(recipes, drops, bag):
-    """Try one Combine cycle after repeated pickups from the same spawn."""
+    """Check each final formula using the cheapest material route per repeatable base."""
     if not recipes:
         return
+    routes = recipe_routes({k: (r.material, r.quantity, r.product) for k, r in recipes.items()}, drops)
+
+    def candidates(recipe):
+        for base, (cost, path) in routes.get(recipe.material, {}).items():
+            material = bag.items[base]
+            if material.pickup_bound is None:
+                continue
+            for quantity, target in drops[base].items():
+                if 0 < quantity <= material.max_stack:
+                    count = (recipe.quantity * cost + quantity - 1) // quantity
+                    yield path, base, count * quantity, f"{target} ({count} pickups of {base})"
+
     with closing(sqlite3.connect(":memory:")) as database:
         database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
         database.execute("INSERT INTO global_roles VALUES (1)")
         database.execute(BAG_SCHEMA)
         database.commit()
         for key, recipe in recipes.items():
-            material = bag.items[recipe.material]
-            name = f"Combine {key} using {recipe.quantity} of {recipe.material}"
-            for quantity, target in drops.get(recipe.material, {}).items():
-                if material.pickup_bound is None or not 0 < quantity <= material.max_stack:
+            for path, base, amount, source in candidates(recipe):
+                if key in path:
                     continue
-                count = (recipe.quantity + quantity - 1) // quantity
-                added = add_items(database, 1, bag, recipe.material, count * quantity, bound=material.pickup_bound)
-                fits = added is not None and combine_items(database, 1, bag, recipe, non_bound_only=False) is not None
-                database.rollback()
-                if fits:
-                    yield {"name": f"{target} ({count} pickups) -> {name}", "item_id": recipe.product}
+                steps = _replay_recipe(database, bag, recipes, (*path, key), base, amount)
+                if steps:
+                    yield {"name": f"{source} -> {steps}", "item_id": recipe.product}
                     break
             else:
-                yield {"name": f"{name} (no fitting repeatable drop)", "item_id": recipe.product, "available": False}
+                yield {"name": f"Combine {key} (no fitting repeatable drop)",
+                       "item_id": recipe.product, "available": False}
 
 
 def _cover_catalog(rows, table, excluded):

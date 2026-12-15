@@ -315,6 +315,29 @@ class LocalAuctionBidTest(unittest.TestCase):
             local_guild.leave(self.database, leader, 1)
         self.assertIsNone(local_guild.membership(self.database, 1))
 
+    def test_last_member_cannot_cancel_or_leave_during_either_auction_stage(self):
+        self.prepare_storage()
+        with self.database:
+            self.database.execute("INSERT INTO local_guilds VALUES (9, 'East', 1)")
+            self.database.execute("""
+                INSERT INTO local_guild_relationships (guild_id, character_id, accepted) VALUES (9, 1, 1)
+            """)
+        lot = self.reward(roles=(1,))
+        self.database.row_factory = sqlite3.Row
+        leader = local_guild.membership(self.database, 1)
+        for now in (199, 200, 14399, 14400, 14999, 15000):
+            with self.subTest(now=now):
+                with self.database:
+                    self.database.execute("BEGIN IMMEDIATE")
+                    advance_event_rewards(self.database, now, bag=self.bag, guild_storage_slots=1)
+                before = tuple(self.database.iterdump())
+                self.assertFalse(close_bid_lot(self.database, lot, lambda: now, initial=0, owner_id=1, bag=self.bag))
+                reason = "guild_auction_pending" if now < 15000 else "guild_storage_not_empty"
+                with self.assertRaisesRegex(RuleError, reason), self.database:
+                    local_guild.leave(self.database, leader, 1)
+                self.assertEqual(tuple(self.database.iterdump()), before)
+        self.assertEqual(read_bid_lot(self.database, lot)["closure"], "guild_storage")
+
     def test_unsold_public_reward_waits_for_space_in_original_guild_storage(self):
         self.prepare_storage()
         with self.database:

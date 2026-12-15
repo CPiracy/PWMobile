@@ -1,4 +1,21 @@
 {
+  "11369": {
+    "criteria": ["9.2"],
+    "cases": {"guild": "partial"}
+  },
+  "12274": {
+    "criteria": ["9.2"],
+    "cases": {"roster": "partial"}
+  },
+  "12551": {
+    "issues": [234],
+    "criteria": ["9.2"],
+    "cases": {"grant": "local", "revoke": "local", "other_job": "rejected", "unknown_mask": "rejected"},
+    "client_observations": {
+      "grant": "guild-authority.md#выдача-и-отзыв-recruit-members-в-global",
+      "revoke": "guild-authority.md#выдача-и-отзыв-recruit-members-в-global"
+    }
+  },
   "10483": {
     "issues": [108],
     "criteria": ["111.2"],

@@ -46,6 +46,17 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         self.assertEqual(rows["CG_OTHER"]["fixture"], "Other")
         self.assertTrue(rows["CG_OTHER"]["test_send"])
 
+    def test_optional_guild_routes_do_not_inflate_default_dispatch_coverage(self):
+        """Keep the optional guild handler separate even where both servers respond."""
+        commands = {str(n): (n, True, []) for n in (11369, 12274, 12551, 10562)}
+        rows = {r["id"]: r for r in inventory(commands, {11369: 10, 10562: 15}, {}, {})}
+        for number in (11369, 12274, 12551):
+            self.assertEqual(rows[number]["optional_handler"], "GuildAuthorityHandler")
+        self.assertIsNone(rows[10562]["optional_handler"])
+        self.assertEqual(rows[11369]["dispatch_line"], 10)
+        self.assertIsNone(rows[12551]["dispatch_line"])
+        self.assertIsNone(rows[12274]["dispatch_line"])
+
     def test_dispatch_includes_named_groups_without_counting_other_fields(self):
         """Recognize request comparisons and keep group membership explicit."""
         source = """def dispatch(message):

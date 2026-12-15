@@ -10,6 +10,7 @@ import re
 import textwrap
 
 import global_game
+from guild_authority_fixture import GuildAuthorityHandler
 
 
 ROOT = Path(__file__).resolve().parent
@@ -221,6 +222,7 @@ def inventory(commands, sites, sends, fixtures, variants=None, *, example_sites=
         issues = set(review.get("issues", [])) | {int(ref.split(".")[0]) for ref in criteria}
         yield dict(name=name, id=number, direction="client_to_server", wrapper=wrapper, fields=fields,
                    scope=review.get("scope", "gameplay" if review else "unknown"), criteria=criteria,
+                   optional_handler=GuildAuthorityHandler.__name__ if number in GuildAuthorityHandler.REQUESTS else None,
                    dispatch_line=sites.get(number), test_send=number in sends,
                    test_sites=sorted(sends.get(number, [])), issues=sorted(issues),
                    example_send_sites={case: sorted(locations)
@@ -275,6 +277,8 @@ def main():
           "with fixtures", sum(bool(r["fixture"]) for r in incoming),
           "response cases", sum(len(r["cases"]) for r in incoming))
     print("response examples with direct comparisons", sum(len(r["example_check_sites"]) for r in incoming))
+    print("optional handler", sum(bool(r["optional_handler"]) for r in rows),
+          "only optional", sum(bool(r["optional_handler"]) and not r["dispatch_line"] for r in rows))
     print("commands", len(rows), "dispatcher IDs", len(sites))
     for key in ("id", "wrapper", "fields", "dispatch_line", "test_send", "fixture"):
         print(key, sum(r[key] is not None and r[key] is not False for r in rows))

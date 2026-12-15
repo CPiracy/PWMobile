@@ -98,6 +98,8 @@ def encode_roster(roles, tag):
 
 
 class GuildAuthorityHandler(GameHandler):
+    REQUESTS = (REQUEST_GUILD_INFO, REQUEST_MEMBER_LIST, CHANGE_AUTHORITY)
+
     def reply(self, message, body):
         """Enable the native guild menu only for an opted-in author profile."""
         if (message == GAME_CONFIG and self.server.guild_menu
@@ -117,7 +119,7 @@ class GuildAuthorityHandler(GameHandler):
 
     def dispatch(self, message, body, *, sequence=None):
         """Route the scoped native guild requests from the current ready role."""
-        if (message not in (REQUEST_GUILD_INFO, REQUEST_MEMBER_LIST, CHANGE_AUTHORITY)
+        if (message not in self.REQUESTS
                 or (message == REQUEST_GUILD_INFO
                     and self.server.guild_alliance_propose and self.server.guild_alliance_accept)):
             return super().dispatch(message, body, sequence=sequence)

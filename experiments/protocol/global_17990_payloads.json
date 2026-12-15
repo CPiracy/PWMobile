@@ -1,4 +1,38 @@
 {
+  "11369": {
+    "message": "GuildInfoRequest",
+    "direction": "client_to_server",
+    "cases": {"guild": {"body_hex": [""], "fields": {}}}
+  },
+  "12274": {
+    "message": "GuildRosterRequest",
+    "direction": "client_to_server",
+    "cases": {"roster": {"body_hex": [""], "fields": {}}}
+  },
+  "12551": {
+    "message": "GuildAuthorityChange",
+    "direction": "client_to_server",
+    "cases": {
+      "grant": {"body_hex": ["08 04 10 01"], "fields": {"job_id": 4, "authority": 1}},
+      "revoke": {"body_hex": ["08 04 10 00"], "fields": {"job_id": 4, "authority": 0}},
+      "other_job": {"body_hex": ["08 03 10 01"], "fields": {"job_id": 3, "authority": 1}},
+      "unknown_mask": {"body_hex": ["08 04 10 02"], "fields": {"job_id": 4, "authority": 2}}
+    }
+  },
+  "12526": {
+    "message": "GuildAuthorityUpdate",
+    "direction": "server_to_client",
+    "cases": {
+      "grant": {
+        "body_hex": ["08 01 10 01 10 00 10 00 10 00 10 01 10 00"],
+        "fields": {"guild_guid": 1, "authority": [1, 0, 0, 0, 1, 0]}
+      },
+      "revoke": {
+        "body_hex": ["08 01 10 01 10 00 10 00 10 00 10 00 10 00"],
+        "fields": {"guild_guid": 1, "authority": [1, 0, 0, 0, 0, 0]}
+      }
+    }
+  },
   "10004": {
     "message": "CreateRole",
     "direction": "client_to_server",

@@ -32274,12 +32274,14 @@ class GlobalGameTest(unittest.TestCase):
 
         def verify_authority(client, expected):
             """Read the complete guild mask list for the current member."""
-            snapshot = self.take(client, 12526, repeated=True)
+            raw = self.take_body(client, 12526)
+            self.assertEqual(raw, example_body(12526, "grant" if expected else "revoke"))
+            snapshot = list(scalar_fields(raw))
             self.assertEqual(snapshot, [(1, guild_id), *((2, mask) for mask in (1, 0, 0, 0, expected, 0))])
 
         def verify_roster(client):
             """Check the real accepted roles and their authored positions."""
-            client.send(12274)
+            client.send(12274, example_body(12274, "roster"))
             snapshot = self.take(client, 12572, repeated=True)
             self.assertEqual(snapshot[0], (1, guild_id))
             members = [dict(scalar_fields(entry)) for tag, entry in snapshot[1:] if tag == 2]
@@ -32330,21 +32332,17 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(b, 11279)[1], guild_id)
             invite_result(token_b, 403)
 
-            def payload(allowed):
-                """Encode the Member job and its complete supported mask."""
-                return integer(1, 4) + integer(2, allowed)
-
-            a.send(12551, payload(1))
+            a.send(12551, example_body(12551, "grant"))
             for member in (a, b):
                 verify_authority(member, 1)
             self.flush_commands(outsider)
             invite_result(token_b, 200)
 
             before = database_state()
-            b.send(12551, payload(0))
-            outsider.send(12551, payload(0))
-            a.send(12551, integer(1, 3) + integer(2, 1))
-            a.send(12551, payload(2))
+            b.send(12551, example_body(12551, "revoke"))
+            outsider.send(12551, example_body(12551, "revoke"))
+            a.send(12551, example_body(12551, "other_job"))
+            a.send(12551, example_body(12551, "unknown_mask"))
             outsider.send(12274)
             outsider.send(11369)
             for client in clients:
@@ -32353,7 +32351,7 @@ class GlobalGameTest(unittest.TestCase):
             verify_roster(a)
             verify_roster(b)
 
-            b.send(11369)
+            b.send(11369, example_body(11369, "guild"))
             info = self.take(b, 11279, repeated=True)
             self.assertEqual(dict(info)[3], roles[0])
             self.assertEqual([mask for tag, mask in info if tag == 10], [1, 0, 0, 0, 1, 0])
@@ -32364,7 +32362,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual({member[1] for member in members}, set(roles[:2]))
             for member in members:
                 self.assertEqual(dict(scalar_fields(member[23])), {1: 0, 2: 0})
-            a.send(12551, payload(0))
+            a.send(12551, example_body(12551, "revoke"))
             for member in (a, b):
                 verify_authority(member, 0)
             self.flush_commands(outsider)
@@ -32405,7 +32403,7 @@ class GlobalGameTest(unittest.TestCase):
                 return write(receiver, message, body)
 
             with patch.object(handler, "write_wire_frame", pause_member_authority):
-                chief.send(12551, payload(1))
+                chief.send(12551, example_body(12551, "grant"))
                 try:
                     self.assertTrue(pending.wait(3))
                     self.assertEqual(request(web.server_port, "POST", guild_route, member_token,

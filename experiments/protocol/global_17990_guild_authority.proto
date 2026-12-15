@@ -1,0 +1,21 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// CG_GUILD_REQ_INFO (11369).
+message GuildInfoRequest {}
+
+// CG_GUILD_REQ_MEMBER_LIST (12274).
+message GuildRosterRequest {}
+
+// CG_GUILD_REQ_CHANGEAUTHORITY (12551).
+message GuildAuthorityChange {
+  optional int32 job_id = 1;
+  optional int32 authority = 2;
+}
+
+// GC_GUILD_UPDATE_AUTHORITY (12526).
+message GuildAuthorityUpdate {
+  optional uint64 guild_guid = 1;
+  repeated int32 authority = 2 [packed = false];
+}

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from global_game import GlobalGameServer
 from global_inventory import BagItem, BagProfile, load_bag
-from global_practice import Breakthrough
+from global_practice import Breakthrough, ensure_practice_schema, node_rank, parse_nodes
 from global_wire import blob, integer, scalar_fields
 import test_global_game as fixture
 
@@ -375,7 +375,7 @@ class GlobalPracticeTest(unittest.TestCase):
                 ])
                 self.assertEqual(tuple(database.execute("SELECT balance FROM global_wallet").fetchone()), (44,))
                 self.assertEqual(displayed_luck(client), 29)
-                self.assertEqual([tuple(row) for row in database.execute("SELECT * FROM global_practice_ranks")],
+                self.assertEqual([tuple(row) for row in database.execute("SELECT character_id, node_id FROM global_practice_ranks")],
                                  [(role, NODE)])
                 committed = tuple(database.iterdump())
                 client.send(10393, requested)
@@ -445,7 +445,7 @@ class GlobalPracticeTest(unittest.TestCase):
                     use = integer(1, 0) + integer(2, load_bag(db, role)[0].guid) + integer(3, 1)
                     with db:
                         db.execute("UPDATE global_role_stats SET level = 178")
-                        db.execute("INSERT INTO global_practice_ranks VALUES (?, ?)", (role, NODE))
+                        db.execute("INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)", (role, NODE))
                         db.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 4212, 3)",
                                    (role,))
                 self.take(client, 10003)
@@ -542,7 +542,7 @@ class GlobalPracticeTest(unittest.TestCase):
                     with db:
                         db.execute("UPDATE global_role_stats SET level=179, luck=7 WHERE character_id=?", (role,))
                         db.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
-                        db.execute("INSERT INTO global_practice_ranks VALUES (?, ?)", (role, other))
+                        db.execute("INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)", (role, other))
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 expected = {
@@ -605,7 +605,7 @@ class GlobalPracticeTest(unittest.TestCase):
             with db:
                 db.execute("UPDATE global_role_stats SET level=179 WHERE character_id=?", (role,))
                 db.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
-                db.executemany("INSERT INTO global_practice_ranks VALUES (?, ?)", [(role, NODE), (role, other)])
+                db.executemany("INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)", [(role, NODE), (role, other)])
                 db.execute("INSERT INTO global_practice_breakthroughs VALUES (?, ?, 2)", (role, NODE))
             self.take(client, 10003)
             client.send(11271, integer(1, role))
@@ -636,3 +636,81 @@ class GlobalPracticeTest(unittest.TestCase):
                     client.send(message, payload)
                     self.assertEqual(self.replies(client), [])
                     self.assertEqual(tuple(database.iterdump()), before)
+
+    def test_multi_rank_prerequisites_and_breakthrough_require_full_rank(self):
+        """Check next-rank costs, full prerequisites, repeat and entry persistence."""
+        first, second = NODE, NODE + 1
+        nodes = [
+            {"node_id": first, "min_level": 4,
+             "ranks": [{"silver_cost": 10, "bonus": {"max_hp": 2}},
+                       {"silver_cost": 20, "bonus": {"max_hp": 3}}],
+             "breakthrough": {"stage": 1, "silver_cost": 5}},
+            {"node_id": second, "min_level": 4, "silver_cost": 7,
+             "prerequisite_id": first, "prerequisite_rank": 2},
+        ]
+        parsed = parse_nodes(nodes)
+        self.assertEqual(parsed[first].bonus_for_rank(2), {"max_hp": 5})
+        factory = partial(GlobalGameServer, practice=nodes)
+        with self.serve(starting_stats=STATS, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, fixture.TEST_KEY)
+            with self.connect(game, ticket) as client, closing(web.connect()) as db:
+                self.take(client, 10003)
+                role = self.create(client, "PracticeRanks")
+                self.take(client, 12035)
+                self.take_body(client, 11515)
+                self.take_body(client, 10698)
+                self.read_scene(client, role, include_config=False)
+                db.execute("UPDATE global_role_stats SET level=4 WHERE character_id=?", (role,))
+                db.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(11710, integer(1, first))
+                packets = self.replies(client)
+                self.assertIn((10377, integer(1, first) + integer(2, 1)), packets)
+                self.assertEqual(node_rank(db, role, first), 1)
+                self.assertEqual(db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()[0], 90)
+                self.assertFalse(parsed[first].breakthroughs[0].eligible(db, {"id": role, "hp": 1, "level": 4}))
+                client.send(11710, integer(1, second))
+                self.replies(client)
+                self.assertEqual(node_rank(db, role, second), 0)
+                client.send(11710, integer(1, first))
+                packets = self.replies(client)
+                self.assertIn((10377, integer(1, first) + integer(2, 2)), packets)
+                self.assertEqual(node_rank(db, role, first), 2)
+                self.assertEqual(db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()[0], 70)
+                self.assertTrue(parsed[first].breakthroughs[0].eligible(db, {"id": role, "hp": 1, "level": 4}))
+                client.send(11710, integer(1, first))
+                self.replies(client)
+                self.assertEqual(node_rank(db, role, first), 2)
+                client.send(11710, integer(1, second))
+                self.replies(client)
+                self.assertEqual(node_rank(db, role, second), 1)
+            with self.serve(starting_stats=STATS, game_factory=factory) as (web, game):
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.take(client, 12035)
+                    payload = self.take_body(client, 11515)
+                    self.assertIn(blob(1, integer(1, first) + integer(2, 2)), payload)
+
+    def test_migrate_legacy_rank_schema(self):
+        """Preserve old purchases as rank one across repeated migration."""
+        import sqlite3
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE global_practice_ranks (character_id INTEGER, node_id INTEGER, "
+                       "PRIMARY KEY(character_id, node_id))")
+            db.execute("INSERT INTO global_practice_ranks VALUES (1, 42)")
+            ensure_practice_schema(db)
+            ensure_practice_schema(db)
+            self.assertEqual(node_rank(db, 1, 42), 1)
+            self.assertEqual(node_rank(db, 1, 43), 0)
+
+    def test_invalid_rank_profiles_are_rejected(self):
+        base = {"node_id": NODE, "min_level": 4}
+        for change in ({"ranks": []}, {"ranks": [{"silver_cost": 0}]},
+                       {"ranks": [{"silver_cost": 1}], "silver_cost": 2},
+                       {"silver_cost": 1, "prerequisite_rank": 2},
+                       {"silver_cost": 1, "prerequisite_id": NODE + 1, "prerequisite_rank": 2}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse_nodes([base | change, {"node_id": NODE + 1, "min_level": 4, "silver_cost": 1}])

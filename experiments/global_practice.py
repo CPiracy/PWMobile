@@ -26,6 +26,7 @@ PRACTICE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_ranks (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         node_id INTEGER NOT NULL CHECK (node_id BETWEEN 1 AND 2147483647),
+        rank INTEGER NOT NULL DEFAULT 1 CHECK (rank BETWEEN 1 AND 2147483647),
         PRIMARY KEY (character_id, node_id)
     )
 """
@@ -53,6 +54,25 @@ BREAKTHROUGH_SCHEMA = """
 """
 
 
+def ensure_practice_schema(database):
+    """Create or migrate the Practice rank table without changing existing ranks."""
+    database.execute(PRACTICE_SCHEMA)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_ranks)")}
+    if "rank" not in columns:
+        database.execute("""
+            ALTER TABLE global_practice_ranks ADD COLUMN rank
+            INTEGER NOT NULL DEFAULT 1 CHECK (rank BETWEEN 1 AND 2147483647)
+        """)
+
+
+def node_rank(database, role_id, node_id):
+    """Read the persisted rank, or zero for an unlearned node."""
+    row = database.execute("""
+        SELECT rank FROM global_practice_ranks WHERE character_id=? AND node_id=?
+    """, (role_id, node_id)).fetchone()
+    return row[0] if row else 0
+
+
 @dataclass(frozen=True)
 class Breakthrough:
     """Define one authored breakthrough and its optional luck bonus."""
@@ -67,6 +87,7 @@ class Breakthrough:
     node_id: int = 0
     min_level: int = 0
     previous: Breakthrough | None = None
+    required_ranks: tuple[tuple[int, int], ...] = ()
 
     @classmethod
     def parse(cls, config):
@@ -116,11 +137,12 @@ class Breakthrough:
         Args:
             database: Open game database connection.
             role_id: Character whose Practice state is requested.
-            ranks: IDs of the character's purchased Practice nodes.
+            ranks: Purchased ranks keyed by Practice node ID.
         Returns:
             Whether the rank and stage prerequisites are met.
         """
-        return self.required_nodes <= ranks and (
+        return (self.required_nodes <= ranks.keys()
+                and all(ranks[node] >= rank for node, rank in self.required_ranks)) and (
             self.previous is None or self.previous.completed(database, role_id)
         )
 
@@ -181,7 +203,7 @@ class Breakthrough:
         Args:
             database: Open game database connection.
             role_id: Character whose Practice state is requested.
-            ranks: IDs of the character's purchased Practice nodes.
+            ranks: Purchased ranks keyed by Practice node ID.
         Returns:
             The protobuf list containing the stage's breakthrough state.
         """
@@ -283,8 +305,15 @@ class Breakthrough:
 
 
 @dataclass(frozen=True)
+class PracticeRank:
+    """Define the cost and attribute increment for one rank."""
+    silver_cost: int
+    bonus: dict | None = None
+
+
+@dataclass(frozen=True)
 class Practice:
-    """An authored node with one rank available to eligible characters."""
+    """An authored node with one or more ranks available to eligible characters."""
 
     node_id: int
     min_level: int
@@ -295,6 +324,8 @@ class Practice:
     prerequisite_id: int | None = None
     mission_id: int | None = None
     bonus: dict | None = None
+    ranks: tuple[PracticeRank, ...] = ()
+    prerequisite_rank: int = 1
 
     @classmethod
     def parse(cls, config):
@@ -310,14 +341,33 @@ class Practice:
         Raises:
             ValueError: The profile fields or their values are invalid.
         """
+        if isinstance(config, dict) and "ranks" in config:
+            entries = config["ranks"]
+            if ("silver_cost" in config or "bonus" in config or not isinstance(entries, list) or not entries
+                    or any(not isinstance(entry, dict) or entry.keys() - {"silver_cost", "bonus"}
+                           or "silver_cost" not in entry for entry in entries)):
+                raise ValueError("Invalid Practice rank sequence")
+            for entry in entries:
+                bonus = entry.get("bonus")
+                if (type(entry["silver_cost"]) is not int or not 0 < entry["silver_cost"] <= MAX_BALANCE
+                        or ("bonus" in entry and (not isinstance(bonus, dict) or not bonus
+                            or bonus.keys() - PRACTICE_BONUSES
+                            or not all(positive_item_integer(value) for value in bonus.values())))):
+                    raise ValueError("Invalid Practice rank cost or bonus")
+            base = dict(config)
+            base.pop("ranks")
+            base["silver_cost"] = entries[0]["silver_cost"]
+            node = cls.parse(base)
+            return replace(node, ranks=tuple(PracticeRank(**entry) for entry in entries))
         required = {"node_id", "min_level", "silver_cost"}
-        optional = {"luck_bonus", "breakthrough", "breakthroughs", "profession", "prerequisite_id", "mission_id", "bonus"}
+        optional = {"luck_bonus", "breakthrough", "breakthroughs", "profession", "prerequisite_id", "prerequisite_rank", "mission_id", "bonus"}
         if (not isinstance(config, dict) or not required <= config.keys()
                 or config.keys() - required - optional
                 or not all(positive_item_integer(config[field]) for field in ("node_id", "min_level"))
                 or type(config["silver_cost"]) is not int or not 0 < config["silver_cost"] <= MAX_BALANCE
                 or any(not positive_item_integer(config[field])
-                       for field in ("luck_bonus", "prerequisite_id", "mission_id") if field in config)
+                       for field in ("luck_bonus", "prerequisite_id", "prerequisite_rank", "mission_id") if field in config)
+                or ("prerequisite_rank" in config and "prerequisite_id" not in config)
                 or config.get("mission_id", 0) > MAX_MISSION_ID
                 or ("profession" in config and (type(config["profession"]) is not int
                                                 or not 0 <= config["profession"] < 2**31))):
@@ -357,13 +407,32 @@ class Practice:
             SELECT 1 FROM global_practice_ranks WHERE character_id = ? AND node_id = ?
         """, (role_id, self.node_id)).fetchone() is not None
 
-    def rank_payload(self):
+    @property
+    def max_rank(self):
+        """Return the number of purchasable ranks."""
+        return len(self.ranks) if self.ranks else 1
+
+    def rank(self, database, role_id):
+        """Read the current rank for this node."""
+        return node_rank(database, role_id, self.node_id)
+
+    def bonus_for_rank(self, rank):
+        """Sum attribute increments through the purchased rank."""
+        if not self.ranks:
+            return dict(self.bonus or {}) if rank else {}
+        bonuses = {}
+        for step in self.ranks[:rank]:
+            for key, value in (step.bonus or {}).items():
+                bonuses[key] = bonuses.get(key, 0) + value
+        return bonuses
+
+    def rank_payload(self, rank=1):
         """Encode the node ID and completed rank.
 
         Returns:
             The protobuf body shared by the purchase response and entry snapshot.
         """
-        return integer(1, self.node_id) + integer(2, 1)
+        return integer(1, self.node_id) + integer(2, rank)
 
     def purchase(self, database, role, starting_silver):
         """Buy the rank within the caller's immediate transaction.
@@ -379,24 +448,31 @@ class Practice:
         Raises:
             IntegrityError: A wallet or rank write was rejected.
         """
-        if not role["hp"] or role["level"] < self.min_level or self.learned(database, role["id"]):
+        current = self.rank(database, role["id"])
+        if not role["hp"] or role["level"] < self.min_level or current >= self.max_rank:
             return None
         if self.profession is not None and role["profession"] != self.profession:
             return None
         if self.mission_id is not None and not mission_is_turned_in(database, role["id"], self.mission_id):
             return None
-        if self.prerequisite_id is not None and self.prerequisite_id not in learned_nodes(database, role["id"]):
+        if self.prerequisite_id is not None and node_rank(database, role["id"], self.prerequisite_id) < self.prerequisite_rank:
             return None
-        max_hp_bonus = (self.bonus or {}).get("max_hp", 0)
+        step = self.ranks[current] if self.ranks else PracticeRank(self.silver_cost, self.bonus)
+        max_hp_bonus = (step.bonus or {}).get("max_hp", 0)
         if max_hp_bonus and not positive_item_integer(role["max_hp"] + max_hp_bonus):
             return None
-        remaining = wallet_balance(database, role["id"], SILVER_COIN, starting_silver) - self.silver_cost
+        remaining = wallet_balance(database, role["id"], SILVER_COIN, starting_silver) - step.silver_cost
         if remaining < 0:
             return None
         save_wallet_balance(database, role["id"], SILVER_COIN, remaining)
-        saved = database.execute("""
-            INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)
-        """, (role["id"], self.node_id))
+        if current:
+            saved = database.execute("""
+                UPDATE global_practice_ranks SET rank=? WHERE character_id=? AND node_id=? AND rank=?
+            """, (current + 1, role["id"], self.node_id, current))
+        else:
+            saved = database.execute("""
+                INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)
+            """, (role["id"], self.node_id))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save Practice rank")
         if max_hp_bonus:
@@ -456,6 +532,17 @@ def parse_nodes(config):
         raise ValueError("Missing Practice node or prerequisite")
     if any(not rule.required_nodes <= nodes.keys() for node in nodes.values() for rule in node.breakthroughs):
         raise ValueError("Missing Practice breakthrough candidate")
+    for node in nodes.values():
+        if node.prerequisite_id is not None and node.prerequisite_rank > nodes[node.prerequisite_id].max_rank:
+            raise ValueError("Unreachable Practice prerequisite rank")
+    for node_id, node in tuple(nodes.items()):
+        previous = None
+        rules = []
+        for rule in node.breakthroughs:
+            required = tuple((key, nodes[key].max_rank) for key in sorted(rule.required_nodes))
+            previous = replace(rule, required_ranks=required, previous=previous)
+            rules.append(previous)
+        nodes[node_id] = replace(node, breakthroughs=tuple(rules))
     graph = {node.node_id: () if node.prerequisite_id is None else (node.prerequisite_id,)
              for node in nodes.values()}
     tuple(TopologicalSorter(graph).static_order())
@@ -486,17 +573,10 @@ def parse_profile(config):
 
 
 def learned_nodes(database, role_id):
-    """Read the saved IDs for the role's completed Practice nodes.
-
-    Args:
-        database: Open game database connection.
-        role_id: Character whose Practice state is requested.
-    Returns:
-        The set of completed node IDs, including ranks from earlier profiles.
-    """
-    return {row[0] for row in database.execute(
-        "SELECT node_id FROM global_practice_ranks WHERE character_id = ?", (role_id,)
-    )}
+    """Read all persisted ranks by node ID, including earlier profiles."""
+    return dict(database.execute(
+        "SELECT node_id, rank FROM global_practice_ranks WHERE character_id = ?", (role_id,)
+    ))
 
 
 def upgrade_node(payload):

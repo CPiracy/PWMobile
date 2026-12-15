@@ -6417,17 +6417,18 @@ class GameHandler(BaseRequestHandler):
                 balance = practice.purchase(database, role, self.server.wallet_defaults[SILVER_COIN])
                 if balance is None:
                     return
-                if practice.bonus and "max_hp" in practice.bonus:
+                rank = practice.rank(database, self.role_id)
+                if "max_hp" in practice.bonus_for_rank(rank):
                     role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 stages = self.server.practice_breakthroughs.values()
-                ranks = global_practice.learned_nodes(database, self.role_id) if stages else set()
+                ranks = global_practice.learned_nodes(database, self.role_id) if stages else {}
                 update = b"".join(rule.snapshot(database, self.role_id, ranks) for rule in stages
                                   if practice.node_id in rule.required_nodes
                                   and rule.unlocked(database, self.role_id, ranks))
         except sqlite3.IntegrityError:
             record("game_practice_write_rejected", role_id=self.role_id)
             return
-        self.reply(global_practice.UPGRADE_RESPONSE, practice.rank_payload())
+        self.reply(global_practice.UPGRADE_RESPONSE, practice.rank_payload(rank))
         self.publish_wallet({SILVER_COIN: balance})
         self.sync_attributes(role)
         if update:
@@ -9356,8 +9357,8 @@ class GameHandler(BaseRequestHandler):
                 frame = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
             if practice:
                 ranks = global_practice.learned_nodes(database, self.role_id)
-                practice_state = b"".join(blob(1, node.rank_payload()) for node in practice.values()
-                                          if node.node_id in ranks)
+                practice_state = b"".join(blob(1, node.rank_payload(ranks[node.node_id]))
+                                          for node in practice.values() if node.node_id in ranks)
                 breakthrough_state = b"".join(rule.snapshot(database, self.role_id, ranks)
                                               for rule in self.server.practice_breakthroughs.values())
             if copy_quest is not None and copy_quest.copy_scene.announce_first_event_on_assignment:
@@ -10766,7 +10767,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.limit_shop is not None:
                 database.execute(global_limit_shop.PURCHASE_SCHEMA)
             if self.practice:
-                database.execute(global_practice.PRACTICE_SCHEMA)
+                global_practice.ensure_practice_schema(database)
                 if self.practice_breakthroughs:
                     database.execute(global_practice.BREAKTHROUGH_SCHEMA)
                     if self.practice_pills:
@@ -13357,7 +13358,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 weapon_guid = weapon.guid
             if self.practice:
                 ranks = global_practice.learned_nodes(database, role_id)
-                bonuses = [self.practice[node_id].bonus or {} for node_id in ranks & self.practice.keys()]
+                bonuses = [node.bonus_for_rank(ranks[node.node_id])
+                           for node in self.practice.values() if node.node_id in ranks]
                 effective = (
                     effective[0] + sum(bonus.get("physical_attack_min", 0) for bonus in bonuses),
                     effective[1] + sum(bonus.get("physical_attack_max", 0) for bonus in bonuses),
@@ -13506,7 +13508,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 title_id = selected_title(database, role["id"], titles)
                 bonus = self.title_luck_bonuses.get(title_id, 0)
             if practice:
-                for node_id in global_practice.learned_nodes(database, role["id"]) & practice.keys():
+                for node_id in global_practice.learned_nodes(database, role["id"]).keys() & practice.keys():
                     node = practice[node_id]
                     bonus += node.luck_bonus
                     bonus += sum(rule.luck_bonus for rule in node.breakthroughs

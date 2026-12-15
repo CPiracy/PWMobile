@@ -2109,7 +2109,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-account-storage-slots", type=int, help="enable account storage over the local JSON API")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
     parser.add_argument("--game-mall", type=Path, help="JSON file with static Global YuanBaoShop offers")
-    parser.add_argument("--game-exchange", type=Path, help="JSON file with the Hero's Order exchange")
+    parser.add_argument("--game-exchange", type=Path, help="JSON file with daily reward exchanges")
     parser.add_argument("--game-currency-exchange", type=Path, help="JSON file with the local coin exchange rate and fee")
     parser.add_argument("--game-token-shop", type=Path, help="JSON file with a saved Global Token Exchange event")
     parser.add_argument("--game-common-limit-shop", type=Path, help="JSON file with limited offers and per-role quotas")

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from global_combat import VictoryDropPool, parse_combat
 from global_craft import COOKING, parse_craft
-from global_exchange import parse_exchange
+from global_exchange import HERO_OFFER, parse_exchange
 from global_game import load_scene, valid_position
 from global_ground_items import PICKUP_RADIUS
 from global_inventory import parse_bag
@@ -42,7 +42,7 @@ def _craft_sources(manifest, profile):
                         "weight": recipe.byproduct.chance}
 
 
-def _profile_sources(manifest, bag, missions, shop, victories):
+def _profile_sources(manifest, bag, missions, shop, victories, daily):
     if bag and bag.reward_box:
         box = bag.reward_box
         for item in box.choices:
@@ -57,8 +57,19 @@ def _profile_sources(manifest, bag, missions, shop, victories):
             available = count * mission.loot.per_defeat >= mission.loot.count
         if available:
             unlocked.add(mission.mission_id)
-        for item, _ in mission.items:
+        for item, quantity in mission.items:
             yield {"name": f"Mission {mission.mission_id}", "item_id": item, "available": available}
+            if not available or not daily or item not in bag.items:
+                continue
+            reward = bag.items[item]
+            level = manifest.get("level", 1)
+            if not reward.wallet_credit or not reward.min_level <= level <= reward.max_level:
+                continue
+            currency, value = reward.wallet_credit
+            for key, offer in daily.offers.items():
+                if offer.currency == currency and level >= offer.min_level and value * quantity >= offer.price:
+                    yield {"name": f"Exchange {key} via mission {mission.mission_id}",
+                           "item_id": offer.item_id, "requires": [item]}
     if shop is None:
         return
     vendor = parse_shop(shop, bag)
@@ -132,14 +143,15 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
         active, victories = _start_targets(start_scene, combat, manifest, bag, missions)
     if bag and (difference := catalog.keys() ^ bag.items.keys()):
         raise ValueError(f"Catalog differs from bag for items {sorted(difference)}")
-    sources.extend(_profile_sources(manifest, bag, missions, shop, victories))
+    daily = parse_exchange(exchange, bag)
+    sources.extend(_profile_sources(manifest, bag, missions, shop, victories, daily))
     if craft is not None:
         sources.extend(_craft_sources(manifest, parse_craft(craft, bag)))
-    if exchange is not None:
-        offer = parse_exchange(exchange, bag)
+    if daily:
+        offer = daily.offers[HERO_OFFER]
         sources.append({"name": "Hero's Order", "item_id": offer.item_id,
                         "available": (manifest.get("level", 1) >= offer.min_level
-                                      and offer.starting_glory_coins >= offer.price)})
+                                      and daily.starting_glory_coins >= offer.price)})
     for target in combat["targets"]:
         key = target["scene_class"], target["server_id"]
         name = f"Target {key[0]}/{key[1]}"

@@ -118,7 +118,7 @@ from global_equipment import (
     kit_pack_message, kit_pack_transfer, load_equipped_container, load_equipment, move_container_stack,
     move_equipment, weapon_visual_id,
 )
-from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, EXCHANGE_SCHEMA, exchange_count_message, parse_exchange
+from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, create_exchange_schema, exchange_count_message, parse_exchange
 from global_ground_items import (
     DROP_ITEM_INFO, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, initialize_ground_drops, load_ground_drops,
     initialize_contributions, pickup_object_id, place_ground_drop, record_contribution,
@@ -4735,7 +4735,7 @@ class GameHandler(BaseRequestHandler):
                    purchased=purchased, slots=list(trade.bag_slots))
             self.publish_bag_slots(trade.bag_slots)
             self.publish_wallet({trade.currency: trade.balance})
-            self.reply(EXCHANGE_COUNT, exchange_count_message(purchased))
+            self.reply(EXCHANGE_COUNT, exchange_count_message(arguments[0], purchased))
             self.exchange_day = day
 
     def exchange_coins(self, payload):
@@ -4767,8 +4767,9 @@ class GameHandler(BaseRequestHandler):
         if (exchange := self.server.exchange) is None or self.exchange_day == (day := exchange.day(now)):
             return
         with closing(self.server.world.connect()) as database:
-            purchased = exchange.purchased(database, self.role_id, day)
-        self.reply(EXCHANGE_COUNT, exchange_count_message(purchased))
+            counts = [(key, exchange.purchased(database, self.role_id, day, key)) for key in sorted(exchange.offers)]
+        for key, purchased in counts:
+            self.reply(EXCHANGE_COUNT, exchange_count_message(key, purchased))
         self.exchange_day = day
 
 
@@ -9745,7 +9746,7 @@ class GlobalGameServer(ThreadingTCPServer):
             mail: Initial mailbox deliveries and availability.
             market: Riverside market rules.
             mall: Mall offers and supported currencies.
-            exchange: Hero's Order exchange profile.
+            exchange: Daily Hero's Order and optional stone offers.
             currency_exchange: Authored Gold Coin to Silver Coin rate and fee.
             token_shop: Token shop offers.
             craft: Crafting recipes.
@@ -10081,6 +10082,8 @@ class GlobalGameServer(ThreadingTCPServer):
             initial = self.exchange.starting_glory_coins
             if self.wallet_defaults.setdefault(GLORY_COIN, initial) != initial:
                 raise ValueError("Exchange and NPC shop profiles disagree on the initial GloryCoins balance")
+            for offer in self.exchange.offers.values():
+                self.wallet_defaults.setdefault(offer.currency, 0)
         if self.currency_exchange is not None:
             self.wallet_defaults.setdefault(GOLD_COIN, 0)
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
@@ -10681,7 +10684,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if "account" in daily_limit_scopes:
                     database.execute(ACCOUNT_DAILY_PURCHASE_SCHEMA)
             if self.exchange is not None:
-                database.execute(EXCHANGE_SCHEMA)
+                create_exchange_schema(database)
             if self.daily_sign_in:
                 self.daily_sign_in.create_schema(database)
             if self.new_server_gift:

@@ -1,6 +1,6 @@
 """Check that Fate item rank survives a personal Depot round trip."""
 
-from contextlib import closing
+from contextlib import ExitStack, closing
 import sqlite3
 import tempfile
 import unittest
@@ -76,9 +76,10 @@ class FateDepotTest(unittest.TestCase):
                 self.assertEqual(restored["strength_bonus"], 10)
 
     def test_account_storage_transfer_preserves_rank_without_transferring_the_preset(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with ExitStack() as stack:
+            directory = stack.enter_context(tempfile.TemporaryDirectory())
             database, bag, _, profile, guid = prepare_database(f"{directory}/world.sqlite")
-            self.addCleanup(database.close)
+            stack.callback(database.close)
             with database:
                 profile.state(database, 1, {"action": "equip", "slot": 1, "preset": 0, "guid": guid})
                 profile.state(database, 1, {"action": "upgrade", "guid": guid})

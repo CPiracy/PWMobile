@@ -9,8 +9,11 @@ message StaticShopBuy {
   optional int32 quantity = 3;
 }
 
-// The GC_SYN_ATTR (12432) fields used to update silver after a Forger purchase.
+// GC_SYN_ATTR (12432), partial local shop, sort and skill balance updates.
 message RoleSilverBalance {
   optional int32 object_id = 1;
   optional int64 silver_coin = 10;
+  optional int64 silver_ingots = 13;
+  optional int32 skill_soul = 15;
+  optional int32 local_contribution = 32;
 }

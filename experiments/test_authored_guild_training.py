@@ -146,6 +146,7 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                 client.send(10562, request)
                 packets = self.replies(client)
                 self.assertEqual([code for code, _ in packets], [10408, 10408, 12432])
+                self.assertEqual(packets[-1][1], example_body(12432, "sort_contribution_cap"))
                 self.assertEqual(dict(scalar_fields(packets[-1][1])), {1: role, 10: 10007, 32: MAX_ITEM_INTEGER})
                 client.send(10562, request)
                 self.assertEqual(self.replies(client), [])

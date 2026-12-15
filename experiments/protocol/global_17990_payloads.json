@@ -623,6 +623,18 @@
     "message": "RoleSilverBalance",
     "direction": "server_to_client",
     "cases": {
+      "sort_silver_and_ingots": {
+        "body_hex": ["08 01 50 a0 9c 01 68 a6 02"],
+        "fields": {"object_id": 1, "silver_coin": 20000, "silver_ingots": 294}
+      },
+      "sort_contribution_cap": {
+        "body_hex": ["08 01 50 97 4e 80 02 ff ff ff ff 07"],
+        "fields": {"object_id": 1, "silver_coin": 10007, "local_contribution": 2147483647}
+      },
+      "tiger_maw_upgrade": {
+        "body_hex": ["08 01 50 06 78 05"],
+        "fields": {"object_id": 1, "silver_coin": 6, "skill_soul": 5}
+      },
       "forger_first_purchase": {
         "body_hex": ["08 01 50 32"],
         "fields": {

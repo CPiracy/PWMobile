@@ -11,7 +11,7 @@ from global_combat import practice_skill_upgrade_argument
 from global_homestead import requested_home_function
 from global_inventory import is_backpack_sort
 from protocol.examples import example_body
-from command_coverage import client_commands, dispatch_sites, inventory, literal_sends
+from command_coverage import client_commands, dispatch_sites, inventory, literal_sends, validate_directions
 
 
 class CommandCoverageTest(unittest.TestCase):
@@ -108,3 +108,28 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
         self.assertEqual(row["variants"], {"book": "unrouted"})
         with self.assertRaisesRegex(ValueError, "10053"):
             list(inventory(commands, {10053: 300}, {}, fixtures, reviews))
+
+    def test_response_inventory_preserves_payload_shape_and_checks_direction(self):
+        """Keep incoming packets separate from commands even for empty payloads."""
+        listing = """
+public const MessageID PACKETID_CG_ENTER = 101;
+public const MessageID PACKETID_GC_DOORS = 102;
+public class GC_DOORS_Handler // incoming client handler
+public class GC_UNUSED_Handler // no packet ID
+public class GC_DOORS // data
+{
+    private bool m_isHave_first;
+    private Door m_first;
+}
+"""
+        commands = client_commands(listing)
+        responses = client_commands(listing, prefix="GC_")
+        self.assertEqual(responses["GC_DOORS"], (102, True, ["Door first"]))
+        self.assertEqual(responses["GC_UNUSED"], (None, True, None))
+        fixtures = {"101": {"direction": "client_to_server"}, "102": {"direction": "server_to_client"}}
+        validate_directions(commands, responses, fixtures)
+        for number, direction in (("101", "server_to_client"), ("102", "client_to_server"), ("999", "client_to_server")):
+            with self.subTest(number=number), self.assertRaisesRegex(ValueError, number):
+                validate_directions(commands, responses, {number: {"direction": direction}})
+        with self.assertRaisesRegex(ValueError, "101"):
+            validate_directions(commands, {"GC_ALIAS": (101, True, [])}, fixtures)

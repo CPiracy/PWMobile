@@ -15,14 +15,15 @@ import global_game
 ROOT = Path(__file__).resolve().parent
 
 
-def client_commands(dump):
-    """Join outgoing wrappers, IDs and backing fields by exact client type name.
+def client_commands(dump, *, prefix="CG_"):
+    """Join wrappers or handlers, IDs and backing fields by exact client type name.
 
     Args:
         dump: Local text listing of client types.
+        prefix: CG_ for requests or GC_ for responses.
 
     Returns:
-        Mapping of request names to optional IDs, wrappers and declared fields.
+        Mapping of names to optional IDs, wrapper or handler presence and fields.
         Missing payload declarations differ from empty payloads.
     """
     ids = {}
@@ -31,15 +32,17 @@ def client_commands(dump):
     active = None
     for line in dump.splitlines():
         line = line.strip()
-        if line.startswith("public const MessageID PACKETID_CG_"):
+        if line.startswith("public const MessageID PACKETID_" + prefix):
             name, number = line.removeprefix("public const MessageID PACKETID_").split(" = ")
             value = int(number.rstrip(";"))
             if name in ids and ids[name] != value:
                 raise ValueError(f"Conflicting IDs for {name}")
             ids[name] = value
-        elif line.startswith("public class CG_"):
+        elif line.startswith("public class " + prefix):
             name = line.split()[2]
-            if name.endswith("_PAK") and ": ProtoPacket" in line:
+            if prefix == "GC_" and name.endswith("_Handler"):
+                wrappers.add(name.removesuffix("_Handler"))
+            elif name.endswith("_PAK") and ": ProtoPacket" in line:
                 wrappers.add(name.removesuffix("_PAK"))
             else:
                 active = name
@@ -52,6 +55,30 @@ def client_commands(dump):
                 fields[active].append(" ".join(match.groups()))
     return {name: (ids.get(name), name in wrappers, fields.get(name))
             for name in sorted(ids.keys() | wrappers)}
+
+
+def validate_directions(commands, responses, fixtures):
+    """Check that each fixture has one unambiguous source in this client build.
+
+    Args:
+        commands: Outgoing command types.
+        responses: Incoming message types.
+        fixtures: Local packet examples by decimal message number.
+
+    Raises:
+        ValueError: A number is ambiguous, missing or assigned to the wrong direction.
+    """
+    sources = {}
+    for direction, packets in (("client_to_server", commands), ("server_to_client", responses)):
+        for name, (number, _, _) in packets.items():
+            if number is None:
+                continue
+            if number in sources:
+                raise ValueError(f"Ambiguous message {number}: {sources[number][1]} and {name}")
+            sources[number] = direction, name
+    for key, packet in fixtures.items():
+        if int(key) not in sources or sources[int(key)][0] != packet["direction"]:
+            raise ValueError(f"Unknown message or wrong direction for {key}")
 
 
 def dispatch_sites(source, names):
@@ -132,7 +159,7 @@ def inventory(commands, sites, sends, fixtures, variants=None):
         fixture = fixtures.get(str(number), {})
         if fixture.get("direction") != "client_to_server":
             fixture = {}
-        yield dict(name=name, id=number, wrapper=wrapper, fields=fields,
+        yield dict(name=name, id=number, direction="client_to_server", wrapper=wrapper, fields=fields,
                    dispatch_line=sites.get(number), test_send=number in sends,
                    test_sites=sorted(sends.get(number, [])), issues=review.get("issues", []),
                    variants={case: review.get("cases", {}).get(case, "unchecked")
@@ -145,21 +172,37 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-types", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--responses-output", type=Path, help="Save the separate incoming message inventory")
     args = parser.parse_args()
-    commands = client_commands(args.client_types.read_text(encoding="utf-8-sig"))
+    paths = [path.resolve() for path in (args.client_types, args.output, args.responses_output) if path]
+    if len(set(paths)) != len(paths):
+        parser.error("Choose distinct input and output paths")
+    listing = args.client_types.read_text(encoding="utf-8-sig")
+    commands = client_commands(listing)
+    responses = client_commands(listing, prefix="GC_")
     if not commands:
         parser.error("No client requests found")
     lines, first = inspect.getsourcelines(global_game.GameHandler.dispatch)
     sites = dispatch_sites(textwrap.dedent("".join(lines)), vars(global_game))
-    fixtures = ROOT / "protocol/global_17990_payloads.json"
+    fixtures = json.loads((ROOT / "protocol/global_17990_payloads.json").read_text(encoding="utf-8"))
+    validate_directions(commands, responses, fixtures)
     variants = ROOT / "protocol/global_17990_reviews.json"
     rows = list(inventory(commands, {k: v + first - 1 for k, v in sites.items()},
-                          literal_sends(ROOT.glob("test_*.py")), json.loads(fixtures.read_text(encoding="utf-8")),
+                          literal_sends(ROOT.glob("test_*.py")), fixtures,
                           json.loads(variants.read_text(encoding="utf-8"))))
     if args.output:
-        if args.output.resolve() == args.client_types.resolve():
-            parser.error("Choose an output path distinct from the input")
         args.output.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    incoming = []
+    for name, (number, handler, fields) in responses.items():
+        packet = fixtures.get(str(number), {})
+        incoming.append(dict(name=name, id=number, direction="server_to_client", client_handler=handler,
+                             fields=fields, fixture=packet.get("message"), cases=sorted(packet.get("cases", {}))))
+    if args.responses_output:
+        args.responses_output.write_text(json.dumps(incoming, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print("response IDs", sum(r["id"] is not None for r in incoming),
+          "handlers without ID", sum(r["client_handler"] and r["id"] is None for r in incoming),
+          "with fixtures", sum(bool(r["fixture"]) for r in incoming),
+          "response cases", sum(len(r["cases"]) for r in incoming))
     print("commands", len(rows), "dispatcher IDs", len(sites))
     for key in ("id", "wrapper", "fields", "dispatch_line", "test_send", "fixture"):
         print(key, sum(r[key] is not None and r[key] is not False for r in rows))

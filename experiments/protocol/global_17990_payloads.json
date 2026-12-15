@@ -882,6 +882,21 @@
           ]
         }
       },
+      "first_door_reordered": {
+        "body_hex": ["10 00 08 01"],
+        "encoded_hex": ["08 01 10 00"],
+        "fields": {"operation": 1, "parameters": [0]}
+      },
+      "second_door_packed_reordered": {
+        "body_hex": ["12 01 01 08 01"],
+        "encoded_hex": ["08 01 10 01"],
+        "fields": {"operation": 1, "parameters": [1]}
+      },
+      "multiple_door_choices": {
+        "body_hex": ["08 01 12 02 00 01"],
+        "encoded_hex": ["08 01 10 00 10 01"],
+        "fields": {"operation": 1, "parameters": [0, 1]}
+      },
       "second_door_packed": {
         "body_hex": [
           "08 01 12 01 01"

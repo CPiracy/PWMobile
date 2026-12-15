@@ -208,7 +208,7 @@ class SoloFloorTest(unittest.TestCase):
                 self.assertNotIn(10954, dict(self.replies(a)))
                 self.assertEqual(game.role("local", 1)["scene_class"], 3551)
                 db.execute("DROP TRIGGER reject_floor")
-            a.send(12933, example_body(12933, "first_door"))
+            a.send(12933, example_body(12933, "first_door_reordered"))
             self.assertEqual(dict(scalar_fields(dict(self.replies(a))[10954]))[1], 3552)
             self.assertNotIn(10358, self.acknowledge(a, 2, 2))
         with self.floor_server() as (web, game):
@@ -244,6 +244,20 @@ class SoloFloorTest(unittest.TestCase):
             self.assertNotIn(10954, dict(self.replies(client)))
             with closing(web.connect()) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM global_combat_targets").fetchone()[0], 0)
+
+    def test_door_fields_can_arrive_in_either_order_but_only_one_index_is_allowed(self):
+        """Keep routing stable across equivalent encodings of the same request."""
+        doors = (Door(3552, 901, fixture.SPAWN, 1001), Door(3557, 902, fixture.SPAWN, 1002))
+        floor = SoloFloor(1, 1, 7001, doors)
+        for case, index in (("first_door", 0), ("second_door_packed", 1),
+                            ("first_door_reordered", 0), ("second_door_packed_reordered", 1)):
+            with self.subTest(case=case):
+                self.assertEqual(floor.choose(example_body(12933, case)), doors[index])
+        for payload in (example_body(12933, "multiple_door_choices"), bytes.fromhex("08 01 12 00"),
+                        bytes.fromhex("08 01 12 01 80"), bytes.fromhex("08 01 10 01 12 01 01"),
+                        bytes.fromhex("08 01 08 01 10 00"), bytes.fromhex("08 01 15 00 00 00 00")):
+            with self.subTest(payload=payload.hex()):
+                self.assertIsNone(floor.choose(payload))
 
     def test_invalid_floor_never_advertises_incomplete_routes(self):
         """Reject ambiguous objects and routes past the final layer at startup."""

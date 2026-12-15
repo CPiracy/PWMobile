@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from global_wire import blob, integer, real
+from global_wire import blob, integer, real, scalar_fields
 
 
 REQUEST = 12933
@@ -89,7 +89,16 @@ class SoloFloor:
 
     def choose(self, payload):
         """Accept exactly one door index, including a packed one-element list."""
-        for index, door in enumerate(self.doors):
-            if payload in (integer(1, 1) + integer(2, index), integer(1, 1) + blob(2, bytes([index]))):
-                return door
-        return None
+        try:
+            fields = list(scalar_fields(payload))
+        except (IndexError, ValueError):
+            return None
+        values = dict(fields)
+        if len(fields) != 2 or values.get(1) != 1 or 2 not in values:
+            return None
+        index = values[2]
+        if isinstance(index, bytes):
+            if len(index) != 1:
+                return None
+            index = index[0]
+        return self.doors[index] if index < len(self.doors) else None

@@ -74,6 +74,9 @@
       "challenge": "local",
       "rankings": "partial",
       "first_door": "local",
+      "first_door_reordered": "local",
+      "second_door_packed_reordered": "local",
+      "multiple_door_choices": "rejected",
       "second_door_packed": "local"
     }
   },

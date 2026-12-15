@@ -11961,7 +11961,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
                 self.assertEqual([r[0] for r in db.execute("SELECT item_id FROM global_bag ORDER BY slot")],
                                  [917, 6800])
-                client.send(10894, integer(1, 0) + integer(2, manual_guid) + integer(3, 1))
+                self.assertEqual(manual_guid, 3)
+                client.send(10894, example_body(10894, "use_one_spirit"))
                 self.take(client, 10408)
                 self.assertEqual(self.take(client, 12432), {1: role, 15: 11005})
                 self.assertEqual(db.execute("SELECT skill_soul FROM global_roles").fetchone()[0], 11005)
@@ -12063,10 +12064,12 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertTrue(game.grant_item("local", role, 802, 3))
                 silver_guid = read_stack(client)[2]
                 client.send(10894, use(silver_guid, 2) + integer(5, 1))
-                client.send(10894, use(silver_guid, 2) + integer(4, 1))
-                client.send(10894, use(silver_guid, 4))
+                self.assertEqual(silver_guid, 1)
+                client.send(10894, example_body(10894, "quick_same_item"))
                 self.flush_commands(client)
-                client.send(10894, use(silver_guid, 2))
+                client.send(10894, example_body(10894, "insufficient_stack"))
+                self.flush_commands(client)
+                client.send(10894, example_body(10894, "use_two_silver"))
                 self.assertEqual(read_stack(client), {1: 802, 2: silver_guid, 3: 1, 4: 1})
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 20000})
                 for item, (field, amount) in amounts.items():

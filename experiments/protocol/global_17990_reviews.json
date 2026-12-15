@@ -394,5 +394,16 @@
     "cases": {
       "withdraw_first_lot": "local"
     }
+  },
+  "10894": {
+    "criteria": [
+      "2.2"
+    ],
+    "cases": {
+      "use_two_silver": "local",
+      "use_one_spirit": "local",
+      "quick_same_item": "rejected",
+      "insufficient_stack": "rejected"
+    }
   }
 }

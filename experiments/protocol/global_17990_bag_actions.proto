@@ -19,3 +19,11 @@ message SelectedBagStack {
 
 // CG_REQ_QUICK_STORAGEITEM (11541), as sent by Bag > Deposit.
 message QuickDepotRequest {}
+
+// CG_USE_ITEM (10894).
+message BagUse {
+  optional int32 pack_type = 1;
+  optional uint64 item_guid = 2;
+  optional int32 item_count = 3;
+  optional bool quick_same_item = 4;
+}

@@ -1604,5 +1604,53 @@
         }
       }
     }
+  },
+  "10894": {
+    "message": "BagUse",
+    "direction": "client_to_server",
+    "cases": {
+      "use_two_silver": {
+        "body_hex": [
+          "08 00 10 01 18 02"
+        ],
+        "fields": {
+          "pack_type": 0,
+          "item_guid": 1,
+          "item_count": 2
+        }
+      },
+      "use_one_spirit": {
+        "body_hex": [
+          "08 00 10 03 18 01 20 00"
+        ],
+        "fields": {
+          "pack_type": 0,
+          "item_guid": 3,
+          "item_count": 1,
+          "quick_same_item": false
+        }
+      },
+      "quick_same_item": {
+        "body_hex": [
+          "08 00 10 01 18 02 20 01"
+        ],
+        "fields": {
+          "pack_type": 0,
+          "item_guid": 1,
+          "item_count": 2,
+          "quick_same_item": true
+        }
+      },
+      "insufficient_stack": {
+        "body_hex": [
+          "08 00 10 01 18 04"
+        ],
+        "fields": {
+          "pack_type": 0,
+          "item_guid": 1,
+          "item_count": 4
+        }
+      }
+    }
   }
 }

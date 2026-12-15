@@ -252,6 +252,32 @@ class SoloFloorTest(unittest.TestCase):
             client.send(10449)
             self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
 
+    def test_victory_before_deadline_retains_only_an_open_destination(self):
+        """Keep the earned choice when the fight and first destination expire together."""
+        with (self.floor_server(first_door_deadline=1100) as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            web.clock = lambda: 1099
+            self.take(client, 10003)
+            role = self.create(client, "LateChoice")
+            self.read_scene(client, role, class_id=3551)
+            self.acknowledge(client, 1, 1)
+            client.send(12890, integer(1, 7002) + integer(2, 7001))
+            self.assertIn(10358, dict(self.replies(client)))
+            web.clock = lambda: 1100
+            client.send(12933, example_body(12933, "first_door"))
+            self.assertNotIn(10954, dict(self.replies(client)))
+            saved = game.role("local", role)
+            self.assertEqual((saved["scene_class"], saved["scene_instance"]), (3551, 37))
+            choice = example_body(12933, "second_door_packed_reordered")
+            client.send(12933, choice)
+            entry = dict(scalar_fields(dict(self.replies(client))[10954]))
+            self.assertEqual((entry[1], entry[2], entry[5]), (3557, 3557, role))
+            self.acknowledge(client, 2, 7)
+            client.send(12933, choice)
+            self.assertNotIn(10954, dict(self.replies(client)))
+            client.send(10449)
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
+
     def test_expired_floor_does_not_open_for_a_late_defeat(self):
         """Refuse the hit at the deadline before damage is saved."""
         with (self.floor_server() as (web, game),

@@ -2681,6 +2681,12 @@ class GameHandler(BaseRequestHandler):
             if self.server.mount_spirit_mission and self.scene_acknowledged and not self.role_selection_pending:
                 self.sync_mount_spirit(message, transform(body, self.nonce))
             return
+        if message == global_eidolons.LEARN:
+            if (self.server.eidolon_missions and self.server.bag and self.scene_acknowledged
+                    and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.learn_eidolon_skill(transform(body, self.nonce))
+            return
         if message == global_eidolons.SELECT:
             if self.server.eidolon_missions and self.scene_acknowledged and not self.role_selection_pending:
                 self.sync_eidolon(transform(body, self.nonce))
@@ -5812,6 +5818,24 @@ class GameHandler(BaseRequestHandler):
             return
         for code, body in replies:
             self.reply(code, body)
+
+    def learn_eidolon_skill(self, payload):
+        """Publish the new skill only after saving both the book and companion.
+
+        Args:
+            payload: Skill book request from the active character.
+        """
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                result = global_eidolons.learn(database, self.role_id, self.server.eidolon_missions, payload)
+        except sqlite3.Error as error:
+            record("game_eidolon_learn_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if result is not None:
+            slots, response = result
+            self.publish_bag_slots(slots)
+            self.reply(global_eidolons.LEARNED, response)
 
     def sync_eidolon(self, payload=None):
         """Publish the active quest companion only after the selection commits.
@@ -10254,6 +10278,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(spirit.SCHEMA)
             if self.eidolon_missions:
                 database.execute(global_eidolons.SCHEMA)
+                database.execute(global_eidolons.SKILL_SCHEMA)
             if self.fate_presets:
                 database.execute(global_fate_presets.SCHEMA)
                 if self.fate_charms is not None:

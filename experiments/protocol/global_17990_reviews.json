@@ -213,7 +213,7 @@
       76
     ],
     "cases": {
-      "moon_shift": "unrouted"
+      "moon_shift": "partial"
     }
   }
 }

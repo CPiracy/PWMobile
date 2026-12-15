@@ -1,11 +1,25 @@
 """Select quest-earned companions independently of ordinary pet slots."""
 
+from global_inventory import spend_material
 from global_missions import mission_is_turned_in
 from global_wire import integer, scalar_fields
 
 
 SELECT = 10365
 SYNC = 11999
+LEARN = 11276
+LEARNED = 12923
+SKILL_BOOKS = {(25, 0): 11550}
+SKILL_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_eidolon_skills (
+        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
+        guid TEXT NOT NULL,
+        mission_id INTEGER NOT NULL,
+        skill_id INTEGER NOT NULL,
+        learn_type INTEGER NOT NULL,
+        PRIMARY KEY (character_id, guid, mission_id, skill_id)
+    )
+"""
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_eidolon_selection (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
@@ -39,6 +53,27 @@ def parse(profile, missions):
     return result
 
 
+def active_guid(database, role_id, missions):
+    """Return the selected GUID only while the matching quest is complete.
+
+    Args:
+        database: World database connection.
+        role_id: Current character.
+        missions: Current GUID to mission mapping.
+
+    Returns:
+        The selected companion GUID or None.
+    """
+    row = database.execute(
+        "SELECT guid, mission_id FROM global_eidolon_selection WHERE character_id = ?", (role_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    guid, mission = int(row[0]), row[1]
+    if missions.get(guid) == mission and mission_is_turned_in(database, role_id, mission):
+        return guid
+
+
 def selection(database, role_id, missions, payload=None):
     """Restore or select a companion whose quest this role has turned in.
 
@@ -55,28 +90,60 @@ def selection(database, role_id, missions, payload=None):
         Active GUID sync body, or None if no valid selection exists.
     """
     if payload is None:
-        row = database.execute(
-            "SELECT guid, mission_id FROM global_eidolon_selection WHERE character_id = ?", (role_id,)
-        ).fetchone()
-        if row is None:
-            return None
-        guid, mission = int(row[0]), row[1]
-        if missions.get(guid) != mission:
-            return None
-    else:
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 0}))
-        except (ValueError, IndexError):
-            return None
-        if len(fields) != 1:
-            return None
-        guid = fields[0][1]
-        mission = missions.get(guid)
+        guid = active_guid(database, role_id, missions)
+        return None if guid is None else integer(1, 0) + integer(2, guid)
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0}))
+    except (ValueError, IndexError):
+        return None
+    if len(fields) != 1:
+        return None
+    guid = fields[0][1]
+    mission = missions.get(guid)
     if mission is None or not mission_is_turned_in(database, role_id, mission):
         return None
-    if payload is not None:
-        database.execute("""
-            INSERT INTO global_eidolon_selection (character_id, guid, mission_id) VALUES (?, ?, ?)
-            ON CONFLICT(character_id) DO UPDATE SET guid = excluded.guid, mission_id = excluded.mission_id
-        """, (role_id, str(guid), mission))
+    database.execute("""
+        INSERT INTO global_eidolon_selection (character_id, guid, mission_id) VALUES (?, ?, ?)
+        ON CONFLICT(character_id) DO UPDATE SET guid = excluded.guid, mission_id = excluded.mission_id
+    """, (role_id, str(guid), mission))
     return integer(1, 0) + integer(2, guid)
+
+
+def learn(database, role_id, missions, payload):
+    """Teach a selected quest companion its first supported passive skill.
+
+    Args:
+        database: Connection in the caller's immediate transaction.
+        role_id: Owner of the companion and book.
+        missions: Configured companion GUID to quest mapping.
+        payload: Companion GUID, skill ID and learning type.
+
+    Returns:
+        Changed inventory slots and the learning result, or None on refusal.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (ValueError, IndexError):
+        return None
+    values = dict(fields)
+    if len(fields) != 3 or values.keys() != {1, 2, 3}:
+        return None
+    guid, skill, kind = values[1], values[2], values[3]
+    book = SKILL_BOOKS.get((skill, kind))
+    if book is None or guid not in missions:
+        return None
+    if active_guid(database, role_id, missions) != guid:
+        return None
+    owner = role_id, str(guid), missions[guid]
+    if database.execute("""
+        SELECT 1 FROM global_eidolon_skills WHERE character_id = ? AND guid = ? AND mission_id = ?
+    """, owner).fetchone():
+        return None
+    slots = spend_material(database, role_id, book, 1)
+    if slots is None:
+        return None
+    database.execute("""
+        INSERT INTO global_eidolon_skills (character_id, guid, mission_id, skill_id, learn_type)
+        VALUES (?, ?, ?, ?, ?)
+    """, (*owner, skill, kind))
+    return slots, integer(1, guid) + integer(2, skill) + integer(3, kind)

@@ -1,12 +1,14 @@
 """Verify Global 17990 payload fixtures using the reconstructed schemas."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from google.protobuf import message_factory
+from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
 from protocol.coverage_report import load_schemas, observed_fields
-from protocol.examples import PACKETS
+from protocol.examples import PACKETS, example_body
 
 
 class Global17990ProtocolTest(unittest.TestCase):
@@ -58,3 +60,21 @@ class Global17990ProtocolTest(unittest.TestCase):
         packet = cls.FromString(body)
         self.assertEqual(observed_fields(packet), {"SoloFloorAction.operation"})
         self.assertEqual(packet.SerializeToString(deterministic=True), body)
+
+    def test_exported_descriptors_reload_without_the_schema_sources(self):
+        """Decode a nested example using only the exported local descriptor set."""
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "global.pb"
+            load_schemas(descriptor_set=output)
+            with self.assertRaises(FileExistsError):
+                load_schemas(descriptor_set=output)
+            saved = descriptor_pb2.FileDescriptorSet.FromString(output.read_bytes())
+        pool = descriptor_pool.DescriptorPool()
+        for schema in saved.file:
+            pool.Add(schema)
+        for packet in PACKETS.values():
+            pool.FindMessageTypeByName("pwmobile.global17990." + packet["message"])
+        cls = message_factory.GetMessageClass(
+            pool.FindMessageTypeByName("pwmobile.global17990.SoloDoorChoices"))
+        pair = cls.FromString(example_body(10358, "two_destinations"))
+        self.assertEqual((pair.first.object_id, pair.second.object_id), (901, 902))

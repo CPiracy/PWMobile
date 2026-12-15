@@ -1,5 +1,6 @@
 """Measure fields present in the local Global 17990 payload corpus."""
 
+import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -12,8 +13,15 @@ from protocol.examples import PACKETS, example_body
 PREFIX = "pwmobile.global17990."
 
 
-def load_schemas():
-    """Compile the local schemas and return the pool and all declared field names."""
+def load_schemas(*, descriptor_set=None):
+    """Compile the reconstructed local schemas.
+
+    Args:
+        descriptor_set: Optional new file for the compiled FileDescriptorSet.
+
+    Returns:
+        Isolated descriptor pool and all declared field names.
+    """
     root = Path(__file__).resolve().parent
     with TemporaryDirectory() as directory:
         path = Path(directory) / "global_17990.pb"
@@ -33,6 +41,9 @@ def load_schemas():
         message = pending.pop()
         fields.update(field.full_name.removeprefix(PREFIX) for field in message.fields)
         pending.extend(message.nested_types)
+    if descriptor_set is not None:
+        with descriptor_set.open("xb") as stream:
+            stream.write(descriptors.SerializeToString(deterministic=True))
     return pool, fields
 
 
@@ -56,7 +67,13 @@ def observed_fields(packet):
 
 def main():
     """List unexercised schema fields without treating them as gameplay failures."""
-    pool, declared = load_schemas()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--descriptor-set", type=Path, help="Export local schemas to a new .pb file")
+    args = parser.parse_args()
+    try:
+        pool, declared = load_schemas(descriptor_set=args.descriptor_set)
+    except FileExistsError:
+        parser.error("Choose a new file for the descriptor set")
     observed = set()
     for number, packet in PACKETS.items():
         descriptor = pool.FindMessageTypeByName(PREFIX + packet["message"])

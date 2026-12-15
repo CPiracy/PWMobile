@@ -68,3 +68,38 @@ message GuildWarScore {
   optional int32 army_b = 3;
   optional int32 score_b = 4;
 }
+
+// GC_GUILDWAR_BATTLE_START (11155), fields sent by the local arena.
+message GuildWarStart {
+  optional int32 army_a = 1;
+  optional int32 army_b = 2;
+  optional int32 start_at = 3;
+  optional int32 now = 4;
+  optional string name_a = 5;
+  optional string name_b = 6;
+  optional float home_a_x = 7;
+  optional float home_a_y = 8;
+  optional float home_a_z = 9;
+  optional float home_b_x = 10;
+  optional float home_b_y = 11;
+  optional float home_b_z = 12;
+}
+
+// GC_GUILDWAR_MEMBER_BATTLE_INFO (12487).
+message GuildWarMember {
+  optional int32 member_id = 1;
+  optional int32 kills = 2;
+  optional int32 deaths = 3;
+  optional int32 points = 4;
+  optional int32 rune_points = 5;
+  optional int32 profession = 6;
+  optional string name = 7;
+  optional int32 army_id = 8;
+  optional bool mvp = 9;
+  optional int32 sex = 10;
+}
+
+// GC_GUILDWAR_RESULT (10943), local winner ID or -1 on a tie.
+message GuildWarResult {
+  optional int32 winner = 1;
+}

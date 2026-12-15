@@ -1158,5 +1158,103 @@
         }
       }
     }
+  },
+  "11155": {
+    "message": "GuildWarStart",
+    "direction": "server_to_client",
+    "cases": {
+      "cedar": {
+        "body_hex": [
+          "08 a5 4c 10 a6 4c 18 f2 07 20 e8 07 2a 05 43 65 64 61 72 32 05 42 69 72 63 68 3d 00 00 00 00 45 00 00 00 00 4d 00 00 00 00 55 00 00 80 3f 5d 00 00 00 00 65 00 00 00 00"
+        ],
+        "fields": {
+          "army_a": 9765,
+          "army_b": 9766,
+          "start_at": 1010,
+          "now": 1000,
+          "name_a": "Cedar",
+          "name_b": "Birch",
+          "home_a_x": 0.0,
+          "home_a_y": 0,
+          "home_a_z": 0,
+          "home_b_x": 1.0,
+          "home_b_y": 0,
+          "home_b_z": 0
+        }
+      },
+      "birch": {
+        "body_hex": [
+          "08 a6 4c 10 a5 4c 18 f2 07 20 e8 07 2a 05 42 69 72 63 68 32 05 43 65 64 61 72 3d 00 00 80 3f 45 00 00 00 00 4d 00 00 00 00 55 00 00 00 00 5d 00 00 00 00 65 00 00 00 00"
+        ],
+        "fields": {
+          "army_a": 9766,
+          "army_b": 9765,
+          "start_at": 1010,
+          "now": 1000,
+          "name_a": "Birch",
+          "name_b": "Cedar",
+          "home_a_x": 1.0,
+          "home_a_y": 0,
+          "home_a_z": 0,
+          "home_b_x": 0.0,
+          "home_b_y": 0,
+          "home_b_z": 0
+        }
+      }
+    }
+  },
+  "12487": {
+    "message": "GuildWarMember",
+    "direction": "server_to_client",
+    "cases": {
+      "cedar": {
+        "body_hex": [
+          "08 01 10 00 18 00 20 01 28 00 30 01 3a 07 52 6f 75 74 65 41 41 40 a5 4c 48 00 50 00"
+        ],
+        "fields": {
+          "member_id": 1,
+          "kills": 0,
+          "deaths": 0,
+          "points": 1,
+          "rune_points": 0,
+          "profession": 1,
+          "name": "RouteAA",
+          "army_id": 9765,
+          "mvp": false,
+          "sex": 0
+        }
+      },
+      "birch": {
+        "body_hex": [
+          "08 13 10 00 18 00 20 00 28 00 30 01 3a 07 52 6f 75 74 65 42 41 40 a6 4c 48 00 50 00"
+        ],
+        "fields": {
+          "member_id": 19,
+          "kills": 0,
+          "deaths": 0,
+          "points": 0,
+          "rune_points": 0,
+          "profession": 1,
+          "name": "RouteBA",
+          "army_id": 9766,
+          "mvp": false,
+          "sex": 0
+        }
+      }
+    }
+  },
+  "10943": {
+    "message": "GuildWarResult",
+    "direction": "server_to_client",
+    "cases": {
+      "cedar_wins": {
+        "body_hex": [
+          "08 a5 4c"
+        ],
+        "fields": {
+          "winner": 9765
+        }
+      }
+    }
   }
 }

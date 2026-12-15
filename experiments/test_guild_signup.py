@@ -37,7 +37,8 @@ class GuildSignupTest(unittest.TestCase):
                   "targets": [{"scene_class": 147, "server_id": 9761, "hp": 1}]}
         lounge = Scene(517, fixture.SPAWN, instance=37, exit_to=6, practice_admission={
             "scene_class": 147, "role_ids": [1, 19], "guild_ids": [1, 2],
-            "battle": {"start_at": 1000, "spawn_at_home": True, "score_target": 9761,
+            "battle": {"start_at": 1010, "spawn_at_home": True, "score_target": 9761,
+                       "home_safe_radius": 0.25, "finish_on_target": True,
                        "armies": [{"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
                                   {"id": 9766, "name": "Birch", "home": (1, 0, 0)}]},
         })
@@ -45,6 +46,7 @@ class GuildSignupTest(unittest.TestCase):
         factory = partial(GlobalGameServer, scene_players=True)
         with self.serve(city, accounts=accounts, game_factory=factory, extra_scenes=(lounge, arena), combat=combat,
                         starting_stats=fixture.LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+            game.daemon_threads = False
             web.clock = lambda: 1000
             for index, key in enumerate(accounts.values()):
                 client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
@@ -91,7 +93,7 @@ class GuildSignupTest(unittest.TestCase):
                 self.assertEqual((entry[1], entry[2], entry[5]), (147, 46, role))
                 peers[role].send(10276, integer(1, 1))
                 packets = dict(self.replies(peers[role]))
-                self.assertEqual(dict(scalar_fields(packets[11155]))[3], 1000)
+                self.assertEqual(packets[11155], example_body(11155, "cedar" if role == 1 else "birch"))
                 side = "cedar_initial" if role == 1 else "birch_initial"
                 self.assertEqual(packets[13057], example_body(13057, side))
                 scores = dict(scalar_fields(packets[13057]))
@@ -102,6 +104,26 @@ class GuildSignupTest(unittest.TestCase):
             self.assertEqual({tuple(row) for row in rooms}, {
                 (role, 147, 46) if role in (1, 19) else (role, 517, 37) for role in peers
             })
+
+            attack = integer(1, 9762) + integer(2, 9761)
+            peers[1].send(13032, fixture.position((0.5, 0, 0)))
+            self.replies(peers[1])
+            peers[1].send(12890, attack)
+            self.assertTrue({10672, 13057, 10943}.isdisjoint(dict(self.replies(peers[1]))))
+            web.clock = lambda: 1010
+            peers[19].send(12890, attack)
+            self.assertTrue({10672, 13057, 10943}.isdisjoint(dict(self.replies(peers[19]))))
+            peers[1].send(12890, attack)
+            for role in (1, 19):
+                frames = self.replies(peers[role])
+                board = [(code, body) for code, body in frames if code in (12487, 10943)]
+                self.assertEqual(board, [(12487, example_body(12487, "cedar")),
+                                         (12487, example_body(12487, "birch")),
+                                         (10943, example_body(10943, "cedar_wins"))])
+                score = dict(scalar_fields(dict(frames)[13057]))
+                self.assertEqual((score[2], score[4]), (1, 0) if role == 1 else (0, 1))
+            for role in (2, 20):
+                self.assertTrue({11155, 13057, 12487, 10943}.isdisjoint(dict(self.replies(peers[role]))))
 
     def test_league_checks_every_member_and_collects_only_live_replies(self):
         """Check size, eligibility, refusal, expiry and unanimous response over TCP."""

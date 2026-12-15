@@ -31499,7 +31499,6 @@ class GlobalGameTest(unittest.TestCase):
         factory = partial(GlobalGameServer, scene_players=True)
         open_request = integer(1, 43) + integer(2, 1)
         yes = open_request
-        no = integer(1, 43) + integer(2, 2)
 
         def until(client, expected):
             """Read the selected packet while answering routine server heartbeats."""
@@ -31518,7 +31517,10 @@ class GlobalGameTest(unittest.TestCase):
             expected = ([(1, role) for role in roles[:3]] + [(2, state) for state in states]
                         + [(3, 43), (6, int(initial))])
             for client in clients:
-                self.assertEqual(list(scalar_fields(until(client, 11354))), expected)
+                body = until(client, 11354)
+                self.assertEqual(list(scalar_fields(body)), expected)
+                if initial:
+                    self.assertEqual(body, example_body(11354, "initial_three"))
 
         def unchanged(clients):
             """Wait for a per-socket barrier without any pending readiness update."""
@@ -31552,26 +31554,30 @@ class GlobalGameTest(unittest.TestCase):
                 return client
 
             leader, member = [select(index) for index in (0, 1)]
-            leader.send(10426, open_request)
+            leader.send(10426, example_body(10426, "phoenix"))
             unchanged((leader, member))
             third, outsider = [select(index) for index in (2, 3)]
             group = (leader, member, third)
 
             for client, request in ((member, open_request), (outsider, open_request),
-                                    (leader, open_request + integer(3, 0))):
+                                    (leader, example_body(10426, "grade_zero")),
+                                    (leader, open_request + integer(2, 1))):
                 client.send(10426, request)
                 unchanged((client,))
-            leader.send(10426, open_request)
+            leader.send(10426, example_body(10426, "reverse"))
             get_view(group, (1, 0, 0), initial=True)
             outsider.send(10137, yes)
             unchanged((outsider,))
-            member.send(10137, yes)
+            member.send(10137, example_body(10137, "tier_zero"))
+            member.send(10137, yes + integer(2, 2))
+            unchanged(group)
+            member.send(10137, example_body(10137, "accept"))
             get_view(group, (1, 1, 0))
             member.send(10137, yes)
             unchanged((member,))
             third.send(10137, yes)
             get_view(group, (4, 4, 4))
-            third.send(10137, no)
+            third.send(10137, example_body(10137, "decline"))
             unchanged(group)
 
             for clock in (1015, 1016.99):
@@ -31581,7 +31587,7 @@ class GlobalGameTest(unittest.TestCase):
             now[0] = 1017
             leader.send(10426, open_request)
             get_view(group, (1, 0, 0), initial=True)
-            member.send(10137, no)
+            member.send(10137, example_body(10137, "reverse_decline"))
             get_view(group, (4, 4, 4))
 
             now[0] = 1034
@@ -31603,6 +31609,12 @@ class GlobalGameTest(unittest.TestCase):
             get_view(group, (4, 4, 4))
 
             now[0] = 1068
+            leader.send(10426, example_body(10426, "phoenix"))
+            get_view(group, (1, 0, 0), initial=True)
+            third.send(10137, example_body(10137, "decline"))
+            get_view(group, (4, 4, 4))
+
+            now[0] = 1085
             leader.send(10426, open_request)
             get_view(group, (1, 0, 0), initial=True)
             with web.team_lock, closing(web.connect()) as database, database:

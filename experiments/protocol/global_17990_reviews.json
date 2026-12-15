@@ -1,4 +1,36 @@
 {
+  "10426": {
+    "criteria": [
+      "5.1"
+    ],
+    "cases": {
+      "phoenix": "local",
+      "reverse": "local",
+      "grade_zero": "rejected"
+    },
+    "client_observations": {
+      "phoenix": "dungeon-coverage.md#штатный-запрос-входа-в-phoenix-vale"
+    }
+  },
+  "10137": {
+    "criteria": [
+      "5.1"
+    ],
+    "cases": {
+      "accept": "local",
+      "decline": "local",
+      "reverse_decline": "local",
+      "tier_zero": "rejected"
+    }
+  },
+  "10449": {
+    "criteria": [
+      "15.1"
+    ],
+    "cases": {
+      "leave": "local"
+    }
+  },
   "12445": {
     "issues": [23, 274],
     "cases": {"snowfox_star_up": "partial"}

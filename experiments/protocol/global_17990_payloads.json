@@ -1,4 +1,124 @@
 {
+  "10426": {
+    "message": "OpenCopyScene",
+    "direction": "client_to_server",
+    "cases": {
+      "phoenix": {
+        "body_hex": [
+          "08 2b 10 01"
+        ],
+        "fields": {
+          "scene_id": 43,
+          "mode": 1
+        }
+      },
+      "reverse": {
+        "body_hex": [
+          "10 01 08 2b"
+        ],
+        "fields": {
+          "scene_id": 43,
+          "mode": 1
+        },
+        "encoded_hex": [
+          "08 2b 10 01"
+        ]
+      },
+      "grade_zero": {
+        "body_hex": [
+          "08 2b 10 01 18 00"
+        ],
+        "fields": {
+          "scene_id": 43,
+          "mode": 1,
+          "grade": 0
+        }
+      }
+    }
+  },
+  "10137": {
+    "message": "CopySceneAnswer",
+    "direction": "client_to_server",
+    "cases": {
+      "accept": {
+        "body_hex": [
+          "08 2b 10 01"
+        ],
+        "fields": {
+          "scene_id": 43,
+          "answer": 1
+        }
+      },
+      "decline": {
+        "body_hex": [
+          "08 2b 10 02"
+        ],
+        "fields": {
+          "scene_id": 43,
+          "answer": 2
+        }
+      },
+      "reverse_decline": {
+        "body_hex": [
+          "10 02 08 2b"
+        ],
+        "fields": {
+          "scene_id": 43,
+          "answer": 2
+        },
+        "encoded_hex": [
+          "08 2b 10 02"
+        ]
+      },
+      "tier_zero": {
+        "body_hex": [
+          "08 2b 10 01 18 00"
+        ],
+        "fields": {
+          "scene_id": 43,
+          "answer": 1,
+          "tier": 0
+        }
+      }
+    }
+  },
+  "10449": {
+    "message": "LeaveCopyScene",
+    "direction": "client_to_server",
+    "cases": {
+      "leave": {
+        "body_hex": [
+          ""
+        ],
+        "fields": {}
+      }
+    }
+  },
+  "11354": {
+    "message": "CopySceneInvitation",
+    "direction": "server_to_client",
+    "cases": {
+      "initial_three": {
+        "body_hex": [
+          "08 01 08 02 08 03 10 01 10 00 10 00 18 2b 30 01"
+        ],
+        "fields": {
+          "players": [
+            1,
+            2,
+            3
+          ],
+          "states": [
+            1,
+            0,
+            0
+          ],
+          "scene_class": 43,
+          "initial": true
+        }
+      }
+    }
+  },
   "10922": {
     "message": "DialogOptionClick",
     "direction": "client_to_server",

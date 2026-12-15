@@ -6,7 +6,7 @@ from socket import SHUT_RDWR
 from sqlite3 import Error
 
 from global_party import TEAM_SIZE
-from global_wire import integer
+from global_wire import integer, scalar_fields
 from local_endpoints import record
 from local_party import party_for
 
@@ -22,7 +22,6 @@ CLOSED = 4
 WINDOW_SECONDS = 15
 RETRY_BUFFER_SECONDS = 2
 OPEN_PAYLOAD = integer(1, DESTINATION) + integer(2, 1)
-NO_PAYLOAD = integer(1, DESTINATION) + integer(2, NO)
 
 
 @dataclass
@@ -82,8 +81,15 @@ class Readiness:
         Returns:
             A deferred assignment after unanimous approval, or None.
         """
-        valid_payloads = (OPEN_PAYLOAD,) if message == OPEN else (OPEN_PAYLOAD, NO_PAYLOAD)
-        if (payload not in valid_payloads or not handler.scene_acknowledged
+        try:
+            first, second = scalar_fields(payload, wire_types={1: 0, 2: 0})
+        except (IndexError, ValueError):
+            return
+        values = dict((first, second))
+        choice = values.get(2)
+        if (values.get(1) != DESTINATION
+                or not (choice == 1 or message == ANSWER and choice == NO)
+                or not handler.scene_acknowledged
                 or handler.role_selection_pending or not handler.scene.phoenix_readiness):
             return
         with server.team_lock:
@@ -102,7 +108,7 @@ class Readiness:
                 peer = attempt.peers.get(role)
                 if attempt.outcome is not None or peer is None or peer[0] is not handler:
                     continue
-                if payload == NO_PAYLOAD:
+                if choice == NO:
                     self._close(server, party, attempt, "refused")
                 elif role not in attempt.ready:
                     attempt.ready.add(role)

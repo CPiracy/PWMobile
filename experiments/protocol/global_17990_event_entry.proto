@@ -111,3 +111,37 @@ message GuildWarMember {
 message GuildWarResult {
   optional int32 winner = 1;
 }
+
+// CG_OPEN_COPYSCENE (10426). Phoenix Vale uses only the first two fields.
+message OpenCopyScene {
+  optional int32 scene_id = 1;
+  optional int32 mode = 2;
+  optional int32 grade = 3;
+  optional int32 enter_type = 4;
+  optional int32 layer = 5;
+  optional int32 difficulty = 6;
+  optional int32 random_index = 7;
+  optional int32 cultivation_copy = 8;
+}
+
+// CG_COPYSCENE_INVITE_RET (10137).
+message CopySceneAnswer {
+  optional int32 scene_id = 1;
+  optional int32 answer = 2;
+  optional int32 tier = 3;
+}
+
+// CG_LEAVE_COPYSCENE (10449).
+message LeaveCopyScene {}
+
+// GC_COPYSCENE_INVITEVIEW (11354).
+message CopySceneInvitation {
+  repeated uint64 players = 1 [packed = false];
+  repeated int32 states = 2 [packed = false];
+  optional int32 scene_class = 3;
+  optional int32 grade = 4;
+  optional int32 tier = 5;
+  optional bool initial = 6;
+  optional int32 layer = 7;
+  optional int32 difficulty = 8;
+}

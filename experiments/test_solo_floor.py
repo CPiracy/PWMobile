@@ -180,7 +180,7 @@ class SoloFloorTest(unittest.TestCase):
             self.assertEqual((entry[1], entry[2], entry[5]), (3503, 72, role))
             acknowledge()
             self.assertIsNone(enter(first))
-            client.send(10449, b"")
+            client.send(10449, example_body(10449, "leave"))
             self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
             acknowledge()
             now = 1100

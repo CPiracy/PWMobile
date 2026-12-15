@@ -279,6 +279,9 @@
     ],
     "cases": {
       "confirm": "local"
+    },
+    "client_observations": {
+      "confirm": "ui-acceptance.md#вход-18-участников-в-guild-league-lounge"
     }
   },
   "11646": {
@@ -295,6 +298,9 @@
     ],
     "cases": {
       "leave_lounge": "local"
+    },
+    "client_observations": {
+      "leave_lounge": "ui-acceptance.md#вход-18-участников-в-guild-league-lounge"
     }
   },
   "10004": {
@@ -312,6 +318,9 @@
     ],
     "cases": {
       "record_button": "local"
+    },
+    "client_observations": {
+      "record_button": "world-auction.md#штатный-запрос-истории-аукциона"
     }
   },
   "12131": {
@@ -339,6 +348,9 @@
     ],
     "cases": {
       "reset_request": "local"
+    },
+    "client_observations": {
+      "reset_request": "ui-acceptance.md#перенос-второго-ранга-и-подтверждение-reset-на-rtx"
     }
   },
   "12399": {

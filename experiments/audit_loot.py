@@ -2,12 +2,16 @@
 
 import argparse
 import json
+from math import dist
 from pathlib import Path
 
-from global_combat import VictoryDropPool
+from global_combat import VictoryDropPool, parse_combat
 from global_craft import COOKING, parse_craft
 from global_exchange import parse_exchange
+from global_game import load_scene, valid_position
+from global_ground_items import PICKUP_RADIUS
 from global_inventory import parse_bag
+from global_item_data import backpack_from_tables
 from global_missions import parse_missions
 from global_shop import parse_shop
 from loot_reachability import audit
@@ -61,7 +65,37 @@ def _profile_sources(manifest, bag, missions, shop):
             yield {"name": f"Shop {shop_id}/{index}", "item_id": offer.item_id, "available": available}
 
 
-def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None):
+def _start_targets(scene, combat, manifest, bag, missions):
+    """Trace ordinary attack and pickup positions independently from the scene spawn."""
+    if bag is None or scene.copy_deadline is not None or scene.practice_admission is not None:
+        raise ValueError("A start route needs a backpack and an ordinary scene")
+    attacks, targets, _ = parse_combat(combat, {scene.class_id: scene}, parse_missions(missions))
+    attack = attacks.get(manifest["profession"])
+    ready = attack and manifest.get("level", 1) >= attack.min_level
+    positions = [scene.spawn]
+    for route in manifest.get("walk_routes", []):
+        current = scene.spawn
+        for position in route:
+            if not valid_position(position):
+                raise ValueError("Invalid walk route position")
+            if not scene.accepts_move(current, position):
+                break
+            positions.append(position)
+            current = position
+    actors = {npc.server_id: npc.position for npc in scene.npcs}
+    reachable = set()
+    for key, target in targets.items():
+        for drop in target.victory_drop_options():
+            item = bag.items.get(drop.item_id)
+            if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
+                raise ValueError(f"Unpickable reward {drop.item_id} on target {key}")
+        if ready and any(dist(p, actors[key[1]]) <= min(attack.effect.radius, PICKUP_RADIUS) for p in positions):
+            reachable.add(key)
+    return reachable
+
+
+def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None,
+           start_scene=None):
     """Check declared noncombat routes and rewards of explicitly accessible targets.
 
     Returns:
@@ -71,9 +105,10 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     if not catalog:
         raise ValueError("An item catalog is required")
     excluded = {int(key): reason for key, reason in manifest.get("excluded", {}).items()}
-    active = {tuple(key) for key in manifest["available_targets"]}
     sources = list(manifest.get("sources", []))
     bag = parse_bag(bag)
+    active = (_start_targets(start_scene, combat, manifest, bag, missions) if start_scene is not None
+              else {tuple(key) for key in manifest["available_targets"]})
     if bag and (difference := catalog.keys() ^ bag.items.keys()):
         raise ValueError(f"Catalog differs from bag for items {sorted(difference)}")
     sources.extend(_profile_sources(manifest, bag, missions, shop))
@@ -117,13 +152,24 @@ def main():
     optional = ("bag", "missions", "shop", "craft", "exchange")
     for name in optional:
         parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--start-scene", type=Path)
+    parser.add_argument("--item-tables", type=Path)
     args = parser.parse_args()
+    if args.item_tables and not args.bag:
+        parser.error("--item-tables requires --bag")
     profiles = {name: getattr(args, name) for name in optional if getattr(args, name)}
-    if args.output.resolve() in {path.resolve() for path in (args.manifest, args.combat, *profiles.values())}:
+    inputs = (args.manifest, args.combat, args.start_scene, *profiles.values())
+    output = args.output.resolve()
+    if output in {path.resolve() for path in inputs if path} or (
+            args.item_tables and output.is_relative_to(args.item_tables.resolve())):
         parser.error("Choose a separate report path")
+    settings = {name: json.loads(path.read_text(encoding="utf-8")) for name, path in profiles.items()}
+    if args.item_tables:
+        settings["bag"] = backpack_from_tables(args.item_tables, settings["bag"])
+    if args.start_scene:
+        settings["start_scene"] = load_scene(args.start_scene)
     return report(json.loads(args.combat.read_text(encoding="utf-8")),
-                  json.loads(args.manifest.read_text(encoding="utf-8")), args.output,
-                  **{name: json.loads(path.read_text(encoding="utf-8")) for name, path in profiles.items()})
+                  json.loads(args.manifest.read_text(encoding="utf-8")), args.output, **settings)
 
 
 if __name__ == "__main__":

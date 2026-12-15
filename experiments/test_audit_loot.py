@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from audit_loot import report
+from global_game import Scene, SceneNpc
+from global_inventory import BagItem, BagProfile
 
 
 class AuditLootTest(unittest.TestCase):
@@ -97,3 +100,39 @@ class AuditLootTest(unittest.TestCase):
             self.assertEqual(missing(), [2, 3, 4])
             manifest["available_gather_points"] = []
             self.assertEqual(missing(), [1, 2, 3, 4])
+
+    def test_start_scene_checks_both_attack_and_pickup_without_trusting_target_flags(self):
+        scene = Scene(592, (0, 0, 0), npcs=(
+            SceneNpc(6667, 22964, (3, 0, 0), 1, 2), SceneNpc(6671, 22964, (5, 0, 0), 1, 2)))
+        combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 2, "damage": 1,
+                               "radius": 6, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 592, "server_id": actor, "hp": 1, "shared_respawn_ms": 60000,
+                               "victory_drop": {"item_id": item, "quantity": 1}}
+                              for actor, item in [(6667, 6000), (6671, 6100)]]}
+        bag = BagProfile(4, {i: BagItem(99, True, pickup_bound=True) for i in (6000, 6100)})
+        manifest = {"catalog": {"6000": "Healing", "6100": "Mana"}, "level": 1, "profession": 1,
+                    "available_targets": [[592, 6667], [592, 6671]]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def check():
+                code = report(combat, manifest, output, start_scene=scene, bag=bag)
+                rows = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(code, int(any(row["status"] == "missing" for row in rows)))
+                return [row["item_id"] for row in rows if row["status"] == "reachable"]
+
+            self.assertEqual(check(), [])
+            manifest["level"] = 2
+            self.assertEqual(check(), [6000])
+            manifest["walk_routes"] = [[[1, 0, 0]]]
+            self.assertEqual(check(), [6000, 6100])
+            with patch.object(Scene, "accepts_move", return_value=False):
+                self.assertEqual(check(), [6000])
+            manifest["profession"] = 2
+            self.assertEqual(check(), [])
+            manifest["profession"] = 1
+            combat["attacks"][0]["radius"] = 1
+            self.assertEqual(check(), [])
+            bag.items[6100] = BagItem(99, True)
+            with self.assertRaisesRegex(ValueError, "6100"):
+                check()

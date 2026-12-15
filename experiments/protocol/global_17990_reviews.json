@@ -1,0 +1,65 @@
+{
+  "10310": {
+    "issues": [
+      2,
+      111
+    ],
+    "cases": {
+      "discard_bound_stack": "partial",
+      "discard_unbound_stack": "partial"
+    }
+  },
+  "10404": {
+    "issues": [
+      48
+    ],
+    "cases": {
+      "manual_deposit": "local"
+    }
+  },
+  "10562": {
+    "issues": [
+      2
+    ],
+    "cases": {
+      "sort_backpack_without_auto_actions": "local",
+      "sort_with_auto_use_and_auto_sell_synthetic": "rejected"
+    }
+  },
+  "11541": {
+    "issues": [
+      2,
+      48
+    ],
+    "cases": {
+      "quick_deposit_button": "local"
+    }
+  },
+  "11579": {
+    "issues": [
+      2,
+      48
+    ],
+    "cases": {
+      "enable_group_two": "local",
+      "disable_group_two": "local",
+      "enable_same_item": "local"
+    }
+  },
+  "12172": {
+    "issues": [
+      2
+    ],
+    "cases": {
+      "merge_selected_bound_stack": "local"
+    }
+  },
+  "12535": {
+    "issues": [
+      48
+    ],
+    "cases": {
+      "manual_withdrawal": "local"
+    }
+  }
+}

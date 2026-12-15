@@ -1,6 +1,7 @@
 """Compare an external Global client type listing with local request evidence."""
 
 import argparse
+from collections import Counter
 import ast
 import inspect
 import json
@@ -89,9 +90,9 @@ def literal_sends(paths):
         paths: Python test files.
 
     Returns:
-        Set of numeric first arguments to send calls.
+        Locations of explicit send calls grouped by numeric request ID.
     """
-    result = set()
+    result = {}
     for path in paths:
         source = path.read_text(encoding="utf-8-sig")
         if ".send(" not in source:
@@ -100,28 +101,40 @@ def literal_sends(paths):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "send" and node.args
                     and isinstance(node.args[0], ast.Constant) and type(node.args[0].value) is int):
-                result.add(node.args[0].value)
+                result.setdefault(node.args[0].value, []).append(f"{path.name}:{node.lineno}")
     return result
 
 
-def inventory(commands, sites, sends, fixtures):
+def inventory(commands, sites, sends, fixtures, variants=None):
     """Join independent sources without assigning gameplay completion.
 
     Args:
         commands: Client command metadata indexed by name.
         sites: Line numbers of dispatch comparisons by request ID.
-        sends: Numeric request IDs mentioned in test send calls.
+        sends: Locations of test sends by numeric ID.
         fixtures: Protocol examples indexed by decimal string.
+        variants: Reviewed case outcomes and related issue numbers.
 
     Yields:
         One JSON-compatible record per command.
     """
+    variants = variants or {}
+    for key, review in variants.items():
+        packet = fixtures.get(key, {})
+        if (packet.get("direction") != "client_to_server"
+                or not review["cases"].keys() <= packet["cases"].keys()
+                or not set(review["cases"].values()) <= {"local", "rejected", "partial"}):
+            raise ValueError(f"Unknown request, case or outcome for {key}")
     for name, (number, wrapper, fields) in commands.items():
+        review = variants.get(str(number), {})
         fixture = fixtures.get(str(number), {})
         if fixture.get("direction") != "client_to_server":
             fixture = {}
         yield dict(name=name, id=number, wrapper=wrapper, fields=fields,
                    dispatch_line=sites.get(number), test_send=number in sends,
+                   test_sites=sorted(sends.get(number, [])), issues=review.get("issues", []),
+                   variants={case: review.get("cases", {}).get(case, "unchecked")
+                             for case in sorted(fixture.get("cases", {}))},
                    fixture=fixture.get("message"), cases=sorted(fixture.get("cases", {})))
 
 
@@ -137,8 +150,10 @@ def main():
     lines, first = inspect.getsourcelines(global_game.GameHandler.dispatch)
     sites = dispatch_sites(textwrap.dedent("".join(lines)), vars(global_game))
     fixtures = ROOT / "protocol/global_17990_payloads.json"
+    variants = ROOT / "protocol/global_17990_reviews.json"
     rows = list(inventory(commands, {k: v + first - 1 for k, v in sites.items()},
-                          literal_sends(ROOT.glob("test_*.py")), json.loads(fixtures.read_text(encoding="utf-8"))))
+                          literal_sends(ROOT.glob("test_*.py")), json.loads(fixtures.read_text(encoding="utf-8")),
+                          json.loads(variants.read_text(encoding="utf-8"))))
     if args.output:
         if args.output.resolve() == args.client_types.resolve():
             parser.error("Choose an output path distinct from the input")
@@ -146,6 +161,8 @@ def main():
     print("commands", len(rows), "dispatcher IDs", len(sites))
     for key in ("id", "wrapper", "fields", "dispatch_line", "test_send", "fixture"):
         print(key, sum(r[key] is not None and r[key] is not False for r in rows))
+    print("reviewed commands", sum(bool(r["issues"]) for r in rows))
+    print("variants", dict(Counter(v for r in rows for v in r["variants"].values())))
     print("request cases", sum(len(r["cases"]) for r in rows))
     print("dispatch and literal send", sum(bool(r["dispatch_line"] and r["test_send"]) for r in rows))
 

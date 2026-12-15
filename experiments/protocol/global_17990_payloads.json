@@ -676,7 +676,7 @@
       },
       "sort_contribution_cap": {
         "body_hex": ["08 01 50 97 4e 80 02 ff ff ff ff 07"],
-        "fields": {"object_id": 1, "silver_coin": 10007, "local_contribution": 2147483647}
+        "fields": {"object_id": 1, "silver_coin": 10007, "guild_contribution": 2147483647}
       },
       "tiger_maw_upgrade": {
         "body_hex": ["08 01 50 06 78 05"],

@@ -56,6 +56,7 @@ class Global17990ProtocolTest(unittest.TestCase):
 
     def test_optional_fields_preserve_presence_repeats_and_long_time(self):
         for name, body, fields in (
+            ("RoleSilverBalance", "80 02 01 a8 03 02", {"guild_contribution": 1, "honor_coins": 2}),
             ("SoloFloorSnapshot", "38 01 38 02 40 00", {"pa_list": [1, 2], "coin": 0}),
             ("GuildWarStart", "68 00", {"is_bwgw": False}),
             ("CreateRole", "40 00 48 83 01", {"is_user_precreate": False, "relat_friend_num": 131}),

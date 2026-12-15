@@ -15,5 +15,6 @@ message RoleSilverBalance {
   optional int64 silver_coin = 10;
   optional int64 silver_ingots = 13;
   optional int32 skill_soul = 15;
-  optional int32 local_contribution = 32;
+  optional int32 guild_contribution = 32;
+  optional int32 honor_coins = 53;
 }

@@ -11659,6 +11659,12 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(load_bag(database, role), {1: merged})
 
     def test_bag_sort_compacts_whole_stacks_and_survives_restart(self):
+        self.check_bag_sort(2**64 - 1)
+
+    def test_bag_sort_declining_auto_sell_preserves_stacks(self):
+        self.check_bag_sort(0)
+
+    def check_bag_sort(self, choice):
         bag = {"slots": 5, "items": {}}
         before = (
             (0, 5000, 41, 1, 9), (1, 36179, 42, 0, 1), (2, 6000, 44, 1, 2), (4, 6000, 43, 1, 1),
@@ -11704,7 +11710,8 @@ class GlobalGameTest(unittest.TestCase):
                 for payload in (
                     b"", sort_request[:-1], integer(1, 10) + integer(2, 1) + no_auto_sell,
                     integer(1, 0) + integer(2, 2) + no_auto_sell,
-                    integer(1, 0) + integer(2, 1) + integer(4, 0),
+                    integer(1, 0) + integer(2, 1) + integer(4, 1),
+                    integer(1, 0) + integer(2, 1) + integer(3, 1) + integer(4, 0),
                     sort_request + integer(3, 1), sort_request + integer(5, role),
                     sort_request + integer(1, 0),
                 ):
@@ -11712,7 +11719,7 @@ class GlobalGameTest(unittest.TestCase):
                         client.send(10562, payload)
                         self.flush_commands(client)
 
-                client.send(10562, sort_request)
+                client.send(10562, integer(1, 0) + integer(2, 1) + integer(4, choice))
                 client.send(1)
                 changes = after[1:] + ((4, 2**64 - 1, 0, 0, 0),)
                 self.assertEqual(tuple(read_slot(client) for _ in changes), changes)

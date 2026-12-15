@@ -444,7 +444,9 @@ def is_backpack_sort(payload):
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
     except (IndexError, ValueError):
         return False
-    return len(fields) == 3 and dict(fields) == {1: BACKPACK, 2: 1, 4: 2**64 - 1}
+    values = dict(fields)
+    return (len(fields) == 3 and values.get(1) == BACKPACK and values.get(2) == 1
+            and values.get(4) in (0, 2**64 - 1))
 
 
 def sort_bag(database, role_id):

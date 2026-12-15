@@ -1,6 +1,7 @@
 """Audit acquisition paths for a local server item catalog."""
 
 from collections import defaultdict
+from itertools import product
 
 
 def recipe_routes(recipes, drops):
@@ -54,9 +55,8 @@ def audit(catalog, sources, excluded):
     for source in eligible:
         if source["item_id"] not in paths:
             unmet = [str(item) for item in source.get("requires", ()) if item not in paths]
-            blockers[source["item_id"]].append(
-                f"{source['name']}: unreachable prerequisites {', '.join(unmet)}"
-            )
+            cause = f"unreachable prerequisites {', '.join(unmet)}" if unmet else "incompatible mission paths"
+            blockers[source["item_id"]].append(f"{source['name']}: {cause}")
 
     report = []
     for item_id, name in sorted(catalog.items()):
@@ -77,8 +77,8 @@ def audit(catalog, sources, excluded):
 def _find_paths(sources):
     """Resolve acquisition paths from the initial state.
 
-    Revisit pending sources when a new item becomes reachable so a path can
-    cross exchanges in any input order. Cycles without an entry remain pending.
+    Keep alternative mission choices until no compatible combination can be
+    added. An unrestricted path covers all branches for that material.
 
     Args:
         sources: Available sources with positive weight.
@@ -86,22 +86,27 @@ def _find_paths(sources):
     Returns:
         Reachable item IDs mapped to source names in prerequisite order.
     """
-    paths = {}
-    pending = sources
-    while pending:
-        previous_count = len(paths)
-        still_pending = []
-        for source in pending:
-            item_id = source["item_id"]
-            if item_id in paths:
+    routes = defaultdict(dict)
+    unrestricted = (frozenset(), frozenset())
+    changed = True
+    while changed:
+        changed = False
+        for source in sources:
+            options = routes[source["item_id"]]
+            if unrestricted in options:
                 continue
-            requires = source.get("requires", ())
-            if all(item in paths for item in requires):
-                prerequisite_sources = [name for item in requires for name in paths[item]]
-                paths[item_id] = tuple(dict.fromkeys([*prerequisite_sources, source["name"]]))
-            else:
-                still_pending.append(source)
-        if len(paths) == previous_count:
-            break
-        pending = still_pending
-    return paths
+            inputs = [routes[key].items() for key in source.get("requires", ())]
+            choices = sorted(source.get("mission_routes", (unrestricted,)), key=lambda pair: sorted(pair[0]))
+            for dependencies in product(*inputs):
+                if unrestricted in options:
+                    break
+                for taken, blocked in choices:
+                    for (prior, conflicts), _ in dependencies:
+                        taken = taken | prior
+                        blocked = blocked | conflicts
+                    if taken & blocked or any(old <= taken for old, _ in options):
+                        continue
+                    steps = [name for _, path in dependencies for name in path]
+                    options[taken, blocked] = tuple(dict.fromkeys([*steps, source["name"]]))
+                    changed = True
+    return {key: next(iter(paths.values())) for key, paths in routes.items() if paths}

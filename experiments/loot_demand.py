@@ -44,6 +44,8 @@ def group_demand(rows, manifest, combine, craft=None):
             category = "unreviewed"
         elif status != "missing":
             raise ValueError(f"Unknown audit status {status}")
+        elif "incompatible mission paths" in reason:
+            category = "incompatible"
         elif "unreachable prerequisites" in reason:
             category = "prerequisite"
         elif "non-positive weight" in reason:

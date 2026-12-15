@@ -261,8 +261,16 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
         box = bag.reward_box
         for item in box.choices:
             yield {"name": f"Box {box.item_id}", "item_id": item, "requires": [box.item_id]}
-    tracked = {key for mission in missions.values() if mission.copy_scene
-               for key in mission.copy_scene.excluded_missions}
+    exclusions = {key: set(m.copy_scene.excluded_missions) for key, m in missions.items() if m.copy_scene}
+    tracked = {other for others in exclusions.values() for other in others}
+    conflicts = {key: {other for other in others if key in exclusions.get(other, ())}
+                 for key, others in exclusions.items()}
+    conflicts = {key: others for key, others in conflicts.items() if others}
+
+    def choices(visited):
+        chosen = frozenset(visited & conflicts.keys())
+        return chosen, frozenset(other for key in chosen for other in conflicts[key])
+
     histories = {}
     role = {"level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for mission in missions.values():
@@ -302,8 +310,9 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
             if slots > bag.slots:
                 available = False
                 name += f" (requires {slots} bag slots, has {bag.slots})"
+        routes = {choices(visited | {mission.mission_id}) for visited, _ in paths} if available else set()
         for item in rewards:
-            yield {"name": name, "item_id": item, "available": available}
+            yield {"name": name, "item_id": item, "available": available, "mission_routes": routes}
         if not available:
             continue
         histories[mission.mission_id] = {}
@@ -323,7 +332,8 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
                 if rewards:
                     for source in _exchange_sources(daily, bag, grants, role["level"]):
                         route = " -> ".join(map(str, path))
-                        yield {"name": f"Mission {route} -> {source['name']}", "item_id": source["item_id"]}
+                        yield {"name": f"Mission {route} -> {source['name']}", "item_id": source["item_id"],
+                               "mission_routes": {choices(visited)}}
             histories[mission.mission_id][visited, stored] = path
 
 

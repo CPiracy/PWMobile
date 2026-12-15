@@ -25,8 +25,7 @@ ALLOWED_SLOTS = {0: {7001}, 1: {7001, 7002}}
 class FatePresetSlotsTest(unittest.TestCase):
     def setUp(self):
         self.database_path = Path(self.enterContext(TemporaryDirectory())) / "world.sqlite3"
-        self.database = sqlite3.connect(self.database_path)
-        self.enterContext(closing(self.database))
+        self.database = self.enterContext(closing(sqlite3.connect(self.database_path)))
         self.database.execute("PRAGMA foreign_keys = ON")
         self.database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
         self.database.execute("""
@@ -134,7 +133,7 @@ class FatePresetSlotsTest(unittest.TestCase):
             ).fetchone()[0], 1)
 
         self.database.close()
-        self.database = sqlite3.connect(self.database_path)
+        self.database = self.enterContext(closing(sqlite3.connect(self.database_path)))
         self.database.execute("PRAGMA foreign_keys = ON")
         self.assertTrue(upgraded(self.database, 10))
 

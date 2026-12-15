@@ -7,7 +7,7 @@ import unittest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
-from protocol.coverage_report import load_schemas, observed_fields
+from protocol.coverage_report import field_counts, load_schemas, observed_fields
 from protocol.examples import PACKETS, example_body
 
 
@@ -41,6 +41,18 @@ class Global17990ProtocolTest(unittest.TestCase):
             "MissionTarget.state", "MissionTarget.parameters",
         })
         self.assertEqual(observed_fields(cls()), set())
+
+    def test_compare_top_level_fields_by_number_without_guessing_tags(self):
+        rows = [
+            {"id": None, "fields": []},
+            {"id": 11541, "fields": []},
+            {"id": 10562, "fields": ["one", "two", "three", "four", "five"]},
+            {"id": 10004, "fields": None},
+        ]
+        self.assertEqual(list(field_counts(self.pool, rows)), [
+            (11541, "QuickDepotRequest", 0, 0), (10562, "BagSort", 4, 5),
+            (10004, "CreateRole", 7, None),
+        ])
 
     def test_invalid_payloads_do_not_decode(self):
         """Reject truncated values and incomplete submessages in the standard codec."""

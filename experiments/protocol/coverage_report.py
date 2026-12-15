@@ -1,6 +1,7 @@
 """Measure fields present in the local Global 17990 payload corpus."""
 
 import argparse
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -65,10 +66,32 @@ def observed_fields(packet):
     return fields
 
 
+def field_counts(pool, rows):
+    """Compare top-level declaration counts without inferring wire tags.
+
+    Args:
+        pool: Compiled descriptor pool.
+        rows: Request or response inventory from command_coverage.
+
+    Yields:
+        Message ID, local type, schema count and optional client field count.
+    """
+    for row in rows:
+        packet = PACKETS.get(str(row["id"]))
+        if packet is None:
+            continue
+        name = packet["message"]
+        schema = pool.FindMessageTypeByName(PREFIX + name)
+        fields = row["fields"]
+        yield row["id"], name, len(schema.fields), None if fields is None else len(fields)
+
+
 def main():
     """List unexercised schema fields without treating them as gameplay failures."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--descriptor-set", type=Path, help="Export local schemas to a new .pb file")
+    parser.add_argument("--inventory", type=Path, nargs="+", default=[],
+                        help="Compare top-level counts with command_coverage JSON files")
     args = parser.parse_args()
     try:
         pool, declared = load_schemas(descriptor_set=args.descriptor_set)
@@ -84,6 +107,13 @@ def main():
     print("Declared fields", len(declared), "observed", len(observed))
     for name in sorted(declared - observed):
         print("Missing example", name)
+    for path in args.inventory:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        counts = list(field_counts(pool, rows))
+        print(path.name, "matched IDs", len(counts))
+        for number, name, local, client in counts:
+            if local != client:
+                print("Field count mismatch", number, name, "schema", local, "client", client)
 
 
 if __name__ == "__main__":

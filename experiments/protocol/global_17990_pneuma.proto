@@ -2,10 +2,16 @@ syntax = "proto2";
 
 package pwmobile.global17990;
 
-// GC_SYNC_SERVANT (11109), fields used by the local collection.
+// GC_SYNC_SERVANT (11109).
 message PneumaSync {
   repeated PneumaCard cards = 1;
+  repeated int32 open_slots = 2 [packed = false];
   optional int32 sync_type = 3;
+  repeated int32 open_formations = 4 [packed = false];
+  repeated int32 active_fate_ids = 5 [packed = false];
+  repeated int32 red_dot_formations = 6 [packed = false];
+  optional int32 current_plan_id = 7;
+  optional int32 attribute_profession = 8;
   repeated int32 universal_shards = 9 [packed = false];
 }
 
@@ -17,5 +23,12 @@ message PneumaCard {
   optional int32 experience = 5;
   optional int32 slot = 6;
   optional bool active = 7;
+  optional int32 show_mode = 8;
   optional int32 formation = 9;
+  repeated int32 plan_info = 10 [packed = false];
+  optional int32 stored_shards = 11;
+  optional bool awakened = 12;
+  optional int32 raise_soul_count = 13;
+  optional int32 fixed_soul_count = 14;
+  optional int32 raise_soul_item_index = 15;
 }

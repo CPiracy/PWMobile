@@ -82,6 +82,17 @@ class Global17990ProtocolTest(unittest.TestCase):
                 cls = message_factory.GetMessageClass(descriptor)
                 self.assertEqual(cls(**expected).SerializeToString(), bytes.fromhex(body))
 
+    def test_pneuma_card_plan_and_collection_selection_are_independent(self):
+        descriptor = self.pool.FindMessageTypeByName("pwmobile.global17990.PneumaSync")
+        card = dict(show_mode=1, plan_info=[2, 3], stored_shards=4, awakened=False,
+                    raise_soul_count=5, fixed_soul_count=6, raise_soul_item_index=7)
+        message = message_factory.GetMessageClass(descriptor)(
+            cards=[card], open_slots=[8, 9], open_formations=[10], active_fate_ids=[11],
+            red_dot_formations=[12], current_plan_id=0, attribute_profession=13, universal_shards=[14])
+        self.assertEqual(message.SerializeToString(), bytes.fromhex(
+            "0a 10 40 01 50 02 50 03 58 04 60 00 68 05 70 06 78 07 "
+            "10 08 10 09 20 0a 28 0b 30 0c 38 00 40 0d 48 0e"))
+
     def test_invalid_payloads_do_not_decode(self):
         """Reject truncated values and incomplete submessages in the standard codec."""
         for name, body in (("CreateRole", "38 83"), ("BagSort", "08 80"), ("SoloFloorAction", "12 01 80"),

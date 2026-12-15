@@ -163,3 +163,21 @@ class VictoryDropPoolTest(unittest.TestCase):
             with self.subTest(rolls=rolls):
                 self.assertEqual(VictoryDropPool.parse(profile | {"rolls": rolls}).rolls, rolls)
         self.assertEqual(VictoryDropPool.parse(profile).rolls, 1)
+
+    def test_stack_counts_and_first_roll_only_rewards(self):
+        profile = {"rolls": 2, "count_weights": [1, 2, 1, 1], "entries": [
+            {"item_id": 6000, "quantity": 2, "weight": 4},
+            {"item_id": 2000, "quantity": 1, "weight": 1, "first_roll_only": True}]}
+        pool = VictoryDropPool.parse(profile)
+        with patch("global_combat.randrange", side_effect=[3, 4, 0, 4, 4, 0, 4]) as draw:
+            self.assertEqual([(d.item_id, d.quantity) for d in pool.draw()], [(2000, 1), (6000, 2), (6000, 2)])
+            self.assertEqual(draw.call_count, 7)
+        with patch("global_combat.randrange", side_effect=[0, 1, 4]):
+            self.assertEqual(list(pool.draw()), [])
+        for invalid in ([1, 0, 0, 0], [1, 2, -1, 0], [1, True, 0, 0], [0, 1], None):
+            with self.subTest(weights=invalid), self.assertRaises(ValueError):
+                VictoryDropPool.parse(profile | {"count_weights": invalid})
+        with self.assertRaises(ValueError):
+            VictoryDropPool.parse(profile | {"no_drop_weight": 1})
+        with self.assertRaises(ValueError):
+            VictoryDropPool.parse(profile | {"entries": [profile["entries"][0] | {"first_roll_only": 1}]})

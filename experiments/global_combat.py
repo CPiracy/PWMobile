@@ -156,6 +156,7 @@ class VictoryDrop:
 
     item_id: int
     quantity: int
+    first_roll_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,7 @@ class VictoryDropPool:
     entries: tuple[tuple[int, VictoryDrop], ...]
     no_drop_weight: int
     rolls: int = 1
+    count_weights: tuple[int, ...] = ()
 
     @classmethod
     def parse(cls, profile):
@@ -179,7 +181,7 @@ class VictoryDropPool:
         Raises:
             ValueError: The pool definition, weights or roll count are invalid.
         """
-        if (not isinstance(profile, dict) or profile.keys() - {"no_drop_weight", "rolls"} != {"entries"}
+        if (not isinstance(profile, dict) or profile.keys() - {"no_drop_weight", "rolls", "count_weights"} != {"entries"}
                 or not isinstance(profile["entries"], list) or not profile["entries"]):
             raise ValueError("A victory drop pool requires item entries")
         no_drop_weight = profile.get("no_drop_weight", 0)
@@ -188,28 +190,42 @@ class VictoryDropPool:
         rolls = profile.get("rolls", 1)
         if type(rolls) is not int or not 1 <= rolls <= 100:
             raise ValueError("A victory drop pool requires an integer roll count from 1 to 100")
+        weights = profile.get("count_weights", [])
+        if "count_weights" in profile and (
+            "no_drop_weight" in profile or not isinstance(weights, list) or len(weights) != 4
+            or any(type(w) is not int or not 0 <= w <= MAX_ITEM_INTEGER for w in weights)
+            or not any(weights[1:])
+        ):
+            raise ValueError("Provide four stack count weights instead of no_drop_weight")
         entries = []
         for entry in profile["entries"]:
-            if (not isinstance(entry, dict) or entry.keys() != {"item_id", "quantity", "weight"}
-                    or not all(map(positive_item_integer, entry.values()))):
+            if (not isinstance(entry, dict) or entry.keys() - {"first_roll_only"} != {"item_id", "quantity", "weight"}
+                    or type(entry.get("first_roll_only", False)) is not bool
+                    or not all(positive_item_integer(entry[k]) for k in ("item_id", "quantity", "weight"))):
                 raise ValueError("A victory drop pool entry requires a positive item, quantity and weight")
-            entries.append((entry["weight"], VictoryDrop(entry["item_id"], entry["quantity"])))
-        return cls(tuple(entries), no_drop_weight, rolls)
+            entries.append((entry["weight"], VictoryDrop(entry["item_id"], entry["quantity"],
+                                                        entry.get("first_roll_only", False))))
+        return cls(tuple(entries), no_drop_weight, rolls, tuple(weights))
 
     def draw(self):
-        """Draw the configured number of independent rolls with replacement.
-
-        Yields:
-            One ground reward per successful roll, skipping empty outcomes.
-        """
+        """Draw zero to three stacks per round, skipping ineligible rewards without rerolling."""
         total_weight = sum(weight for weight, _ in self.entries) + self.no_drop_weight
-        for _ in range(self.rolls):
-            roll = randrange(total_weight)
-            for weight, drop in self.entries:
-                if roll < weight:
-                    yield drop
-                    break
-                roll -= weight
+        for index in range(self.rolls):
+            count = 1
+            if self.count_weights:
+                outcome = randrange(sum(self.count_weights))
+                for count, weight in enumerate(self.count_weights):
+                    if outcome < weight:
+                        break
+                    outcome -= weight
+            for _ in range(count):
+                roll = randrange(total_weight)
+                for weight, drop in self.entries:
+                    if roll < weight:
+                        if not index or not drop.first_roll_only:
+                            yield drop
+                        break
+                    roll -= weight
 
 
 @dataclass(frozen=True)

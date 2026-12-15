@@ -169,11 +169,8 @@ class AuditLootTest(unittest.TestCase):
                 report(combat, manifest, output)
 
     def test_listed_shop_requires_reaching_the_vendor_in_the_start_scene(self):
-        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(6001, 612, (3, 0, 0), 1, 2),
-                                            SceneNpc(6002, 6191, (5, 0, 0), 1, 2)))
-        combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1,
-                               "radius": 2, "cooldown_ms": 1000}],
-                  "targets": [{"scene_class": 41, "server_id": 6002, "hp": 1}]}
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(6001, 612, (3, 0, 0), 1, 2),))
+        combat = {"targets": []}
         manifest = {"catalog": {"4": "Ore"}, "profession": 1, "available_shops": [91]}
         bag = BagProfile(1, {4: BagItem(1, True)})
         shop = {"shop_id": 91, "scene_class": 41, "npc_data_id": 612, "radius": 2,

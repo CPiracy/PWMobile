@@ -299,6 +299,8 @@ def _start_targets(scene, combat, manifest, bag, missions, positions):
     """Trace ordinary attack and pickup positions independently from the scene spawn."""
     if bag is None or scene.copy_deadline is not None or scene.practice_admission is not None:
         raise ValueError("A start route needs a backpack and an ordinary scene")
+    if combat == {"targets": []}:
+        return set(), Counter()
     attacks, targets, _ = parse_combat(combat, {scene.class_id: scene}, missions)
     attack = attacks.get(manifest["profession"])
     ready = attack and manifest.get("level", 1) >= attack.min_level

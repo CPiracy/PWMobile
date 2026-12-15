@@ -1,6 +1,8 @@
 """Write item acquisition evidence and fail when any explanation is missing."""
 
 import argparse
+from collections import Counter
+from graphlib import TopologicalSorter
 import json
 from math import dist
 from pathlib import Path
@@ -40,15 +42,19 @@ def _craft_sources(manifest, profile):
                         "weight": recipe.byproduct.chance}
 
 
-def _profile_sources(manifest, bag, missions, shop):
+def _profile_sources(manifest, bag, missions, shop, victories):
     if bag and bag.reward_box:
         box = bag.reward_box
         for item in box.choices:
             yield {"name": f"Box {box.item_id}", "item_id": item, "requires": [box.item_id]}
     unlocked = set()
-    for mission in parse_missions(missions).values():
+    for mission in missions.values():
         available = mission.mission_id in manifest.get("available_missions", []) and (
             not mission.prerequisites or not unlocked.isdisjoint(mission.prerequisites))
+        if available and victories is not None and mission.loot:
+            key = mission.scene_class, mission.loot.npc_data_id
+            count = victories[key, None] + victories[key, mission.mission_id]
+            available = count * mission.loot.per_defeat >= mission.loot.count
         if available:
             unlocked.add(mission.mission_id)
         for item, _ in mission.items:
@@ -69,7 +75,7 @@ def _start_targets(scene, combat, manifest, bag, missions):
     """Trace ordinary attack and pickup positions independently from the scene spawn."""
     if bag is None or scene.copy_deadline is not None or scene.practice_admission is not None:
         raise ValueError("A start route needs a backpack and an ordinary scene")
-    attacks, targets, _ = parse_combat(combat, {scene.class_id: scene}, parse_missions(missions))
+    attacks, targets, _ = parse_combat(combat, {scene.class_id: scene}, missions)
     attack = attacks.get(manifest["profession"])
     ready = attack and manifest.get("level", 1) >= attack.min_level
     positions = [scene.spawn]
@@ -82,16 +88,28 @@ def _start_targets(scene, combat, manifest, bag, missions):
                 break
             positions.append(position)
             current = position
-    actors = {npc.server_id: npc.position for npc in scene.npcs}
+    actors = {npc.server_id: npc for npc in scene.npcs}
+    prerequisites = {key: [(key[0], parent) for parent in target.requires_defeated]
+                     for key, target in targets.items()}
     reachable = set()
-    for key, target in targets.items():
+    victories = Counter()
+    for key in TopologicalSorter(prerequisites).static_order():
+        target = targets[key]
         for drop in target.victory_drop_options():
             item = bag.items.get(drop.item_id)
             if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
                 raise ValueError(f"Unpickable reward {drop.item_id} on target {key}")
-        if ready and any(dist(p, actors[key[1]]) <= min(attack.effect.radius, PICKUP_RADIUS) for p in positions):
+        if not ready or not reachable.issuperset(prerequisites[key]):
+            continue
+        actor = actors[key[1]]
+        radius = attack.effect.radius
+        if target.shared_respawn_ms is not None:
+            radius = min(radius, PICKUP_RADIUS)
+        if any(dist(p, actor.position) <= radius for p in positions):
             reachable.add(key)
-    return reachable
+            if target.shared_respawn_ms is None:
+                victories[(key[0], actor.data_id), target.requires_mission] += 1
+    return reachable, victories
 
 
 def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None,
@@ -107,11 +125,14 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     excluded = {int(key): reason for key, reason in manifest.get("excluded", {}).items()}
     sources = list(manifest.get("sources", []))
     bag = parse_bag(bag)
-    active = (_start_targets(start_scene, combat, manifest, bag, missions) if start_scene is not None
-              else {tuple(key) for key in manifest["available_targets"]})
+    missions = parse_missions(missions)
+    if start_scene is None:
+        active, victories = {tuple(key) for key in manifest["available_targets"]}, None
+    else:
+        active, victories = _start_targets(start_scene, combat, manifest, bag, missions)
     if bag and (difference := catalog.keys() ^ bag.items.keys()):
         raise ValueError(f"Catalog differs from bag for items {sorted(difference)}")
-    sources.extend(_profile_sources(manifest, bag, missions, shop))
+    sources.extend(_profile_sources(manifest, bag, missions, shop, victories))
     if craft is not None:
         sources.extend(_craft_sources(manifest, parse_craft(craft, bag)))
     if exchange is not None:

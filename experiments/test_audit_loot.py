@@ -136,3 +136,38 @@ class AuditLootTest(unittest.TestCase):
             bag.items[6100] = BagItem(99, True)
             with self.assertRaisesRegex(ValueError, "6100"):
                 check()
+
+    def test_loot_quest_needs_enough_personal_victories_and_only_grants_turn_in_reward(self):
+        scene = Scene(11, (0, 0, 0), npcs=tuple(
+            SceneNpc(i, 6191, (i - 6000, 0, 0), 1, 2) for i in range(6001, 6005)))
+        combat = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1,
+                               "radius": 3, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 11, "server_id": i, "hp": 1} for i in range(6001, 6005)]}
+        quest = {"scene_class": 11, "mission_id": 321,
+                 "npc": {"data_id": 5657, "position": [0, 0, 0], "radius": 2},
+                 "action": {"loot": {"npc_data_id": 6191, "count": 4, "per_defeat": 1}},
+                 "items": [{"item_id": 42, "quantity": 1}]}
+        bag = BagProfile(4, {i: BagItem(99, True, pickup_bound=True) for i in (42, 1030)})
+        manifest = {"catalog": {"42": "Reward", "1030": "Petal"}, "profession": 1, "available_missions": [321]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+
+            def check():
+                self.assertEqual(report(combat, manifest, output, start_scene=scene, bag=bag, missions=quest), 1)
+                return {r["item_id"] for r in json.loads(output.read_text()) if r["status"] == "reachable"}
+
+            self.assertEqual(check(), set())
+            quest["action"]["loot"]["count"] = 3
+            self.assertEqual(check(), {42})
+            combat["targets"][0]["requires_defeated"] = [6004]
+            self.assertEqual(check(), set())
+            quest["action"]["loot"]["count"] = 4
+            manifest["walk_routes"] = [[[1, 0, 0]]]
+            self.assertEqual(check(), {42})
+            del combat["targets"][0]["requires_defeated"]
+            combat["targets"][-1]["shared_respawn_ms"] = 60000
+            self.assertEqual(check(), set())
+            quest["action"]["loot"]["per_defeat"] = 2
+            self.assertEqual(check(), {42})
+            manifest["available_missions"] = []
+            self.assertEqual(check(), set())

@@ -222,6 +222,10 @@
     "cases": {
       "merge_selected_bound_stack": "local",
       "merge_selected_unbound_stack": "local"
+    },
+    "client_observations": {
+      "merge_selected_bound_stack": "inventory-stack-actions.md#объединение-стаков",
+      "merge_selected_unbound_stack": "inventory-stack-actions.md#объединение-стаков"
     }
   },
   "12535": {
@@ -364,6 +368,9 @@
     ],
     "cases": {
       "sign_up": "local"
+    },
+    "client_observations": {
+      "sign_up": "map-structure-checks.md#регистрация-тройки-через-football-hero"
     }
   },
   "11967": {

@@ -122,12 +122,10 @@ class PracticeBattleDeadlineTest(unittest.TestCase):
                             self.assertTrue(finished.wait(3))
                     self.assertEqual(busy.is_set(), times_out)
                     game.service_actions()
-                    packets = self.replies(client)
-                    members = [dict(scalar_fields(body)) for code, body in packets if code == 12487]
-                    self.assertEqual([(row[1], row[7], row[8]) for row in members], [(1, b"DeadlineStrike", 9485)])
-                    settled = dict(packets)
-                    self.assertNotIn(10672, settled)
-                    self.assertEqual(dict(scalar_fields(settled[10943])), {1: 2**64 - 1})
+                    member = self.take(client, 12487)
+                    self.assertEqual((member[1], member[7], member[8]), (1, b"DeadlineStrike", 9485))
+                    self.assertEqual(self.take(client, 10943), {1: 2**64 - 1})
+                    self.assertNotIn(10672, dict(self.replies(client)))
                     with closing(web.connect()) as database:
                         targets, grants = database.execute("""
                             SELECT (SELECT COUNT(*) FROM global_practice_battle_targets),

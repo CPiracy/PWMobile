@@ -1,38 +1,23 @@
 """Verify Global 17990 payload fixtures using the reconstructed schemas."""
 
-import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
-from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
-from grpc_tools import protoc
+from google.protobuf import message_factory
+from google.protobuf.message import DecodeError
 
-
-PROTOCOL_DIR = Path(__file__).resolve().parent
+from protocol.coverage_report import load_schemas, observed_fields
+from protocol.examples import PACKETS
 
 
 class Global17990ProtocolTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         """Compile the checked-in schemas into an isolated descriptor pool."""
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "global_17990.pb"
-            schemas = sorted(str(schema) for schema in PROTOCOL_DIR.glob("global_17990_*.proto"))
-            status = protoc.main([
-                "protoc", f"--proto_path={PROTOCOL_DIR}", f"--descriptor_set_out={path}", *schemas,
-            ])
-            if status:
-                raise RuntimeError(f"protoc exited with status {status}")
-            descriptors = descriptor_pb2.FileDescriptorSet.FromString(path.read_bytes())
-        cls.pool = descriptor_pool.DescriptorPool()
-        for descriptor in descriptors.file:
-            cls.pool.Add(descriptor)
+        cls.pool, _ = load_schemas()
 
     def test_payload_fixtures(self):
         """Check field presence, values and serialization for each payload."""
-        fixtures = json.loads((PROTOCOL_DIR / "global_17990_payloads.json").read_text(encoding="utf-8"))
-        for opcode, packet in fixtures.items():
+        for opcode, packet in PACKETS.items():
             descriptor = self.pool.FindMessageTypeByName(f"pwmobile.global17990.{packet['message']}")
             message_type = message_factory.GetMessageClass(descriptor)
             for name, case in packet["cases"].items():
@@ -43,3 +28,33 @@ class Global17990ProtocolTest(unittest.TestCase):
                     self.assertEqual(decoded, expected)
                     encoded = bytes.fromhex(" ".join(case.get("encoded_hex", case["body_hex"])))
                     self.assertEqual(decoded.SerializeToString(deterministic=True), encoded)
+
+    def test_explicit_zero_and_nested_repeated_fields_count_only_when_present(self):
+        """Keep zero values distinct from omitted fields, even inside repeated data."""
+        cls = message_factory.GetMessageClass(
+            self.pool.FindMessageTypeByName("pwmobile.global17990.MissionSyncList"))
+        packet = cls(missions=[{"mission_id": 0}, {"targets": [{"state": 1}, {"parameters": [0]}]}])
+        self.assertEqual(observed_fields(packet), {
+            "MissionSyncList.missions", "Mission.mission_id", "Mission.targets",
+            "MissionTarget.state", "MissionTarget.parameters",
+        })
+        self.assertEqual(observed_fields(cls()), set())
+
+    def test_invalid_payloads_do_not_decode(self):
+        """Reject truncated values and incomplete submessages in the standard codec."""
+        for name, body in (("BagSort", "08 80"), ("SoloFloorAction", "12 01 80"),
+                           ("SoloFloorSnapshot", "12 03 08 01"), ("GuildWarAgreement", "00")):
+            with self.subTest(message=name, body=body):
+                cls = message_factory.GetMessageClass(
+                    self.pool.FindMessageTypeByName(f"pwmobile.global17990.{name}"))
+                with self.assertRaises(DecodeError):
+                    cls.FromString(bytes.fromhex(body))
+
+    def test_unknown_optional_field_survives_without_counting_as_a_known_field(self):
+        """Allow compatible additions without inflating reviewed schema coverage."""
+        cls = message_factory.GetMessageClass(
+            self.pool.FindMessageTypeByName("pwmobile.global17990.SoloFloorAction"))
+        body = bytes.fromhex("08 00 f8 07 2a")
+        packet = cls.FromString(body)
+        self.assertEqual(observed_fields(packet), {"SoloFloorAction.operation"})
+        self.assertEqual(packet.SerializeToString(deterministic=True), body)

@@ -15,6 +15,7 @@ UPDATE_ITEM = 10408
 RESIZE_BAG = 11606
 SORT_BAG = 10562
 AUTO_USE_SILVER = 1
+AUTO_USE_CONTRIBUTION = 3
 AUTO_USE_INGOTS = 13
 MERGE_ITEM = 12172
 USE_ITEM = 10894
@@ -450,7 +451,7 @@ def backpack_sort_categories(payload):
     options = {field: value for field, value in fields if field != 3}
     if (len(fields) != len(categories) + len(options) or options.get(1) != BACKPACK
             or options.get(2) != 1 or options.get(4) not in (0, 2**64 - 1)
-            or not categories <= {AUTO_USE_SILVER, AUTO_USE_INGOTS}):
+            or not categories <= {AUTO_USE_SILVER, AUTO_USE_CONTRIBUTION, AUTO_USE_INGOTS}):
         return None
     return categories
 

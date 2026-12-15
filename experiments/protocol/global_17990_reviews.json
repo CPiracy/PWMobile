@@ -27,6 +27,7 @@
       "sort_accept_auto_sell_synthetic": "rejected",
       "sort_with_one_auto_use_category_synthetic": "local",
       "sort_silver_and_ingots": "local",
+      "sort_silver_and_contribution": "local",
       "sort_with_auto_use_and_auto_sell_synthetic": "rejected"
     }
   },

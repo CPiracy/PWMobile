@@ -130,7 +130,7 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_INGOTS, AUTO_USE_SILVER,
+    AUTO_USE_CONTRIBUTION, AUTO_USE_INGOTS, AUTO_USE_SILVER,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -6343,6 +6343,7 @@ class GameHandler(BaseRequestHandler):
         """Apply selected currency items and compact the remaining backpack atomically."""
         slots = {}
         balances = {}
+        contribution = None
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
@@ -6350,14 +6351,14 @@ class GameHandler(BaseRequestHandler):
                 if role is None:
                     return
                 if categories:
-                    slots, balances = self.use_sort_currencies(database, role, categories)
+                    slots, balances, contribution = self.use_sort_currencies(database, role, categories)
                 slots.update(sort_bag(database, self.role_id))
         except sqlite3.Error as error:
             record("game_bag_sort_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         self.publish_bag_slots(slots)
-        if balances:
-            self.publish_wallet(balances)
+        if balances or contribution is not None:
+            self.publish_wallet(balances, contribution=contribution)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
 
     def use_sort_currencies(self, database, role, categories):
@@ -6369,32 +6370,46 @@ class GameHandler(BaseRequestHandler):
             categories: Validated automatic use selections.
 
         Returns:
-            Cleared slots and final balances for affected currencies.
+            Cleared slots, updated wallet balances and optional Contribution.
 
         Raises:
             sqlite3.IntegrityError: A credit would exceed the balance limit.
         """
         mapping = {AUTO_USE_SILVER: SILVER_COIN, AUTO_USE_INGOTS: SILVER_INGOTS}
-        selected = {mapping[key] for key in categories}
+        selected = {mapping[key] for key in categories if key in mapping}
         slots = {}
         balances = {}
+        contribution = None
         for slot, stack in load_bag(database, role["id"]).items():
             item = self.server.bag.items.get(stack.item_id)
-            if not item or not item.wallet_credit or item.wallet_credit[0] not in selected:
+            if not item:
+                continue
+            is_contribution = (item.restore_resource == "contribution" and AUTO_USE_CONTRIBUTION in categories
+                               and self.server.starting_contribution is not None)
+            if not is_contribution and (not item.wallet_credit or item.wallet_credit[0] not in selected):
                 continue
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
                 continue
-            currency, amount = item.wallet_credit
-            if currency not in balances:
-                balances[currency] = wallet_balance(database, role["id"], currency,
-                                                     self.server.wallet_defaults[currency])
-            balances[currency] += amount * stack.quantity
-            if balances[currency] > MAX_BALANCE:
-                raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
+            if is_contribution:
+                if contribution is None:
+                    contribution = contribution_balance(database, role["id"], self.server.starting_contribution)
+                contribution += item.restore_amount * stack.quantity
+                if contribution > MAX_ITEM_INTEGER:
+                    raise sqlite3.IntegrityError("Sorted Contribution exceeds the role limit")
+            else:
+                currency, amount = item.wallet_credit
+                if currency not in balances:
+                    balances[currency] = wallet_balance(database, role["id"], currency,
+                                                         self.server.wallet_defaults[currency])
+                balances[currency] += amount * stack.quantity
+                if balances[currency] > MAX_BALANCE:
+                    raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
         for currency, balance in balances.items():
             save_wallet_balance(database, role["id"], currency, balance)
-        return slots, balances
+        if contribution is not None:
+            save_craft_contribution(database, role["id"], contribution)
+        return slots, balances, contribution
 
     def merge_bag_item(self, payload):
         """Merge the selected stack with a compatible stack owned by this role.

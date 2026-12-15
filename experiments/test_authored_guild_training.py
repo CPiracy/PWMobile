@@ -10,10 +10,11 @@ from global_combat import SHOW_DAMAGE, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE
 from global_craft import contribution_balance, save_craft_contribution
 from global_game import GlobalGameServer, Scene, SceneNpc
 from global_guild_training import parse_training
-from global_inventory import MAX_ITEM_INTEGER
+from global_inventory import BagItem, BagProfile, MAX_ITEM_INTEGER
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 import local_guild
+from protocol.examples import example_body
 import test_global_game as game_tests
 
 
@@ -119,6 +120,39 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
             save_craft_contribution(database, role, contribution)
             save_wallet_balance(database, role, SILVER_COIN, silver)
         return role
+
+    def test_sort_redeems_contribution_and_silver_as_one_change(self):
+        """Keep both stacks at the contribution cap and publish only committed totals."""
+        factory = partial(GlobalGameServer, guild_training=PROFILE)
+        bag = BagProfile(4, {
+            802: BagItem(99, True, wallet_credit=(SILVER_COIN, 10000), can_batch_use=True),
+            858: BagItem(99, True, restore_resource="contribution", restore_amount=10, can_batch_use=True),
+        })
+        serve = partial(self.serve, SCENE, bag=bag, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
+        request = example_body(10562, "sort_silver_and_contribution")
+        with serve() as (web, game):
+            role = self.seed_role(game, "local", "PineMint", contribution=MAX_ITEM_INTEGER - 19, silver=7)
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter(client, role)
+                for item, count in ((802, 1), (858, 2)):
+                    self.assertTrue(game.grant_item("local", role, item, count))
+                    self.take(client, 10408)
+                client.send(10562, request)
+                self.assertEqual(self.replies(client), [])
+                with closing(web.connect()) as db, db:
+                    self.assertEqual(wallet_balance(db, role, SILVER_COIN, 0), 7)
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 2)
+                    save_craft_contribution(db, role, MAX_ITEM_INTEGER - 20)
+                client.send(10562, request)
+                packets = self.replies(client)
+                self.assertEqual([code for code, _ in packets], [10408, 10408, 12432])
+                self.assertEqual(dict(scalar_fields(packets[-1][1])), {1: role, 10: 10007, 32: MAX_ITEM_INTEGER})
+                client.send(10562, request)
+                self.assertEqual(self.replies(client), [])
+        with serve() as (web, game), self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+            packets = self.enter(client, role)
+            totals = [dict(scalar_fields(body)) for code, body in packets if code == 12432]
+            self.assertIn((10007, MAX_ITEM_INTEGER), [(row.get(10), row.get(32)) for row in totals])
 
     def test_member_pays_both_balances_and_restores_rank_up_to_hall_limit(self):
         """Keep refusals invisible to ranks and wallets, including after restart."""

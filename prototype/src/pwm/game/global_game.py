@@ -3718,6 +3718,10 @@ class GameHandler(BaseRequestHandler):
             return
         payload = transform(body, self.nonce)
         registry = getattr(self.server, "registry", None)
+        if message == CREATE_ROLE:
+            if registry is None or catalog.request(message, payload, registry=registry, strict=True) is not None:
+                self.create_role(payload)
+            return
         decoded = catalog.request(message, payload, registry=registry, strict=registry is not None)
         if decoded is None:
             return
@@ -4635,9 +4639,7 @@ class GameHandler(BaseRequestHandler):
             lab_gem_socket.OPERATE_GEM,
         ):
             return
-        if message == CREATE_ROLE:
-            self.create_role(payload)
-        elif message == SELECT_ROLE:
+        if message == SELECT_ROLE:
             self.select_role(first_argument(decoded))
         elif message == QUIT_GAME and self.role_id is not None and exact_arguments(decoded, payload, QUIT_TO_ROLE_LIST):
             self.return_to_role_list()

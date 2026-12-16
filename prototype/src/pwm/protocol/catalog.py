@@ -1,6 +1,7 @@
 """Standard Protobuf codec for every numeric Global command, independent of framing."""
 
 from importlib.resources import files
+from operator import itemgetter
 from types import MappingProxyType
 
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
@@ -72,15 +73,18 @@ def _matches_fields(decoded, payload):
     if canonical == payload:
         return True
     try:
-        actual = list(scalar_fields(payload))
-        received = dict(actual)
-        expected = dict(scalar_fields(canonical))
-        if len(received) != len(actual) or received.keys() != expected.keys():
+        actual = sorted(scalar_fields(payload), key=itemgetter(0))
+        expected = sorted(scalar_fields(canonical), key=itemgetter(0))
+        if len(actual) != len(expected):
             return False
-        for field, value in decoded.ListFields():
-            tag = field.number
-            if received[tag] != expected[tag]:
-                if field.message_type is None or field.is_repeated or not _matches_fields(value, received[tag]):
+        for (tag, received), (number, value) in zip(actual, expected, strict=True):
+            if tag != number:
+                return False
+            if received != value:
+                field = decoded.DESCRIPTOR.fields_by_number[tag]
+                if field.message_type is None or field.is_repeated:
+                    return False
+                if not _matches_fields(getattr(decoded, field.name), received):
                     return False
         return True
     except (IndexError, TypeError, ValueError):
@@ -88,7 +92,20 @@ def _matches_fields(decoded, payload):
 
 
 def single_values(number, payload, *, decoded=None, nested=False):
-    """Read requests that allow at most one value per field, in any order.
+    """Read one value per supplied field, including single-element repeated fields."""
+    values = field_values(number, payload, decoded=decoded, nested=nested)
+    if values is None:
+        return None
+    for tag, value in values.items():
+        if isinstance(value, tuple):
+            if len(value) != 1:
+                return None
+            values[tag] = value[0]
+    return values
+
+
+def field_values(number, payload, *, decoded=None, nested=False):
+    """Read ordered tuples for repeated arguments and preserve scalar presence.
 
     Args:
         number: Client command, used when the caller supplied only bytes.
@@ -107,13 +124,11 @@ def single_values(number, payload, *, decoded=None, nested=False):
     for field, value in decoded.ListFields():
         if field.message_type is not None and (not nested or field.is_repeated):
             return None
-        if field.is_repeated:
-            if len(value) != 1:
-                return None
-            value = value[0]
-        if field.type == field.TYPE_STRING and not isinstance(value, str):
+        if field.type == field.TYPE_STRING and not all(
+            isinstance(item, str) for item in (value if field.is_repeated else (value,))
+        ):
             return None
-        values[field.number] = value
+        values[field.number] = tuple(value) if field.is_repeated else value
     return values if _matches_fields(decoded, payload) else None
 
 

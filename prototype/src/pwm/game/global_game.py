@@ -3811,13 +3811,16 @@ class GameHandler(BaseRequestHandler):
                 and self.role_id == formation.role_id
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                active_change = formation.requested_active_array(payload)
+                values = catalog.field_values(message, payload, decoded=decoded)
+                if values is None:
+                    return
+                active_change = formation.requested_active_array(values)
                 if active_change is not None:
                     self.sync_card_formation(active_change=active_change)
-                elif formation.requests_rank_up(payload):
+                elif formation.requests_rank_up(values):
                     self.rank_up_rune()
                 else:
-                    change = formation.requested_change(payload)
+                    change = formation.requested_change(values)
                     if change is not None:
                         self.sync_card_formation(change=change)
             return
@@ -3845,7 +3848,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.upgrade_pneuma(payload)
+                self.upgrade_pneuma(payload, decoded=decoded)
             return
         if message == global_eidolons.REQUEST_PACK:
             if (
@@ -4500,7 +4503,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.apply_starplate_action(payload)
+                self.apply_starplate_action(payload, decoded=decoded)
             return
         if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
             self.upgrade_practice_skill(payload)
@@ -5395,13 +5398,14 @@ class GameHandler(BaseRequestHandler):
             packet = profile.packet(database, role["id"], role["profession"], now=int(self.server.world.clock()))
         self.reply(global_starplate.SYNC_STARPLATE, packet)
 
-    def apply_starplate_action(self, payload):
+    def apply_starplate_action(self, payload, *, decoded=None):
         """Apply a Starplate action and publish its committed state.
 
         Args:
             payload: Encoded request containing a star and operation.
+            decoded: Optional request model from the dispatcher.
         """
-        request = global_starplate.action_fields(payload)
+        request = global_starplate.action_fields(payload, decoded=decoded)
         if request is None:
             return
         star, operation = request
@@ -7698,9 +7702,9 @@ class GameHandler(BaseRequestHandler):
         for code, body in replies:
             self.reply(code, body)
 
-    def upgrade_pneuma(self, payload):
+    def upgrade_pneuma(self, payload, *, decoded=None):
         """Publish the new star rank only after the shard debit commits."""
-        card = global_pneuma.requested_star_up(payload)
+        card = global_pneuma.requested_star_up(payload, decoded=decoded)
         if card is None:
             return
         color = (

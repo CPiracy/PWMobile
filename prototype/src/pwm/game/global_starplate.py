@@ -6,7 +6,7 @@ from sqlite3 import IntegrityError
 from pwm.game.global_equipment import STARPLATE_SLOT
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_world_time import world_week_start as week_started_at
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 STARPLATE_ACTION = 10309
 SYNC_STARPLATE = 11980
@@ -73,20 +73,17 @@ def create_experience_schema(database):
         """)
 
 
-def action_fields(payload):
+def action_fields(payload, *, decoded=None):
     """Decode the star and operation for the supported zero parameter form.
 
     Args:
         payload: Encoded Starplate command.
+        decoded: Optional request model from the dispatcher.
     Returns:
         The requested star and operation, or None for an unsupported form.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) != 3 or values.keys() != {1, 2, 3} or values[3] != 0:
+    values = single_values(STARPLATE_ACTION, payload, decoded=decoded)
+    if not values or values.keys() != {1, 2, 3} or values[3] != 0:
         return None
     return values[1], values[2]
 
@@ -427,7 +424,7 @@ class Starplate:
             The encoded Starplate snapshot.
         """
         opened = self.equipped(database, role_id)
-        stars = []
+        update = command_type(SYNC_STARPLATE)(f2=int(opened), f5=sync_type, f6=profession, f7=0)
         active = 0
         feed = self.experience_feed
         if opened:
@@ -448,18 +445,12 @@ class Starplate:
                     current, points = self.balance_level(database, role_id), 0
                 elif feed is not None and feed.star_id == star and current == initial:
                     points = min(MAX_ITEM_INTEGER, points + feed.initial_exp)
-                stars.append(blob(1, integer(1, star) + integer(2, current) + integer(3, points) + integer(4, 0)))
+                update.f1.add(f1=star, f2=current, f3=points, f4=0)
         used = (
             0
             if feed is None or feed.weekly_limit is None
             else self.weekly_feeds_used(database, role_id, week_started_at(now))
         )
-        return (
-            b"".join(stars)
-            + integer(2, int(opened))
-            + integer(3, used)
-            + integer(4, active)
-            + integer(5, sync_type)
-            + integer(6, profession)
-            + integer(7, 0)
-        )
+        update.f3 = used
+        update.f4 = active
+        return update.SerializeToString()

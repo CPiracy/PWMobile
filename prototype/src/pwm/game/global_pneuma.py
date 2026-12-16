@@ -3,7 +3,7 @@
 from sqlite3 import IntegrityError
 
 from pwm.game.global_missions import mission_is_turned_in
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 MISSION = 1938
 FUNCTION = 108
@@ -62,15 +62,13 @@ def create_schema(database):
     database.execute(UNIVERSAL_SCHEMA)
 
 
-def requested_star_up(payload):
+def requested_star_up(payload, *, decoded=None):
     """Read the selected card only for the observed ordinary star-up operation."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={i: 0 for i in range(1, 6)}))
-    except (ValueError, IndexError):
+    values = single_values(REQUEST_OPERATION, payload, decoded=decoded)
+    if not values:
         return None
-    values = dict(fields)
     card = values.get(2, 0)
-    if len(fields) == len(values) and 0 < card < 2**31 and values == {1: STAR_UP, 2: card, 3: 0, 4: 2**64 - 1, 5: 0}:
+    if 0 < card < 2**31 and values == {1: STAR_UP, 2: card, 3: 0, 4: -1, 5: 0}:
         return card
 
 
@@ -97,7 +95,9 @@ def star_up(database, role_id, card, costs):
         (cost, role_id, card, stars, cost),
     )
     if result.rowcount == 1:
-        return blob(1, card_record(card, shards - cost, stars + 1)) + integer(3, STARS_CHANGED)
+        return command_type(SYNC_PNEUMA)(
+            f1=[card_record(card, shards - cost, stars + 1)], f3=STARS_CHANGED
+        ).SerializeToString()
 
 
 def can_dismantle(database, role, card):
@@ -114,16 +114,7 @@ def can_dismantle(database, role, card):
 
 def card_record(card_id, shards, stars):
     """Encode an activated, unequipped card at its saved star rank."""
-    return (
-        integer(1, card_id)
-        + integer(2, stars)
-        + integer(3, 1)
-        + integer(4, shards)
-        + integer(5, 0)
-        + integer(6, -1)
-        + integer(7, 1)
-        + integer(9, -1)
-    )
+    return {"f1": card_id, "f2": stars, "f3": 1, "f4": shards, "f5": 0, "f6": -1, "f7": True, "f9": -1}
 
 
 def universal_counts(database, role_id):
@@ -131,7 +122,7 @@ def universal_counts(database, role_id):
     counts = dict(
         database.execute("SELECT grade, shards FROM global_pneuma_universal WHERE character_id=?", (role_id,))
     )
-    return b"".join(integer(9, counts.get(grade, 0)) for grade in range(5)) if counts else b""
+    return [counts.get(grade, 0) for grade in range(5)] if counts else []
 
 
 def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, grade=None):
@@ -151,7 +142,9 @@ def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, gr
         )
         if saved.rowcount != 1:
             raise IntegrityError("Could not save universal Pneuma shards")
-        return integer(3, UNIVERSAL_CHANGED) + universal_counts(database, role_id)
+        return command_type(SYNC_PNEUMA)(
+            f3=UNIVERSAL_CHANGED, f9=universal_counts(database, role_id)
+        ).SerializeToString()
     if card_id is None:
         if acquire or add_shards:
             return None
@@ -161,9 +154,13 @@ def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, gr
         """,
             (role_id,),
         )
-        records = b"".join(blob(1, card_record(key, count, stars)) for key, count, stars in cards)
+        records = [card_record(key, count, stars) for key, count, stars in cards]
         counts = universal_counts(database, role_id)
-        return records + integer(3, INITIAL) + counts if records or counts else None
+        return (
+            command_type(SYNC_PNEUMA)(f1=records, f3=INITIAL, f9=counts).SerializeToString()
+            if records or counts
+            else None
+        )
     row = database.execute(
         "SELECT shards, stars FROM global_pneuma WHERE character_id = ? AND card_id = ?", (role_id, card_id)
     ).fetchone()
@@ -185,4 +182,4 @@ def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, gr
         if saved.rowcount != 1:
             raise IntegrityError("Could not save Pneuma card shards")
         kind = SHARDS_CHANGED
-    return blob(1, card_record(card_id, shards, stars)) + integer(3, kind)
+    return command_type(SYNC_PNEUMA)(f1=[card_record(card_id, shards, stars)], f3=kind).SerializeToString()

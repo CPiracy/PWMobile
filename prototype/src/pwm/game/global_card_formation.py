@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_missions import mission_is_turned_in
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type
 
 CARD_OPERATION = 10498
 SYNC_CARD = 11656
@@ -282,25 +282,21 @@ class CardFormation:
             raise sqlite3.IntegrityError("EXP rune grant was skipped")
         return True
 
-    def requested_change(self, payload):
+    def requested_change(self, values):
         """Accept placement or removal of the prepared card in a valid slot.
 
         Args:
-            payload: Encoded client operation and formation coordinates.
+            values: Validated card operation fields with ordered coordinates.
 
         Returns:
             The operation, card GUID, array index and slot, or None for a refusal.
         """
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
-        except (IndexError, ValueError):
+        if values.keys() != {1, 2, 4}:
             return None
-        values = dict(fields)
-        coordinates = [value for tag, value in fields if tag == 4]
+        coordinates = values[4]
         card = next((entry for entry in (self.primary, *self.additional_cards) if entry.guid == values.get(2)), None)
         if (
-            len(fields) == 4
-            and values.get(1) in (EQUIP, UNEQUIP)
+            values.get(1) in (EQUIP, UNEQUIP)
             and card is not None
             and len(coordinates) == 2
             and coordinates[0] in range(self.array_count)
@@ -309,45 +305,41 @@ class CardFormation:
             return values[1], card.guid, coordinates[0], coordinates[1]
         return None
 
-    def requested_active_array(self, payload):
+    def requested_active_array(self, values):
         """Decode a native open or close operation for a configured array.
 
         The client can write an explicit zero card GUID because an array
         operation selects a formation without acting on an individual card.
 
         Args:
-            payload: Encoded operation and formation index.
+            values: Validated card operation fields with ordered coordinates.
 
         Returns:
             The operation and index, or None for a different request.
         """
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
-        except (IndexError, ValueError):
-            return None
-        values = dict(fields)
-        if len(fields) != len(values) or values.pop(2, 0) != 0:
-            return None
-        if values.keys() == {1, 4} and values[1] in (OPEN_ARRAY, CLOSE_ARRAY) and values[4] in range(self.array_count):
-            return values[1], values[4]
+        coordinates = values.get(4, ())
+        if (
+            values.keys() <= {1, 2, 4}
+            and values.get(2, 0) == 0
+            and values.get(1) in (OPEN_ARRAY, CLOSE_ARRAY)
+            and len(coordinates) == 1
+            and coordinates[0] in range(self.array_count)
+        ):
+            return values[1], coordinates[0]
         return None
 
-    def requests_rank_up(self, payload):
+    def requests_rank_up(self, values):
         """Match the native rank request for the configured Rune and its duplicate.
 
         Args:
-            payload: Encoded card operation with the target and material GUIDs.
+            values: Validated card operation fields with ordered coordinates.
 
         Returns:
             Whether the packet matches the prepared rank operation.
         """
         if self.rank_material_guid is None:
             return False
-        try:
-            fields = sorted(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-        except (IndexError, ValueError):
-            return False
-        return fields == [(1, RANK_UP), (2, self.guid), (3, self.rank_material_guid)]
+        return values == {1: RANK_UP, 2: self.guid, 3: (self.rank_material_guid,)}
 
     def save_rank(self, database):
         """Save the first rank in the caller's write transaction."""
@@ -507,32 +499,20 @@ class CardFormation:
             (self.role_id,),
         )
         equipped = {(idx, slot): guid for idx, slot, guid in rows if slot in allowed.get(guid, ())}
-        arrays = b"".join(
-            blob(2, b"".join(integer(1, equipped.get((idx, slot), 0)) for slot in range(SLOT_COUNT)))
-            for idx in range(self.array_count)
-        )
+        snapshot = command_type(SYNC_CARD)(f3=active_idx, f4=0, f5=sync_type)
+        for idx in range(self.array_count):
+            snapshot.f2.add(f1=[equipped.get((idx, slot), 0) for slot in range(SLOT_COUNT)])
         records = [(entry.guid, entry.card_id, rank if entry is self.primary else 1) for entry in prepared]
         if self.rank_material_guid is not None and not rank:
             records.append((self.rank_material_guid, self.card_id, 0))
-        cards = b"".join(
-            blob(1, integer(1, guid) + integer(2, template) + integer(3, level) + integer(4, 1) + integer(6, 1))
-            for guid, template, level in records
-        )
+        for guid, template, level in records:
+            snapshot.f1.add(f1=guid, f2=template, f3=level, f4=1, f6=1)
         stacks = database.execute(
             """
             SELECT card_id, quantity FROM global_exp_runes WHERE character_id = ? ORDER BY card_id
         """,
             (self.role_id,),
         )
-        cards += b"".join(
-            blob(
-                1,
-                integer(1, (1 << 63) | card_id)
-                + integer(2, card_id)
-                + integer(3, 0)
-                + integer(4, 1)
-                + integer(6, quantity),
-            )
-            for card_id, quantity in stacks
-        )
-        return cards + arrays + integer(3, active_idx) + integer(4, 0) + integer(5, sync_type)
+        for card_id, quantity in stacks:
+            snapshot.f1.add(f1=(1 << 63) | card_id, f2=card_id, f3=0, f4=1, f6=quantity)
+        return snapshot.SerializeToString()

@@ -195,6 +195,7 @@ from pwm.game.global_craft import (
     save_craft_state,
     source_available,
 )
+from pwm.game.global_delivery import exchange_festival_item
 from pwm.game.global_depot import (
     ACCOUNT_STORAGE_SCHEMA,
     DEPOT_FLAGS_SCHEMA,
@@ -370,7 +371,6 @@ from pwm.game.global_inventory import (
     consume_item_stack,
     consume_restorative,
     cooldown_message,
-    exchange_festival_item,
     item_for_use,
     item_message,
     item_use_arguments,
@@ -12715,7 +12715,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.last_ground_review = None
         self.timed_ground_items = False
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
-        if mail is None and (self.market is not None or self.auction is not None):
+        event_mail = self.festivals and world.settings.economy.delivery.get("event", "bag") != "bag"
+        if mail is None and (self.market is not None or self.auction is not None or event_mail):
             mail = []
         self.mail = parse_mail(mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
@@ -18185,9 +18186,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 if receipt["command"] != command:
                     raise RuleError("request_id_reused", 409)
                 return json.loads(receipt["response"])
+            letter = None
             if action == "exchange":
-                changes = exchange_festival_item(
-                    database, role_id, self.bag, self.world.clock(), *arguments, runs=self.festivals
+                changes, letter = exchange_festival_item(
+                    database,
+                    role_id,
+                    self.bag,
+                    int(self.world.clock()),
+                    *arguments,
+                    runs=self.festivals,
+                    delivery=self.world.settings.economy.delivery.get("event", "bag"),
                 )
             elif action == "move":
                 changes = move_bag_stack(database, role_id, self.bag, *arguments)
@@ -18217,6 +18225,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if handler := self.active_handler(account, role_id):
             with suppress(OSError):
                 handler.publish_bag_slots(changes)
+                if letter is not None:
+                    handler.sync_deliveries([letter], letter.sent_at)
         return state
 
     def item_refinement(self, account, role_id, guid, *, improve=False, request=None, auto_order=None):

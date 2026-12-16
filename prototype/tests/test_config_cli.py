@@ -17,7 +17,9 @@ def test_launch_from_split_configuration(monkeypatch, tmp_path):
     public = tmp_path / "assets"
     public.mkdir()
     second = tmp_path / "extra.toml"
-    second.write_text('[server]\ncdn_root="assets"\ncdn_port=0\n[economy]\nsilver_per_ingot=4321')
+    second.write_text(
+        '[server]\ncdn_root="assets"\ncdn_port=0\n[economy]\nsilver_per_ingot=4321\ndelivery.event="mail"'
+    )
     args = ["--config", str(second), "--config", str(first), "--api-port", "0", "--no-allow-registration"]
     result = CliRunner().invoke(cli.app, args)
     assert result.exit_code == 0, result.output
@@ -27,6 +29,7 @@ def test_launch_from_split_configuration(monkeypatch, tmp_path):
     assert values["allow_registration"] is False
     assert values["cdn_root"] == public
     assert values["settings"].economy.silver_per_ingot == 4321
+    assert values["settings"].economy.delivery == {"event": "mail"}
 
 
 @pytest.mark.parametrize("line", ["database=2", "api_port=99999", "allow_registration=1", "unknown=0"])

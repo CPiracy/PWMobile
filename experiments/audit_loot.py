@@ -18,11 +18,12 @@ from pwm.game.global_activeness import ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_
 from pwm.game.global_combat import VictoryDropPool, parse_combat
 from pwm.game.global_craft import COOKING, make_recipe, parse_craft
 from pwm.game.global_daily_sign_in import parse_daily_sign_in
+from pwm.game.global_delivery import exchange_festival_item
 from pwm.game.global_exchange import HERO_OFFER, parse_exchange
 from pwm.game.global_experience import shares
 from pwm.game.global_game import AutomaticProgression, grow_role, load_scene, parse_starting_stats, valid_position
 from pwm.game.global_ground_items import PICKUP_RADIUS
-from pwm.game.global_inventory import (BACKPACK, BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack, exchange_festival_item,
+from pwm.game.global_inventory import (BACKPACK, BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack,
                               item_for_use, load_bag, parse_bag, positive_item_integer, redeem_reward_box)
 from pwm.game.global_item_combine import combine_items, parse_item_combine
 from pwm.game.global_item_data import backpack_from_tables
@@ -155,7 +156,10 @@ def _festival_sources(database, bag, visits, drops):
                 steps.append("materials do not fit")
                 break
         else:
-            available = exchange_festival_item(database, 4, bag, now, run.run_id, reward) is not None
+            changes, _ = exchange_festival_item(
+                database, 4, bag, now, run.run_id, reward, runs={run.run_id: run}, delivery="bag"
+            )
+            available = changes is not None
             if not available:
                 steps.append("reward does not fit")
         database.rollback()

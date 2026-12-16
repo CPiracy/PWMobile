@@ -269,24 +269,6 @@ def resolve_festivals(bag, events):
     return runs
 
 
-def exchange_festival_item(database, role_id, bag, now, run_id, item_id, *, runs=None):
-    """Redeem one offer inside the inventory transaction. Roll back on refusal."""
-    run = bag.festival if runs is None else runs.get(run_id)
-    if not run or run_id != run.run_id or not run.starts_at <= now < run.ends_at or item_id not in run.offers:
-        return None
-    limit, materials = run.offers[item_id]
-    if not inventory.redeem(database, role_id, run_id, item_id, limit):
-        return None
-    changes = {}
-    for material, count in materials.items():
-        spent = spend_material(database, role_id, material, count)
-        if spent is None:
-            return None
-        changes.update(spent)
-    grant = add_items(database, role_id, bag, item_id, 1)
-    return None if grant is None else changes | grant
-
-
 @dataclass(frozen=True)
 class BagProfile:
     slots: int

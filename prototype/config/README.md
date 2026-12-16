@@ -127,7 +127,15 @@ The world saves the rate when creating the lot. A later change applies to
 new lots only. Older lots keep the original ten percent rate. The settlement
 rounds the fee to the nearest whole credit, with ties rounded up, then
 splits the remaining credits among the recorded participants. An ordinary
-seller keeps the full bid. Delivery rules remain editor-only.
+seller keeps the full bid.
+
+`delivery.event` controls festival exchanges. By default the server adds
+the reward to the bag and refuses the exchange if it does not fit.
+Use `mail` to always send a letter, or `bag_or_mail` to send one only
+if the reward does not fit after spending the materials. Either mail
+option enables a mailbox for configured festivals. The attachment keeps
+the item's binding. The same request ID returns the recorded response
+without sending another letter. Other delivery keys remain editor-only.
 
 ### loot.toml
 

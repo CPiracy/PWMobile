@@ -1,4 +1,6 @@
 {
+  "scope": "all",
+  "disabled_items": [],
   "rotation": {
     "starts_at": 0,
     "page_size": 40,

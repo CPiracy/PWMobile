@@ -34,6 +34,12 @@ def test_reserve_keeps_price_floors_and_spares_existing_paths():
     ]
     vendor = SimpleNamespace(resale={5: (0, 99)})
     profile = build_reserve(rows, bag, vendor, POLICY)
+    all_items = build_reserve(rows, bag, vendor, dict(POLICY, scope="all"))
+    assert set(all_items["offers"]) == {"1", "2", "3", "4", "5"}
+    custom = build_reserve(rows, bag, vendor, dict(POLICY, scope="all", disabled_items=[2, 4]))
+    assert set(custom["offers"]) == {"1", "3", "5"}
+    with pytest.raises(ValueError, match="scope"):
+        build_reserve(rows, bag, vendor, dict(POLICY, scope="typo"))
     assert profile["rotation"] == POLICY["rotation"]
     assert {k: v["price"] for k, v in profile["offers"].items()} == {"2": 54, "3": 100, "4": 200, "5": 99}
     assert profile["starting_silver"] == 0

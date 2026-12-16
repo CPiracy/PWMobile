@@ -1,4 +1,4 @@
-"""Generate an optional rotating Pavilion profile from unresolved catalog rows."""
+"""Generate an optional rotating Pavilion profile from selected catalog rows."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ from pwm.game.global_shop import SILVER_COIN, parse_shop
 
 
 def build_reserve(rows, bag, vendor, policy):
-    """Price missing items in silver, respecting their redemption value.
+    """Price selected items in silver, respecting their redemption value.
 
     Args:
         rows: Catalog entries with combined acquisition results.
@@ -25,17 +25,26 @@ def build_reserve(rows, bag, vendor, policy):
     Raises:
         ValueError: A price, item or currency is ambiguous or invalid.
     """
+    scope = policy.get("scope", "missing")
+    if scope not in ("missing", "all"):
+        raise ValueError("Invalid reserve scope")
+    disabled = policy.get("disabled_items", [])
+    if not isinstance(disabled, list) or not all(map(positive_item_integer, disabled)):
+        raise ValueError("Invalid disabled items")
+    disabled = set(disabled)
     offers = {}
     rates = policy["currency_rates"]
     if rates.get(str(SILVER_COIN)) != 1 or not all(map(positive_item_integer, rates.values())):
         raise ValueError("Invalid silver conversion rates")
     for row in rows:
         status = row["availability"]["status"]
-        if status in ("excluded", "reachable"):
+        if status == "excluded" or (scope == "missing" and status == "reachable"):
             continue
         item = row["item_id"]
+        if item in disabled:
+            continue
         key = str(item)
-        if status not in ("missing", "unreviewed") or key in offers or item not in bag.items:
+        if status not in ("reachable", "missing", "unreviewed") or key in offers or item not in bag.items:
             raise ValueError(f"Invalid reserve candidate {item}")
         base = policy["per_class"].get(str(row["class_id"]), policy["base_price"])
         price = policy["prices"].get(key, base + policy["per_level"] * max(0, row["min_level"]))

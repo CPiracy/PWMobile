@@ -19,6 +19,7 @@ from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
 
 from pwm.config.craft import complete_craft
+from pwm.db.roles import get_role, list_roles
 from pwm.events import record
 from pwm.game import (
     global_abyssal,
@@ -15640,12 +15641,12 @@ class GlobalGameServer(ThreadingTCPServer):
         return account, token
 
     def roles(self, account_id):
-        with closing(self.world.connect()) as database:
-            return database.execute(ROLE_COLUMNS + " ORDER BY c.id", (account_id,)).fetchall()
+        """List the account's playable characters."""
+        return list_roles(self.world.account_store.engine, account_id)
 
     def role(self, account_id, role_id):
-        with closing(self.world.connect()) as database:
-            return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+        """Read one playable character owned by this account."""
+        return get_role(self.world.account_store.engine, account_id, role_id)
 
     def practice_pet_roster(self, account_id, role_id, *, database=None):
         """Read the owner's companions in stable GUID order from one snapshot.

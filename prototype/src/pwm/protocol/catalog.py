@@ -1,5 +1,6 @@
 """Standard Protobuf codec for every numeric Global command, independent of framing."""
 
+from collections import Counter
 from importlib.resources import files
 from operator import itemgetter
 from types import MappingProxyType
@@ -77,15 +78,20 @@ def _matches_fields(decoded, payload):
         expected = sorted(scalar_fields(canonical), key=itemgetter(0))
         if len(actual) != len(expected):
             return False
+        occurrences = Counter()
         for (tag, received), (number, value) in zip(actual, expected, strict=True):
             if tag != number:
                 return False
             if received != value:
                 field = decoded.DESCRIPTOR.fields_by_number[tag]
-                if field.message_type is None or field.is_repeated:
+                if field.message_type is None:
                     return False
-                if not _matches_fields(getattr(decoded, field.name), received):
+                child = getattr(decoded, field.name)
+                if field.is_repeated:
+                    child = child[occurrences[tag]]
+                if not _matches_fields(child, received):
                     return False
+            occurrences[tag] += 1
         return True
     except (IndexError, TypeError, ValueError):
         return False
@@ -122,7 +128,7 @@ def field_values(number, payload, *, decoded=None, nested=False):
         return None
     values = {}
     for field, value in decoded.ListFields():
-        if field.message_type is not None and (not nested or field.is_repeated):
+        if field.message_type is not None and not nested:
             return None
         if field.type == field.TYPE_STRING and not all(
             isinstance(item, str) for item in (value if field.is_repeated else (value,))

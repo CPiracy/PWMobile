@@ -1,76 +1,55 @@
 """Plain-text personal chat packets for the Global 1.799.0 client."""
 
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 SEND_PERSONAL_CHAT = 10371
 RECEIVE_PERSONAL_CHAT = 10557
-PERSONAL_CHAT_REQUEST_FIELDS = {1: 2, 2: 0, 5: 0}
+SEND_WORLD_CHAT = 10879
+RECEIVE_WORLD_CHAT = 12560
 TELL_CHANNEL = 9
-TELL_REQUEST_FIELDS = {1: 2, 2: 0, 5: 0, 6: 2, 7: 0, 9: 0}
 INT32_LIMIT = 2**31
 UINT64_LIMIT = 2**64
 
 
-def personal_chat_request(payload):
+def personal_chat_request(payload, *, decoded=None):
     """Return the recipient GUID, text, and optional requested frame style."""
-    try:
-        fields = list(scalar_fields(payload, wire_types=PERSONAL_CHAT_REQUEST_FIELDS))
-        values = dict(fields)
-        content = values.get(1, b"").decode("utf-8")
-    except (IndexError, ValueError):
-        return None
-    recipient = values.get(2)
-    if len(fields) != len(values) or not recipient or not content:
-        return None
-    style = values.get(5)
-    if style is not None and style >= INT32_LIMIT:
-        style -= UINT64_LIMIT
-        if style < -INT32_LIMIT:
-            return None
-    return recipient, content, style
+    values = single_values(SEND_PERSONAL_CHAT, payload, decoded=decoded)
+    if values and values.keys() <= {1, 2, 5} and values.get(1) and values.get(2):
+        return values[2], values[1], values.get(5)
+    return None
 
 
-def tell_chat_request(payload):
+def tell_chat_request(payload, *, values=None):
     """Return the GUID and text from a plain CG_CHAT request on the Tell channel."""
-    try:
-        fields = list(scalar_fields(payload, wire_types=TELL_REQUEST_FIELDS))
-        values = dict(fields)
-        content = values.get(1, b"").decode("utf-8")
-        name = values.get(6, b"").decode("utf-8")
-    except (IndexError, ValueError):
-        return None
-    recipient = values.get(5)
+    if values is None:
+        values = single_values(SEND_WORLD_CHAT, payload)
     if (
-        len(fields) != len(values)
-        or values.get(2) != TELL_CHANNEL
-        or not recipient
-        or not content
-        or not name
-        or any(INT32_LIMIT <= values.get(tag, 0) < UINT64_LIMIT - INT32_LIMIT for tag in (7, 9))
+        values
+        and values.keys() <= {1, 2, 5, 6, 7, 9}
+        and values.get(2) == TELL_CHANNEL
+        and values.get(5)
+        and values.get(1)
+        and values.get(6)
     ):
-        return None
-    return recipient, content
+        return values[5], values[1]
+    return None
 
 
 def chat_actor(role):
-    """Encode a server-owned actor for GC_CHAT."""
-    return (
-        integer(1, role["id"])
-        + blob(2, role["name"].encode("utf-8"))
-        + integer(3, role["profession"])
-        + integer(4, role["sex"])
-        + integer(5, role["level"])
-    )
+    """Return server-owned nested actor fields for GC_CHAT."""
+    return {"f1": role["id"], "f2": role["name"], "f3": role["profession"], "f4": role["sex"], "f5": role["level"]}
+
+
+def chat_delivery(content, channel, sender, *, style=None):
+    """Encode the shared server actor and optional frame for a public channel."""
+    return command_type(RECEIVE_WORLD_CHAT)(f1=content, f2=channel, f5=chat_actor(sender), f9=style).SerializeToString()
 
 
 def tell_chat_delivery(sender, recipient, content):
     """Encode a Tell payload with both server-owned actor records."""
-    return (
-        blob(1, content.encode("utf-8"))
-        + integer(2, TELL_CHANNEL)
-        + blob(5, chat_actor(sender))
-        + blob(6, chat_actor(recipient))
-    )
+    return command_type(RECEIVE_WORLD_CHAT)(
+        f1=content, f2=TELL_CHANNEL, f5=chat_actor(sender), f6=chat_actor(recipient)
+    ).SerializeToString()
 
 
 def personal_chat_delivery(sender, recipient, content, *, world_name=None, frame_style=None):
@@ -80,12 +59,14 @@ def personal_chat_delivery(sender, recipient, content, *, world_name=None, frame
     if frame_style is not None and not -INT32_LIMIT <= frame_style < INT32_LIMIT:
         raise ValueError("Personal chat frame style must fit in an int32")
 
-    payload = integer(1, sender["id"]) + blob(2, sender["name"].encode("utf-8"))
-    if world_name is not None:
-        payload += blob(3, world_name.encode("utf-8"))
-    payload += integer(4, sender["profession"]) + integer(5, sender["sex"])
-    payload += integer(11, recipient["id"]) + blob(12, recipient["name"].encode("utf-8"))
-    payload += blob(21, content.encode("utf-8"))
-    if frame_style is not None:
-        payload += integer(25, frame_style)
-    return payload
+    return command_type(RECEIVE_PERSONAL_CHAT)(
+        f1=sender["id"],
+        f2=sender["name"],
+        f3=world_name,
+        f4=sender["profession"],
+        f5=sender["sex"],
+        f11=recipient["id"],
+        f12=recipient["name"],
+        f21=content,
+        f25=frame_style,
+    ).SerializeToString()

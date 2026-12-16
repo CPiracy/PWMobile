@@ -1,6 +1,6 @@
 """One temporary chat frame for the opt-in local World profile."""
 
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 SET_CHAT_FRAME = 11124
 SYNC_CHAT_FRAME = 10767
@@ -19,21 +19,19 @@ CHAT_FRAME_SCHEMA = f"""
 """
 
 
-def request_chat_frame_style(payload):
+def request_chat_frame_style(payload, *, decoded=None):
     """Return the supported style from a single-field request, or None.
 
     Args:
         payload: Encoded frame selection request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The requested style ID or None for an unsupported request.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) == 1 and fields[0][1] in (DEFAULT_STYLE, UNLOCKED_STYLE):
-        return fields[0][1]
+    fields = single_values(SET_CHAT_FRAME, payload, decoded=decoded)
+    if fields and fields.keys() == {1} and fields[1] in (DEFAULT_STYLE, UNLOCKED_STYLE):
+        return fields[1]
     return None
 
 
@@ -51,12 +49,12 @@ def server_chat_frame_info(style, expires=None, *, newly_unlocked=False):
     Returns:
         The encoded synchronization payload.
     """
-    payload = integer(1, expires is None) + integer(2, style)
+    packet = command_type(SYNC_CHAT_FRAME)(f1=int(expires is None), f2=style)
     if expires is not None:
-        payload += integer(3, -1) + integer(3, 0) + integer(3, expires) + integer(3, 0) * (FRAME_SLOTS - 3)
+        packet.f3.extend([-1, 0, expires] + [0] * (FRAME_SLOTS - 3))
         if newly_unlocked:
-            payload += integer(4, 1)
-    return payload
+            packet.f4 = True
+    return packet.SerializeToString()
 
 
 def load_chat_frame(database, role_id, now):

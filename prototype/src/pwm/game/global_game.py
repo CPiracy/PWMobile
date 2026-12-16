@@ -24,6 +24,7 @@ from pwm.config.craft import complete_craft
 from pwm.db import copy_rewards
 from pwm.db import friends as friend_store
 from pwm.db import ground_items as ground_store
+from pwm.db import guild as guild_store
 from pwm.db import partners as partner_store
 from pwm.db import party as party_store
 from pwm.db import roles as role_store
@@ -801,9 +802,7 @@ TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
 GUILD_HORN_CHANNEL = 17
 GUILD_HORN_CHANNEL_PARAMETER = 1
-GUILD_INFO = 11279
-GUILD_INFO_ALLY_GUID = 44
-GUILD_INFO_ALLY_NAME = 46
+GUILD_INFO = global_guild_training.GUILD_INFO
 PARTNERSHIP_SYNC = 12003
 NO_PARTNER = 2**64 - 1
 MARRIAGE_PROCESS = 11034
@@ -1567,16 +1566,7 @@ class PracticeAdmission:
                 is not None
             )
         for members, guild in zip(self.guild_rosters, self.guild_ids, strict=True):
-            placeholders = ",".join("?" for _ in members)
-            count = database.execute(
-                f"""
-                SELECT COUNT(*) FROM global_roles r
-                JOIN local_guild_relationships g ON g.character_id=r.character_id AND g.accepted=1
-                WHERE r.scene_class=? AND r.scene_instance=? AND g.guild_id=?
-                  AND r.character_id IN ({placeholders})
-            """,
-                (lobby.class_id, lobby.instance, guild, *members),
-            ).fetchone()[0]
+            count = guild_store.in_lobby(database, guild, members, lobby)
             if count != len(members):
                 return False
         return True
@@ -3689,9 +3679,9 @@ class GameHandler(BaseRequestHandler):
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
                 if message == global_guild_training.SET_GUILD_ADDITION:
-                    self.server.set_guild_addition(self.account.id, self.role_id, payload)
+                    self.server.set_guild_addition(self.account.id, self.role_id, payload, decoded=decoded)
                 elif message == global_guild_training.LEVEL_UP:
-                    result = self.server.train_guild_rank(self.account.id, self.role_id, payload)
+                    result = self.server.train_guild_rank(self.account.id, self.role_id, payload, decoded=decoded)
                     if result is not None:
                         self.reply(global_guild_training.TRAINING_RESULT, result)
                 elif not payload:
@@ -3703,7 +3693,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.server.propose_guild_alliance(self.account.id, self.role_id, payload)
+                self.server.propose_guild_alliance(self.account.id, self.role_id, payload, decoded=decoded)
             return
         if message == GUILD_ALLIANCE_RESPONSE and self.server.guild_alliance_accept:
             if (
@@ -3711,7 +3701,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.server.respond_to_guild_alliance(self.account.id, self.role_id, payload)
+                self.server.respond_to_guild_alliance(self.account.id, self.role_id, payload, decoded=decoded)
             return
         if message == global_card_formation.CARD_OPERATION:
             formation = self.server.card_formation
@@ -10227,23 +10217,11 @@ class GameHandler(BaseRequestHandler):
             membership = local_guild.membership(database, self.role_id)
             if membership is None:
                 return
-            guilds = database.execute("""
-                SELECT guild.id, guild.name, chief.name, guild.leader_id, role.profession,
-                       (SELECT COUNT(*) FROM local_guild_relationships AS member
-                        WHERE member.guild_id = guild.id AND member.accepted = 1)
-                FROM local_guilds AS guild
-                JOIN characters AS chief ON chief.id = guild.leader_id
-                JOIN global_roles AS role ON role.character_id = guild.leader_id
-                ORDER BY guild.id
-            """).fetchall()
+            guilds = guild_store.directory(database)
         body = b"".join(
-            integer(2, guild_id)
-            + blob(3, guild_name.encode())
-            + blob(4, chief_name.encode())
-            + integer(5, chief_id)
-            + integer(6, profession)
-            + integer(7, 1)
-            + integer(8, members)
+            command_type(GUILD_LIST)(
+                f2=[guild_id], f3=[guild_name], f4=[chief_name], f5=[chief_id], f6=[profession], f7=[1], f8=[members]
+            ).SerializeToString()
             for guild_id, guild_name, chief_name, chief_id, profession, members in guilds
         )
         self.write_reply(GUILD_LIST, body, expected_player=self.scene_player, guild_id=membership["id"])
@@ -10271,22 +10249,11 @@ class GameHandler(BaseRequestHandler):
                 if guild is None or guild["leader_id"] != role_id:
                     return
                 guild_id = guild["id"]
-                rows = database.execute(
-                    """
-                SELECT first_guild_id, second_guild_id, proposed_by FROM local_guild_pacts
-                WHERE kind = 'pact' AND status = 'pending'
-                  AND (first_guild_id = ? OR second_guild_id = ?)
-                ORDER BY id
-                """,
-                    (guild_id, guild_id),
-                ).fetchall()
-            body = b"".join(
-                blob(
-                    1 if proposer == guild_id else 2,
-                    integer(1, second if first == guild_id else first) + integer(2, AUTHORED_GUILD_PROPOSAL_DAYS),
-                )
-                for first, second, proposer in rows
-            )
+                rows = guild_store.pending_alliances(database, guild_id)
+            body = command_type(GUILD_ALLIANCE_APPLY_LIST)()
+            for first, second, proposer in rows:
+                proposals = body.f1 if proposer == guild_id else body.f2
+                proposals.add(f1=second if first == guild_id else first, f2=AUTHORED_GUILD_PROPOSAL_DAYS)
             self.write_reply(GUILD_ALLIANCE_APPLY_LIST, body, expected_player=self.scene_player, guild_id=guild_id)
 
     def publish_current_guild(self, *, include_alliance=False):
@@ -10299,12 +10266,8 @@ class GameHandler(BaseRequestHandler):
             guild = local_guild.membership(database, self.role_id)
             guild_id = guild["id"] if guild is not None else None
             alliance = local_guild.single_active_alliance(database, guild_id) if include_alliance and guild else None
-        if alliance is None:
-            self.publish_guild_chat_membership(guild_id)
-        else:
-            ally_id, ally_name = alliance
-            fields = integer(GUILD_INFO_ALLY_GUID, ally_id) + blob(GUILD_INFO_ALLY_NAME, ally_name.encode())
-            self.publish_guild_chat_membership(guild_id, alliance_fields=fields)
+        fields = command_type(GUILD_INFO)(f44=alliance[0], f46=alliance[1]).SerializeToString() if alliance else b""
+        self.publish_guild_chat_membership(guild_id, alliance_fields=fields)
 
     def publish_guild_chat_membership(self, guild_id, *, alliance_fields=b""):
         """Publish the confirmed guild and any authored training or alliance fields.
@@ -10319,15 +10282,17 @@ class GameHandler(BaseRequestHandler):
         if guild_id is None and not self.guild_chat_membership_announced:
             return
         self.guild_chat_membership_announced = True
-        body = integer(1, NO_GUILD if guild_id is None else guild_id) + alliance_fields
+        info = command_type(GUILD_INFO)(f1=NO_GUILD if guild_id is None else guild_id)
         expected_guild = guild_id if alliance_fields else None
         if self.server.league_ranking_ui and guild_id is not None:
             with self.server.world.transaction() as database:
                 guild = local_guild.membership(database, self.role_id)
                 if guild is None or guild["id"] != guild_id:
                     return
-                body += blob(2, guild["name"].encode()) + integer(3, guild["leader_id"])
+                info.f2 = guild["name"]
+                info.f3 = guild["leader_id"]
                 expected_guild = guild_id
+        body = info.SerializeToString() + alliance_fields
         profile = self.server.guild_training
         if profile is not None and (cap := profile.guild_limits.get(guild_id)) is not None:
             with self.server.world.transaction() as database:
@@ -14764,7 +14729,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 with suppress(OSError):
                     handler.publish_guild_chat_membership(guild_id)
 
-    def propose_guild_alliance(self, account_id, role_id, payload):
+    def propose_guild_alliance(self, account_id, role_id, payload, *, decoded=None):
         """Submit an alliance to the selected guild through the existing guild rules.
 
         The authored profile accepts the one-day request shape and uses the
@@ -14774,18 +14739,14 @@ class GlobalGameServer(ThreadingTCPServer):
             account_id: Account expected to own the selected role.
             role_id: Current role sending the proposal.
             payload: Protobuf body carrying the target, day value and operation.
+            decoded: Optional request model from the dispatcher.
         """
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 2, 2: 0}))
-            values = dict(fields)
-            if len(fields) != 2 or values.get(2) != PROPOSE_GUILD_ALLIANCE:
-                return
-            apply_fields = list(scalar_fields(values.get(1, b""), wire_types={1: 0, 2: 0}))
-        except (IndexError, ValueError):
+        values = catalog.single_values(GUILD_ALLIANCE_APPLY, payload, decoded=decoded, nested=True)
+        if not values or 1 not in values or values.get(2) != PROPOSE_GUILD_ALLIANCE:
             return
-        proposal = dict(apply_fields)
+        proposal = {field.number: value for field, value in values[1].ListFields()}
         target = proposal.get(1, 0)
-        if len(apply_fields) != 2 or not 0 < target < 2**63 or proposal.get(2) != AUTHORED_GUILD_PROPOSAL_DAYS:
+        if not 0 < target < 2**63 or proposal.get(2) != AUTHORED_GUILD_PROPOSAL_DAYS:
             return
         try:
             with self.world.transaction(write=True) as database:
@@ -14797,7 +14758,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.guild_alliance_accept:
             self.notify_pending_alliances(role_id, target)
 
-    def respond_to_guild_alliance(self, account_id, role_id, payload):
+    def respond_to_guild_alliance(self, account_id, role_id, payload, *, decoded=None):
         """Accept, decline, or dissolve an alliance through the existing guild rules.
 
         Resolve the named guild's matching relation in the write transaction.
@@ -14808,18 +14769,16 @@ class GlobalGameServer(ThreadingTCPServer):
             account_id: Account expected to own the selected role.
             role_id: Current role performing the operation.
             payload: Protobuf body with the other guild's GUID and operation.
+            decoded: Optional request model from the dispatcher.
         """
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-        except (IndexError, ValueError):
+        args = catalog.unsigned_arguments(GUILD_ALLIANCE_RESPONSE, payload, 2, decoded=decoded)
+        if not args:
             return
-        values = dict(fields)
-        other_guild = values.get(1, 0)
-        operation = values.get(2)
-        if (
-            len(fields) != 2
-            or not 0 < other_guild < 2**63
-            or operation not in (ACCEPT_GUILD_ALLIANCE, DECLINE_GUILD_ALLIANCE, DISSOLVE_GUILD_ALLIANCE)
+        other_guild, operation = args
+        if not 0 < other_guild < 2**63 or operation not in (
+            ACCEPT_GUILD_ALLIANCE,
+            DECLINE_GUILD_ALLIANCE,
+            DISSOLVE_GUILD_ALLIANCE,
         ):
             return
         dissolve = operation == DISSOLVE_GUILD_ALLIANCE
@@ -14833,14 +14792,11 @@ class GlobalGameServer(ThreadingTCPServer):
             if current is None or current["id"] == other_guild:
                 return
             pair = sorted((current["id"], other_guild))
-            relation = database.execute(
-                """
-                SELECT id, proposed_by FROM local_guild_pacts
-                WHERE first_guild_id = ? AND second_guild_id = ? AND kind = 'pact' AND status = ?
-            """,
-                (*pair, "active" if dissolve else "pending"),
-            ).fetchone()
-            if relation is None or (not dissolve and relation["proposed_by"] != other_guild):
+            relation = guild_store.relation(database, pair)
+            status = "active" if dissolve else "pending"
+            if relation is None or relation["kind"] != "pact" or relation["status"] != status:
+                return
+            if not dissolve and relation["proposed_by"] != other_guild:
                 return
             try:
                 local_guild.apply(database, role_id, account_id, {"action": action, "target": relation["id"]})
@@ -14859,10 +14815,10 @@ class GlobalGameServer(ThreadingTCPServer):
             other_guild_id: Guild on the other side of the change.
         """
         with self.world.transaction() as database:
-            other = database.execute("SELECT leader_id FROM local_guilds WHERE id = ?", (other_guild_id,)).fetchone()
+            other = guild_store.leader(database, other_guild_id)
         leaders = {leader_id}
         if other is not None:
-            leaders.add(other[0])
+            leaders.add(other)
         with self.connections_lock:
             peers = [(peer, peer.role_id) for peer in self.connections if peer.role_id in leaders]
         for peer, role_id in peers:
@@ -18419,13 +18375,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 result = global_meridians.activate_node(database, role_id, profile, slot)
         return (*result, operation) if result is not None else None
 
-    def train_guild_rank(self, account_id, role_id, payload):
+    def train_guild_rank(self, account_id, role_id, payload, *, decoded=None):
         """Apply one validated training request for the current role.
 
         Args:
             account_id: Account expected to own the selected role.
             role_id: Selected character requesting training.
             payload: Protobuf body of the training request.
+            decoded: Optional request model from the dispatcher.
 
         Returns:
             The encoded rank and both balances after committing, or None if refused.
@@ -18433,7 +18390,8 @@ class GlobalGameServer(ThreadingTCPServer):
         profile = self.guild_training
         if (
             profile is None
-            or (guild_id := global_guild_training.training_request(payload, profile.attribute_index)) is None
+            or (guild_id := global_guild_training.training_request(payload, profile.attribute_index, decoded=decoded))
+            is None
         ):
             return None
         with self.world.transaction(write=True) as database:
@@ -18448,13 +18406,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 starting_silver=self.wallet_defaults[SILVER_COIN],
             )
 
-    def set_guild_addition(self, account_id, role_id, payload):
+    def set_guild_addition(self, account_id, role_id, payload, *, decoded=None):
         """Apply one validated direction change by the authored guild leader.
 
         Args:
             account_id: Account expected to own the selected role.
             role_id: Selected character requesting the change.
             payload: Protobuf body of the guild-addition request.
+            decoded: Optional request model from the dispatcher.
 
         Returns:
             True when the configured state was saved, otherwise False.
@@ -18462,7 +18421,12 @@ class GlobalGameServer(ThreadingTCPServer):
         profile = self.guild_training
         if (
             profile is None
-            or (request := global_guild_training.guild_addition_request(payload, profile.attribute_index)) is None
+            or (
+                request := global_guild_training.guild_addition_request(
+                    payload, profile.attribute_index, decoded=decoded
+                )
+            )
+            is None
         ):
             return False
         guild_id, opened = request

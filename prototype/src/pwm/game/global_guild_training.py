@@ -1,14 +1,19 @@
 """Personal training ranks for an authored Global guild hall."""
 
 from dataclasses import dataclass, field
-from sqlite3 import IntegrityError
 
+from pwm.db import guild_training as store
+from pwm.db.guild_training import ADDITION_SCHEMA as ADDITION_SCHEMA
+from pwm.db.guild_training import SCHEMA as SCHEMA
+from pwm.db.guild_training import guild_addition_is_open as guild_addition_is_open
+from pwm.db.guild_training import personal_rank as personal_rank
 from pwm.game.global_craft import contribution_balance, save_craft_contribution
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.game.local_guild import membership
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values, unsigned_arguments
 
+GUILD_INFO = 11279
 REQUEST_GUILD_INFO = 11369
 SET_GUILD_ADDITION = 11291
 OPEN_GUILD_TRAINING = 319
@@ -16,20 +21,6 @@ LEVEL_UP = 12639
 TRAINING_RESULT = 10152
 ADD_EXPERIENCE = 0
 ATTRIBUTE_COUNT = 45
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_guild_training (
-        role_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        attribute_index INTEGER NOT NULL,
-        rank INTEGER NOT NULL CHECK (rank > 0),
-        PRIMARY KEY (role_id, attribute_index)
-    )
-"""
-ADDITION_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_guild_training_additions (
-        guild_id INTEGER PRIMARY KEY REFERENCES local_guilds (id) ON DELETE CASCADE,
-        is_open INTEGER NOT NULL CHECK (is_open IN (0, 1))
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -115,69 +106,38 @@ def parse_training(raw):
     )
 
 
-def training_request(payload, index):
+def training_request(payload, index, *, decoded=None):
     """Read the selected guild from a single ordinary training request.
 
     Args:
         payload: Protobuf body of the training request.
+        decoded: Optional request model from the dispatcher.
         index: Configured attribute index.
 
     Returns:
         Requested guild ID or None if malformed or outside the author's rules.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == 3 and values.keys() == {1, 2, 3} and values[1] == index and values[3] == ADD_EXPERIENCE:
-        return values[2] if 0 < values[2] <= MAX_BALANCE else None
+    args = unsigned_arguments(LEVEL_UP, payload, 3, decoded=decoded)
+    if args and args[0] == index and args[2] == ADD_EXPERIENCE and 0 < args[1] <= MAX_BALANCE:
+        return args[1]
     return None
 
 
-def guild_addition_request(payload, index):
+def guild_addition_request(payload, index, *, decoded=None):
     """Parse one authored guild and its optional configured open index.
 
     Args:
         payload: Protobuf body of the guild-addition request.
+        decoded: Optional request model from the dispatcher.
         index: The only configured training attribute index.
 
     Returns:
         Guild ID and whether its configured direction is open, or None if malformed.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
+    values = single_values(SET_GUILD_ADDITION, payload, decoded=decoded)
+    if not values or not 0 < values.get(1, 0) <= MAX_BALANCE or values.get(2, index) != index:
         return None
-    guild_ids = [value for field, value in fields if field == 1]
-    indices = [value for field, value in fields if field == 2]
-    if (
-        len(guild_ids) != 1
-        or len(indices) > 1
-        or not 0 < guild_ids[0] <= MAX_BALANCE
-        or (indices and indices[0] != index)
-    ):
-        return None
-    return guild_ids[0], bool(indices)
-
-
-def guild_addition_is_open(database, guild_id):
-    """Return the saved direction state, defaulting old guilds to open.
-
-    Args:
-        database: Open local world connection.
-        guild_id: Authored guild identifier.
-
-    Returns:
-        Whether the configured direction is open for this guild.
-    """
-    row = database.execute(
-        """
-        SELECT is_open FROM global_guild_training_additions WHERE guild_id = ?
-    """,
-        (guild_id,),
-    ).fetchone()
-    return row is None or bool(row[0])
+    return values[1], 2 in values
 
 
 def save_guild_addition(database, role_id, guild_id, opened, profile):
@@ -201,36 +161,8 @@ def save_guild_addition(database, role_id, guild_id, opened, profile):
         or guild_id not in profile.guild_limits
     ):
         return False
-    saved = database.execute(
-        """
-        INSERT INTO global_guild_training_additions (guild_id, is_open) VALUES (?, ?)
-        ON CONFLICT (guild_id) DO UPDATE SET is_open = excluded.is_open
-    """,
-        (guild_id, int(opened)),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save the validated guild training direction")
+    store.set_addition(database, guild_id, opened)
     return True
-
-
-def personal_rank(database, role_id, index):
-    """Read the character's rank for the configured training attribute.
-
-    Args:
-        database: Open local world connection.
-        role_id: Selected character.
-        index: Configured attribute index.
-
-    Returns:
-        The saved rank or zero before the first purchase.
-    """
-    row = database.execute(
-        """
-        SELECT rank FROM global_guild_training WHERE role_id = ? AND attribute_index = ?
-    """,
-        (role_id, index),
-    ).fetchone()
-    return row[0] if row is not None else 0
 
 
 def guild_info_fields(index, hall_level, rank, *, opened=True):
@@ -245,11 +177,12 @@ def guild_info_fields(index, hall_level, rank, *, opened=True):
     Returns:
         Training fields to append to the guild info packet.
     """
-    return integer(26, hall_level) + b"".join(
-        integer(tag, value if slot == index else 0)
-        for tag, value in ((28, int(opened)), (29, rank), (30, 0))
-        for slot in range(ATTRIBUTE_COUNT)
-    )
+    return command_type(GUILD_INFO)(
+        f26=hall_level,
+        f28=[opened and slot == index for slot in range(ATTRIBUTE_COUNT)],
+        f29=[rank if slot == index else 0 for slot in range(ATTRIBUTE_COUNT)],
+        f30=[0] * ATTRIBUTE_COUNT,
+    ).SerializeToString()
 
 
 def advance_rank(database, role_id, guild_id, profile, *, starting_contribution, starting_silver):
@@ -287,13 +220,5 @@ def advance_rank(database, role_id, guild_id, profile, *, starting_contribution,
 
     save_craft_contribution(database, role_id, contribution)
     save_wallet_balance(database, role_id, SILVER_COIN, silver)
-    saved = database.execute(
-        """
-        INSERT INTO global_guild_training (role_id, attribute_index, rank) VALUES (?, ?, ?)
-        ON CONFLICT (role_id, attribute_index) DO UPDATE SET rank = excluded.rank
-    """,
-        (role_id, index, rank + 1),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save the validated guild training rank")
-    return b"".join(integer(field, value) for field, value in enumerate((index, rank + 1, 0, contribution, silver), 1))
+    store.save_rank(database, role_id, index, rank + 1)
+    return command_type(TRAINING_RESULT)(f1=index, f2=rank + 1, f3=0, f4=contribution, f5=silver).SerializeToString()

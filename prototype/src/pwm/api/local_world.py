@@ -13,6 +13,7 @@ from threading import Lock, RLock
 from time import monotonic, time
 
 from pwm.config.models import Settings
+from pwm.db import guild as guild_store
 from pwm.db import party as party_store
 from pwm.db.accounts import Accounts
 from pwm.db.transaction import transaction
@@ -2066,15 +2067,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             campaign.RuleError: The caller tries to send before opting in.
         """
         if route == GUILD_SIGNAL_ROUTE:
-            members = dict(
-                database.execute(
-                    """
-                SELECT character_id, membership_id FROM local_guild_relationships
-                WHERE guild_id = ? AND accepted = 1 AND membership_id IS NOT NULL
-            """,
-                    (membership["id"],),
-                )
-            )
+            members = guild_store.signal_members(database, membership["id"])
             campaign.require(account.character_id in members, "guild_membership_required", 403)
         elif (
             route == INSTANCE_SIGNAL_ROUTE

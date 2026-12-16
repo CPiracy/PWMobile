@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from math import dist
 from socket import SHUT_RDWR
 
+from pwm.db.guild import signup_roster
 from pwm.events import record
 from pwm.game import local_party
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type
 
 REQUEST = 12674
 AGREE = 10422
@@ -35,11 +36,7 @@ class Signup:
 
     def packet(self, created):
         """Encode role IDs and their states in the same leader-first order."""
-        return (
-            b"".join(integer(1, role) for role in self.states)
-            + b"".join(integer(2, state) for state in self.states.values())
-            + integer(3, int(created))
-        )
+        return command_type(SYNC)(f1=list(self.states), f2=list(self.states.values()), f3=created).SerializeToString()
 
 
 def roster(database, party, peers, lounge):
@@ -54,18 +51,7 @@ def roster(database, party, peers, lounge):
     Returns:
         Ordered membership records and scene identities, or None for an ineligible roster.
     """
-    members = tuple(
-        database.execute(
-            """
-        SELECT m.character_id, m.membership_id, g.guild_id, g.membership_id, s.level >= 55
-        FROM party_members m
-        LEFT JOIN local_guild_relationships g ON g.character_id = m.character_id AND g.accepted = 1
-        LEFT JOIN global_role_stats s ON s.character_id = m.character_id
-        WHERE m.party_id = ? ORDER BY m.character_id != ?, m.character_id
-    """,
-            (party["id"], party["leader_id"]),
-        )
-    )
+    members = signup_roster(database, party["id"], party["leader_id"])
     if not MIN_MEMBERS <= len(members) <= MAX_MEMBERS or members[0][0] != party["leader_id"]:
         return None
     admission = lounge.practice_admission if lounge else None
@@ -110,7 +96,7 @@ def handle(server, handler, message, payload):
         The unanimous vote for admission after releasing the sender's account lock.
     """
     created = message == REQUEST
-    if payload != (integer(1, 1) if created else b""):
+    if payload != (command_type(REQUEST)(f1=1).SerializeToString() if created else b""):
         return
     with server.team_lock:
         peers = server.team_peers()

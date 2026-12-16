@@ -3,6 +3,8 @@
 from datetime import UTC, datetime, timedelta
 from zlib import crc32
 
+from pwm.db import guild as guild_store
+from pwm.db.query import table_exists
 from pwm.game import global_battle_standings as standings
 from pwm.game import local_guild
 from pwm.game.local_round import active_season
@@ -102,7 +104,7 @@ def ranking_packet(database, season, now, kind, page, world_id):
             if kind == GUILD_RANK
             else standings.supreme_ranking(by_scene)
         )
-    guild_names = dict(database.execute("SELECT id, name FROM local_guilds"))
+    guild_names = guild_store.guild_names(database)
     rows = [row for row in rows if row["guild_id"] in guild_names]
     pages = (len(rows) + PAGE_SIZE - 1) // PAGE_SIZE
     ranking = command_type(RANKING)
@@ -147,7 +149,7 @@ def history_packet(database, seasons, season, now, guild, message):
 
 def guild_weeks(database, season, at):
     """Read match weeks only when the persisted guild table exists."""
-    if not database.execute("SELECT 1 FROM sqlite_schema WHERE name = 'global_battle_guilds'").fetchone():
+    if not table_exists(database, "global_battle_guilds"):
         return ()
     return standings.guild_league_history(database, season, at)
 
@@ -171,7 +173,7 @@ def rank_history_fields(database, weeks, guild_id):
 
 def battle_fields(database, matches, guild_id):
     """Encode names, chronological round numbers, outcomes and points."""
-    names = dict(database.execute("SELECT g.id, c.name FROM local_guilds g JOIN characters c ON c.id = g.leader_id"))
+    names = guild_store.leader_names(database)
     rows = []
     for index, match in enumerate(reversed(matches), 1):
         enemy = match["second_guild"] if match["first_guild"] == guild_id else match["first_guild"]

@@ -53,3 +53,39 @@ def test_one_walk_funds_an_independent_purchase(tmp_path, slots, price, routes, 
         assert "3 pickups" in row["reason"]
         assert "sell 6 x 6000" in row["reason"]
         assert "Shop 91/56" in row["reason"]
+
+        shop["offers"]["56"]["min_level"] = 2
+        stats = {"1:0": dict(max_hp=10, max_mp=5, strength=1, dexterity=1, magic=1, vitality=1)}
+        levels = {"1": {"exp_required": 15, "stat_increases_by_profession": {"1": {"max_hp": 1}}}}
+        profile = {"automatic": {"max_auto_level": 2, "server_level": 2, "levels": levels}}
+        for xp, expected in [(0, "missing"), (7, "reachable")]:
+            if xp:
+                target["experience"] = xp
+            report(
+                combat,
+                manifest,
+                output,
+                start_scene=scene,
+                bag=bag,
+                shop=shop,
+                progression=profile,
+                starting_stats=stats,
+            )
+            trained = json.loads(output.read_text(encoding="utf-8"))[1]
+            assert trained["status"] == expected
+            if xp:
+                assert "3 victories" in trained["reason"]
+
+        shop["resale"]["6000"]["price"] = 0
+        report(
+            combat,
+            dict(manifest, visit_times=[86400]),
+            output,
+            start_scene=scene,
+            bag=bag,
+            shop=shop,
+            progression=profile,
+            starting_stats=stats,
+            daily_sign_in={"starts_at": 86400, "rewards": [{"silver": 5}]},
+        )
+        assert "level 2 -> Sign-in day 1" in json.loads(output.read_text(encoding="utf-8"))[1]["reason"]

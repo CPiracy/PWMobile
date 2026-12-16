@@ -19,7 +19,8 @@ from pwm.game.global_combat import VictoryDropPool, parse_combat
 from pwm.game.global_craft import COOKING, make_recipe, parse_craft
 from pwm.game.global_daily_sign_in import parse_daily_sign_in
 from pwm.game.global_exchange import HERO_OFFER, parse_exchange
-from pwm.game.global_game import load_scene, valid_position
+from pwm.game.global_experience import shares
+from pwm.game.global_game import AutomaticProgression, grow_role, load_scene, parse_starting_stats, valid_position
 from pwm.game.global_ground_items import PICKUP_RADIUS
 from pwm.game.global_inventory import (BACKPACK, BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack, exchange_festival_item,
                               item_for_use, load_bag, parse_bag, positive_item_integer, redeem_reward_box)
@@ -181,13 +182,15 @@ def _redeem_coins(database, role, bag, currency, initial):
     return spent
 
 
-def _reward_purchases(database, vendor, manifest, bag, role_id, now, source, *, redeem=True):
+def _reward_purchases(database, vendor, manifest, bag, role_id, now, source, *, redeem=True, training=None):
     """Try one independent purchase after a committed award, retaining the actual bag."""
     role = {"id": role_id, "level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for shop_id, offers in vendor.catalogs.items():
         if shop_id not in manifest.get("available_shops", []):
             continue
         for index, offer in offers.items():
+            prefix = training.get(offer.min_level, "") if training else ""
+            role["level"] = offer.min_level if prefix else manifest.get("level", 1)
             currency = offer.buy_currency
             initial = vendor.starting_balances[currency]
             if currency not in (SILVER_COIN, GOLD_COIN) or offer.buy_price <= initial:
@@ -199,11 +202,11 @@ def _reward_purchases(database, vendor, manifest, bag, role_id, now, source, *, 
             database.execute("RELEASE try_offer")
             if trade:
                 payments = [f"{amount} x {item}" for item, amount in spent.items()]
-                route = " -> ".join([source, *payments, f"Shop {shop_id}/{index}"])
+                route = prefix + " -> ".join([source, *payments, f"Shop {shop_id}/{index}"])
                 yield {"name": route, "item_id": offer.item_id}
 
 
-def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor):
+def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor, training):
     """Replay independent timed rewards with fresh bags and no catch-up claims."""
     visits = manifest.get("visit_times", [])
     if (not isinstance(visits, list) or any(type(t) is not int or not 0 <= t < 2**53 for t in visits)
@@ -229,7 +232,8 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor
                     with database:
                         grant = calendar.grant(database, 1, bag, day, claimed_on=day, starting_silver=starting)
                     if vendor and grant:
-                        yield from _reward_purchases(database, vendor, manifest, bag, 1, now, f"Sign-in day {day}")
+                        yield from _reward_purchases(database, vendor, manifest, bag, 1, now, f"Sign-in day {day}",
+                                                     training=training)
             claimed = calendar.claims(database, 1)
             for day, reward in enumerate(calendar.rewards, 1):
                 if reward.item_id:
@@ -259,7 +263,40 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor
                     yield {"name": f"{track} inventory: {route['name']}", "item_id": route["item_id"]}
 
 
-def _resale_sources(vendor, manifest, bag, drops):
+def _training_levels(combat, active, manifest, progression, starting_stats):
+    """Count complete solo defeats per level on a single reachable, respawning target."""
+    if progression is None and starting_stats is None:
+        return {}
+    if not progression or not starting_stats or manifest.get("level", 1) != 1:
+        raise ValueError("Training requires progression and starting stats from level one")
+    automatic = AutomaticProgression.parse(progression["automatic"])
+    profession = manifest["profession"]
+    stats = parse_starting_stats(starting_stats)[profession, manifest.get("sex", 0)]
+    role = dict(stats, level=1, experience=0)
+    if not stats.get("hp", stats["max_hp"]) or len(combat["targets"]) != 1:
+        return {}
+    target = combat["targets"][0]
+    key = target["scene_class"], target["server_id"]
+    if key not in active or not target.get("shared_respawn_ms") or target.get("requires_mission"):
+        return {}
+    hp = target["hp"]
+    xp = shares(target.get("experience", 0), hp, [(1, None, hp)], {1: (None, 1)}).get(1, 0)
+    costs = {}
+    kills = 0
+    rules = automatic.rules.get(profession, {})
+    while xp and role["level"] in rules and role["level"] < automatic.max_auto_level:
+        rule = rules[role["level"]]
+        count = max(0, (rule[0] - role["experience"] + xp - 1) // xp)
+        role["experience"] += count * xp
+        role = grow_role(role, rule)
+        if role is None:
+            break
+        kills += count
+        costs[role["level"]] = f"{kills} victories over {key[1]} at {xp} XP -> level {role['level']} -> "
+    return costs
+
+
+def _resale_sources(vendor, manifest, bag, drops, training):
     """Fund one purchase at a time by selling repeatable pickups from one walk."""
     role = {"id": 1, "level": manifest.get("level", 1), "profession": manifest.get("profession")}
     with closing(sqlite3.connect(":memory:")) as database:
@@ -272,6 +309,8 @@ def _resale_sources(vendor, manifest, bag, drops):
             if shop_id not in manifest.get("available_shops", []):
                 continue
             for index, offer in offers.items():
+                prefix = training.get(offer.min_level, "")
+                role["level"] = offer.min_level if prefix else manifest.get("level", 1)
                 shortfall = offer.buy_price - vendor.starting_balances[offer.buy_currency]
                 if offer.buy_currency != SILVER_COIN or shortfall <= 0:
                     continue
@@ -286,7 +325,7 @@ def _resale_sources(vendor, manifest, bag, drops):
                         if not stacks or not all(vendor.sell(database, 1, BACKPACK, s.guid) for s in stacks.values()):
                             continue
                         if vendor.buy(database, role, bag, shop_id, index, 1, account_id="audit", clock=lambda: 0):
-                            route = f"{evidence} -> sell {amount} x {item} -> Shop {shop_id}/{index}"
+                            route = f"{prefix}{evidence} -> sell {amount} x {item} -> Shop {shop_id}/{index}"
                             yield {"name": route, "item_id": offer.item_id}
 
 
@@ -828,7 +867,7 @@ def _cover_catalog(rows, table, excluded):
 
 def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craft=None, exchange=None,
            start_scene=None, daily_sign_in=False, new_server_gift=None, token_shop=None, common_items=None,
-           item_combine=None, activeness=None):
+           item_combine=None, activeness=None, progression=None, starting_stats=None):
     """Check declared noncombat routes and rewards of explicitly accessible targets.
 
     Returns:
@@ -897,11 +936,14 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
             if available and positive_item_integer(target.get("shared_respawn_ms")):
                 drops.setdefault(item, {}).setdefault(quantity, name)
                 sources.extend(_exchange_sources(daily, bag, {item: None}, level))
-    if calendar or gift or event or (bag and bag.festival):
-        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor))
     walks = len(manifest.get("walk_routes", [])) + bool(manifest.get("walk_waypoints"))
-    if vendor and start_scene and bag and drops and walks <= 1 and vendor.nearby(start_scene, positions[-1]):
-        sources.extend(_resale_sources(vendor, manifest, bag, drops))
+    training = {}
+    if vendor and start_scene and bag and walks <= 1 and vendor.nearby(start_scene, positions[-1]):
+        training = _training_levels(combat, active, manifest, progression, starting_stats)
+        if drops:
+            sources.extend(_resale_sources(vendor, manifest, bag, drops, training))
+    if calendar or gift or event or (bag and bag.festival):
+        sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor, training))
     sources.extend(_combine_sources(recipes, drops, bag))
     referenced = set(excluded) if common_items is None else set()
     for source in sources:
@@ -921,7 +963,7 @@ def main():
     for name in ("combat", "manifest", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     optional = ("bag", "missions", "shop", "craft", "exchange", "daily_sign_in",
-                "new_server_gift", "token_shop", "item_combine", "activeness")
+                "new_server_gift", "token_shop", "item_combine", "activeness", "progression", "starting_stats")
     for name in optional:
         parser.add_argument("--" + name.replace("_", "-"), type=Path)
     parser.add_argument("--start-scene", type=Path)

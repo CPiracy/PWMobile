@@ -4989,7 +4989,7 @@ class GameHandler(BaseRequestHandler):
             and self.server.bag is not None
             and self.server.bag.reward_box is not None
         ):
-            self.exchange_reward_box(payload, sequence)
+            self.exchange_reward_box(payload, sequence, decoded=decoded)
         elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.pickup_item(payload)
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
@@ -9195,11 +9195,12 @@ class GameHandler(BaseRequestHandler):
                             )
         self.reply(BROADCAST_ATTRIBUTES, announcement)
 
-    def exchange_reward_box(self, payload, sequence):
+    def exchange_reward_box(self, payload, sequence, *, decoded=None):
         """Publish the updated bag after exchanging a single reward box.
 
         Args:
             payload: Encoded box GUID, exchange count and selected index.
+            decoded: Optional request model from the dispatcher.
             sequence: The client's current sequence, or None if absent.
         """
         previous = self.reward_box_sequence
@@ -9207,7 +9208,7 @@ class GameHandler(BaseRequestHandler):
             sequence is None or previous is not None and not 0 < (sequence - previous) % (2**32) < 2**31
         ):
             return
-        if (arguments := reward_box_exchange_arguments(payload)) is not None:
+        if (arguments := reward_box_exchange_arguments(payload, decoded=decoded)) is not None:
             changes = self.server.exchange_reward_box(self.account.id, self.role_id, *arguments)
             if changes is not None:
                 self.reward_box_sequence = sequence

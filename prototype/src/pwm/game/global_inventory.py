@@ -22,7 +22,7 @@ from pwm.db.inventory import load_cooldowns as load_cooldowns
 from pwm.game import global_resale, global_study_bag
 from pwm.game.global_chat_frames import CHAT_FRAME_ITEM
 from pwm.game.global_mount_skins import FASHION_COLOR_SLOTS, MountSkin
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 from pwm.protocol.messages import message_type, varint_request
 
 BagSort = message_type("BagSort")
@@ -286,8 +286,12 @@ class Stack:
     bound: bool
     quantity: int
 
+    def item_fields(self):
+        """Return ownership and quantity fields shared by bag and auction items."""
+        return {"f1": self.item_id, "f2": self.guid, "f3": int(self.bound), "f4": self.quantity}
+
     def packet(self):
-        return integer(1, self.item_id) + integer(2, self.guid) + integer(3, self.bound) + integer(4, self.quantity)
+        return command_type(UPDATE_ITEM)(f3=self.item_fields()).f3.SerializeToString()
 
 
 def positive_item_integer(value):
@@ -795,7 +799,7 @@ def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
 
 
 def resize_message(slots, *, pack_type=BACKPACK):
-    return integer(1, 0) + integer(2, slots) + integer(3, pack_type)
+    return command_type(RESIZE_BAG)(f1=0, f2=slots, f3=pack_type).SerializeToString()
 
 
 def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None, fate_positions=None):
@@ -812,12 +816,12 @@ def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None, fate
         Serialized item update payload.
     """
     item = stack if stack is not None else Stack(-1, 0, False, 0)
-    payload = item.packet()
+    update = command_type(UPDATE_ITEM)(f1=pack_type, f2=slot, f3=item.item_fields(), f4=False)
     if stack is not None and fate_positions is not None:
-        payload += b"".join(integer(field, position) for field, position in enumerate(fate_positions, 6))
+        update.f3.f6, update.f3.f7, update.f3.f8 = fate_positions
     if stack is not None and refinement_level is not None:
-        payload += integer(14, refinement_level)
-    return integer(1, pack_type) + integer(2, slot) + blob(3, payload) + integer(4, 0)
+        update.f3.f14 = refinement_level
+    return update.SerializeToString()
 
 
 def item_use_arguments(payload):
@@ -835,27 +839,26 @@ def item_use_arguments(payload):
     return None
 
 
-def reward_box_exchange_arguments(payload):
+def reward_box_exchange_arguments(payload, *, decoded=None):
     """Decode the single-box exchange and its one selected option.
 
     Args:
         payload: Encoded box GUID, exchange count and selected index.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Box GUID and choice index, or None for an unsupported request.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
+    values = single_values(EXCHANGE_REWARD_BOX, payload, decoded=decoded)
+    if not values or values.keys() != {1, 2, 3}:
         return None
-    values = dict(fields)
     guid, choice = values.get(1, 0), values.get(3)
-    if len(fields) == 3 and 0 < guid <= MAX_BAG_GUID and values.get(2) == 1 and choice in (0, 1):
+    if 0 < guid <= MAX_BAG_GUID and values.get(2) == 1 and choice in (0, 1):
         return guid, choice
 
 
 def cooldown_message(cooldown_id, milliseconds):
-    return integer(1, cooldown_id) + integer(2, milliseconds)
+    return command_type(UPDATE_COOLDOWN)(f1=cooldown_id, f2=milliseconds).SerializeToString()
 
 
 def owned_bag_stack(database, role_id, guid):

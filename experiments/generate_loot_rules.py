@@ -14,9 +14,53 @@ def _rows(stream):
             yield row
 
 
+def _estimated_materials(policy, items, pools, existing):
+    """Assign approved first materials to one shared pool per category rule.
+
+    Pool level is the lowest level of its members. Matching by that level
+    prevents a stronger member from enabling drops on weaker shared targets.
+
+    Args:
+        policy: Estimated loot policy with optional material category rules.
+        items: Numeric item IDs mapped to local catalog rows.
+        pools: Pool IDs mapped to minimum level, type and boss flag.
+        existing: Item IDs already declared as supplies or bonuses.
+
+    Returns:
+        Additional weighted entries keyed by the selected shared pool ID.
+
+    Raises:
+        ValueError: A material is invalid, repeated, or has no eligible pool.
+    """
+    estimates = {}
+    seen = set(existing)
+    for rule in policy.get("estimated_materials", []):
+        level, profile, weight = rule["target_level"], rule["target_profile"], rule["weight"]
+        if (type(level) is not int or level <= 0 or profile not in policy["profiles"]
+                or type(weight) is not int or weight <= 0 or not rule["items"]):
+            raise ValueError(f"Invalid estimated material rule for {profile} at level {level}")
+        eligible = [(minimum, pool) for pool, (minimum, kind, boss) in pools.items()
+                    if minimum >= level and ("boss" if boss else str(kind)) == profile]
+        if not eligible:
+            raise ValueError(f"No {profile} pool for estimated materials at level {level}")
+        _, pool = min(eligible)
+        for item in rule["items"]:
+            if type(item) is not int or item not in items or item in seen:
+                raise ValueError(f"Unknown or repeated estimated material {item}")
+            row = items[item]
+            if rule["item_class"] != [int(row["ClassID"]), int(row["SubClassID"])]:
+                raise ValueError(f"Wrong item class for estimated material {item}")
+            seen.add(item)
+            estimates.setdefault(pool, []).append(
+                {"item_id": item, "quantity": 1, "weight": weight, "first_roll_only": True}
+            )
+    return estimates
+
+
 def build_rules(npcs, items, policy):
     """Group normal pool IDs by the lowest eligible level and target type."""
-    levels = {int(row["Id"]): int(row["MinLevelRequire"]) for row in _rows(items)}
+    items = {int(row["Id"]): row for row in _rows(items)}
+    levels = {item: int(row["MinLevelRequire"]) for item, row in items.items()}
     referenced = {item for pair in policy["supplies"] for item in pair}
     referenced.update(entry["item_id"] for entry in policy["bonuses"])
     if unknown := referenced - levels.keys():
@@ -36,6 +80,7 @@ def build_rules(npcs, items, policy):
             raise ValueError(f"Mixed boss eligibility for pool {pool}")
         pools[pool] = min(old_level, level), min(old_kind, kind), boss
 
+    estimates = _estimated_materials(policy, items, pools, referenced)
     groups = {}
     for pool, (level, kind, boss) in sorted(pools.items()):
         tier = next((pair for minimum, pair in reversed(supplies) if minimum <= level), None)
@@ -47,6 +92,7 @@ def build_rules(npcs, items, policy):
             if levels[item] <= level and (boss or not entry["boss_only"]):
                 entries.append({"item_id": item, "quantity": 1, "weight": entry["weight"],
                                 "first_roll_only": True})
+        entries.extend(estimates.get(pool, ()))
         definition = policy["profiles"]["boss" if boss else str(kind)] | {"entries": entries}
         VictoryDropPool.parse(definition)
         key = json.dumps(definition, sort_keys=True)

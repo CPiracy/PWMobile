@@ -13,6 +13,11 @@
     {"item_id": 2005, "weight": 4, "boss_only": true},
     {"item_id": 9531, "weight": 6, "boss_only": true}
   ],
+  "estimated_materials": [
+    {"item_class": [4, 9], "items": [8802, 8902], "target_profile": "boss", "target_level": 49, "weight": 4},
+    {"item_class": [4, 9], "items": [8401], "target_profile": "boss", "target_level": 159, "weight": 4},
+    {"item_class": [2, 40], "items": [2180], "target_profile": "boss", "target_level": 189, "weight": 4}
+  ],
   "profiles": {
     "0": {"rolls": 1, "count_weights": [60, 35, 5, 0]},
     "1": {"rolls": 1, "count_weights": [45, 45, 10, 0]},

@@ -3,8 +3,12 @@
 import json
 import re
 from base64 import b64decode, b64encode
-from sqlite3 import IntegrityError
 
+from pwm.db import friends
+from pwm.db.friends import blocked_chat_recipient_ids as blocked_chat_recipient_ids
+from pwm.db.friends import blocked_chat_sender_ids as blocked_chat_sender_ids
+from pwm.db.friends import blocks_private_chat as blocks_private_chat
+from pwm.db.roles import account_for_role
 from pwm.game.local_rules import require
 
 SYNTHETIC_TONES = {
@@ -32,34 +36,7 @@ def initialize(database):
     Args:
         database: SQLite connection used to initialize the local world.
     """
-    database.executescript("""
-        CREATE TABLE IF NOT EXISTS local_friendships (
-            first_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            second_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            sender_id INTEGER NOT NULL CHECK (sender_id IN (first_id, second_id)),
-            accepted INTEGER NOT NULL DEFAULT 0 CHECK (accepted IN (0, 1)),
-            PRIMARY KEY (first_id, second_id),
-            CHECK (first_id < second_id)
-        );
-        CREATE INDEX IF NOT EXISTS local_friendships_by_second ON local_friendships (second_id);
-        CREATE TABLE IF NOT EXISTS local_chat_blocks (
-            recipient_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            sender_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            PRIMARY KEY (recipient_id, sender_id),
-            CHECK (recipient_id <> sender_id)
-        );
-        CREATE INDEX IF NOT EXISTS local_chat_blocks_by_sender ON local_chat_blocks (sender_id);
-        CREATE TABLE IF NOT EXISTS local_friend_messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            sender_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            recipient_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            request_id TEXT NOT NULL,
-            text TEXT NOT NULL,
-            audio TEXT,
-            UNIQUE (sender_id, request_id)
-        );
-        CREATE INDEX IF NOT EXISTS friend_inbox_by_role ON local_friend_messages (recipient_id, id);
-    """)
+    database.executescript(friends.SCHEMA)
     with database:
         database.execute("BEGIN IMMEDIATE")
         if not any(row[1] == "audio" for row in database.execute("PRAGMA table_info(local_friend_messages)")):
@@ -77,93 +54,11 @@ def snapshot(database, character_id):
         Friend, incoming invitation, outgoing invitation, and blocked character lists.
     """
     result = {"friends": [], "incoming": [], "outgoing": []}
-    for row in database.execute(
-        """
-        SELECT other.id, other.name, link.sender_id, link.accepted
-        FROM local_friendships AS link
-        JOIN characters AS other ON other.id = CASE
-            WHEN link.first_id = :character THEN link.second_id ELSE link.first_id
-        END
-        WHERE link.first_id = :character OR link.second_id = :character
-        ORDER BY other.id
-    """,
-        {"character": character_id},
-    ):
+    for row in friends.relationships(database, character_id):
         direction = "outgoing" if row["sender_id"] == character_id else "incoming"
         result["friends" if row["accepted"] else direction].append({"id": row["id"], "name": row["name"]})
-    result["blocked"] = [
-        dict(row)
-        for row in database.execute(
-            """
-        SELECT other.id, other.name
-        FROM local_chat_blocks AS block
-        JOIN characters AS other ON other.id = block.sender_id
-        WHERE block.recipient_id = ?
-        ORDER BY other.id
-    """,
-            (character_id,),
-        )
-    ]
+    result["blocked"] = [dict(row) for row in friends.blocked_characters(database, character_id)]
     return result
-
-
-def blocked_chat_sender_ids(database, recipient_id):
-    """Return authors whose messages the recipient has chosen to hide.
-
-    Args:
-        database: SQLite connection to the local world.
-        recipient_id: Identifier of the character reading chat.
-    Returns:
-        The set of blocked sender IDs.
-    """
-    return {
-        row[0]
-        for row in database.execute(
-            "SELECT sender_id FROM local_chat_blocks WHERE recipient_id = ?",
-            (recipient_id,),
-        )
-    }
-
-
-def blocked_chat_recipient_ids(database, sender_id):
-    """Find recipients who have hidden messages from the specified author.
-
-    Args:
-        database: SQLite connection in the caller's read transaction.
-        sender_id: Character publishing a message.
-
-    Returns:
-        The character IDs that have blocked the author.
-    """
-    return {
-        row[0]
-        for row in database.execute(
-            "SELECT recipient_id FROM local_chat_blocks WHERE sender_id = ?",
-            (sender_id,),
-        )
-    }
-
-
-def blocks_private_chat(database, recipient_id, sender_id):
-    """Check whether the recipient blocks private messages from the sender.
-
-    Args:
-        database: SQLite connection to the local world.
-        recipient_id: Identifier of the addressed character.
-        sender_id: Identifier of the character sending the message.
-
-    Returns:
-        True when the recipient has blocked the sender.
-    """
-    return (
-        database.execute(
-            """
-        SELECT 1 FROM local_chat_blocks WHERE recipient_id = ? AND sender_id = ?
-    """,
-            (recipient_id, sender_id),
-        ).fetchone()
-        is not None
-    )
 
 
 def inbox(database, character_id):
@@ -176,18 +71,7 @@ def inbox(database, character_id):
     Returns:
         Messages from unblocked senders, in delivery order.
     """
-    rows = database.execute(
-        """
-        SELECT message.id, sender.id AS sender_id, sender.name, message.text, message.audio
-        FROM local_friend_messages AS message JOIN characters AS sender ON sender.id = message.sender_id
-        WHERE message.recipient_id = ? AND NOT EXISTS (
-            SELECT 1 FROM local_chat_blocks
-            WHERE recipient_id = message.recipient_id AND sender_id = message.sender_id
-        )
-        ORDER BY message.id DESC LIMIT 64
-    """,
-        (character_id,),
-    ).fetchall()
+    rows = friends.inbox(database, character_id)
     return [
         {
             "id": row["id"],
@@ -242,12 +126,7 @@ def send_message(database, character_id, body):
         "invalid_friend_message",
         400,
     )
-    previous = database.execute(
-        """
-        SELECT id, recipient_id, text, audio FROM local_friend_messages WHERE sender_id = ? AND request_id = ?
-    """,
-        (character_id, request_id),
-    ).fetchone()
+    previous = friends.receipt(database, character_id, request_id)
     if previous is not None:
         stored = json.loads(previous["audio"]) if previous["audio"] is not None else {}
         require(
@@ -257,14 +136,8 @@ def send_message(database, character_id, body):
         )
         return {"id": previous["id"]}
     first, second = sorted((character_id, recipient_id))
-    confirmed = database.execute(
-        """
-        SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
-    """,
-        (first, second),
-    ).fetchone()
     require(
-        confirmed is not None and not blocks_private_chat(database, recipient_id, character_id),
+        friends.confirmed(database, first, second) and not blocks_private_chat(database, recipient_id, character_id),
         "friend_message_unavailable",
         403,
     )
@@ -273,15 +146,8 @@ def send_message(database, character_id, body):
         audio = json.dumps({"sample_id": sample_id, "sample_rate_hz": 8_000, "samples": SYNTHETIC_TONES[sample_id]})
     elif valid_clip:
         audio = json.dumps({"pcm_u8": clip, "sample_rate_hz": 8_000})
-    saved = database.execute(
-        """
-        INSERT INTO local_friend_messages (sender_id, recipient_id, request_id, text, audio) VALUES (?, ?, ?, ?, ?)
-    """,
-        (character_id, recipient_id, request_id, text, audio),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save friend message")
-    return {"id": saved.lastrowid}
+    message_id = friends.save_message(database, character_id, recipient_id, request_id, text, audio)
+    return {"id": message_id}
 
 
 def apply(database, character_id, account_id, body, *, confirmed_removal_only=False):
@@ -303,54 +169,22 @@ def apply(database, character_id, account_id, body, *, confirmed_removal_only=Fa
     require(action in ("invite", "accept", "remove", "block", "unblock"), "invalid_friend_action", 400)
     require(action not in ("block", "unblock") or "world_id" not in body, "unsupported_chat_block_scope", 400)
     require(type(target) is int and 0 < target < 2**63 and target != character_id, "invalid_friend_target", 400)
-    if action == "block":
-        other = database.execute("SELECT 1 FROM characters WHERE id = ?", (target,)).fetchone()
-        require(other is not None, "character_not_found", 404)
-        database.execute(
-            """
-            INSERT INTO local_chat_blocks (recipient_id, sender_id) VALUES (?, ?)
-            ON CONFLICT (recipient_id, sender_id) DO NOTHING
-        """,
-            (character_id, target),
-        )
-        return
-    if action == "unblock":
-        database.execute(
-            "DELETE FROM local_chat_blocks WHERE recipient_id = ? AND sender_id = ?", (character_id, target)
-        )
+    if action in ("block", "unblock"):
+        if action == "block":
+            require(account_for_role(database, target) is not None, "character_not_found", 404)
+        friends.set_block(database, character_id, target, action == "block")
         return
     first, second = sorted((character_id, target))
     if action == "invite":
-        other = database.execute(
-            "SELECT 1 FROM characters WHERE id = ? AND account_id <> ?", (target, account_id)
-        ).fetchone()
-        require(other is not None, "character_not_found", 404)
-        inserted = database.execute(
-            """
-            INSERT INTO local_friendships (first_id, second_id, sender_id) VALUES (?, ?, ?)
-            ON CONFLICT (first_id, second_id) DO NOTHING
-        """,
-            (first, second, character_id),
-        )
-        require(inserted.rowcount == 1, "friendship_exists", 409)
+        owner = account_for_role(database, target)
+        require(owner is not None and owner != account_id, "character_not_found", 404)
+        require(friends.invite(database, first, second, character_id), "friendship_exists", 409)
         return
     if action == "accept":
-        changed = database.execute(
-            """
-            UPDATE local_friendships SET accepted = 1
-            WHERE first_id = ? AND second_id = ? AND sender_id = ? AND accepted = 0
-        """,
-            (first, second, target),
-        )
+        changed = friends.respond(database, first, second, target, accept=True)
     else:
-        changed = database.execute(
-            """
-            DELETE FROM local_friendships WHERE first_id = ? AND second_id = ?
-            AND (accepted = 1 OR ? = 0)
-        """,
-            (first, second, confirmed_removal_only),
-        )
-    require(changed.rowcount == 1, "friendship_not_found", 404)
+        changed = friends.remove(database, first, second, confirmed_only=confirmed_removal_only)
+    require(changed, "friendship_not_found", 404)
 
 
 def decline(database, recipient_id, sender_id):
@@ -365,11 +199,4 @@ def decline(database, recipient_id, sender_id):
         local_rules.RuleError: No matching pending application was deleted.
     """
     first, second = sorted((recipient_id, sender_id))
-    deleted = database.execute(
-        """
-        DELETE FROM local_friendships
-        WHERE first_id = ? AND second_id = ? AND sender_id = ? AND accepted = 0
-    """,
-        (first, second, sender_id),
-    )
-    require(deleted.rowcount == 1, "friendship_not_found", 404)
+    require(friends.respond(database, first, second, sender_id, accept=False), "friendship_not_found", 404)

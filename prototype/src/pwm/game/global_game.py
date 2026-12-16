@@ -21,6 +21,7 @@ from time import monotonic, time, time_ns
 from google.protobuf.message import Message
 
 from pwm.config.craft import complete_craft
+from pwm.db import friends as friend_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
@@ -2230,21 +2231,7 @@ def confirmed_friend_roles(database, role_id):
     Returns:
         Friend records ordered by character ID, with optional native attributes.
     """
-    return database.execute(
-        """
-        SELECT c.id, c.name, g.sex, g.profession,
-               CASE WHEN g.character_id IS NOT NULL THEN COALESCE(s.level, 1) END AS level
-        FROM local_friendships AS link
-        JOIN characters AS c ON c.id = CASE
-            WHEN link.first_id = :role THEN link.second_id ELSE link.first_id
-        END
-        LEFT JOIN global_roles AS g ON g.character_id = c.id
-        LEFT JOIN global_role_stats AS s ON s.character_id = c.id
-        WHERE link.accepted = 1 AND (link.first_id = :role OR link.second_id = :role)
-        ORDER BY c.id
-    """,
-        {"role": role_id},
-    ).fetchall()
+    return friend_store.confirmed_roles(database, role_id)
 
 
 def blocked_friend_roles(database, role_id, target_id=None):
@@ -2258,19 +2245,7 @@ def blocked_friend_roles(database, role_id, target_id=None):
     Returns:
         Matching blocked roles in character ID order.
     """
-    return database.execute(
-        """
-        SELECT c.id, c.name, g.sex, g.profession,
-               CASE WHEN g.character_id IS NOT NULL THEN COALESCE(s.level, 1) END AS level
-        FROM local_chat_blocks AS block
-        JOIN characters AS c ON c.id = block.sender_id
-        LEFT JOIN global_roles AS g ON g.character_id = c.id
-        LEFT JOIN global_role_stats AS s ON s.character_id = c.id
-        WHERE block.recipient_id = :role AND (:target IS NULL OR c.id = :target)
-        ORDER BY c.id
-    """,
-        {"role": role_id, "target": target_id},
-    )
+    return friend_store.blocked_roles(database, role_id, target_id)
 
 
 def player_message(
@@ -10778,15 +10753,7 @@ class GameHandler(BaseRequestHandler):
         first, second = sorted((role_id, friend_id))
         try:
             with self.server.world.transaction() as database:
-                return (
-                    database.execute(
-                        """
-                    SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
-                """,
-                        (first, second),
-                    ).fetchone()
-                    is not None
-                )
+                return friend_store.confirmed(database, first, second)
         except sqlite3.Error as error:
             record("game_friend_notification_failed", role_id=role_id, friend_id=friend_id, reason=type(error).__name__)
             return None
@@ -14256,13 +14223,7 @@ class GlobalGameServer(ThreadingTCPServer):
         sender_id = player.role["id"]
         with self.world.transaction() as database:
             author = owned_role(database, handler.account.id, sender_id)
-            blocked = {
-                row[0]
-                for row in database.execute(
-                    "SELECT recipient_id FROM local_chat_blocks WHERE sender_id = ?",
-                    (sender_id,),
-                )
-            }
+            blocked = local_friends.blocked_chat_recipient_ids(database, sender_id)
         if author is None:
             return
         body = chat_delivery(content, NEARBY_CHAT_CHANNEL, author)

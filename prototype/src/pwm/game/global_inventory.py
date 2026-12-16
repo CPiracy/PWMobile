@@ -3,6 +3,7 @@
 import csv
 import gzip
 from dataclasses import dataclass, field
+from datetime import datetime
 from itertools import chain
 from sqlite3 import IntegrityError
 
@@ -249,10 +250,61 @@ def parse_festival(config, items):
     return Festival(config["run_id"], config["starts_at"], config["ends_at"], offers)
 
 
-def exchange_festival_item(database, role_id, bag, now, run_id, item_id):
+def _event_time(value):
+    """Return integral Unix seconds for an explicit local time and UTC offset."""
+    if not value:
+        raise ValueError("Festival start and end are required")
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.tzinfo is None or timestamp.microsecond:
+        raise ValueError("Festival times require a UTC offset and whole seconds")
+    return int(timestamp.timestamp())
+
+
+def resolve_festivals(bag, events):
+    """Combine legacy and local exchange runs without overwriting existing rules.
+
+    Args:
+        bag: Parsed backpack catalog for this world.
+        events: Calendar rules keyed by run ID.
+
+    Returns:
+        Validated exchange runs keyed by ID.
+
+    Raises:
+        ValueError: A run conflicts with a profile or has unsupported exchange terms.
+    """
+    runs = {bag.festival.run_id: bag.festival} if bag and bag.festival else {}
+    for number, event in events.items():
+        if bag is None or number in runs:
+            raise ValueError(f"events.{number} requires a bag and a distinct run ID")
+        materials = {str(item.id): item.quantity for item in event.materials}
+        if len(materials) != len(event.materials):
+            raise ValueError(f"events.{number} has duplicate materials")
+        offers = {}
+        for reward in event.rewards:
+            if len(reward.items) != 1:
+                raise ValueError(f"events.{number} requires one item per offer")
+            item = reward.items[0]
+            key = str(item.id)
+            if item.quantity != 1 or item.chance is not None or key in offers:
+                raise ValueError(f"events.{number} requires a distinct guaranteed single item per offer")
+            offers[key] = {"materials": materials}
+        config = {
+            "run_id": number,
+            "starts_at": _event_time(event.start),
+            "ends_at": _event_time(event.end),
+            "offers": offers,
+        }
+        if event.limit is not None:
+            config["limit"] = event.limit
+        runs[number] = parse_festival(config, bag.items)
+    return runs
+
+
+def exchange_festival_item(database, role_id, bag, now, run_id, item_id, *, runs):
     """Redeem one offer inside the inventory transaction. Roll back on refusal."""
-    run = bag.festival
-    if not run or run_id != run.run_id or not run.starts_at <= now < run.ends_at or item_id not in run.offers:
+    run = runs.get(run_id)
+    if not run or not run.starts_at <= now < run.ends_at or item_id not in run.offers:
         return None
     limit, materials = run.offers[item_id]
     saved = database.execute(

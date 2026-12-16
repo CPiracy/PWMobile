@@ -384,6 +384,7 @@ from pwm.game.global_inventory import (
     redeem_reward_box,
     reserve_bag_guids,
     resize_message,
+    resolve_festivals,
     reward_box_exchange_arguments,
     sort_bag,
     spend_material,
@@ -12560,6 +12561,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
+        self.festivals = resolve_festivals(self.bag, world.settings.events)
         self.pneuma = global_pneuma.enabled(self.missions, self.bag)
         self.reputation = self.bag is not None and any(
             item.restore_resource == "reputation" for item in self.bag.items.values()
@@ -13473,7 +13475,7 @@ class GlobalGameServer(ThreadingTCPServer):
             )
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
-                if self.bag.festival:
+                if self.festivals:
                     database.execute(FESTIVAL_SCHEMA)
                 database.execute(global_auto_sell.SCHEMA)
                 database.execute(global_study_bag.SCHEMA)
@@ -18223,7 +18225,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise RuleError("request_id_reused", 409)
                 return json.loads(receipt["response"])
             if action == "exchange":
-                changes = exchange_festival_item(database, role_id, self.bag, self.world.clock(), *arguments)
+                changes = exchange_festival_item(
+                    database, role_id, self.bag, self.world.clock(), *arguments, runs=self.festivals
+                )
             elif action == "move":
                 changes = move_bag_stack(database, role_id, self.bag, *arguments)
             elif action == "split":

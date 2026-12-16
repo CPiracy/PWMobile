@@ -25,6 +25,7 @@ from pwm.db import copy_rewards
 from pwm.db import friends as friend_store
 from pwm.db import ground_items as ground_store
 from pwm.db import guild as guild_store
+from pwm.db import missions as mission_store
 from pwm.db import partners as partner_store
 from pwm.db import party as party_store
 from pwm.db import roles as role_store
@@ -15674,12 +15675,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if target_id not in visible_ids:
                     return None
                 if quest.copy_scene.time_limit_seconds is not None:
-                    deadline = database.execute(
-                        """
-                        SELECT copy_deadline FROM global_missions WHERE character_id = ? AND mission_id = ?
-                    """,
-                        (role_id, quest.mission_id),
-                    ).fetchone()[0]
+                    deadline = mission_store.copy_deadline(database, role_id, quest.mission_id)
                     if deadline is None or self.world.clock() >= deadline:
                         return None
                 scene_npcs = tuple(actor for actor in scene_npcs if actor.server_id in visible_ids)
@@ -15982,14 +15978,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             )
                         if copy.victory_exit_seconds is not None:
                             deadline = int(self.world.clock() * 1000) + copy.victory_exit_seconds * 1000
-                            changed = database.execute(
-                                """
-                                UPDATE global_missions SET copy_result_until = ?
-                                WHERE character_id = ? AND mission_id = ? AND copy_result_until IS NULL
-                            """,
-                                (deadline, role_id, quest.mission_id),
-                            )
-                            if changed.rowcount != 1:
+                            if not mission_store.begin_result(database, role_id, quest.mission_id, deadline):
                                 database.rollback()
                                 return None
                             return_route = CopyVictory(quest, deadline)
@@ -16417,15 +16406,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if deleted.rowcount != 1:
                     raise sqlite3.IntegrityError("Could not clear practice flight")
             if reset_story is not None and reset_story.copy_scene.time_limit_seconds is not None:
-                saved = database.execute(
-                    """
-                    UPDATE global_missions SET copy_event = 0, copy_deadline = NULL
-                    WHERE character_id = ? AND mission_id = ? AND stage = ?
-                """,
-                    (role["id"], reset_story.mission_id, ACCEPTED),
-                )
-                if saved.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not reset the timed story attempt")
+                mission_store.reset_attempt(database, role["id"], reset_story.mission_id)
             if clear_maze_phase:
                 database.execute("DELETE FROM global_maze_phase WHERE character_id = ?", (role["id"],))
             selected_mount_skin = self.restore_mount(database, role, scene)
@@ -17389,12 +17370,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.experience:
                 role = self.credit_experience(database, role, quest.experience)
             if quest.skill_soul:
-                if (
-                    database.execute(
-                        "UPDATE global_roles SET skill_soul = ? WHERE character_id = ?", (skill_soul, role_id)
-                    ).rowcount
-                    != 1
-                ):
+                try:
+                    role_store.save_pill_balance(database, role_id, "skill_soul", skill_soul)
+                except sqlite3.IntegrityError:
                     database.rollback()
                     return None
                 role = dict(role, skill_soul=skill_soul)
@@ -17604,27 +17582,12 @@ class GlobalGameServer(ThreadingTCPServer):
             sqlite3.IntegrityError: The accepted objective could not be updated.
         """
         with self.world.transaction(write=True) as database:
-            row = database.execute(
-                """
-                UPDATE global_missions SET copy_deadline = COALESCE(copy_deadline, ?)
-                WHERE character_id = ? AND mission_id = ? AND stage = ? RETURNING copy_deadline
-            """,
-                (math.ceil(now) + quest.copy_scene.time_limit_seconds, role_id, quest.mission_id, ACCEPTED),
-            ).fetchone()
-            if row is None:
-                raise sqlite3.IntegrityError("Could not start the timed story attempt")
-            return row[0]
+            deadline = math.ceil(now) + quest.copy_scene.time_limit_seconds
+            return mission_store.start_attempt(database, role_id, quest.mission_id, deadline)
 
     def copy_result_until(self, database, role_id, quest):
         """Read the pending victory deadline for a particular role and quest."""
-        row = database.execute(
-            """
-            SELECT copy_result_until FROM global_missions
-            WHERE character_id = ? AND mission_id = ? AND stage = ?
-        """,
-            (role_id, quest.mission_id, ACCEPTED),
-        ).fetchone()
-        return row[0] if row is not None else None
+        return mission_store.result_until(database, role_id, quest.mission_id)
 
     def settle_copy_victory(self, account_id, role_id, quest, *, now):
         """Complete a due victory and save its return in the same transaction.
@@ -17656,15 +17619,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or deadline > int(now * 1000)
             ):
                 return None
-            result = database.execute(
-                """
-                UPDATE global_missions SET stage = ?, copy_result_until = NULL
-                WHERE character_id = ? AND mission_id = ? AND stage = ?
-            """,
-                (COMPLETED, role_id, quest.mission_id, ACCEPTED),
-            )
-            if result.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not finish the story copy result")
+            mission_store.finish_result(database, role_id, quest.mission_id)
             return self.save_copy_position(
                 database, account_id, role, self.scenes[quest.copy_source_scene_class], position=copy.return_position
             )
@@ -17699,12 +17654,7 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 return None
             if copy.time_limit_seconds is not None:
-                deadline = database.execute(
-                    """
-                    SELECT copy_deadline FROM global_missions WHERE character_id = ? AND mission_id = ?
-                """,
-                    (role_id, quest.mission_id),
-                ).fetchone()[0]
+                deadline = mission_store.copy_deadline(database, role_id, quest.mission_id)
                 if deadline is None or self.world.clock() >= deadline:
                     return None
             if phase + 1 == len(copy.events) and not copy.defeat_targets:
@@ -17719,12 +17669,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     position=copy.return_position,
                 )
                 return phase, returned
-            database.execute(
-                """
-                UPDATE global_missions SET copy_event = ? WHERE character_id = ? AND mission_id = ?
-            """,
-                (phase + 1, role_id, quest.mission_id),
-            )
+            mission_store.save_event(database, role_id, quest.mission_id, phase + 1)
             return phase, None
 
     def advance_level(self, account_id, role_id):

@@ -1,10 +1,16 @@
 """Authored mission profiles for the local Global game server."""
 
-import sqlite3
 from dataclasses import dataclass
 from math import dist
 from time import time
 
+from pwm.db import missions as mission_store
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
+from pwm.db.missions import MISSION_SCHEMA as MISSION_SCHEMA
+from pwm.db.missions import current_copy_event as current_copy_event
+from pwm.db.missions import initialize_missions as initialize_missions
+from pwm.db.missions import mission_stage as mission_stage
+from pwm.db.missions import mission_timers as mission_timers
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.protocol.catalog import command_type
@@ -38,27 +44,11 @@ COPY_SCENE_EVENTS = {
     "trigger": (11637, None),
 }
 COPY_SCENE_EVENT_REQUESTS = frozenset(request for request, _ in COPY_SCENE_EVENTS.values())
-ACCEPTED = 1
-COMPLETED = 2
-TURNED_IN = 3
 WAIT_ENTER_COPY_SCENE = 3
 DONE_FLAG_WORDS = 256
 MAX_MISSION_ID = 32 * DONE_FLAG_WORDS - 1
 MIN_ABANDONABLE_MISSION_ID = 10
 MAX_EXPERIENCE = 2**63 - 1
-MISSION_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_missions (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        mission_id INTEGER NOT NULL CHECK (mission_id BETWEEN 1 AND 8191),
-        stage INTEGER NOT NULL CHECK (stage BETWEEN 1 AND 3),
-        loot_count INTEGER NOT NULL DEFAULT 0 CHECK (loot_count BETWEEN 0 AND 2147483647),
-        copy_event INTEGER NOT NULL DEFAULT 0 CHECK (copy_event >= 0),
-        timer_deadline REAL,
-        copy_result_until INTEGER,
-        copy_deadline INTEGER,
-        PRIMARY KEY (character_id, mission_id)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -106,16 +96,6 @@ def parse_area(position, radius):
     if type(radius) not in (int, float) or not 0 < radius <= 1e7:
         raise ValueError("Invalid mission radius")
     return MissionArea(tuple(position), radius)
-
-
-def mission_stage(database, role_id, mission_id):
-    row = database.execute(
-        """
-        SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?
-    """,
-        (role_id, mission_id),
-    ).fetchone()
-    return row[0] if row is not None else None
 
 
 def mission_is_turned_in(database, role_id, mission_id):
@@ -324,16 +304,7 @@ class MissionProfile:
         deadline = None
         if self.countdown_seconds is not None:
             deadline = (time() if now is None else now) + self.countdown_seconds
-        return (
-            database.execute(
-                """
-            INSERT INTO global_missions (character_id, mission_id, stage, timer_deadline) VALUES (?, ?, ?, ?)
-            ON CONFLICT (character_id, mission_id) DO NOTHING
-        """,
-                (role_id, self.mission_id, stage, deadline),
-            ).rowcount
-            == 1
-        )
+        return mission_store.accept(database, role_id, self.mission_id, stage, deadline)
 
     def abandon(self, database, account_id, role_id):
         """Remove an unclaimed quest owned by the account.
@@ -355,128 +326,19 @@ class MissionProfile:
         """
         if not self.can_abandon or self.mission_id < MIN_ABANDONABLE_MISSION_ID or self.copy_scene is not None:
             return False
-        return (
-            database.execute(
-                """
-            DELETE FROM global_missions
-            WHERE character_id = ? AND mission_id = ? AND stage IN (?, ?)
-              AND EXISTS (
-                  SELECT 1 FROM characters
-                  WHERE id = global_missions.character_id AND account_id = ?
-              )
-        """,
-                (role_id, self.mission_id, ACCEPTED, COMPLETED, account_id),
-            ).rowcount
-            == 1
-        )
+        return mission_store.abandon(database, account_id, role_id, self.mission_id)
 
     def advance(self, database, role_id, previous, stage):
-        return (
-            database.execute(
-                """
-            UPDATE global_missions SET stage = ?, copy_deadline = NULL
-            WHERE character_id = ? AND mission_id = ? AND stage = ?
-        """,
-                (stage, role_id, self.mission_id, previous),
-            ).rowcount
-            == 1
-        )
+        return mission_store.advance(database, role_id, self.mission_id, previous, stage)
 
     def credit_defeat(self, database, role_id):
-        return database.execute(
-            """
-            UPDATE global_missions
-            SET loot_count = min(loot_count + :award, :total),
-                stage = CASE WHEN loot_count + :award >= :total THEN :completed ELSE stage END
-            WHERE character_id = :role_id AND mission_id = :mission_id AND stage = :accepted
-            RETURNING loot_count, stage
-        """,
-            {
-                "award": self.loot.per_defeat,
-                "total": self.loot.count,
-                "completed": COMPLETED,
-                "role_id": role_id,
-                "mission_id": self.mission_id,
-                "accepted": ACCEPTED,
-            },
-        ).fetchone()
-
-
-def initialize_missions(database):
-    database.execute(MISSION_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_missions)")}
-    if "loot_count" not in columns:
-        database.execute("""
-            ALTER TABLE global_missions ADD COLUMN loot_count INTEGER NOT NULL DEFAULT 0
-            CHECK (loot_count BETWEEN 0 AND 2147483647)
-        """)
-    if "copy_event" not in columns:
-        database.execute("""
-            ALTER TABLE global_missions ADD COLUMN copy_event INTEGER NOT NULL DEFAULT 0
-            CHECK (copy_event >= 0)
-        """)
-    if "timer_deadline" not in columns:
-        database.execute("ALTER TABLE global_missions ADD COLUMN timer_deadline REAL")
-    if "copy_deadline" not in columns:
-        database.execute("ALTER TABLE global_missions ADD COLUMN copy_deadline INTEGER")
-    if "copy_result_until" not in columns:
-        database.execute("ALTER TABLE global_missions ADD COLUMN copy_result_until INTEGER")
-
-
-def mission_timers(database, role_id, now):
-    """Complete elapsed timed missions before returning the remaining timers.
-
-    Args:
-        database: SQLite connection in the caller's write transaction.
-        role_id: Selected character ID.
-        now: Time used to reconcile the saved deadlines.
-
-    Returns:
-        The completed mission IDs and active mission deadlines.
-
-    Raises:
-        sqlite3.IntegrityError: An elapsed mission could not be completed.
-    """
-    completed = database.execute(
-        """
-        UPDATE global_missions SET stage = ?, timer_deadline = NULL
-        WHERE character_id = ? AND stage = ? AND timer_deadline <= ?
-        RETURNING mission_id
-    """,
-        (COMPLETED, role_id, ACCEPTED, now),
-    ).fetchall()
-    active = database.execute(
-        """
-        SELECT mission_id, timer_deadline FROM global_missions
-        WHERE character_id = ? AND stage = ? AND timer_deadline IS NOT NULL
-        ORDER BY mission_id
-    """,
-        (role_id, ACCEPTED),
-    ).fetchall()
-    if any(deadline <= now for _, deadline in active):
-        raise sqlite3.IntegrityError("Timed mission completion left an elapsed deadline active")
-    return tuple(row[0] for row in completed), active
-
-
-def current_copy_event(database, role_id, mission_id):
-    row = database.execute(
-        """
-        SELECT copy_event FROM global_missions WHERE character_id = ? AND mission_id = ? AND stage = ?
-    """,
-        (role_id, mission_id, ACCEPTED),
-    ).fetchone()
-    return row[0] if row is not None else None
+        return mission_store.credit_defeat(database, role_id, self.mission_id, self.loot.per_defeat, self.loot.count)
 
 
 def mission_snapshot(database, missions, role_id, *, scene_class=None):
     done_flags = [0] * DONE_FLAG_WORDS
     active = []
-    for mission_id, stage, loot_count in database.execute(
-        """
-        SELECT mission_id, stage, loot_count FROM global_missions WHERE character_id = ? ORDER BY mission_id
-    """,
-        (role_id,),
-    ):
+    for mission_id, stage, loot_count in mission_store.snapshot(database, role_id):
         mission = missions.get(mission_id)
         if mission is None:
             continue

@@ -1,0 +1,188 @@
+"""Persist per-character mission progress and deadlines in the world transaction."""
+
+import sqlite3
+
+from sqlalchemy import REAL, CheckConstraint, ForeignKey, case, delete, func, select, update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.orm import Mapped, mapped_column
+
+from pwm.db.accounts import Base, Character
+from pwm.db.query import change_one, create_table, execute
+from pwm.db.roles import Role
+
+ACCEPTED = 1
+COMPLETED = 2
+TURNED_IN = 3
+
+
+class Progress(Base):
+    """Keep stage, objective counts and instance timers with the same mission."""
+
+    __tablename__ = "global_missions"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    mission_id: Mapped[int] = mapped_column(CheckConstraint("mission_id BETWEEN 1 AND 8191"), primary_key=True)
+    stage: Mapped[int] = mapped_column(CheckConstraint("stage BETWEEN 1 AND 3"))
+    loot_count: Mapped[int] = mapped_column(CheckConstraint("loot_count BETWEEN 0 AND 2147483647"), server_default="0")
+    copy_event: Mapped[int] = mapped_column(CheckConstraint("copy_event >= 0"), server_default="0")
+    timer_deadline: Mapped[float | None] = mapped_column(REAL)
+    copy_result_until: Mapped[int | None]
+    copy_deadline: Mapped[int | None]
+
+
+MISSION_SCHEMA = create_table(Progress)
+
+
+def initialize_missions(database):
+    """Upgrade prior saves without resetting progress or deadlines."""
+    database.execute(MISSION_SCHEMA)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_missions)")}
+    if "loot_count" not in columns:
+        database.execute("""
+            ALTER TABLE global_missions ADD COLUMN loot_count INTEGER NOT NULL DEFAULT 0
+            CHECK (loot_count BETWEEN 0 AND 2147483647)
+        """)
+    if "copy_event" not in columns:
+        database.execute("""
+            ALTER TABLE global_missions ADD COLUMN copy_event INTEGER NOT NULL DEFAULT 0
+            CHECK (copy_event >= 0)
+        """)
+    if "timer_deadline" not in columns:
+        database.execute("ALTER TABLE global_missions ADD COLUMN timer_deadline REAL")
+    if "copy_deadline" not in columns:
+        database.execute("ALTER TABLE global_missions ADD COLUMN copy_deadline INTEGER")
+    if "copy_result_until" not in columns:
+        database.execute("ALTER TABLE global_missions ADD COLUMN copy_result_until INTEGER")
+
+
+def _key(role_id, mission_id):
+    """Restrict one read or transition to a character and mission."""
+    return (Progress.character_id == role_id) & (Progress.mission_id == mission_id)
+
+
+def _active(role_id, mission_id):
+    """Restrict story updates to an active mission."""
+    return _key(role_id, mission_id) & (Progress.stage == ACCEPTED)
+
+
+def _read(database, value, condition):
+    """Return a single progress value or None when no mission matches."""
+    row = execute(database, select(value).where(condition)).fetchone()
+    return row[0] if row is not None else None
+
+
+def mission_stage(database, role_id, mission_id):
+    """Get the current state, including submitted missions."""
+    return _read(database, Progress.stage, _key(role_id, mission_id))
+
+
+def accept(database, role_id, mission_id, stage, deadline):
+    """Reject duplicate acceptance without changing the saved objective or timer."""
+    row = insert(Progress).values(character_id=role_id, mission_id=mission_id, stage=stage, timer_deadline=deadline)
+    return execute(database, row.on_conflict_do_nothing(index_elements=["character_id", "mission_id"])).rowcount == 1
+
+
+def abandon(database, account_id, role_id, mission_id):
+    """Only the account that owns this role can remove an unfinished objective."""
+    owner = select(Character.id).where(Character.id == Progress.character_id, Character.account_id == account_id)
+    statement = delete(Progress.__table__).where(
+        _key(role_id, mission_id), Progress.stage.in_((ACCEPTED, COMPLETED)), owner.exists()
+    )
+    return execute(database, statement).rowcount == 1
+
+
+def advance(database, role_id, mission_id, previous, stage):
+    """Keep concurrent turn-ins from advancing the same mission twice."""
+    change = update(Progress.__table__).where(_key(role_id, mission_id), Progress.stage == previous)
+    return execute(database, change.values(stage=stage, copy_deadline=None)).rowcount == 1
+
+
+def credit_defeat(database, role_id, mission_id, award, total):
+    """Cap a single objective and finish it exactly when the target is met."""
+    credited = Progress.loot_count + award
+    statement = (
+        update(Progress.__table__)
+        .where(_active(role_id, mission_id))
+        .values(
+            loot_count=func.min(credited, total),
+            stage=case((credited >= total, COMPLETED), else_=Progress.stage),
+        )
+        .returning(Progress.loot_count, Progress.stage)
+    )
+    return execute(database, statement).fetchone()
+
+
+def mission_timers(database, role_id, now):
+    """Complete elapsed missions and reject a partial transition."""
+    pending = (Progress.character_id == role_id) & (Progress.stage == ACCEPTED)
+    due = update(Progress.__table__).where(pending, Progress.timer_deadline <= now)
+    statement = due.values(stage=COMPLETED, timer_deadline=None).returning(Progress.mission_id)
+    completed = tuple(row[0] for row in execute(database, statement))
+    remaining = select(Progress.mission_id, Progress.timer_deadline).where(
+        pending, Progress.timer_deadline.is_not(None)
+    )
+    active = execute(database, remaining.order_by(Progress.mission_id)).fetchall()
+    if any(deadline <= now for _, deadline in active):
+        raise sqlite3.IntegrityError("Timed mission completion left an elapsed deadline active")
+    return completed, active
+
+
+def snapshot(database, role_id):
+    """Read ordered progress for the active mission list and completion flags."""
+    rows = select(Progress.mission_id, Progress.stage, Progress.loot_count).where(Progress.character_id == role_id)
+    return execute(database, rows.order_by(Progress.mission_id))
+
+
+def current_copy_event(database, role_id, mission_id):
+    """Get the active objective phase in a story instance."""
+    return _read(database, Progress.copy_event, _active(role_id, mission_id))
+
+
+def save_event(database, role_id, mission_id, phase):
+    """Advance a story prompt only if the active mission still exists."""
+    statement = update(Progress.__table__).where(_active(role_id, mission_id)).values(copy_event=phase)
+    change_one(database, statement, "Could not advance the story phase")
+
+
+def copy_deadline(database, role_id, mission_id):
+    """Read the attempt deadline without extending it."""
+    return _read(database, Progress.copy_deadline, _key(role_id, mission_id))
+
+
+def start_attempt(database, role_id, mission_id, deadline):
+    """Keep an existing attempt deadline when the client re-enters."""
+    statement = (
+        update(Progress.__table__)
+        .where(_active(role_id, mission_id))
+        .values(copy_deadline=func.coalesce(Progress.copy_deadline, deadline))
+        .returning(Progress.copy_deadline)
+    )
+    row = execute(database, statement).fetchone()
+    if row is None:
+        raise sqlite3.IntegrityError("Could not start the timed story attempt")
+    return row[0]
+
+
+def reset_attempt(database, role_id, mission_id):
+    """Restart a timed objective without abandoning the underlying mission."""
+    statement = update(Progress.__table__).where(_active(role_id, mission_id)).values(copy_event=0, copy_deadline=None)
+    change_one(database, statement, "Could not reset the timed story attempt")
+
+
+def begin_result(database, role_id, mission_id, deadline):
+    """Announce a victory only once and keep its exit deadline across reconnects."""
+    statement = update(Progress.__table__).where(_active(role_id, mission_id), Progress.copy_result_until.is_(None))
+    return execute(database, statement.values(copy_result_until=deadline)).rowcount == 1
+
+
+def result_until(database, role_id, mission_id):
+    """Return the active victory deadline if the role is still in the copy."""
+    return _read(database, Progress.copy_result_until, _active(role_id, mission_id))
+
+
+def finish_result(database, role_id, mission_id):
+    """Complete one active mission and clear its victory deadline."""
+    statement = (
+        update(Progress.__table__).where(_active(role_id, mission_id)).values(stage=COMPLETED, copy_result_until=None)
+    )
+    change_one(database, statement, "Could not finish the story copy result")

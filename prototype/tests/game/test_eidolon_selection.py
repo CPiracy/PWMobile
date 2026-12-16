@@ -34,6 +34,7 @@ class EidolonSelectionTest(unittest.TestCase):
                 "scene_class": 11,
                 "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
                 "action": {"complete_on_accept": True},
+                **({"unlock_function": 264} if mission == 7501 else {}),
             }
             for mission in (7502, 7501)
         ]
@@ -56,17 +57,24 @@ class EidolonSelectionTest(unittest.TestCase):
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)
             role = self.create(client, "CompanionOne")
-            self.read_scene(client, role)
+            self.read_scene(client, role, config={587: 0, 1965: 1})
             select(client, first, allowed=False)
             client.send(10276, integer(1, 1))
-            self.assertNotIn(11999, dict(self.replies(client)))
+            entry = dict(self.replies(client))
+            self.assertNotIn(11999, entry)
+            self.assertEqual(list(scalar_fields(entry[10433])), [(2, 1)])
             for guid in (second, first):
                 mission = integer(1, missions[str(guid)])
                 client.send(11257, mission)
                 self.assertIn(10482, dict(self.replies(client)))
                 select(client, guid, allowed=False)
                 client.send(12895, mission)
-                pack = list(scalar_fields(dict(self.replies(client))[11652]))
+                updates = dict(self.replies(client))
+                if guid == first:
+                    self.assertEqual(list(scalar_fields(updates[10433])), [(1, 264), (2, 0)])
+                else:
+                    self.assertNotIn(10433, updates)
+                pack = list(scalar_fields(updates[11652]))
                 self.assertEqual([v for k, v in pack if k == 2], [1] if guid == second else [0, 1])
                 expected = [{1: second, 2: 7, 6: 1, 7: 7}]
                 if guid == first:
@@ -89,10 +97,11 @@ class EidolonSelectionTest(unittest.TestCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.take(client, 12354)
-            self.read_scene(client, role)
+            self.read_scene(client, role, config={587: 0, 1965: 1})
             select(client, first, allowed=False)
             client.send(10276, integer(1, 1))
             updates = dict(self.replies(client))
+            self.assertEqual(list(scalar_fields(updates[10433])), [(1, 264), (2, 1)])
             self.assertEqual(dict(scalar_fields(updates[11999])), {1: 0, 2: second})
             pack = scalar_fields(updates[11652])
             self.assertEqual(
@@ -103,7 +112,7 @@ class EidolonSelectionTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as other:
                 self.take(other, 10003)
                 outsider = self.create(other, "CompanionTwo")
-                self.read_scene(other, outsider)
+                self.read_scene(other, outsider, config={587: 0, 1965: 1})
                 other.send(10276, integer(1, 1))
                 self.assertNotIn(11999, dict(self.replies(other)))
                 select(other, first, allowed=False)
@@ -143,7 +152,7 @@ class EidolonSelectionTest(unittest.TestCase):
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)
             role = self.create(client, "Lunar")
-            self.read_scene(client, role)
+            self.read_scene(client, role, config={587: 0, 1965: 1})
             client.send(10276, integer(1, 1))
             self.assertNotIn(11652, dict(self.replies(client)))
             client.send(12770, integer(1, 1))
@@ -205,7 +214,7 @@ class EidolonSelectionTest(unittest.TestCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.take(client, 12354)
-            self.read_scene(client, role, level=100)
+            self.read_scene(client, role, level=100, config={587: 0, 1965: 1})
             client.send(10276, integer(1, 1))
             restored = dict(self.replies(client))
             self.assertIn(11999, restored)

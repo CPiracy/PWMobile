@@ -11474,6 +11474,8 @@ class GameHandler(BaseRequestHandler):
             config = integer(OPEN_ZHIBO, 0)
             if self.server.mount_spirit_mission:
                 config += integer(spirit.OPEN_FAIRY, 1)
+            if self.server.eidolon_roster:
+                config += integer(global_eidolons.OPEN_SKILL_FIELD, 1)
             if self.server.sacred_books:
                 config += integer(OPEN_TIANSHU, 1)
                 if self.server.sacred_book_first_slot_level is not None:

@@ -13,6 +13,8 @@ from sqlalchemy import URL, create_engine, event, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from sqlalchemy.pool import NullPool
 
+from pwm.db.transaction import transaction
+
 _MIGRATION_LOCK = Lock()
 
 
@@ -43,6 +45,7 @@ class Character(Base):
 
 def _foreign_keys(connection, _record):
     """Enforce SQLite foreign keys on each newly opened DBAPI connection."""
+    connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys=ON")
 
 
@@ -156,7 +159,7 @@ class Accounts:
             name: Requested display name.
 
         Yields:
-            Character identity and a borrowed connection for initializing game state.
+            Character identity and the active session for initializing game state.
 
         Raises:
             ValueError: The normalized name is empty, too long or contains control characters.
@@ -166,12 +169,8 @@ class Accounts:
             name = normalize("NFC", name.strip())
         if not isinstance(name, str) or not 1 <= len(name) <= 32 or not name.isprintable():
             raise ValueError("Invalid character name")
-        with Session(self.engine) as session, session.begin():
-            connection = session.connection()
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        with transaction(self.engine, write=True) as session:
             role = Character(name=name, name_key=normalize("NFC", name.casefold()), account_id=account_id)
             session.add(role)
             session.flush()
-            database = connection.connection.driver_connection
-            database.row_factory = sqlite3.Row
-            yield {"id": role.id, "name": role.name}, database
+            yield {"id": role.id, "name": role.name}, session

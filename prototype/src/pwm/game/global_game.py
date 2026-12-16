@@ -19,7 +19,7 @@ from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
 
 from pwm.config.craft import complete_craft
-from pwm.db.roles import get_role, list_roles
+from pwm.db.roles import get_role, insert_role, list_roles, owned_role
 from pwm.events import record
 from pwm.game import (
     global_abyssal,
@@ -18979,27 +18979,19 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id = character["id"]
             if role_id >= 2**31:
                 raise ValueError("Role ID cannot be represented in the game protocol")
-            saved = database.execute(
-                """
-                INSERT INTO global_roles (character_id, sex, profession, hair, face, body, x, y, z, appearance,
-                                          ground_profile, scene_class)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-                (
-                    role_id,
-                    *attributes,
-                    *self.scene.spawn,
-                    struct.pack(f"<{len(appearance)}I", *appearance),
-                    self.scene.ground_profile,
-                    self.scene.class_id,
-                ),
+            insert_role(
+                database,
+                role_id,
+                attributes,
+                struct.pack(f"<{len(appearance)}I", *appearance),
+                self.scene.spawn,
+                self.scene.ground_profile,
+                self.scene.class_id,
             )
-            if saved.rowcount != 1:
-                raise sqlite3.OperationalError("Could not save the game role")
             self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
             for quest in self.starting_missions(attributes[1]):
                 quest.accept(database, role_id, now=self.world.clock())
-            return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            return owned_role(database, account_id, role_id)
 
     def save_position(
         self,

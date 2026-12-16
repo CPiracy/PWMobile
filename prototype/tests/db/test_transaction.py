@@ -4,10 +4,10 @@ import sqlite3
 
 import pytest
 import test_global_game as fixture
-from sqlalchemy import update
+from sqlalchemy import insert, update
 
 from pwm.api.local_world import LocalWorldServer
-from pwm.db.roles import Stats, owned_role
+from pwm.db.roles import Role, Stats, owned_role
 from pwm.db.transaction import transaction
 from pwm.game.global_game import GlobalGameServer, Scene
 
@@ -31,3 +31,29 @@ def test_read_your_writes_and_rollback(tmp_path):
             database.execute(update(Stats).where(Stats.character_id == role_id).values(level=None))
         with transaction(world.account_store.engine) as database:
             assert owned_role(database, "local", role_id) == original
+
+
+def test_create_role_in_joined_session(tmp_path):
+    """Observe role creation through its session before any other reader can see it."""
+    with (
+        LocalWorldServer(tmp_path / "characters.db", port=0, accounts=fixture.ACCOUNTS) as world,
+        GlobalGameServer(world, 0, Scene(11, fixture.SPAWN), send_mask=fixture.SERVER_MASK),
+    ):
+        with world.account_store.new_character("local", "First") as (role, session):
+            session.execute(
+                insert(Role).values(
+                    character_id=role["id"],
+                    sex=0,
+                    profession=1,
+                    hair=0,
+                    face=0,
+                    body=0,
+                    x=1.0,
+                    y=2.0,
+                    z=3.0,
+                    appearance=b"",
+                )
+            )
+            assert owned_role(session, "local", role["id"])["level"] == 1
+            assert world.account_store.characters("local") == []
+        assert world.account_store.characters("local") == [role]

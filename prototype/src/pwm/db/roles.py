@@ -1,6 +1,8 @@
 """Read the Global role selection screen from one account-scoped statement."""
 
-from sqlalchemy import func, select
+import sqlite3
+
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -88,3 +90,40 @@ def get_role(engine, account_id, role_id):
     """Return a saved role or None if absent or owned by another account."""
     with Session(engine) as session:
         return owned_role(session, account_id, role_id)
+
+
+def insert_role(database, role_id, attributes, appearance, position, ground_profile, scene_class):
+    """Insert the initial playable character in the name reservation transaction.
+
+    Args:
+        database: Active session that already reserved the name.
+        role_id: Identifier allocated by the account store.
+        attributes: Validated sex, profession, hair, face and body values.
+        appearance: Encoded appearance parameters.
+        position: Initial world coordinates.
+        ground_profile: Optional height profile for this location.
+        scene_class: Starting scene identifier.
+
+    Raises:
+        sqlite3.OperationalError: The insert was ignored by the database.
+    """
+    sex, profession, hair, face, body = attributes
+    x, y, z = position
+    saved = database.execute(
+        insert(Role).values(
+            character_id=role_id,
+            sex=sex,
+            profession=profession,
+            hair=hair,
+            face=face,
+            body=body,
+            x=x,
+            y=y,
+            z=z,
+            appearance=appearance,
+            ground_profile=ground_profile,
+            scene_class=scene_class,
+        )
+    )
+    if saved.rowcount != 1:
+        raise sqlite3.OperationalError("Could not save the game role")

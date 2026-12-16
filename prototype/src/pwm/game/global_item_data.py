@@ -125,7 +125,12 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     )
     optional_fields = ("ClassID", "SubClassID", "BindType", "UniqueEquip", "Color")
     common = read_selected_rows(
-        directory, "CommonItem", common_fields, items, optional=optional_fields, optional_blank=("IsCanBatchUse",)
+        directory,
+        "CommonItem",
+        common_fields,
+        items,
+        optional=optional_fields,
+        optional_blank=("IsCanBatchUse", "DecomposeId"),
     )
     require_rows("CommonItem", common, items.keys())
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
@@ -446,6 +451,9 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     for key, use in usable.items():
         if "NeatenAutoUseType" in use:
             table_effects.setdefault(int(key), {})["auto_use_category"] = int(use["NeatenAutoUseType"] or -1)
+    for key, row in common.items():
+        if (number := row.get("DecomposeId")) and number.isascii() and number.isdecimal() and int(number) > 0:
+            table_effects.setdefault(int(key), {})["decompose_id"] = int(number)
     pickup_binding = {"0": False, "1": True}
     bound_items = {
         item_id: replace(

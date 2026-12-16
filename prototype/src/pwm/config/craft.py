@@ -43,6 +43,4 @@ def complete_craft(rules, craft, combine):
             if not isinstance(row, dict) or "product" in row or output.quantity != 1:
                 raise ValueError(f"{path} needs a formula missing its single product")
             combine[str(number)] = {**row, "product": output.id}
-    if rules.decompose:
-        raise ValueError("craft.decompose requires a decomposition handler")
     return craft, combine

@@ -59,7 +59,6 @@ def test_reject_unsupported_pickup_policy(tmp_path):
         ("economy.delivery.reward", '"mail"'),
         ("economy.delivery.auction", '"mail"'),
         ("quests.1.rewards", "[{items=[{id=1,quantity=1}]}]"),
-        ("craft.decompose.2.items", "[{id=1,quantity=1}]"),
     ],
 )
 def test_reserved_rule_diagnostic(tmp_path, monkeypatch, key, value):

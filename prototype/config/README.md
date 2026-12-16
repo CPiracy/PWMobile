@@ -180,11 +180,20 @@ items = [
 ### craft.toml
 
 Index each table by the relevant rule ID. Specify only missing outputs.
-The current game adapter supports one guaranteed output per rule.
+Gathering, production and combination support one guaranteed output per rule.
 Gathering uses the position ID. Production uses the product ID. Omit
 `quantity` from the matching profile row. Combination uses the formula ID
-and fills a missing `product` with a single item. Decomposition remains
-available only in the editor.
+and fills a missing `product` with a single item.
+
+Decomposition uses the positive `DecomposeId` from the selected
+`CommonItem` rows under `scenario.inputs.bag_data`. Several source items
+can share one rule. The ID identifies the rule, not the output item.
+Each row specifies a guaranteed output per unit. The loader rejects
+unknown outputs, unsupported chances, cycles and rules without eligible
+inputs. The game supports manual requests for ordinary stackable items.
+It excludes equipment, containers and items with protected state.
+A bound source keeps the products bound. The server applies
+`delivery.craft` and rolls back the whole request on delivery failure.
 
 ```toml
 [craft.gather.5] # Mine

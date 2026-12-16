@@ -85,6 +85,7 @@ class BagItem:
     pneuma_grade: int | None = None
     pneuma_color: int | None = None
     exp_rune_card: int | None = None
+    decompose_id: int | None = None
 
 
 @dataclass(frozen=True)

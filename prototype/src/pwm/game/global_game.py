@@ -40,6 +40,7 @@ from pwm.game import (
     global_costumes,
     global_currency_exchange,
     global_daily_sign_in,
+    global_decompose,
     global_duels,
     global_eidolons,
     global_experience,
@@ -2767,6 +2768,7 @@ class GameHandler(BaseRequestHandler):
         self.store_trade_sequence = None
         self.craft_sequence = None
         self.item_combine_sequence = None
+        self.decompose_sequence = None
         self.reward_box_sequence = None
         self.sacred_book_compose_sequence = None
         self.constellation_upgrade_sequence = None
@@ -4395,6 +4397,10 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, payload, sequence)
+            return
+        if message == global_decompose.ITEM_DECOMPOSE:
+            if self.server.decomposition and self.scene_acknowledged and not self.role_selection_pending:
+                self.decompose_bag_items(payload, decoded, sequence)
             return
         if message == ITEM_COMBINE and self.server.item_combine and self.scene_acknowledged:
             self.combine_bag_items(payload, sequence)
@@ -8797,6 +8803,33 @@ class GameHandler(BaseRequestHandler):
         record("game_bag_discarded", role_id=self.role_id, guid=guid, slot=slot, quantity=stack.quantity)
         self.publish_bag_slots(slots)
 
+    def decompose_bag_items(self, payload, decoded, sequence):
+        """Apply one confirmed manual request and publish committed changes only."""
+        previous = self.decompose_sequence
+        if sequence is None or previous is not None and not 0 < (sequence - previous) % (2**32) < 2**31:
+            return
+        request = global_decompose.arguments(payload, decoded)
+        if request is None:
+            return
+        grant = self.item_delivery("craft", "Decomposition")
+        try:
+            with self.server.world.transaction(write=True) as database:
+                if owned_role(database, self.account.id, self.role_id) is None:
+                    return
+                changes = global_decompose.decompose(
+                    database, self.role_id, self.server.bag, self.server.decomposition, *request, grant
+                )
+                if changes is None:
+                    database.rollback()
+                    return
+        except sqlite3.IntegrityError:
+            record("game_decompose_write_rejected", role_id=self.role_id)
+            return
+        self.decompose_sequence = sequence
+        self.publish_bag_slots(changes)
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
+
     def combine_bag_items(self, payload, sequence):
         """Commit a configured Combine cycle and publish the resulting slots.
 
@@ -12668,6 +12701,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.guild_storage_slots = guild_storage_slots
         craft, item_combine = complete_craft(world.settings.craft, craft, item_combine)
         self.item_combine = parse_item_combine(item_combine, self.bag)
+        self.decomposition = global_decompose.resolve_decomposition(self.bag, world.settings.craft.decompose)
         self.sacred_books = global_sacred_books.parse_sacred_books(sacred_books, self.bag)
         if sacred_book_first_slot_level is not None and (
             not self.sacred_books or not positive_item_integer(sacred_book_first_slot_level)
@@ -12733,7 +12767,11 @@ class GlobalGameServer(ThreadingTCPServer):
         self.last_ground_review = None
         self.timed_ground_items = False
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
-        grants = {"event": self.festivals, "craft": self.craft or self.item_combine, "purchase": self.shop}
+        grants = {
+            "event": self.festivals,
+            "craft": self.craft or self.item_combine or self.decomposition,
+            "purchase": self.shop,
+        }
         item_mail = any(
             enabled and world.settings.economy.delivery.get(key, "bag") != "bag" for key, enabled in grants.items()
         )

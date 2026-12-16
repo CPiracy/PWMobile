@@ -11650,6 +11650,10 @@ class GameHandler(BaseRequestHandler):
                 config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
             if (shop := self.server.token_shop) is not None:
                 config += integer(OPEN_TOKEN_SHOP, shop.enabled)
+            if (daily := self.server.limit_shop) is not None and any(
+                offer.shop_type == global_limit_shop.ORDINARY_SHOP_TYPE for offer in daily.offers.values()
+            ):
+                config += integer(global_limit_shop.OPEN_LIMIT_SHOP_FIELD, 1)
             if (limited := self.server.common_limit_shop) is not None and any(
                 offer.shop_type == limited_shop.PAVILION_SHOP_TYPE for offer in limited.offers.values()
             ):

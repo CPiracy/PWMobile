@@ -7970,7 +7970,7 @@ class GlobalGameTest(unittest.TestCase):
         with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
             self.take(client, 10003)
             role = self.create(client, "BoundOffer")
-            self.read_scene(client, role)
+            self.read_scene(client, role, config={587: 0, 690: 1})
             client.send(12396)
             self.flush_commands(client)
             client.send(10276, integer(1, 1))
@@ -8019,7 +8019,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-            self.read_scene(client, role)
+            self.read_scene(client, role, config={587: 0, 690: 1})
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
             self.take_body(client, 10408)
@@ -8094,7 +8094,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "LimitShopReplyLost")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 690: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
@@ -8120,7 +8120,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 690: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 item = dict(scalar_fields(self.take(client, 10408)[3]))
@@ -8187,7 +8187,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "LevelOffer")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 690: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432)[51], 300)
@@ -8267,7 +8267,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "TimedOffers")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 690: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
@@ -8299,6 +8299,23 @@ class GlobalGameTest(unittest.TestCase):
                         (role,),
                     )
                     self.assertEqual([tuple(row) for row in purchases], [(40, 1)])
+
+        profile["offers"] = {index: profile["offers"][index] for index in ("38", "40")}
+        now = 1000.25
+        with (
+            self.serve(bag=bag, game_factory=game_factory) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take_body(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 51: 202})
+            self.assertEqual(rows(client), {38: 10, 40: 12})
+            hourglass(client, True)
 
     def test_common_limit_shop_publishes_offers_and_spends_one_role_quota(self):
         """Check dynamic stock, quoted price, rollback, replay, and expiration."""

@@ -69,3 +69,21 @@ def test_compare_nested_fields_preserves_type_and_cardinality(schema):
     assert report["compared"] == 3
     assert report["absent_from_package"] == 1
     assert report["differences"] == ["test.CG_Test.counters", "test.Child.enabled"]
+
+
+def test_enum_boundaries_and_disagreement_with_packaged_values(schema):
+    child = schema.message_type[1]
+    field = child.field[0]
+    field.type = Field.TYPE_ENUM
+    field.type_name = ".test.Child.State"
+    enum = child.enum_type.add(name="State")
+    enum.value.add(name="FAILED", number=-1)
+    enum.value.add(name="DONE", number=1)
+    commands = {"10": "test.CG_Test", "11": "test.GC_Empty"}
+    assert audit(schema, commands)["type_counts"]["TYPE_ENUM"] == 1
+    pool = descriptor_pool.DescriptorPool()
+    pool.Add(schema)
+    cls = message_factory.GetMessageClass(pool.FindMessageTypeByName("test.CG_Test"))
+    enum.value[0].number = 0
+    report = compare_package(schema, commands, {"10": {"message": "CG_Test"}}, lambda _: cls)
+    assert report["differences"] == ["test.Child.enabled"]

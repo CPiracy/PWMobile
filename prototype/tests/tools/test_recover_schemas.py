@@ -2,7 +2,7 @@
 
 import unittest
 
-from protocol.recover_schemas import check_examples, extract_tags, render_message
+from protocol.recover_schemas import check_examples, enum_definitions, extract_tags, render_message
 
 
 class SchemaTests(unittest.TestCase):
@@ -50,3 +50,34 @@ class SchemaTests(unittest.TestCase):
         packet = {"direction": "client_to_server", "cases": {"unexpected": {"body_hex": ["08 01"]}}}
         with self.assertRaisesRegex(ValueError, "unknown fields"):
             check_examples(files.SerializeToString(), {1: "CG_Empty"}, {"1": packet})
+
+    def test_explicit_enum_references_share_one_nested_declaration(self):
+        dump = """public enum Event.Mode // TypeDefIndex: 5
+{
+    public int value__; // 0x0
+    public const Event.Mode INVALID = -1;
+    public const Event.Mode START = 1;
+}
+"""
+        fields = [("Event.Mode", "state"), ("List<Event.Mode>", "past"), ("int", "other")]
+        legacy = render_message("Event", fields, [8, 16, 24])
+        self.assertIn("optional int32 state = 1;", legacy)
+        self.assertIn("repeated int32 past = 2;", legacy)
+        output = render_message("Event", fields, [8, 16, 24], enums=enum_definitions(dump))
+        self.assertEqual(output.count("enum Mode"), 1)
+        self.assertIn("INVALID = -1;", output)
+        self.assertIn("optional Mode state = 1;", output)
+        self.assertIn("repeated Mode past = 2;", output)
+        self.assertIn("optional int32 other = 3;", output)
+
+    def test_missing_or_incomplete_declaration_stops_enum_mode(self):
+        definition = """public enum Event.Mode // TypeDefIndex: 5
+{
+    public int value__; // 0x0
+    public const Event.Mode START = 0;
+    public const Event.Mode UNKNOWN = UNRESOLVED;
+}
+"""
+        for dump in ("", definition, definition.replace("int value__", "byte value__")):
+            with self.subTest(dump=dump), self.assertRaisesRegex(ValueError, "Event.Mode"):
+                render_message("Event", [("Event.Mode", "state")], [8], enums=enum_definitions(dump))

@@ -43,3 +43,14 @@ def test_mixed_versions(schemas, filename):
     (schemas / filename).write_bytes(b"other")
     with pytest.raises(ValueError, match=filename):
         registry.load_registry(schemas)
+
+
+def test_prefer_complete_enum_pair(schemas, monkeypatch):
+    """Do not silently fall back to the old pair after a partial enum upgrade."""
+    data = (schemas / "global17990.proto.pb").read_bytes()
+    (schemas / "global17990-enums.proto.pb").write_bytes(data)
+    monkeypatch.setattr(registry, "_ENUM_DIGEST", sha256(data).hexdigest())
+    with pytest.raises(FileNotFoundError):
+        registry.load_registry(schemas)
+    (schemas / "global17990-enums.json").write_bytes((schemas / "global17990.json").read_bytes())
+    assert len(registry.load_registry(schemas)) == 2

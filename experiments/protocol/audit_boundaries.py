@@ -35,6 +35,8 @@ def _sized(body):
 
 
 def _samples(field):
+    if field.type == Field.TYPE_ENUM:
+        return 0, [(entry.number, encode_varint(entry.number)) for entry in field.enum_type.values]
     if field.type in LIMITS:
         return 0, [(value, encode_varint(value)) for value in LIMITS[field.type]]
     if field.type == Field.TYPE_FLOAT:
@@ -107,7 +109,8 @@ def audit(schema, commands):
             wires[str(parts[field.number][0] & 7)] += 1
         flags["empty_types"] += not message.fields
         flags["types_with_numeric_lists"] += any(
-            f.is_repeated and (f.type in LIMITS or f.type == Field.TYPE_FLOAT) for f in message.fields
+            f.is_repeated and (f.type in LIMITS or f.type in (Field.TYPE_FLOAT, Field.TYPE_ENUM))
+            for f in message.fields
         )
         if list(parts) != sorted(parts):
             reordered.append(message.name)
@@ -146,6 +149,9 @@ def compare_package(schema, commands, examples, message_type):
                 other.is_packed,
             ):
                 differences.append(field.full_name)
+            elif field.type == Field.TYPE_ENUM:
+                if [v.number for v in field.enum_type.values] != [v.number for v in other.enum_type.values]:
+                    differences.append(field.full_name)
             elif field.type == Field.TYPE_MESSAGE:
                 visit(field.message_type, other.message_type)
 
@@ -164,11 +170,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--compare-package", action="store_true", help="Compare fixture types from the installed pwm")
+    parser.add_argument(
+        "--nested-enums", action="store_true", help="Audit the separate catalog with explicit enum types"
+    )
     args = parser.parse_args()
-    folder = args.directory
-    binary = (folder / "global17990.proto.pb").read_bytes()
+    base = args.directory / ("global17990-enums" if args.nested_enums else "global17990")
+    binary = base.with_suffix(".proto.pb").read_bytes()
     [schema] = descriptor_pb2.FileDescriptorSet.FromString(binary).file
-    commands = json.loads((folder / "global17990.json").read_text(encoding="utf-8"))
+    commands = json.loads(base.with_suffix(".json").read_text(encoding="utf-8"))
     report = audit(schema, commands)
     if (report["commands"], report["types"], report["fields"]) != (3082, 3484, 14807):
         raise ValueError("Unexpected Global catalog size")

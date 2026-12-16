@@ -64,20 +64,47 @@ def extract_tags(instructions):
 
 
 def field_type(raw):
-    """Represent nested enum values as integers until enum recovery."""
+    """Keep the original int32 representation unless nested enums are requested."""
     kind = raw.removeprefix("List<").removesuffix(">")
     if "." in kind:
         return "int32", 0
     return SCALARS.get(kind, (kind, 2))
 
 
-def render_message(name, fields, tags):
+def enum_definitions(dump):
+    """Index nested declarations, including unrelated enums that will not be emitted."""
+    return dict(
+        re.findall(r"^public enum (\w+\.\w+) // TypeDefIndex: \d+\n\{\n(.*?)^\}", dump, re.DOTALL | re.MULTILINE)
+    )
+
+
+def nested_enum(name, raw, enums):
+    """Require a complete int-backed declaration owned by the referring message."""
+    body = enums.get(raw, "")
+    if not raw.startswith(name + ".") or "public int value__;" not in body:
+        raise ValueError(f"{raw}: missing or unsupported enum")
+    values = re.findall(rf"public const {re.escape(raw)} (\w+) = (-?\d+);", body)
+    if not values or len(values) != body.count("public const"):
+        raise ValueError(f"{raw}: incomplete enum")
+    lines = [f"  enum {raw.split('.')[1]} {{"]
+    lines.extend(f"    {label} = {value};" for label, value in values)
+    return [*lines, "  }"]
+
+
+def render_message(name, fields, tags, *, enums=None):
     """Require a distinct wire-compatible tag for every declaration."""
     lines = [f"message {name} {{"]
     seen = set()
+    emitted = set()
     for (raw, field), tag in zip(fields, tags, strict=True):
         number, wire = divmod(tag, 8)
         kind, expected = field_type(raw)
+        if enums is not None and "." in raw:
+            reference = raw.removeprefix("List<").removesuffix(">")
+            if reference not in emitted:
+                lines.extend(nested_enum(name, reference, enums))
+                emitted.add(reference)
+            kind = reference.split(".")[1]
         if number <= 0 or number in seen or expected != wire:
             raise ValueError(f"{name}.{field}: inconsistent tag {tag}")
         seen.add(number)
@@ -132,7 +159,7 @@ def read_offsets(instructions, fields):
     return list(seen)
 
 
-def recover(root):
+def recover(root, *, nested_enums=False):
     """Match external inputs to audited digests before applying build-specific rules."""
     import capstone
 
@@ -162,6 +189,7 @@ def recover(root):
         end = bounds[bisect_right(bounds, addr)]
         return [(op, arg) for _, _, op, arg in decoder.disasm_lite(binary[addr - 0x4000 : end - 0x4000], addr)]
 
+    enums = enum_definitions(dump) if nested_enums else None
     messages = []
     counts = Counter()
     for name, address in sorted(addresses.items()):
@@ -182,7 +210,7 @@ def recover(root):
             tags.extend(
                 config_tail(binary, BUILDS[digest][1], declaration, decode(int(reader[1], 16)), fields[len(tags) :])
             )
-        messages.append(render_message(name, [(a, b) for a, b, _ in fields], tags))
+        messages.append(render_message(name, [(a, b) for a, b, _ in fields], tags, enums=enums))
         counts["fields"] += len(tags)
         counts["empty"] += not tags
         counts["nonsequential"] += any(key >> 3 != n for n, key in enumerate(tags, 1))
@@ -221,11 +249,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--nested-enums", action="store_true", help="Write a separate catalog with explicit enum types")
     options = parser.parse_args()
-    ids, messages = recover(options.root)
+    ids, messages = recover(options.root, nested_enums=options.nested_enums)
     out = options.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    source = out / "global17990.proto"
+    source = out / ("global17990-enums.proto" if options.nested_enums else "global17990.proto")
     source.write_text(
         'syntax = "proto2";\npackage ' + PACKAGE + ";\n\n" + "\n\n".join(messages) + "\n",
         encoding="utf-8",

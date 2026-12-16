@@ -10,6 +10,7 @@ _EXPECTED = {
     "global17990.proto.pb": "aa030f2f0b831f787369f0208323e8fb835097f569096a22af9e629a4564badd",
     "global17990.json": "f9fc124e52c2575cfba99bfa61cf5544e760c797c71ffac1e6f519102aad4fbb",
 }
+_ENUM_DIGEST = "ccd04670ac709908575b1793900dd20bd2f6608f1cb936c4a9e3196749d9db74"
 
 
 def load_registry(directory):
@@ -25,11 +26,17 @@ def load_registry(directory):
         ValueError: A file does not match the reviewed client schema.
         OSError: Either artifact is unavailable.
     """
+    enriched = any((directory / f"global17990-enums.{suffix}").exists() for suffix in ("json", "proto.pb"))
     artifacts = {}
     for filename, digest in _EXPECTED.items():
-        data = (directory / filename).read_bytes()
+        name = filename
+        if enriched:
+            name = filename.replace("global17990.", "global17990-enums.")
+            if name.endswith(".pb"):
+                digest = _ENUM_DIGEST
+        data = (directory / name).read_bytes()
         if sha256(data).hexdigest() != digest:
-            raise ValueError(f"Unexpected Global 17990 schema file: {filename}")
+            raise ValueError(f"Unexpected Global 17990 schema file: {name}")
         artifacts[filename] = data
     pool = descriptor_pool.DescriptorPool()
     for file in descriptor_pb2.FileDescriptorSet.FromString(artifacts["global17990.proto.pb"]).file:

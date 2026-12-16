@@ -18,6 +18,8 @@ from socketserver import BaseRequestHandler, ThreadingTCPServer
 from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
 
+from google.protobuf.message import Message
+
 from pwm.config.craft import complete_craft
 from pwm.db.roles import get_role, insert_role, list_roles, owned_role
 from pwm.events import record
@@ -568,6 +570,8 @@ from pwm.game.global_token_shop import (
 )
 from pwm.game.local_rules import RuleError, require
 from pwm.game.navigation import PoleGrid
+from pwm.protocol import catalog
+from pwm.protocol.catalog import command_type, exact_arguments, first_argument
 from pwm.protocol.global_market_wire import (
     BUY_MARKET_ITEM,
     CLOSE_MARKET,
@@ -575,9 +579,9 @@ from pwm.protocol.global_market_wire import (
     MARKET_INFO,
     MARKET_OBJECT_DATA_ID,
     MARKET_OBJECT_GROUP,
+    MARKET_REQUESTS,
     MY_MARKET_INFO,
     OPEN_MARKET,
-    REQUEST_FIELDS,
     RESERVE_MARKET_ITEM,
     RETURN_MARKET_ITEM,
     VISIT_MARKET,
@@ -604,7 +608,6 @@ from pwm.protocol.global_wire import (
     xor_with_mask,
 )
 from pwm.protocol.messages import message_type
-from pwm.protocol.registry import valid_request
 from pwm.protocol.roles import CreateRoleResult, created_role, game_ticket, role_request
 
 ENTER_SCENE = 10954
@@ -2803,7 +2806,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             message: Native server packet ID.
-            body: Protobuf payload bytes.
+            body: A typed response or Protobuf payload bytes.
             expected_player: Scene entry that must still own the response.
             guild_id: Optional accepted guild membership required at delivery.
             on_sent: Callback invoked after a successful send.
@@ -2837,7 +2840,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             message: Outgoing wire opcode.
-            body: Encoded payload, empty when restoring live Spar health.
+            body: A typed response or encoded payload, empty when restoring live Spar health.
             expected_player: Scene identity still required for the recipient.
             echo: Sender and scene identity for a private-chat echo.
             visible_player: Scene identity that the recipient must still see.
@@ -2845,6 +2848,8 @@ class GameHandler(BaseRequestHandler):
             expected_present_role: Selected role still receiving the reply.
             duel_health: Role and saved HP to revalidate before a Spar HP update.
         """
+        if isinstance(body, Message):
+            body = catalog.response(message, body)
         if self.scene_update_thread is None:
             self.write_wire_frame(message, body)
             if on_sent is not None:
@@ -3647,9 +3652,6 @@ class GameHandler(BaseRequestHandler):
                     self.account, self.token
                 ):
                     return
-                if self.server.registry is not None and message != HEARTBEAT:
-                    if not valid_request(self.server.registry, message, transform(body, self.nonce)):
-                        continue
                 deferred = self.dispatch(message, body, sequence=sequence)
             if isinstance(deferred, global_phoenix.Admission):
                 self.server.phoenix_readiness.admit(self.server, deferred)
@@ -3698,8 +3700,13 @@ class GameHandler(BaseRequestHandler):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
+        payload = transform(body, self.nonce)
+        registry = getattr(self.server, "registry", None)
+        decoded = catalog.request(message, payload, registry=registry, strict=registry is not None)
+        if decoded is None:
+            return
         if message in global_league_ranking.COMMANDS:
-            global_league_ranking.publish(self, message, transform(body, self.nonce))
+            global_league_ranking.publish(self, message, payload)
             return
         if message == global_character_names.REQUEST_NAMES:
             if not body and self.role_id is None:
@@ -3739,7 +3746,6 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                payload = transform(body, self.nonce)
                 if message == global_guild_training.SET_GUILD_ADDITION:
                     self.server.set_guild_addition(self.account.id, self.role_id, payload)
                 elif message == global_guild_training.LEVEL_UP:
@@ -3755,7 +3761,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.server.propose_guild_alliance(self.account.id, self.role_id, transform(body, self.nonce))
+                self.server.propose_guild_alliance(self.account.id, self.role_id, payload)
             return
         if message == GUILD_ALLIANCE_RESPONSE and self.server.guild_alliance_accept:
             if (
@@ -3763,7 +3769,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.server.respond_to_guild_alliance(self.account.id, self.role_id, transform(body, self.nonce))
+                self.server.respond_to_guild_alliance(self.account.id, self.role_id, payload)
             return
         if message == global_card_formation.CARD_OPERATION:
             formation = self.server.card_formation
@@ -3774,7 +3780,6 @@ class GameHandler(BaseRequestHandler):
                 and self.role_id == formation.role_id
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                payload = transform(body, self.nonce)
                 active_change = formation.requested_active_array(payload)
                 if active_change is not None:
                     self.sync_card_formation(active_change=active_change)
@@ -3787,7 +3792,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (spirit.ASK_PACK, spirit.SET_BATTLE):
             if self.server.mount_spirit_mission and self.scene_acknowledged and not self.role_selection_pending:
-                self.sync_mount_spirit(message, transform(body, self.nonce))
+                self.sync_mount_spirit(message, payload)
             return
         if message in (global_eidolons.LEARN, spirit.LEARN, spirit.REPLACE):
             profile = (
@@ -3800,7 +3805,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.learn_companion_skill(message, transform(body, self.nonce))
+                self.learn_companion_skill(message, payload)
             return
         if message == global_pneuma.REQUEST_OPERATION:
             if (
@@ -3809,7 +3814,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.upgrade_pneuma(transform(body, self.nonce))
+                self.upgrade_pneuma(payload)
             return
         if message == global_eidolons.REQUEST_PACK:
             if (
@@ -3823,7 +3828,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_eidolons.SELECT:
             if self.server.eidolon_missions and self.scene_acknowledged and not self.role_selection_pending:
-                self.sync_eidolon(transform(body, self.nonce))
+                self.sync_eidolon(payload)
             return
         if message in (global_fate_charms.CHANGE_SLOT, global_fate_charms.UPGRADE_ITEM):
             if (
@@ -3832,7 +3837,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                action = global_fate_charms.native_action(message, transform(body, self.nonce))
+                action = global_fate_charms.native_action(message, payload)
                 if action is not None:
                     try:
                         self.server.fate_charm_state(self.account, self.role_id, native=action)
@@ -3843,7 +3848,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_fate_presets.SELECT_PRESET:
             if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
-                selected = global_fate_presets.requested_preset(transform(body, self.nonce))
+                selected = global_fate_presets.requested_preset(payload)
                 if selected is not None:
                     try:
                         self.sync_fate_preset(selected=selected)
@@ -3884,12 +3889,12 @@ class GameHandler(BaseRequestHandler):
                 self.server.cultivation_mission is not None
                 and self.scene_acknowledged
                 and not self.role_selection_pending
-                and transform(body, self.nonce) == integer(1, self.server.cultivation_target)
+                and exact_arguments(decoded, payload, self.server.cultivation_target)
             ):
                 self.enter_mission_copy_scene(self.server.cultivation_mission)
             return
         if message in (global_phoenix.OPEN, global_phoenix.ANSWER) and self.server.phoenix_readiness is not None:
-            return self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
+            return self.server.phoenix_readiness.handle(self.server, self, message, payload)
         if message == global_heavenfall.CHALLENGE:
             tower = self.server.heavenfall_tower
             if (
@@ -3897,7 +3902,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and tower is not None
                 and self.scene.class_id == tower.exit_to
-                and transform(body, self.nonce) == integer(1, global_heavenfall.FIRST_FLOOR)
+                and exact_arguments(decoded, payload, global_heavenfall.FIRST_FLOOR)
             ):
                 self.enter_solo_floor(tower, global_heavenfall.MIN_LEVEL, message)
             return
@@ -3905,33 +3910,32 @@ class GameHandler(BaseRequestHandler):
             if (
                 self.scene_acknowledged
                 and not self.role_selection_pending
-                and transform(body, self.nonce) == integer(1, global_abyssal.FIRST_LAYER)
+                and exact_arguments(decoded, payload, global_abyssal.FIRST_LAYER)
             ):
                 self.enter_solo_floor(self.active_abyssal_start(), 99, message)
             return
         if message == global_solo_floor.REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending:
-                payload = transform(body, self.nonce)
                 if self.scene.solo_floor:
                     self.choose_floor_door(payload)
-                elif payload == integer(1, 0):
+                elif exact_arguments(decoded, payload, 0):
                     self.enter_solo_floor(self.active_solo_floor(), global_solo_floor.MIN_LEVEL, message)
             return
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
-                self.use_mission_portal(transform(body, self.nonce))
+                self.use_mission_portal(payload)
             return
         if message == global_practice.UPGRADE_REQUEST:
             if self.server.practice and self.scene_acknowledged and not self.role_selection_pending:
-                self.upgrade_practice(transform(body, self.nonce))
+                self.upgrade_practice(payload)
             return
         if message == global_practice.BREAKTHROUGH_REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending and self.server.practice_breakthroughs:
-                self.break_practice(transform(body, self.nonce))
+                self.break_practice(payload)
             return
         if message in (global_practice.BREAKTHROUGH_OPEN, global_practice.BREAKTHROUGH_CHARGE):
             if self.scene_acknowledged and not self.role_selection_pending and self.server.practice_breakthroughs:
-                self.prepare_practice_breakthrough(message, transform(body, self.nonce))
+                self.prepare_practice_breakthrough(message, payload)
             return
         if (
             message in (global_meridians.ACTIVATE, global_meridians.MANUAL_OPERATION)
@@ -3946,28 +3950,31 @@ class GameHandler(BaseRequestHandler):
                     self.account.id,
                     self.role_id,
                     message,
-                    transform(body, self.nonce),
+                    payload,
                 )
                 if result is not None:
                     slots, snapshot, operation = result
                     self.publish_bag_slots(slots)
                     self.reply(global_meridians.SYNC, snapshot)
                     if operation is not None:
-                        self.reply(global_meridians.MANUAL_OPERATION_RESULT, integer(1, operation))
+                        self.reply(
+                            global_meridians.MANUAL_OPERATION_RESULT,
+                            command_type(global_meridians.MANUAL_OPERATION_RESULT)(f1=operation),
+                        )
             return
         if message == PET_SELECT_REQUEST and self.server.has_practice_tames:
-            self.select_practice_pet(transform(body, self.nonce))
+            self.select_practice_pet(payload)
             return
         if message == PET_SUMMON_REQUEST and self.server.scene_players:
-            self.handle_pet_request(transform(body, self.nonce))
+            self.handle_pet_request(payload)
             return
         if message == global_pet_feeding.FEED_REQUEST and self.server.scene_players:
-            self.feed_practice_pet(transform(body, self.nonce))
+            self.feed_practice_pet(payload)
             return
         if message == PRACTICE_RECOVERY_REQUEST:
             if not (self.scene_acknowledged and not self.role_selection_pending and self.scene.practice_recovery):
                 return
-            mode = recovery_type(transform(body, self.nonce))
+            mode = recovery_type(payload)
             if mode is None:
                 return
             onsite = mode == 0
@@ -3975,8 +3982,10 @@ class GameHandler(BaseRequestHandler):
             if recovered is None:
                 return
             if onsite:
-                position = b"".join(real(tag, recovered[axis]) for tag, axis in enumerate("xyz", start=2))
-                self.reply(PRACTICE_RECOVERY_RESULT, integer(1, self.role_id) + position)
+                result = command_type(PRACTICE_RECOVERY_RESULT)(
+                    f1=self.role_id, f2=recovered["x"], f3=recovered["y"], f4=recovered["z"]
+                )
+                self.reply(PRACTICE_RECOVERY_RESULT, result)
                 self.sync_attributes(recovered)
                 self.sync_practice_life_state(recovered)
                 self.publish_wallet({SILVER_COIN: recovered["revival_silver"]})
@@ -3989,7 +3998,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.recover_at_vendor(transform(body, self.nonce))
+                self.recover_at_vendor(payload)
             return
         if (
             message in (TAKEOFF, LAND)
@@ -3998,7 +4007,7 @@ class GameHandler(BaseRequestHandler):
             and self.server.has_practice_flight
             and self.scene.practice_flight is not None
         ):
-            self.change_practice_flight(message, transform(body, self.nonce))
+            self.change_practice_flight(message, payload)
             return
         if message == AIRCRAFT_MARK:
             if (
@@ -4007,14 +4016,14 @@ class GameHandler(BaseRequestHandler):
                 and self.server.has_practice_flight
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.mark_practice_aircraft(transform(body, self.nonce))
+                self.mark_practice_aircraft(payload)
             return
         if message == CLAIM_FLIGHT_TUTORIAL_REWARD:
             if (
                 self.scene_acknowledged
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
-                and not transform(body, self.nonce)
+                and not payload
             ):
                 self.claim_flight_tutorial_reward()
             return
@@ -4024,14 +4033,14 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.change_fast_flight(transform(body, self.nonce))
+                self.change_fast_flight(payload)
             return
         if self.role_id is not None and self.role_id == self.server.auto_probe_role_id:
             if message == AUTO_COMBAT_UPDATE:
-                self.journal_auto_state(transform(body, self.nonce))
+                self.journal_auto_state(payload)
                 return
             if message == USE_SKILL:
-                arguments = attack_arguments(transform(body, self.nonce))
+                arguments = attack_arguments(payload)
                 record(
                     "game_auto_probe_attack_attempt",
                     role_id=self.role_id,
@@ -4042,7 +4051,6 @@ class GameHandler(BaseRequestHandler):
             or self.server.world_chat_cooldown is not None
             or self.server.bigworld_chat is not None
         ):
-            payload = transform(body, self.nonce)
             if (
                 self.server.scene_players
                 and (linked_chat := item_link_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None
@@ -4151,7 +4159,7 @@ class GameHandler(BaseRequestHandler):
                     return PreparedWorldVoice(message_body + integer(3, index) + integer(4, duration), index, file_id)
             return
         if message == REQUEST_CHAT_VOICE and self.server.voice_input:
-            self.send_voice_reference(transform(body, self.nonce))
+            self.send_voice_reference(payload)
             return
         if message == CHATLINK_DOWNLOAD and self.server.scene_players:
             if (
@@ -4159,27 +4167,22 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                pair = world_chat_link_download_request(transform(body, self.nonce))
+                pair = world_chat_link_download_request(payload)
                 if pair is not None and (stack := self.server.resolve_world_chat_link(self, pair)) is not None:
-                    item = (
-                        integer(1, stack.item_id)
-                        + integer(2, stack.guid)
-                        + integer(3, int(stack.bound))
-                        + integer(4, stack.quantity)
-                    )
-                    self.reply(CHATLINK_ITEM_DOWNLOAD, blob(1, item))
+                    item = {"f1": stack.item_id, "f2": stack.guid, "f3": int(stack.bound), "f4": stack.quantity}
+                    self.reply(CHATLINK_ITEM_DOWNLOAD, command_type(CHATLINK_ITEM_DOWNLOAD)(f1=item))
             return
         if message == global_chat_frames.SET_CHAT_FRAME:
             if self.server.chat_frame and self.scene_acknowledged:
-                self.change_chat_frame(transform(body, self.nonce))
+                self.change_chat_frame(payload)
             return
         if message == ADD_FRIEND:
             if self.scene_acknowledged:
-                self.change_friend_application(transform(body, self.nonce))
+                self.change_friend_application(payload)
             return
         if message == REMOVE_FRIEND:
             if self.scene_acknowledged:
-                self.remove_friend(transform(body, self.nonce))
+                self.remove_friend(payload)
             return
         if message in (ADD_BLACKLIST, REMOVE_BLACKLIST):
             if (
@@ -4187,10 +4190,10 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.change_chat_block(message, transform(body, self.nonce))
+                self.change_chat_block(message, payload)
             return
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
-            self.send_personal_chat(transform(body, self.nonce))
+            self.send_personal_chat(payload)
             return
         if message == global_guild_signup.LEAVE_LOUNGE:
             if (
@@ -4207,7 +4210,7 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
             and not self.role_selection_pending
         ):
-            return global_guild_signup.handle(self.server, self, message, transform(body, self.nonce))
+            return global_guild_signup.handle(self.server, self, message, payload)
         if (
             message
             in (
@@ -4224,31 +4227,28 @@ class GameHandler(BaseRequestHandler):
             )
             and self.server.scene_players
         ):
-            self.server.update_team(self, message, transform(body, self.nonce))
+            self.server.update_team(self, message, payload)
             return
         if (
             message in (global_duels.START_DUEL, global_duels.DUEL_REPLY)
             and self.scene_acknowledged
             and self.scene.duel is not None
         ):
-            self.server.update_duel(self, message, transform(body, self.nonce))
+            self.server.update_duel(self, message, payload)
             return
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
-            self.send_chat_player_info(transform(body, self.nonce))
+            self.send_chat_player_info(payload)
             return
         if message == global_constellation.UPGRADE_SLOT:
             if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.upgrade_constellation(transform(body, self.nonce), sequence)
+                self.upgrade_constellation(payload, sequence)
             return
         if message in (REQUEST_STAR_SHIFT, CONFIRM_STAR_SHIFT):
             if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.shift_constellation(message, transform(body, self.nonce))
+                self.shift_constellation(message, payload)
             return
         if message in (EQUIP_TITLE, UNEQUIP_TITLE):
-            if (
-                self.scene_acknowledged
-                and (choice := title_choice_request(message, transform(body, self.nonce))) is not None
-            ):
+            if self.scene_acknowledged and (choice := title_choice_request(message, payload)) is not None:
                 with suppress(RuleError):
                     self.server.role_title_state(self.account, self.role_id, choice)
             return
@@ -4259,11 +4259,10 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.talisman_request(message, transform(body, self.nonce))
+                self.talisman_request(message, payload)
             return
         if message in (EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC):
             if self.server.artifacts is not None and self.scene_acknowledged and not self.role_selection_pending:
-                payload = transform(body, self.nonce)
                 if message == EQUIP_ARTIFACT:
                     self.equip_artifact(payload)
                 elif message == UPGRADE_ARTIFACT:
@@ -4277,7 +4276,6 @@ class GameHandler(BaseRequestHandler):
             global_costumes.TOGGLE_COSTUME_VISIBILITY,
         ):
             if self.server.costumes_enabled and self.scene_acknowledged and not self.role_selection_pending:
-                payload = transform(body, self.nonce)
                 if message == global_costumes.EQUIP_COSTUME:
                     self.change_body_costume(payload)
                 elif message == global_costumes.DYE_COSTUME:
@@ -4286,25 +4284,25 @@ class GameHandler(BaseRequestHandler):
                     self.toggle_body_costume(payload)
             return
         if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
-            self.transfer_depot_item(transform(body, self.nonce), deposit=message == PUT_DEPOT_ITEM)
+            self.transfer_depot_item(payload, deposit=message == PUT_DEPOT_ITEM)
             return
         if message in (SET_DEPOT_FLAG, QUICK_DEPOT_DEPOSIT):
             depot = self.server.depot
             if depot is not None and depot.group_levels and self.scene_acknowledged and not self.role_selection_pending:
-                self.handle_quick_depot(message, transform(body, self.nonce))
+                self.handle_quick_depot(message, payload)
             return
-        if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
-            return self.trade_at_market(message, transform(body, self.nonce))
+        if message in MARKET_REQUESTS and self.server.market is not None and self.scene_acknowledged:
+            return self.trade_at_market(message, market_arguments(message, payload, decoded=decoded))
         if message == global_auction.GUILD_INFO_REQUEST:
             if self.server.test_guild_auction and self.scene_acknowledged and not self.role_selection_pending:
-                self.view_guild_auction(transform(body, self.nonce))
+                self.view_guild_auction(payload)
             return
         if message == global_auction.LOT_REFRESH:
             if self.server.test_bid_credits is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.refresh_auction_lot(transform(body, self.nonce))
+                self.refresh_auction_lot(payload)
             return
         if message == global_auction.ASK_HISTORY:
-            if self.scene_acknowledged and not self.role_selection_pending and not transform(body, self.nonce):
+            if self.scene_acknowledged and not self.role_selection_pending and not payload:
                 self.view_auction_history()
             return
         if (
@@ -4314,7 +4312,7 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
             and not self.role_selection_pending
         ):
-            request = global_auction.guild_bid_arguments(transform(body, self.nonce))
+            request = global_auction.guild_bid_arguments(payload)
             if request is not None:
                 self.bid_on_guild_auction(request)
                 return
@@ -4324,12 +4322,12 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
             and not self.role_selection_pending
         ):
-            request = global_auction.world_bid_arguments(transform(body, self.nonce))
+            request = global_auction.world_bid_arguments(payload)
             if request is not None:
                 self.bid_on_world_auction(request)
                 return
         if message in global_auction.REQUEST_FIELDS and self.server.auction is not None and self.scene_acknowledged:
-            self.use_world_auction(message, transform(body, self.nonce))
+            self.use_world_auction(message, payload)
             return
         if (
             message
@@ -4347,32 +4345,32 @@ class GameHandler(BaseRequestHandler):
             )
             and self.scene_acknowledged
         ):
-            self.trade_at_store(message, transform(body, self.nonce), sequence)
+            self.trade_at_store(message, payload, sequence)
             return
         if (
             message == limited_shop.REQUEST_COMMON_LIMIT_SHOP
             and self.server.common_limit_shop is not None
             and self.scene_acknowledged
         ):
-            self.sync_common_limit_shop(transform(body, self.nonce))
+            self.sync_common_limit_shop(payload)
             return
         if message == global_limit_shop.REQUEST:
-            if self.scene_acknowledged and not self.role_selection_pending and not transform(body, self.nonce):
+            if self.scene_acknowledged and not self.role_selection_pending and not payload:
                 self.sync_limit_shop()
             return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
-            self.use_life_skill(message, transform(body, self.nonce), sequence)
+            self.use_life_skill(message, payload, sequence)
             return
         if message == ITEM_COMBINE and self.server.item_combine and self.scene_acknowledged:
-            self.combine_bag_items(transform(body, self.nonce), sequence)
+            self.combine_bag_items(payload, sequence)
             return
         if message == global_sacred_books.COMPOSE_BOOK:
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
-                self.compose_sacred_book(transform(body, self.nonce), sequence)
+                self.compose_sacred_book(payload, sequence)
             return
         if message in (global_sacred_books.ACTIVATE_BOOK, global_sacred_books.UPGRADE_BOOK):
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
-                self.change_sacred_book(message, transform(body, self.nonce))
+                self.change_sacred_book(message, payload)
             return
         if message == global_sacred_books.SET_BOARD_SLOT:
             if (
@@ -4380,11 +4378,11 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.change_sacred_book_first_slot(transform(body, self.nonce))
+                self.change_sacred_book_first_slot(payload)
             return
         if message == global_achievements.CLAIM_ACHIEVEMENT_RECORD_REWARD:
             if self.server.achievement_reward_requests and self.scene_acknowledged and not self.role_selection_pending:
-                self.claim_achievement_reward(transform(body, self.nonce))
+                self.claim_achievement_reward(payload)
             return
         if message == global_achievements.CLAIM_ACHIEVEMENT_POINT_REWARD:
             if (
@@ -4393,10 +4391,10 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.claim_achievement_point_reward(transform(body, self.nonce))
+                self.claim_achievement_point_reward(payload)
             return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
-            if not transform(body, self.nonce):
+            if not payload:
                 self.sync_token_shop()
             return
         if (
@@ -4404,7 +4402,6 @@ class GameHandler(BaseRequestHandler):
             and self.server.activeness is not None
             and self.scene_acknowledged
         ):
-            payload = transform(body, self.nonce)
             if message == ACTIVENESS_REQUEST and not payload:
                 self.sync_activeness(time(), force=True)
             elif message == ACTIVENESS_CLAIM:
@@ -4415,7 +4412,7 @@ class GameHandler(BaseRequestHandler):
                 self.server.new_server_gift
                 and self.scene_acknowledged
                 and not self.role_selection_pending
-                and transform(body, self.nonce) == integer(1, gifts.VERSION)
+                and exact_arguments(decoded, payload, gifts.VERSION)
             ):
                 if message == gifts.ASK_INFO:
                     self.reply(gifts.SYNC_INFO, self.server.new_server_gift.info())
@@ -4427,41 +4424,44 @@ class GameHandler(BaseRequestHandler):
             and self.server.daily_sign_in
             and self.scene_acknowledged
         ):
-            self.claim_daily_sign_in(transform(body, self.nonce))
+            self.claim_daily_sign_in(payload)
             return
         if message == lab_test_recharges.CLAIM_WEEKLY_REWARD:
             if self.server.weekly_recharge is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.claim_weekly_recharge(transform(body, self.nonce))
+                self.claim_weekly_recharge(payload)
             return
         if message == RECHARGE_CATALOG_REQUEST and self.scene_acknowledged:
-            if not transform(body, self.nonce):
-                self.reply(RECHARGE_CATALOG_VISIBILITY, integer(1, int(self.server.recharge_catalog)))
+            if not payload:
+                self.reply(
+                    RECHARGE_CATALOG_VISIBILITY,
+                    command_type(RECHARGE_CATALOG_VISIBILITY)(f1=bool(self.server.recharge_catalog)),
+                )
             return
         if message == RECHARGE_REQUEST:
             if (
                 self.server.recharge_catalog
                 and self.scene_acknowledged
                 and not self.role_selection_pending
-                and lab_test_recharges.is_ordinary_recharge_request(transform(body, self.nonce))
+                and lab_test_recharges.is_ordinary_recharge_request(payload)
             ):
-                self.reply(CENTRE_NOTICE, blob(1, b"#{154533}"))
+                self.reply(CENTRE_NOTICE, command_type(CENTRE_NOTICE)(f1="#{154533}"))
             return
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
-            self.update_mailbox(transform(body, self.nonce))
+            self.update_mailbox(payload)
             return
         if (
             message == USE_SKILL
             and self.scene_acknowledged
             and (self.server.attacks or self.server.has_practice_tames or self.scene.ball_round_id is not None)
         ):
-            self.use_skill(transform(body, self.nonce), sequence)
+            self.use_skill(payload, sequence)
             return
         if message == BREAK_CURRENT_SKILL and self.scene_acknowledged:
             if not body and (cast := self.clear_pending_cast()) is not None:
                 self.publish_cast_break(cast.skill_id)
             return
         if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
-            self.assign_skill_bar(transform(body, self.nonce))
+            self.assign_skill_bar(payload)
             return
         if message == global_starplate.STARPLATE_ACTION and self.server.starplate is not None:
             if (
@@ -4469,10 +4469,10 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.apply_starplate_action(transform(body, self.nonce))
+                self.apply_starplate_action(payload)
             return
         if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
-            self.upgrade_practice_skill(transform(body, self.nonce))
+            self.upgrade_practice_skill(payload)
             return
         if message == RESET_PRACTICE_SKILLS and self.server.has_practice_upgrades:
             if (
@@ -4485,10 +4485,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message == REQUEST_SEAMLESS_SCENE:
             if self.scene_acknowledged and (ride := self.airbus_ride) is not None:
-                self.request_airbus_transfer(ride, transform(body, self.nonce))
+                self.request_airbus_transfer(ride, payload)
             return
         if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
-            payload = transform(body, self.nonce)
             if self.airbus_ride is None:
                 self.board_airbus(payload)
             elif self.airbus_ride.arrival is not None:
@@ -4504,18 +4503,17 @@ class GameHandler(BaseRequestHandler):
                 self.claim_tournament_pearl()
             return
         if message in COPY_SCENE_EVENT_REQUESTS and self.scene_acknowledged:
-            payload = transform(body, self.nonce)
             if (
                 message == SCENE_TRIGGER
                 and self.scene.class_id == MAZE_SCENE_CLASS
                 and self.server.maze_phase_checkpoint is not None
-                and payload == integer(1, 1) + integer(2, MAZE_START_TRIGGER)
+                and exact_arguments(decoded, payload, 1, MAZE_START_TRIGGER)
             ):
                 self.start_maze_phase()
             elif (
                 message == SCENE_TRIGGER
                 and self.scene.class_id == MAZE_SCENE_CLASS
-                and payload == integer(1, 1) + integer(2, MAZE_LEAVE_TRIGGER)
+                and exact_arguments(decoded, payload, 1, MAZE_LEAVE_TRIGGER)
                 and (source := self.server.scenes.get(self.scene.exit_to)) is not None
                 and source.practice_maze
             ):
@@ -4525,15 +4523,15 @@ class GameHandler(BaseRequestHandler):
             return
         if message == MOUNT_MARK:
             if self.scene_acknowledged and self.copy_mount is None:
-                self.handle_mount_mark(transform(body, self.nonce))
+                self.handle_mount_mark(payload)
             return
         if message in (MOUNT_MOUNT, MOUNT_UNMOUNT) and self.scene_acknowledged and self.copy_mount is None:
-            self.handle_mount_request(transform(body, self.nonce), riding=message == MOUNT_MOUNT)
+            self.handle_mount_request(payload, riding=message == MOUNT_MOUNT)
             return
         if message in MAP_REQUESTS and self.server.homestead_map and self.scene_acknowledged:
             connection = closing(self.server.world.connect()) if self.server.home_scene is not None else nullcontext()
             with connection as database:
-                response = map_reply(message, transform(body, self.nonce), database)
+                response = map_reply(message, payload, database)
             if response is not None:
                 self.reply(*response)
             return
@@ -4546,9 +4544,9 @@ class GameHandler(BaseRequestHandler):
             ):
                 with closing(self.server.world.connect()) as database, database:
                     database.execute("BEGIN IMMEDIATE")
-                    claimed = settle_home(database, self.role_id, transform(body, self.nonce))
+                    claimed = settle_home(database, self.role_id, payload)
                 if claimed:
-                    self.reply(FREE_SETTLEMENT, integer(1, 0))
+                    self.reply(FREE_SETTLEMENT, command_type(FREE_SETTLEMENT)(f1=False))
             return
         if message in (OPEN_DECORATION, OPERATE_SCENE_BUILDING, UPGRADE_HOME_FUNCTION, WORKSHOP_BUILD):
             if (
@@ -4562,14 +4560,14 @@ class GameHandler(BaseRequestHandler):
                 profile = self.server.home_scene
                 if message == OPEN_DECORATION:
                     if profile.home_furniture_id is not None or profile.home_workshop:
-                        self.change_home_decoration(transform(body, self.nonce))
+                        self.change_home_decoration(payload)
                 elif message == WORKSHOP_BUILD:
                     if profile.home_workshop:
-                        self.sync_home_layout(craft=transform(body, self.nonce))
+                        self.sync_home_layout(craft=payload)
                 elif message == OPERATE_SCENE_BUILDING:
-                    self.sync_home_layout(transform(body, self.nonce))
+                    self.sync_home_layout(payload)
                 elif self.server.home_scene.home_function_upgrade is not None:
-                    self.upgrade_home_function(transform(body, self.nonce))
+                    self.upgrade_home_function(payload)
             return
         if message == ENTER_HOME and self.server.home_scene is not None:
             if (
@@ -4579,10 +4577,10 @@ class GameHandler(BaseRequestHandler):
                 and self.practice_aircraft is None
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.enter_home(transform(body, self.nonce))
+                self.enter_home(payload)
             return
         if message == global_jump.REPORT:
-            self.handle_jump_report(transform(body, self.nonce))
+            self.handle_jump_report(payload)
             return
         if message not in (
             CREATE_ROLE,
@@ -4622,21 +4620,20 @@ class GameHandler(BaseRequestHandler):
             lab_gem_socket.OPERATE_GEM,
         ):
             return
-        payload = transform(body, self.nonce)
         if message == CREATE_ROLE:
             self.create_role(payload)
         elif message == SELECT_ROLE:
-            self.select_role(dict(scalar_fields(payload)).get(1))
-        elif message == QUIT_GAME and self.role_id is not None and payload == integer(1, QUIT_TO_ROLE_LIST):
+            self.select_role(first_argument(decoded))
+        elif message == QUIT_GAME and self.role_id is not None and exact_arguments(decoded, payload, QUIT_TO_ROLE_LIST):
             self.return_to_role_list()
         elif message == ENTER_SCENE_OK and self.role_id is not None:
             if self.scene_acknowledged and (ride := self.airbus_ride) is not None and ride.transfer_requested:
-                if dict(scalar_fields(payload)).get(1) == 1:
+                if first_argument(decoded) == 1:
                     ride.early_ack = body
                 return
             first_ack = False
             role = self.server.role(self.account.id, self.role_id)
-            if dict(scalar_fields(payload)).get(1) == 1:
+            if first_argument(decoded) == 1:
                 with self.send_lock:
                     first_ack = not self.scene_acknowledged
                     self.scene_acknowledged = True
@@ -4644,7 +4641,9 @@ class GameHandler(BaseRequestHandler):
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
                     if self.scene.jump_landing is not None:
-                        self.reply(SYNC_CLIENT_MOVE_SERIAL, integer(1, self.client_move_serial))
+                        self.reply(
+                            SYNC_CLIENT_MOVE_SERIAL, command_type(SYNC_CLIENT_MOVE_SERIAL)(f1=self.client_move_serial)
+                        )
                     if self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id:
                         self.sync_home_layout()
                     phase = victory = None
@@ -4665,7 +4664,7 @@ class GameHandler(BaseRequestHandler):
                                 return
                             phase = None
                         else:
-                            self.reply(COPY_SCENE_LEFT_TIME, integer(1, self.story_deadline))
+                            self.reply(COPY_SCENE_LEFT_TIME, command_type(COPY_SCENE_LEFT_TIME)(f1=self.story_deadline))
                     if victory is not None:
                         self.copy_victory = victory
                         now = self.server.world.clock()
@@ -4673,7 +4672,9 @@ class GameHandler(BaseRequestHandler):
                             return
                         self.publish_copy_victory(victory)
                     elif role is not None and self.scene.copy_deadline is not None:
-                        self.reply(COPY_SCENE_LEFT_TIME, integer(1, self.scene.copy_deadline))
+                        self.reply(
+                            COPY_SCENE_LEFT_TIME, command_type(COPY_SCENE_LEFT_TIME)(f1=self.scene.copy_deadline)
+                        )
                     if role is not None and (floor := self.scene.solo_floor):
                         self.reply(global_solo_floor.SYNC, floor.sync())
                         if floor.doors:
@@ -4693,7 +4694,7 @@ class GameHandler(BaseRequestHandler):
                         self.publish_copy_event(copy, phase, include_start=not early_announcement)
                     environment_id = self.scene.environment_id
                     if environment_id is not None:
-                        self.reply(ENTER_COPY_ENVIRONMENT, integer(1, environment_id))
+                        self.reply(ENTER_COPY_ENVIRONMENT, command_type(ENTER_COPY_ENVIRONMENT)(f1=environment_id))
                         record(
                             "game_environment_sent",
                             role_id=self.role_id,
@@ -4789,7 +4790,7 @@ class GameHandler(BaseRequestHandler):
                         self.new_server_gift_status()
                     self.sync_weekly_recharge(self.server.world.clock())
                     if self.server.recharge_catalog:
-                        self.reply(SYNC_RECHARGE_DATA, integer(36, 1))
+                        self.reply(SYNC_RECHARGE_DATA, command_type(SYNC_RECHARGE_DATA)(f36=True))
                     if self.server.mail is not None:
                         self.sync_mail()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
@@ -4805,7 +4806,7 @@ class GameHandler(BaseRequestHandler):
             ):
                 with closing(self.server.world.connect()) as database:
                     claimed = flight_tutorial_claimed(database, self.role_id)
-                self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, integer(1, claimed))
+                self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, command_type(SYNC_FLIGHT_TUTORIAL_REWARD)(f1=bool(claimed)))
             if first_ack and role is not None and (constellation := self.server.constellation) is not None:
                 with closing(self.server.world.connect()) as database:
                     database.execute("BEGIN")
@@ -4919,7 +4920,7 @@ class GameHandler(BaseRequestHandler):
             self.change_wedding_scene(payload, entering=message == JOIN_WEDDING)
         elif (
             message == MANUAL_LEVEL_UP
-            and payload == integer(1, 0)
+            and exact_arguments(decoded, payload, 0)
             and self.role_id is not None
             and self.scene_acknowledged
         ):
@@ -6555,9 +6556,8 @@ class GameHandler(BaseRequestHandler):
                 available=lab.is_open(now),
             )
 
-    def trade_at_market(self, message, payload):
+    def trade_at_market(self, message, request):
         lab = self.server.market
-        request = market_arguments(message, payload)
         now = int(time())
         if request is None or self.scene.class_id != lab.scene_class or not lab.is_open(now):
             return

@@ -1,8 +1,11 @@
 """Riverside Market packets in Global 1.799.0."""
 
-from pwm.game.global_inventory import Stack, positive_item_integer
+from google.protobuf.message_factory import GetMessageClass
+from google.protobuf.unknown_fields import UnknownFieldSet
+
+from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
-from pwm.protocol.global_wire import blob, integer, real, scalar_fields
+from pwm.protocol.catalog import command_type, request
 
 OPEN_MARKET = 10974
 CLOSE_MARKET = 11426
@@ -16,104 +19,103 @@ MARKET_OBJECT_GROUP = 2**30
 MARKET_INFO = 10486
 MY_MARKET_INFO = 12599
 MAX_MARKET_NAME_LENGTH = 14
-REQUEST_FIELDS = {
-    OPEN_MARKET: {1: 2},
-    CLOSE_MARKET: {},
-    GET_MARKET: {1: 0},
-    RESERVE_MARKET_ITEM: {1: 0, 2: 0, 3: 0},
-    RETURN_MARKET_ITEM: {1: 0},
-    BUY_MARKET_ITEM: {1: 0, 2: 0, 3: 0},
-    VISIT_MARKET: {1: 0, 2: 0},
-}
+MARKET_REQUESTS = frozenset(
+    {OPEN_MARKET, CLOSE_MARKET, GET_MARKET, RESERVE_MARKET_ITEM, RETURN_MARKET_ITEM, BUY_MARKET_ITEM, VISIT_MARKET}
+)
+
+MarketInfo = command_type(MARKET_INFO)
+OwnMarketInfo = command_type(MY_MARKET_INFO)
+MarketLot = GetMessageClass(MarketInfo.DESCRIPTOR.fields_by_number[9].message_type)
 
 
-def market_arguments(opcode, payload):
-    """Parse the original wire fields for a supported market request."""
-    schema = REQUEST_FIELDS[opcode]
-    try:
-        fields = {}
-        for tag, value in scalar_fields(payload, wire_types=schema):
-            if tag in fields:
-                return None
-            fields[tag] = value
-        if fields.keys() != schema.keys():
-            return None
-        arguments = tuple(fields[tag] for tag in schema)
-        if opcode == OPEN_MARKET:
-            name = arguments[0].decode("utf-8")
-            if name.strip() and len(name.encode("utf-16-le")) // 2 <= MAX_MARKET_NAME_LENGTH:
-                return (name,)
-            return None
-        if any(not 0 < field <= MAX_BALANCE for field in arguments):
-            return None
-        if opcode == VISIT_MARKET and (
-            arguments[1] != MARKET_OBJECT_DATA_ID or not MARKET_OBJECT_GROUP < arguments[0] < 2**31
-        ):
-            return None
-        if opcode == RESERVE_MARKET_ITEM and not all(map(positive_item_integer, arguments[1:])):
-            return None
-        if opcode == BUY_MARKET_ITEM and not all(map(positive_item_integer, (arguments[0], arguments[2]))):
-            return None
-        return arguments
-    except (IndexError, ValueError):
+def market_arguments(opcode, payload, *, decoded=None):
+    """Validate all required fields before using their values in a transaction."""
+    if opcode not in MARKET_REQUESTS:
         return None
+    if decoded is None:
+        decoded = request(opcode, payload)
+    if decoded is None or UnknownFieldSet(decoded) or decoded.ByteSize() != len(payload):
+        return None
+    arguments = tuple(value for _, value in decoded.ListFields())
+    if len(arguments) != len(decoded.DESCRIPTOR.fields):
+        return None
+    if opcode == OPEN_MARKET:
+        name = arguments[0]
+        if isinstance(name, str) and name.strip() and len(name.encode("utf-16-le")) // 2 <= MAX_MARKET_NAME_LENGTH:
+            return (name,)
+        return None
+    if any(not 0 < field <= MAX_BALANCE for field in arguments):
+        return None
+    if opcode == VISIT_MARKET and (
+        arguments[1] != MARKET_OBJECT_DATA_ID or not MARKET_OBJECT_GROUP < arguments[0] < 2**31
+    ):
+        return None
+    if opcode == RESERVE_MARKET_ITEM and not all(map(positive_item_integer, arguments[1:])):
+        return None
+    if opcode == BUY_MARKET_ITEM and not all(map(positive_item_integer, (arguments[0], arguments[2]))):
+        return None
+    return arguments
+
+
+def _lot(item_id, lot_id, quantity, unit_price, created_at):
+    return MarketLot(f1=unit_price, f2={"f1": item_id, "f2": lot_id, "f3": 0, "f4": quantity, "f5": created_at})
 
 
 def market_lot_message(item_id, lot_id, quantity, unit_price, created_at):
-    item = Stack(item_id, lot_id, False, quantity).packet() + integer(5, created_at)
-    return integer(1, unit_price) + blob(2, item)
+    return _lot(item_id, lot_id, quantity, unit_price, created_at).SerializeToString()
+
+
+def _offers(lots):
+    return [_lot(lot.item_id, lot.guid, lot.quantity, lot.unit_price, lot.listed_at) for lot in lots]
 
 
 def closed_market_message(owner_id):
-    return blob(1, b"") + blob(2, b"") + integer(3, owner_id) + integer(11, -1)
+    return MarketInfo(f1="", f2="", f3=owner_id, f11=-1).SerializeToString()
 
 
 def public_market_message(market, owner_name, profile, scene_class, position, lots):
-    return (
-        blob(1, market.name.encode())
-        + blob(2, owner_name.encode())
-        + integer(3, market.owner_id)
-        + integer(4, profile.deal_tax)
-        + integer(5, profile.slots)
-        + integer(6, market.quota_max - market.quota)
-        + integer(7, market.quota_max)
-        + integer(8, 0)
-        + lot_messages(9, lots)
-        + integer(11, market.id)
-        + integer(12, scene_class)
-        + position_fields(13, position)
-    )
+    x, y, z = position
+    return MarketInfo(
+        f1=market.name,
+        f2=owner_name,
+        f3=market.owner_id,
+        f4=profile.deal_tax,
+        f5=profile.slots,
+        f6=market.quota_max - market.quota,
+        f7=market.quota_max,
+        f8=False,
+        f9=_offers(lots),
+        f11=market.id,
+        f12=scene_class,
+        f13=x,
+        f14=y,
+        f15=z,
+    ).SerializeToString()
 
 
 def own_market_message(market, quota, quota_max, profile, scene_class, position, lots, *, available):
-    return (
-        integer(1, market is not None)
-        + blob(2, (market.name if market else "").encode())
-        + integer(3, profile.deal_tax)
-        + integer(4, profile.slots)
-        + integer(5, quota_max - quota)
-        + integer(6, quota_max)
-        + integer(7, 0)
-        + integer(8, available)
-        + integer(9, available)
-        + integer(10, available)
-        + integer(14, 0)
-        + integer(15, 0)
-        + integer(16, profile.listing_tax)
-        + integer(17, profile.deal_tax)
-        + lot_messages(20, lots)
-        + (integer(23, market.id) if market else b"")
-        + integer(24, scene_class)
-        + position_fields(25, position)
+    x, y, z = position
+    result = OwnMarketInfo(
+        f1=market is not None,
+        f2=market.name if market else "",
+        f3=profile.deal_tax,
+        f4=profile.slots,
+        f5=quota_max - quota,
+        f6=quota_max,
+        f7=False,
+        f8=available,
+        f9=available,
+        f10=available,
+        f14=0,
+        f15=0,
+        f16=profile.listing_tax,
+        f17=profile.deal_tax,
+        f20=_offers(lots),
+        f24=scene_class,
+        f25=x,
+        f26=y,
+        f27=z,
     )
-
-
-def lot_messages(tag, lots):
-    return b"".join(
-        blob(tag, market_lot_message(lot.item_id, lot.guid, lot.quantity, lot.unit_price, lot.listed_at))
-        for lot in lots
-    )
-
-
-def position_fields(first, position):
-    return b"".join(real(first + index, coordinate) for index, coordinate in enumerate(position))
+    if market is not None:
+        result.f23 = market.id
+    return result.SerializeToString()

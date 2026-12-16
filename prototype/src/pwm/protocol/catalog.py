@@ -65,6 +65,23 @@ def request(number, payload, *, registry=None, strict=False):
         return None
 
 
+def exact_arguments(message, payload, *values):
+    """Match commands requiring an exact ordered list of scalar wire arguments."""
+    fields = message.ListFields()
+    return (
+        len(fields) == len(values)
+        and all(f.number == i and value == values[i - 1] for i, (f, value) in enumerate(fields, 1))
+        and not UnknownFieldSet(message)
+        and message.SerializeToString() == payload
+    )
+
+
+def first_argument(message):
+    """Read the explicitly supplied first field, regardless of descriptor spelling."""
+    fields = message.ListFields()
+    return fields[0][1] if fields and fields[0][0].number == 1 else None
+
+
 def response(number, message):
     """Serialize a server model only when its class agrees with the frame opcode."""
     if type(message) is not command_type(number) or not message.DESCRIPTOR.name.startswith("GC_"):

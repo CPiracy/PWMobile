@@ -4,7 +4,7 @@ import unittest
 
 from farm_catalog import catalog_rows, compound_costs
 from farm_cost import batch_cost, distribution, effort
-from global_combat import VictoryDropPool
+from pwm.game.global_combat import VictoryDropPool
 
 
 class FarmCostTest(unittest.TestCase):

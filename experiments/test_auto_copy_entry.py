@@ -3,10 +3,10 @@
 import struct
 import unittest
 
-from global_game import Scene
-from global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE
-from global_wire import integer
-from inspect_poles import PoleGrid
+from pwm.game.global_game import Scene
+from pwm.game.global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE
+from pwm.protocol.global_wire import integer
+from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 
 

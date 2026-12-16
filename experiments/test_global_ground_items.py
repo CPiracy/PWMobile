@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from global_ground_items import (
+from pwm.game.global_ground_items import (
     GroundDrop,
     initialize_contributions,
     record_contribution,
@@ -63,11 +63,11 @@ class RecordContributionTest(unittest.TestCase):
             self.assertEqual(set(candidates), {10})
             return candidates[0]
 
-        with patch("global_ground_items.choice", side_effect=choose_one):
+        with patch("pwm.game.global_ground_items.choice", side_effect=choose_one):
             self.assertEqual(select_recipient(self.database, drop, positions), 10)
 
         positions[10] = (100, 0, 0)
-        with patch("global_ground_items.choice") as choose:
+        with patch("pwm.game.global_ground_items.choice") as choose:
             self.assertIsNone(select_recipient(self.database, drop, positions))
             choose.assert_not_called()
 
@@ -82,7 +82,7 @@ class RecordContributionTest(unittest.TestCase):
                 return candidates[0]
 
             with self.subTest(order=tuple(ordered_positions)), patch(
-                "global_ground_items.choice",
+                "pwm.game.global_ground_items.choice",
                 side_effect=choose_one,
             ):
                 self.assertIn(select_recipient(self.database, drop, ordered_positions), expected)

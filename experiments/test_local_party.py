@@ -8,8 +8,8 @@ from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
-from local_campaign import CONTENT
-from local_world import LocalWorldServer
+from pwm.game.local_campaign import CONTENT
+from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
@@ -191,7 +191,7 @@ class PartyTest(unittest.TestCase):
         enabled = empty | {"enabled": True}
         samples = [128, 138, 148, 138, 128, 118, 108, 118] * 8
         frame = {"samples": samples}
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve():
             for player in ACCOUNTS:
                 self.enter(player)
             party_id = self.join_party("north", "west")
@@ -242,7 +242,7 @@ class PartyTest(unittest.TestCase):
             self.leave("north", party_id)
             self.assertEqual(self.call("west", "GET", path), enabled)
 
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve():
             self.enter("west")
             self.assertEqual(self.call("west", "GET", path), empty)
 
@@ -255,7 +255,7 @@ class PartyTest(unittest.TestCase):
         empty = {"enabled": False, "samples": []}
         sample = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
         reply = {"samples": [128, 148] * 32}
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve():
             for player in ("north", "west"):
                 self.enter(player)
             self.join_party("north", "west")
@@ -289,7 +289,7 @@ class PartyTest(unittest.TestCase):
         frame = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
         start = {"after": ""}
         listen = {"receive_only": True}
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve():
             for player in ("north", "west", "south"):
                 self.enter(player)
             message = frame | {"sender_id": self.roles["north"]}
@@ -329,7 +329,7 @@ class PartyTest(unittest.TestCase):
         empty = {"enabled": False, "samples": []}
         enabled = empty | {"enabled": True}
         sample = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve(accounts=accounts):
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve(accounts=accounts):
             self.reach_annex(*accounts)
             for player in ("west", "south", "east"):
                 party_id = self.join_party("north", player)
@@ -395,7 +395,7 @@ class PartyTest(unittest.TestCase):
         routes = ("/world/party/signal", "/world/party/instance/signal")
         empty = {"enabled": False, "samples": []}
         listeners = ("west", "south")
-        with patch("local_world.monotonic", return_value=self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", return_value=self.now), self.serve():
             self.reach_annex(*ACCOUNTS)
             for listener in listeners:
                 self.join_party("north", listener)
@@ -407,7 +407,7 @@ class PartyTest(unittest.TestCase):
                     self.call(listener, "POST", path, {"receive_only": True})
                 self.call("north", "POST", path, {"samples": [112, 144] * 32}, status=201)
 
-        with patch("local_world.monotonic", return_value=self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", return_value=self.now), self.serve():
             for player in ACCOUNTS:
                 self.enter(player)
                 for path in routes:
@@ -427,7 +427,7 @@ class PartyTest(unittest.TestCase):
         """Keep both listeners in the same room while they exchange leadership."""
         path = "/world/party/instance/signal"
         before, after = {"samples": list(range(64))}, {"samples": list(range(255, 191, -1))}
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve():
             self.reach_annex(*ACCOUNTS)
             party_id = self.join_party("north", "west")
             for player in ("north", "west"):
@@ -451,7 +451,7 @@ class PartyTest(unittest.TestCase):
         """Keep a listener's recent frame while another party fills its own buffer."""
         path = "/world/party/signal"
         accounts = ACCOUNTS | {"east": "fourth-local-test-account-party-east"}
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve(accounts=accounts):
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve(accounts=accounts):
             for player in accounts:
                 self.enter(player)
             for speaker, listener in (("north", "west"), ("south", "east")):
@@ -476,7 +476,7 @@ class PartyTest(unittest.TestCase):
     def test_listener_cursor_survives_a_speaker_leaving_the_shared_buffer(self):
         """Keep the other speaker's position across rollover, mute and a lost reply."""
         path = "/world/party/signal"
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve():
             for player in ("north", "south", "west"):
                 self.enter(player)
             for player in ("south", "west"):
@@ -504,7 +504,7 @@ class PartyTest(unittest.TestCase):
     def test_group_signal_evicts_old_samples_and_expires_recent_samples(self):
         """Resume at the oldest retained frame after eviction and expire it on time."""
         path = "/world/party/signal"
-        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: self.now), self.serve():
             for player in ("north", "west"):
                 self.enter(player)
             self.join_party("north", "west")
@@ -800,7 +800,7 @@ class PartyTest(unittest.TestCase):
 
     def test_matchmaking_prefers_an_earlier_qualified_prefix_to_a_later_alternate(self):
         """Keep an earlier suitable applicant ahead of a later alternate."""
-        from local_party import _profession_roster
+        from pwm.game.local_party import _profession_roster
 
         candidates = [(1, "north"), (2, "west"), (3, "south"), (4, "north")]
         with closing(sqlite3.connect(":memory:")) as database:

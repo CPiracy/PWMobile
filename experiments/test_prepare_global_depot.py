@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from global_depot import depot_categories_from_tables
+from pwm.game.global_depot import depot_categories_from_tables
 from prepare_global_depot import export_categories
 
 

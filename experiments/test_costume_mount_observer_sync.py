@@ -4,8 +4,8 @@ from dataclasses import replace
 from functools import partial
 import unittest
 
-from global_game import GlobalGameServer, Scene
-from global_inventory import BagItem
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.game.global_inventory import BagItem
 import test_global_game as fixture
 from test_global_game import ACCOUNTS, TEST_KEY, integer, scalar_fields
 

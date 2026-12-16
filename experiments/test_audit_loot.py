@@ -8,9 +8,9 @@ import unittest
 from unittest.mock import patch
 
 from audit_loot import report
-from global_game import Scene, SceneNpc
-from global_inventory import BagItem, BagProfile, parse_bag
-from global_shop import GLORY_COIN, HONOR_COIN
+from pwm.game.global_game import Scene, SceneNpc
+from pwm.game.global_inventory import BagItem, BagProfile, parse_bag
+from pwm.game.global_shop import GLORY_COIN, HONOR_COIN
 
 
 class AuditLootTest(unittest.TestCase):

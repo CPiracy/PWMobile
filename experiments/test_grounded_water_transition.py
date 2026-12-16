@@ -6,9 +6,9 @@ import struct
 import unittest
 from pathlib import Path
 
-from global_game import Scene, load_scene
-from global_wire import integer
-from inspect_poles import PoleGrid
+from pwm.game.global_game import Scene, load_scene
+from pwm.protocol.global_wire import integer
+from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 
 

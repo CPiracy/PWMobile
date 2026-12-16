@@ -5,10 +5,10 @@ from functools import partial
 import struct
 import unittest
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_missions import COMPLETED, WAIT_ENTER_COPY_SCENE
-from global_wire import integer, scalar_fields
-from inspect_poles import PoleGrid
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_missions import COMPLETED, WAIT_ENTER_COPY_SCENE
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
 

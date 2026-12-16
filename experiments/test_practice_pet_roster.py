@@ -5,7 +5,7 @@ from functools import partial
 import sqlite3
 import unittest
 
-from global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 import test_global_game as fixture
 from test_global_game import TEST_KEY, integer, position, scalar_fields
 

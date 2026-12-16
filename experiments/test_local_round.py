@@ -7,9 +7,9 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-import global_battle_standings
-import local_round
-from local_world import LocalWorldServer
+from pwm.game import global_battle_standings
+from pwm.game import local_round
+from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
@@ -1038,7 +1038,7 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(scored["match"]["teams"], [{"name": "red", "score": 1}, {"name": "blue", "score": 0}])
             self.now = started["deadline"]
             receipt = {"reward": {**claim, "character_id": first["id"], "item": "tonic", "quantity": 1}}
-            with patch("local_world.WorldHandler.reply") as dropped:
+            with patch("pwm.api.local_world.WorldHandler.reply") as dropped:
                 with self.assertRaises(RemoteDisconnected):
                     self.act("first", "claim_season_reward", status=201, **claim)
                 dropped.assert_called_once_with(201, receipt)

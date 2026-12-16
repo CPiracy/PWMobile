@@ -5,8 +5,8 @@ from functools import partial
 from itertools import product
 import unittest
 
-from global_game import GlobalGameServer, Scene
-from global_wire import blob, integer
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.protocol.global_wire import blob, integer
 import test_global_game as game_tests
 
 

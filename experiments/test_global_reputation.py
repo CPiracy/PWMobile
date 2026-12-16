@@ -5,9 +5,9 @@ from functools import partial
 import sqlite3
 import unittest
 
-import global_reputation
-from global_item_data import backpack_from_tables
-from global_wire import integer, scalar_fields
+from pwm.game import global_reputation
+from pwm.game.global_item_data import backpack_from_tables
+from pwm.protocol.global_wire import integer, scalar_fields
 from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice

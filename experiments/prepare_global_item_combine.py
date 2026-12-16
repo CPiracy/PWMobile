@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_inventory import positive_item_integer
+from pwm.game.global_inventory import positive_item_integer
 from inspect_dungeon_catalog import read_table
 
 

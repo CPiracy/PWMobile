@@ -9,7 +9,7 @@ import sys
 from zipfile import ZipFile
 
 from farm_cost import batch_cost, distribution, effort
-from global_combat import VictoryDropPool
+from pwm.game.global_combat import VictoryDropPool
 from loot_reachability import recipe_routes
 from prepare_loot import shared_pools
 

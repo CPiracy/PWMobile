@@ -6,10 +6,10 @@ from pathlib import Path
 import unittest
 from unittest.mock import call, patch
 
-from global_combat import VictoryDropPool, parse_combat
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_inventory import BagItem, BagProfile
-from global_wire import integer, scalar_fields
+from pwm.game.global_combat import VictoryDropPool, parse_combat
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_inventory import BagItem, BagProfile
+from pwm.protocol.global_wire import integer, scalar_fields
 from prepare_loot import generate
 import test_global_game as fixture
 import test_global_practice as practice_fixture
@@ -62,8 +62,8 @@ class VictoryDropPoolTest(unittest.TestCase):
                 self.fail("The pool accepted a reward outside the bag profile")
 
         with serve() as (web, game):
-            with (patch("local_world.time", lambda: now), patch("global_game.time_ns", lambda: now * 1_000_000_000),
-                  patch("global_combat.randrange", side_effect=[0, 5, 1, 5, 8, 9, 0]) as draw,
+            with (patch("pwm.api.local_world.time", lambda: now), patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
+                  patch("pwm.game.global_combat.randrange", side_effect=[0, 5, 1, 5, 8, 9, 0]) as draw,
                   self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
                 self.take(client, 10003)
                 role = self.create(client, "PoolRoute")
@@ -86,9 +86,9 @@ class VictoryDropPoolTest(unittest.TestCase):
                 self.assertEqual(draw.call_args_list, [call(10)] * 6 + [call(3)])
                 self.assertEqual(len({drop[1] for drop in won_drops}), 3)
 
-        with (patch("local_world.time", lambda: now), serve() as (web, game),
+        with (patch("pwm.api.local_world.time", lambda: now), serve() as (web, game),
               self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-              patch("global_combat.randrange") as draw):
+              patch("pwm.game.global_combat.randrange") as draw):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.take(client, 12354)
@@ -144,14 +144,14 @@ class VictoryDropPoolTest(unittest.TestCase):
                          {scene.class_id: scene}, {})
         _, targets, _ = parse_combat(profile | {"targets": [target | {"victory_drop_pool": drops}]},
                                      {scene.class_id: scene}, {})
-        with patch("global_combat.randrange", return_value=0) as draw:
+        with patch("pwm.game.global_combat.randrange", return_value=0) as draw:
             reward, = targets[scene.class_id, 9371].draw_victory_drops()
         self.assertEqual((reward.item_id, reward.quantity), (9375, 2))
         draw.assert_called_once_with(1)
         _, targets, _ = parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}],
                                                "victory_drop_pools": {"65001": drops}},
                                      {scene.class_id: scene}, {})
-        with patch("global_combat.randrange", return_value=0) as draw:
+        with patch("pwm.game.global_combat.randrange", return_value=0) as draw:
             reward, = targets[scene.class_id, 9371].draw_victory_drops()
         self.assertEqual((reward.item_id, reward.quantity), (9375, 2))
         draw.assert_called_once_with(1)
@@ -172,10 +172,10 @@ class VictoryDropPoolTest(unittest.TestCase):
             {"item_id": 6000, "quantity": 2, "weight": 4},
             {"item_id": 2000, "quantity": 1, "weight": 1, "first_roll_only": True}]}
         pool = VictoryDropPool.parse(profile)
-        with patch("global_combat.randrange", side_effect=[3, 4, 0, 4, 4, 0, 4]) as draw:
+        with patch("pwm.game.global_combat.randrange", side_effect=[3, 4, 0, 4, 4, 0, 4]) as draw:
             self.assertEqual([(d.item_id, d.quantity) for d in pool.draw()], [(2000, 1), (6000, 2), (6000, 2)])
             self.assertEqual(draw.call_count, 7)
-        with patch("global_combat.randrange", side_effect=[0, 1, 4]):
+        with patch("pwm.game.global_combat.randrange", side_effect=[0, 1, 4]):
             self.assertEqual(list(pool.draw()), [])
         for invalid in ([1, 0, 0, 0], [1, 2, -1, 0], [1, True, 0, 0], [0, 1], None):
             with self.subTest(weights=invalid), self.assertRaises(ValueError):
@@ -199,8 +199,8 @@ class VictoryDropPoolTest(unittest.TestCase):
         now = 100
         with (self.serve(scene, combat=combat, bag=bag, starting_stats=fixture.LAB_STARTING_STATS,
                          game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
-              patch("local_world.time", lambda: now), patch("global_game.time_ns", lambda: now * 1_000_000_000),
-              patch("global_combat.randrange", side_effect=[59, 60, 39, 95, 40, 0]),
+              patch("pwm.api.local_world.time", lambda: now), patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
+              patch("pwm.game.global_combat.randrange", side_effect=[59, 60, 39, 95, 40, 0]),
               self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
             self.take(client, 10003)
             role = self.create(client, "SharedList")

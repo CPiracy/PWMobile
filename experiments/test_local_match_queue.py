@@ -4,7 +4,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import Mock
 
-from local_match_queue import MatchQueue, PartyEntry
+from pwm.game.local_match_queue import MatchQueue, PartyEntry
 
 
 class MatchQueueTest(unittest.TestCase):

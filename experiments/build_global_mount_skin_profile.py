@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_item_data import read_selected_rows
-from global_mount_skins import parse_mount_skin_profile
+from pwm.game.global_item_data import read_selected_rows
+from pwm.game.global_mount_skins import parse_mount_skin_profile
 from probe_resources import BUNDLE_PATH, UnityPy, decoded_table
 
 

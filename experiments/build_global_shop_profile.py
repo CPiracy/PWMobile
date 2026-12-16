@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_item_data import read_selected_rows, require_rows
+from pwm.game.global_item_data import read_selected_rows, require_rows
 from inspect_dungeon_catalog import read_table
 
 

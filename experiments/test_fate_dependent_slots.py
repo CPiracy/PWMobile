@@ -6,11 +6,11 @@ import sqlite3
 import tempfile
 import unittest
 
-import global_fate_charms
-import global_fate_presets
-import global_missions
-from global_inventory import BAG_SCHEMA, parse_bag
-from local_rules import RuleError
+from pwm.game import global_fate_charms
+from pwm.game import global_fate_presets
+from pwm.game import global_missions
+from pwm.game.global_inventory import BAG_SCHEMA, parse_bag
+from pwm.game.local_rules import RuleError
 
 
 class FateDependentSlotTest(unittest.TestCase):

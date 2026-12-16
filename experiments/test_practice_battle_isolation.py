@@ -5,14 +5,14 @@ from functools import partial
 import sqlite3
 import unittest
 
-import global_battle_standings
-from global_combat import COMBAT_TARGET_SCHEMA
-from global_game import (
+from pwm.game import global_battle_standings
+from pwm.game.global_combat import COMBAT_TARGET_SCHEMA
+from pwm.game.global_game import (
     GlobalGameServer, PRACTICE_BATTLE_RESULT_SCHEMA, PRACTICE_BATTLE_REWARD_SCHEMA, PRACTICE_MATCH_ENTRY_SCHEMA,
     PracticeAdmission, Scene, SceneNpc,
 )
-import global_practice_battle
-from global_wire import integer, scalar_fields
+from pwm.game import global_practice_battle
+from pwm.protocol.global_wire import integer, scalar_fields
 import test_practice_admission as practice_fixture
 import test_global_game as fixture
 

@@ -8,9 +8,9 @@ from pathlib import Path
 import sqlite3
 import struct
 
-from global_game import GlobalGameServer, load_scene, record, valid_position
-from global_wire import integer, real
-from local_world import main as run_world
+from pwm.game.global_game import GlobalGameServer, load_scene, record, valid_position
+from pwm.protocol.global_wire import integer, real
+from pwm.api.local_world import main as run_world
 
 
 FORCE_POSITION = 12856

@@ -6,14 +6,14 @@ from functools import partial
 import unittest
 from unittest.mock import patch
 
-from global_combat import SHOW_DAMAGE, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL
-from global_craft import contribution_balance, save_craft_contribution
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_guild_training import parse_training
-from global_inventory import BagItem, BagProfile, MAX_ITEM_INTEGER
-from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from global_wire import integer, scalar_fields
-import local_guild
+from pwm.game.global_combat import SHOW_DAMAGE, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL
+from pwm.game.global_craft import contribution_balance, save_craft_contribution
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_guild_training import parse_training
+from pwm.game.global_inventory import BagItem, BagProfile, MAX_ITEM_INTEGER
+from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game import local_guild
 from protocol.examples import example_body
 import test_global_game as game_tests
 
@@ -268,7 +268,7 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         serve = partial(self.serve, scene, game_factory=factory, combat=combat,
                         starting_stats=game_tests.LAB_STARTING_STATS)
         now = 1_000_000_000
-        self.enterContext(patch("global_game.time_ns", side_effect=lambda: now))
+        self.enterContext(patch("pwm.game.global_game.time_ns", side_effect=lambda: now))
 
         def attack(client, hp, damage, *, actor=target, attack_skill=skill):
             """Assert the target health and damage from one committed attack.

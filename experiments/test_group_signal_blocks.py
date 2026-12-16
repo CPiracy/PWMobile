@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import test_local_guild as guild_fixture
 import test_local_party as party_fixture
-from local_world import GROUP_SIGNAL_LIMIT
+from pwm.api.local_world import GROUP_SIGNAL_LIMIT
 
 
 def frame(sample):
@@ -99,7 +99,7 @@ class GroupSignalBlockTest(unittest.TestCase):
     def test_party_and_instance_filter_independently_for_each_listener(self):
         for path in ("/world/party/signal", "/world/party/instance/signal"):
             party = self.room_fixture(party_fixture.PartyTest)
-            with self.subTest(path=path), patch("local_world.monotonic", side_effect=lambda: party.now), party.serve():
+            with self.subTest(path=path), patch("pwm.api.local_world.monotonic", side_effect=lambda: party.now), party.serve():
                 party.reach_annex("north", "west", "south")
                 party.join_party("north", "west")
                 party.join_party("north", "south")
@@ -114,7 +114,7 @@ class GroupSignalBlockTest(unittest.TestCase):
     def test_guild_signal_blocks_only_the_listener_that_blocked_the_sender(self):
         guild = self.room_fixture(guild_fixture.LocalGuildTest)
         path = "/world/guild/signal"
-        with patch("local_world.monotonic", return_value=33_000), guild.serve():
+        with patch("pwm.api.local_world.monotonic", return_value=33_000), guild.serve():
             roles = {account: guild.enter(account) for account in ("leader", "member", "candidate")}
             guild_id = guild.act("leader", "create", name="Signal Block Workshop")["guild"]["id"]
             for account in ("member", "candidate"):

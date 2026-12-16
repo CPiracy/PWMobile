@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 
-from local_world import LocalWorldServer
+from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 

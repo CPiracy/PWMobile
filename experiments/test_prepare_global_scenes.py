@@ -5,7 +5,7 @@ import struct
 from tempfile import TemporaryDirectory
 import unittest
 
-from global_game import load_scene
+from pwm.game.global_game import load_scene
 from test_inspect_poles import HEADER
 
 

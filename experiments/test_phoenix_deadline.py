@@ -6,11 +6,11 @@ from threading import Event, local
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_party import CHANGE_LEADER
-from global_phoenix import ANSWER, DESTINATION, OPEN, OPEN_PAYLOAD, RETRY_BUFFER_SECONDS, SOURCE, WINDOW_SECONDS
-from global_wire import integer, scalar_fields
-import local_party
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_party import CHANGE_LEADER
+from pwm.game.global_phoenix import ANSWER, DESTINATION, OPEN, OPEN_PAYLOAD, RETRY_BUFFER_SECONDS, SOURCE, WINDOW_SECONDS
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game import local_party
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 

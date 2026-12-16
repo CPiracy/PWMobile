@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import textwrap
 
-import global_game
+from pwm.game import global_game
 from guild_authority_fixture import GuildAuthorityHandler
 
 

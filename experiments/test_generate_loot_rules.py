@@ -8,8 +8,8 @@ import unittest
 
 from audit_loot import report
 from generate_loot_rules import build_rules, render
-from global_combat import VictoryDropPool, parse_combat
-from global_game import Scene, SceneNpc
+from pwm.game.global_combat import VictoryDropPool, parse_combat
+from pwm.game.global_game import Scene, SceneNpc
 from prepare_loot import generate, read_models, shared_pools
 
 

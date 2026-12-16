@@ -4,8 +4,8 @@ from contextlib import closing
 from functools import partial
 import unittest
 
-from global_game import GlobalGameServer
-from global_wire import integer, scalar_fields
+from pwm.game.global_game import GlobalGameServer
+from pwm.protocol.global_wire import integer, scalar_fields
 from protocol.examples import example_body
 import test_authored_meridians
 import test_global_game as fixture
@@ -23,8 +23,8 @@ class NativeRuneRankTest(unittest.TestCase):
 
     def test_exp_runes_move_to_the_owners_rune_bag_once_and_survive_restart(self):
         """Keep EXP runes out of equipment and roll back mixed stacks on a failed grant."""
-        from global_inventory import load_bag
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_inventory import load_bag
+        from pwm.game.global_item_data import backpack_from_tables
 
         ids = range(156500, 156506)
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"

@@ -5,9 +5,9 @@ from threading import Event
 from unittest import TestCase, main
 from unittest.mock import patch
 
-from global_game import GameHandler, GlobalGameServer, Scene
-from global_wire import integer, real, scalar_fields
-from local_round import ROUND_SECONDS, move_ball
+from pwm.game.global_game import GameHandler, GlobalGameServer, Scene
+from pwm.protocol.global_wire import integer, real, scalar_fields
+from pwm.game.local_round import ROUND_SECONDS, move_ball
 import test_global_game as fixture
 from test_global_game import ACCOUNTS, OTHER_KEY, SPAWN, TEST_KEY, request
 
@@ -250,7 +250,7 @@ class CujuBoardTest(TestCase):
                                 raise AssertionError('The fixture did not release its final goal')
                             return saved
 
-                        with patch('local_round.move_ball', hold_final_goal), ThreadPoolExecutor(1) as pool:
+                        with patch('pwm.game.local_round.move_ball', hold_final_goal), ThreadPoolExecutor(1) as pool:
                             pending = pool.submit(request, web.server_port, 'POST', route, token, move)
                             try:
                                 self.assertTrue(stored.wait(2))

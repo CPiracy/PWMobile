@@ -1,7 +1,7 @@
 import unittest
 
-from global_inventory import parse_bag
-from global_item_combine import item_combine_request, parse_item_combine
+from pwm.game.global_inventory import parse_bag
+from pwm.game.global_item_combine import item_combine_request, parse_item_combine
 from prepare_global_item_combine import item_combine_profile
 
 

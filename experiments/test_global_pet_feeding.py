@@ -3,9 +3,9 @@
 import sqlite3
 import unittest
 
-from global_game import PRACTICE_TAME_SCHEMA
-from global_inventory import BAG_SCHEMA
-from global_pet_feeding import PracticePetFood, feed_owned_pet
+from pwm.game.global_game import PRACTICE_TAME_SCHEMA
+from pwm.game.global_inventory import BAG_SCHEMA
+from pwm.game.global_pet_feeding import PracticePetFood, feed_owned_pet
 
 
 ROLE_ID = 17

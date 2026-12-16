@@ -3,13 +3,13 @@
 from functools import partial
 import unittest
 
-from global_costumes import (
+from pwm.game.global_costumes import (
     BLACK_COLOR, BLACK_DYE_ITEM, BROADCAST_BODY_FASHION_COLOR, BROADCAST_BODY_FASHION_VISUAL,
     CHARMING_YOUTH, CHARMING_YOUTH_BLACK_MAIN, CHARMING_YOUTH_DYE_COST, CHARMING_YOUTH_VISUAL,
     CREATE_BODY_FASHION_COLOR, CREATE_BODY_FASHION_VISUAL, DYE_COSTUME, EQUIP_COSTUME,
 )
-from global_game import GlobalGameServer
-from global_wire import integer, scalar_fields
+from pwm.game.global_game import GlobalGameServer
+from pwm.protocol.global_wire import integer, scalar_fields
 import test_global_game as fixture
 
 

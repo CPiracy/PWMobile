@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 
-import global_combat as combat
+from pwm.game import global_combat as combat
 
 
 ROOM = (40_101, 2**31)
@@ -91,7 +91,7 @@ class SharedSpawnTest(unittest.TestCase):
 
     def test_respawn_id_ranges_reserve_distinct_scene_ids_and_do_not_wrap(self):
         """Reject conflicting ranges and keep exhausted slots from reusing an ID."""
-        from global_game import Scene, SceneNpc
+        from pwm.game.global_game import Scene, SceneNpc
 
         first = 1 << 29
         scene = Scene(41, (0, 0, 0), npcs=tuple(

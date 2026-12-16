@@ -4,10 +4,10 @@ from contextlib import closing
 from functools import partial
 import unittest
 
-from global_artifacts import ArtifactPack
-from global_game import GlobalGameServer
-from global_inventory import load_bag, parse_bag
-from global_wire import blob, integer
+from pwm.game.global_artifacts import ArtifactPack
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import load_bag, parse_bag
+from pwm.protocol.global_wire import blob, integer
 from protocol.examples import example_body
 from test_global_artifacts import SYNC_CONFIG
 import test_global_game as fixture

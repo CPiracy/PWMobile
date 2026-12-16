@@ -2,7 +2,7 @@
 
 import unittest
 
-from global_experience import shares
+from pwm.game.global_experience import shares
 
 
 class ExperienceSharesTest(unittest.TestCase):

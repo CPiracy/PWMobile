@@ -7,14 +7,14 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 
-from global_auction import eligible_stack
-from global_inventory import BAG_SCHEMA, BagItem, BagProfile, add_items, load_bag, merge_stacks, split_stack
-from global_mail import claim, inbox, initialize_mail, send_player_attachment
-from global_market import (
+from pwm.game.global_auction import eligible_stack
+from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, add_items, load_bag, merge_stacks, split_stack
+from pwm.game.global_mail import claim, inbox, initialize_mail, send_player_attachment
+from pwm.game.global_market import (
     GOLD_INGOTS, MarketItem, MarketProfile, approve, cancel, close_market, initialize_market,
     load_deals, load_lots, market_for_owner, open_market, purchase, reserve,
 )
-from global_shop import BOUND_INGOTS, SILVER_COIN, WALLET_SCHEMA, save_wallet_balance, wallet_balance
+from pwm.game.global_shop import BOUND_INGOTS, SILVER_COIN, WALLET_SCHEMA, save_wallet_balance, wallet_balance
 
 
 SELLER = 1

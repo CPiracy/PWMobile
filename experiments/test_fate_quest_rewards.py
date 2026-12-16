@@ -4,9 +4,9 @@ from contextlib import closing
 from functools import partial
 import unittest
 
-from global_game import GlobalGameServer
-from global_inventory import item_message
-from global_wire import integer, scalar_fields
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import item_message
+from pwm.protocol.global_wire import integer, scalar_fields
 import test_global_game as fixture
 import test_global_practice as practice
 from test_local_world import TEST_KEY, request

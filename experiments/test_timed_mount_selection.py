@@ -3,7 +3,7 @@
 import sqlite3
 import unittest
 
-from global_mount_skins import (
+from pwm.game.global_mount_skins import (
     MountSkin,
     collect_mount_skin,
     create_mount_skin_schema,

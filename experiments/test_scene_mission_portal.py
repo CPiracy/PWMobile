@@ -8,12 +8,12 @@ import unittest
 from time import monotonic
 from unittest.mock import patch
 
-from global_game import COPY_SCENE_PROGRESS, GlobalGameServer, Scene, SceneNpc, load_scene
-from global_jump import departure_supported
-from global_missions import MissionArea
-from global_phoenix import DESTINATION, SOURCE
-from global_wire import blob, integer, scalar_fields
-from inspect_poles import PoleGrid
+from pwm.game.global_game import COPY_SCENE_PROGRESS, GlobalGameServer, Scene, SceneNpc, load_scene
+from pwm.game.global_jump import departure_supported
+from pwm.game.global_missions import MissionArea
+from pwm.game.global_phoenix import DESTINATION, SOURCE
+from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 
@@ -432,7 +432,7 @@ class SceneMissionPortalTest(unittest.TestCase):
         expected = ((scene_class, 1, *lower), [(first, 3), (second, 3)], [(reward, 1)])
         serve = partial(self.serve, scene, quest=quests, bag=bag,
                         game_factory=partial(GlobalGameServer, scene_players=True))
-        with (patch("global_game.monotonic", lambda: now), serve() as (web, game),
+        with (patch("pwm.game.global_game.monotonic", lambda: now), serve() as (web, game),
               self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
               closing(web.connect()) as database):
             self.take(client, 10003)

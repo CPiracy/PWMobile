@@ -6,14 +6,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from global_depot import (
+from pwm.game.global_depot import (
     DEPOT_FLAGS_SCHEMA, DEPOT_SCHEMA, DepotProfile, depot_flags_message, depot_from_tables, load_depot,
     move_quick_depot, set_depot_flag,
 )
-from global_game import GameHandler
+from pwm.game.global_game import GameHandler
 from protocol.examples import example_body
-from global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
-from global_wire import integer, transform
+from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
+from pwm.protocol.global_wire import integer, transform
 
 
 class QuickDepotTest(unittest.TestCase):
@@ -152,7 +152,7 @@ class QuickDepotTest(unittest.TestCase):
         handler.publish_depot_slot = Mock()
         role_query = "SELECT 10 AS level FROM (SELECT character_id AS id FROM global_roles) c WHERE ? = 'local'"
 
-        with patch("global_game.ROLE_COLUMNS", role_query):
+        with patch("pwm.game.global_game.ROLE_COLUMNS", role_query):
             depot = handler.server.depot
             for unavailable in (None, DepotProfile(2, self.depot.storable_items, {})):
                 handler.server.depot = unavailable

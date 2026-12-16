@@ -5,10 +5,10 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
-from global_inventory import BAG_SCHEMA
-from global_game import PRACTICE_TAME_SCHEMA
-from local_campaign import CONTENT, learn_practice_pet_skill, practice_pet_skill_view
-from local_rules import RuleError
+from pwm.game.global_inventory import BAG_SCHEMA
+from pwm.game.global_game import PRACTICE_TAME_SCHEMA
+from pwm.game.local_campaign import CONTENT, learn_practice_pet_skill, practice_pet_skill_view
+from pwm.game.local_rules import RuleError
 
 
 OWNER_ID = 41

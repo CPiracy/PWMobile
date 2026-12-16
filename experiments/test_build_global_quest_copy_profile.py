@@ -8,8 +8,8 @@ import tempfile
 import unittest
 
 import build_global_quest_reward_profile as builder
-from global_game import load_scene
-from global_missions import parse_missions
+from pwm.game.global_game import load_scene
+from pwm.game.global_missions import parse_missions
 from verify_cdn_cache import CATALOGS
 
 

@@ -5,8 +5,8 @@ import argparse
 import json
 from pathlib import Path
 
-from global_exchange import HERO_OFFER, STONE_OFFERS, parse_exchange
-from global_item_data import backpack_from_tables, read_selected_rows, require_rows
+from pwm.game.global_exchange import HERO_OFFER, STONE_OFFERS, parse_exchange
+from pwm.game.global_item_data import backpack_from_tables, read_selected_rows, require_rows
 
 
 ROW_REQUIREMENTS = {

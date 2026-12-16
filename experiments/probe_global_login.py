@@ -14,11 +14,11 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic
 
-from global_wire import (
+from pwm.protocol.global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, creation_result,
     load_send_mask, read_frame, scalar_fields, send_frame, transform, varint, xor_with_mask,
 )
-from local_world import LocalWorldServer
+from pwm.api.local_world import LocalWorldServer
 
 
 def report(event, **details):

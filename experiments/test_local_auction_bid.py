@@ -2,14 +2,14 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
-import local_guild
-from global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, add_items, load_bag, parse_bag
-from global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
-from local_auction_bid import (
+from pwm.game import local_guild
+from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, add_items, load_bag, parse_bag
+from pwm.game.global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
+from pwm.game.local_auction_bid import (
     BID_CREDIT_CURRENCY, MAX_BID_CREDITS, active_world_item_lots, advance_event_rewards, close_bid_lot, create_bid_lot,
     create_event_reward, event_payouts, initialize, place_bid, read_bid_lot, sale_history,
 )
-from local_rules import RuleError
+from pwm.game.local_rules import RuleError
 
 
 class LocalAuctionBidTest(unittest.TestCase):
@@ -159,7 +159,7 @@ class LocalAuctionBidTest(unittest.TestCase):
             self.database.execute("INSERT INTO global_roles VALUES (4), (5), (6)")
             stack = add_items(self.database, 1, bag, item, 1)[0]
         participants = [1, 4, 5, 6]
-        with patch("local_auction_bid.membership", return_value={"id": 9}):
+        with patch("pwm.game.local_auction_bid.membership", return_value={"id": 9}):
             lot = create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid,
                                  guild_only=True, event_participants=participants)
             place_bid(self.database, lot, 3, 100, lambda: 160, initial=0, bag=bag)
@@ -177,7 +177,7 @@ class LocalAuctionBidTest(unittest.TestCase):
         with self.database:
             save_wallet_balance(self.database, 6, BID_CREDIT_CURRENCY, 0)
         before = tuple(self.database.iterdump())
-        with patch("local_auction_bid.add_items", return_value=None):
+        with patch("pwm.game.local_auction_bid.add_items", return_value=None):
             with self.assertRaisesRegex(RuleError, "auction_bid_delivery_no_space"):
                 settle()
         self.assertEqual(tuple(self.database.iterdump()), before)
@@ -248,7 +248,7 @@ class LocalAuctionBidTest(unittest.TestCase):
             close_bid_lot(self.database, lot, lambda: 15000, initial=0, viewer_id=3, bag=self.bag)
         self.assertEqual(tuple(self.database.iterdump()), before)
         self.database.execute("DROP TRIGGER skip_share_update")
-        with patch("local_auction_bid.sample", return_value=[2]):
+        with patch("pwm.game.local_auction_bid.sample", return_value=[2]):
             self.assertTrue(close_bid_lot(self.database, lot, lambda: 15000, initial=0, viewer_id=3, bag=self.bag))
         reopened = sqlite3.connect(":memory:")
         self.addCleanup(reopened.close)
@@ -376,7 +376,7 @@ class LocalAuctionBidTest(unittest.TestCase):
     def test_calendar_edits_do_not_move_a_scheduled_public_round(self):
         self.prepare_storage()
         lot = self.reward()
-        with patch("global_world_time.DAY_START_HOUR", 6), self.database:
+        with patch("pwm.game.global_world_time.DAY_START_HOUR", 6), self.database:
             self.database.execute("BEGIN IMMEDIATE")
             advance_event_rewards(self.database, 14400)
             self.assertEqual(read_bid_lot(self.database, lot)["expires_at"], 15000)
@@ -405,7 +405,7 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.database.execute(BAG_SCHEMA)
         self.bag = parse_bag({"slots": 1, "items": {"820702": {"bound": False, "max_stack": 1}}})
         lot = self.reward()
-        with patch("local_auction_bid.membership", return_value={"id": 9}):
+        with patch("pwm.game.local_auction_bid.membership", return_value={"id": 9}):
             place_bid(self.database, lot, 1, 50, lambda: 160, initial=100, bag=self.bag)
         self.assertTrue(close_bid_lot(self.database, lot, lambda: 200, initial=100, viewer_id=1, bag=self.bag))
         self.assertEqual(read_bid_lot(self.database, lot)["closure"], "sold")
@@ -417,7 +417,7 @@ class LocalAuctionBidTest(unittest.TestCase):
         with self.database:
             stack = add_items(self.database, 1, bag, 71, 1)[0]
         before = tuple(self.database.iterdump())
-        with patch("local_auction_bid.membership", return_value={"id": 9}):
+        with patch("pwm.game.local_auction_bid.membership", return_value={"id": 9}):
             for roles in ([], [1, 1], [True], [999]):
                 with self.subTest(roles=roles), self.assertRaises(RuleError):
                     create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid,

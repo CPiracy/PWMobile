@@ -2,7 +2,7 @@
 
 Run these commands from this directory in a source checkout with
 [uv](https://docs.astral.sh/uv/getting-started/installation/) installed.
-The server still loads modules from `../experiments`. The wheel alone cannot start a world.
+Run `uv build` to create a standalone wheel. After installation, replace `uv run --locked pwm` with `pwm` in the examples below.
 
 ## Quick start
 

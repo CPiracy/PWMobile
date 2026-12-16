@@ -2,10 +2,10 @@ from contextlib import closing
 import sqlite3
 import unittest
 
-from global_auction import BUYOUT_SCHEMA, LOT_GUID_BASE, SCHEMA, buy_out, sale_history
-from global_mail import inbox, initialize_mail
-from global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
-from local_rules import RuleError
+from pwm.game.global_auction import BUYOUT_SCHEMA, LOT_GUID_BASE, SCHEMA, buy_out, sale_history
+from pwm.game.global_mail import inbox, initialize_mail
+from pwm.game.global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
+from pwm.game.local_rules import RuleError
 
 
 class GlobalAuctionTest(unittest.TestCase):

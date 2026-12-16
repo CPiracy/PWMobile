@@ -1,11 +1,11 @@
 import unittest
 
-from global_market import Lot, Market, MarketProfile
-from global_market_wire import (
+from pwm.game.global_market import Lot, Market, MarketProfile
+from pwm.protocol.global_market_wire import (
     BUY_MARKET_ITEM, CLOSE_MARKET, GET_MARKET, OPEN_MARKET, RESERVE_MARKET_ITEM, RETURN_MARKET_ITEM,
     closed_market_message, market_arguments, market_lot_message, own_market_message, public_market_message,
 )
-from global_wire import blob, integer, scalar_fields
+from pwm.protocol.global_wire import blob, integer, scalar_fields
 from protocol.examples import example_body
 
 

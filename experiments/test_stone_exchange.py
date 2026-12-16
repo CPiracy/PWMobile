@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import patch
 
 from audit_loot import report
-from global_exchange import create_exchange_schema, parse_exchange
-from global_inventory import BagItem, BagProfile, load_bag
-from global_shop import BOUNTY_ORDERS, HONOR_COIN
-from global_wire import integer, scalar_fields
+from pwm.game.global_exchange import create_exchange_schema, parse_exchange
+from pwm.game.global_inventory import BagItem, BagProfile, load_bag
+from pwm.game.global_shop import BOUNTY_ORDERS, HONOR_COIN
+from pwm.protocol.global_wire import integer, scalar_fields
 import test_global_game as fixture
 import test_global_practice as practice
 
@@ -101,7 +101,7 @@ class StoneExchangeTest(unittest.TestCase):
             self.assertEqual(tuple(db.iterdump()), before)
 
     def test_posters_and_honor_pay_for_different_offers_and_reset_independently(self):
-        with patch("global_game.time", return_value=1796572800 - 1) as clock:
+        with patch("pwm.game.global_game.time", return_value=1796572800 - 1) as clock:
             for restored in (False, True):
                 with (self.serve(bag=BAG, quest=MISSION, exchange=PROFILE, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
                       self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):

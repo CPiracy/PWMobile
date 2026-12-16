@@ -4,8 +4,8 @@ from contextlib import closing
 import sqlite3
 import unittest
 
-import local_round
-from local_rules import RuleError
+from pwm.game import local_round
+from pwm.game.local_rules import RuleError
 
 
 FIRST = (3, 5, 1)

@@ -4,8 +4,8 @@ from functools import partial
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from local_campaign import CONTENT
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.local_campaign import CONTENT
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 from test_global_game import TEST_KEY, integer, scalar_fields

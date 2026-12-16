@@ -4,9 +4,9 @@ from contextlib import closing
 from functools import partial
 import unittest
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_solo_floor import Door, SoloFloor
-from global_wire import integer, scalar_fields
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_solo_floor import Door, SoloFloor
+from pwm.protocol.global_wire import integer, scalar_fields
 from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice

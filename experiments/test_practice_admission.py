@@ -5,8 +5,8 @@ from functools import partial
 import sqlite3
 import unittest
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_wire import integer, scalar_fields
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.protocol.global_wire import integer, scalar_fields
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 

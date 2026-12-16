@@ -5,11 +5,11 @@ import sqlite3
 import tempfile
 import unittest
 
-import global_fate_charms
-import global_fate_presets
-from global_depot import (ACCOUNT_STORAGE_SCHEMA, DEPOT_SCHEMA, DepotProfile, load_depot, load_shared_storage,
+from pwm.game import global_fate_charms
+from pwm.game import global_fate_presets
+from pwm.game.global_depot import (ACCOUNT_STORAGE_SCHEMA, DEPOT_SCHEMA, DepotProfile, load_depot, load_shared_storage,
                           move_depot, move_shared_storage)
-from global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag
+from pwm.game.global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag
 
 
 def prepare_database(path):

@@ -4,10 +4,10 @@ from contextlib import closing
 from functools import partial
 import unittest
 
-from global_depot import DepotProfile, load_depot
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_inventory import item_message, load_bag
-from global_wire import integer, scalar_fields
+from pwm.game.global_depot import DepotProfile, load_depot
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_inventory import item_message, load_bag
+from pwm.protocol.global_wire import integer, scalar_fields
 from protocol.examples import example_body
 import test_global_game as fixture
 

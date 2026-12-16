@@ -6,10 +6,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-import global_auction
-from global_combat import practice_skill_upgrade_argument
-from global_homestead import requested_home_function
-from global_inventory import backpack_sort_request
+from pwm.game import global_auction
+from pwm.game.global_combat import practice_skill_upgrade_argument
+from pwm.game.global_homestead import requested_home_function
+from pwm.game.global_inventory import backpack_sort_request
 from protocol.examples import example_body
 from command_coverage import (
     client_commands, dispatch_sites, evidence_counts, inventory, literal_response_checks, literal_sends, validate_directions,

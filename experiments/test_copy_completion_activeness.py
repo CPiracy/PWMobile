@@ -6,11 +6,11 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from global_activeness import ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_missions import COMPLETED
-from global_wire import integer, scalar_fields
-from inspect_poles import PoleGrid
+from pwm.game.global_activeness import ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_missions import COMPLETED
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 
@@ -80,7 +80,7 @@ class CopyCompletionActivenessTest(unittest.TestCase):
             with serve(activeness=invalid_calendar):
                 self.fail("An unknown mission was accepted as an Activeness objective")
 
-        with (patch("global_game.time", lambda: wall), patch("global_game.time_ns", lambda: attack_clock),
+        with (patch("pwm.game.global_game.time", lambda: wall), patch("pwm.game.global_game.time_ns", lambda: attack_clock),
               serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
             web.clock = lambda: wall
             self.take(client, 10003)
@@ -110,7 +110,7 @@ class CopyCompletionActivenessTest(unittest.TestCase):
 
         wall += 5
         for already_claimed in (False, True):
-            with (patch("global_game.time", lambda: wall), serve() as (web, game),
+            with (patch("pwm.game.global_game.time", lambda: wall), serve() as (web, game),
                   self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
                 web.clock = lambda: wall
                 self.take(client, 10003)

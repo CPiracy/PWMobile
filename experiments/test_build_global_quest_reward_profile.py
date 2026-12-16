@@ -1,7 +1,7 @@
 import unittest
 
 from build_global_quest_reward_profile import quest_profile_with_rewards
-from global_missions import parse_missions
+from pwm.game.global_missions import parse_missions
 
 
 def quest(mission_id):

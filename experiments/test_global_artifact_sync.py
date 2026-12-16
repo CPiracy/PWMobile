@@ -5,10 +5,10 @@ from dataclasses import replace
 from functools import partial
 import unittest
 
-from global_game import GlobalGameServer
-from global_inventory import parse_bag
-from global_wire import integer, scalar_fields
-from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import parse_bag
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 import test_global_artifacts as equipment
 import test_global_practice as practice_fixture
 

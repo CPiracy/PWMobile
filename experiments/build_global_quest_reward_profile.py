@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_missions import parse_mission, parse_missions
+from pwm.game.global_missions import parse_mission, parse_missions
 from inspect_dungeon_catalog import poles_reference, read_table
 from inspect_map_destinations import table_xyz
 from prepare_global_scenes import TABLE_SHA256, poles_catalog, read_catalog_pole

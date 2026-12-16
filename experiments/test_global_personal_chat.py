@@ -1,6 +1,6 @@
 import unittest
 
-from global_personal_chat import personal_chat_delivery, personal_chat_request
+from pwm.game.global_personal_chat import personal_chat_delivery, personal_chat_request
 
 
 TEXT = "Привет"
@@ -10,7 +10,7 @@ REQUEST = bytes.fromhex(f"0a 0c {TEXT_BYTES} 10 87 80 80 80 10")
 
 class GlobalPersonalChatTest(unittest.TestCase):
     def test_tell_chat_checks_the_channel_and_typed_recipient_fields(self):
-        from global_personal_chat import tell_chat_request
+        from pwm.game.global_personal_chat import tell_chat_request
 
         tell = bytes.fromhex(f"0a 0c {TEXT_BYTES} 10 09 28 87 80 80 80 10 32 04 4c 61 62 42")
         self.assertEqual(tell_chat_request(tell), (4294967303, TEXT))

@@ -8,8 +8,8 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from local_campaign import CONTENT
-from local_world import LocalWorldServer
+from pwm.game.local_campaign import CONTENT
+from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
@@ -836,7 +836,7 @@ class LocalGuildTest(unittest.TestCase):
         empty = {"enabled": False, "samples": []}
         ready = empty | enable
         sample = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
-        with patch("local_world.monotonic", return_value=2_000), self.serve():
+        with patch("pwm.api.local_world.monotonic", return_value=2_000), self.serve():
             roles = {account: self.enter(account) for account in ACCOUNTS}
             guild_id = self.act("leader", "create", name="Aster Workshop")["guild"]["id"]
             self.act("outsider", "create", name="Cairn Studio")
@@ -887,7 +887,7 @@ class LocalGuildTest(unittest.TestCase):
         silent = {"enabled": False, "samples": []}
         ready = {"enabled": True, "samples": []}
         tone = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
-        with patch("local_world.monotonic", return_value=2_000), self.serve():
+        with patch("pwm.api.local_world.monotonic", return_value=2_000), self.serve():
             leader = self.enter("leader")
             member = self.enter("member")
             guild = self.act("leader", "create", name="Aster Workshop")["guild"]
@@ -897,7 +897,7 @@ class LocalGuildTest(unittest.TestCase):
             self.call("POST", path, self.tokens["member"], listen)
             self.call("POST", path, self.tokens["leader"], tone, status=201)
 
-        with patch("local_world.monotonic", return_value=2_000), self.serve():
+        with patch("pwm.api.local_world.monotonic", return_value=2_000), self.serve():
             for account, role in (("leader", leader), ("member", member)):
                 self.enter(account, role)
                 self.assertEqual(self.guild(account)["guild"]["id"], guild["id"])

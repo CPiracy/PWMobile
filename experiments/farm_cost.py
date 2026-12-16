@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 
-from global_combat import VictoryDropPool
+from pwm.game.global_combat import VictoryDropPool
 from prepare_loot import shared_pools
 
 

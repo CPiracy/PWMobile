@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_craft import Byproduct, COOKING, HERB_GATHERING, PRODUCT_DRUG
-from global_inventory import positive_item_integer
-from global_item_data import read_selected_rows, require_rows
+from pwm.game.global_craft import Byproduct, COOKING, HERB_GATHERING, PRODUCT_DRUG
+from pwm.game.global_inventory import positive_item_integer
+from pwm.game.global_item_data import read_selected_rows, require_rows
 from inspect_dungeon_catalog import read_table
 
 

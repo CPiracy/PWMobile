@@ -4,9 +4,9 @@ from contextlib import closing
 import sqlite3
 import unittest
 
-import global_battle_standings as standings
-from local_round import configure_seasons
-from global_game import PracticeArmy, PracticeBattle, Scene
+from pwm.game import global_battle_standings as standings
+from pwm.game.local_round import configure_seasons
+from pwm.game.global_game import PracticeArmy, PracticeBattle, Scene
 
 
 class ArmyStandingsTest(unittest.TestCase):

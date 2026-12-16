@@ -7,10 +7,10 @@ from threading import Barrier
 import unittest
 from unittest.mock import patch
 
-import local_party
+from pwm.game import local_party
 
-from global_game import GlobalGameServer, Scene
-from global_wire import integer, real, scalar_fields
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.protocol.global_wire import integer, real, scalar_fields
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 from test_local_world import request
@@ -190,7 +190,7 @@ class CujuRoundRoutingTest(unittest.TestCase):
     def test_deadline_is_checked_again_after_waiting_for_the_write_transaction(self):
         """Keep both parties in the lobby if waiting for storage exhausts the signup."""
         web, _, _, players = self.trios()
-        with patch("global_party_matches.monotonic", side_effect=[100, 219, 220]):
+        with patch("pwm.game.global_party_matches.monotonic", side_effect=[100, 219, 220]):
             for slot in (0, 3):
                 players[slot].send(10120)
                 self.assertNotIn(10954, dict(self.replies(players[slot])))

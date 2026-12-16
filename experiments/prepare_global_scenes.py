@@ -9,8 +9,8 @@ import json
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from global_game import Scene
-from inspect_poles import PoleGrid
+from pwm.game.global_game import Scene
+from pwm.game.navigation import PoleGrid
 from verify_cdn_cache import CATALOGS, index_entries
 
 

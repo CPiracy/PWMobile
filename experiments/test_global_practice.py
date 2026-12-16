@@ -7,10 +7,10 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer
-from global_inventory import BagItem, BagProfile, load_bag
-from global_practice import Breakthrough, ensure_practice_schema, node_rank, parse_nodes
-from global_wire import blob, integer, scalar_fields
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import BagItem, BagProfile, load_bag
+from pwm.game.global_practice import Breakthrough, ensure_practice_schema, node_rank, parse_nodes
+from pwm.protocol.global_wire import blob, integer, scalar_fields
 import test_global_game as fixture
 
 
@@ -487,7 +487,7 @@ class GlobalPracticeTest(unittest.TestCase):
                     self.assertEqual(tuple(db.iterdump()), before)
                     with db:
                         db.execute("UPDATE global_missions SET stage=3 WHERE character_id=? AND mission_id=4212", (role,))
-                    with patch("global_practice.randrange", return_value=60):
+                    with patch("pwm.game.global_practice.randrange", return_value=60):
                         client.send(10393, stage)
                         self.assertEqual(self.replies(client), [(10481, state(0))])
                     self.assertEqual(charge(), state(60))
@@ -565,7 +565,7 @@ class GlobalPracticeTest(unittest.TestCase):
                     self.assertEqual(send(10894, uses[2076]), {})
                     self.assertEqual(send(10393, integer(1, 3)), {})
                     self.assertEqual(send(10894, uses[2075])[10481], state(2, chance=100))
-                    with patch("global_practice.choice", side_effect=lambda candidates: candidates[-1]):
+                    with patch("pwm.game.global_practice.choice", side_effect=lambda candidates: candidates[-1]):
                         result = send(10393, integer(1, 2))
                     self.assertEqual(result[10481], state(2, completed=True) + state(3))
                     self.assertEqual(result[12955], integer(1, 2) + integer(2, 2) + integer(3, 0) + integer(4, NODE))

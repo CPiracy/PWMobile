@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from inspect_poles import PoleGrid, read_poles
+from pwm.game.navigation import PoleGrid, read_poles
 
 
 HEADER = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 18.0, 2, 1)

@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_depot import DEFAULT_DEPOT_SLOTS, DepotProfile
+from pwm.game.global_depot import DEFAULT_DEPOT_SLOTS, DepotProfile
 from inspect_dungeon_catalog import read_table
 
 

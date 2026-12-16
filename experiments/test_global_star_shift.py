@@ -5,8 +5,8 @@ from functools import partial
 import unittest
 from unittest.mock import patch
 
-from global_game import GameHandler, GlobalGameServer
-from global_wire import integer
+from pwm.game.global_game import GameHandler, GlobalGameServer
+from pwm.protocol.global_wire import integer
 import test_global_constellation as constellation
 
 

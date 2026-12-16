@@ -6,8 +6,8 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from local_campaign import CONTENT
-from local_world import LocalWorldServer
+from pwm.game.local_campaign import CONTENT
+from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 

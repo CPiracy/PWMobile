@@ -1,10 +1,10 @@
 import sqlite3
 import unittest
 
-import global_mail
-from global_inventory import BAG_SCHEMA, load_bag, parse_bag
-from global_shop import BOUND_INGOTS, MAX_BALANCE, WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
-from global_wire import scalar_fields
+from pwm.game import global_mail
+from pwm.game.global_inventory import BAG_SCHEMA, load_bag, parse_bag
+from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
+from pwm.protocol.global_wire import scalar_fields
 
 
 class MailStateTest(unittest.TestCase):

@@ -10,14 +10,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from global_game import GameHandler, GlobalGameServer, Scene
-from global_inventory import UPDATE_ITEM, parse_bag
-from global_mount_skins import (
+from pwm.game.global_game import GameHandler, GlobalGameServer, Scene
+from pwm.game.global_inventory import UPDATE_ITEM, parse_bag
+from pwm.game.global_mount_skins import (
     FASHION_ADD, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA, NO_MOUNT, MountSkin,
     collect_mount_skin, mount_collected, mount_data,
 )
-from global_wire import integer, scalar_fields
-from local_world import LocalWorldServer
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.api.local_world import LocalWorldServer
 
 
 ITEM_ID = 700101

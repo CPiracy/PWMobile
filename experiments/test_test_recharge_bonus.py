@@ -7,9 +7,9 @@ from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
 import unittest
 
-from global_game import GlobalGameServer, Scene
-from global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
-from local_world import LocalWorldServer
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
+from pwm.api.local_world import LocalWorldServer
 from test_local_world import request
 
 

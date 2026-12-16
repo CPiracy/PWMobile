@@ -6,16 +6,16 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-import global_auction as auction
-import global_market as market
-import local_auction_bid as bid
-from global_equipment import (
+from pwm.game import global_auction as auction
+from pwm.game import global_market as market
+from pwm.game import local_auction_bid as bid
+from pwm.game.global_equipment import (
     EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, load_equipped_container, move_container_stack, move_equipment,
 )
-from global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag
-from global_mail import claim, inbox, initialize_mail, send_player_attachment
-from global_shop import SILVER_COIN, WALLET_SCHEMA, YUANBAO, save_wallet_balance
-from local_rules import RuleError
+from pwm.game.global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag
+from pwm.game.global_mail import claim, inbox, initialize_mail, send_player_attachment
+from pwm.game.global_shop import SILVER_COIN, WALLET_SCHEMA, YUANBAO, save_wallet_balance
+from pwm.game.local_rules import RuleError
 
 
 SACK = 36224

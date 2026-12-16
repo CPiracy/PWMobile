@@ -3,8 +3,8 @@ import tempfile
 import unittest
 
 from build_global_craft_profile import craft_profile, rank_profile
-from global_craft import parse_craft
-from global_inventory import parse_bag
+from pwm.game.global_craft import parse_craft
+from pwm.game.global_inventory import parse_bag
 
 
 class GlobalCraftProfileTest(unittest.TestCase):

@@ -5,12 +5,12 @@ from functools import partial
 import struct
 import unittest
 
-from global_game import GlobalGameServer, PracticeAdmission, Scene, SceneNpc
-from global_wire import integer, scalar_fields
-import global_battle_standings
-import local_guild
-import local_party
-from local_round import configure_seasons
+from pwm.game.global_game import GlobalGameServer, PracticeAdmission, Scene, SceneNpc
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game import global_battle_standings
+from pwm.game import local_guild
+from pwm.game import local_party
+from pwm.game.local_round import configure_seasons
 from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice

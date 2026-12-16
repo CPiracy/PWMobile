@@ -63,7 +63,7 @@ class GroupAudioDeliveryTest(unittest.TestCase):
         party_accounts = party_tests.ACCOUNTS | {"east": "fourth-group-audio-delivery-test-account-key"}
         party.now = 2_000
 
-        with patch("local_world.monotonic", side_effect=lambda: party.now), party.serve(accounts=party_accounts):
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: party.now), party.serve(accounts=party_accounts):
             for account in party_accounts:
                 party.enter(account)
             party.join_party("north", "west")
@@ -85,7 +85,7 @@ class GroupAudioDeliveryTest(unittest.TestCase):
                                     party_roles)
 
         guild = self.guild_fixture()
-        with patch("local_world.monotonic", return_value=33_000), guild.serve():
+        with patch("pwm.api.local_world.monotonic", return_value=33_000), guild.serve():
             roles = {account: guild.enter(account) for account in guild_tests.ACCOUNTS}
             first = guild.act("leader", "create", name="Workshop")["guild"]
             for account in ("member", "candidate"):

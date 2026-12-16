@@ -5,8 +5,8 @@ import argparse
 import json
 from pathlib import Path
 
-from global_item_data import backpack_from_tables, read_selected_rows, require_rows
-from global_mall import parse_mall
+from pwm.game.global_item_data import backpack_from_tables, read_selected_rows, require_rows
+from pwm.game.global_mall import parse_mall
 
 
 SUPPORTED_SUBTABS = {(2, 9), (3, 0), (3, 2), (5, -1)}

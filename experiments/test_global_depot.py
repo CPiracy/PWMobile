@@ -3,11 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from global_depot import (
+from pwm.game.global_depot import (
     DEPOT_SCHEMA, DepotProfile, depot_from_tables, depot_item_guid, load_depot, move_depot,
 )
-from global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, Stack, add_items, load_bag
-from global_wire import blob, integer
+from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, Stack, add_items, load_bag
+from pwm.protocol.global_wire import blob, integer
 
 
 class GlobalDepotTest(unittest.TestCase):

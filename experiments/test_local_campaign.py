@@ -9,10 +9,10 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_inventory import add_items
-from local_campaign import CONTENT
-from local_world import LocalWorldServer
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_inventory import add_items
+from pwm.game.local_campaign import CONTENT
+from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import together
 from test_local_world import TEST_KEY, request
 
@@ -1594,7 +1594,7 @@ class CampaignTest(unittest.TestCase):
 
     def test_companion_dismissal_survives_profile_switch_for_second_role(self):
         """Restore each role's own companion only in the matching profile."""
-        from local_campaign import COMPANION
+        from pwm.game.local_campaign import COMPANION
 
         scout, shoal = "field-scout", "shoal-guide"
         with self.serve():
@@ -1612,7 +1612,7 @@ class CampaignTest(unittest.TestCase):
                     WHERE character_id = ?
                 """, (second,))
 
-        shoal_profile = patch("local_campaign.COMPANION", COMPANION | {"id": shoal})
+        shoal_profile = patch("pwm.game.local_campaign.COMPANION", COMPANION | {"id": shoal})
         with shoal_profile, self.serve():
             unclaimed = COMPANION | {"id": shoal, "claimable": True, "owned": False, "active": False}
             self.assertEqual(self.enter(second)["companion"], unclaimed)
@@ -1638,7 +1638,7 @@ class CampaignTest(unittest.TestCase):
 
     def test_saved_companion_skill_only_applies_to_its_original_profile(self):
         """Keep a learned skill dormant for a different configured companion."""
-        from local_campaign import COMPANION
+        from pwm.game.local_campaign import COMPANION
 
         with self.serve():
             owner = self.create("Profile Reader")
@@ -1652,7 +1652,7 @@ class CampaignTest(unittest.TestCase):
             learned = self.command("learn_companion_skill", "fern-fieldbook")["companion_progress"]
             self.assertEqual(learned["gather_reach"], 2)
 
-        with patch("local_campaign.COMPANION", COMPANION | {"id": "shoal-guide"}), self.serve():
+        with patch("pwm.game.local_campaign.COMPANION", COMPANION | {"id": "shoal-guide"}), self.serve():
             self.enter(owner)
             self.command("claim_companion", "shoal-guide")
             switched = self.command("summon_companion", "shoal-guide")
@@ -1666,7 +1666,7 @@ class CampaignTest(unittest.TestCase):
 
     def test_companion_training_ranks_are_independent_by_profile_and_role(self):
         """Keep earned and legacy ranks on their own companions across restarts."""
-        from local_campaign import COMPANION
+        from pwm.game.local_campaign import COMPANION
 
         scout, shoal = "field-scout", "shoal-guide"
         first = {"rank": 1, "gather_reach": 1}
@@ -1701,7 +1701,7 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(trained["companion_progress"], second)
             self.assertEqual(trained["items"]["fiber"], 1)
 
-        shoal_profile = patch("local_campaign.COMPANION", COMPANION | {"id": shoal})
+        shoal_profile = patch("pwm.game.local_campaign.COMPANION", COMPANION | {"id": shoal})
         with shoal_profile, self.serve():
             for role in (legacy, owner):
                 self.enter(role)
@@ -1728,7 +1728,7 @@ class CampaignTest(unittest.TestCase):
 
     def test_companion_skill_slots_are_independent_across_profiles(self):
         """Learn a compatible skill while another profile's saved skill is dormant."""
-        from local_campaign import COMPANION
+        from pwm.game.local_campaign import COMPANION
 
         scout_skill = {"id": "fern-sense", "slot": "fieldcraft", "gather_reach_bonus": 1}
         with self.serve():
@@ -1749,7 +1749,7 @@ class CampaignTest(unittest.TestCase):
 
         scout_progress = {"rank": 1, "gather_reach": 2, "skill": {"id": "fern-sense", "slot": "fieldcraft"}}
         shoal_progress = {"rank": 1, "gather_reach": 2, "skill": {"id": "shoal-sense", "slot": "fieldcraft"}}
-        shoal_profile = patch("local_campaign.COMPANION", COMPANION | {"id": "shoal-guide"})
+        shoal_profile = patch("pwm.game.local_campaign.COMPANION", COMPANION | {"id": "shoal-guide"})
         with shoal_profile, self.serve():
             for owner in owners:
                 with self.subTest(owner=owner):

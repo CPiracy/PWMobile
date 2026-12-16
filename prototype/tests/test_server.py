@@ -16,12 +16,22 @@ from pwm import cli
 
 def test_start_preserves_server_options(monkeypatch, tmp_path):
     """Pass the database, HTTP port and additional listener arguments unchanged."""
-    args = []
-    monkeypatch.setattr(cli, "start_world", lambda options, **kwargs: args.extend(options))
-    path = str(tmp_path / "test world.db")
-    result = CliRunner().invoke(cli.app, ["--database", path, "--api-port", "0", "--", "--party-follow"])
+    from unittest.mock import Mock
+
+    start = Mock()
+    monkeypatch.setattr(cli, "start_world", start)
+    path = tmp_path / "test world.db"
+    result = CliRunner().invoke(cli.app, ["--database", str(path), "--api-port", "0", "--", "--party-follow"])
     assert result.exit_code == 0, result.output
-    assert args == ["--party-follow", "--state", path, "--port", "0"]
+    start.assert_called_once_with(
+        ["--party-follow"],
+        database=path,
+        api_port=0,
+        game_port=None,
+        allow_registration=False,
+        cdn_root=None,
+        cdn_port=None,
+    )
 
 
 @pytest.mark.parametrize("port", ["--api-port", "--game-port", "--cdn-port"])

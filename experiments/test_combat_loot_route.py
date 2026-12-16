@@ -8,9 +8,9 @@ from threading import Barrier
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_inventory import BagItem, BagProfile
-from global_wire import integer, scalar_fields
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_inventory import BagItem, BagProfile
+from pwm.protocol.global_wire import integer, scalar_fields
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 
@@ -82,7 +82,7 @@ class CombatLootRouteTest(unittest.TestCase):
             attributes = responses(packets, 12432)
             self.assertEqual([fields[9] for fields in attributes if fields.get(1) == role and 9 in fields], [expected])
 
-        with (patch("local_world.time", lambda: now), patch("global_game.time_ns", lambda: now * 1_000_000_000),
+        with (patch("pwm.api.local_world.time", lambda: now), patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
               serve() as (web, game), ExitStack() as stack):
             players = enter(stack, keys)
             roles, clients = zip(*players, strict=True)
@@ -125,7 +125,7 @@ class CombatLootRouteTest(unittest.TestCase):
             self.assertEqual((drop[2], drop[3], drop[7], drop[8]), (owner, item, 1, 2))
             self.assertEqual(tuple(struct.unpack("<f", drop[field])[0] for field in (4, 5, 6)), position)
 
-        with (patch("local_world.time", lambda: now), serve() as (web, game), ExitStack() as stack):
+        with (patch("pwm.api.local_world.time", lambda: now), serve() as (web, game), ExitStack() as stack):
             now += 1
             players = enter(stack, keys, roles)
             for role, client in players:
@@ -147,7 +147,7 @@ class CombatLootRouteTest(unittest.TestCase):
             self.assertGreater(stack_item.pop(2), 0)
             self.assertEqual(stack_item, {1: item, 3: 1, 4: 2})
 
-        with (patch("local_world.time", lambda: now), serve() as (web, game), ExitStack() as stack):
+        with (patch("pwm.api.local_world.time", lambda: now), serve() as (web, game), ExitStack() as stack):
             for role, client in enter(stack, keys, roles):
                 restored = self.replies(client)
                 verify_experience(restored, role, experience[role])

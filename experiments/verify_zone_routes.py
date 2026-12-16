@@ -8,9 +8,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_wire import integer, scalar_fields
-from inspect_poles import PoleGrid
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game.navigation import PoleGrid
 from zone_route_matrix import LAYERS, REPLAY_ROUTES
 from protocol.examples import example_body
 import test_global_game as fixture
@@ -104,7 +104,7 @@ class ZoneReplay(unittest.TestCase):
             self.assertEqual(dict(scalar_fields(progress)), {1: layer, 3: key - 3550})
             self.assertNotIn(10358, packets)
 
-        with serve() as (web, game), patch("global_game.time_ns", side_effect=lambda: web.clock() * 10**9):
+        with serve() as (web, game), patch("pwm.game.global_game.time_ns", side_effect=lambda: web.clock() * 10**9):
             web.clock = lambda: 1000
             with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 self.take(client, 10003)

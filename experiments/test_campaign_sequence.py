@@ -2,9 +2,9 @@
 
 import unittest
 
-from global_game import Scene
-from global_missions import ACCEPTED, COMPLETED, parse_missions
-from global_wire import integer
+from pwm.game.global_game import Scene
+from pwm.game.global_missions import ACCEPTED, COMPLETED, parse_missions
+from pwm.protocol.global_wire import integer
 import test_global_game as fixture
 
 

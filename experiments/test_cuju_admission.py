@@ -4,8 +4,8 @@ from contextlib import closing, ExitStack
 from functools import partial
 import unittest
 
-from global_game import GlobalGameServer, Scene
-from global_wire import integer, real, scalar_fields
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.protocol.global_wire import integer, real, scalar_fields
 from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice_fixture

@@ -3,12 +3,12 @@
 import unittest
 from unittest.mock import patch
 
-from global_activeness import parse_activeness
-from global_common_limit_shop import monday_utc_start
-from global_daily_sign_in import parse_daily_sign_in
-from global_exchange import parse_exchange
-from global_inventory import BagItem, BagProfile
-import global_world_time as world
+from pwm.game.global_activeness import parse_activeness
+from pwm.game.global_common_limit_shop import monday_utc_start
+from pwm.game.global_daily_sign_in import parse_daily_sign_in
+from pwm.game.global_exchange import parse_exchange
+from pwm.game.global_inventory import BagItem, BagProfile
+from pwm.game import global_world_time as world
 
 
 class WorldResetTest(unittest.TestCase):

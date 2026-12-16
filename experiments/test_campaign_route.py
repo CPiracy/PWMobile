@@ -7,10 +7,10 @@ from time import monotonic
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_missions import ACCEPTED, COMPLETED, TURNED_IN, WAIT_ENTER_COPY_SCENE
-from global_wire import integer, scalar_fields
-from inspect_poles import PoleGrid
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, WAIT_ENTER_COPY_SCENE
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 
@@ -58,7 +58,7 @@ def assert_landing(test, client, role, serial, replies, *, reflect_at=None):
     walking = integer(4, 1) + integer(6, serial)
     direction = -1 if reflect_at is not None else 1
     now = monotonic()
-    with patch("global_game.monotonic", lambda: now):
+    with patch("pwm.game.global_game.monotonic", lambda: now):
         client.send(13032, fixture.position(jump_point(JUMP_LEDGE, reflect_at)) + walking)
         test.assertNotIn(10049, dict(replies(client)))
         for index, ((times, section), point, seconds) in enumerate(zip(phases, points, elapsed, strict=True)):

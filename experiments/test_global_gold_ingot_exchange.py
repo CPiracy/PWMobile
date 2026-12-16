@@ -4,9 +4,9 @@ from contextlib import closing, contextmanager
 from functools import partial
 import unittest
 
-from global_game import GlobalGameServer
-from global_shop import MAX_BALANCE
-from global_wire import integer
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_shop import MAX_BALANCE
+from pwm.protocol.global_wire import integer
 import test_global_game as fixture
 from test_local_world import request
 

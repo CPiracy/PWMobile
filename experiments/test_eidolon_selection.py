@@ -5,8 +5,8 @@ from functools import partial
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer
-from global_wire import integer, scalar_fields
+from pwm.game.global_game import GlobalGameServer
+from pwm.protocol.global_wire import integer, scalar_fields
 from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice
@@ -215,7 +215,7 @@ class EidolonSelectionTest(unittest.TestCase):
                         starting_stats=fixture.LAB_STARTING_STATS)
         learn = example_body(11276, "swinging_strike_ii")
         for restored in (False, True):
-            with (patch("global_game.time", return_value=1795536000), serve() as (web, game),
+            with (patch("pwm.game.global_game.time", return_value=1795536000), serve() as (web, game),
                   self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
                   closing(web.connect()) as db):
                 self.take(client, 10003)

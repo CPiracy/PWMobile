@@ -5,8 +5,8 @@ import argparse
 import json
 from pathlib import Path
 
-from global_item_data import backpack_from_tables, read_selected_rows, require_rows
-from global_token_shop import parse_token_shop
+from pwm.game.global_item_data import backpack_from_tables, read_selected_rows, require_rows
+from pwm.game.global_token_shop import parse_token_shop
 
 
 VERSION = "147"

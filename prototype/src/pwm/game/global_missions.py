@@ -1,0 +1,699 @@
+"""Authored mission profiles for the local Global game server."""
+
+from dataclasses import dataclass
+from math import dist
+import sqlite3
+from time import time
+
+from pwm.game.global_inventory import positive_item_integer
+from pwm.game.global_shop import MAX_BALANCE
+from pwm.protocol.global_wire import blob, integer, scalar_fields
+
+
+MISSION_ACCEPT = 11257
+MISSION_ACCEPT_RESULT = 10482
+MISSION_STATE = 11827
+MISSION_STATE_REQUEST = 12040
+MISSION_SPECIAL_OPERATE = 11385
+MISSION_COMMIT = 12895
+MISSION_COMMIT_RESULT = 12550
+MISSION_ABANDON = 12918
+MISSION_ABANDON_RESULT = 11347
+MISSION_LIST = 11306
+MISSION_PARAM = 11525
+COPY_SCENE_EVENTS = {
+    "story": (11566, 12974),
+    "cutscene": (11841, 11370),
+    "trigger": (11637, None),
+}
+COPY_SCENE_EVENT_REQUESTS = frozenset(request for request, _ in COPY_SCENE_EVENTS.values())
+ACCEPTED = 1
+COMPLETED = 2
+TURNED_IN = 3
+WAIT_ENTER_COPY_SCENE = 3
+DONE_FLAG_WORDS = 256
+MAX_MISSION_ID = 32 * DONE_FLAG_WORDS - 1
+MIN_ABANDONABLE_MISSION_ID = 10
+MAX_EXPERIENCE = 2**63 - 1
+MISSION_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_missions (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        mission_id INTEGER NOT NULL CHECK (mission_id BETWEEN 1 AND 8191),
+        stage INTEGER NOT NULL CHECK (stage BETWEEN 1 AND 3),
+        loot_count INTEGER NOT NULL DEFAULT 0 CHECK (loot_count BETWEEN 0 AND 2147483647),
+        copy_event INTEGER NOT NULL DEFAULT 0 CHECK (copy_event >= 0),
+        timer_deadline REAL,
+        copy_result_until INTEGER,
+        copy_deadline INTEGER,
+        PRIMARY KEY (character_id, mission_id)
+    )
+"""
+
+
+@dataclass(frozen=True)
+class MissionArea:
+    position: tuple[float, float, float]
+    radius: float
+
+    def contains(self, point, *, inclusive=True):
+        distance = dist(self.position, point)
+        return distance <= self.radius if inclusive else distance < self.radius
+
+    def blocks_move(self, start, end):
+        """Check whether a step enters or crosses the closed passage.
+
+        A role already inside the blocked area can walk out when the passage closes.
+
+        Args:
+            start: Current world position.
+            end: Proposed world position.
+
+        Returns:
+            Whether the step should be rejected.
+        """
+        if self.contains(end):
+            return True
+        if self.contains(start):
+            return False
+        step = tuple(destination - origin for origin, destination in zip(start, end))
+        length_squared = sum(delta ** 2 for delta in step)
+        if not length_squared:
+            return False
+        projection = sum((center - origin) * delta for center, origin, delta in zip(self.position, start, step))
+        fraction = max(0, min(1, projection / length_squared))
+        closest = tuple(origin + fraction * delta for origin, delta in zip(start, step))
+        return self.contains(closest)
+
+
+def parse_area(position, radius):
+    if not isinstance(position, list) or len(position) != 3 or not all(
+        type(value) in (int, float) and -1e7 <= value <= 1e7 for value in position
+    ):
+        raise ValueError("Invalid mission position")
+    if type(radius) not in (int, float) or not 0 < radius <= 1e7:
+        raise ValueError("Invalid mission radius")
+    return MissionArea(tuple(position), radius)
+
+
+def mission_stage(database, role_id, mission_id):
+    row = database.execute("""
+        SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?
+    """, (role_id, mission_id)).fetchone()
+    return row[0] if row is not None else None
+
+
+def mission_is_turned_in(database, role_id, mission_id):
+    return mission_stage(database, role_id, mission_id) == TURNED_IN
+
+
+def requested_mission_id(payload):
+    """Read the mission ID from a single-field quest request.
+
+    Accept, commit, abandon and special operate all use the same varint field.
+
+    Args:
+        payload: Protobuf body carrying the requested mission ID.
+
+    Returns:
+        The positive mission ID or None if the body is malformed.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0}))
+    except (IndexError, ValueError):
+        return None
+    if len(fields) == 1 and positive_item_integer(fields[0][1]):
+        return fields[0][1]
+    return None
+
+
+def interaction_mission_id(payload):
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if (len(fields) == 3 and values.keys() == {1, 2, 3}
+            and 1 <= values[1] <= MAX_MISSION_ID and values[2] == 0 and values[3] == COMPLETED):
+        return values[1]
+    return None
+
+
+@dataclass(frozen=True)
+class MissionNpc:
+    data_id: int | None
+    scene_class: int
+    area: MissionArea
+
+
+def parse_mission_npc(config, scene_class, *, allow_area=False):
+    optional = {"scene_class", "data_id"} if allow_area else {"scene_class"}
+    required = {"position", "radius"} if allow_area else {"data_id", "position", "radius"}
+    if not isinstance(config, dict) or config.keys() - optional != required:
+        raise ValueError("A mission NPC requires data_id, position and radius")
+    npc_scene = config.get("scene_class", scene_class)
+    data_id = config.get("data_id")
+    if ("data_id" in config and not positive_item_integer(data_id)) or not positive_item_integer(npc_scene):
+        raise ValueError("Invalid mission NPC data ID or scene class")
+    return MissionNpc(data_id, npc_scene, parse_area(config["position"], config["radius"]))
+
+
+@dataclass(frozen=True)
+class MissionLoot:
+    npc_data_id: int
+    count: int
+    per_defeat: int
+
+
+@dataclass(frozen=True)
+class MissionCopyEvent:
+    request: tuple[int, bytes]
+    start: tuple[int, bytes] | None
+    npc_ids: tuple[int, ...]
+    closed_passage: MissionArea | None = None
+
+
+@dataclass(frozen=True)
+class MissionCopyMount:
+    mount_id: int
+    fashion_id: int
+    impact_id: int
+    buff_id: int
+    notice_event: int
+    fashion_lifetime_seconds: int
+    position: tuple[float, float, float]
+    facing: float
+
+
+@dataclass(frozen=True)
+class MissionCopyScene:
+    scene_class: int
+    min_level: int
+    profession: int
+    excluded_missions: tuple[int, ...]
+    defeat_targets: tuple[int, ...] = ()
+    events: tuple[MissionCopyEvent, ...] = ()
+    return_position: tuple[float, float, float] | None = None
+    transient_mount: MissionCopyMount | None = None
+    announce_first_event_on_assignment: bool = False
+    block_while_counter_buff_active: bool = False
+    victory_exit_seconds: int | None = None
+    time_limit_seconds: int | None = None
+
+    def admits(self, database, role):
+        return (role["level"] >= self.min_level and role["profession"] == self.profession
+                and not any(mission_stage(database, role["id"], mission_id) is not None
+                            for mission_id in self.excluded_missions))
+
+    def visible_npc_ids(self, phase):
+        """Return the actors in the saved event or the following battle."""
+        if phase < len(self.events):
+            return self.events[phase].npc_ids
+        return self.defeat_targets if phase == len(self.events) else ()
+
+
+@dataclass(frozen=True)
+class MissionClientAccept:
+    logic_id: int
+    min_level: int
+    profession: int
+
+    def admits(self, role):
+        return role["level"] >= self.min_level and role["profession"] == self.profession
+
+
+@dataclass(frozen=True)
+class MissionProfile:
+    scene_class: int
+    mission_id: int
+    npc: MissionNpc | None
+    turn_in_npc: MissionNpc | None
+    action: MissionArea | None
+    experience: int
+    prerequisite_id: int | None
+    items: tuple[tuple[int, int], ...] = ()
+    requires_interaction: bool = False
+    silver: int = 0
+    skill_soul: int = 0
+    loot: MissionLoot | None = None
+    copy_scene: MissionCopyScene | None = None
+    complete_on_accept: bool = False
+    auto_accept_next: int | None = None
+    start_professions: tuple[int, ...] = ()
+    countdown_seconds: int | None = None
+    title_id: int | None = None
+    client_accept: MissionClientAccept | None = None
+    can_abandon: bool = False
+    unlock_function: int | None = None
+    unlock_function_min_level: int = 1
+    turn_in_on_interaction: bool = False
+    enter_scene_on_turn_in: int | None = None
+    prerequisite_any_of: tuple[int, ...] = ()
+
+    @property
+    def prerequisites(self):
+        """Return the missions that can independently satisfy the prerequisite."""
+        return (self.prerequisite_id,) if self.prerequisite_id is not None else self.prerequisite_any_of
+
+    @property
+    def copy_source_scene_class(self):
+        """Return the copy's source scene from its entrance NPC or mission scene."""
+        return self.npc.scene_class if self.npc is not None else self.scene_class
+
+    def entry(self, state, loot_count=0, *, scene_class=None):
+        if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
+            state = WAIT_ENTER_COPY_SCENE
+        active = blob(3, integer(1, state) + integer(2, loot_count) + integer(2, 0) * 4)
+        unused = blob(3, integer(1, 0) + integer(2, 0) * 5)
+        return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
+
+    def prerequisite_met(self, database, role_id):
+        prerequisites = self.prerequisites
+        return not prerequisites or any(mission_is_turned_in(database, role_id, mission_id)
+                                        for mission_id in prerequisites)
+
+    def accept(self, database, role_id, *, now=None):
+        if not self.prerequisite_met(database, role_id):
+            return False
+        stage = COMPLETED if self.complete_on_accept else ACCEPTED
+        deadline = None
+        if self.countdown_seconds is not None:
+            deadline = (time() if now is None else now) + self.countdown_seconds
+        return database.execute("""
+            INSERT INTO global_missions (character_id, mission_id, stage, timer_deadline) VALUES (?, ?, ?, ?)
+            ON CONFLICT (character_id, mission_id) DO NOTHING
+        """, (role_id, self.mission_id, stage, deadline)).rowcount == 1
+
+    def abandon(self, database, account_id, role_id):
+        """Remove an unclaimed quest owned by the account.
+
+        Global hides abandonment below its minimum quest ID and consults
+        IsCanAbandon for other entries. A copied scene has a separate lifecycle
+        and must retain its mission record.
+
+        Args:
+            database: Connection in the transaction for the request.
+            account_id: Account that owns the selected role.
+            role_id: Selected character ID from the game session.
+
+        Returns:
+            Whether the active mission was removed.
+
+        Raises:
+            sqlite3.Error: The mission could not be updated.
+        """
+        if not self.can_abandon or self.mission_id < MIN_ABANDONABLE_MISSION_ID or self.copy_scene is not None:
+            return False
+        return database.execute("""
+            DELETE FROM global_missions
+            WHERE character_id = ? AND mission_id = ? AND stage IN (?, ?)
+              AND EXISTS (
+                  SELECT 1 FROM characters
+                  WHERE id = global_missions.character_id AND account_id = ?
+              )
+        """, (role_id, self.mission_id, ACCEPTED, COMPLETED, account_id)).rowcount == 1
+
+    def advance(self, database, role_id, previous, stage):
+        return database.execute("""
+            UPDATE global_missions SET stage = ?, copy_deadline = NULL
+            WHERE character_id = ? AND mission_id = ? AND stage = ?
+        """, (stage, role_id, self.mission_id, previous)).rowcount == 1
+
+    def credit_defeat(self, database, role_id):
+        return database.execute("""
+            UPDATE global_missions
+            SET loot_count = min(loot_count + :award, :total),
+                stage = CASE WHEN loot_count + :award >= :total THEN :completed ELSE stage END
+            WHERE character_id = :role_id AND mission_id = :mission_id AND stage = :accepted
+            RETURNING loot_count, stage
+        """, {"award": self.loot.per_defeat, "total": self.loot.count, "completed": COMPLETED,
+              "role_id": role_id, "mission_id": self.mission_id, "accepted": ACCEPTED}).fetchone()
+
+
+def initialize_missions(database):
+    database.execute(MISSION_SCHEMA)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_missions)")}
+    if "loot_count" not in columns:
+        database.execute("""
+            ALTER TABLE global_missions ADD COLUMN loot_count INTEGER NOT NULL DEFAULT 0
+            CHECK (loot_count BETWEEN 0 AND 2147483647)
+        """)
+    if "copy_event" not in columns:
+        database.execute("""
+            ALTER TABLE global_missions ADD COLUMN copy_event INTEGER NOT NULL DEFAULT 0
+            CHECK (copy_event >= 0)
+        """)
+    if "timer_deadline" not in columns:
+        database.execute("ALTER TABLE global_missions ADD COLUMN timer_deadline REAL")
+    if "copy_deadline" not in columns:
+        database.execute("ALTER TABLE global_missions ADD COLUMN copy_deadline INTEGER")
+    if "copy_result_until" not in columns:
+        database.execute("ALTER TABLE global_missions ADD COLUMN copy_result_until INTEGER")
+
+
+def mission_timers(database, role_id, now):
+    """Complete elapsed timed missions before returning the remaining timers.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Selected character ID.
+        now: Time used to reconcile the saved deadlines.
+
+    Returns:
+        The completed mission IDs and active mission deadlines.
+
+    Raises:
+        sqlite3.IntegrityError: An elapsed mission could not be completed.
+    """
+    completed = database.execute("""
+        UPDATE global_missions SET stage = ?, timer_deadline = NULL
+        WHERE character_id = ? AND stage = ? AND timer_deadline <= ?
+        RETURNING mission_id
+    """, (COMPLETED, role_id, ACCEPTED, now)).fetchall()
+    active = database.execute("""
+        SELECT mission_id, timer_deadline FROM global_missions
+        WHERE character_id = ? AND stage = ? AND timer_deadline IS NOT NULL
+        ORDER BY mission_id
+    """, (role_id, ACCEPTED)).fetchall()
+    if any(deadline <= now for _, deadline in active):
+        raise sqlite3.IntegrityError("Timed mission completion left an elapsed deadline active")
+    return tuple(row[0] for row in completed), active
+
+
+def current_copy_event(database, role_id, mission_id):
+    row = database.execute("""
+        SELECT copy_event FROM global_missions WHERE character_id = ? AND mission_id = ? AND stage = ?
+    """, (role_id, mission_id, ACCEPTED)).fetchone()
+    return row[0] if row is not None else None
+
+
+def mission_snapshot(database, missions, role_id, *, scene_class=None):
+    done_flags = [0] * DONE_FLAG_WORDS
+    active = []
+    for mission_id, stage, loot_count in database.execute("""
+        SELECT mission_id, stage, loot_count FROM global_missions WHERE character_id = ? ORDER BY mission_id
+    """, (role_id,)):
+        mission = missions.get(mission_id)
+        if mission is None:
+            continue
+        if stage == TURNED_IN:
+            word, bit = divmod(mission_id, 32)
+            done_flags[word] |= 1 << bit
+        else:
+            active.append(blob(1, mission.entry(stage, loot_count, scene_class=scene_class)))
+    return b"".join(active) + b"".join(integer(2, word) for word in done_flags)
+
+
+def parse_missions(profile):
+    """Parse a profile and validate its prerequisite and acceptance routes.
+
+    Each prerequisite of a mission available only as an automatic follow-up
+    must point to it because turning in any one prerequisite can open the route.
+
+    Args:
+        profile: A mission configuration, an ordered list, or None.
+
+    Returns:
+        The validated missions keyed by mission ID.
+
+    Raises:
+        ValueError: A mission or its prerequisite and acceptance routes are invalid.
+    """
+    if profile is None:
+        return {}
+    entries = profile if isinstance(profile, list) else [profile]
+    if not entries:
+        raise ValueError("A mission chain requires at least one mission")
+    missions = {}
+    prerequisite_id = None
+    for entry in entries:
+        mission = parse_mission(entry, prerequisite_id)
+        if mission.mission_id in missions:
+            raise ValueError("Duplicate mission ID")
+        if any(prerequisite not in missions for prerequisite in mission.prerequisites):
+            raise ValueError("A mission prerequisite must refer to an earlier mission")
+        missions[mission.mission_id] = mission
+        prerequisite_id = mission.mission_id
+    unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]
+    if len(unlocks) != len(set(unlocks)):
+        raise ValueError("An unlocked function must have one mission prerequisite")
+    for mission in missions.values():
+        if mission.auto_accept_next is not None:
+            target = missions.get(mission.auto_accept_next)
+            if target is None or mission.mission_id not in target.prerequisites or target.client_accept is not None:
+                raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
+        if mission.npc is None and not mission.start_professions and mission.client_accept is None:
+            if not mission.prerequisites or any(
+                missions[prerequisite].auto_accept_next != mission.mission_id
+                for prerequisite in mission.prerequisites
+            ):
+                raise ValueError(f"Mission {mission.mission_id} requires an automatic predecessor for every route")
+    return missions
+
+
+def parse_copy_events(config):
+    """Parse ordered copy events and their optional passage blockers.
+
+    Args:
+        config: Authored event list in progression order.
+
+    Returns:
+        Parsed events with exact client message bodies and optional blockers.
+
+    Raises:
+        ValueError: An event or passage blocker has an invalid profile.
+    """
+    if not isinstance(config, list) or not config:
+        raise ValueError("A scripted mission copy requires ordered events")
+    events = []
+    for event in config:
+        if not isinstance(event, dict) or len(keys := event.keys() - {"npcs", "closed_passage"}) != 1:
+            raise ValueError("A mission copy event requires one story, cutscene or trigger")
+        kind, = keys
+        if kind not in COPY_SCENE_EVENTS:
+            raise ValueError("Unknown mission copy event")
+        values = event[kind] if kind == "trigger" else [event[kind]]
+        count = 2 if kind == "trigger" else 1
+        npc_ids = event.get("npcs", [])
+        if (not isinstance(values, list) or len(values) != count or not all(map(positive_item_integer, values))
+                or not isinstance(npc_ids, list) or not all(map(positive_item_integer, npc_ids))
+                or len(set(npc_ids)) != len(npc_ids)):
+            raise ValueError("Invalid mission copy event values or NPC IDs")
+        body = b"".join(integer(field, value) for field, value in enumerate(values, 1))
+        request, start = COPY_SCENE_EVENTS[kind]
+        passage = None
+        if "closed_passage" in event:
+            blocker = event["closed_passage"]
+            if not isinstance(blocker, dict) or blocker.keys() != {"position", "radius"}:
+                raise ValueError("A closed copy passage requires a position and radius")
+            passage = parse_area(blocker["position"], blocker["radius"])
+        events.append(MissionCopyEvent(
+            (request, body), (start, body) if start is not None else None, tuple(npc_ids), passage,
+        ))
+    if len({event.request for event in events}) != len(events):
+        raise ValueError("Duplicate mission copy event request")
+    return tuple(events)
+
+
+def parse_copy_mount(config):
+    identifiers = {"mount_id", "fashion_id", "impact_id", "buff_id", "notice_event", "fashion_lifetime_seconds"}
+    if (not isinstance(config, dict) or config.keys() != identifiers | {"position", "facing"}
+            or not all(positive_item_integer(config[key]) for key in identifiers)):
+        raise ValueError("Invalid transient copy mount metadata")
+    facing = config["facing"]
+    if type(facing) not in (int, float) or not -1e7 <= facing <= 1e7:
+        raise ValueError("Invalid transient copy mount facing")
+    return MissionCopyMount(**(config | {"position": parse_area(config["position"], 1).position}))
+
+
+def parse_mission(profile, previous_mission_id):
+    """Validate and parse one mission profile.
+
+    Scripted copies need an explicit return position for their final event.
+    A client-accepted scripted copy also uses this position when the role leaves
+    early, because there is no acceptance NPC. A regular copy can specify a
+    return position for its Leave action. A scripted copy can announce a first
+    event that has a start message as soon as the server assigns the scene.
+    A prerequisite_any_of list replaces the single or default predecessor.
+
+    Args:
+        profile: Mission configuration loaded from the server profile.
+        previous_mission_id: Default prerequisite for this mission.
+
+    Returns:
+        The parsed mission and its admission, objectives, and rewards.
+
+    Raises:
+        ValueError: The profile is inconsistent or uses unsupported settings.
+    """
+    optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "prerequisite_any_of",
+                "auto_accept_next", "start_professions", "title_id", "client_accept", "can_abandon", "skill_soul",
+                "unlock_function", "unlock_function_min_level", "turn_in_on_interaction", "enter_scene_on_turn_in"}
+    if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
+        raise ValueError("A mission requires scene_class, mission_id, npc and action")
+    scene_class, mission_id = profile["scene_class"], profile["mission_id"]
+    alternatives = profile.get("prerequisite_any_of", [])
+    if "prerequisite_any_of" in profile and (
+        "prerequisite_id" in profile or not isinstance(alternatives, list) or not alternatives
+        or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in alternatives)
+        or len(alternatives) != len(set(alternatives))
+    ):
+        raise ValueError("Mission prerequisite alternatives require distinct mission IDs and no single prerequisite")
+    prerequisite_id = profile.get("prerequisite_id", None if alternatives else previous_mission_id)
+    if prerequisite_id is not None and (
+        type(prerequisite_id) is not int or not 1 <= prerequisite_id <= MAX_MISSION_ID
+    ):
+        raise ValueError("Invalid mission prerequisite ID")
+    prerequisites = (prerequisite_id,) if prerequisite_id is not None else tuple(alternatives)
+    can_abandon = profile.get("can_abandon", False)
+    if type(can_abandon) is not bool:
+        raise ValueError("Mission can_abandon must be a boolean")
+    unlock_function = profile.get("unlock_function")
+    if unlock_function is not None and not positive_item_integer(unlock_function):
+        raise ValueError("Invalid mission unlock function ID")
+    unlock_function_min_level = profile.get("unlock_function_min_level", 1)
+    if "unlock_function_min_level" in profile and (unlock_function is None
+                                                    or not positive_item_integer(unlock_function_min_level)):
+        raise ValueError("A minimum unlock level requires a function ID and positive level")
+    action = profile["action"]
+    experience = profile.get("experience", 0)
+    silver = profile.get("silver", 0)
+    if type(scene_class) is not int or not 0 < scene_class < 2**31:
+        raise ValueError("Invalid mission scene class")
+    if type(mission_id) is not int or not 1 <= mission_id <= MAX_MISSION_ID:
+        raise ValueError("Invalid mission ID")
+    auto_accept_next = profile.get("auto_accept_next")
+    if auto_accept_next is not None and (
+        type(auto_accept_next) is not int or not 1 <= auto_accept_next <= MAX_MISSION_ID
+    ):
+        raise ValueError("Invalid automatic follow-up ID")
+    npc = parse_mission_npc(profile["npc"], scene_class) if profile["npc"] is not None else None
+    start_professions = profile.get("start_professions", [])
+    if (not isinstance(start_professions, list) or not all(map(positive_item_integer, start_professions))
+            or len(start_professions) != len(set(start_professions))
+            or (start_professions and (npc is not None or prerequisites))):
+        raise ValueError("An automatic starting mission requires unique professions and no acceptance NPC or prerequisite")
+    turn_in_npc = parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
+    turn_in_on_interaction = profile.get("turn_in_on_interaction", False)
+    if type(turn_in_on_interaction) is not bool:
+        raise ValueError("Mission turn_in_on_interaction must be a boolean")
+    arrival_scene = profile.get("enter_scene_on_turn_in")
+    if "enter_scene_on_turn_in" in profile and (
+            not turn_in_on_interaction or type(arrival_scene) is not int or not 0 < arrival_scene < 2**31
+            or arrival_scene == scene_class):
+        raise ValueError("enter_scene_on_turn_in requires an interaction and a different scene")
+    if turn_in_npc is None and not turn_in_on_interaction:
+        raise ValueError("A mission requires a turn-in NPC")
+    if not isinstance(action, dict):
+        raise ValueError("Expected a mission action object")
+    loot = None
+    area = None
+    requires_interaction = False
+    copy_scene = None
+    complete_on_accept = False
+    countdown_seconds = None
+    if action.keys() == {"loot"}:
+        values = action["loot"]
+        if (not isinstance(values, dict) or values.keys() != {"npc_data_id", "count", "per_defeat"}
+                or not all(map(positive_item_integer, values.values()))):
+            raise ValueError("A mission loot objective requires positive npc_data_id, count and per_defeat")
+        loot = MissionLoot(**values)
+    elif action.keys() == {"copy_scene"}:
+        values = action["copy_scene"]
+        optional_copy_fields = {"defeat_targets", "events", "return_position", "transient_mount",
+                                "announce_first_event_on_assignment", "block_while_counter_buff_active",
+                                "victory_exit_seconds", "time_limit_seconds"}
+        if (not isinstance(values, dict)
+                or values.keys() - optional_copy_fields != {"scene_class", "min_level", "profession",
+                                                             "excluded_missions"}):
+            raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
+        destination, level, profession, excluded = (values[key] for key in
+                                                    ("scene_class", "min_level", "profession", "excluded_missions"))
+        if (not all(map(positive_item_integer, (destination, level, profession))) or destination == scene_class
+                or not isinstance(excluded, list)
+                or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in excluded)
+                or len(excluded) != len(set(excluded)) or {mission_id, *prerequisites}.intersection(excluded)):
+            raise ValueError("Invalid mission copy scene requirements")
+        defeat_targets = values.get("defeat_targets", [])
+        if (not isinstance(defeat_targets, list) or not all(map(positive_item_integer, defeat_targets))
+                or len(defeat_targets) != len(set(defeat_targets))):
+            raise ValueError("Invalid mission copy scene defeat targets")
+        events = parse_copy_events(values["events"]) if "events" in values else ()
+        if events and "return_position" not in values:
+            raise ValueError("Scripted mission copies require a return position")
+        if set(defeat_targets).intersection(npc_id for event in events for npc_id in event.npc_ids):
+            raise ValueError("A scripted mission copy's final battle targets must follow its events")
+        announce_first = values.get("announce_first_event_on_assignment", False)
+        if type(announce_first) is not bool or (announce_first and (not events or events[0].start is None)):
+            raise ValueError("Early announcement requires a boolean setting and a first event with a start message")
+        block_while_counter_buff_active = values.get("block_while_counter_buff_active", False)
+        if type(block_while_counter_buff_active) is not bool:
+            raise ValueError("Mission copy block_while_counter_buff_active must be a boolean")
+        return_position = parse_area(values["return_position"], 1).position if "return_position" in values else None
+        transient_mount = parse_copy_mount(values["transient_mount"]) if "transient_mount" in values else None
+        if transient_mount is not None and not events:
+            raise ValueError("A transient mount requires scripted mission copy events")
+        limit = values.get("time_limit_seconds")
+        if "time_limit_seconds" in values and (not positive_item_integer(limit) or not events or defeat_targets
+                                                or announce_first or transient_mount):
+            raise ValueError("A timed story requires events without early announcements, mounts or battle targets")
+        victory_exit = values.get("victory_exit_seconds")
+        if victory_exit is not None and (type(victory_exit) is not int or not 1 <= victory_exit <= 60
+                                         or not events or not defeat_targets):
+            raise ValueError("A victory exit delay requires scripted events and final battle targets")
+        copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded), tuple(defeat_targets),
+                                      events, return_position, transient_mount,
+                                      announce_first_event_on_assignment=announce_first,
+                                      block_while_counter_buff_active=block_while_counter_buff_active,
+                                      victory_exit_seconds=victory_exit, time_limit_seconds=limit)
+    elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
+        complete_on_accept = True
+    elif action.keys() == {"countdown_seconds"}:
+        countdown_seconds = action["countdown_seconds"]
+        if not positive_item_integer(countdown_seconds):
+            raise ValueError("A mission countdown requires a positive duration in seconds")
+    else:
+        if action.keys() - {"requires_interaction"} != {"position", "radius"}:
+            raise ValueError("A mission action requires position and radius")
+        area = parse_area(action["position"], action["radius"])
+        requires_interaction = action.get("requires_interaction", False)
+        if type(requires_interaction) is not bool:
+            raise ValueError("Mission requires_interaction must be a boolean")
+    if turn_in_on_interaction and not requires_interaction:
+        raise ValueError("Mission turn_in_on_interaction requires an interaction objective")
+    client_accept = None
+    if "client_accept" in profile:
+        values = profile["client_accept"]
+        scripted_copy = copy_scene is not None and bool(copy_scene.events)
+        if (npc is not None or not prerequisites or not (requires_interaction or scripted_copy)
+                or not isinstance(values, dict) or values.keys() != {"logic_id", "min_level", "profession"}
+                or not all(map(positive_item_integer, values.values()))):
+            raise ValueError("A client acceptance requires a prerequisite and an interaction or scripted copy")
+        client_accept = MissionClientAccept(**values)
+    elif copy_scene is not None and npc is None and not prerequisites:
+        raise ValueError("A mission copy requires an acceptance NPC, client acceptance or an automatic predecessor")
+    if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
+        raise ValueError("Invalid mission experience award")
+    if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
+        raise ValueError("Invalid mission silver award")
+    skill_soul = profile.get("skill_soul", 0)
+    if type(skill_soul) is not int or not 0 <= skill_soul < 2**31:
+        raise ValueError("Invalid mission SkillSoul award")
+    title_id = profile.get("title_id")
+    if title_id is not None and not positive_item_integer(title_id):
+        raise ValueError("Invalid mission title award")
+    items = profile.get("items", [])
+    if not isinstance(items, list) or not all(
+        isinstance(item, dict) and item.keys() == {"item_id", "quantity"}
+        and all(map(positive_item_integer, item.values())) for item in items
+    ):
+        raise ValueError("Mission items require positive item_id and quantity")
+    return MissionProfile(scene_class, mission_id, npc, turn_in_npc, area, experience, prerequisite_id,
+                          items=tuple((item["item_id"], item["quantity"]) for item in items),
+                          requires_interaction=requires_interaction, silver=silver, skill_soul=skill_soul,
+                          loot=loot, copy_scene=copy_scene,
+                          complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
+                          start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
+                          title_id=title_id, client_accept=client_accept, can_abandon=can_abandon,
+                          unlock_function=unlock_function, unlock_function_min_level=unlock_function_min_level,
+                          turn_in_on_interaction=turn_in_on_interaction, enter_scene_on_turn_in=arrival_scene,
+                          prerequisite_any_of=tuple(alternatives))

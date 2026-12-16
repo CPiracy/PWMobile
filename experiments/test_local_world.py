@@ -14,7 +14,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from local_world import LocalWorldServer, WorldHandler
+from pwm.api.local_world import LocalWorldServer, WorldHandler
 
 
 TEST_KEY = "local-test-key-used-only-by-this-suite"
@@ -184,7 +184,7 @@ class LocalWorldTest(unittest.TestCase):
             self.assertNotEqual(first, second)
             self.assertEqual(request(port, "GET", "/characters", first)[0], 401)
             self.assertEqual(request(port, "GET", "/characters", second)[0], 200)
-            with patch("local_world.monotonic", return_value=float("inf")):
+            with patch("pwm.api.local_world.monotonic", return_value=float("inf")):
                 self.assertEqual(request(port, "GET", "/characters", second)[0], 401)
 
     def test_validates_character_and_world_requests(self):

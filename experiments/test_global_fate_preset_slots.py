@@ -6,7 +6,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-from global_fate_presets import (
+from pwm.game.global_fate_presets import (
     SCHEMA,
     active_preset,
     create_slot_schema,

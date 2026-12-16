@@ -15,20 +15,20 @@ import unittest
 from unittest.mock import Mock, call, patch
 import zlib
 
-import global_battle_standings
-import local_auction_bid
-import local_campaign
-import local_friends
-import local_guild
-import local_party
-from global_bigworld_chat import LocalRelay
-from global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect, parse_skill_bars
+from pwm.game import global_battle_standings
+from pwm.game import local_auction_bid
+from pwm.game import local_campaign
+from pwm.game import local_friends
+from pwm.game import local_guild
+from pwm.game import local_party
+from pwm.game.global_bigworld_chat import LocalRelay
+from pwm.game.global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect, parse_skill_bars
 from protocol.examples import example_body
-from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
-from global_inventory import add_items
-from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
-from global_wire import HEADER, blob, real, scalar_fields, send_frame, transform, varint, xor_with_mask
-from local_world import LocalWorldServer, WorldHandler
+from pwm.game.global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
+from pwm.game.global_inventory import add_items
+from pwm.game.global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
+from pwm.protocol.global_wire import HEADER, blob, real, scalar_fields, send_frame, transform, varint, xor_with_mask
+from pwm.api.local_world import LocalWorldServer, WorldHandler
 from test_local_world import TEST_KEY, request
 
 
@@ -918,9 +918,9 @@ class GlobalGameTest(unittest.TestCase):
         reward_bag = {"slots": 2, "items": {str(reward_item): {"max_stack": 10, "bound": False}}} if reward else None
         serve = partial(self.serve, lobby, extra_scenes=(match,), accounts=accounts, combat=combat, bag=reward_bag,
                         starting_stats=LAB_STARTING_STATS, game_factory=factory)
-        with (patch("global_game.time_ns", return_value=200_000_000_000) as combat_clock,
+        with (patch("pwm.game.global_game.time_ns", return_value=200_000_000_000) as combat_clock,
               patch.object(GameHandler, "practice_result_due", result_due),
-              patch("global_game.add_items", side_effect=grant_items)):
+              patch("pwm.game.global_game.add_items", side_effect=grant_items)):
             with serve() as (web, game), ExitStack() as stack:
                 web.clock = lambda: now
                 clients = []
@@ -2062,7 +2062,7 @@ class GlobalGameTest(unittest.TestCase):
             client.send(12027, integer(1, times) + position(xyz, 2) + position((27 + index * 0.125,), 5)
                         + integer(6, section) + position((0.25, 0, 0, 0.125), 7))
 
-        with (patch("global_game.monotonic", lambda: now), serve() as (web, game),
+        with (patch("pwm.game.global_game.monotonic", lambda: now), serve() as (web, game),
               self.connect(game, self.ticket(web, TEST_KEY)[1]) as client):
             self.take(client, 10003)
             role = self.create(client, "JumpLanding")
@@ -2154,7 +2154,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_ground_jump_and_flight_share_a_standalone_scene(self):
         """Suppress jump reports during flight, including contact before landing commits."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         start = (0.25, 2.5, 0.25)
         floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
@@ -2221,7 +2221,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_move_keeps_saved_and_visible_position_if_position_write_is_ignored(self):
         """Publish only saved ground movement and restore the last saved position on reconnect."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         start, saved, attempted = (0.25, 2.5, 0.25), (0.75, 2.5, 0.25), (1.25, 2.5, 0.25)
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
@@ -2377,7 +2377,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(fields[1], role)
                     return struct.unpack("<fff", b"".join(fields[field] for field in (4, 5, 6)))
 
-                with patch("global_game.send_frame", side_effect=stall_motion):
+                with patch("pwm.game.global_game.send_frame", side_effect=stall_motion):
                     try:
                         first = move(207.0)
                         self.assertTrue(blocked.wait(2))
@@ -2413,7 +2413,7 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(seen(fast, runner_role), in_flight)
                         queued = move(211.0)
                         self.assertEqual(seen(fast, runner_role), queued)
-                        with patch("global_game.MAX_PENDING_SCENE_MOVES", 1):
+                        with patch("pwm.game.global_game.MAX_PENDING_SCENE_MOVES", 1):
                             fast_point = (207.0, 325.0, 203.0)
                             fast.send(13032, position(fast_point))
                             self.assertEqual(seen(runner, fast_role), fast_point)
@@ -2483,7 +2483,7 @@ class GlobalGameTest(unittest.TestCase):
                         request_started.set()
                     return original_dispatch(handler, message, body, **options)
 
-                with (patch("global_game.send_frame", side_effect=fill_receiver),
+                with (patch("pwm.game.global_game.send_frame", side_effect=fill_receiver),
                       patch.object(GameHandler, "dispatch", observe_request)):
                     runner.send(13032, position((207.0, 324.0, 202.0)))
                     self.assertTrue(blocked.wait(2))
@@ -2517,7 +2517,7 @@ class GlobalGameTest(unittest.TestCase):
                                 raise OSError("Injected failure after writing the header")
                             send_frame(connection, message, body)
 
-                        with patch("global_game.send_frame", side_effect=fail_after_header):
+                        with patch("pwm.game.global_game.send_frame", side_effect=fail_after_header):
                             runner.send(13032, position((208.0, 324.0, 202.0)))
                             self.assertEqual(new_peer.stream.read(HEADER.size), partial_frame)
                             self.assertEqual(new_peer.stream.read(1), b"")
@@ -2553,7 +2553,7 @@ class GlobalGameTest(unittest.TestCase):
                             raise AssertionError("Periodic update was never released")
                     send_frame(connection, message, body)
 
-                with patch("global_game.send_frame", side_effect=stall_heartbeat):
+                with patch("pwm.game.global_game.send_frame", side_effect=stall_heartbeat):
                     try:
                         game.next_heartbeat = 0
                         self.assertTrue(blocked.wait(2))
@@ -2613,11 +2613,11 @@ class GlobalGameTest(unittest.TestCase):
                             raise AssertionError("Slow peer was never released")
                     send_frame(connection, message, body)
 
-                with patch("global_game.send_frame", side_effect=stall_motion):
+                with patch("pwm.game.global_game.send_frame", side_effect=stall_motion):
                     try:
                         runner.send(13032, position((207.0, 324.0, 202.0)))
                         self.assertTrue(blocked.wait(2))
-                        with patch("global_game.MAX_PENDING_SCENE_REPLIES", 2):
+                        with patch("pwm.game.global_game.MAX_PENDING_SCENE_REPLIES", 2):
                             slow.send(12356)
                             slow.send(1)
                             with slow_handler.scene_update_condition:
@@ -3745,8 +3745,8 @@ class GlobalGameTest(unittest.TestCase):
         claim the stored delivery over TCP and verify both balances at reentry.
         A skipped receipt write leaves both roles untouched.
         """
-        from global_mail import claim, delete, inbox, read
-        from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
+        from pwm.game.global_mail import claim, delete, inbox, read
+        from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 
         def enter_with_silver(client, role, balance):
             """Select a saved role and verify its first silver balance.
@@ -4526,8 +4526,8 @@ class GlobalGameTest(unittest.TestCase):
         The client refreshes a single row at its deadline. Its repeat must
         return the saved result without granting another item or payment.
         """
-        import global_auction
-        from global_inventory import load_bag
+        from pwm.game import global_auction
+        from pwm.game.global_inventory import load_bag
 
         third_key = "third-world-auction-bid-account-key"
         accounts = ACCOUNTS | {"third": third_key}
@@ -4701,7 +4701,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_guild_bid_uses_native_request_and_returns_updated_row(self):
         """Apply a native Guild War bid only to an active member's synthetic lot."""
-        from global_inventory import MAX_BAG_GUID
+        from pwm.game.global_inventory import MAX_BAG_GUID
 
         third_key = "guild-auction-native-outsider-account-key"
         accounts = ACCOUNTS | {"third": third_key}
@@ -4859,7 +4859,7 @@ class GlobalGameTest(unittest.TestCase):
             scene_players: Whether to send game replies through the scene queue.
             expire_lots: Whether to check the separate countdown refresh after the list.
         """
-        from global_inventory import MAX_BAG_GUID
+        from pwm.game.global_inventory import MAX_BAG_GUID
 
         third_key = "guild-auction-read-control-account"
         accounts = ACCOUNTS | {"third": third_key}
@@ -5112,7 +5112,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_guild_bid_requires_an_accepted_day_when_enabled(self):
         """Use the accepted membership's age in both bid routes across rejoin and migration."""
-        from global_inventory import MAX_BAG_GUID, load_bag
+        from pwm.game.global_inventory import MAX_BAG_GUID, load_bag
 
         item_id = 820708
         bag = {"slots": 4, "items": {str(item_id): {"max_stack": 10, "bound": False}}}
@@ -5232,7 +5232,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_guild_bid_waits_one_minute_after_posting(self):
         """Require one minute from guild-lot posting before the first bid."""
-        from global_inventory import MAX_BAG_GUID, load_bag
+        from pwm.game.global_inventory import MAX_BAG_GUID, load_bag
 
         item_id = 820708
         bag = {"slots": 4, "items": {str(item_id): {"max_stack": 10, "bound": False}}}
@@ -6082,9 +6082,9 @@ class GlobalGameTest(unittest.TestCase):
         The unsold stack becomes one claimable letter; the seller keeps
         the previously charged fees and the proceeds of the separate sale.
         """
-        from global_auction import LOT_GUID_BASE, RETURN_MAIL_GUID_BASE, list_stack
-        from global_inventory import load_bag
-        from global_mail import inbox
+        from pwm.game.global_auction import LOT_GUID_BASE, RETURN_MAIL_GUID_BASE, list_stack
+        from pwm.game.global_inventory import load_bag
+        from pwm.game.global_mail import inbox
 
         items = (78031, 78032)
         bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False} for item in items}}
@@ -6115,7 +6115,7 @@ class GlobalGameTest(unittest.TestCase):
             quote = {"lot_id": LOT_GUID_BASE + sold, "price": 30}
             self.assertEqual(request(web.server_port, "POST", f"/characters/{buyer}/auction/buyout", buyer_token, quote)[0], 200)
 
-        with patch("global_game.time", return_value=deadline - 1) as clock, self.serve(bag=bag, auction=auction) as (web, game):
+        with patch("pwm.game.global_game.time", return_value=deadline - 1) as clock, self.serve(bag=bag, auction=auction) as (web, game):
             web.clock = lambda: clock.return_value
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -6172,10 +6172,10 @@ class GlobalGameTest(unittest.TestCase):
         Roll back the old return and preserve the new stack if the
         replacement fails, then recover with one letter after reconnecting.
         """
-        from global_auction import LOT_GUID_BASE, RETURN_MAIL_GUID_BASE
-        from global_inventory import load_bag
-        from global_mail import inbox
-        from global_shop import SILVER_COIN, wallet_balance
+        from pwm.game.global_auction import LOT_GUID_BASE, RETURN_MAIL_GUID_BASE
+        from pwm.game.global_inventory import load_bag
+        from pwm.game.global_mail import inbox
+        from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
         items = (78031, 78032)
         bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False} for item in items}}
@@ -6276,7 +6276,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(load_bag(database, seller_role), {})
 
     def test_world_auction_escrows_a_stack_and_returns_it_once_to_the_seller(self):
-        from global_auction import cancel_listing
+        from pwm.game.global_auction import cancel_listing
 
         bag = {"slots": 2, "items": {"2245": {"max_stack": 10, "bound": False}}}
         auction = {
@@ -6628,7 +6628,7 @@ class GlobalGameTest(unittest.TestCase):
                 bought, due = database.execute("SELECT bought_at, approval_due FROM global_market_deals").fetchone()
                 self.assertEqual(due, bought + 60)
 
-        with patch("global_game.time", return_value=due - 1) as clock, self.market_world() as (web, game):
+        with patch("pwm.game.global_game.time", return_value=due - 1) as clock, self.market_world() as (web, game):
             game.settle_market_deals(due - 1)
             with closing(web.connect()) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0], 1)
@@ -6722,7 +6722,7 @@ class GlobalGameTest(unittest.TestCase):
             {"guid": guid, "role_id": role, "writer": "Supply", "content": "Notice", "sent_at": sent_at}
             for guid in range(1, 52)
         ]
-        with patch("global_game.time", return_value=expires_at - 1) as clock:
+        with patch("pwm.game.global_game.time", return_value=expires_at - 1) as clock:
             with self.serve(mail=mail, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
@@ -6945,7 +6945,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([value for tag, value in fields if tag == 7], [1])
                 self.assertEqual([value for tag, value in fields if tag == 13], [0])
                 self.flush_commands(client)
-                with patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError) as publish:
+                with patch("pwm.game.global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError) as publish:
                     client.send(10941, order)
                     self.assertIsNone(client.receive())
                 publish.assert_called_once()
@@ -7254,8 +7254,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11547), snapshot | {6: 0})
     def test_common_limit_shop_weekly_quota_is_an_opt_in_profile(self):
         """Accept only the named weekly quota mode and keep cumulative mode default."""
-        from global_common_limit_shop import monday_utc_start, parse_common_limit_shop
-        from global_inventory import parse_bag
+        from pwm.game.global_common_limit_shop import monday_utc_start, parse_common_limit_shop
+        from pwm.game.global_inventory import parse_bag
 
         bag = parse_bag({"slots": 1, "items": {"73190": {"max_stack": 10, "bound": True}}})
         offer = {"shop_type": 1, "tab_type": 1, "item_id": 73190, "price": 1, "limit": 1,
@@ -7375,7 +7375,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10148, buy)
                 self.flush_commands(client)
 
-                with patch("global_game.time", return_value=1778976000):
+                with patch("pwm.game.global_game.time", return_value=1778976000):
                     client.send(10148, purchase(2603, 1, 588))
                     self.flush_commands(client)
                     client.send(10148, purchase(2603, 1, 518))
@@ -7468,7 +7468,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: bought})
             self.take(client, 12432)
 
-        with patch("global_game.time", return_value=1796572800 - 1) as clock:
+        with patch("pwm.game.global_game.time", return_value=1796572800 - 1) as clock:
             with self.serve(bag=bag, exchange=exchange) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
@@ -7553,7 +7553,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: count})
             return stack
 
-        with patch("global_game.time", return_value=1796572800 - 1):
+        with patch("pwm.game.global_game.time", return_value=1796572800 - 1):
             for previous, operation in enumerate(("INSERT", "UPDATE")):
                 with self.subTest(operation=operation):
                     self.database = self.directory / f"exchange-{operation}.sqlite3"
@@ -7624,7 +7624,7 @@ class GlobalGameTest(unittest.TestCase):
         )
         order = integer(1, 9) + integer(2, 2) + integer(3, 6)
         for enabled, now, level, flag, visible, can_buy in cases:
-            with self.subTest(enabled=enabled, now=now, level=level), patch("global_game.time", return_value=now):
+            with self.subTest(enabled=enabled, now=now, level=level), patch("pwm.game.global_game.time", return_value=now):
                 self.database = self.directory / f"event-{enabled}-{now}-{level}.sqlite3"
                 shop = profile if enabled is None else {**profile, "enabled": enabled}
                 with self.serve(bag=bag, token_shop=shop) as (web, game):
@@ -7713,7 +7713,7 @@ class GlobalGameTest(unittest.TestCase):
             client.send(request_type, body)
             self.flush_commands(client)
 
-        with patch("global_game.time", return_value=1795536000 - 1) as clock:
+        with patch("pwm.game.global_game.time", return_value=1795536000 - 1) as clock:
             with self.serve(bag=bag, token_shop=shop) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
@@ -7854,7 +7854,7 @@ class GlobalGameTest(unittest.TestCase):
 
         for opcode, order, operation, table in cases:
             with (self.subTest(opcode=opcode, operation=operation, table=table),
-                  patch("global_game.time", return_value=1795536000)):
+                  patch("pwm.game.global_game.time", return_value=1795536000)):
                 self.database = self.directory / f"{opcode}-{table}.sqlite3"
                 acquiring_coins = opcode == 12824
                 with self.serve(bag=bag, token_shop=shop) as (web, game):
@@ -8495,7 +8495,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(database.execute("SELECT balance FROM global_wallet WHERE currency_type = 0")
                                      .fetchone()[0], 1)
                     database.execute("UPDATE global_wallet SET balance = 10203 WHERE currency_type = 0")
-                with patch("global_game.GameHandler.publish_wallet", side_effect=BrokenPipeError):
+                with patch("pwm.game.global_game.GameHandler.publish_wallet", side_effect=BrokenPipeError):
                     client.send(12393, repurchase)
                     self.assertEqual(slot(client), (0, 0, pill_stack))
                     self.assertEqual(slot(client), (2, 6, empty))
@@ -8601,8 +8601,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10870)
                 self.take(client, 11606)
                 self.take(client, 12432)
-                with (patch("global_game.record") as events,
-                      patch("global_game.GameHandler.publish_wallet", side_effect=BrokenPipeError)):
+                with (patch("pwm.game.global_game.record") as events,
+                      patch("pwm.game.global_game.GameHandler.publish_wallet", side_effect=BrokenPipeError)):
                     client.send(12131, integer(1, 1) + integer(2, 0) + integer(3, 1))
                     item = dict(scalar_fields(self.take(client, 10408)[3]))
                     self.assertEqual((item[1], item[4]), (6000, 1))
@@ -8638,7 +8638,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10870)
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 850})
-                with patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError) as publish:
+                with patch("pwm.game.global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError) as publish:
                     client.send(12131, order)
                     self.assertIsNone(client.receive())
                 publish.assert_called_once()
@@ -9404,7 +9404,7 @@ class GlobalGameTest(unittest.TestCase):
     def test_prepared_knapsack_slots_use_the_backpack_tail_and_keep_their_guid(self):
         from gzip import open as open_gzip
 
-        from global_inventory import kitbag_items_from_catalog
+        from pwm.game.global_inventory import kitbag_items_from_catalog
 
         catalog = self.directory / "row-identifiers.tsv.gz"
         with open_gzip(catalog, "wt", encoding="utf-8") as output:
@@ -9535,8 +9535,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(slot, max_capacity)
 
     def test_bank_clerk_moves_a_whole_stack_and_restores_the_depot_after_restart(self):
-        from global_depot import DepotProfile, load_depot
-        from global_inventory import Stack, load_bag
+        from pwm.game.global_depot import DepotProfile, load_depot
+        from pwm.game.global_inventory import Stack, load_bag
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         near = (186.93, 300.01, 182.04)
@@ -9624,8 +9624,8 @@ class GlobalGameTest(unittest.TestCase):
         Check the persisted rows and restore both slots through a fresh login.
         An unchanged socket alone does not establish that the database is intact.
         """
-        from global_depot import DepotProfile, load_depot
-        from global_inventory import Stack, item_message, load_bag
+        from pwm.game.global_depot import DepotProfile, load_depot
+        from pwm.game.global_inventory import Stack, item_message, load_bag
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
@@ -9891,7 +9891,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_owned_inventory_split_restores_the_original_stack_when_a_write_is_skipped(self):
         """Roll back a skipped destination or receipt, then split the bound stack once."""
-        from global_inventory import MAX_BAG_GUID
+        from pwm.game.global_inventory import MAX_BAG_GUID
 
         bag = {"slots": 3, "items": {"78020": {"max_stack": 10, "bound": True}}}
         with self.serve(bag=bag) as (web, game):
@@ -10046,8 +10046,8 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_sack_round_trip_updates_both_packs_and_preserves_the_guid(self):
         """Equip the Sack and move one whole eligible stack in both directions."""
-        from global_equipment import kit_pack_message
-        from global_inventory import Stack
+        from pwm.game.global_equipment import kit_pack_message
+        from pwm.game.global_inventory import Stack
 
         sack_id, material_id = 962563, 962564
         bag = {"slots": 3, "container": {"item_id": sack_id, "slots": 2,
@@ -10169,7 +10169,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_equipped_container_transfers_owned_whole_stacks_and_survives_restart(self):
         """Keep whole stacks tied to one equipped instance through refusals and restart."""
-        from global_equipment import move_equipment
+        from pwm.game.global_equipment import move_equipment
 
         bag = {"slots": 4, "container": {"item_id": 78031, "slots": 1}, "items": {
             "78031": {"max_stack": 1, "bound": True},
@@ -10609,7 +10609,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_depot_and_account_storage_keep_separate_owners_and_counts(self):
         """Recover the winning shared withdrawal after its HTTP reply is lost."""
-        from global_depot import DepotProfile, load_depot
+        from pwm.game.global_depot import DepotProfile, load_depot
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         archosaur = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
@@ -10907,8 +10907,8 @@ class GlobalGameTest(unittest.TestCase):
         formerly visible Depot slot. The attempted withdrawal must preserve
         both inventory packs and the stored item until the role comes back.
         """
-        from global_depot import depot_from_tables, load_depot
-        from global_inventory import add_items, load_bag, parse_bag
+        from pwm.game.global_depot import depot_from_tables, load_depot
+        from pwm.game.global_inventory import add_items, load_bag, parse_bag
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
@@ -11021,8 +11021,8 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_depot_withdrawal_respects_bag_and_knapsack_capacity(self):
         """Keep a whole stored stack and prefer Knapsack when it fits."""
-        from global_depot import DepotProfile, load_depot
-        from global_inventory import KITBAG_SLOTS, Stack, add_items, load_bag, parse_bag
+        from pwm.game.global_depot import DepotProfile, load_depot
+        from pwm.game.global_inventory import KITBAG_SLOTS, Stack, add_items, load_bag, parse_bag
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
@@ -11109,8 +11109,8 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(load_bag(database, role, kitbag=True), materials)
 
     def test_conflicting_knapsack_and_depot_guid_leaves_both_packs_and_connection_unchanged(self):
-        from global_depot import DepotProfile, load_depot
-        from global_inventory import add_items, load_bag, parse_bag
+        from pwm.game.global_depot import DepotProfile, load_depot
+        from pwm.game.global_inventory import add_items, load_bag, parse_bag
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
@@ -11164,7 +11164,7 @@ class GlobalGameTest(unittest.TestCase):
                 assert_saved_packs(web)
 
     def pickup_bag_from_tables(self, *, slots=1, crimson_stack=1, crimson_bind=0):
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         common = (
             "Id\tMaxStackSize\tBindType\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
@@ -11181,8 +11181,8 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_party_ground_lot_is_claimed_by_one_member(self):
         """Settle a shared lot once and reserve any excess for the receiver."""
-        from global_ground_items import claim_ground_drop
-        from global_inventory import BagItem, BagProfile
+        from pwm.game.global_ground_items import claim_ground_drop
+        from pwm.game.global_inventory import BagItem, BagProfile
 
         scene = Scene(851401, (23, 0, 17), instance=42, party_ground_loot=True)
         item, filler = 8577201, 8577202
@@ -11801,8 +11801,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 self.take(client, 10408)
                 self.take(client, 10408)
-                with (patch("global_game.record") as events,
-                      patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError)):
+                with (patch("pwm.game.global_game.record") as events,
+                      patch("pwm.game.global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError)):
                     client.send(12172, integer(1, 8))
                     self.assertIsNone(client.receive())
                 events.assert_any_call("game_bag_merged", role_id=role, guid=8, slots=[0, 1])
@@ -11812,7 +11812,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_bag_merge_rolls_back_if_either_stack_write_fails(self):
         """Preserve both stacks after a failed merge and allow a retry after reconnect."""
-        from global_inventory import Stack, load_bag
+        from pwm.game.global_inventory import Stack, load_bag
 
         bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
         before = {0: Stack(6000, 61, False, 2), 1: Stack(6000, 62, True, 2)}
@@ -12009,7 +12009,7 @@ class GlobalGameTest(unittest.TestCase):
                         self.flush_commands(client)
 
     def test_table_backpack_uses_source_amount_stack_cooldown_and_level(self):
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         tables = {
             "CommonItem": (
@@ -12064,7 +12064,7 @@ class GlobalGameTest(unittest.TestCase):
             backpack_from_tables(self.directory, selection)
 
     def currency_items_from_tables(self):
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         items = ((802, 0, 10000), (511, 1, 1000), (545, 2, 1), (512, 3, 98), (549, 4, 20), (720, 30001, 100))
         common = (
@@ -12083,7 +12083,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_bounty_poster_exception_does_not_unlock_other_non_skill_rows(self):
         """Require the consumption flag, poster script, category and role eligibility together."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
                   "ProfessionRequire\tSexReq\n")
@@ -12099,7 +12099,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_bounty_orders_use_all_five_grades_once_and_restore_balance(self):
         """Exchange posters in the bag without treating them as skill books."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         values = {1255: 50, 1256: 100, 1257: 200, 1258: 300, 1264: 5}
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
@@ -12146,7 +12146,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_sort_dragon_treasure_skips_locked_items_and_preserves_a_full_wallet(self):
         """Apply the two Guild Element Dungeon credits only within the allowed balance."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
                   "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
@@ -12190,7 +12190,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_sort_honor_respects_level_wallet_limit_and_manual_use_after_restart(self):
         """Keep Honor separate from Glory and reject overflow before consuming items."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
                   "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
@@ -12251,7 +12251,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_divinity_and_spirit_share_sort_selection_but_not_their_balances(self):
         """Keep both resources and both stacks atomic even at a 64-bit Divinity limit."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
                   "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
@@ -12325,7 +12325,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_sort_redeems_only_selected_spirit_pills_and_rolls_back_both_balances(self):
         """Use table categories and script IDs together, preserving ineligible stacks."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         items = ((802, 233, 1, 0, 10000), (863, 4025, 2, 5000, 0),
                  (917, 4025, -1, 1000, 0), (6800, 4753, 2, 1000, 0))
@@ -12601,7 +12601,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def mount_skin_items_from_tables(self, *, selection=None, enabled=True, mount_profile=None,
                                     auto_item=20136, fashion_id=91, manual_minutes=10080):
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
                   "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tIsCanBatchUse\n")
@@ -13417,7 +13417,7 @@ class GlobalGameTest(unittest.TestCase):
                                  .fetchone()[0], 1)
 
     def test_ap_potions_use_source_effects_and_persist_without_exceeding_the_level_cap(self):
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         tables = {
             "CommonItem": (
@@ -13500,8 +13500,8 @@ class GlobalGameTest(unittest.TestCase):
     def test_contribution_consumables_fund_life_skill_ranks(self):
         from dataclasses import replace
 
-        from global_craft import COOKING, HERB_GATHERING, PRODUCT_DRUG, craft_ranks
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_craft import COOKING, HERB_GATHERING, PRODUCT_DRUG, craft_ranks
+        from pwm.game.global_item_data import backpack_from_tables
 
         tables = {
             "CommonItem": (
@@ -13608,7 +13608,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(database.execute("SELECT count(*) FROM global_bag_cooldowns").fetchone()[0], 0)
 
     def test_table_backpack_restores_mana_and_keeps_health_cooldown_independent(self):
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         tables = {
             "CommonItem": (
@@ -13730,7 +13730,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(state(web, role), before)
 
     def equipment_catalog(self):
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         (self.directory / "CommonItem_JD.txt").write_text(
             "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
@@ -13751,7 +13751,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_starplate_table_item_requires_its_native_equipment_slot(self):
         """Read a Moon Starplate equivalent using the source level and slot."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         (self.directory / "CommonItem_JD.txt").write_text(
             "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
@@ -13777,7 +13777,7 @@ class GlobalGameTest(unittest.TestCase):
         """Check guarded selection, replacement, cancellation, and reconnect."""
         from dataclasses import replace
 
-        from global_inventory import EquipmentRule, parse_bag
+        from pwm.game.global_inventory import EquipmentRule, parse_bag
 
         plate = 73121
         bag = parse_bag({"slots": 2, "items": {str(plate): {"max_stack": 1, "bound": True}}})
@@ -13850,7 +13850,7 @@ class GlobalGameTest(unittest.TestCase):
         """Spend one authored material and report only the selected star's experience."""
         from dataclasses import replace
 
-        from global_inventory import EquipmentRule, parse_bag
+        from pwm.game.global_inventory import EquipmentRule, parse_bag
 
         plate, food, star, neighbor = 739841, 739842, 841, 842
         bag = parse_bag({"slots": 3, "items": {
@@ -13926,7 +13926,7 @@ class GlobalGameTest(unittest.TestCase):
         from dataclasses import replace
         from datetime import UTC, datetime
 
-        from global_item_data import EquipmentRule, parse_bag
+        from pwm.game.global_item_data import EquipmentRule, parse_bag
 
         plate, food, star = 37799, 2100, 1
         bag = parse_bag({"slots": 3, "items": {
@@ -14045,7 +14045,7 @@ class GlobalGameTest(unittest.TestCase):
     def test_starplate_balance_upgrade_spends_once_and_restores_the_rank(self):
         """Spend the native Balance material once and restore the level after restart."""
         from dataclasses import replace
-        from global_item_data import EquipmentRule, parse_bag
+        from pwm.game.global_item_data import EquipmentRule, parse_bag
 
         plate, stone = 37799, 2110
         bag = parse_bag({"slots": 3, "items": {
@@ -14124,7 +14124,7 @@ class GlobalGameTest(unittest.TestCase):
         """Keep the old experience, the neighbor's trait, and exactly one promoted level."""
         from dataclasses import replace
 
-        from global_inventory import EquipmentRule, parse_bag
+        from pwm.game.global_inventory import EquipmentRule, parse_bag
 
         plate, food, star, neighbor = 739843, 739844, 843, 844
         bag = parse_bag({"slots": 3, "items": {
@@ -14209,7 +14209,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_physical_attack_tracks_the_private_equipped_weapon(self):
         """Restore the same weapon and exact derived range on reconnect."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         self.equipment_catalog()
         selection = {"slots": 2, "physical_attack_base": [24, 31], "items": {
@@ -14273,7 +14273,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_exact_weapon_attack_updates_the_role_on_equip_unequip_and_restart(self):
         """Publish the exact attack only when the profile has a single value."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         self.equipment_catalog()
         bag = backpack_from_tables(self.directory, {"slots": 2, "physical_attack_base": [23, 23], "items": {
@@ -14322,7 +14322,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_weapon_strength_follows_equip_and_unequip_without_changing_base_stats(self):
         """Report the configured equipped weapon bonus in both private stat views."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         self.equipment_catalog()
         bag = backpack_from_tables(self.directory, {"slots": 2, "items": {
@@ -14386,7 +14386,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_set_strength_tracks_worn_pieces_and_reconnects(self):
         """Apply the set strength only while at least two matching pieces are worn."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         self.equipment_catalog()
         with (self.directory / "CommonItem_JD.txt").open("a", encoding="utf-8") as table:
@@ -14467,7 +14467,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_colddune_crit_rate_tracks_the_two_piece_threshold(self):
         """Report two percentage points only while two Colddune pieces are worn."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         self.equipment_catalog()
         members = {260051: (3, 2), 260052: (2, 8), 260053: (2, 6), 260054: (1, 0)}
@@ -14535,7 +14535,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_set_strength_ignores_a_piece_in_its_old_slot(self):
         """Keep a saved piece in its previous slot out of the new set count."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         old_bag = self.equipment_catalog()
         new_bag = backpack_from_tables(self.directory, {"slots": 2, "items": {
@@ -14586,7 +14586,7 @@ class GlobalGameTest(unittest.TestCase):
         Returns:
             The optional socket and two synthetic weapon definitions.
         """
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         (self.directory / "CommonItem_JD.txt").write_text(
             "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
@@ -15134,7 +15134,7 @@ class GlobalGameTest(unittest.TestCase):
         """Upgrade one authored item and retain its level through equip, restart and unequip."""
         from dataclasses import replace
 
-        from global_inventory import EquipmentRule, parse_bag
+        from pwm.game.global_inventory import EquipmentRule, parse_bag
 
         item, material = 76121, 76122
         bag = parse_bag({
@@ -15264,7 +15264,7 @@ class GlobalGameTest(unittest.TestCase):
         """Retry a rolled-back native upgrade after reconnect and spend only the selected stack."""
         from dataclasses import replace
 
-        from global_inventory import EquipmentRule, parse_bag
+        from pwm.game.global_inventory import EquipmentRule, parse_bag
 
         weapon, material, yasen = 96514, 2000, 11558
         bag = parse_bag({
@@ -15417,7 +15417,7 @@ class GlobalGameTest(unittest.TestCase):
         """Keep the item, material and effective attack consistent across two ranks."""
         from dataclasses import replace
 
-        from global_inventory import EquipmentRule, parse_bag
+        from pwm.game.global_inventory import EquipmentRule, parse_bag
 
         weapon, material, npc = 76131, 76132, 11701
         profile = {
@@ -15616,7 +15616,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_refinement_ladder_migrates_an_existing_rank_one_marker(self):
         """Treat a GUID from the old database schema as rank one on the new ladder."""
-        from global_inventory import parse_bag
+        from pwm.game.global_inventory import parse_bag
 
         weapon, material = 76141, 76142
         profile = {"slots": 2, "items": {str(item): {"max_stack": 1, "bound": True} for item in (weapon, material)}}
@@ -15906,8 +15906,8 @@ class GlobalGameTest(unittest.TestCase):
                     with self.subTest(payload=payload.hex()):
                         client.send(11816, payload)
                         self.flush_commands(client)
-                with (patch("global_game.record") as events,
-                      patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError)):
+                with (patch("pwm.game.global_game.record") as events,
+                      patch("pwm.game.global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError)):
                     client.send(11816, request + integer(2, 0))
                     self.assertIsNone(client.receive())
                 events.assert_any_call("game_equipment_changed", role_id=role, guid=weapon[2],
@@ -15963,7 +15963,7 @@ class GlobalGameTest(unittest.TestCase):
                                  [(added[2], added[3], 1), (weapon[2], weapon[3], 1)])
 
     def test_occupied_weapon_slot_swaps_atomically_and_survives_a_lost_reply(self):
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         (self.directory / "CommonItem_JD.txt").write_text(
             "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
@@ -16028,7 +16028,7 @@ class GlobalGameTest(unittest.TestCase):
                 select(client, 201)
                 self.assertEqual(slot(client), ((0, 0), river_journey))
                 self.assertEqual(slot(client), ((1, 0), bronze_sword))
-                with patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError):
+                with patch("pwm.game.global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError):
                     client.send(11816, equip)
                     self.assertEqual(self.take(client, 10716), {1: role, 9: 203})
                     self.assertEqual(slot(client), ((1, 0), river_journey))
@@ -16393,7 +16393,7 @@ class GlobalGameTest(unittest.TestCase):
             send_frame(connection, message, body)
 
         stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}
-        with patch("global_game.record") as events:
+        with patch("pwm.game.global_game.record") as events:
             with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
@@ -16408,7 +16408,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertTrue(game.grant_item("local", role, 6000, 3))
                     guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
                     use = integer(1, 0) + integer(2, guid) + integer(3, 1)
-                    with patch("global_game.send_frame", side_effect=lose_update):
+                    with patch("pwm.game.global_game.send_frame", side_effect=lose_update):
                         client.send(10894, use)
                         self.assertIsNone(client.receive())
 
@@ -16735,7 +16735,7 @@ class GlobalGameTest(unittest.TestCase):
     def test_copy_leave_restores_configured_surface_after_reconnect(self):
         """Use a separate checked return position and preserve it in the saved role."""
         from dataclasses import replace
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
@@ -16787,7 +16787,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_map_lab_loads_a_profile_and_transfers_the_owned_role(self):
         """Retry a diagnostic transfer on the same connection after a database failure."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
         from run_global_map_lab import MapLabServer
 
         target = self.directory / "43.json"
@@ -16849,7 +16849,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(restored[axis] for axis in "xyz"), landing)
 
     def test_map_lab_places_points_on_the_ready_scene_surface(self):
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
         from run_global_map_lab import MapLabServer
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
@@ -16960,7 +16960,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_scene_observer_receives_committed_flight_state_and_reconnect_snapshot(self):
         """Publish the same aircraft state before and after the observer reconnects."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         ground_cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + ground_cell * 3)
@@ -17029,7 +17029,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_practice_flight_mark_selects_only_the_authorized_aircraft(self):
         """Store the configured choice in the client before an eligible takeoff."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
@@ -17063,7 +17063,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_flight_tutorial_reward_requires_a_completed_lesson_and_restores_its_claim(self):
         """Claim a configured aerogear once after finishing its tutorial."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         floor = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
@@ -17149,7 +17149,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_aerogear_reward_requires_native_use_to_unlock_flight(self):
         """Keep the one-time reward and owned wardrobe distinct across a failed commit."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
@@ -17291,7 +17291,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual((flight[1], flight[2], flight[6]), (role, 1, aircraft))
 
     def test_authored_flight_round_trips_takeoff_position_landing_and_closed_scene(self):
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
@@ -17393,7 +17393,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_fast_flight_changes_the_step_limit_until_landing(self):
         """Apply the manual toggle only for the current airborne role and scene."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         gap = struct.pack("<IBB", 0, 0, 0)
@@ -17476,7 +17476,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_flight_button_fixture_enters_and_leaves_mission_copy(self):
         """Exercise the documented takeoff packet and the authored Q713 round trip."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
@@ -17534,7 +17534,7 @@ class GlobalGameTest(unittest.TestCase):
         """Store grounded copy arrival and flight removal before acknowledging entry."""
         from dataclasses import replace
 
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
@@ -17661,7 +17661,7 @@ class GlobalGameTest(unittest.TestCase):
     def check_authored_flight_after_profile_change(self, *, disable_profile):
         from dataclasses import replace
 
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         step = 0.5 if disable_profile else 2
@@ -17927,7 +17927,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(12293, integer(1, 0))
                 self.flush_commands(client)
-                with patch("global_character_names.sample", side_effect=lambda names, count: names[:count]):
+                with patch("pwm.game.global_character_names.sample", side_effect=lambda names, count: names[:count]):
                     client.send(12293)
                     suggestions = self.take(client, 11972, repeated=True)
                 male_names = [value.decode() for field, value in suggestions if field == 1]
@@ -18289,7 +18289,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_local_title_selection_restores_an_owned_title_and_hides_it_on_request(self):
         """Display an older earned title without losing access to earned titles."""
-        from global_titles import award_title
+        from pwm.game.global_titles import award_title
 
         with self.serve() as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)
@@ -18336,7 +18336,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_title_display_requires_ownership_and_restores_the_choice(self):
         """Set or hide an earned title from a confirmed native role."""
-        from global_titles import award_title
+        from pwm.game.global_titles import award_title
 
         with self.serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -18498,7 +18498,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 10482)[2], 1)
                     self.assertEqual(self.take(client, 11827)[3], 1)
                     self.assertEqual(self.take(client, 11827)[3], 2)
-                    with patch("global_game.time", return_value=created_at):
+                    with patch("pwm.game.global_game.time", return_value=created_at):
                         client.send(12895, payload)
                         self.assertEqual(self.take(client, 12951), {1: 0, 3: title, 4: created_at, 5: 1, 8: 0})
                     self.assertEqual(self.take(client, 10574), {1: role, 2: title})
@@ -18691,7 +18691,7 @@ class GlobalGameTest(unittest.TestCase):
                  + integer(2, 0) + integer(3, 0) * 2),
             ])
 
-        with patch("global_game.time_ns", return_value=200_000_000_000) as clock, self.serve(
+        with patch("pwm.game.global_game.time_ns", return_value=200_000_000_000) as clock, self.serve(
             scene, **options,
         ) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -18925,7 +18925,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_green_achievement_claim_grants_its_silver_once_without_a_backpack(self):
         """Claim the real Green row over TCP and recover the same wallet after restart."""
-        from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
+        from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 
         progression = {"automatic": {
             "max_auto_level": 40, "server_level": 40,
@@ -19758,7 +19758,7 @@ class GlobalGameTest(unittest.TestCase):
                     WHERE m.character_id = ? AND m.mission_id = ?
                 """, (role, mission_id)).fetchone())
 
-        with patch("global_game.time", return_value=1796572800 - 1), patch("global_game.time_ns", return_value=10**9):
+        with patch("pwm.game.global_game.time", return_value=1796572800 - 1), patch("pwm.game.global_game.time_ns", return_value=10**9):
             with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "ActivenessRetry")
@@ -20091,7 +20091,7 @@ class GlobalGameTest(unittest.TestCase):
                     ON CONFLICT (character_id, day) DO UPDATE SET defeats = excluded.defeats
                 """, (role, now // 86400, defeats))
 
-        with patch("global_game.time", side_effect=lambda: now):
+        with patch("pwm.game.global_game.time", side_effect=lambda: now):
             with serve() as (web, game), ExitStack() as stack:
                 game.next_heartbeat = float("inf")
                 web.clock = lambda: now
@@ -20190,7 +20190,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, message)
 
         claim = integer(1, 0)
-        with patch("global_game.time", return_value=1796572800 - 1) as clock:
+        with patch("pwm.game.global_game.time", return_value=1796572800 - 1) as clock:
             with serve() as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
@@ -20349,7 +20349,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 12354)
             self.read_scene(client, role)
 
-        with patch("global_game.time", return_value=1796572800):
+        with patch("pwm.game.global_game.time", return_value=1796572800):
             with serve(activeness=activeness) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
@@ -20468,7 +20468,7 @@ class GlobalGameTest(unittest.TestCase):
         claim = integer(1, 41)
         claim_day = 20793
         boundary = claim_day * 86400 + activeness["day_start_hour_utc"] * 3600
-        with patch("global_game.time", return_value=boundary - 1) as clock:
+        with patch("pwm.game.global_game.time", return_value=boundary - 1) as clock:
             with self.serve(scene, starting_stats=LAB_STARTING_STATS, bag=bag, combat=combat,
                             activeness=activeness) as (web, game):
                 game.next_heartbeat = float("inf")
@@ -20542,7 +20542,7 @@ class GlobalGameTest(unittest.TestCase):
         }
         attack = integer(1, skill) + integer(2, 8001)
         later_attack = integer(1, skill) + integer(2, 8003)
-        with patch("global_game.time_ns", return_value=1_000_000_000) as clock, self.serve(
+        with patch("pwm.game.global_game.time_ns", return_value=1_000_000_000) as clock, self.serve(
             scene, quest=quest, combat=combat, starting_stats=LAB_STARTING_STATS,
         ) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -20663,7 +20663,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10937)
             self.assertEqual(self.take(client, 12432)[3], mana)
 
-        with patch("global_game.time_ns", return_value=1_000_000_000) as clock:
+        with patch("pwm.game.global_game.time_ns", return_value=1_000_000_000) as clock:
             with self.serve(scene, combat=combat, starting_stats=LAB_STARTING_STATS) as (web, game):
                 with entered(web, game, rank=1, slot=2**64 - 1, silver=0, mana=61) as client:
                     client.send(10579, integer(1, 1) + integer(2, skill))
@@ -20754,7 +20754,7 @@ class GlobalGameTest(unittest.TestCase):
                     messages[opcode] = dict(scalar_fields(payload))
             return messages
 
-        with patch("global_game.time_ns", return_value=100_000_000_000), self.serve(
+        with patch("pwm.game.global_game.time_ns", return_value=100_000_000_000), self.serve(
             scene, combat=combat, game_factory=factory, starting_stats=starting_stats,
         ) as (web, game):
             _, owner_ticket = self.ticket(web, TEST_KEY)
@@ -20913,8 +20913,8 @@ class GlobalGameTest(unittest.TestCase):
 
         serve = partial(self.serve, scene, extra_scenes=(landing,), combat=combat, starting_stats=LAB_STARTING_STATS)
         with (
-            patch("global_game.Timer", side_effect=timer_factory, create=True),
-            patch("global_game.time_ns", return_value=100_000_000_000) as clock,
+            patch("pwm.game.global_game.Timer", side_effect=timer_factory, create=True),
+            patch("pwm.game.global_game.time_ns", return_value=100_000_000_000) as clock,
             serve() as (web, game),
         ):
             with entered(web, game, 61) as client:
@@ -21065,7 +21065,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 10937), {1: role, 2: 2, 3: skill})
             self.assertEqual(self.take(client, 12432)[3], mp)
 
-        with patch("global_game.time_ns", return_value=100_000_000_000) as clock:
+        with patch("pwm.game.global_game.time_ns", return_value=100_000_000_000) as clock:
             with self.serve(scene, combat=combat, starting_stats=stats) as (web, game), entered(web, game, 61) as client:
                 with closing(web.connect()) as database, database:
                     database.execute("INSERT INTO global_combat_cooldowns VALUES (?, ?)", (role, 100000))
@@ -21292,7 +21292,7 @@ class GlobalGameTest(unittest.TestCase):
             client.send(opcode, integer(1, first) + integer(2, second))
             self.flush_commands(client)
 
-        with patch("global_game.time_ns", return_value=1_000_000_000) as clock:
+        with patch("pwm.game.global_game.time_ns", return_value=1_000_000_000) as clock:
             with serve() as (web, game), enter(web, game, skill, 1) as (client, panel):
                 self.assertEqual(panel[1], 2**64 - 1)
                 reject(client, 10579, 1, ranked_skill)
@@ -21478,7 +21478,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 12914)
             self.take(client, 12432)
 
-        with patch("global_game.time_ns", return_value=1_000_000_000), self.serve(
+        with patch("pwm.game.global_game.time_ns", return_value=1_000_000_000), self.serve(
             scene, combat=combat, game_factory=factory, accounts=accounts, starting_stats=LAB_STARTING_STATS,
         ) as (web, game):
             _, actor_ticket = self.ticket(web, TEST_KEY)
@@ -21586,7 +21586,7 @@ class GlobalGameTest(unittest.TestCase):
                     result.append((message, dict(scalar_fields(body))))
             return result
 
-        with patch("global_game.time_ns", side_effect=lambda: int(now[0] * 1_000_000_000)), serve() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: int(now[0] * 1_000_000_000)), serve() as (web, game):
             web.clock = lambda: now[0]
             _, first_ticket = self.ticket(web, TEST_KEY)
             _, second_ticket = self.ticket(web, OTHER_KEY)
@@ -21618,7 +21618,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(game.role("local", first_role)["experience"], 0)
                 self.assertEqual(game.role("second", second_role)["experience"], 2)
 
-        with patch("global_game.time_ns", side_effect=lambda: int(now[0] * 1_000_000_000)), serve() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: int(now[0] * 1_000_000_000)), serve() as (web, game):
             web.clock = lambda: now[0]
             _, ticket = self.ticket(web, OTHER_KEY)
             with self.connect(game, ticket) as client:
@@ -21729,7 +21729,7 @@ class GlobalGameTest(unittest.TestCase):
 
         factory = partial(GlobalGameServer, scene_players=True)
         serve = partial(self.serve, scene, combat=combat, game_factory=factory, starting_stats=LAB_STARTING_STATS)
-        with patch("global_game.time_ns", side_effect=lambda: now_ms * 1_000_000), serve() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: now_ms * 1_000_000), serve() as (web, game):
             web.clock = lambda: now_ms / 1000
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as first:
                 first_role = enter(first, name="MeadowNorth")
@@ -21851,7 +21851,7 @@ class GlobalGameTest(unittest.TestCase):
 
         initial = integer(1, skill_id) + integer(2, actor_id)
         revived = integer(1, skill_id) + integer(2, first_respawn_id)
-        with patch("global_game.time_ns", side_effect=lambda: now_ms * 1_000_000):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: now_ms * 1_000_000):
             with serve() as (web, game), ExitStack() as stack:
                 web.clock = lambda: now_ms / 1000
                 first = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
@@ -21952,8 +21952,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual((npc[1], npc[12], npc[15]), (actor_id, hp, 5))
             return role
 
-        with (patch("local_world.time", lambda: now),
-              patch("global_game.time_ns", side_effect=lambda: now * 1_000_000_000)):
+        with (patch("pwm.api.local_world.time", lambda: now),
+              patch("pwm.game.global_game.time_ns", side_effect=lambda: now * 1_000_000_000)):
             with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as first:
                 first_role = enter(first, None, 5, name="MeadowNorth")
                 first.send(12890, attack)
@@ -22042,7 +22042,7 @@ class GlobalGameTest(unittest.TestCase):
             draw: Select the second member even when the first requests pickup.
             share_experience: Split experience using current party membership.
         """
-        from global_inventory import BagItem, BagProfile
+        from pwm.game.global_inventory import BagItem, BagProfile
 
         actor, skill, item = 84301, 84302, 84303
         scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor, 84305, (1, 0, 0), 1, 2),),
@@ -22119,7 +22119,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id = ?",
                                                       (row["obj_id"],)).fetchone()[0], 2)
             if draw:
-                with patch("global_ground_items.choice", return_value=member) as select:
+                with patch("pwm.game.global_ground_items.choice", return_value=member) as select:
                     first.send(10483, integer(1, row["obj_id"]))
                     received = until(first, 12749)
                     self.assertEqual(received[-1][1][2], 0)
@@ -22203,7 +22203,7 @@ class GlobalGameTest(unittest.TestCase):
             party_ground_loot: Whether the scene opts into shared ground loot.
             share_experience: Whether to distribute experience by effective damage.
         """
-        from global_inventory import BagItem, BagProfile
+        from pwm.game.global_inventory import BagItem, BagProfile
 
         actor_id, skill_id, item_id = 84301, 84302, 84303
         target_position = (1, 0, 0)
@@ -22265,8 +22265,8 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             return role, through(client)
 
-        with (patch("local_world.time", lambda: now),
-              patch("global_game.time_ns", side_effect=lambda: now * 1_000_000_000)):
+        with (patch("pwm.api.local_world.time", lambda: now),
+              patch("pwm.game.global_game.time_ns", side_effect=lambda: now * 1_000_000_000)):
             with serve() as (web, game), ExitStack() as stack:
                 first = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
                 contributor, _ = enter(first, None, "GlassCreekScout")
@@ -22784,7 +22784,7 @@ class GlobalGameTest(unittest.TestCase):
         scene_id, first, second, skill = 851301, 8577121, 8577122, 8577123
         now = 1_800_700_125
         deadline = now + 90
-        self.enterContext(patch("global_game.time_ns", side_effect=lambda: int(now * 1_000_000_000)))
+        self.enterContext(patch("pwm.game.global_game.time_ns", side_effect=lambda: int(now * 1_000_000_000)))
         landing = Scene(851302, (4, 0, 3))
         scene = Scene(scene_id, (0, 0, 0), instance=35, exit_to=landing.class_id,
                       copy_deadline=deadline, copy_progress=True, npcs=(
@@ -22908,7 +22908,7 @@ class GlobalGameTest(unittest.TestCase):
                     raise AssertionError("The fixture did not release its last attack")
                 return saved
 
-            with patch("global_combat.damage_shared_spawn", hold_final_damage), ThreadPoolExecutor(1) as pool:
+            with patch("pwm.game.global_combat.damage_shared_spawn", hold_final_damage), ThreadPoolExecutor(1) as pool:
                 two.send(12890, integer(1, skill) + integer(2, second))
                 try:
                     self.assertTrue(damaged.wait(2))
@@ -23075,7 +23075,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_opt_in_practice_defeat_and_recovery_persist_and_roll_back_together(self):
         """Publish the saved life state and restore the role at its checkpoint."""
-        from global_inventory import BagItem, BagProfile
+        from pwm.game.global_inventory import BagItem, BagProfile
 
         skill, target, keepsake = 876502, 806502, 908602
         checkpoint, defeat_position = (0, 0, 0), (2, 0, 0)
@@ -23146,7 +23146,7 @@ class GlobalGameTest(unittest.TestCase):
                 )]
             return tuple(stats), target_hp, ready_at, items
 
-        with patch("global_game.time_ns", return_value=1_000_000_000) as clock:
+        with patch("pwm.game.global_game.time_ns", return_value=1_000_000_000) as clock:
             with serve() as (web, game), enter(web, game, checkpoint, 49, 61) as client:
                 self.assertTrue(game.grant_item("local", role, keepsake, 2))
                 item_fields = dict(scalar_fields(self.take(client, 10408)[3]))
@@ -23433,7 +23433,7 @@ class GlobalGameTest(unittest.TestCase):
         }
         attack = integer(1, skill) + integer(2, target)
         serve = partial(self.serve, scene, combat=combat, bag=HEALING_BAG, starting_stats=LAB_STARTING_STATS)
-        with patch("global_game.time_ns", return_value=1_000_000_000) as clock, serve() as (web, game):
+        with patch("pwm.game.global_game.time_ns", return_value=1_000_000_000) as clock, serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -23547,7 +23547,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, message)
                 yield client, role
 
-        with patch("global_game.time_ns", side_effect=lambda: now * 1_000_000), serve() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: now * 1_000_000), serve() as (web, game):
             web.clock = lambda: now / 1000
             with enter(web, game) as (client, role):
                 client.send(12890, integer(1, skill + 1) + integer(2, target))
@@ -23606,7 +23606,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_mission_copy_admission_with_active_counter_buff(self):
         """Apply the authored entry rule to a role with a live counter buff."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
@@ -23716,7 +23716,7 @@ class GlobalGameTest(unittest.TestCase):
                     WHERE stats.character_id = ? AND target.server_id = ?
                 """, (role, target)).fetchone())
 
-        with patch("global_game.time_ns", return_value=10**9) as clock:
+        with patch("pwm.game.global_game.time_ns", return_value=10**9) as clock:
             with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "CombatWriteRetry")
@@ -23764,7 +23764,7 @@ class GlobalGameTest(unittest.TestCase):
             "targets": [{"scene_class": 592, "server_id": target, "hp": 80, "experience": 7}],
         }
         now = [1_000_000_000]
-        with patch("global_game.time_ns", side_effect=lambda: now[0]), self.serve(
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: now[0]), self.serve(
             scene, combat=combat, progression=EARLY_CONQUEST_PROGRESSION,
             starting_stats=EARLY_CONQUEST_STARTING_STATS,
         ) as (web, game):
@@ -23877,7 +23877,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 10716), {1: obj_id, 6: 1})
                 self.assertEqual(self.take(client, 10528), {1: obj_id})
 
-        with patch("global_game.time_ns", side_effect=lambda: now[0]), con() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: now[0]), con() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -23937,7 +23937,7 @@ class GlobalGameTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 database.execute("UPDATE global_roles SET scene_class = NULL WHERE character_id = ?", (role,))
 
-        with patch("global_game.time_ns", side_effect=lambda: now[0]), con() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: now[0]), con() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 select(client, role)
@@ -24442,7 +24442,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(preview["messages"]["10333"]["fields"]["118"]["value"], 1)
 
-                with patch("global_game.time", return_value=99):
+                with patch("pwm.game.global_game.time", return_value=99):
                     client.send(10381, integer(1, 0))
                     self.flush_commands(client)
                 client.send(10381, integer(1, 0))
@@ -24970,7 +24970,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_global_leaf_credit_leads_to_immediate_delivery_and_copy_scene(self):
         """Play the starter chain through both copies and the jump on one role."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
         from test_campaign_route import JUMP_CELLS, JUMP_LOWER, JUMP_UPPER, jump_point
         from test_first_jump_interaction import QUESTS as JUMP_QUESTS
 
@@ -25027,7 +25027,7 @@ class GlobalGameTest(unittest.TestCase):
                         game_factory=partial(GlobalGameServer, scene_players=True))
         practice_silver = 347
         now = [1_000_000_000]
-        with patch("global_game.time_ns", side_effect=lambda: now[0]), serve() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: now[0]), serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -25160,7 +25160,7 @@ class GlobalGameTest(unittest.TestCase):
                                       jump_reflection=reflect_at)
 
     def test_copy_scene_battle_opens_next_wave_and_restores_victory_at_the_return_point(self):
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
@@ -25210,7 +25210,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12432)[10], 0)
             self.assertEqual(self.take(client, 12432)[9], 0)
 
-        with patch("global_game.time_ns", side_effect=lambda: clock[0]), serve() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: clock[0]), serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -25233,7 +25233,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: 713, 2: 0})
                 attack(client, 7002, 10)
 
-        with patch("global_game.time_ns", side_effect=lambda: clock[0]), serve() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: clock[0]), serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -25269,7 +25269,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: 713, 2: 0})
 
     def test_story_copy_accepts_ordered_client_events_and_restores_the_configured_return_point(self):
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
@@ -25362,7 +25362,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_story_copy_timeout_preserves_the_mission_and_allows_a_fresh_attempt(self):
         """Keep the original deadline across restarts and reject a late final event."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
@@ -25462,7 +25462,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_story_copy_preserves_party_phases_if_completion_write_is_skipped(self):
         """Keep a late member's phase and retry the leader's uncommitted completion."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
@@ -25650,7 +25650,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_client_accepted_story_copy_restores_the_selected_roles_pending_event(self):
         """Follow an authored story without an acceptance NPC across scene changes and restarts."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
@@ -25821,7 +25821,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_copy_announces_only_its_pending_first_event_before_scene_ack(self):
         """Replay an unconfirmed early announcement once per assignment without advancing early."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
@@ -25921,7 +25921,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def exercise_copy_battle_after_cutscene(self, *, victory_seconds=None, return_offline=False, return_on_ack=False):
         """Play the same scripted battle with immediate or deferred completion."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
@@ -26012,7 +26012,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11841, cutscene_ack)
                 self.flush_commands(client)
 
-        with patch("global_game.time_ns", side_effect=lambda: clock[0]), run() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: clock[0]), run() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -26036,7 +26036,7 @@ class GlobalGameTest(unittest.TestCase):
                 read_target(client, 84013, 20)
                 attack(client, 84013, 10)
 
-        with patch("global_game.time_ns", side_effect=lambda: clock[0]), run() as (web, game):
+        with patch("pwm.game.global_game.time_ns", side_effect=lambda: clock[0]), run() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -26150,7 +26150,7 @@ class GlobalGameTest(unittest.TestCase):
         Use the normal scene acknowledgement and attack messages so the test
         covers both visibility on entry and health across a server restart.
         """
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
@@ -26243,7 +26243,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_passage_opens_after_trigger_and_reconnect(self):
         """Switch two passages across saved phases and restore their limits at entry."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         start = (0.25, 2.5, 0.25)
         end = (1.25, 2.5, 0.25)
@@ -26324,7 +26324,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), next_room)
 
     def test_copy_scene_trigger_checks_its_type_and_id_before_unlocking_the_reward(self):
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
@@ -26389,7 +26389,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 20136)
 
     def test_copy_mount_and_pose_are_published_before_the_trigger_and_cleared_on_exit(self):
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
@@ -26501,7 +26501,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_interrupted_practice_entry_saves_position_and_riding_together(self):
         """Keep the saved mount consistent with the new scene if its first reply is lost."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
@@ -26620,7 +26620,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_mission_copy_scene_admits_waiting_role_without_completing_the_quest(self):
         from dataclasses import replace
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
@@ -26838,8 +26838,8 @@ class GlobalGameTest(unittest.TestCase):
     def test_blade_soul_starter_journey_persists_level_silver_and_bag(self):
         from dataclasses import replace
 
-        from global_inventory import BagItem
-        from inspect_poles import PoleGrid
+        from pwm.game.global_inventory import BagItem
+        from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 7.0, 0.5, 10.0, 14, 1) + cell * 14)
@@ -27239,7 +27239,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[9], 0)
                 self.assert_mission_entry(self.take(client, 11306)[1], mission_id, 2)
                 events = Mock()
-                with patch("global_game.record") as audit, patch("global_game.send_frame", wraps=send_frame) as packets:
+                with patch("pwm.game.global_game.record") as audit, patch("pwm.game.global_game.send_frame", wraps=send_frame) as packets:
                     events.attach_mock(audit, "record")
                     events.attach_mock(packets, "send")
                     client.send(12895, mission)
@@ -27378,7 +27378,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_guard_clues_turn_in_credits_skill_soul_and_restores_it_after_restart(self):
         """Converge both authored branches on Clues and finish the scripted battle."""
-        from inspect_poles import PoleGrid
+        from pwm.game.navigation import PoleGrid
 
         floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + floor * 3)
@@ -27884,7 +27884,7 @@ class GlobalGameTest(unittest.TestCase):
                         raise OSError("test failed personal chat write")
                     send_frame(connection, message, body)
 
-                with patch("global_game.send_frame", side_effect=stall_and_reject):
+                with patch("pwm.game.global_game.send_frame", side_effect=stall_and_reject):
                     try:
                         b.send(1)
                         self.assertTrue(blocked.wait(2))
@@ -28057,7 +28057,7 @@ class GlobalGameTest(unittest.TestCase):
                             raise AssertionError("Tell writer was never released")
                     send_frame(connection, message, body)
 
-                with patch("global_game.send_frame", side_effect=write):
+                with patch("pwm.game.global_game.send_frame", side_effect=write):
                     try:
                         tell("Привет")
                         self.assertTrue(writing.wait(2))
@@ -28127,7 +28127,7 @@ class GlobalGameTest(unittest.TestCase):
                         events.append("sender_echo")
 
                 first_delivery = ["recipient_delivery", "sender_disconnect"]
-                with patch("global_game.send_frame", side_effect=write):
+                with patch("pwm.game.global_game.send_frame", side_effect=write):
                     sender.send(10879, attempt)
                     receive_tell(recipient)
                     self.assertIsNone(sender.receive_before_disconnect())
@@ -28419,7 +28419,7 @@ class GlobalGameTest(unittest.TestCase):
                             raise AssertionError("Paused friend update writer was never released")
                     send_frame(connection, message, body)
 
-                with patch("global_game.send_frame", side_effect=pause_receiver):
+                with patch("pwm.game.global_game.send_frame", side_effect=pause_receiver):
                     try:
                         b.send(1)
                         self.assertTrue(paused.wait(2))
@@ -28747,7 +28747,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_friend_acceptance_does_not_restore_stale_presence(self):
         """Keep the departure state when an inviter leaves during acceptance."""
-        from global_game import friend_info
+        from pwm.game.global_game import friend_info
 
         factory = partial(GlobalGameServer, scene_players=True)
         selection_encoded, departure_started, resume = Event(), Event(), Event()
@@ -28776,7 +28776,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take_body(acceptor, 10615), b"")
                 acceptor.send(10276, integer(1, 1))
                 self.flush_commands(acceptor)
-                with patch("global_game.friend_info", pause_encoded_inviter), patch.object(
+                with patch("pwm.game.global_game.friend_info", pause_encoded_inviter), patch.object(
                     GameHandler, "send_presence_update", observe_departure,
                 ):
                     try:
@@ -33442,7 +33442,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_table_backpack_checks_the_authored_chat_frame_item(self):
         """Use local table metadata for the frame effect's eligibility and level limits."""
-        from global_item_data import backpack_from_tables
+        from pwm.game.global_item_data import backpack_from_tables
 
         selection = {"slots": 2, "items": {"142201": {"bound": True}}}
         (self.directory / "CommonItem_JD.txt").write_text(
@@ -33551,7 +33551,7 @@ class GlobalGameTest(unittest.TestCase):
                 database.execute("DELETE FROM local_chat_blocks")
             listener.send(10212, integer(1, hidden) + integer(2, 1) + integer(3, roles[0]))
             self.flush_commands(listener)
-            with patch("global_game.monotonic", return_value=monotonic() + 121):
+            with patch("pwm.game.global_game.monotonic", return_value=monotonic() + 121):
                 listener.send(10212, request)
                 self.flush_commands(listener)
 
@@ -34208,7 +34208,7 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertTrue(resume.wait(5))
                     send_frame(connection, message, body)
 
-                with patch("global_game.send_frame", side_effect=hold_reader_writer):
+                with patch("pwm.game.global_game.send_frame", side_effect=hold_reader_writer):
                     try:
                         reader.send(1)
                         self.assertTrue(blocked.wait(2))
@@ -34369,7 +34369,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertTrue(resume.wait(5))
                     return party_for(database, role_id)
 
-                with patch("global_game.local_party.party_for", side_effect=pause_team_lookup):
+                with patch("pwm.game.global_game.local_party.party_for", side_effect=pause_team_lookup):
                     for disconnect in (False, True):
                         with self.subTest(disconnect=disconnect):
                             lookup.clear()
@@ -34395,7 +34395,7 @@ class GlobalGameTest(unittest.TestCase):
         world = integer(2, 1)
         valid = text(1, "Probe") + world
         elapsed = 0
-        with patch("global_game.monotonic", lambda: monotonic() + elapsed), self.serve(
+        with patch("pwm.game.global_game.monotonic", lambda: monotonic() + elapsed), self.serve(
             world_chat_cooldown=10,
         ) as (web, game):
             with socket.create_connection(("127.0.0.1", game.server_address[1]), timeout=3) as connection:

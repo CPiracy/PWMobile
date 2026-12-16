@@ -4,10 +4,10 @@ from contextlib import closing
 from functools import partial
 import unittest
 
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_wire import integer, scalar_fields
-import local_guild
-from local_round import configure_seasons
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game import local_guild
+from pwm.game.local_round import configure_seasons
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
 

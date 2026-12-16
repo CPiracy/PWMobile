@@ -7,10 +7,10 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from global_game import Scene
-from global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE
-from global_wire import integer, scalar_fields
-from inspect_poles import PoleGrid
+from pwm.game.global_game import Scene
+from pwm.game.global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
 
@@ -106,7 +106,7 @@ class StoryCopyLeaveRetryTest(unittest.TestCase):
             self.assertEqual(dict(scalar_fields(entry[10954]))[1], copy_id)
             client.send(10276, integer(1, 1))
             self.replies(client)
-            with patch("global_game.load_titles", side_effect=OperationalError("title load probe")):
+            with patch("pwm.game.global_game.load_titles", side_effect=OperationalError("title load probe")):
                 client.send(10449)
                 client.send(1)
                 loading = []

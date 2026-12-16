@@ -3,8 +3,8 @@
 import io
 import unittest
 
-from global_combat import parse_combat
-from global_game import Scene, SceneNpc
+from pwm.game.global_combat import parse_combat
+from pwm.game.global_game import Scene, SceneNpc
 from prepare_loot import generate, read_models
 
 

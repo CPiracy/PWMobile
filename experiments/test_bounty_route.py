@@ -9,11 +9,11 @@ import unittest
 from unittest.mock import patch
 
 from audit_loot import report
-from global_combat import parse_combat
-from global_game import GlobalGameServer, Scene, SceneNpc
-from global_inventory import BagItem, BagProfile, load_bag
-from global_shop import BOUNTY_ORDERS
-from global_wire import integer, scalar_fields
+from pwm.game.global_combat import parse_combat
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_inventory import BagItem, BagProfile, load_bag
+from pwm.game.global_shop import BOUNTY_ORDERS
+from pwm.protocol.global_wire import integer, scalar_fields
 from prepare_loot import bounty_rewards, generate
 import test_global_game as fixture
 import test_global_practice as practice
@@ -104,8 +104,8 @@ class BountyRouteTest(unittest.TestCase):
         recipes = {"8": {"material": 2033, "quantity": 5, "product": 2034},
                    "9": {"material": 2034, "quantity": 2, "product": 2038}}
         factory = partial(GlobalGameServer, item_combine=recipes, scene_players=True)
-        with (patch("global_game.time", return_value=1796572800) as clock,
-              patch("global_game.time_ns", lambda: clock.return_value * 1_000_000_000)):
+        with (patch("pwm.game.global_game.time", return_value=1796572800) as clock,
+              patch("pwm.game.global_game.time_ns", lambda: clock.return_value * 1_000_000_000)):
             for start, stop in ((0, 5), (5, 10), (10, 10)):
                 with (self.serve(SCENE, bag=bag, combat=profile(), exchange=exchange.PROFILE, game_factory=factory,
                                  starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
@@ -162,7 +162,7 @@ class BountyRouteTest(unittest.TestCase):
         with (self.serve(SCENE, combat=profile(), exchange=exchange.PROFILE, bag=BAG,
                          starting_stats=fixture.LAB_STARTING_STATS,
                          game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
-              patch("global_game.time_ns", lambda: now * 1_000_000_000),
+              patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
               closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
             self.take(client, 10003)
             role = self.create(client, "BountyRoute")

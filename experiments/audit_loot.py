@@ -11,23 +11,23 @@ from math import dist
 from pathlib import Path
 import sqlite3
 
-from global_activeness import ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness
-from global_combat import VictoryDropPool, parse_combat
-from global_craft import COOKING, make_recipe, parse_craft
-from global_daily_sign_in import parse_daily_sign_in
-from global_exchange import HERO_OFFER, parse_exchange
-from global_game import load_scene, valid_position
-from global_ground_items import PICKUP_RADIUS
-from global_inventory import (BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack, exchange_festival_item,
+from pwm.game.global_activeness import ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness
+from pwm.game.global_combat import VictoryDropPool, parse_combat
+from pwm.game.global_craft import COOKING, make_recipe, parse_craft
+from pwm.game.global_daily_sign_in import parse_daily_sign_in
+from pwm.game.global_exchange import HERO_OFFER, parse_exchange
+from pwm.game.global_game import load_scene, valid_position
+from pwm.game.global_ground_items import PICKUP_RADIUS
+from pwm.game.global_inventory import (BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack, exchange_festival_item,
                               item_for_use, load_bag, parse_bag, positive_item_integer)
-from global_item_combine import combine_items, parse_item_combine
-from global_item_data import backpack_from_tables
-from global_missions import parse_missions
-from global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
-from global_shop import (ACCOUNT_DAILY_PURCHASE_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
+from pwm.game.global_item_combine import combine_items, parse_item_combine
+from pwm.game.global_item_data import backpack_from_tables
+from pwm.game.global_missions import parse_missions
+from pwm.game.global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
+from pwm.game.global_shop import (ACCOUNT_DAILY_PURCHASE_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
                          GLORY_COIN, GOLD_COIN, MAX_BALANCE, SILVER_COIN, WALLET_SCHEMA, parse_shop,
                          save_wallet_balance, wallet_balance)
-from global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
+from pwm.game.global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
 from loot_reachability import audit, recipe_routes
 
 

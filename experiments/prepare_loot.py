@@ -5,8 +5,8 @@ import csv
 import json
 from pathlib import Path
 
-from global_combat import VictoryDropPool
-from global_game import load_scene
+from pwm.game.global_combat import VictoryDropPool
+from pwm.game.global_game import load_scene
 
 
 def read_models(stream):

@@ -2,7 +2,7 @@ from contextlib import closing
 import sqlite3
 import unittest
 
-from global_missions import ACCEPTED, COMPLETED, TURNED_IN, initialize_missions, parse_missions
+from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, initialize_missions, parse_missions
 
 
 GUIDE = {

@@ -4,10 +4,10 @@ from contextlib import closing
 from dataclasses import dataclass
 import sqlite3
 
-from global_game import GAME_CONFIG, GUILD_INFO, OPEN_GUILD, GameHandler, GlobalGameServer, ScenePlayer, record
-from global_wire import blob, integer, scalar_fields, transform
-import local_guild
-from local_rules import RuleError
+from pwm.game.global_game import GAME_CONFIG, GUILD_INFO, OPEN_GUILD, GameHandler, GlobalGameServer, ScenePlayer, record
+from pwm.protocol.global_wire import blob, integer, scalar_fields, transform
+from pwm.game import local_guild
+from pwm.game.local_rules import RuleError
 
 
 REQUEST_GUILD_INFO = 11369

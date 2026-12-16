@@ -4,10 +4,10 @@ from contextlib import closing
 from functools import partial
 import unittest
 
-from global_artifacts import ARTIFACT_PACK, ARTIFACT_SYNC_DATA, EQUIP_ARTIFACT, UPGRADE_ARTIFACT_SYNC
-from global_game import GlobalGameServer
-from global_inventory import BACKPACK, USE_ITEM
-from global_wire import integer, scalar_fields
+from pwm.game.global_artifacts import ARTIFACT_PACK, ARTIFACT_SYNC_DATA, EQUIP_ARTIFACT, UPGRADE_ARTIFACT_SYNC
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import BACKPACK, USE_ITEM
+from pwm.protocol.global_wire import integer, scalar_fields
 import test_global_artifacts as fixture
 
 

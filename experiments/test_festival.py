@@ -2,7 +2,7 @@
 
 import unittest
 
-from global_inventory import parse_bag
+from pwm.game.global_inventory import parse_bag
 
 
 class FestivalTest(unittest.TestCase):

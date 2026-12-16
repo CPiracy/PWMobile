@@ -42,9 +42,12 @@ def serve(
     if len(ports) != len(set(ports)):
         raise typer.BadParameter("Each listener needs a different port or 0.")
 
-    options = ["--state", str(database), "--port", str(api_port)]
-    if game_port is not None:
-        options.extend(["--game-port", str(game_port)])
-    if allow_registration:
-        options.append("--allow-registration")
-    start_world([*ctx.args, *options], cdn_root=cdn_root, cdn_port=cdn_port)
+    start_world(
+        ctx.args,
+        database=database,
+        api_port=api_port,
+        game_port=game_port,
+        allow_registration=allow_registration,
+        cdn_root=cdn_root,
+        cdn_port=cdn_port,
+    )

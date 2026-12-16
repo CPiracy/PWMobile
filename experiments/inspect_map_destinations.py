@@ -250,7 +250,7 @@ def main():
         sys.path.insert(0, str(args.unitypy_path))
     sys.path.insert(0, str(args.experiments))
     from inspect_ifix_metadata import PATCH_PATH, inspect as inspect_ifix
-    import inspect_poles as poles
+    from pwm.game import navigation as poles
     import UnityPy
 
     audit = runpy.run_path(str(args.experiments / 'inspect_dungeon_catalog.py'))

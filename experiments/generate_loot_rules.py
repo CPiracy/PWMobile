@@ -5,7 +5,7 @@ import csv
 import json
 from pathlib import Path
 
-from global_combat import VictoryDropPool
+from pwm.game.global_combat import VictoryDropPool
 
 
 def _rows(stream):

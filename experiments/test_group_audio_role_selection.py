@@ -22,7 +22,7 @@ class GroupAudioRoleSelectionTest(unittest.TestCase):
 
     def test_party_audio_subscription_is_cleared_across_role_switch_and_membership_change(self):
         party = self.room_fixture(party_fixture.PartyTest)
-        with patch("local_world.monotonic", side_effect=lambda: party.now), party.serve():
+        with patch("pwm.api.local_world.monotonic", side_effect=lambda: party.now), party.serve():
             for account in ("north", "west", "south"):
                 party.enter(account)
             primary_id = party.roles["north"]
@@ -80,7 +80,7 @@ class GroupAudioRoleSelectionTest(unittest.TestCase):
     def test_guild_audio_opt_in_is_role_bound_and_new_members_get_only_future_frames(self):
         guild = self.room_fixture(guild_fixture.LocalGuildTest)
         path = "/world/guild/signal"
-        with patch("local_world.monotonic", return_value=33_000), guild.serve():
+        with patch("pwm.api.local_world.monotonic", return_value=33_000), guild.serve():
             leader = guild.enter("leader")
             primary = guild.enter("member")
             candidate = guild.enter("candidate")

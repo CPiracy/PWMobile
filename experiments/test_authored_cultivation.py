@@ -5,9 +5,9 @@ from functools import partial
 import struct
 import unittest
 
-from global_game import GlobalGameServer, Scene
-from global_wire import blob, integer
-from inspect_poles import PoleGrid
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.protocol.global_wire import blob, integer
+from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 
 

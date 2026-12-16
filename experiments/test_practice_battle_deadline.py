@@ -7,10 +7,10 @@ from threading import Event, local
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, PRACTICE_BATTLE_SECONDS, Scene, SceneNpc
-from global_wire import integer, scalar_fields
-import global_battle_standings as standings
-from local_round import configure_seasons
+from pwm.game.global_game import GlobalGameServer, PRACTICE_BATTLE_SECONDS, Scene, SceneNpc
+from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.game import global_battle_standings as standings
+from pwm.game.local_round import configure_seasons
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
 

@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from local_campaign import CONTENT
-from local_world import LocalWorldServer, SESSION_SECONDS, read_account_file
+from pwm.game.local_campaign import CONTENT
+from pwm.api.local_world import LocalWorldServer, SESSION_SECONDS, read_account_file
 from test_local_world import TEST_KEY, request
 
 
@@ -24,7 +24,7 @@ CRASH_SERVER = '''
 import os
 import sys
 
-import local_world
+from pwm.api import local_world
 
 phase = sys.argv.pop(1)
 if phase == "before-write":
@@ -104,7 +104,7 @@ class LocalAccountTest(unittest.TestCase):
         Yields:
             The child process after the CLI reports its listening address.
         """
-        executable = Path(__file__).with_name("local_world.py")
+        executable = Path(__file__).with_name("pwm.api.local_world.py")
         entry = (str(executable),) if crash_at is None else ("-c", CRASH_SERVER, crash_at)
         command = (
             sys.executable, "-B", *entry, "--state", str(self.database), "--port", "0",
@@ -322,7 +322,7 @@ class LocalAccountTest(unittest.TestCase):
             token = self.login(TEST_KEY, "local")
             role = self.create(token, "Walker")
             self.enter(token, role)
-            with patch("local_world.WorldHandler.reply") as dropped:
+            with patch("pwm.api.local_world.WorldHandler.reply") as dropped:
                 with self.assertRaises(Exception):
                     self.action(token, role, "first", "move", [1, 0, 0])
                 dropped.assert_called_once()
@@ -435,7 +435,7 @@ class LocalAccountTest(unittest.TestCase):
 
     def test_expired_session_cannot_read_or_change_world_and_other_session_survives(self):
         clock = 100
-        with self.serve(), patch("local_world.monotonic", lambda: clock):
+        with self.serve(), patch("pwm.api.local_world.monotonic", lambda: clock):
             first = self.login(TEST_KEY, "local")
             left = self.create(first, "North")
             self.call("GET", "/world/state", first, status=409)
@@ -1074,7 +1074,7 @@ class LocalAccountTest(unittest.TestCase):
         start = 100
         clock = start
         with self.serve(accounts=ACCOUNTS | {"third": third_key}, plot_presence=True), patch(
-                "local_world.monotonic", lambda: clock):
+                "pwm.api.local_world.monotonic", lambda: clock):
             first = self.login(OTHER_KEY, "second")
             first_guest = self.create(first, "First Visitor")
             self.enter(first, first_guest)

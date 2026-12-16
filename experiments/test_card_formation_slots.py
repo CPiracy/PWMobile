@@ -4,7 +4,7 @@ from contextlib import closing
 import sqlite3
 import unittest
 
-from global_card_formation import RANK_SCHEMA, CardFormation, initialize
+from pwm.game.global_card_formation import RANK_SCHEMA, CardFormation, initialize
 
 
 class CardFormationSlotsTest(unittest.TestCase):

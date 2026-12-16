@@ -4,10 +4,10 @@ import sqlite3
 import unittest
 from contextlib import closing
 
-from global_equipment import EQUIPMENT_PACK, EQUIPMENT_SCHEMA, move_equipment
-from global_inventory import BAG_SCHEMA, BagItem, BagProfile, EquipmentRule
-from global_wire import integer
-from lab_refinement import RefineRequest, refine_request
+from pwm.game.global_equipment import EQUIPMENT_PACK, EQUIPMENT_SCHEMA, move_equipment
+from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, EquipmentRule
+from pwm.protocol.global_wire import integer
+from pwm.game.lab_refinement import RefineRequest, refine_request
 
 
 class EquipmentTransferTest(unittest.TestCase):

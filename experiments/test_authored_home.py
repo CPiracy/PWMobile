@@ -8,10 +8,10 @@ from struct import unpack
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene, load_scene
-import global_homestead
-from global_wire import blob, integer, real, scalar_fields
-import local_campaign
+from pwm.game.global_game import GlobalGameServer, Scene, load_scene
+from pwm.game import global_homestead
+from pwm.protocol.global_wire import blob, integer, real, scalar_fields
+from pwm.game import local_campaign
 from protocol.examples import example_body
 import test_global_game as game_tests
 

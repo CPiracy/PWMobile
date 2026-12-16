@@ -7,9 +7,9 @@ from threading import Thread
 import unittest
 from unittest.mock import Mock, patch
 
-from global_game import GlobalGameServer, Scene
-from global_inventory import Stack
-from local_world import LocalWorldServer
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.game.global_inventory import Stack
+from pwm.api.local_world import LocalWorldServer
 from test_local_world import request
 
 

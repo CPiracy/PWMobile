@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from pwm.game.global_currency_exchange import ingot_rate
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_market import GOLD_INGOTS, MarketItem, MarketProfile
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, configured_id
@@ -22,7 +23,20 @@ class MarketLab:
         return any(start <= minute < end for start, end in self.open_windows)
 
 
-def parse_market_lab(config, bag):
+def parse_market_lab(config, bag, *, silver_per_ingot=None):
+    """Build the market catalog using the world exchange rate for listing fees.
+
+    Args:
+        config: Optional Riverside Market profile.
+        bag: Item catalog used to check market inventory.
+        silver_per_ingot: Optional shared Gold Ingot rate.
+
+    Returns:
+        The validated market or None for a disabled profile.
+
+    Raises:
+        ValueError: If profile fields or the exchange rate are invalid.
+    """
     if config is None:
         return None
     required = {
@@ -110,6 +124,7 @@ def parse_market_lab(config, bag):
         config["listing_tax"],
         config["deal_tax"],
         {int(currency): amount for currency, amount in balances.items()},
+        silver_per_ingot=ingot_rate(silver_per_ingot),
         **{field: config[field] for field in intervals if field in config},
     )
     return MarketLab(

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from pwm.game import global_resale
+from pwm.game.global_currency_exchange import GOLD_INGOT_RATE
 from pwm.game.global_inventory import Stack, positive_item_integer
 from pwm.game.global_mail import MARKET_MAIL_BASE, Mail, deliver
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
@@ -29,7 +30,7 @@ class MarketProfile:
     listing_tax: int
     deal_tax: int
     starting_balances: dict[int, int]
-    silver_per_ingot: int = 6000
+    silver_per_ingot: int = GOLD_INGOT_RATE
     approval_delay_seconds: int = 0
     resale_cooldown_seconds: int = 0
 

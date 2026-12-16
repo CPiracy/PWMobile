@@ -12702,7 +12702,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.limit_shop = global_limit_shop.parse_limit_shop(limit_shop, self.bag)
         self.mall = parse_mall(mall, self.bag)
         self.exchange = parse_exchange(exchange, self.bag)
-        self.currency_exchange = global_currency_exchange.parse_profile(currency_exchange)
+        ingot_rate = world.settings.economy.silver_per_ingot
+        self.currency_exchange = global_currency_exchange.parse_profile(currency_exchange, silver_per_ingot=ingot_rate)
         self.token_shop = parse_token_shop(token_shop, self.bag)
         self.activeness = parse_activeness(activeness, self.bag)
         if self.daily_sign_in and self.daily_sign_in.late_sign_in and self.activeness is None:
@@ -12722,7 +12723,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("The 24-hour membership rule requires the test Guild Auction")
         self.test_guild_auction = test_guild_auction
         self.test_guild_auction_membership_24h = test_guild_auction_membership_24h
-        self.market = parse_market_lab(market, self.bag)
+        self.market = parse_market_lab(market, self.bag, silver_per_ingot=ingot_rate)
         self.last_market_review = None
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         if mail is None and (self.market is not None or self.auction is not None):

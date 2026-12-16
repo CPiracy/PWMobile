@@ -1,7 +1,7 @@
 """Collect Guild League confirmations from a live army at Patriot."""
 
 import sqlite3
-from contextlib import ExitStack, closing, suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from math import dist
 from socket import SHUT_RDWR
@@ -119,8 +119,7 @@ def handle(server, handler, message, payload):
             return
         now = server.world.clock()
         polls = server.guild_signups
-        with closing(server.world.connect()) as database:
-            database.execute("BEGIN")
+        with server.world.transaction() as database:
             party = local_party.party_for(database, role)
             if party is None or not party["is_group"]:
                 return

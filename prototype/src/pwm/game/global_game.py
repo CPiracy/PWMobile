@@ -4567,8 +4567,7 @@ class GameHandler(BaseRequestHandler):
                 and self.scene_acknowledged
                 and not self.role_selection_pending
             ):
-                with closing(self.server.world.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE")
+                with self.server.world.transaction(write=True) as database:
                     claimed = settle_home(database, self.role_id, payload, decoded=decoded)
                 if claimed:
                     self.reply(FREE_SETTLEMENT, command_type(FREE_SETTLEMENT)(f1=False))
@@ -4779,8 +4778,7 @@ class GameHandler(BaseRequestHandler):
                         profile = self.server.meridians
                         snapshot = global_meridians.sync_payload()
                         if role["level"] >= profile.min_role_level:
-                            with closing(self.server.world.connect()) as database:
-                                database.execute("BEGIN")
+                            with self.server.world.transaction() as database:
                                 snapshot = global_meridians.manual_snapshot(
                                     database, self.role_id, profile, sync_type=global_meridians.INITIAL_SYNC
                                 )
@@ -4830,8 +4828,7 @@ class GameHandler(BaseRequestHandler):
                     claimed = flight_tutorial_claimed(database, self.role_id)
                 self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, command_type(SYNC_FLIGHT_TUTORIAL_REWARD)(f1=bool(claimed)))
             if first_ack and role is not None and (constellation := self.server.constellation) is not None:
-                with closing(self.server.world.connect()) as database:
-                    database.execute("BEGIN")
+                with self.server.world.transaction() as database:
                     ranks = constellation.slot_ranks(database, self.role_id)
                     snapshot = constellation.snapshot(database, role, ranks)
                 self.reply(global_constellation.PLANET_INFO, snapshot)
@@ -4849,8 +4846,7 @@ class GameHandler(BaseRequestHandler):
                 if self.server.eidolon_missions:
                     self.sync_eidolon()
                 if self.server.native_fate_deployments and role["level"] >= self.server.fate_min_level:
-                    with closing(self.server.world.connect()) as database:
-                        database.execute("BEGIN")
+                    with self.server.world.transaction() as database:
                         deployed = self.server.fate_charms.deployments(database, self.role_id)
                     self.reply(global_eidolons.SYNC_FORMATION, global_eidolons.fate_formation(deployed))
                 if self.server.fate_presets:
@@ -5347,8 +5343,7 @@ class GameHandler(BaseRequestHandler):
             return
         attack = self.server.basic_attack_for(role)
         basic_skill = attack.skill_id if attack is not None else -1
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.server.world.transaction(write=True) as database:
             if not profile.unlocked(database, self.role_id):
                 return
             active_ids = profile.active_skill_ids(load_practice_skill_ranks(database, self.role_id, profile))
@@ -5390,8 +5385,7 @@ class GameHandler(BaseRequestHandler):
             role: Authenticated character receiving the snapshot.
         """
         profile = self.server.starplate
-        with closing(self.server.world.connect()) as database:
-            database.execute("BEGIN")
+        with self.server.world.transaction() as database:
             packet = profile.packet(database, role["id"], role["profession"], now=int(self.server.world.clock()))
         self.reply(global_starplate.SYNC_STARPLATE, packet)
 
@@ -5586,8 +5580,7 @@ class GameHandler(BaseRequestHandler):
             if previous is not None and previous[0] is not player:
                 previous = None
             try:
-                with closing(self.server.world.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE")
+                with self.server.world.transaction(write=True) as database:
                     row = local_round.owned_round(database, self.role_id, round_id)
                     if row["ball_version"] is None or row["deadline"] is None:
                         return
@@ -5651,8 +5644,7 @@ class GameHandler(BaseRequestHandler):
         if self.role_selection_pending or self.server.active_handler(self.account, self.role_id) is not self:
             return
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 row = local_round.owned_round(database, self.role_id, self.scene.ball_round_id)
                 now = int(self.server.world.clock())
                 if action == "shoot_ball":
@@ -6249,8 +6241,7 @@ class GameHandler(BaseRequestHandler):
         arguments = mall_arguments(payload)
         if arguments is None:
             return
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.server.world.transaction(write=True) as database:
             result = self.server.mall.buy(database, self.role_id, self.server.bag, *arguments, now=time())
         if result is not None:
             record(
@@ -6512,8 +6503,7 @@ class GameHandler(BaseRequestHandler):
         now = self.server.world.clock()
         week = lab_test_recharges.week_start(now)
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 slots, snapshot = lab_test_recharges.claim_weekly_bonus(
                     database,
                     self.account.id,
@@ -6606,8 +6596,7 @@ class GameHandler(BaseRequestHandler):
                 self.server.world.account_store.engine, lab.catalog, self.role_id, *request, now
             )
         else:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 if message == OPEN_MARKET:
                     result = open_market(database, self.role_id, request[0], quota=quota)
                 elif message == RESERVE_MARKET_ITEM:
@@ -6648,8 +6637,7 @@ class GameHandler(BaseRequestHandler):
         """
         if not global_auction.guild_auction_request(payload, decoded=decoded):
             return
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN")
+        with self.server.world.transaction() as database:
             member = local_guild.membership(database, self.role_id)
             if member is None:
                 return
@@ -6785,8 +6773,7 @@ class GameHandler(BaseRequestHandler):
                     guild_membership_24h=self.server.test_guild_auction_membership_24h,
                 )
             now = int(self.server.world.clock())
-            with closing(self.server.world.connect()) as database:
-                database.execute("BEGIN")
+            with self.server.world.transaction() as database:
                 membership = local_guild.membership(database, self.role_id)
                 if membership is None or membership["id"] != guild_id:
                     return
@@ -6946,8 +6933,7 @@ class GameHandler(BaseRequestHandler):
         expired = []
         collect_expired = local_fixed_price and message in (global_auction.ASK_SELL_LIST, global_auction.SELL)
         writes = collect_expired or message in (global_auction.SELL, global_auction.CANCEL)
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE" if writes else "BEGIN")
+        with self.server.world.transaction(write=writes) as database:
             now = int(auction_clock())
             if collect_expired:
                 expired = global_auction.expire_local_listings(database, self.role_id, now)
@@ -7021,8 +7007,7 @@ class GameHandler(BaseRequestHandler):
         if operation not in (READ_MAIL, CLAIM_MAIL, DELETE_MAIL, STORE_MAIL):
             return
         now = int(time())
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.server.world.transaction(write=True) as database:
             if operation in (READ_MAIL, STORE_MAIL):
                 update_mail = read_mail if operation == READ_MAIL else toggle_favorite
                 updates = [update_mail(database, self.role_id, guid, now) for guid in guids]
@@ -7054,8 +7039,7 @@ class GameHandler(BaseRequestHandler):
         depot_flags = None
         kitbag = None
         kit_pack = None
-        with closing(self.server.world.connect()) as database:
-            database.execute("BEGIN")
+        with self.server.world.transaction() as database:
             slots = load_bag(database, self.role_id)
             preferences = global_auto_sell.settings(database, self.role_id)
             study = global_study_bag.snapshot(database, self.role_id)
@@ -7239,8 +7223,7 @@ class GameHandler(BaseRequestHandler):
             guid, quantity = request
         changed = None
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN" if quantity is None else "BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=quantity is not None) as database:
                 sack = load_equipment(database, self.role_id).get(EQUIPPED_CONTAINER_SLOT)
                 if sack is None or sack.item_id != rule.item_id:
                     return
@@ -7309,8 +7292,7 @@ class GameHandler(BaseRequestHandler):
             return
         kitbag = False
         result = None
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.server.world.transaction(write=True) as database:
             if not deposit and self.server.kitbag_items is not None:
                 result = move_depot(
                     database,
@@ -7649,8 +7631,7 @@ class GameHandler(BaseRequestHandler):
     def rank_up_rune(self):
         """Commit and publish one prepared native Rune rank step."""
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 snapshot = self.server.card_formation.snapshot(database, rank_up=True)
         except sqlite3.IntegrityError:
             return
@@ -7703,8 +7684,7 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
         """
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE" if message == spirit.SET_BATTLE else "BEGIN")
+            with self.server.world.transaction(write=message == spirit.SET_BATTLE) as database:
                 replies = spirit.packets(
                     database, self.role_id, self.server.mount_spirit_mission, message, payload, decoded=decoded
                 )
@@ -7732,8 +7712,7 @@ class GameHandler(BaseRequestHandler):
             )
         )
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 result = global_pneuma.star_up(database, self.role_id, card, global_pneuma.STAR_COSTS.get(color))
         except sqlite3.Error as error:
             record("game_pneuma_upgrade_failed", role_id=self.role_id, reason=type(error).__name__)
@@ -7750,8 +7729,7 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
         """
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 if message in (spirit.LEARN, spirit.REPLACE):
                     result = spirit.learn(
                         database,
@@ -7785,8 +7763,7 @@ class GameHandler(BaseRequestHandler):
     def sync_eidolon_pack(self, *, open_ui=False):
         """Publish the role's committed companion roster without changing its selection."""
         try:
-            with closing(self.server.world.connect()) as database:
-                database.execute("BEGIN")
+            with self.server.world.transaction() as database:
                 pack = global_eidolons.pack(
                     database, self.role_id, self.server.eidolon_missions, self.server.eidolon_roster, open_ui=open_ui
                 )
@@ -7804,8 +7781,7 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
         """
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN" if payload is None else "BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=payload is not None) as database:
                 snapshot = global_eidolons.selection(
                     database, self.role_id, self.server.eidolon_missions, payload, decoded=decoded
                 )
@@ -7959,8 +7935,7 @@ class GameHandler(BaseRequestHandler):
                 spouse = peers.get(spouse_id)
                 if requester is None or requester[0] is not self or spouse is None or spouse[0].role_selection_pending:
                     return
-                with closing(self.server.world.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE")
+                with self.server.world.transaction(write=True) as database:
                     now = self.server.world.clock()
                     pair = local_partners.snapshot(database, self.role_id, now)["partner"]
                     party = local_party.party_for(database, self.role_id)
@@ -8469,8 +8444,7 @@ class GameHandler(BaseRequestHandler):
     def update_auto_sell(self, message, payload):
         """Acknowledge changes to the current role's settings only after commit."""
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 result = global_auto_sell.update(database, self.role_id, message, payload)
         except sqlite3.Error as error:
             record("game_auto_sell_settings_failed", role_id=self.role_id, reason=type(error).__name__)
@@ -9108,8 +9082,7 @@ class GameHandler(BaseRequestHandler):
         if not self.server.bag.items.keys() >= set(reagents):
             return
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 selected = database.execute(
                     """
                     SELECT 1 FROM global_costume_selection JOIN global_roles USING (character_id)
@@ -9160,8 +9133,7 @@ class GameHandler(BaseRequestHandler):
             != global_costumes.BODY_FASHION_PART
         ):
             return
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.server.world.transaction(write=True) as database:
             result = global_costumes.toggle_costume(database, self.role_id)
             if result is None:
                 return
@@ -10221,8 +10193,7 @@ class GameHandler(BaseRequestHandler):
         if (style := global_chat_frames.request_chat_frame_style(payload)) is None:
             return
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 saved = global_chat_frames.select_chat_frame(
                     database, self.role_id, style, int(self.server.world.clock())
                 )
@@ -10247,8 +10218,7 @@ class GameHandler(BaseRequestHandler):
         Use only guilds with a Global chief. The authored guild view uses level
         one. The client matches the remaining parallel arrays by row index.
         """
-        with closing(self.server.world.connect()) as database:
-            database.execute("BEGIN")
+        with self.server.world.transaction() as database:
             membership = local_guild.membership(database, self.role_id)
             if membership is None:
                 return
@@ -10291,8 +10261,7 @@ class GameHandler(BaseRequestHandler):
                 or not self.server.session_valid(self.account, self.token)
             ):
                 return
-            with closing(self.server.world.connect()) as database:
-                database.execute("BEGIN")
+            with self.server.world.transaction() as database:
                 guild = local_guild.membership(database, role_id)
                 if guild is None or guild["leader_id"] != role_id:
                     return
@@ -10321,8 +10290,7 @@ class GameHandler(BaseRequestHandler):
         Args:
             include_alliance: Include the unique active pact in a requested snapshot.
         """
-        with closing(self.server.world.connect()) as database:
-            database.execute("BEGIN")
+        with self.server.world.transaction() as database:
             guild = local_guild.membership(database, self.role_id)
             guild_id = guild["id"] if guild is not None else None
             alliance = local_guild.single_active_alliance(database, guild_id) if include_alliance and guild else None
@@ -10555,8 +10523,7 @@ class GameHandler(BaseRequestHandler):
             if len(fields) != len(values) or values.keys() - wire_types.keys():
                 return
             target = values.get(1)
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 action = "block" if adding else "unblock"
                 local_friends.apply(database, self.role_id, self.account.id, {"action": action, "target": target})
                 other = blocked_friend_roles(database, self.role_id, target).fetchone()
@@ -10906,8 +10873,7 @@ class GameHandler(BaseRequestHandler):
         profile = self.server.home_scene
         changed = edit is not None or craft is not None
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE" if changed else "BEGIN")
+            with self.server.world.transaction(write=changed) as database:
                 guid = personal_home(database, owner)
                 if guid is None:
                     return
@@ -10976,8 +10942,7 @@ class GameHandler(BaseRequestHandler):
         home_guid, old_guid = request
         owner = self.role_id
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 if personal_home(database, owner) != home_guid:
                     return
                 owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner,)).fetchone()
@@ -11322,8 +11287,7 @@ class GameHandler(BaseRequestHandler):
         ):
             return
         try:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.server.world.transaction(write=True) as database:
                 saved = database.execute(
                     "INSERT OR IGNORE INTO global_maze_phase (character_id, phase) VALUES (?, 1)",
                     (self.role_id,),
@@ -14336,8 +14300,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def refresh_team(self, role_id):
         with self.team_lock:
             peers = self.team_peers()
-            with closing(self.world.connect()) as database, database:
-                database.execute("BEGIN")
+            with self.world.transaction() as database:
                 membership = local_party.party_for(database, role_id)
                 if membership is None:
                     return
@@ -14350,8 +14313,7 @@ class GlobalGameServer(ThreadingTCPServer):
             peers = self.team_peers()
             if role_id not in peers or peers[role_id][0] is not handler:
                 return
-            with closing(self.world.connect()) as database, database:
-                database.execute("BEGIN")
+            with self.world.transaction() as database:
                 membership = local_party.party_for(database, role_id)
                 if membership is None:
                     return
@@ -14447,8 +14409,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or offer.wait_until <= now
             ):
                 return False
-            with closing(self.world.connect()) as database, database:
-                database.execute("BEGIN")
+            with self.world.transaction() as database:
                 if local_party.party_for(database, recipient.role["id"]) is not None:
                     del self.team_invites[recipient.role["id"]]
                     return False
@@ -14494,8 +14455,7 @@ class GlobalGameServer(ThreadingTCPServer):
             len(queue) >= global_party.INVITE_QUEUE_SIZE or any(offer.inviter_id == inviter_id for offer in queue)
         ):
             return []
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             team = global_party.inviting_team(database, inviter_id, invitee_id)
         if team is None:
             return []
@@ -14539,8 +14499,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return []
         if accept:
-            with closing(self.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.world.transaction(write=True) as database:
                 joined = offer.shown_until > self.world.clock() and global_party.accept_invite(
                     database,
                     role_id,
@@ -14638,8 +14597,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return
         peers = self.team_peers()
         try:
-            with closing(self.world.connect()) as database, database:
-                database.execute("BEGIN")
+            with self.world.transaction() as database:
                 for leader_id in tuple(self.team_join_requests):
                     updates = self.reconcile_team_join_requests(database, leader_id, peers, now)
                     self.send_team_updates(peers, updates)
@@ -14661,8 +14619,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return []
         applicant = peers[applicant_id][1]
         now = self.world.clock()
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN")
+        with self.world.transaction() as database:
             membership = local_party.party_for(database, target_id)
             if membership is None:
                 return []
@@ -14711,8 +14668,7 @@ class GlobalGameServer(ThreadingTCPServer):
         updates = []
         joined = False
         try:
-            with closing(self.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with self.world.transaction(write=True) as database:
                 if (
                     request.shown_until is not None
                     and request.shown_until > self.world.clock()
@@ -14805,8 +14761,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return
                     updates = self.invite_to_team(role_id, target, peers)
                 else:
-                    with closing(self.world.connect()) as database, database:
-                        database.execute("BEGIN IMMEDIATE")
+                    with self.world.transaction(write=True) as database:
                         updates = self.apply_team_request(database, role_id, message, payload, peers, decoded=decoded)
                     if message == global_party.INVITE:
                         local_party.cancel_matchmaking(self.world.matchmaking_queue, role_id)
@@ -15195,8 +15150,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     return
                 peers = self.team_peers()
-                with closing(self.world.connect()) as database, database:
-                    database.execute("BEGIN")
+                with self.world.transaction() as database:
                     audience = self.guild_chat_audience(database, chat.sender_role_id)
                 if audience is None:
                     return
@@ -15724,8 +15678,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             Selected species, zero for recall, or None on invalid input.
         """
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             pets = self.practice_pet_roster(account_id, role_id, database=database)
             if not pets:
                 return None
@@ -15757,8 +15710,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             Bag changes, hunger, pet GUID and food ID, or None for a refused meal.
         """
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             for owned in self.practice_pet_roster(account_id, role_id, database=database):
                 pet = self.tame_profiles.get((role_id, owned["data_id"]))
                 guid = owned["pet_guid"]
@@ -16553,8 +16505,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return None, None
         leaving_cuju_round_id = None
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             if practice_lobby is not None:
                 admission = practice_lobby.practice_admission
                 if (
@@ -16766,8 +16717,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.bag is None or (base := self.bag.physical_attack_base) is None:
             return None
         effective, weapon_guid = base, None
-        with closing(self.world.connect()) as database:
-            database.execute("BEGIN")
+        with self.world.transaction() as database:
             weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
             rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
             if rule is not None and rule.slot == WEAPON_SLOT:
@@ -16838,8 +16788,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """Read the active and archived contributions in a single snapshot."""
         if self.artifacts is None or not self.artifacts.has_rating:
             return None
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN")
+        with self.world.transaction() as database:
             return min(MAX_STAT, self.artifacts.rating(database, role_id))
 
     def role_live_attributes(self, role, *, attack=None):
@@ -16892,8 +16841,7 @@ class GlobalGameServer(ThreadingTCPServer):
         has_nodes = self.meridians is not None and self.meridians.node_critical_bonuses
         field = ROLE_VIEW_CRITICAL_FIELDS.get(role["profession"])
         if field is not None and (has_nodes or has_set):
-            with closing(self.world.connect()) as database, database:
-                database.execute("BEGIN")
+            with self.world.transaction() as database:
                 bonus = formation.critical_bonus(database) if has_set else 0
                 if has_nodes:
                     slots = global_meridians.active_slots(database, role["id"], self.meridians)
@@ -16923,8 +16871,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return {}
         role_id = role["id"]
         shift = planet.star_shift
-        with closing(self.world.connect()) as database:
-            database.execute("BEGIN")
+        with self.world.transaction() as database:
             if not planet.slot_ranks(database, role_id).get(shift.slot_id):
                 return {}
             source = shift.current(database, role_id, planet.planet_id)
@@ -17010,8 +16957,7 @@ class GlobalGameServer(ThreadingTCPServer):
             and not any(rule.strength_bonus for rule in self.bag.equipment.values())
         ):
             return display
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN")
+        with self.world.transaction() as database:
             equipment = load_equipment(database, role["id"])
             strength_bonus = 0
             if resolve_enabled:
@@ -17065,8 +17011,7 @@ class GlobalGameServer(ThreadingTCPServer):
         load_mount_charm = mount_charm is None and self.bag is not None and self.bag.mount_skins_enabled
         if not load_mount_charm and not self.has_charming_youth:
             return mount_charm
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN")
+        with self.world.transaction() as database:
             if load_mount_charm:
                 skins = [skin for skin in load_mount_skins(database, role_id) if not skin.expires_at]
                 if skins:
@@ -17239,8 +17184,7 @@ class GlobalGameServer(ThreadingTCPServer):
             RuleError: The redemption is ineligible.
             sqlite3.Error: The balance or receipt could not be saved.
         """
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             receipt, changed = lab_vouchers.redeem(
                 database,
                 account.id,
@@ -17268,8 +17212,7 @@ class GlobalGameServer(ThreadingTCPServer):
             RuleError: The role, order action, or resulting balance is ineligible.
             sqlite3.Error: The order or wallet could not be saved.
         """
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             receipt, changed = lab_test_recharges.apply_test_recharge(
                 database,
                 account.id,
@@ -17440,8 +17383,7 @@ class GlobalGameServer(ThreadingTCPServer):
             RuleError: The lot or account is ineligible.
             sqlite3.Error: The purchase could not be saved.
         """
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             receipt, mail, payout = global_auction.buy_out(
                 database,
                 account.id,
@@ -17484,8 +17426,7 @@ class GlobalGameServer(ThreadingTCPServer):
             RuleError: The role or mail request cannot be used.
             sqlite3.Error: A required write failed.
         """
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             receipt, slots, balances, mail, recipient_id = send_player_attachment(
                 database,
                 account.id,
@@ -17522,8 +17463,7 @@ class GlobalGameServer(ThreadingTCPServer):
             RuleError: The role or title is unavailable.
             sqlite3.Error: The title state could not be read or saved.
         """
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
+        with self.world.transaction(write=body is not None) as database:
             state, changed = title_state(database, account.id, role_id, body)
         if changed and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
@@ -17826,8 +17766,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The saved role and its authorized venue or committed source scene.
         """
         source, venue = self.wedding_route
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             if self.world.partnership_appointment is not None:
                 row = local_partners.active_ceremony(database, role["id"], self.world.clock())
                 if row is not None and 0 < row["id"] < 2**31 and row["id"] == role["scene_instance"]:
@@ -18476,10 +18415,7 @@ class GlobalGameServer(ThreadingTCPServer):
         capacity = self.guild_storage_slots if guild else self.account_storage_slots
         if capacity is None:
             raise RuleError("guild_storage_unavailable" if guild else "account_storage_unavailable", 404)
-        with closing(self.world.connect()) as database, database:
-            database.execute(
-                "BEGIN" if transfer is None and not (guild and self.test_guild_auction) else "BEGIN IMMEDIATE"
-            )
+        with self.world.transaction(write=transfer is not None or (guild and self.test_guild_auction)) as database:
             owned_role = database.execute(
                 """
                 SELECT 1 FROM global_roles JOIN characters ON characters.id = global_roles.character_id
@@ -18551,8 +18487,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or not 0 <= position < pack.capacity
         ):
             return False
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.world.transaction(write=True) as database:
             return (
                 database.execute(
                     """

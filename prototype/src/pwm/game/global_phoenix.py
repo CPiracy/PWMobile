@@ -1,6 +1,6 @@
 """Manage the opt-in Phoenix Vale readiness window for a live local party."""
 
-from contextlib import ExitStack, closing, suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from socket import SHUT_RDWR
 from sqlite3 import Error
@@ -101,8 +101,7 @@ def match_solo(server, peers, role_id, payload, *, decoded=None):
     prior = queue.get(role_id)
     if prior and (prior.proposal_id is not None or prior.destination != VALE_QUEUE):
         return []
-    with closing(server.world.connect()) as database, database:
-        database.execute("BEGIN IMMEDIATE")
+    with server.world.transaction(write=True) as database:
 
         roster = _solo_candidates(database, peers, role_id, queue, bounds, now)
         if roster is None:
@@ -370,8 +369,7 @@ class Readiness:
         leader_peer = peers.get(leader)
         if leader_peer is None or not leader_peer[1].scene.phoenix_readiness:
             return None
-        with closing(server.world.connect()) as database, database:
-            database.execute("BEGIN")
+        with server.world.transaction() as database:
             membership = party_for(database, leader)
             if membership is None or membership["leader_id"] != leader:
                 return None

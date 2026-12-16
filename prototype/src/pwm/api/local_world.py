@@ -374,8 +374,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(404, {"error": "plot_not_found"})
                 return
             try:
-                with closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN")
+                with self.server.transaction() as database:
                     self.owned_character(database, account, account.character_id)
                     now = int(self.server.clock())
                     if owner_id is None:
@@ -986,8 +985,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             if account is None:
                 return
             try:
-                with closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN")
+                with self.server.transaction() as database:
                     self.owned_character(database, account, role_id)
                     sales = global_auction.sale_history(database, role_id)
             except campaign.RuleError as error:
@@ -1222,8 +1220,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(409, {"error": "enter_world_first"})
                 return
             try:
-                with closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN")
+                with self.server.transaction() as database:
                     self.owned_character(database, account, character_id)
                     confirmed = friends.snapshot(database, character_id)["friends"]
             except campaign.RuleError as error:
@@ -1260,8 +1257,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             if update and body is None:
                 return
             try:
-                with closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
+                with self.server.transaction(write=update) as database:
                     self.owned_character(database, account, character_id)
                     if self.path == "/world/friends/inbox":
                         result = (
@@ -1341,8 +1337,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             try:
                 in_party = self.path == PARTY_CHAT_ROUTE
                 lock = self.server.team_lock if in_party else self.server.guild_chat_lock
-                with lock, closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN")
+                with lock, self.server.transaction() as database:
                     character = self.owned_character(database, account, character_id)
                     if in_party:
                         membership = party.party_for(database, character_id)
@@ -1425,8 +1420,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                     if self.path == INSTANCE_SIGNAL_ROUTE and self.server.game is not None
                     else {}
                 )
-                with closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE")
+                with self.server.transaction(write=True) as database:
                     self.owned_character(database, account, account.character_id)
                     if self.path == GUILD_SIGNAL_ROUTE:
                         membership = guild.membership(database, account.character_id)
@@ -1525,8 +1519,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             if update and body is None:
                 return
             try:
-                with closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
+                with self.server.transaction(write=update) as database:
                     self.owned_character(database, account, character_id)
                     if body is not None:
                         guild.apply(database, character_id, account.id, body, clock=self.server.clock)
@@ -1608,8 +1601,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             if update and body is None:
                 return
             try:
-                with closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE")
+                with self.server.transaction(write=True) as database:
                     self.owned_character(database, account, character_id)
                     now = int(self.server.clock())
                     seasons = self.server.round_seasons
@@ -1711,8 +1703,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         Raises:
             campaign.RuleError: The account does not own the character.
         """
-        with closing(self.server.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.server.transaction(write=True) as database:
             character = self.owned_character(database, account, character_id)
             game = campaign.refresh(
                 database,
@@ -1731,8 +1722,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if npc_id != campaign.GUIDE_ID:
             self.reply(404, {"error": "npc_not_found"})
             return
-        with closing(self.server.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.server.transaction(write=True) as database:
             self.owned_character(database, account, character_id)
             game = campaign.load(database, character_id, int(self.server.clock()))
             game.apply("talk", npc_id, None)
@@ -1750,8 +1740,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         Raises:
             campaign.RuleError: The character or action does not meet the world rules.
         """
-        with closing(self.server.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
+        with self.server.transaction(write=True) as database:
             self.owned_character(database, account, character_id)
             result, bag_slots = campaign.process(
                 database,

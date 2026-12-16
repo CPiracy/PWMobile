@@ -1,6 +1,5 @@
 """Publish the authored competition standings to Global's ranking windows."""
 
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from zlib import crc32
 
@@ -82,8 +81,7 @@ def publish(handler, message, body):
     if ranking and (kind not in (GUILD_RANK, SUPREME_WEEK, SUPREME_SEASON) or page >= 2**31):
         return
     world = server.world
-    with closing(world.connect()) as database, database:
-        database.execute("BEGIN")
+    with world.transaction() as database:
         now = int(world.clock())
         season = active_season(world.round_seasons, now)
         if ranking:

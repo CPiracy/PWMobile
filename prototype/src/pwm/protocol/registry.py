@@ -4,7 +4,8 @@ import json
 from hashlib import sha256
 
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
-from google.protobuf.message import DecodeError
+
+from pwm.protocol.catalog import request
 
 _EXPECTED = {
     "global17990.proto.pb": "aa030f2f0b831f787369f0208323e8fb835097f569096a22af9e629a4564badd",
@@ -58,13 +59,4 @@ def valid_request(registry, number, payload):
     Returns:
         True for known client messages with no unknown fields, including nested fields.
     """
-    cls = registry.get(number)
-    if cls is None or not cls.DESCRIPTOR.name.startswith("CG_"):
-        return False
-    try:
-        message = cls.FromString(payload)
-        encoded = message.SerializeToString()
-        message.DiscardUnknownFields()
-        return encoded == message.SerializeToString()
-    except (DecodeError, UnicodeError, ValueError):
-        return False
+    return request(number, payload, registry=registry, strict=True) is not None

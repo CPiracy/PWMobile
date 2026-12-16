@@ -6,6 +6,7 @@ from random import random, randrange
 from sqlite3 import IntegrityError, ProgrammingError
 
 from pwm.config.models import Loot
+from pwm.db.transaction import has_transaction
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
 from pwm.protocol.global_wire import integer, real, scalar_fields
@@ -1210,7 +1211,7 @@ def _validate_shared_time(now_ms):
 
 
 def _require_shared_transaction(database):
-    if not database.in_transaction:
+    if not has_transaction(database):
         raise ProgrammingError("Shared spawn writes require the caller's transaction")
 
 

@@ -20,6 +20,15 @@ class WorldSession(Session):
         return self.connection().connection.driver_connection.executemany(statement, parameters)
 
 
+def has_transaction(database):
+    """Check whether SQLite has actually opened a transaction on this connection."""
+    if isinstance(database, Session):
+        if not database.is_active or not database.in_transaction():
+            return False
+        database = database.connection().connection.driver_connection
+    return database.in_transaction
+
+
 @contextmanager
 def transaction(engine, *, write=False):
     """Acquire the SQLite snapshot or write lock before reading game state.

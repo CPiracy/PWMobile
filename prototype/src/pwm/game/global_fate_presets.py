@@ -2,6 +2,7 @@
 
 from sqlite3 import IntegrityError
 
+from pwm.db.transaction import has_transaction
 from pwm.game.global_inventory import spend_material
 from pwm.protocol.global_wire import integer, scalar_fields
 
@@ -327,7 +328,7 @@ def upgrade(database, role_id, guid, *, item_ids, material_id, quantity, selecte
             )
         return changes if saved else None
     finally:
-        if database.in_transaction:
+        if has_transaction(database):
             if not saved:
                 database.execute("ROLLBACK TO fate_item_upgrade")
             database.execute("RELEASE fate_item_upgrade")

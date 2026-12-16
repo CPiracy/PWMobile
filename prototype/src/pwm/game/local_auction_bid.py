@@ -5,6 +5,7 @@ from random import sample
 from sqlite3 import IntegrityError
 
 from pwm.db.auction import DEFAULT_COMMISSION_BPS, MAX_BID_CREDITS, hold_delivery, initialize_bids, settlement_lot
+from pwm.db.transaction import has_transaction
 from pwm.game.global_depot import guild_storage_eligible, store_guild_reward
 from pwm.game.global_inventory import (
     MAX_BAG_GUID,
@@ -175,7 +176,7 @@ def create_event_reward(
         RuleError: Invalid event details or conflicting retry.
         IntegrityError: A required write failed or no transaction was open.
     """
-    if not database.in_transaction:
+    if not has_transaction(database):
         raise IntegrityError("Event reward requires a settlement transaction")
     require(
         isinstance(key, str)
@@ -258,7 +259,7 @@ def create_event_reward(
 
 def advance_event_rewards(database, now, *, bag=None, guild_storage_slots=None, guild_id=None):
     """Process unsold event rewards once using the scheduled reset, even after downtime."""
-    if not database.in_transaction:
+    if not has_transaction(database):
         raise IntegrityError("Event transition requires a settlement transaction")
     due = database.execute(
         """

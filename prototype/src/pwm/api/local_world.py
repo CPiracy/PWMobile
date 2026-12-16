@@ -15,7 +15,7 @@ from unicodedata import normalize
 
 from pwm.config.models import Settings
 from pwm.db.accounts import Accounts
-from pwm.game import global_auction, global_battle_standings
+from pwm.game import global_auction, global_battle_standings, global_world_time
 from pwm.game import local_campaign as campaign
 from pwm.game import local_friends as friends
 from pwm.game import local_guild as guild
@@ -2205,11 +2205,18 @@ class LocalWorldServer(ThreadingHTTPServer):
         return client, address
 
     def finish_request(self, request, client_address):
-        if self.tls is None:
-            return super().finish_request(request, client_address)
-        try:
-            client = self.tls.wrap_socket(request, server_side=True)
-        except OSError:
-            return
-        with client:
-            super().finish_request(client, client_address)
+        """Run the HTTP connection in the current world's calendar.
+
+        Args:
+            request: Accepted socket.
+            client_address: Remote address.
+        """
+        with global_world_time.calendar(self.settings.game):
+            if self.tls is None:
+                return super().finish_request(request, client_address)
+            try:
+                client = self.tls.wrap_socket(request, server_side=True)
+            except OSError:
+                return
+            with client:
+                super().finish_request(client, client_address)

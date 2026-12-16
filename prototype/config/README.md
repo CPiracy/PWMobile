@@ -46,7 +46,12 @@ allow_registration = false
 ### game.toml
 
 World time determines the day boundary. Weekdays use 1 for Monday through
-7 for Sunday. Chat costs are energy units. An explicit `invite_seconds` sets
+7 for Sunday. Set `day_start` to change the hour and minute of daily and
+weekly world resets. An explicit calendar in a content profile keeps its
+own schedule. Without settings, each feature preserves its original reset.
+The CLI accepts only zero chat costs until characters have an energy balance.
+
+An explicit `invite_seconds` sets
 the HTTP invitation lifetime and the response window for a displayed team
 invitation. Without it, each protocol keeps its original timing.
 
@@ -64,8 +69,8 @@ their saved deadlines across restarts. The CLI rejects
 [game]
 day_start = "04:00"
 week_start = 1
-world_energy = 10
-private_energy = 5
+world_energy = 0
+private_energy = 0
 invite_seconds = 60
 breakthrough_bonus = 1.0
 discard = "deny"

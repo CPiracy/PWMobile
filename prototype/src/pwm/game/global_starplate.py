@@ -5,6 +5,7 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_equipment import STARPLATE_SLOT
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
+from pwm.game.global_world_time import world_week_start as week_started_at
 from pwm.protocol.global_wire import blob, integer, scalar_fields
 
 STARPLATE_ACTION = 10309
@@ -56,21 +57,6 @@ STARPLATE_WEEKLY_FEED_SCHEMA = """
         used INTEGER NOT NULL CHECK (used > 0)
     )
 """
-SECONDS_PER_WEEK = 7 * 86_400
-EPOCH_WEEK_START = -3 * 86_400
-
-
-def week_started_at(now):
-    """Return the UTC Monday boundary for a Unix timestamp.
-
-    The Unix epoch was a Thursday, so its week began three days earlier.
-
-    Args:
-        now: World clock in Unix seconds.
-    Returns:
-        The Unix timestamp of Monday at 00:00 UTC.
-    """
-    return now - (now - EPOCH_WEEK_START) % SECONDS_PER_WEEK
 
 
 def create_experience_schema(database):
@@ -416,7 +402,7 @@ class Starplate:
         Args:
             database: SQLite connection for the selected character's state.
             role_id: ID of the authenticated and selected character.
-            week_start: UTC Monday boundary in Unix seconds.
+            week_start: Weekly reset boundary in Unix seconds.
         Returns:
             The number of successful feeds this week or zero for an earlier window.
         """

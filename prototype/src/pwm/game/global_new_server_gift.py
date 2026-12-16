@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
+from pwm.game.global_world_time import world_day
 from pwm.protocol.global_wire import blob, integer
 
 OPEN_COMMON_LOGIN_REWARDS = 1696
@@ -72,8 +73,15 @@ class NewServerGift:
         return cls(tuple(bundles), offset)
 
     def day(self, now):
-        """Start the next claim day at 04:00 in the configured world time zone."""
-        return int((now + 60 * self.utc_offset_minutes - 4 * 3600) // 86400)
+        """Determine the current claim day in the profile's time zone.
+
+        Args:
+            now: World clock in seconds.
+
+        Returns:
+            Day number at the configured reset.
+        """
+        return world_day(now, offset_minutes=self.utc_offset_minutes)
 
     def info(self):
         """Encode the ordered award list for the common login-gift tab."""

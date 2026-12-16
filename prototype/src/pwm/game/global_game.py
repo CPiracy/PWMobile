@@ -8,6 +8,7 @@ import sqlite3
 import struct
 from collections import Counter, deque
 from contextlib import closing, nullcontext, suppress
+from contextvars import copy_context
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from hashlib import sha256
@@ -2729,7 +2730,9 @@ class GameHandler(BaseRequestHandler):
                         if self.server.scene_connections_closed:
                             return
                         if self.server.scene_players:
-                            self.scene_update_thread = Thread(target=self.send_scene_updates, daemon=True)
+                            self.scene_update_thread = Thread(
+                                target=copy_context().run, args=(self.send_scene_updates,), daemon=True
+                            )
                             self.scene_update_thread.start()
                         self.server.connections.add(self)
                     self.serve_session(stream)
@@ -5442,7 +5445,7 @@ class GameHandler(BaseRequestHandler):
             record("game_practice_attack_busy", role_id=self.role_id, skill_id=skill_id)
             return
         if isinstance(result, PreparedAttack):
-            timer = Timer(result.effect.cast_ms / 1000, self.finish_pending_cast, (result,))
+            timer = Timer(result.effect.cast_ms / 1000, copy_context().run, (self.finish_pending_cast, result))
             timer.daemon = True
             self.pending_cast = result, timer
             animation = skill_result_message(skill_id, self.role_id, target_id, result.direction, result.position)
@@ -15230,6 +15233,25 @@ class GlobalGameServer(ThreadingTCPServer):
                     else None
                 ),
             )
+
+    def finish_request(self, request, client_address):
+        """Run this TCP connection with its own world calendar.
+
+        Args:
+            request: Accepted socket.
+            client_address: Remote address.
+        """
+        with global_world_time.calendar(self.world.settings.game):
+            super().finish_request(request, client_address)
+
+    def serve_forever(self, poll_interval=0.5):
+        """Use the active world calendar for timer and heartbeat processing.
+
+        Args:
+            poll_interval: Maximum seconds between listener polls.
+        """
+        with global_world_time.calendar(self.world.settings.game):
+            super().serve_forever(poll_interval)
 
     def service_actions(self):
         """Advance each live session's timers and heartbeat independently.

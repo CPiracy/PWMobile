@@ -6,6 +6,7 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
 from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
+from pwm.game.global_world_time import world_week_start
 from pwm.game.local_rules import require
 from pwm.protocol.global_wire import integer, scalar_fields
 
@@ -15,7 +16,6 @@ CLAIM_WEEKLY_REWARD = 12869
 SYNC_WEEKLY_REWARD = 11476
 SYNC_ACCOUNT_RECHARGES = 10705
 SECONDS_PER_WEEK = 7 * 86_400
-EPOCH_WEEK_START = -3 * 86_400
 TEST_RECHARGE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS lab_test_recharges (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -156,9 +156,15 @@ def parse_test_recharges(config, bag):
 
 
 def week_start(now):
-    """Return Monday 00:00 UTC for an authored checkout timestamp."""
-    second = int(now)
-    return second - (second - EPOCH_WEEK_START) % SECONDS_PER_WEEK
+    """Select the quota week for a checkout timestamp.
+
+    Args:
+        now: Checkout clock in seconds.
+
+    Returns:
+        Unix second at which the current quota week started.
+    """
+    return world_week_start(int(now))
 
 
 def weekly_snapshot(database, account_id, week):

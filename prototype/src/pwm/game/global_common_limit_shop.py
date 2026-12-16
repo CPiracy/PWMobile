@@ -17,7 +17,7 @@ from pwm.game.global_shop import (
     save_wallet_balance,
     wallet_balance,
 )
-from pwm.game.global_world_time import DAY_SECONDS, world_day
+from pwm.game.global_world_time import world_week_start
 from pwm.protocol.global_wire import integer, scalar_fields
 
 REQUEST_COMMON_LIMIT_SHOP = 12846
@@ -46,9 +46,15 @@ WEEKLY_PURCHASE_SCHEMA = """
 
 
 def monday_utc_start(now):
-    """Use the game week's Monday date at UTC midnight as the existing database key."""
-    day = world_day(now)
-    return (day - (day - 4) % 7) * DAY_SECONDS
+    """Keep the original shop date key, which defaults to Monday.
+
+    Args:
+        now: Unix timestamp.
+
+    Returns:
+        Midnight UTC of the first date in the active game week.
+    """
+    return world_week_start(now, date_key=True)
 
 
 @dataclass(frozen=True)

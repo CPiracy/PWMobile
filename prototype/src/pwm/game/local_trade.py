@@ -5,7 +5,6 @@ from sqlite3 import IntegrityError
 
 from pwm.game.local_rules import require
 
-
 ACTIONS = {"trade_offer", "trade_accept", "trade_cancel"}
 OFFER_SECONDS = 300
 
@@ -53,8 +52,11 @@ def parse_target(action, target, items):
     give, receive = (parse_asset(asset, items) for asset in (give, receive))
     give_items, give_coins = asset_amounts(give)
     receive_items, receive_coins = asset_amounts(receive)
-    require((give_items or receive_items) and (give_items, give_coins) != (receive_items, receive_coins),
-            "invalid_target", 400)
+    require(
+        (give_items or receive_items) and (give_items, give_coins) != (receive_items, receive_coins),
+        "invalid_target",
+        400,
+    )
     return role_id, give, receive
 
 
@@ -69,10 +71,16 @@ def parse_asset(asset, items):
     if "items" not in asset:
         return asset
     quantities = asset["items"]
-    require(isinstance(quantities, dict) and quantities and all(
-        items.get(item, {}).get("sell") and type(count) is int and 0 < count < 2**63
-        for item, count in quantities.items()
-    ), "invalid_target", 400)
+    require(
+        isinstance(quantities, dict)
+        and quantities
+        and all(
+            items.get(item, {}).get("sell") and type(count) is int and 0 < count < 2**63
+            for item, count in quantities.items()
+        ),
+        "invalid_target",
+        400,
+    )
     return {**dict(sorted(asset.items())), "items": dict(sorted(quantities.items()))}
 
 
@@ -118,12 +126,15 @@ def open_offer(database, sender_id, terms, now):
     recipient_id, give, receive = terms
     stored_give = give if isinstance(give, str) else json.dumps(give)
     stored_receive = receive if isinstance(receive, str) else json.dumps(receive)
-    row = database.execute("""
+    row = database.execute(
+        """
         INSERT INTO local_trades (sender_id, recipient_id, give, receive, expires_at)
         SELECT sender.id, recipient.id, ?, ?, ? FROM characters AS sender, characters AS recipient
         WHERE sender.id = ? AND recipient.id = ? AND sender.account_id <> recipient.account_id
         RETURNING *
-    """, (stored_give, stored_receive, now + OFFER_SECONDS, sender_id, recipient_id)).fetchone()
+    """,
+        (stored_give, stored_receive, now + OFFER_SECONDS, sender_id, recipient_id),
+    ).fetchone()
     require(row is not None, "character_not_found", 404)
     return read_offer(row)
 
@@ -138,11 +149,14 @@ def snapshot(database, character_id, now):
     Returns:
         The role's newest twenty offers, including expired and settled offers.
     """
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT id, sender_id, recipient_id, give, receive, expires_at,
             CASE WHEN status = 'pending' AND expires_at <= ? THEN 'expired' ELSE status END AS status
         FROM local_trades WHERE sender_id = ? OR recipient_id = ? ORDER BY id DESC LIMIT 20
-    """, (now, character_id, character_id))
+    """,
+        (now, character_id, character_id),
+    )
     return [read_offer(row) for row in rows]
 
 
@@ -160,9 +174,12 @@ def pending_offer(database, character_id, offer_id, now, *, cancel):
     Raises:
         local_rules.RuleError: The offer is unavailable, expired, or closed.
     """
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT * FROM local_trades WHERE id = ? AND (recipient_id = ? OR (? AND sender_id = ?))
-    """, (offer_id, character_id, cancel, character_id)).fetchone()
+    """,
+        (offer_id, character_id, cancel, character_id),
+    ).fetchone()
     require(row is not None, "trade_not_found", 404)
     require(row["status"] == "pending" and now < row["expires_at"], "trade_closed")
     return read_offer(row)
@@ -180,8 +197,9 @@ def close_offer(database, offer, status):
     Raises:
         IntegrityError: The status was not durably recorded.
     """
-    saved = database.execute("UPDATE local_trades SET status = ? WHERE id = ? AND status = 'pending'",
-                             (status, offer["id"]))
+    saved = database.execute(
+        "UPDATE local_trades SET status = ? WHERE id = ? AND status = 'pending'", (status, offer["id"])
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not close the local trade offer")
     return {**offer, "status": status}

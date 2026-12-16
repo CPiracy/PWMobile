@@ -6,17 +6,15 @@ from contextlib import closing
 
 from pwm.game.global_equipment import EQUIPMENT_PACK, EQUIPMENT_SCHEMA, move_equipment
 from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, EquipmentRule
-from pwm.protocol.global_wire import integer
 from pwm.game.lab_refinement import RefineRequest, refine_request
+from pwm.protocol.global_wire import integer
 
 
 class EquipmentTransferTest(unittest.TestCase):
-
     def test_skipped_write_preserves_bag_and_equipment(self):
         """Keep both stacks if a write fails during replacement or unequip."""
         role = {"id": 1, "level": 1, "profession": 1}
-        profile = BagProfile(2, {7: BagItem(1, False), 8: BagItem(1, True)},
-                             {7: EquipmentRule(0, 0, 9, -1)})
+        profile = BagProfile(2, {7: BagItem(1, False), 8: BagItem(1, True)}, {7: EquipmentRule(0, 0, 9, -1)})
         bag_row = (10, 1, 0, 7, 0, 1)
         equipment_row = (11, 1, 0, 8, 1, 1)
         cases = (
@@ -28,9 +26,10 @@ class EquipmentTransferTest(unittest.TestCase):
             (False, "INSERT", "global_bag"),
         )
         for equip, operation, table in cases:
-            with self.subTest(equip=equip, operation=operation, table=table), closing(
-                sqlite3.connect(":memory:")
-            ) as database:
+            with (
+                self.subTest(equip=equip, operation=operation, table=table),
+                closing(sqlite3.connect(":memory:")) as database,
+            ):
                 with database:
                     database.execute("PRAGMA foreign_keys=ON")
                     database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")

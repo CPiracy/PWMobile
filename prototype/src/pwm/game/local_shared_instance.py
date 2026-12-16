@@ -61,14 +61,20 @@ def enter(database, character_id, game, portal):
     require(game.data["instance"] is None, "use_instance_exit")
     party_id = party["id"]
     source_scene = game.data["scene"]
-    database.execute("""
+    database.execute(
+        """
         UPDATE party_instances SET status = 'timeout'
         WHERE party_id = ? AND status = 'active' AND deadline <= ?
-    """, (party_id, game.now))
-    active = database.execute("""
+    """,
+        (party_id, game.now),
+    )
+    active = database.execute(
+        """
         SELECT id, scene, deadline, status, phase, monsters FROM party_instances
         WHERE party_id = ? AND status = 'active'
-    """, (party_id,)).fetchone()
+    """,
+        (party_id,),
+    ).fetchone()
     require(active is not None or party["leader_id"] == character_id, "leader_required")
     game.apply("travel", portal, None)
     instance = game.data["instance"]
@@ -84,12 +90,15 @@ def enter(database, character_id, game, portal):
         if minimum is not None:
             eligible = size
             if game.scene.get("party_entry_same_scene") is True:
-                eligible, = database.execute("""
+                (eligible,) = database.execute(
+                    """
                     SELECT COUNT(*)
                     FROM party_members JOIN campaign_state USING (character_id)
                     WHERE party_id = ? AND json_extract(state, '$.scene') = ?
                         AND json_extract(state, '$.instance') IS NULL
-                """, (party_id, source_scene)).fetchone()
+                """,
+                    (party_id, source_scene),
+                ).fetchone()
             require(eligible >= minimum, "party_too_small")
         require(maximum is None or size <= maximum, "party_too_large")
     instance["party_id"] = party_id
@@ -99,11 +108,20 @@ def enter(database, character_id, game, portal):
             instance[field] = active[field]
         game.data["monsters"] = read_combat(database, game, active)
         return
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO party_instances (id, party_id, scene, deadline, status, phase, monsters)
         VALUES (?, ?, ?, ?, 'active', ?, ?)
-    """, (instance["id"], party_id, game.data["scene"], instance["deadline"], instance["phase"],
-          json.dumps(game.data["monsters"])))
+    """,
+        (
+            instance["id"],
+            party_id,
+            game.data["scene"],
+            instance["deadline"],
+            instance["phase"],
+            json.dumps(game.data["monsters"]),
+        ),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the party instance")
 
@@ -122,9 +140,12 @@ def save_combat(database, game, phase, status, monsters):
         IntegrityError: The shared combat state was not saved.
     """
     combat = {"health": monsters, "respawns": game.shared_respawns} if game.shared_respawns else monsters
-    saved = database.execute("""
+    saved = database.execute(
+        """
         UPDATE party_instances SET status = ?, phase = ?, monsters = ? WHERE id = ?
-    """, (status, phase, json.dumps(combat), game.data["instance"]["id"]))
+    """,
+        (status, phase, json.dumps(combat), game.data["instance"]["id"]),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save shared combat state")
 
@@ -192,9 +213,12 @@ def publish_combat(database, game, target):
         save_combat(database, game, instance["phase"], status, monsters)
         if defeated and (item := monster.get("party_loot")) is not None:
             x, z = monster["at"]
-            inserted = database.execute("""
+            inserted = database.execute(
+                """
                 INSERT INTO party_loot (id, instance_id, item, x, z) VALUES (?, ?, ?, ?, ?)
-            """, (secrets.token_hex(8), instance["id"], item, x, z))
+            """,
+                (secrets.token_hex(8), instance["id"], item, x, z),
+            )
             if inserted.rowcount != 1:
                 raise IntegrityError("Could not save the party loot")
 
@@ -214,9 +238,12 @@ def loot_view(database, game):
     instance = game.data["instance"]
     if not instance or "party_id" not in instance or game.now >= instance["deadline"] or not game.data["health"]:
         return []
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT id, item, x, z FROM party_loot WHERE instance_id = ? ORDER BY id
-    """, (instance["id"],))
+    """,
+        (instance["id"],),
+    )
     return [{"id": row["id"], "item": row["item"], "position": [row["x"], 0, row["z"]]} for row in rows]
 
 
@@ -255,11 +282,14 @@ def synchronize(database, character_id, game):
     instance = game.data["instance"]
     if not instance or "party_id" not in instance:
         return False
-    shared = database.execute("""
+    shared = database.execute(
+        """
         SELECT i.status, i.phase, i.deadline, i.monsters
         FROM party_instances AS i JOIN party_members AS m ON m.party_id = i.party_id
         WHERE i.id = ? AND m.character_id = ?
-    """, (instance["id"], character_id)).fetchone()
+    """,
+        (instance["id"], character_id),
+    ).fetchone()
     if shared is None:
         game.return_from_instance("abandoned")
         return True
@@ -272,7 +302,7 @@ def synchronize(database, character_id, game):
         return False
 
     monsters = read_combat(database, game, shared)
-    changed = (monsters != game.data["monsters"] or shared["phase"] != instance["phase"])
+    changed = monsters != game.data["monsters"] or shared["phase"] != instance["phase"]
     game.data["monsters"] = monsters
     instance["phase"] = shared["phase"]
     if shared["status"] == "cleared" and instance["status"] == "active":

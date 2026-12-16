@@ -1,34 +1,40 @@
 """Confirm solo bounty posters are earned before spending Bounty Orders."""
 
+import json
+import unittest
 from contextlib import closing
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import json
-import unittest
 from unittest.mock import patch
 
+import test_global_game as fixture
+import test_global_practice as practice
+import test_stone_exchange as exchange
 from audit_loot import report
+from prepare_loot import bounty_rewards, generate
+
 from pwm.game.global_combat import parse_combat
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile, load_bag
 from pwm.game.global_shop import BOUNTY_ORDERS
 from pwm.protocol.global_wire import integer, scalar_fields
-from prepare_loot import bounty_rewards, generate
-import test_global_game as fixture
-import test_global_practice as practice
-import test_stone_exchange as exchange
-
 
 BOUNTIES = {5: {"m_NpcID": 17108, "m_PlayerMinPerformLevel": 100, "m_RewardItem": [1257, 70133, -1]}}
 SCENE = Scene(41, (0, 0, 0), npcs=tuple(SceneNpc(i, 17108, (1, 0, 0), 100, 2) for i in (301, 302, 303)))
-COMBAT = {"attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1, "radius": 4,
-                       "cooldown_ms": 1000}],
-          "targets": [{"scene_class": 41, "server_id": i, "hp": 1, "shared_respawn_ms": 60000}
-                      for i in (301, 302, 303)]}
-BAG = BagProfile(10, exchange.BAG.items | {
-    1257: BagItem(9999, True, pickup_bound=True, can_batch_use=True, wallet_credit=(BOUNTY_ORDERS, 200),
-                  auto_use_category=8)})
+COMBAT = {
+    "attacks": [{"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1, "radius": 4, "cooldown_ms": 1000}],
+    "targets": [{"scene_class": 41, "server_id": i, "hp": 1, "shared_respawn_ms": 60000} for i in (301, 302, 303)],
+}
+BAG = BagProfile(
+    10,
+    exchange.BAG.items
+    | {
+        1257: BagItem(
+            9999, True, pickup_bound=True, can_batch_use=True, wallet_credit=(BOUNTY_ORDERS, 200), auto_use_category=8
+        )
+    },
+)
 
 
 def profile():
@@ -68,8 +74,7 @@ class BountyRouteTest(unittest.TestCase):
         del bare["targets"][0]["victory_drop"]
         with self.assertRaises(ValueError):
             parse_combat(bare, {41: SCENE}, {})
-        self.assertEqual(generate(COMBAT, {41: SCENE}, {17108: (-1, 0, 100)}, {})["targets"],
-                         COMBAT["targets"])
+        self.assertEqual(generate(COMBAT, {41: SCENE}, {17108: (-1, 0, 100)}, {})["targets"], COMBAT["targets"])
 
     def test_audit_checks_level_and_poster_conversion(self):
         manifest = {"catalog": {str(i): str(i) for i in BAG.items}, "level": 99, "profession": 1}
@@ -101,17 +106,29 @@ class BountyRouteTest(unittest.TestCase):
 
     def test_ten_daily_purchases_fund_one_fourth_tier_stone_across_restart(self):
         bag = BagProfile(10, BAG.items | {2034: BagItem(999, True), 2038: BagItem(999, True)})
-        recipes = {"8": {"material": 2033, "quantity": 5, "product": 2034},
-                   "9": {"material": 2034, "quantity": 2, "product": 2038}}
+        recipes = {
+            "8": {"material": 2033, "quantity": 5, "product": 2034},
+            "9": {"material": 2034, "quantity": 2, "product": 2038},
+        }
         factory = partial(GlobalGameServer, item_combine=recipes, scene_players=True)
-        with (patch("pwm.game.global_game.time", return_value=1796572800) as clock,
-              patch("pwm.game.global_game.time_ns", lambda: clock.return_value * 1_000_000_000)):
+        with (
+            patch("pwm.game.global_game.time", return_value=1796572800) as clock,
+            patch("pwm.game.global_game.time_ns", lambda: clock.return_value * 1_000_000_000),
+        ):
             role = None
             for start, stop in ((0, 5), (5, 10), (10, 10)):
-                with (self.serve(SCENE, bag=bag, combat=profile(), exchange=exchange.PROFILE, game_factory=factory,
-                                 starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-                      self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
-
+                with (
+                    self.serve(
+                        SCENE,
+                        bag=bag,
+                        combat=profile(),
+                        exchange=exchange.PROFILE,
+                        game_factory=factory,
+                        starting_stats=fixture.LAB_STARTING_STATS,
+                    ) as (web, game),
+                    self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                    closing(web.connect()) as db,
+                ):
                     web.clock = lambda: clock.return_value
 
                     def inventory():
@@ -160,11 +177,19 @@ class BountyRouteTest(unittest.TestCase):
 
     def test_two_victories_and_pickups_pay_for_blessing_stone_two(self):
         now = 100
-        with (self.serve(SCENE, combat=profile(), exchange=exchange.PROFILE, bag=BAG,
-                         starting_stats=fixture.LAB_STARTING_STATS,
-                         game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
-              patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
-              closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(
+                SCENE,
+                combat=profile(),
+                exchange=exchange.PROFILE,
+                bag=BAG,
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            ) as (web, game),
+            patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
+            closing(web.connect()) as db,
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             role = self.create(client, "BountyRoute")
             self.read_scene(client, role, class_id=41)

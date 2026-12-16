@@ -1,15 +1,16 @@
 """Check per-role floor progression on the local TCP listener."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as fixture
+import test_global_practice as practice
+from protocol.examples import example_body
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_solo_floor import Door, SoloFloor
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_global_game as fixture
-import test_global_practice as practice
 
 
 class SoloFloorTest(unittest.TestCase):
@@ -28,20 +29,43 @@ class SoloFloorTest(unittest.TestCase):
     def floor_server(self, *, first_door_deadline=None):
         """Configure two different destinations with identical spawn coordinates."""
         point = fixture.SPAWN
-        doors = [{"scene_class": scene, "object_id": obj, "data_id": obj + 100, "position": list(point)}
-                 for scene, obj in ((3552, 901), (3557, 902))]
-        first = Scene(3551, point, exit_to=6, instance=37, copy_deadline=1100,
-                      solo_floor={"layer": 1, "region": 1, "boss_id": 7001, "doors": doors},
-                      npcs=(SceneNpc(7001, 702, point, 1, 2),))
-        after = [Scene(key, point, instance=key, exit_to=6, solo_floor={"layer": 2, "region": region},
-                       copy_deadline=first_door_deadline if key == 3552 else None)
-                 for key, region in ((3552, 2), (3557, 7))]
-        combat = {"attacks": [{"profession": 1, "skill_id": 7002, "min_level": 1,
-                               "damage": 1, "radius": 3, "cooldown_ms": 1000}],
-                  "targets": [{"scene_class": 3551, "server_id": 7001, "hp": 1}]}
-        return self.serve(first, extra_scenes=(Scene(6, point), *after), combat=combat,
-                          game_factory=partial(GlobalGameServer, scene_players=True),
-                          starting_stats=fixture.LAB_STARTING_STATS)
+        doors = [
+            {"scene_class": scene, "object_id": obj, "data_id": obj + 100, "position": list(point)}
+            for scene, obj in ((3552, 901), (3557, 902))
+        ]
+        first = Scene(
+            3551,
+            point,
+            exit_to=6,
+            instance=37,
+            copy_deadline=1100,
+            solo_floor={"layer": 1, "region": 1, "boss_id": 7001, "doors": doors},
+            npcs=(SceneNpc(7001, 702, point, 1, 2),),
+        )
+        after = [
+            Scene(
+                key,
+                point,
+                instance=key,
+                exit_to=6,
+                solo_floor={"layer": 2, "region": region},
+                copy_deadline=first_door_deadline if key == 3552 else None,
+            )
+            for key, region in ((3552, 2), (3557, 7))
+        ]
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": 7002, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": 3551, "server_id": 7001, "hp": 1}],
+        }
+        return self.serve(
+            first,
+            extra_scenes=(Scene(6, point), *after),
+            combat=combat,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
 
     def acknowledge(self, client, layer, region):
         """Check activation after the client acknowledges the assigned scene."""
@@ -60,17 +84,34 @@ class SoloFloorTest(unittest.TestCase):
 
     def test_city_announces_only_a_unique_active_season_to_eligible_roles(self):
         """Supply both empty records for a fresh Challenge without moving on the rank request."""
-        for index, (level, now, regions, visible) in enumerate((
-            (119, 1099, (3,), True), (118, 1099, (3,), False),
-            (119, 1100, (3,), False), (119, 1099, (2, 3), False),
-        )):
+        for index, (level, now, regions, visible) in enumerate(
+            (
+                (119, 1099, (3,), True),
+                (118, 1099, (3,), False),
+                (119, 1100, (3,), False),
+                (119, 1099, (2, 3), False),
+            )
+        ):
             self.database = self.directory / f"season-{index}.sqlite3"
-            floors = [Scene(3550 + region, fixture.SPAWN, exit_to=6, instance=37, copy_deadline=1100,
-                            solo_floor={"layer": 1, "region": region, "season_id": 10}) for region in regions]
-            with (self.subTest(level=level, now=now, regions=regions),
-                  self.serve(Scene(6, fixture.SPAWN), extra_scenes=floors,
-                             starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            floors = [
+                Scene(
+                    3550 + region,
+                    fixture.SPAWN,
+                    exit_to=6,
+                    instance=37,
+                    copy_deadline=1100,
+                    solo_floor={"layer": 1, "region": region, "season_id": 10},
+                )
+                for region in regions
+            ]
+            with (
+                self.subTest(level=level, now=now, regions=regions),
+                self.serve(Scene(6, fixture.SPAWN), extra_scenes=floors, starting_stats=fixture.LAB_STARTING_STATS) as (
+                    web,
+                    game,
+                ),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
                 web.clock = lambda: now
                 self.take(client, 10003)
                 role = self.create(client, "Season")
@@ -83,9 +124,17 @@ class SoloFloorTest(unittest.TestCase):
                     self.assertEqual(updates, [])
                     continue
                 self.assertEqual(updates, [example_body(10044, "fresh_season")])
-                self.assertEqual(dict(scalar_fields(updates[0])), {
-                    1: 18, 2: integer(1, 0), 3: integer(1, 0), 4: 10, 5: 2, 6: 0,
-                })
+                self.assertEqual(
+                    dict(scalar_fields(updates[0])),
+                    {
+                        1: 18,
+                        2: integer(1, 0),
+                        3: integer(1, 0),
+                        4: 10,
+                        5: 2,
+                        6: 0,
+                    },
+                )
                 client.send(12933, example_body(12933, "rankings"))
                 self.assertNotIn(10954, dict(self.replies(client)))
                 client.send(12933, example_body(12933, "challenge"))
@@ -94,15 +143,27 @@ class SoloFloorTest(unittest.TestCase):
 
     def test_season_cutover_selects_the_same_floor_for_announcement_and_challenge(self):
         """Ignore future rooms and switch assignments exactly at the first closing time."""
-        floors = [Scene(3550 + region, fixture.SPAWN, exit_to=6, instance=37, copy_deadline=start + 100,
-                        solo_floor={"layer": 1, "region": region, "season_id": season, "season_start": start})
-                  for region, season, start in ((3, 10, 1000), (5, 11, 1100))]
-        for now, expected in ((999, None), (1000, (10, 3553)), (1099, (10, 3553)),
-                              (1100, (11, 3555)), (1200, None)):
+        floors = [
+            Scene(
+                3550 + region,
+                fixture.SPAWN,
+                exit_to=6,
+                instance=37,
+                copy_deadline=start + 100,
+                solo_floor={"layer": 1, "region": region, "season_id": season, "season_start": start},
+            )
+            for region, season, start in ((3, 10, 1000), (5, 11, 1100))
+        ]
+        for now, expected in ((999, None), (1000, (10, 3553)), (1099, (10, 3553)), (1100, (11, 3555)), (1200, None)):
             self.database = self.directory / f"cutover-{now}.sqlite3"
-            with (self.subTest(now=now), self.serve(Scene(6, fixture.SPAWN), extra_scenes=floors,
-                  starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with (
+                self.subTest(now=now),
+                self.serve(Scene(6, fixture.SPAWN), extra_scenes=floors, starting_stats=fixture.LAB_STARTING_STATS) as (
+                    web,
+                    game,
+                ),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
                 web.clock = lambda: now
                 self.take(client, 10003)
                 role = self.create(client, "SeasonSwitch")
@@ -117,21 +178,33 @@ class SoloFloorTest(unittest.TestCase):
                     self.assertNotIn(10044, updates)
                     self.assertNotIn(10954, replies)
                 else:
-                    self.assertEqual((dict(scalar_fields(updates[10044]))[4],
-                                      dict(scalar_fields(replies[10954]))[1]), expected)
+                    self.assertEqual(
+                        (dict(scalar_fields(updates[10044]))[4], dict(scalar_fields(replies[10954]))[1]), expected
+                    )
 
     def test_invalid_season_windows_are_rejected_at_configuration_time(self):
         for start, season in ((0, 10), (True, 10), (1000, None), (1100, 10), (1101, 10)):
             with self.subTest(start=start, season=season), self.assertRaises(ValueError):
-                Scene(3553, fixture.SPAWN, exit_to=6, copy_deadline=1100,
-                      solo_floor={"layer": 1, "region": 3, "season_id": season, "season_start": start})
+                Scene(
+                    3553,
+                    fixture.SPAWN,
+                    exit_to=6,
+                    copy_deadline=1100,
+                    solo_floor={"layer": 1, "region": 3, "season_id": season, "season_start": start},
+                )
 
     def test_abyssal_start_requires_an_explicit_timed_private_assignment(self):
         """Keep unrelated rooms and shared progress out of the first-floor route."""
         profile = dict(class_id=3503, spawn=fixture.SPAWN, exit_to=6, abyssal_start=True, copy_deadline=1100)
-        for override in ({"class_id": 3500}, {"class_id": 3507}, {"abyssal_start": 1},
-                         {"copy_deadline": None}, {"copy_progress": True}, {"exit_to": 3503},
-                         {"solo_floor": {"layer": 1, "region": 3}}):
+        for override in (
+            {"class_id": 3500},
+            {"class_id": 3507},
+            {"abyssal_start": 1},
+            {"copy_deadline": None},
+            {"copy_progress": True},
+            {"exit_to": 3503},
+            {"solo_floor": {"layer": 1, "region": 3}},
+        ):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 Scene(**(profile | override))
 
@@ -141,8 +214,10 @@ class SoloFloorTest(unittest.TestCase):
         zone = Scene(3503, fixture.SPAWN, instance=72, exit_to=6, abyssal_start=True, copy_deadline=1100)
         alternate = Scene(3506, fixture.SPAWN, exit_to=6, abyssal_start=True, copy_deadline=1001)
         now = 1000
-        with (self.serve(city, extra_scenes=(zone, alternate), starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(city, extra_scenes=(zone, alternate), starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             web.clock = lambda: now
             self.take(client, 10003)
             role = self.create(client, "Voyager")
@@ -190,12 +265,19 @@ class SoloFloorTest(unittest.TestCase):
     def test_enter_from_city_checks_level_deadline_and_personal_assignment(self):
         """Start at the authored first floor and reopen only while the event is active."""
         city = Scene(6, fixture.SPAWN)
-        water = Scene(3553, fixture.SPAWN, instance=37, exit_to=6, copy_deadline=1100,
-                      solo_floor={"layer": 1, "region": 3})
+        water = Scene(
+            3553, fixture.SPAWN, instance=37, exit_to=6, copy_deadline=1100, solo_floor={"layer": 1, "region": 3}
+        )
         now = 1000
-        with (self.serve(city, extra_scenes=(water,), starting_stats=fixture.LAB_STARTING_STATS,
-                         game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(
+                city,
+                extra_scenes=(water,),
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            ) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             web.clock = lambda: now
             self.take(client, 10003)
             role = self.create(client, "Brook")
@@ -238,16 +320,31 @@ class SoloFloorTest(unittest.TestCase):
     def test_event_routes_each_configured_region_and_refuses_ambiguous_starts(self):
         """Check every first-floor mapping without letting dictionary order choose the region."""
         city = Scene(6, fixture.SPAWN)
-        floors = [Scene(3550 + region, fixture.SPAWN, instance=37, exit_to=6, copy_deadline=1100,
-                        solo_floor={"layer": 1, "region": region}) for region in range(1, 8)]
+        floors = [
+            Scene(
+                3550 + region,
+                fixture.SPAWN,
+                instance=37,
+                exit_to=6,
+                copy_deadline=1100,
+                solo_floor={"layer": 1, "region": region},
+            )
+            for region in range(1, 8)
+        ]
         expired = Scene(3552, fixture.SPAWN, exit_to=6, copy_deadline=1000, solo_floor={"layer": 1, "region": 2})
         cases = [((floor,), floor) for floor in floors] + [(tuple(floors), None), ((expired, floors[0]), floors[0])]
         for index, (choices, expected) in enumerate(cases):
             self.database = self.directory / f"region-{index}.sqlite3"
-            with (self.subTest(choices=[floor.class_id for floor in choices]),
-                  self.serve(city, extra_scenes=choices, starting_stats=fixture.LAB_STARTING_STATS,
-                             game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with (
+                self.subTest(choices=[floor.class_id for floor in choices]),
+                self.serve(
+                    city,
+                    extra_scenes=choices,
+                    starting_stats=fixture.LAB_STARTING_STATS,
+                    game_factory=partial(GlobalGameServer, scene_players=True),
+                ) as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
                 web.clock = lambda: 1000
                 self.take(client, 10003)
                 role = self.create(client, "Lake")
@@ -269,9 +366,11 @@ class SoloFloorTest(unittest.TestCase):
         """Gate both routes, reject malformed selections and persist only the chosen one."""
         choose = integer(1, 1)
         attack = integer(1, 7002) + integer(2, 7001)
-        with (self.floor_server() as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as a,
-              self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as b):
+        with (
+            self.floor_server() as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as a,
+            self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as b,
+        ):
             web.clock = lambda: 1000
             for client, name in ((a, "Teal"), (b, "Amber")):
                 self.take(client, 10003)
@@ -288,8 +387,7 @@ class SoloFloorTest(unittest.TestCase):
             self.assertEqual(doors, example_body(10358, "two_destinations"))
             actors = [dict(scalar_fields(dict(scalar_fields(body))[1])) for msg, body in packets if msg == 10870]
             self.assertEqual([(actor[1], actor[2]) for actor in actors], [(901, 1001), (902, 1002)])
-            self.assertEqual([(i, dict(scalar_fields(body))[1]) for i, body in scalar_fields(doors)],
-                             [(1, 2), (2, 7)])
+            self.assertEqual([(i, dict(scalar_fields(body))[1]) for i, body in scalar_fields(doors)], [(1, 2), (2, 7)])
             b.send(12933, choose + integer(2, 0))
             self.assertNotIn(10954, dict(self.replies(b)))
             b.send(12890, attack)
@@ -326,8 +424,10 @@ class SoloFloorTest(unittest.TestCase):
 
     def test_expired_destination_leaves_the_other_door_available(self):
         """Keep a cleared floor when the selected destination closes before the click."""
-        with (self.floor_server(first_door_deadline=1050) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.floor_server(first_door_deadline=1050) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             web.clock = lambda: 1049
             self.take(client, 10003)
             role = self.create(client, "Crosswind")
@@ -349,8 +449,10 @@ class SoloFloorTest(unittest.TestCase):
 
     def test_victory_before_deadline_retains_only_an_open_destination(self):
         """Keep the earned choice when the fight and first destination expire together."""
-        with (self.floor_server(first_door_deadline=1100) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.floor_server(first_door_deadline=1100) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             web.clock = lambda: 1099
             self.take(client, 10003)
             role = self.create(client, "LateChoice")
@@ -375,8 +477,7 @@ class SoloFloorTest(unittest.TestCase):
 
     def test_expired_floor_does_not_open_for_a_late_defeat(self):
         """Refuse the hit at the deadline before damage is saved."""
-        with (self.floor_server() as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with self.floor_server() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             web.clock = lambda: 1099
             self.take(client, 10003)
             role = self.create(client, "Tempo")
@@ -394,25 +495,43 @@ class SoloFloorTest(unittest.TestCase):
         """Keep routing stable across equivalent encodings of the same request."""
         doors = (Door(3552, 901, fixture.SPAWN, 1001), Door(3557, 902, fixture.SPAWN, 1002))
         floor = SoloFloor(1, 1, 7001, doors)
-        for case, index in (("first_door", 0), ("second_door_packed", 1),
-                            ("first_door_reordered", 0), ("second_door_packed_reordered", 1)):
+        for case, index in (
+            ("first_door", 0),
+            ("second_door_packed", 1),
+            ("first_door_reordered", 0),
+            ("second_door_packed_reordered", 1),
+        ):
             with self.subTest(case=case):
                 self.assertEqual(floor.choose(example_body(12933, case)), doors[index])
-        for payload in (example_body(12933, "multiple_door_choices"), bytes.fromhex("08 01 12 00"),
-                        bytes.fromhex("08 01 12 01 80"), bytes.fromhex("08 01 10 01 12 01 01"),
-                        bytes.fromhex("08 01 08 01 10 00"), bytes.fromhex("08 01 15 00 00 00 00")):
+        for payload in (
+            example_body(12933, "multiple_door_choices"),
+            bytes.fromhex("08 01 12 00"),
+            bytes.fromhex("08 01 12 01 80"),
+            bytes.fromhex("08 01 10 01 12 01 01"),
+            bytes.fromhex("08 01 08 01 10 00"),
+            bytes.fromhex("08 01 15 00 00 00 00"),
+        ):
             with self.subTest(payload=payload.hex()):
                 self.assertIsNone(floor.choose(payload))
 
     def test_invalid_floor_never_advertises_incomplete_routes(self):
         """Reject ambiguous objects and routes past the final layer at startup."""
         point = fixture.SPAWN
-        doors = [{"scene_class": scene, "object_id": obj, "data_id": obj + 100, "position": list(point)}
-                 for scene, obj in ((3552, 901), (3557, 902))]
+        doors = [
+            {"scene_class": scene, "object_id": obj, "data_id": obj + 100, "position": list(point)}
+            for scene, obj in ((3552, 901), (3557, 902))
+        ]
         floor = {"layer": 1, "region": 1, "boss_id": 7001, "doors": doors}
-        for change in ({"layer": 50}, {"layer": True}, {"region": 8}, {"doors": [doors[0]]},
-                       {"doors": [doors[0], doors[0]]}, {"boss_id": False}, {"doors": [{}, {}]},
-                       {"doors": [doors[0], doors[1] | {"position": [1, 2]}]}):
+        for change in (
+            {"layer": 50},
+            {"layer": True},
+            {"region": 8},
+            {"doors": [doors[0]]},
+            {"doors": [doors[0], doors[0]]},
+            {"boss_id": False},
+            {"doors": [{}, {}]},
+            {"doors": [doors[0], doors[1] | {"position": [1, 2]}]},
+        ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 Scene(3551, point, exit_to=6, copy_deadline=1100, solo_floor=floor | change)
 

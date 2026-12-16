@@ -1,18 +1,17 @@
+import sqlite3
+import unittest
 from contextlib import closing, contextmanager
 from http.client import RemoteDisconnected
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
-import unittest
 from unittest.mock import patch
 
-from pwm.game import global_battle_standings
-from pwm.game import local_round
-from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
+from pwm.api.local_world import LocalWorldServer
+from pwm.game import global_battle_standings, local_round
 
 ACCOUNTS = {"first": TEST_KEY, "second": OTHER_KEY, "outsider": "outsider-key-for-round-tests-only"}
 ROUTE = "/world/round"
@@ -40,8 +39,9 @@ class LocalRoundTest(unittest.TestCase):
             worker = Thread(target=server.serve_forever)
             worker.start()
             try:
-                self.tokens = {name: self.call("POST", "/session", key, status=201)["token"]
-                               for name, key in ACCOUNTS.items()}
+                self.tokens = {
+                    name: self.call("POST", "/session", key, status=201)["token"] for name, key in ACCOUNTS.items()
+                }
                 yield
             finally:
                 server.shutdown()
@@ -75,8 +75,9 @@ class LocalRoundTest(unittest.TestCase):
 
             regular = self.act("first", "invite", target=second, status=201)["round"]["id"]
             self.act("second", "accept", round_id=regular)
-            match = self.act("first", "invite", target=second, mode="ball", preparation_seconds=4,
-                             status=201)["round"]["id"]
+            match = self.act("first", "invite", target=second, mode="ball", preparation_seconds=4, status=201)["round"][
+                "id"
+            ]
             self.assertIsNone(current(first))
             self.act("second", "accept", round_id=match)
             self.now += 3
@@ -95,37 +96,49 @@ class LocalRoundTest(unittest.TestCase):
         """Keep the shared countdown and reject scoring until the start."""
         with self.serve():
             roles = {account: self.enter(account) for account in ACCOUNTS}
-            pending = self.act("first", "invite", target=roles["second"]["id"],
-                               preparation_seconds=4, status=201)["round"]
+            pending = self.act("first", "invite", target=roles["second"]["id"], preparation_seconds=4, status=201)[
+                "round"
+            ]
             round_id = pending["id"]
             self.assertEqual((pending["status"], pending["preparation_seconds"]), ("pending", 4))
             preparing = self.act("second", "accept", round_id=round_id)["round"]
-            self.assertEqual((preparing["status"], preparing["starts_at"], preparing["deadline"],
-                              preparing["remaining"], preparing["marker"]), ("preparing", 10_004, 10_034, 4, None))
+            self.assertEqual(
+                (
+                    preparing["status"],
+                    preparing["starts_at"],
+                    preparing["deadline"],
+                    preparing["remaining"],
+                    preparing["marker"],
+                ),
+                ("preparing", 10_004, 10_034, 4, None),
+            )
             self.assertEqual(self.rounds("first"), [preparing])
             self.assertEqual(self.rounds("outsider"), [])
-            self.assertEqual(self.act("first", "score", round_id=round_id, marker=f"marker-{round_id}", status=409),
-                             {"error": "round_not_started"})
+            self.assertEqual(
+                self.act("first", "score", round_id=round_id, marker=f"marker-{round_id}", status=409),
+                {"error": "round_not_started"},
+            )
 
         with self.serve():
             for account, role in roles.items():
                 self.enter(account, role)
             self.now = 10_003
-            ready, = self.rounds("first")
+            (ready,) = self.rounds("first")
             self.assertEqual((ready["status"], ready["remaining"]), ("preparing", 1))
             self.assertEqual(ready, self.rounds("second")[0])
-            self.assertEqual(self.act("second", "leave", round_id=round_id, status=409),
-                             {"error": "round_not_started"})
+            self.assertEqual(self.act("second", "leave", round_id=round_id, status=409), {"error": "round_not_started"})
             self.now = 10_004
-            started, = self.rounds("second")
+            (started,) = self.rounds("second")
             self.assertEqual((started["status"], started["remaining"]), ("active", 30))
             self.assertEqual(started, self.rounds("first")[0])
             scored = self.act("second", "score", round_id=round_id, marker=started["marker"])["round"]
             self.assertEqual([player["score"] for player in scored["players"]], [0, 1])
             self.now = 10_034
-            self.assertEqual(self.act("first", "score", round_id=round_id, marker=started["marker"], status=409),
-                             {"error": "round_finished"})
-            finished, = self.rounds("second")
+            self.assertEqual(
+                self.act("first", "score", round_id=round_id, marker=started["marker"], status=409),
+                {"error": "round_finished"},
+            )
+            (finished,) = self.rounds("second")
             self.assertEqual(finished, self.rounds("first")[0])
             self.assertEqual(finished["result"], {"winner_id": roles["second"]["id"], "draw": False})
 
@@ -136,18 +149,24 @@ class LocalRoundTest(unittest.TestCase):
             target = self.enter("second")["id"]
             for seconds in (True, -1, 31, None):
                 with self.subTest(seconds=seconds):
-                    self.assertEqual(self.act("first", "invite", target=target, preparation_seconds=seconds,
-                                              status=400), {"error": "invalid_round_mode"})
-            pending = self.act("first", "invite", target=target, seasonal=True, preparation_seconds=4,
-                               status=201)["round"]
-            self.assertEqual(self.act("second", "accept", round_id=pending["id"], status=409),
-                             {"error": "round_season_unavailable"})
+                    self.assertEqual(
+                        self.act("first", "invite", target=target, preparation_seconds=seconds, status=400),
+                        {"error": "invalid_round_mode"},
+                    )
+            pending = self.act("first", "invite", target=target, seasonal=True, preparation_seconds=4, status=201)[
+                "round"
+            ]
+            self.assertEqual(
+                self.act("second", "accept", round_id=pending["id"], status=409), {"error": "round_season_unavailable"}
+            )
             self.assertEqual(self.rounds("first"), [pending])
-            shorter = self.act("first", "invite", target=target, seasonal=True, preparation_seconds=3,
-                               status=201)["round"]
+            shorter = self.act("first", "invite", target=target, seasonal=True, preparation_seconds=3, status=201)[
+                "round"
+            ]
             accepted = self.act("second", "accept", round_id=shorter["id"])["round"]
-            self.assertEqual((accepted["status"], accepted["starts_at"], accepted["deadline"]),
-                             ("preparing", 10_003, 10_004))
+            self.assertEqual(
+                (accepted["status"], accepted["starts_at"], accepted["deadline"]), ("preparing", 10_003, 10_004)
+            )
             self.now = 10_003
             self.assertEqual(self.rounds("second")[1]["remaining"], 1)
 
@@ -161,31 +180,41 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual((pending["status"], pending["deadline"], pending["marker"]), ("pending", None, None))
             self.assertEqual(self.rounds("second"), [pending])
             self.assertEqual(self.rounds("outsider"), [])
-            self.assertEqual(self.act("first", "accept", round_id=round_id, status=404),
-                             {"error": "round_invitation_not_found"})
-            self.assertEqual(self.act("outsider", "accept", round_id=round_id, status=404),
-                             {"error": "round_not_found"})
+            self.assertEqual(
+                self.act("first", "accept", round_id=round_id, status=404), {"error": "round_invitation_not_found"}
+            )
+            self.assertEqual(
+                self.act("outsider", "accept", round_id=round_id, status=404), {"error": "round_not_found"}
+            )
             self.now += 5
             started = self.act("second", "accept", round_id=round_id)["round"]
-            self.assertEqual((started["status"], started["deadline"], started["remaining"]),
-                             ("active", 10_035, 30))
+            self.assertEqual((started["status"], started["deadline"], started["remaining"]), ("active", 10_035, 30))
             marker = started["marker"]
             self.assertIsInstance(marker, str)
             self.assertEqual(self.rounds("first"), [started])
-            self.assertEqual(self.act("first", "score", round_id=round_id, marker=marker, points=10, status=400),
-                             {"error": "invalid_round_event"})
-            self.assertEqual(self.act("first", "score", round_id=round_id, marker="other", status=404),
-                             {"error": "round_marker_not_found"})
+            self.assertEqual(
+                self.act("first", "score", round_id=round_id, marker=marker, points=10, status=400),
+                {"error": "invalid_round_event"},
+            )
+            self.assertEqual(
+                self.act("first", "score", round_id=round_id, marker="other", status=404),
+                {"error": "round_marker_not_found"},
+            )
             self.assertEqual(self.rounds("first"), [started])
             self.now = started["deadline"] - 1
-            self.assertEqual(self.act("second", "accept", round_id=round_id, status=404),
-                             {"error": "round_invitation_not_found"})
+            self.assertEqual(
+                self.act("second", "accept", round_id=round_id, status=404), {"error": "round_invitation_not_found"}
+            )
             scored = self.act("first", "score", round_id=round_id, marker=marker)["round"]
-            points = [{"character_id": roles["first"]["id"], "score": 1},
-                      {"character_id": roles["second"]["id"], "score": 0}]
+            points = [
+                {"character_id": roles["first"]["id"], "score": 1},
+                {"character_id": roles["second"]["id"], "score": 0},
+            ]
             self.assertEqual((scored["players"], scored["remaining"], scored["result"]), (points, 1, None))
-            self.assertEqual(self.act("first", "score", round_id=round_id, marker=marker, status=409),
-                             {"error": "round_already_scored"})
+            self.assertEqual(
+                self.act("first", "score", round_id=round_id, marker=marker, status=409),
+                {"error": "round_already_scored"},
+            )
 
         with closing(sqlite3.connect(self.database)) as database:
             database.execute("ALTER TABLE local_rounds DROP COLUMN finish_on_marker")
@@ -195,16 +224,18 @@ class LocalRoundTest(unittest.TestCase):
             for account, role in roles.items():
                 self.enter(account, role)
             self.now = started["deadline"]
-            self.assertEqual(self.act("second", "score", round_id=round_id, marker=marker, status=409),
-                             {"error": "round_finished"})
-            finished, = self.rounds("first")
-            self.assertEqual((finished["players"], finished["status"], finished["remaining"]),
-                             (points, "finished", 0))
+            self.assertEqual(
+                self.act("second", "score", round_id=round_id, marker=marker, status=409), {"error": "round_finished"}
+            )
+            (finished,) = self.rounds("first")
+            self.assertEqual((finished["players"], finished["status"], finished["remaining"]), (points, "finished", 0))
             self.assertEqual(finished["result"], {"winner_id": roles["first"]["id"], "draw": False})
             self.assertEqual(self.rounds("second"), [finished])
             self.assertEqual(self.rounds("outsider"), [])
-            self.assertEqual(self.act("outsider", "score", round_id=round_id, marker=marker, status=404),
-                             {"error": "round_not_found"})
+            self.assertEqual(
+                self.act("outsider", "score", round_id=round_id, marker=marker, status=404),
+                {"error": "round_not_found"},
+            )
 
         with self.serve():
             self.enter("first", roles["first"])
@@ -224,7 +255,7 @@ class LocalRoundTest(unittest.TestCase):
             )
             self.assertEqual(self.rounds("first")[0]["status"], "active")
             self.now = started["deadline"]
-            final, = self.rounds("second")
+            (final,) = self.rounds("second")
             self.assertEqual([player["score"] for player in final["players"]], [1, 1])
             self.assertEqual(final["result"], {"winner_id": None, "draw": True})
             self.assertEqual(self.rounds("first"), [final])
@@ -237,8 +268,10 @@ class LocalRoundTest(unittest.TestCase):
             pending = self.act("first", "invite", target=target, finish_on_marker=True, status=201)["round"]
             started = self.act("second", "accept", round_id=pending["id"])["round"]
             mark = {"round_id": started["id"], "marker": started["marker"]}
-            self.assertEqual(self.act("first", "score", **(mark | {"marker": "other"}), status=404),
-                             {"error": "round_marker_not_found"})
+            self.assertEqual(
+                self.act("first", "score", **(mark | {"marker": "other"}), status=404),
+                {"error": "round_marker_not_found"},
+            )
             self.assertEqual(self.act("outsider", "score", **mark, status=404), {"error": "round_not_found"})
             with closing(sqlite3.connect(self.database)) as database:
                 database.execute("""
@@ -263,10 +296,13 @@ class LocalRoundTest(unittest.TestCase):
             self.assertIs(finished["finish_on_marker"], True)
             self.assertEqual((finished["status"], finished["remaining"], finished["marker"]), ("finished", 0, None))
             self.assertEqual(finished["result"], {"winner_id": roles[winner]["id"], "draw": False})
-            self.assertEqual(finished["players"], [
-                {"character_id": roles[account]["id"], "score": int(account == winner)}
-                for account in ("first", "second")
-            ])
+            self.assertEqual(
+                finished["players"],
+                [
+                    {"character_id": roles[account]["id"], "score": int(account == winner)}
+                    for account in ("first", "second")
+                ],
+            )
 
         with self.serve():
             for account, role in roles.items():
@@ -295,12 +331,15 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(started["ball"], {"position": 0, "version": 0, "turn_id": roles["first"]["id"]})
             self.assertEqual(self.rounds("first"), [started])
             self.assertEqual(self.act("outsider", "move_ball", **move, status=404), {"error": "round_not_found"})
-            self.assertEqual(self.act("second", "move_ball", **move, status=409),
-                             {"error": "round_ball_not_your_turn"})
-            self.assertEqual(self.act("first", "move_ball", **(move | {"direction": True}), status=400),
-                             {"error": "invalid_round_ball_event"})
-            self.assertEqual(self.act("first", "score", round_id=round_id, marker=f"marker-{round_id}", status=409),
-                             {"error": "round_marker_unavailable"})
+            self.assertEqual(self.act("second", "move_ball", **move, status=409), {"error": "round_ball_not_your_turn"})
+            self.assertEqual(
+                self.act("first", "move_ball", **(move | {"direction": True}), status=400),
+                {"error": "invalid_round_ball_event"},
+            )
+            self.assertEqual(
+                self.act("first", "score", round_id=round_id, marker=f"marker-{round_id}", status=409),
+                {"error": "round_marker_unavailable"},
+            )
             advanced = self.act("first", "move_ball", **move)["round"]
             self.assertEqual(advanced["ball"], {"position": 1, "version": 1, "turn_id": roles["second"]["id"]})
             self.assertEqual(self.act("first", "move_ball", **move, status=409), {"error": "round_ball_stale"})
@@ -319,8 +358,9 @@ class LocalRoundTest(unittest.TestCase):
                     WHEN NEW.first_score = 1 BEGIN SELECT RAISE(IGNORE); END
                 """)
                 try:
-                    self.assertEqual(self.act("first", "move_ball", **goal, status=503),
-                                     {"error": "storage_unavailable"})
+                    self.assertEqual(
+                        self.act("first", "move_ball", **goal, status=503), {"error": "storage_unavailable"}
+                    )
                     self.assertEqual(self.rounds("first"), [near])
                     self.assertEqual(self.rounds("second"), [near])
                 finally:
@@ -355,28 +395,33 @@ class LocalRoundTest(unittest.TestCase):
             request = {"round_id": pending["id"], "version": 0}
             started = self.act("second", "accept", round_id=pending["id"])["round"]
             protected = self.act("first", "protect_ball", **request)["round"]
-            self.assertEqual(protected["ball"], {"position": 0, "version": 0, "turn_id": first,
-                                                 "protected_until": start + 5})
+            self.assertEqual(
+                protected["ball"], {"position": 0, "version": 0, "turn_id": first, "protected_until": start + 5}
+            )
             self.assertEqual(protected["players"], started["players"])
             self.now = start + 1
             self.assertEqual(self.act("first", "protect_ball", **request)["round"]["ball"], protected["ball"])
-            self.assertEqual(self.act("second", "protect_ball", **request, status=409),
-                             {"error": "round_ball_not_your_turn"})
-            self.assertEqual(self.act("first", "snatch_ball", **request, status=409),
-                             {"error": "round_ball_already_controlled"})
-            self.assertEqual(self.act("outsider", "snatch_ball", **request, status=404),
-                             {"error": "round_not_found"})
-            self.assertEqual(self.act("second", "snatch_ball", round_id=pending["id"], version=True, status=400),
-                             {"error": "invalid_round_ball_event"})
+            self.assertEqual(
+                self.act("second", "protect_ball", **request, status=409), {"error": "round_ball_not_your_turn"}
+            )
+            self.assertEqual(
+                self.act("first", "snatch_ball", **request, status=409), {"error": "round_ball_already_controlled"}
+            )
+            self.assertEqual(self.act("outsider", "snatch_ball", **request, status=404), {"error": "round_not_found"})
+            self.assertEqual(
+                self.act("second", "snatch_ball", round_id=pending["id"], version=True, status=400),
+                {"error": "invalid_round_ball_event"},
+            )
 
         with self.serve():
             for account, role in roles.items():
                 self.enter(account, role)
             self.now = start + 4
-            before, = self.rounds("second")
+            (before,) = self.rounds("second")
             self.assertEqual(before["ball"], protected["ball"])
-            self.assertEqual(self.act("second", "snatch_ball", **request, status=409),
-                             {"error": "round_ball_protected"})
+            self.assertEqual(
+                self.act("second", "snatch_ball", **request, status=409), {"error": "round_ball_protected"}
+            )
             self.assertEqual(self.rounds("first"), [before])
             self.now = start + 5
             self.assertEqual(self.rounds("second")[0]["ball"], started["ball"])
@@ -385,37 +430,36 @@ class LocalRoundTest(unittest.TestCase):
             snatched = self.act("second", "snatch_ball", **request)["round"]
             self.assertEqual(snatched["ball"], {"position": 0, "version": 1, "turn_id": second})
             self.assertEqual(snatched["players"], before["players"])
-            self.assertEqual(self.act("second", "snatch_ball", **request, status=409),
-                             {"error": "round_ball_stale"})
-            self.assertEqual(self.act("second", "protect_ball", **request, status=409),
-                             {"error": "round_ball_stale"})
+            self.assertEqual(self.act("second", "snatch_ball", **request, status=409), {"error": "round_ball_stale"})
+            self.assertEqual(self.act("second", "protect_ball", **request, status=409), {"error": "round_ball_stale"})
             self.assertEqual(self.rounds("first"), [snatched])
 
             for version, owner, next_owner in ((1, "second", first), (2, "first", second), (3, "second", first)):
                 turn = request | {"version": version}
                 self.act(owner, "protect_ball", **turn)
                 moved = self.act(owner, "move_ball", direction=1, **turn)["round"]
-                self.assertEqual(moved["ball"], {"position": version % 3, "version": version + 1,
-                                                "turn_id": next_owner})
+                self.assertEqual(
+                    moved["ball"], {"position": version % 3, "version": version + 1, "turn_id": next_owner}
+                )
             self.assertEqual([player["score"] for player in moved["players"]], [1, 0])
 
             final_turn = request | {"version": 4}
             self.now = started["deadline"] - 1
             self.act("first", "protect_ball", **final_turn)
             self.now = started["deadline"]
-            self.assertEqual(self.act("second", "snatch_ball", **final_turn, status=409),
-                             {"error": "round_finished"})
-            self.assertEqual(self.act("first", "protect_ball", **final_turn, status=409),
-                             {"error": "round_finished"})
-            finished, = self.rounds("first")
+            self.assertEqual(self.act("second", "snatch_ball", **final_turn, status=409), {"error": "round_finished"})
+            self.assertEqual(self.act("first", "protect_ball", **final_turn, status=409), {"error": "round_finished"})
+            (finished,) = self.rounds("first")
             self.assertEqual(finished["ball"], {"position": 0, "version": 4, "turn_id": None})
             self.assertEqual(finished["players"], moved["players"])
 
             marker = self.act("first", "invite", target=second, status=201)["round"]
             self.act("second", "accept", round_id=marker["id"])
             for account, action in (("first", "protect_ball"), ("second", "snatch_ball")):
-                self.assertEqual(self.act(account, action, round_id=marker["id"], version=0, status=409),
-                                 {"error": "round_ball_unavailable"})
+                self.assertEqual(
+                    self.act(account, action, round_id=marker["id"], version=0, status=409),
+                    {"error": "round_ball_unavailable"},
+                )
             self.assertNotIn("ball", self.rounds("first")[-1])
 
     def test_ball_target_score_persists_goal_reset_and_finishes_on_the_second_goal(self):
@@ -424,8 +468,10 @@ class LocalRoundTest(unittest.TestCase):
             roles = {player: self.enter(player) for player in ("first", "second")}
             target = roles["second"]["id"]
             for mode, value in ((None, 2), ("ball", 1), ("ball", 4), ("ball", True), ("ball", None)):
-                self.assertEqual(self.act("first", "invite", target=target, mode=mode, target_score=value, status=400),
-                                 {"error": "invalid_round_mode"})
+                self.assertEqual(
+                    self.act("first", "invite", target=target, mode=mode, target_score=value, status=400),
+                    {"error": "invalid_round_mode"},
+                )
             pending = self.act("first", "invite", target=target, mode="ball", target_score=2, status=201)["round"]
             self.assertEqual(pending["target_score"], 2)
             round_id = pending["id"]
@@ -437,8 +483,10 @@ class LocalRoundTest(unittest.TestCase):
                     CREATE TRIGGER skip_ball_reset BEFORE UPDATE OF ball_version ON local_rounds
                     WHEN NEW.ball_version = 3 BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.act("first", "move_ball", round_id=round_id, direction=1, version=2, status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.act("first", "move_ball", round_id=round_id, direction=1, version=2, status=503),
+                {"error": "storage_unavailable"},
+            )
             self.assertEqual(self.rounds("second"), [near])
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("DROP TRIGGER skip_ball_reset")
@@ -451,8 +499,10 @@ class LocalRoundTest(unittest.TestCase):
             for account, role in roles.items():
                 self.enter(account, role)
             self.assertEqual(self.rounds("first"), [first])
-            self.assertEqual(self.act("first", "move_ball", round_id=round_id, direction=1, version=2, status=409),
-                             {"error": "round_ball_stale"})
+            self.assertEqual(
+                self.act("first", "move_ball", round_id=round_id, direction=1, version=2, status=409),
+                {"error": "round_ball_stale"},
+            )
             for version, account in enumerate(("second", "first", "second"), 3):
                 finished = self.act(account, "move_ball", round_id=round_id, direction=1, version=version)["round"]
             self.assertEqual(finished["ball"], {"position": 0, "version": 6, "turn_id": None})
@@ -464,8 +514,10 @@ class LocalRoundTest(unittest.TestCase):
             for version, account in enumerate(("first", "second", "first")):
                 self.act(account, "move_ball", round_id=other["id"], direction=-1, version=version)
             self.now = started["deadline"]
-            self.assertEqual(self.act("second", "move_ball", round_id=other["id"], direction=-1, version=3, status=409),
-                             {"error": "round_finished"})
+            self.assertEqual(
+                self.act("second", "move_ball", round_id=other["id"], direction=-1, version=3, status=409),
+                {"error": "round_finished"},
+            )
             timed_out = self.rounds("second")[-1]
             self.assertEqual(timed_out["result"], {"winner_id": target, "draw": False})
 
@@ -481,20 +533,25 @@ class LocalRoundTest(unittest.TestCase):
             roles = {player: self.enter(player) for player in ("first", "second")}
             target = roles["second"]["id"]
             for mode, invalid in ((None, profile), ("ball", {"location": "field", "teams": ["red", "red"]})):
-                self.assertEqual(self.act("first", "invite", target=target, mode=mode,
-                                          match_profile=invalid, status=400), {"error": "invalid_round_mode"})
+                self.assertEqual(
+                    self.act("first", "invite", target=target, mode=mode, match_profile=invalid, status=400),
+                    {"error": "invalid_round_mode"},
+                )
             self.assertEqual(self.rounds("first"), [])
-            invited = self.act("first", "invite", target=target, mode="ball", match_profile=profile,
-                               target_score=2, status=201)["round"]
+            invited = self.act(
+                "first", "invite", target=target, mode="ball", match_profile=profile, target_score=2, status=201
+            )["round"]
             started = self.act("second", "accept", round_id=invited["id"])["round"]
             self.assertEqual(started["match"]["teams"], [{"name": "red", "score": 0}, {"name": "blue", "score": 0}])
             for version, player in enumerate(("first", "second", "first")):
-                result = self.act(player, "move_ball", round_id=invited["id"], direction=1,
-                                  version=version)["round"]
-            self.assertEqual(result["match"], {
-                "location": "training-field",
-                "teams": [{"name": "red", "score": 1}, {"name": "blue", "score": 0}],
-            })
+                result = self.act(player, "move_ball", round_id=invited["id"], direction=1, version=version)["round"]
+            self.assertEqual(
+                result["match"],
+                {
+                    "location": "training-field",
+                    "teams": [{"name": "red", "score": 1}, {"name": "blue", "score": 0}],
+                },
+            )
             self.assertEqual(result["ball"]["position"], 0)
             self.assertEqual(self.rounds("first"), self.rounds("second"))
 
@@ -503,8 +560,10 @@ class LocalRoundTest(unittest.TestCase):
                 self.enter(player, role)
             self.assertEqual(self.rounds("first"), [result])
             self.assertEqual(self.rounds("second"), [result])
-            self.assertEqual(self.act("first", "move_ball", round_id=invited["id"], direction=1,
-                                      version=2, status=409), {"error": "round_ball_stale"})
+            self.assertEqual(
+                self.act("first", "move_ball", round_id=invited["id"], direction=1, version=2, status=409),
+                {"error": "round_ball_stale"},
+            )
 
     def test_ball_respects_deadline_and_preserves_a_legacy_marker_invitation(self):
         """Migrate marker rounds and reject overdue play in the new ball schema."""
@@ -522,8 +581,10 @@ class LocalRoundTest(unittest.TestCase):
             for account, role in roles.items():
                 self.enter(account, role)
             self.assertEqual(self.rounds("second"), [marker])
-            self.assertEqual(self.act("first", "invite", target=target, mode="ball",
-                                      finish_on_marker=True, status=400), {"error": "invalid_round_mode"})
+            self.assertEqual(
+                self.act("first", "invite", target=target, mode="ball", finish_on_marker=True, status=400),
+                {"error": "invalid_round_mode"},
+            )
             ball = self.act("first", "invite", target=target, mode="ball", status=201)["round"]
             self.act("second", "accept", round_id=ball["id"])
             for version, account in enumerate(("first", "second", "first")):
@@ -547,16 +608,21 @@ class LocalRoundTest(unittest.TestCase):
             self.enter("first")
             second = self.enter("second")
             target = second["id"]
-            self.assertEqual(self.act("first", "invite", target=target, finish_on_marker=1, status=400),
-                             {"error": "invalid_round_mode"})
+            self.assertEqual(
+                self.act("first", "invite", target=target, finish_on_marker=1, status=400),
+                {"error": "invalid_round_mode"},
+            )
             pending = self.act("first", "invite", target=target, finish_on_marker=True, status=201)["round"]
             started = self.act("second", "accept", round_id=pending["id"])["round"]
             self.now = started["deadline"]
-            self.assertEqual(self.act("first", "score", round_id=pending["id"], marker=started["marker"], status=409),
-                             {"error": "round_finished"})
-            finished, = self.rounds("first")
-            self.assertEqual((finished["status"], [entry["score"] for entry in finished["players"]]),
-                             ("finished", [0, 0]))
+            self.assertEqual(
+                self.act("first", "score", round_id=pending["id"], marker=started["marker"], status=409),
+                {"error": "round_finished"},
+            )
+            (finished,) = self.rounds("first")
+            self.assertEqual(
+                (finished["status"], [entry["score"] for entry in finished["players"]]), ("finished", [0, 0])
+            )
             self.assertEqual(finished["result"], {"winner_id": None, "draw": True})
             self.assertEqual(self.rounds("second"), [finished])
 
@@ -567,23 +633,27 @@ class LocalRoundTest(unittest.TestCase):
             target = roles["second"]["id"]
             pending = self.act("first", "invite", target=target, status=201)["round"]
             round_id = pending["id"]
-            self.assertEqual(self.act("first", "leave", round_id=round_id, status=409),
-                             {"error": "round_not_started"})
+            self.assertEqual(self.act("first", "leave", round_id=round_id, status=409), {"error": "round_not_started"})
             started = self.act("second", "accept", round_id=round_id)["round"]
-            self.assertEqual(self.act("outsider", "leave", round_id=round_id, status=404),
-                             {"error": "round_not_found"})
-            self.assertEqual(self.act("first", "leave", round_id=round_id, left_by=target, status=400),
-                             {"error": "invalid_round_event"})
+            self.assertEqual(self.act("outsider", "leave", round_id=round_id, status=404), {"error": "round_not_found"})
+            self.assertEqual(
+                self.act("first", "leave", round_id=round_id, left_by=target, status=400),
+                {"error": "invalid_round_event"},
+            )
             scored = self.act("first", "score", round_id=round_id, marker=started["marker"])["round"]
             self.now = started["deadline"] - 1
             finished = self.act("first", "leave", round_id=round_id)["round"]
-            self.assertEqual((finished["status"], finished["remaining"], finished["marker"]),
-                             ("finished", 0, None))
+            self.assertEqual((finished["status"], finished["remaining"], finished["marker"]), ("finished", 0, None))
             self.assertEqual(finished["deadline"], started["deadline"])
             self.assertEqual(finished["players"], scored["players"])
-            self.assertEqual(finished["result"], {
-                "winner_id": target, "draw": False, "left_by": roles["first"]["id"],
-            })
+            self.assertEqual(
+                finished["result"],
+                {
+                    "winner_id": target,
+                    "draw": False,
+                    "left_by": roles["first"]["id"],
+                },
+            )
 
         with self.serve():
             for account, role in roles.items():
@@ -591,8 +661,9 @@ class LocalRoundTest(unittest.TestCase):
             self.now = started["deadline"] + 1
             for account in ("first", "second"):
                 with self.subTest(account=account):
-                    self.assertEqual(self.act(account, "leave", round_id=round_id, status=409),
-                                     {"error": "round_finished"})
+                    self.assertEqual(
+                        self.act(account, "leave", round_id=round_id, status=409), {"error": "round_finished"}
+                    )
                     self.assertEqual(self.rounds(account), [finished])
             self.assertEqual(self.rounds("outsider"), [])
 
@@ -606,29 +677,37 @@ class LocalRoundTest(unittest.TestCase):
             second = self.enter("second")
             for finish_on_marker, elapsed in ((False, 0), (False, 1), (True, 0), (True, 1)):
                 with self.subTest(finish_on_marker=finish_on_marker, elapsed=elapsed):
-                    pending = self.act("first", "invite", target=second["id"],
-                                       finish_on_marker=finish_on_marker, status=201)["round"]
+                    pending = self.act(
+                        "first", "invite", target=second["id"], finish_on_marker=finish_on_marker, status=201
+                    )["round"]
                     round_id = pending["id"]
                     started = self.act("second", "accept", round_id=round_id)["round"]
                     if not finish_on_marker:
                         self.act("first", "score", round_id=round_id, marker=started["marker"])
                     self.now = started["deadline"] + elapsed
-                    self.assertEqual(self.act("first", "leave", round_id=round_id, status=409),
-                                     {"error": "round_finished"})
+                    self.assertEqual(
+                        self.act("first", "leave", round_id=round_id, status=409), {"error": "round_finished"}
+                    )
                     self.now = started["deadline"] - 1
                     finished = self.rounds("second")[-1]
                     self.assertEqual(finished["status"], "finished")
-                    expected = {"winner_id": None, "draw": True} if finish_on_marker else {
-                        "winner_id": first["id"], "draw": False,
-                    }
+                    expected = (
+                        {"winner_id": None, "draw": True}
+                        if finish_on_marker
+                        else {
+                            "winner_id": first["id"],
+                            "draw": False,
+                        }
+                    )
                     self.assertEqual(finished["result"], expected)
 
     def test_concurrent_leaves_settle_one_result(self):
         """Allow one participant's leave to win the storage race."""
         with self.serve():
             roles = {account: self.enter(account) for account in ("first", "second")}
-            pending = self.act("first", "invite", target=roles["second"]["id"],
-                               finish_on_marker=True, status=201)["round"]
+            pending = self.act("first", "invite", target=roles["second"]["id"], finish_on_marker=True, status=201)[
+                "round"
+            ]
             round_id = pending["id"]
             self.act("second", "accept", round_id=round_id)
             body = {"action": "leave", "round_id": round_id}
@@ -639,9 +718,14 @@ class LocalRoundTest(unittest.TestCase):
             self.assertCountEqual([status for status, _ in results], [200, 409])
             left, winner = ("first", "second") if results[0][0] == 200 else ("second", "first")
             finished = next(response["round"] for status, response in results if status == 200)
-            self.assertEqual(finished["result"], {
-                "winner_id": roles[winner]["id"], "draw": False, "left_by": roles[left]["id"],
-            })
+            self.assertEqual(
+                finished["result"],
+                {
+                    "winner_id": roles[winner]["id"],
+                    "draw": False,
+                    "left_by": roles[left]["id"],
+                },
+            )
             self.assertEqual(self.rounds("first"), [finished])
             self.assertEqual(self.rounds("second"), [finished])
 
@@ -658,15 +742,21 @@ class LocalRoundTest(unittest.TestCase):
                     CREATE TRIGGER skip_leave BEFORE UPDATE OF finished ON local_rounds
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.act("second", "leave", round_id=round_id, status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.act("second", "leave", round_id=round_id, status=503), {"error": "storage_unavailable"}
+            )
             self.assertEqual(self.rounds("first"), [started])
             with closing(sqlite3.connect(self.database)) as database:
                 database.execute("DROP TRIGGER skip_leave")
             finished = self.act("second", "leave", round_id=round_id)["round"]
-            self.assertEqual(finished["result"], {
-                "winner_id": first["id"], "draw": False, "left_by": second["id"],
-            })
+            self.assertEqual(
+                finished["result"],
+                {
+                    "winner_id": first["id"],
+                    "draw": False,
+                    "left_by": second["id"],
+                },
+            )
 
     def test_deadline_rolls_back_if_writing_one_due_result_is_skipped(self):
         """Keep both rounds unsettled until all due results can be saved."""
@@ -682,15 +772,16 @@ class LocalRoundTest(unittest.TestCase):
             with closing(sqlite3.connect(self.database)) as database:
                 database.execute(f"""
                     CREATE TRIGGER skip_deadline_outcome BEFORE UPDATE OF finished ON local_rounds
-                    WHEN OLD.id = {second['id']}
+                    WHEN OLD.id = {second["id"]}
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
             unavailable = {"error": "storage_unavailable"}
             with self.subTest(operation="read due rounds"):
                 self.assertEqual(self.call("GET", ROUTE, self.tokens["first"], status=503), unavailable)
             with self.subTest(operation="respond to a late marker"):
-                self.assertEqual(self.act("second", "score", round_id=second["id"],
-                                          marker=second["marker"], status=503), unavailable)
+                self.assertEqual(
+                    self.act("second", "score", round_id=second["id"], marker=second["marker"], status=503), unavailable
+                )
             with closing(sqlite3.connect(self.database)) as database:
                 stored = database.execute("""
                     SELECT id, first_score, second_score, finished FROM local_rounds ORDER BY id
@@ -701,25 +792,31 @@ class LocalRoundTest(unittest.TestCase):
         with self.serve():
             for account, role in roles.items():
                 self.enter(account, role)
-            self.assertEqual(self.act("second", "score", round_id=second["id"],
-                                      marker=second["marker"], status=409), {"error": "round_finished"})
+            self.assertEqual(
+                self.act("second", "score", round_id=second["id"], marker=second["marker"], status=409),
+                {"error": "round_finished"},
+            )
             finished = self.rounds("first")
             self.assertEqual([round_["status"] for round_ in finished], ["finished", "finished"])
-            self.assertEqual([round_["result"] for round_ in finished], [
-                {"winner_id": roles["first"]["id"], "draw": False}, {"winner_id": None, "draw": True},
-            ])
+            self.assertEqual(
+                [round_["result"] for round_ in finished],
+                [
+                    {"winner_id": roles["first"]["id"], "draw": False},
+                    {"winner_id": None, "draw": True},
+                ],
+            )
             self.assertEqual(self.rounds("second"), finished)
             self.assertEqual(self.rounds("outsider"), [])
             self.assertEqual(self.rounds("first"), finished)
-
 
     def test_seasonal_ball_goal_contributes_to_only_its_original_window(self):
         """Preserve a scored ball round through the seasonal boundary."""
         windows = [{"starts_at": 10_000, "ends_at": 10_004}, {"starts_at": 10_004, "ends_at": 10_100}]
         with self.serve(round_seasons=windows):
             roles = {account: self.enter(account) for account in ("first", "second")}
-            pending = self.act("first", "invite", target=roles["second"]["id"], mode="ball", seasonal=True,
-                               status=201)["round"]
+            pending = self.act("first", "invite", target=roles["second"]["id"], mode="ball", seasonal=True, status=201)[
+                "round"
+            ]
             playing = self.act("second", "accept", round_id=pending["id"])["round"]
             self.assertEqual((playing["season_id"], playing["deadline"]), ("10000:10004", 10_004))
             self.now = 10_003
@@ -757,8 +854,10 @@ class LocalRoundTest(unittest.TestCase):
             self.now = 10_004
             self.act("first", "score", **old_mark)
             for account in ("first", "second"):
-                self.assertEqual(self.call("GET", ROUTE, self.tokens[account])["season"],
-                                 {"current": old | empty, "last_finished": None})
+                self.assertEqual(
+                    self.call("GET", ROUTE, self.tokens[account])["season"],
+                    {"current": old | empty, "last_finished": None},
+                )
 
         self.now = 10_005
         with self.serve(round_seasons=windows):
@@ -770,8 +869,9 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(first["rounds"][0]["result"], {"winner_id": roles["first"]["id"], "draw": False})
             self.assertEqual(first["season"], {"current": new | empty, "last_finished": old | win})
             self.assertEqual(second["season"], {"current": new | empty, "last_finished": old | loss})
-            pending = self.act("first", "invite", target=roles["second"]["id"], seasonal=True,
-                               finish_on_marker=True, status=201)["round"]
+            pending = self.act(
+                "first", "invite", target=roles["second"]["id"], seasonal=True, finish_on_marker=True, status=201
+            )["round"]
             started = self.act("second", "accept", round_id=pending["id"])["round"]
             self.assertEqual((started["season_id"], started["deadline"]), (new["id"], 10_035))
             new_mark = {"round_id": started["id"], "marker": started["marker"]}
@@ -782,19 +882,21 @@ class LocalRoundTest(unittest.TestCase):
                 self.enter(account, role)
             self.assertEqual(self.act("second", "score", **new_mark, status=409), {"error": "round_finished"})
             self.assertEqual(self.rounds("first"), self.rounds("second"))
-            for account, current, previous in (("first", loss, win), ("second", win, loss),
-                                               ("outsider", empty, empty)):
+            for account, current, previous in (("first", loss, win), ("second", win, loss), ("outsider", empty, empty)):
                 expected = {"current": new | current, "last_finished": old | previous}
                 for _ in range(2):
                     self.assertEqual(self.call("GET", ROUTE, self.tokens[account])["season"], expected)
             self.assertEqual(self.rounds("outsider"), [])
             reserve = self.call("POST", "/characters", self.tokens["first"], {"name": "First reserve"}, status=201)
             self.enter("first", reserve)
-            self.assertEqual(self.act("first", "invite", target=roles["first"]["id"], seasonal=True, status=404),
-                             {"error": "character_not_found"})
+            self.assertEqual(
+                self.act("first", "invite", target=roles["first"]["id"], seasonal=True, status=404),
+                {"error": "character_not_found"},
+            )
             reserve_view = self.call("GET", ROUTE, self.tokens["first"])
-            self.assertEqual(reserve_view, {"rounds": [], "season": {"current": new | empty,
-                                                                  "last_finished": old | empty}})
+            self.assertEqual(
+                reserve_view, {"rounds": [], "season": {"current": new | empty, "last_finished": old | empty}}
+            )
 
     def test_seasonal_invitation_requires_an_active_window_at_invite_and_accept(self):
         """Restrict the opt-in invitation while keeping ordinary rounds available."""
@@ -802,21 +904,26 @@ class LocalRoundTest(unittest.TestCase):
             first = self.enter("first")
             second = self.enter("second")
             target = second["id"]
-            self.assertEqual(self.act("first", "invite", target=target, seasonal=True, status=409),
-                             {"error": "round_season_unavailable"})
+            self.assertEqual(
+                self.act("first", "invite", target=target, seasonal=True, status=409),
+                {"error": "round_season_unavailable"},
+            )
             self.assertEqual(self.call("GET", ROUTE, self.tokens["first"]), {"rounds": []})
 
         windows = [{"starts_at": 10_001, "ends_at": 10_005}, {"starts_at": 10_005, "ends_at": 10_100}]
         with self.serve(round_seasons=windows):
             self.enter("first", first)
             self.enter("second", second)
-            self.assertEqual(self.act("first", "invite", target=target, seasonal=True, status=409),
-                             {"error": "round_season_unavailable"})
+            self.assertEqual(
+                self.act("first", "invite", target=target, seasonal=True, status=409),
+                {"error": "round_season_unavailable"},
+            )
             self.now = 10_001
             old = self.act("first", "invite", target=target, seasonal=True, status=201)["round"]
             self.now = 10_005
-            self.assertEqual(self.act("second", "accept", round_id=old["id"], status=409),
-                             {"error": "round_season_unavailable"})
+            self.assertEqual(
+                self.act("second", "accept", round_id=old["id"], status=409), {"error": "round_season_unavailable"}
+            )
             ordinary = self.act("first", "invite", target=target, finish_on_marker=True, status=201)["round"]
             started = self.act("second", "accept", round_id=ordinary["id"])["round"]
             self.assertNotIn("season_id", started)
@@ -831,11 +938,14 @@ class LocalRoundTest(unittest.TestCase):
             first = self.enter("first")
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute(global_battle_standings.SCHEMA)
-                database.executemany("INSERT INTO global_battle_standings VALUES (?, 1, ?, 1, 2, ?)",
-                                     ((147, 10000, 1), (147, 10005, 2), (800, 10005, 1)))
+                database.executemany(
+                    "INSERT INTO global_battle_standings VALUES (?, 1, ?, 1, 2, ?)",
+                    ((147, 10000, 1), (147, 10005, 2), (800, 10005, 1)),
+                )
                 database.execute(global_battle_standings.GUILD_SCHEMA)
-                database.executemany("INSERT INTO global_battle_guilds VALUES (147, 1, ?, ?, ?)",
-                                     ((10000, 10, 20), (10005, 30, 40)))
+                database.executemany(
+                    "INSERT INTO global_battle_guilds VALUES (147, 1, ?, ?, ?)", ((10000, 10, 20), (10005, 30, 40))
+                )
             old = self.call("GET", route, self.tokens["first"])["current"]
             self.assertEqual(list(old["armies"]), ["147"])
             self.assertEqual(old["guilds"]["147"][0]["guild_id"], 10)
@@ -866,13 +976,18 @@ class LocalRoundTest(unittest.TestCase):
             first = self.enter("first")
             self.call("GET", route, self.tokens["first"], status=404)
         with self.serve(round_seasons=windows):
-            roles = {"first": self.enter("first", first), "second": self.enter("second"),
-                     "outsider": self.enter("outsider")}
+            roles = {
+                "first": self.enter("first", first),
+                "second": self.enter("second"),
+                "outsider": self.enter("outsider"),
+            }
             start = self.act("first", "invite", target=roles["second"]["id"], seasonal=True, status=201)["round"]
             active = self.act("second", "accept", round_id=start["id"])["round"]
             self.act("first", "score", round_id=active["id"], marker=active["marker"])
-            self.assertEqual(self.call("GET", route, self.tokens["outsider"]),
-                             {"current": previous | {"leaders": []}, "last_finished": None})
+            self.assertEqual(
+                self.call("GET", route, self.tokens["outsider"]),
+                {"current": previous | {"leaders": []}, "last_finished": None},
+            )
 
         def result(winner, loser):
             """Encode the deterministic standings for one completed private match.
@@ -884,19 +999,24 @@ class LocalRoundTest(unittest.TestCase):
             Returns:
                 Expected standing rows for both participating roles.
             """
-            return [{"character_id": roles[winner]["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
-                    {"character_id": roles[loser]["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0}]
+            return [
+                {"character_id": roles[winner]["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
+                {"character_id": roles[loser]["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0},
+            ]
 
         self.now = 10_005
         old_board = previous | {"leaders": result("first", "second")}
         with self.serve(round_seasons=windows):
             for account, role in roles.items():
                 self.enter(account, role)
-            self.assertEqual(self.call("GET", route, self.tokens["outsider"]),
-                             {"current": current | {"leaders": []}, "last_finished": old_board})
+            self.assertEqual(
+                self.call("GET", route, self.tokens["outsider"]),
+                {"current": current | {"leaders": []}, "last_finished": old_board},
+            )
             for account, seasonal in (("second", True), ("outsider", False)):
-                new = self.act("first", "invite", target=roles[account]["id"], seasonal=seasonal,
-                               finish_on_marker=True, status=201)["round"]
+                new = self.act(
+                    "first", "invite", target=roles[account]["id"], seasonal=seasonal, finish_on_marker=True, status=201
+                )["round"]
                 match = self.act(account, "accept", round_id=new["id"])["round"]
                 self.act(account, "score", round_id=match["id"], marker=match["marker"])
 
@@ -918,53 +1038,66 @@ class LocalRoundTest(unittest.TestCase):
             for account in ("second", "first", "second"):
                 view = self.call("GET", ROUTE, self.tokens[account])
                 self.assertEqual(view["rounds"][0]["result"], {"winner_id": None, "draw": True})
-                self.assertEqual(view["season"], {
-                    "current": None,
-                    "last_finished": {"id": "10000:10030", **windows[0], "wins": 0, "losses": 0, "draws": 1},
-                })
+                self.assertEqual(
+                    view["season"],
+                    {
+                        "current": None,
+                        "last_finished": {"id": "10000:10030", **windows[0], "wins": 0, "losses": 0, "draws": 1},
+                    },
+                )
 
     def test_rejects_malformed_and_overlapping_season_windows(self):
         """Reject windows whose UTC bounds cannot identify one unambiguous season."""
-        for windows in ([], {}, [{"starts_at": 1, "ends_at": 1}],
-                        [{"starts_at": True, "ends_at": 10}], [{"starts_at": 1, "ends_at": 2**63}],
-                        [{"starts_at": 3, "ends_at": 5}, {"starts_at": 1, "ends_at": 4}]):
+        for windows in (
+            [],
+            {},
+            [{"starts_at": 1, "ends_at": 1}],
+            [{"starts_at": True, "ends_at": 10}],
+            [{"starts_at": 1, "ends_at": 2**63}],
+            [{"starts_at": 3, "ends_at": 5}, {"starts_at": 1, "ends_at": 4}],
+        ):
             with self.subTest(windows=windows), self.assertRaises(ValueError):
                 with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, round_seasons=windows):
                     pass
 
-
     def test_only_the_completed_season_winner_can_claim_one_reward(self):
         """Keep the last old and first new results distinct through claims and restart."""
-        windows = [{"starts_at": 9_900, "ends_at": 10_005, "reward": "tonic"},
-                   {"starts_at": 10_005, "ends_at": 10_100}]
+        windows = [{"starts_at": 9_900, "ends_at": 10_005, "reward": "tonic"}, {"starts_at": 10_005, "ends_at": 10_100}]
         old_id = "9900:10005"
         new_id = "10005:10100"
         body = {"action": "claim_season_reward", "season_id": old_id}
         with self.serve(round_seasons=windows):
             roles = {account: self.enter(account) for account in ACCOUNTS}
-            pending = self.act("first", "invite", target=roles["second"]["id"], seasonal=True,
-                               finish_on_marker=True, status=201)["round"]
+            pending = self.act(
+                "first", "invite", target=roles["second"]["id"], seasonal=True, finish_on_marker=True, status=201
+            )["round"]
             started = self.act("second", "accept", round_id=pending["id"])["round"]
             self.now = 10_004
             old = self.act("first", "score", round_id=started["id"], marker=started["marker"])["round"]
             self.assertEqual((old["season_id"], old["result"]["winner_id"]), (old_id, roles["first"]["id"]))
-            self.assertEqual(self.call("POST", ROUTE, self.tokens["first"], body, status=409),
-                             {"error": "round_season_not_finished"})
+            self.assertEqual(
+                self.call("POST", ROUTE, self.tokens["first"], body, status=409), {"error": "round_season_not_finished"}
+            )
             self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 1})
             self.now = 10_005
-            pending = self.act("first", "invite", target=roles["second"]["id"], seasonal=True,
-                               finish_on_marker=True, status=201)["round"]
+            pending = self.act(
+                "first", "invite", target=roles["second"]["id"], seasonal=True, finish_on_marker=True, status=201
+            )["round"]
             started = self.act("second", "accept", round_id=pending["id"])["round"]
             new = self.act("second", "score", round_id=started["id"], marker=started["marker"])["round"]
             self.assertEqual((new["season_id"], new["result"]["winner_id"]), (new_id, roles["second"]["id"]))
             for account in ("second", "outsider"):
                 with self.subTest(account=account):
-                    self.assertEqual(self.call("POST", ROUTE, self.tokens[account], body, status=409),
-                                     {"error": "round_season_reward_ineligible"})
+                    self.assertEqual(
+                        self.call("POST", ROUTE, self.tokens[account], body, status=409),
+                        {"error": "round_season_reward_ineligible"},
+                    )
                     state = self.call("GET", "/world/state", self.tokens[account])
                     self.assertEqual(state["campaign"]["items"], {"tonic": 1})
-            self.assertEqual(self.act("second", "claim_season_reward", season_id=new_id, status=404),
-                             {"error": "round_season_reward_not_found"})
+            self.assertEqual(
+                self.act("second", "claim_season_reward", season_id=new_id, status=404),
+                {"error": "round_season_reward_not_found"},
+            )
             port, token = self.port, self.tokens["first"]
             with self.serve(round_seasons=windows):
                 self.enter("first", roles["first"])
@@ -972,15 +1105,24 @@ class LocalRoundTest(unittest.TestCase):
                     lambda: request(port, "POST", ROUTE, token, body),
                     lambda: request(self.port, "POST", ROUTE, self.tokens["first"], body),
                 )
-                receipt = {"reward": {"season_id": old_id, "character_id": roles["first"]["id"],
-                                      "item": "tonic", "quantity": 1}}
+                receipt = {
+                    "reward": {
+                        "season_id": old_id,
+                        "character_id": roles["first"]["id"],
+                        "item": "tonic",
+                        "quantity": 1,
+                    }
+                }
                 self.assertCountEqual(results, [(201, receipt), (200, receipt)])
-                self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"],
-                                 {"tonic": 2})
+                self.assertEqual(
+                    self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2}
+                )
 
         with closing(sqlite3.connect(self.database)) as database:
-            self.assertEqual(database.execute("SELECT season_id, character_id FROM local_round_season_receipts")
-                             .fetchall(), [(old_id, roles["first"]["id"])])
+            self.assertEqual(
+                database.execute("SELECT season_id, character_id FROM local_round_season_receipts").fetchall(),
+                [(old_id, roles["first"]["id"])],
+            )
         with self.serve(round_seasons=windows):
             for account, role in roles.items():
                 self.enter(account, role)
@@ -995,8 +1137,10 @@ class LocalRoundTest(unittest.TestCase):
 
     def test_leaderboard_and_first_claim_agree_at_the_season_boundary(self):
         """Settle the previous match once when a spectator and winner arrive together."""
-        windows = [{"starts_at": 10_000, "ends_at": 10_005, "reward": "tonic"},
-                   {"starts_at": 10_005, "ends_at": 10_030}]
+        windows = [
+            {"starts_at": 10_000, "ends_at": 10_005, "reward": "tonic"},
+            {"starts_at": 10_005, "ends_at": 10_030},
+        ]
         with self.serve(round_seasons=windows):
             first, second = self.enter("first"), self.enter("second")
             self.enter("outsider")
@@ -1011,29 +1155,41 @@ class LocalRoundTest(unittest.TestCase):
                 lambda: self.act("first", "claim_season_reward", status=201, **claim),
             )
             self.assertEqual(board["current"]["leaders"], [])
-            self.assertEqual(board["last_finished"]["leaders"], [
-                {"character_id": first["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
-                {"character_id": second["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0},
-            ])
+            self.assertEqual(
+                board["last_finished"]["leaders"],
+                [
+                    {"character_id": first["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
+                    {"character_id": second["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0},
+                ],
+            )
             self.assertEqual(self.act("first", "claim_season_reward", **claim), receipt)
             self.assertEqual(self.call("GET", f"{ROUTE}/leaderboard", self.tokens["second"]), board)
             self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
 
     def test_team_match_reward_survives_a_lost_reply_at_the_deadline(self):
         """Recover the same team result, ranking, and reward after the reply is lost."""
-        windows = [{"starts_at": 10_000, "ends_at": 10_005, "reward": "tonic"},
-                   {"starts_at": 10_005, "ends_at": 10_030}]
+        windows = [
+            {"starts_at": 10_000, "ends_at": 10_005, "reward": "tonic"},
+            {"starts_at": 10_005, "ends_at": 10_030},
+        ]
         profile = {"location": "training-field", "teams": ["red", "blue"]}
         claim = {"season_id": "10000:10005"}
         with self.serve(round_seasons=windows):
             first, second = self.enter("first"), self.enter("second")
-            pending = self.act("first", "invite", target=second["id"], seasonal=True, mode="ball",
-                               target_score=2, match_profile=profile, status=201)["round"]
+            pending = self.act(
+                "first",
+                "invite",
+                target=second["id"],
+                seasonal=True,
+                mode="ball",
+                target_score=2,
+                match_profile=profile,
+                status=201,
+            )["round"]
             started = self.act("second", "accept", round_id=pending["id"])["round"]
             self.now = started["deadline"] - 1
             for version, player in enumerate(("first", "second", "first")):
-                scored = self.act(player, "move_ball", round_id=pending["id"], direction=1,
-                                  version=version)["round"]
+                scored = self.act(player, "move_ball", round_id=pending["id"], direction=1, version=version)["round"]
             self.assertEqual(scored["status"], "active")
             self.assertEqual(scored["match"]["teams"], [{"name": "red", "score": 1}, {"name": "blue", "score": 0}])
             self.now = started["deadline"]
@@ -1044,20 +1200,29 @@ class LocalRoundTest(unittest.TestCase):
                 dropped.assert_called_once_with(201, receipt)
 
         with closing(sqlite3.connect(self.database)) as database:
-            self.assertEqual(database.execute("SELECT id, finished, left_by FROM local_rounds").fetchall(),
-                             [(pending["id"], 1, None)])
-            self.assertEqual(database.execute("""
+            self.assertEqual(
+                database.execute("SELECT id, finished, left_by FROM local_rounds").fetchall(),
+                [(pending["id"], 1, None)],
+            )
+            self.assertEqual(
+                database.execute("""
                 SELECT season_id, character_id, item, quantity FROM local_round_season_receipts
-            """).fetchall(), [(claim["season_id"], first["id"], "tonic", 1)])
+            """).fetchall(),
+                [(claim["season_id"], first["id"], "tonic", 1)],
+            )
 
         with self.serve(round_seasons=windows):
             self.enter("first", first)
             self.enter("second", second)
             self.assertEqual(self.act("first", "claim_season_reward", **claim), receipt)
-            self.assertEqual(self.act("second", "claim_season_reward", status=409, **claim),
-                             {"error": "round_season_reward_ineligible"})
+            self.assertEqual(
+                self.act("second", "claim_season_reward", status=409, **claim),
+                {"error": "round_season_reward_ineligible"},
+            )
             finished = scored | {
-                "status": "finished", "remaining": 0, "result": {"winner_id": first["id"], "draw": False},
+                "status": "finished",
+                "remaining": 0,
+                "result": {"winner_id": first["id"], "draw": False},
                 "ball": scored["ball"] | {"turn_id": None},
             }
             for account, quantity in (("first", 2), ("second", 1)):
@@ -1066,10 +1231,13 @@ class LocalRoundTest(unittest.TestCase):
                 self.assertEqual(state["campaign"]["items"], {"tonic": quantity})
             board = self.call("GET", f"{ROUTE}/leaderboard", self.tokens["second"])
             self.assertEqual(board["current"]["leaders"], [])
-            self.assertEqual(board["last_finished"]["leaders"], [
-                {"character_id": first["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
-                {"character_id": second["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0},
-            ])
+            self.assertEqual(
+                board["last_finished"]["leaders"],
+                [
+                    {"character_id": first["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
+                    {"character_id": second["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0},
+                ],
+            )
 
     def test_ineligible_claim_settles_expired_round_before_reconnect(self):
         """Keep the due outcome when the first claim is from the losing role."""
@@ -1082,8 +1250,10 @@ class LocalRoundTest(unittest.TestCase):
             self.act("first", "score", round_id=started["id"], marker=started["marker"])
 
             self.now = 10_005
-            self.assertEqual(self.act("second", "claim_season_reward", status=409, **claim),
-                             {"error": "round_season_reward_ineligible"})
+            self.assertEqual(
+                self.act("second", "claim_season_reward", status=409, **claim),
+                {"error": "round_season_reward_ineligible"},
+            )
             with closing(sqlite3.connect(self.database)) as database:
                 stored = database.execute("SELECT finished, first_score, second_score FROM local_rounds").fetchone()
                 self.assertEqual(stored, (1, 1, 0))
@@ -1092,7 +1262,7 @@ class LocalRoundTest(unittest.TestCase):
         with self.serve(round_seasons=[window]):
             self.enter("first", first)
             self.enter("second", second)
-            finished, = self.rounds("second")
+            (finished,) = self.rounds("second")
             self.assertEqual((finished["status"], finished["remaining"]), ("finished", 0))
             self.assertEqual(finished["result"], {"winner_id": first["id"], "draw": False})
             self.assertEqual(self.rounds("first"), [finished])
@@ -1101,7 +1271,6 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.act("first", "claim_season_reward", **claim), receipt)
             items = self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"]
             self.assertEqual(items, {"tonic": 2})
-
 
     def test_claim_can_be_retried_after_a_receipt_write_failure(self):
         """Rollback the prize and due outcome together when recording a receipt fails."""
@@ -1122,15 +1291,18 @@ class LocalRoundTest(unittest.TestCase):
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
             claim = {"season_id": "10000:10005"}
-            self.assertEqual(self.act("first", "claim_season_reward", **claim, status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.act("first", "claim_season_reward", **claim, status=503), {"error": "storage_unavailable"}
+            )
             self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 1})
             with closing(sqlite3.connect(self.database)) as database:
                 self.assertEqual(database.execute("SELECT finished FROM local_rounds").fetchone(), (0,))
                 database.execute("DROP TRIGGER skip_season_receipt")
             receipt = self.act("first", "claim_season_reward", **claim, status=201)
-            self.assertEqual(receipt, {"reward": {**claim, "character_id": first["id"], "item": "tonic", "quantity": 1}})
-            finished, = self.rounds("first")
+            self.assertEqual(
+                receipt, {"reward": {**claim, "character_id": first["id"], "item": "tonic", "quantity": 1}}
+            )
+            (finished,) = self.rounds("first")
             self.assertEqual(finished["result"], {"winner_id": first["id"], "draw": False})
             self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
 
@@ -1141,9 +1313,19 @@ class LocalRoundTest(unittest.TestCase):
             for account, wins, losses in (("first", 1, 0), ("second", 0, 1)):
                 view = self.call("GET", ROUTE, self.tokens[account])
                 self.assertEqual(view["rounds"], [finished])
-                self.assertEqual(view["season"], {"current": None, "last_finished": {
-                    **window, "id": claim["season_id"], "wins": wins, "losses": losses, "draws": 0,
-                }})
+                self.assertEqual(
+                    view["season"],
+                    {
+                        "current": None,
+                        "last_finished": {
+                            **window,
+                            "id": claim["season_id"],
+                            "wins": wins,
+                            "losses": losses,
+                            "draws": 0,
+                        },
+                    },
+                )
             self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
 
     def test_unrewarded_season_keeps_its_existing_response(self):
@@ -1151,15 +1333,24 @@ class LocalRoundTest(unittest.TestCase):
         windows = [{"starts_at": 9_900, "ends_at": 10_000}]
         with self.serve(round_seasons=windows):
             self.enter("first")
-            self.assertEqual(self.act("first", "claim_season_reward", season_id={}, status=400),
-                             {"error": "invalid_round_season_claim"})
-            self.assertEqual(self.act("first", "claim_season_reward", season_id="9900:10000", status=404),
-                             {"error": "round_season_reward_not_found"})
-            self.assertEqual(self.call("GET", ROUTE, self.tokens["first"]), {
-                "rounds": [],
-                "season": {"current": None, "last_finished": {"id": "9900:10000", **windows[0],
-                                                              "wins": 0, "losses": 0, "draws": 0}},
-            })
+            self.assertEqual(
+                self.act("first", "claim_season_reward", season_id={}, status=400),
+                {"error": "invalid_round_season_claim"},
+            )
+            self.assertEqual(
+                self.act("first", "claim_season_reward", season_id="9900:10000", status=404),
+                {"error": "round_season_reward_not_found"},
+            )
+            self.assertEqual(
+                self.call("GET", ROUTE, self.tokens["first"]),
+                {
+                    "rounds": [],
+                    "season": {
+                        "current": None,
+                        "last_finished": {"id": "9900:10000", **windows[0], "wins": 0, "losses": 0, "draws": 0},
+                    },
+                },
+            )
 
     def test_claims_both_finished_windows_after_rotating_the_profile(self):
         """Claim a missed old reward after winning in the next rewarded window."""
@@ -1167,8 +1358,9 @@ class LocalRoundTest(unittest.TestCase):
         new = {"starts_at": 10_005, "ends_at": 10_100, "reward": "tonic"}
         with self.serve(round_seasons=[old]):
             first, second = self.enter("first"), self.enter("second")
-            invited = self.act("first", "invite", target=second["id"], seasonal=True,
-                               finish_on_marker=True, status=201)["round"]
+            invited = self.act(
+                "first", "invite", target=second["id"], seasonal=True, finish_on_marker=True, status=201
+            )["round"]
             active = self.act("second", "accept", round_id=invited["id"])["round"]
             old_result = self.act("first", "score", round_id=active["id"], marker=active["marker"])["round"]
 
@@ -1176,15 +1368,17 @@ class LocalRoundTest(unittest.TestCase):
         with self.serve(round_seasons=[old, new]):
             self.enter("first", first)
             self.enter("second", second)
-            invited = self.act("first", "invite", target=second["id"], seasonal=True,
-                               finish_on_marker=True, status=201)["round"]
+            invited = self.act(
+                "first", "invite", target=second["id"], seasonal=True, finish_on_marker=True, status=201
+            )["round"]
             active = self.act("second", "accept", round_id=invited["id"])["round"]
             new_result = self.act("first", "score", round_id=active["id"], marker=active["marker"])["round"]
             self.now = 10_100
             for result in (new_result, old_result):
                 season_id = result["season_id"]
-                receipt = {"reward": {"season_id": season_id, "character_id": first["id"],
-                                       "item": "tonic", "quantity": 1}}
+                receipt = {
+                    "reward": {"season_id": season_id, "character_id": first["id"], "item": "tonic", "quantity": 1}
+                }
                 self.assertEqual(self.act("first", "claim_season_reward", season_id=season_id, status=201), receipt)
                 self.assertEqual(self.act("first", "claim_season_reward", season_id=season_id), receipt)
             self.assertEqual(self.rounds("first"), [old_result, new_result])
@@ -1197,8 +1391,9 @@ class LocalRoundTest(unittest.TestCase):
         with self.serve(round_seasons=[old]):
             roles = {player: self.enter(player) for player in ("first", "second")}
             for winner in roles:
-                invited = self.act("first", "invite", target=roles["second"]["id"], seasonal=True,
-                                   finish_on_marker=True, status=201)["round"]
+                invited = self.act(
+                    "first", "invite", target=roles["second"]["id"], seasonal=True, finish_on_marker=True, status=201
+                )["round"]
                 active = self.act("second", "accept", round_id=invited["id"])["round"]
                 self.act(winner, "score", round_id=active["id"], marker=active["marker"])
             history = self.rounds("first")
@@ -1211,8 +1406,10 @@ class LocalRoundTest(unittest.TestCase):
                     self.enter(player, role)
                     self.assertEqual(self.rounds(player), history)
                 self.assertEqual(self.act("first", "claim_season_reward", season_id="9900:10005"), receipt)
-                self.assertEqual(self.act("second", "claim_season_reward", season_id="9900:10005", status=404),
-                                 {"error": "round_season_reward_not_found"})
+                self.assertEqual(
+                    self.act("second", "claim_season_reward", season_id="9900:10005", status=404),
+                    {"error": "round_season_reward_not_found"},
+                )
                 for player, count in (("first", 2), ("second", 1)):
                     state = self.call("GET", "/world/state", self.tokens[player])
                     self.assertEqual(state["campaign"]["items"], {"tonic": count})

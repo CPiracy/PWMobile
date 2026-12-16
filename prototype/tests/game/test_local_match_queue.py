@@ -1,7 +1,7 @@
 """Exercise the local party matchmaking queue."""
 
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock
 
 from pwm.game.local_match_queue import MatchQueue, PartyEntry

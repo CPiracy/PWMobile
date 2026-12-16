@@ -3,9 +3,10 @@
 import io
 import unittest
 
+from prepare_loot import generate, read_models
+
 from pwm.game.global_combat import parse_combat
 from pwm.game.global_game import Scene, SceneNpc
-from prepare_loot import generate, read_models
 
 
 def pool(item):
@@ -14,19 +15,30 @@ def pool(item):
 
 class PrepareLootTest(unittest.TestCase):
     def setUp(self):
-        self.scene = Scene(592, (0, 0, 0), npcs=tuple(
-            SceneNpc(i, data, (1, 0, 0), 1, 2) for i, data in
-            [(6667, 22964), (6671, 22965), (6700, 30000), (6800, 30001)]))
+        self.scene = Scene(
+            592,
+            (0, 0, 0),
+            npcs=tuple(
+                SceneNpc(i, data, (1, 0, 0), 1, 2)
+                for i, data in [(6667, 22964), (6671, 22965), (6700, 30000), (6800, 30001)]
+            ),
+        )
         self.base = {
-            "attacks": [{"profession": 1, "skill_id": 500, "min_level": 1,
-                         "damage": 1, "radius": 3, "cooldown_ms": 1000}],
-            "targets": [{"scene_class": 592, "server_id": npc.server_id, "hp": 1,
-                         "shared_respawn_ms": 60000} for npc in self.scene.npcs],
+            "attacks": [
+                {"profession": 1, "skill_id": 500, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [
+                {"scene_class": 592, "server_id": npc.server_id, "hp": 1, "shared_respawn_ms": 60000}
+                for npc in self.scene.npcs
+            ],
         }
-        self.models = read_models(io.StringIO(
-            "Id\tLevel\tNpcType\tDropItemNormalId\nINT\tINT\tINT\tINT\n#meta\n"
-            "22964\t1\t0\t22000\n22965\t2\t0\t22000\n"
-            "30000\t5\t0\t22001\n30001\t5\t2\t23000\n"))
+        self.models = read_models(
+            io.StringIO(
+                "Id\tLevel\tNpcType\tDropItemNormalId\nINT\tINT\tINT\tINT\n#meta\n"
+                "22964\t1\t0\t22000\n22965\t2\t0\t22000\n"
+                "30000\t5\t0\t22001\n30001\t5\t2\t23000\n"
+            )
+        )
         self.rules = {"bands": {"0": {"1": pool(10), "5": pool(11)}, "2": {"1": pool(99)}}}
 
     def build(self):

@@ -2,7 +2,6 @@
 
 from pwm.protocol.global_wire import integer, scalar_fields
 
-
 EQUIP_COSTUME = 10631
 COSTUME_EQUIPPED = 10540
 DYE_COSTUME = 10640
@@ -67,7 +66,7 @@ def costume_argument(payload):
         The requested positive ID, or None for other forms.
     """
     try:
-        (_, fashion_id), = scalar_fields(payload, wire_types={1: 0})
+        ((_, fashion_id),) = scalar_fields(payload, wire_types={1: 0})
     except (IndexError, ValueError):
         return None
     return fashion_id if 0 < fashion_id < 2**31 else None
@@ -125,10 +124,16 @@ def unlock_costume(database, role_id, fashion_id):
     Returns:
         True when ownership was added, or False when the role already owns it.
     """
-    return database.execute("""
+    return (
+        database.execute(
+            """
         INSERT INTO global_costumes (character_id, fashion_id) VALUES (?, ?)
         ON CONFLICT (character_id, fashion_id) DO NOTHING
-    """, (role_id, fashion_id)).rowcount == 1
+    """,
+            (role_id, fashion_id),
+        ).rowcount
+        == 1
+    )
 
 
 def equip_costume(database, role_id, fashion_id):
@@ -142,11 +147,17 @@ def equip_costume(database, role_id, fashion_id):
     Returns:
         The visibility of the selected costume, or None if the role lacks it.
     """
-    equipped = database.execute("""
+    equipped = (
+        database.execute(
+            """
         INSERT INTO global_costume_selection (character_id, fashion_id)
         SELECT character_id, fashion_id FROM global_costumes WHERE character_id = ? AND fashion_id = ?
         ON CONFLICT (character_id) DO UPDATE SET fashion_id = excluded.fashion_id
-    """, (role_id, fashion_id)).rowcount == 1
+    """,
+            (role_id, fashion_id),
+        ).rowcount
+        == 1
+    )
     return costume_shown(database, role_id) if equipped else None
 
 
@@ -162,8 +173,7 @@ def costume_shown(database, role_id):
     Returns:
         Whether to show the selected costume.
     """
-    return database.execute("SELECT 1 FROM global_costume_hidden WHERE character_id = ?",
-                            (role_id,)).fetchone() is None
+    return database.execute("SELECT 1 FROM global_costume_hidden WHERE character_id = ?", (role_id,)).fetchone() is None
 
 
 def costume_color(database, role_id, fashion_id):
@@ -177,18 +187,22 @@ def costume_color(database, role_id, fashion_id):
     Returns:
         The saved color index, or None for the default appearance.
     """
-    row = database.execute("SELECT color_index FROM global_costume_dye WHERE character_id = ? AND fashion_id = ?",
-                           (role_id, fashion_id)).fetchone()
+    row = database.execute(
+        "SELECT color_index FROM global_costume_dye WHERE character_id = ? AND fashion_id = ?", (role_id, fashion_id)
+    ).fetchone()
     return row[0] if row is not None else None
 
 
 def charming_youth_charm(database, role_id):
     """Read the permanent Charming Youth and Black dye charm for male Blademasters."""
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT dye.color_index FROM global_costumes AS costume JOIN global_roles AS role USING (character_id)
         LEFT JOIN global_costume_dye AS dye USING (character_id, fashion_id)
         WHERE costume.character_id = ? AND costume.fashion_id = ? AND role.profession = 4 AND role.sex = 0
-    """, (role_id, CHARMING_YOUTH)).fetchone()
+    """,
+        (role_id, CHARMING_YOUTH),
+    ).fetchone()
     if row is None:
         return 0
     color = row[0]
@@ -207,8 +221,9 @@ def toggle_costume(database, role_id):
     Returns:
         The selected costume and its new visibility, or None without a selection.
     """
-    selected = database.execute("SELECT fashion_id FROM global_costume_selection WHERE character_id = ?",
-                                (role_id,)).fetchone()
+    selected = database.execute(
+        "SELECT fashion_id FROM global_costume_selection WHERE character_id = ?", (role_id,)
+    ).fetchone()
     if selected is None:
         return None
     shown = not costume_shown(database, role_id)
@@ -229,7 +244,8 @@ def load_costumes(database, role_id):
     Returns:
         Owned IDs with their saved colors, selected ID (-1 when unequipped), and selection visibility.
     """
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT costume.fashion_id, selection.fashion_id = costume.fashion_id,
                hidden.character_id IS NULL, dye.color_index
         FROM global_costumes AS costume LEFT JOIN global_costume_selection AS selection USING (character_id)
@@ -237,6 +253,8 @@ def load_costumes(database, role_id):
         LEFT JOIN global_costume_dye AS dye ON dye.character_id = costume.character_id
             AND dye.fashion_id = costume.fashion_id
         WHERE costume.character_id = ? ORDER BY costume.fashion_id
-    """, (role_id,)).fetchall()
+    """,
+        (role_id,),
+    ).fetchall()
     selected, shown = next(((fashion_id, bool(visible)) for fashion_id, worn, visible, _ in rows if worn), (-1, False))
     return {fashion_id: color for fashion_id, _, _, color in rows}, selected, shown

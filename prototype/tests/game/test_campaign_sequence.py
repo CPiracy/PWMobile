@@ -2,10 +2,11 @@
 
 import unittest
 
+import test_global_game as fixture
+
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import ACCEPTED, COMPLETED, parse_missions
 from pwm.protocol.global_wire import integer
-import test_global_game as fixture
 
 
 class CampaignSequenceTest(unittest.TestCase):
@@ -26,8 +27,12 @@ class CampaignSequenceTest(unittest.TestCase):
         npc = {"data_id": 602, "position": list(scene.spawn), "radius": 0.5}
         base = {"scene_class": scene.class_id, "npc": npc, "action": {"complete_on_accept": True}}
         profile = [dict(base, mission_id=branch, prerequisite_id=None, auto_accept_next=shared) for branch in branches]
-        profile.extend((dict(base, mission_id=shared, npc=None, turn_in_npc=npc, prerequisite_any_of=list(branches)),
-                        dict(base, mission_id=manual, prerequisite_any_of=list(branches))))
+        profile.extend(
+            (
+                dict(base, mission_id=shared, npc=None, turn_in_npc=npc, prerequisite_any_of=list(branches)),
+                dict(base, mission_id=manual, prerequisite_any_of=list(branches)),
+            )
+        )
 
         def verify_mission_acceptance(client, mission_id):
             self.assert_mission_entry(self.take(client, 10482)[1], mission_id, ACCEPTED)
@@ -95,10 +100,14 @@ class CampaignSequenceTest(unittest.TestCase):
         base = {"scene_class": 9510, "npc": npc, "action": {"complete_on_accept": True}}
         first, second, next_id = 7010, 7011, 7020
         roots = [dict(base, mission_id=mission_id, prerequisite_id=None) for mission_id in (first, second)]
-        invalid = ({"prerequisite_any_of": []}, {"prerequisite_any_of": [first, first]},
-                   {"prerequisite_any_of": [first, next_id]}, {"prerequisite_any_of": [first, 7777]},
-                   {"prerequisite_any_of": [first, True]},
-                   {"prerequisite_any_of": [first, second], "prerequisite_id": None})
+        invalid = (
+            {"prerequisite_any_of": []},
+            {"prerequisite_any_of": [first, first]},
+            {"prerequisite_any_of": [first, next_id]},
+            {"prerequisite_any_of": [first, 7777]},
+            {"prerequisite_any_of": [first, True]},
+            {"prerequisite_any_of": [first, second], "prerequisite_id": None},
+        )
         for change in invalid:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 parse_missions([*roots, dict(base, mission_id=next_id, **change)])

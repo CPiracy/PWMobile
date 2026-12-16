@@ -9,7 +9,6 @@ from pwm.game.global_mall import DATE_FORMAT, shop_date
 from pwm.game.global_shop import MAX_BALANCE, YUANBAO, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
 
-
 TOKEN_SHOP_BUY = 10400
 TOKEN_SHOP_STATE = 10443
 TOKEN_SHOP_REQUEST = 11431
@@ -73,9 +72,12 @@ class TokenShop:
         return self.enabled and level >= self.min_level and self.start <= shop_date(now) <= self.end
 
     def wallet(self, database, role_id):
-        row = database.execute("""
+        row = database.execute(
+            """
             SELECT coins, purchased FROM global_token_shop_wallet WHERE character_id = ? AND version = ?
-        """, (role_id, self.version)).fetchone()
+        """,
+            (role_id, self.version),
+        ).fetchone()
         return tuple(row) if row is not None else (0, 0)
 
     def save_wallet(self, database, role_id, coins, purchased):
@@ -90,19 +92,25 @@ class TokenShop:
         Raises:
             IntegrityError: The event wallet row was not written.
         """
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_token_shop_wallet (character_id, version, coins, purchased) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, version) DO UPDATE SET coins = excluded.coins, purchased = excluded.purchased
-        """, (role_id, self.version, coins, purchased))
+        """,
+            (role_id, self.version, coins, purchased),
+        )
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the token shop wallet")
 
     def status(self, database, role_id):
         coins, purchased_coins = self.wallet(database, role_id)
         counts = [0] * (self.max_save_index + 2)
-        for index, count in database.execute("""
+        for index, count in database.execute(
+            """
             SELECT save_index, purchased FROM global_token_shop_counts WHERE character_id = ? AND version = ?
-        """, (role_id, self.version)):
+        """,
+            (role_id, self.version),
+        ):
             if 0 <= index <= self.max_save_index:
                 counts[index] = count
         counts[-1] = purchased_coins
@@ -138,14 +146,22 @@ class TokenShop:
             IntegrityError: A required write was skipped.
         """
         offer = self.offer
-        if (goods_id != offer.goods_id or role["level"] < offer.min_level
-                or not positive_item_integer(count) or count > offer.count_limit or count * offer.price != quoted_cost):
+        if (
+            goods_id != offer.goods_id
+            or role["level"] < offer.min_level
+            or not positive_item_integer(count)
+            or count > offer.count_limit
+            or count * offer.price != quoted_cost
+        ):
             return None
         role_id = role["id"]
         coins, bought_coins = self.wallet(database, role_id)
-        saved = database.execute("""
+        saved = database.execute(
+            """
             SELECT purchased FROM global_token_shop_counts WHERE character_id = ? AND version = ? AND save_index = ?
-        """, (role_id, self.version, offer.save_index)).fetchone()
+        """,
+            (role_id, self.version, offer.save_index),
+        ).fetchone()
         bought = (saved[0] if saved else 0) + count
         if bought > offer.count_limit or coins < quoted_cost:
             return None
@@ -153,10 +169,13 @@ class TokenShop:
         if slots is None:
             return None
         self.save_wallet(database, role_id, coins - quoted_cost, bought_coins)
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_token_shop_counts (character_id, version, save_index, purchased) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, version, save_index) DO UPDATE SET purchased = excluded.purchased
-        """, (role_id, self.version, offer.save_index, bought))
+        """,
+            (role_id, self.version, offer.save_index, bought),
+        )
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the token shop purchase count")
         return slots
@@ -183,10 +202,14 @@ def parse_token_shop(config, bag):
     if type(config.get("enabled", True)) is not bool:
         raise ValueError("Token Exchange enabled flag must be a boolean")
     excluded = {"offer", "starting_yuanbao", "start", "end", "max_save_index"}
-    if (not all(positive_item_integer(config[key]) for key in keys - excluded)
-            or type(config["starting_yuanbao"]) is not int or not 0 <= config["starting_yuanbao"] <= MAX_BALANCE
-            or type(config["max_save_index"]) is not int or not 0 <= config["max_save_index"] < 100
-            or config["coin_limit"] > config["token_limit"]):
+    if (
+        not all(positive_item_integer(config[key]) for key in keys - excluded)
+        or type(config["starting_yuanbao"]) is not int
+        or not 0 <= config["starting_yuanbao"] <= MAX_BALANCE
+        or type(config["max_save_index"]) is not int
+        or not 0 <= config["max_save_index"] < 100
+        or config["coin_limit"] > config["token_limit"]
+    ):
         raise ValueError("Invalid Token Exchange prices, limits or wallet")
     for date in (config["start"], config["end"]):
         if type(date) is not int or len(str(date)) != 14:
@@ -196,10 +219,14 @@ def parse_token_shop(config, bag):
         raise ValueError("Token Exchange end precedes its start")
     offer = config["offer"]
     required = TokenOffer.__dataclass_fields__.keys()
-    if (not isinstance(offer, dict) or offer.keys() != required
-            or not all(positive_item_integer(offer[key]) for key in required - {"save_index"})
-            or type(offer["save_index"]) is not int or not 0 <= offer["save_index"] <= config["max_save_index"]
-            or offer["item_id"] not in bag.items):
+    if (
+        not isinstance(offer, dict)
+        or offer.keys() != required
+        or not all(positive_item_integer(offer[key]) for key in required - {"save_index"})
+        or type(offer["save_index"]) is not int
+        or not 0 <= offer["save_index"] <= config["max_save_index"]
+        or offer["item_id"] not in bag.items
+    ):
         raise ValueError("Invalid Token Exchange offer")
     return TokenShop(**(config | {"offer": TokenOffer(**offer)}))
 

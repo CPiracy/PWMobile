@@ -1,13 +1,12 @@
 """Verify the archive checker accepts and rejects observable outcomes."""
 
-from datetime import UTC, datetime, timedelta
 import json
-from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
-
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 EXPERIMENTS = Path(__file__).resolve().parents[3] / "experiments"
 CAPTURES = EXPERIMENTS.parent / "research/screenshots/auto-combat"
@@ -19,20 +18,32 @@ class AutoBattleArchiveTest(unittest.TestCase):
     def run_checker(self, target=TARGET, controls=CONTROLS):
         """Run the command against the specified saved evidence files."""
         return subprocess.run(
-            [sys.executable, "-B", str(EXPERIMENTS / "verify_auto_battle_archive.py"),
-             "--with-target", str(target), "--controls", str(controls)],
-            capture_output=True, text=True, timeout=10,
+            [
+                sys.executable,
+                "-B",
+                str(EXPERIMENTS / "verify_auto_battle_archive.py"),
+                "--with-target",
+                str(target),
+                "--controls",
+                str(controls),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
 
     def test_saved_traces_report_their_observed_windows(self):
         """Report all three counts and distinguish an unobserved follow-up."""
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {
-            "with_target": {"attack_requests": 24, "at_stop_timestamp": 1, "quiet_after_stop_seconds": 33},
-            "without_target": {"attack_requests": 0, "active_seconds": 23.483},
-            "without_skill": {"attack_requests": 0, "active_seconds": 105.551},
-        })
+        self.assertEqual(
+            json.loads(result.stdout),
+            {
+                "with_target": {"attack_requests": 24, "at_stop_timestamp": 1, "quiet_after_stop_seconds": 33},
+                "without_target": {"attack_requests": 0, "active_seconds": 23.483},
+                "without_skill": {"attack_requests": 0, "active_seconds": 105.551},
+            },
+        )
 
     def test_rejects_late_attacks_and_an_incomplete_stop_window(self):
         """Reject later attacks, reversed boundary rows and truncated captures."""
@@ -90,20 +101,25 @@ class AutoBattleArchiveTest(unittest.TestCase):
             off = row(3, event="game_auto_probe_state", active=False)
             attack = row(2, event="game_auto_probe_attack_attempt", target_id=19)
             end = row(36, event="lab_trace_observation_end")
-            for case, target, skill in (("with_target", 19, 7), ("without_target", None, 7),
-                                        ("without_skill", 19, None)):
+            for case, target, skill in (
+                ("with_target", 19, 7),
+                ("without_target", None, 7),
+                ("without_skill", 19, None),
+            ):
                 setup = row(0, event="lab_autobattle_fixture", target=target, skill=skill)
                 active = [attack] if target is not None and skill is not None else []
                 save(folder, case, [setup, on, *active, off, end])
 
-            command = [sys.executable, "-B", str(EXPERIMENTS / "verify_auto_battle_archive.py"),
-                       "--live", str(folder)]
+            command = [sys.executable, "-B", str(EXPERIMENTS / "verify_auto_battle_archive.py"), "--live", str(folder)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout), {
-                case: {"attack_requests": count, "active_seconds": 2, "quiet_after_stop_seconds": 33}
-                for case, count in (("with_target", 1), ("without_target", 0), ("without_skill", 0))
-            })
+            self.assertEqual(
+                json.loads(result.stdout),
+                {
+                    case: {"attack_requests": count, "active_seconds": 2, "quiet_after_stop_seconds": 33}
+                    for case, count in (("with_target", 1), ("without_target", 0), ("without_skill", 0))
+                },
+            )
 
             setup = row(0, event="lab_autobattle_fixture", target=19, skill=None)
             for label, rows in {

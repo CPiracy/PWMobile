@@ -1,15 +1,14 @@
 """Collect Guild League confirmations from a live army at Patriot."""
 
+import sqlite3
 from contextlib import ExitStack, closing, suppress
 from dataclasses import dataclass
 from math import dist
 from socket import SHUT_RDWR
-import sqlite3
 
-from pwm.protocol.global_wire import integer
 from pwm.events import record
 from pwm.game import local_party
-
+from pwm.protocol.global_wire import integer
 
 REQUEST = 12674
 AGREE = 10422
@@ -36,9 +35,11 @@ class Signup:
 
     def packet(self, created):
         """Encode role IDs and their states in the same leader-first order."""
-        return (b"".join(integer(1, role) for role in self.states)
-                + b"".join(integer(2, state) for state in self.states.values())
-                + integer(3, int(created)))
+        return (
+            b"".join(integer(1, role) for role in self.states)
+            + b"".join(integer(2, state) for state in self.states.values())
+            + integer(3, int(created))
+        )
 
 
 def roster(database, party, peers, lounge):
@@ -53,13 +54,18 @@ def roster(database, party, peers, lounge):
     Returns:
         Ordered membership records and scene identities, or None for an ineligible roster.
     """
-    members = tuple(database.execute("""
+    members = tuple(
+        database.execute(
+            """
         SELECT m.character_id, m.membership_id, g.guild_id, g.membership_id, s.level >= 55
         FROM party_members m
         LEFT JOIN local_guild_relationships g ON g.character_id = m.character_id AND g.accepted = 1
         LEFT JOIN global_role_stats s ON s.character_id = m.character_id
         WHERE m.party_id = ? ORDER BY m.character_id != ?, m.character_id
-    """, (party["id"], party["leader_id"])))
+    """,
+            (party["id"], party["leader_id"]),
+        )
+    )
     if not MIN_MEMBERS <= len(members) <= MAX_MEMBERS or members[0][0] != party["leader_id"]:
         return None
     admission = lounge.practice_admission if lounge else None
@@ -67,12 +73,15 @@ def roster(database, party, peers, lounge):
         return None
     players = []
     for role, membership, guild, accepted, eligible in members:
-        if (not membership or not accepted or guild != members[0][2] or not eligible
-                or role not in peers):
+        if not membership or not accepted or guild != members[0][2] or not eligible or role not in peers:
             return None
         peer, player = peers[role]
-        if (peer.role_selection_pending or peer.practice_aircraft is not None or peer.airbus_ride is not None
-                or (players and player.room != players[0].room)):
+        if (
+            peer.role_selection_pending
+            or peer.practice_aircraft is not None
+            or peer.airbus_ride is not None
+            or (players and player.room != players[0].room)
+        ):
             return None
         players.append(player)
     return members, tuple(players)
@@ -119,16 +128,20 @@ def handle(server, handler, message, payload):
             current = roster(database, party, peers, server.scenes.get(LOUNGE))
         poll = polls.get(team)
         revision = party["leadership_revision"]
-        if poll and (now >= poll.deadline or poll.revision != revision
-                     or current != (poll.members, poll.players)):
+        if poll and (now >= poll.deadline or poll.revision != revision or current != (poll.members, poll.players)):
             del polls[team]
             poll = None
         if current is None:
             return
         if created:
-            if (poll or role != party["leader_id"] or handler.scene.class_id == LOUNGE
-                    or not any(npc.data_id == PATRIOT and dist(handler.position, npc.position) <= 6
-                               for npc in handler.scene.npcs)):
+            if (
+                poll
+                or role != party["leader_id"]
+                or handler.scene.class_id == LOUNGE
+                or not any(
+                    npc.data_id == PATRIOT and dist(handler.position, npc.position) <= 6 for npc in handler.scene.npcs
+                )
+            ):
                 return
             members, players = current
             states = {row[0]: int(row[0] == role) for row in members}
@@ -177,10 +190,15 @@ def admit(server, poll):
                 database.execute("BEGIN IMMEDIATE")
                 leader = handlers[0].role_id
                 party = local_party.party_for(database, leader)
-                if (party is None or party["id"] != poll.team or not party["is_group"]
-                        or party["leader_id"] != leader or party["leadership_revision"] != poll.revision
-                        or server.world.clock() >= poll.deadline
-                        or roster(database, party, server.team_peers(), destination) != (poll.members, poll.players)):
+                if (
+                    party is None
+                    or party["id"] != poll.team
+                    or not party["is_group"]
+                    or party["leader_id"] != leader
+                    or party["leadership_revision"] != poll.revision
+                    or server.world.clock() >= poll.deadline
+                    or roster(database, party, server.team_peers(), destination) != (poll.members, poll.players)
+                ):
                     return
                 roles = server.save_league_entry(database, handlers, destination)
         except sqlite3.Error as error:

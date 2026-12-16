@@ -1,14 +1,13 @@
 """Validate jump reports for authored ground practice and scoped landings."""
 
-from dataclasses import dataclass
 import math
 import struct
+from dataclasses import dataclass
 
 from pwm.game.global_flight import practice_surface
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_missions import MAX_MISSION_ID, MissionArea, parse_area
 from pwm.protocol.global_wire import integer, real, scalar_fields
-
 
 REPORT = 12027
 NOTIFY = 11101
@@ -29,15 +28,20 @@ class LandingProfile:
     @classmethod
     def parse(cls, profile, ground):
         """Read a two-zone profile whose centers lie on distinct POLE heights."""
-        if (not isinstance(profile, dict)
-                or profile.keys() != {"mission_id", "departure", "departure_radius", "landing", "landing_radius"}
-                or not positive_item_integer(profile["mission_id"]) or profile["mission_id"] > MAX_MISSION_ID):
+        if (
+            not isinstance(profile, dict)
+            or profile.keys() != {"mission_id", "departure", "departure_radius", "landing", "landing_radius"}
+            or not positive_item_integer(profile["mission_id"])
+            or profile["mission_id"] > MAX_MISSION_ID
+        ):
             raise ValueError("Invalid jump landing profile")
         departure = parse_area(profile["departure"], profile["departure_radius"])
         landing = parse_area(profile["landing"], profile["landing_radius"])
-        if (departure.position[1] <= landing.position[1]
-                or math.dist(departure.position, landing.position) <= departure.radius + landing.radius
-                or any(surface(ground, zone.position) is None for zone in (departure, landing))):
+        if (
+            departure.position[1] <= landing.position[1]
+            or math.dist(departure.position, landing.position) <= departure.radius + landing.radius
+            or any(surface(ground, zone.position) is None for zone in (departure, landing))
+        ):
             raise ValueError("Jump landing requires distinct upper and lower surfaces")
         return cls(profile["mission_id"], departure, landing)
 
@@ -77,8 +81,11 @@ def departure_supported(ground, departure, origin, takeoff):
         return False
     x, y, z = origin
     nearby = {height for height in ground.surfaces_at(x, z) if abs(height - y) <= ground.step}
-    return (nearby == {contact[1]} and surface(ground, (x, contact[1], z)) is not None
-            and ground.supports_grounded_move(origin, contact))
+    return (
+        nearby == {contact[1]}
+        and surface(ground, (x, contact[1], z)) is not None
+        and ground.supports_grounded_move(origin, contact)
+    )
 
 
 @dataclass(frozen=True)
@@ -93,10 +100,13 @@ class Report:
     def notification(self, server_id, point=None):
         """Encode a confirmed report using the actor's public scene ID."""
         xyz = self.position if point is None else point
-        return (integer(1, server_id) + integer(2, self.phase[0])
-                + b"".join(real(tag, value) for tag, value in enumerate((*xyz, self.timestamp), 3))
-                + integer(7, self.phase[1])
-                + b"".join(real(tag, value) for tag, value in enumerate(self.motion, 8)))
+        return (
+            integer(1, server_id)
+            + integer(2, self.phase[0])
+            + b"".join(real(tag, value) for tag, value in enumerate((*xyz, self.timestamp), 3))
+            + integer(7, self.phase[1])
+            + b"".join(real(tag, value) for tag, value in enumerate(self.motion, 8))
+        )
 
 
 def decode_report(payload):
@@ -149,36 +159,54 @@ class JumpAttempt:
         step = PHASES.index(previous.phase)
         seconds = report.timestamp - previous.timestamp
         dx, dy, dz = (end - start for start, end in zip(previous.position, report.position))
-        stationary_takeoff = (seconds == 0 and previous.phase == (1, 1) and report.phase == (1, 2)
-                              and report.position == previous.position and report.motion[:3] == (0, 0, 0)
-                              and report.motion[3] > 0)
-        surface_snap = (ground_contact and previous.phase == PHASES[-3] and report.phase == PHASES[-2]
-                        and dx == dz == 0 and dy < 0)
-        if (report.phase not in PHASES[step:step + 2] or previous.phase == PHASES[-1]
-                or now - self.received > REPORT_TIMEOUT or now - self.started_at > 45
-                or not (0 < seconds <= 0.34 or stationary_takeoff)
-                or report.timestamp - self.started > now - self.started_at + 0.35
-                or math.hypot(dx, dy, dz) > 4 or math.hypot(dx, dz) > 12 * seconds
-                or dy > 25 * seconds or (dy < -30 * seconds and not surface_snap)):
+        stationary_takeoff = (
+            seconds == 0
+            and previous.phase == (1, 1)
+            and report.phase == (1, 2)
+            and report.position == previous.position
+            and report.motion[:3] == (0, 0, 0)
+            and report.motion[3] > 0
+        )
+        surface_snap = (
+            ground_contact and previous.phase == PHASES[-3] and report.phase == PHASES[-2] and dx == dz == 0 and dy < 0
+        )
+        if (
+            report.phase not in PHASES[step : step + 2]
+            or previous.phase == PHASES[-1]
+            or now - self.received > REPORT_TIMEOUT
+            or now - self.started_at > 45
+            or not (0 < seconds <= 0.34 or stationary_takeoff)
+            or report.timestamp - self.started > now - self.started_at + 0.35
+            or math.hypot(dx, dy, dz) > 4
+            or math.hypot(dx, dz) > 12 * seconds
+            or dy > 25 * seconds
+            or (dy < -30 * seconds and not surface_snap)
+        ):
             return False
-        if (report.phase == PHASES[-1]
-                and struct.pack("<3f", *report.position) != struct.pack("<3f", *previous.position)):
+        if report.phase == PHASES[-1] and struct.pack("<3f", *report.position) != struct.pack(
+            "<3f", *previous.position
+        ):
             return False
         self.report, self.received = report, now
         return True
 
     def matches_move(self, payload, position, serial, now):
         """Match one exact terminal movement request before its short lease expires."""
-        if (self.report.phase != PHASES[-1] or now - self.received > LANDING_TIMEOUT
-                or self.serial != serial or position != self.report.position):
+        if (
+            self.report.phase != PHASES[-1]
+            or now - self.received > LANDING_TIMEOUT
+            or self.serial != serial
+            or position != self.report.position
+        ):
             return False
         try:
             pairs = list(scalar_fields(payload, wire_types={1: 5, 2: 5, 3: 5, 4: 0, 5: 0, 6: 0}))
         except (IndexError, ValueError):
             return False
         fields = dict(pairs)
-        return (len(pairs) == len(fields) and fields.get(4) in (0, 1)
-                and fields.get(5, 0) == 0 and fields.get(6) == serial)
+        return (
+            len(pairs) == len(fields) and fields.get(4) in (0, 1) and fields.get(5, 0) == 0 and fields.get(6) == serial
+        )
 
 
 def start_notification(report, server_id, ground, start):
@@ -206,7 +234,12 @@ def start_notification(report, server_id, ground, start):
 
     origin = practice_surface(ground, start)
     anchor = practice_surface(ground, (x, y, z))
-    if (origin is None or anchor is None or origin[1] != anchor[1] or not -0.01 <= y - anchor[1] <= 4
-            or not ground.supports_grounded_move(start, anchor)):
+    if (
+        origin is None
+        or anchor is None
+        or origin[1] != anchor[1]
+        or not -0.01 <= y - anchor[1] <= 4
+        or not ground.supports_grounded_move(start, anchor)
+    ):
         return None
     return report.notification(server_id, anchor)

@@ -2,7 +2,6 @@
 
 from pwm.game.local_rules import require
 
-
 SLOT_COUNT = 4
 EDIT_ACTIONS = {"skill_assign", "skill_move", "skill_remove"}
 ACTIONS = EDIT_ACTIONS | {"skill_use"}

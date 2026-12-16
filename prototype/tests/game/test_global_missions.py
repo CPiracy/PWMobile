@@ -1,38 +1,51 @@
-from contextlib import closing
 import sqlite3
 import unittest
+from contextlib import closing
 
 from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, initialize_missions, parse_missions
-
 
 GUIDE = {
     "scene_class": 11,
     "npc": {"data_id": 5657, "position": [120, 299, 72], "radius": 4},
     "action": {"position": [123, 299, 72], "radius": 2},
 }
-LOST_SWORD = dict(GUIDE, mission_id=2447, prerequisite_id=None,
-                  npc={"data_id": 6386, "position": [256.69, 295.65, 46.39], "radius": 2})
+LOST_SWORD = dict(
+    GUIDE,
+    mission_id=2447,
+    prerequisite_id=None,
+    npc={"data_id": 6386, "position": [256.69, 295.65, 46.39], "radius": 2},
+)
 
 
 class MissionPrerequisiteTest(unittest.TestCase):
     def test_interaction_turn_in_requires_an_interaction_objective(self):
         profiles = (
             dict(GUIDE, mission_id=311, turn_in_on_interaction=True),
-            dict(GUIDE, mission_id=311, turn_in_on_interaction="yes",
-                 action=dict(GUIDE["action"], requires_interaction=True)),
+            dict(
+                GUIDE,
+                mission_id=311,
+                turn_in_on_interaction="yes",
+                action=dict(GUIDE["action"], requires_interaction=True),
+            ),
         )
         for profile in profiles:
             with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "turn_in_on_interaction"):
                 parse_missions(profile)
 
     def test_accepts_independent_branch_and_checks_configured_turn_in_on_the_same_role(self):
-        missions = parse_missions([
-            dict(GUIDE, mission_id=105),
-            dict(GUIDE, mission_id=254),
-            LOST_SWORD,
-            dict(GUIDE, mission_id=321, prerequisite_id=254,
-                 action={"loot": {"npc_data_id": 6191, "count": 4, "per_defeat": 2}}),
-        ])
+        missions = parse_missions(
+            [
+                dict(GUIDE, mission_id=105),
+                dict(GUIDE, mission_id=254),
+                LOST_SWORD,
+                dict(
+                    GUIDE,
+                    mission_id=321,
+                    prerequisite_id=254,
+                    action={"loot": {"npc_data_id": 6191, "count": 4, "per_defeat": 2}},
+                ),
+            ]
+        )
         with closing(sqlite3.connect(":memory:")) as database:
             database.execute("PRAGMA foreign_keys = ON")
             database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
@@ -58,19 +71,22 @@ class MissionPrerequisiteTest(unittest.TestCase):
     def test_rejects_invalid_or_unavailable_prerequisites(self):
         for prerequisite in (True, "105", 0, -1, 8192, 2447, 2448, 999):
             with self.subTest(prerequisite=prerequisite), self.assertRaisesRegex(ValueError, "prerequisite"):
-                parse_missions([
-                    dict(GUIDE, mission_id=105),
-                    dict(LOST_SWORD, prerequisite_id=prerequisite),
-                    dict(GUIDE, mission_id=2448),
-                ])
+                parse_missions(
+                    [
+                        dict(GUIDE, mission_id=105),
+                        dict(LOST_SWORD, prerequisite_id=prerequisite),
+                        dict(GUIDE, mission_id=2448),
+                    ]
+                )
 
     def test_auto_only_follow_up_requires_a_route_from_each_alternative(self):
         """Reject unreachable branches while preserving explicit NPC acceptance."""
         first, second, follow_up = 7010, 7011, 7020
         first_branch = dict(GUIDE, mission_id=first, auto_accept_next=follow_up)
         second_branch = dict(GUIDE, mission_id=second, prerequisite_id=None)
-        target = dict(GUIDE, mission_id=follow_up, npc=None, turn_in_npc=GUIDE["npc"],
-                      prerequisite_any_of=[first, second])
+        target = dict(
+            GUIDE, mission_id=follow_up, npc=None, turn_in_npc=GUIDE["npc"], prerequisite_any_of=[first, second]
+        )
 
         with self.assertRaisesRegex(ValueError, "automatic predecessor"):
             parse_missions([first_branch, second_branch, target])
@@ -85,8 +101,15 @@ class MissionPrerequisiteTest(unittest.TestCase):
 
     def test_story_time_limit_only_applies_to_timed_event_routes(self):
         """Reject ambiguous deadline profiles before serving a character."""
-        route = {"scene_class": 185, "min_level": 2, "profession": 4, "excluded_missions": [],
-                 "events": [{"story": 293}], "return_position": [120, 299, 72], "time_limit_seconds": 1200}
+        route = {
+            "scene_class": 185,
+            "min_level": 2,
+            "profession": 4,
+            "excluded_missions": [],
+            "events": [{"story": 293}],
+            "return_position": [120, 299, 72],
+            "time_limit_seconds": 1200,
+        }
         invalid = [{"time_limit_seconds": value} for value in (0, -1, True, 1.5, None)]
         for change in [*invalid, {"defeat_targets": [999]}, {"announce_first_event_on_assignment": True}]:
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -99,9 +122,12 @@ class MissionPrerequisiteTest(unittest.TestCase):
             database.execute("INSERT INTO global_missions VALUES (1, 713, 1, 2)")
             initialize_missions(database)
             initialize_missions(database)
-            self.assertEqual(database.execute(
-                "SELECT character_id, mission_id, stage, copy_event, copy_deadline FROM global_missions"
-            ).fetchall(), [(1, 713, 1, 2, None)])
+            self.assertEqual(
+                database.execute(
+                    "SELECT character_id, mission_id, stage, copy_event, copy_deadline FROM global_missions"
+                ).fetchall(),
+                [(1, 713, 1, 2, None)],
+            )
 
     def test_copy_scene_admission_checks_level_and_excluded_mission_on_the_same_role(self):
         portal = {"scene_class": 185, "min_level": 2, "profession": 4, "excluded_missions": [1982]}

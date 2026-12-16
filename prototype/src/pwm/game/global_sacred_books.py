@@ -8,7 +8,6 @@ from pwm.game.global_item_combine import CombineRecipe, combine_items
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
 
-
 ACTIVATE_BOOK = 11657
 UPGRADE_BOOK = 12604
 BOOK_MASTER_INFO = 12638
@@ -82,7 +81,6 @@ class SacredBook:
         """
         return self.upgrade.luck_bonus if rank == 2 and self.upgrade is not None else self.luck_bonus
 
-
     def max_hp_at(self, rank):
         """Return the rank's configured Master HP, or None when disabled."""
         if rank == 2 and self.upgrade is not None and self.upgrade.max_hp_bonus is not None:
@@ -110,26 +108,38 @@ def parse_sacred_books(config, bag):
         raise ValueError("Sacred Books require a backpack and a book profile")
     books = {}
     for key, row in config.items():
-        if (not isinstance(key, str) or not 1 <= len(key) <= 10
-                or not key.isascii() or not key.isdecimal() or key.startswith("0")
-                or not positive_item_integer(int(key))):
+        if (
+            not isinstance(key, str)
+            or not 1 <= len(key) <= 10
+            or not key.isascii()
+            or not key.isdecimal()
+            or key.startswith("0")
+            or not positive_item_integer(int(key))
+        ):
             raise ValueError("Invalid Sacred Book ID")
-        if (not isinstance(row, dict)
-                or row.keys() - {"upgrade", "compose", "max_hp_bonus", "equip_physical_bonus"} != {"item_id", "luck_bonus"}
-                or not all(positive_item_integer(row[field]) for field in ("item_id", "luck_bonus"))
-                or row["item_id"] not in bag.items):
+        if (
+            not isinstance(row, dict)
+            or row.keys() - {"upgrade", "compose", "max_hp_bonus", "equip_physical_bonus"} != {"item_id", "luck_bonus"}
+            or not all(positive_item_integer(row[field]) for field in ("item_id", "luck_bonus"))
+            or row["item_id"] not in bag.items
+        ):
             raise ValueError("A Sacred Book requires a configured backpack item and a positive luck bonus")
         if "equip_physical_bonus" in row and (
-                type(row["equip_physical_bonus"]) is not bool
-                or row["equip_physical_bonus"] and (int(key) != RESOLVE_ID or row["item_id"] != RESOLVE_ITEM)):
+            type(row["equip_physical_bonus"]) is not bool
+            or row["equip_physical_bonus"]
+            and (int(key) != RESOLVE_ID or row["item_id"] != RESOLVE_ITEM)
+        ):
             raise ValueError("The Physical Equip bonus is only supported for Resolve")
         max_hp_bonus = row.get("max_hp_bonus")
         if "max_hp_bonus" in row and not positive_item_integer(max_hp_bonus):
             raise ValueError("Sacred Book Master HP must be a positive int32")
         if (upgrade := row.get("upgrade")) is not None:
-            if (not isinstance(upgrade, dict) or upgrade.keys() - {"silver_cost", "max_hp_bonus"} != {"item_id", "quantity", "luck_bonus"}
-                    or not all(positive_item_integer(upgrade[field]) for field in ("item_id", "quantity", "luck_bonus"))
-                    or upgrade["item_id"] not in bag.items):
+            if (
+                not isinstance(upgrade, dict)
+                or upgrade.keys() - {"silver_cost", "max_hp_bonus"} != {"item_id", "quantity", "luck_bonus"}
+                or not all(positive_item_integer(upgrade[field]) for field in ("item_id", "quantity", "luck_bonus"))
+                or upgrade["item_id"] not in bag.items
+            ):
                 raise ValueError("Sacred Book upgrade requires a configured Bag item, quantity and luck bonus")
             silver_cost = upgrade.get("silver_cost", 0)
             if type(silver_cost) is not int or not 0 <= silver_cost < 2**31:
@@ -140,12 +150,17 @@ def parse_sacred_books(config, bag):
         compose = None
         if "compose" in row:
             costs = row["compose"]
-            if (not isinstance(costs, dict) or costs.keys() != {"item_id", "quantity", "silver_cost"}
-                    or not all(map(positive_item_integer, costs.values()))
-                    or costs["item_id"] not in bag.items or costs["item_id"] == row["item_id"]):
+            if (
+                not isinstance(costs, dict)
+                or costs.keys() != {"item_id", "quantity", "silver_cost"}
+                or not all(map(positive_item_integer, costs.values()))
+                or costs["item_id"] not in bag.items
+                or costs["item_id"] == row["item_id"]
+            ):
                 raise ValueError("Sacred Book compose requires a distinct Bag material, quantity and silver cost")
-            compose = BookCompose(CombineRecipe(costs["item_id"], costs["quantity"], row["item_id"]),
-                                  costs["silver_cost"])
+            compose = BookCompose(
+                CombineRecipe(costs["item_id"], costs["quantity"], row["item_id"]), costs["silver_cost"]
+            )
         books[int(key)] = SacredBook(**(row | {"upgrade": upgrade, "compose": compose}))
     return books
 
@@ -175,11 +190,14 @@ def initialize_books(database, books, *, first_slot=False):
     for book_id, book in books.items():
         if book.max_hp_at(1) is None and book.max_hp_at(2) is None:
             continue
-        roles = database.execute("""
+        roles = database.execute(
+            """
             SELECT book.character_id, book.rank FROM global_sacred_books AS book
             JOIN global_role_stats AS stats ON stats.character_id = book.character_id
             WHERE book.book_id = ?
-        """, (book_id,)).fetchall()
+        """,
+            (book_id,),
+        ).fetchall()
         for role_id, rank in roles:
             apply_master_health(database, role_id, book_id, book, rank)
 
@@ -203,21 +221,30 @@ def apply_master_health(database, role_id, book_id, book, rank):
     bonus = book.max_hp_at(rank)
     if bonus is None:
         return False
-    applied, = database.execute("""
+    (applied,) = database.execute(
+        """
         SELECT applied_max_hp FROM global_sacred_books WHERE character_id = ? AND book_id = ?
-    """, (role_id, book_id)).fetchone()
+    """,
+        (role_id, book_id),
+    ).fetchone()
     delta = bonus - applied
     if not delta:
         return False
-    updated = database.execute("""
+    updated = database.execute(
+        """
         UPDATE global_role_stats SET max_hp = max_hp + ?, hp = MIN(hp, max_hp + ?)
         WHERE character_id = ? AND max_hp + ? BETWEEN 1 AND 2147483647
-    """, (delta, delta, role_id, delta))
+    """,
+        (delta, delta, role_id, delta),
+    )
     if updated.rowcount != 1:
         raise IntegrityError("Could not save Sacred Book maximum health")
-    saved = database.execute("""
+    saved = database.execute(
+        """
         UPDATE global_sacred_books SET applied_max_hp = ? WHERE character_id = ? AND book_id = ?
-    """, (bonus, role_id, book_id))
+    """,
+        (bonus, role_id, book_id),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save applied Sacred Book maximum health")
     return True
@@ -232,7 +259,7 @@ def book_request(payload):
         The requested book ID, or None for a malformed request.
     """
     try:
-        (_, book_id), = scalar_fields(payload, wire_types={1: 0})
+        ((_, book_id),) = scalar_fields(payload, wire_types={1: 0})
     except (IndexError, ValueError):
         return None
     return book_id if positive_item_integer(book_id) else None
@@ -283,30 +310,42 @@ def set_first_slot(database, role_id, book_id):
     if not book_id:
         database.execute("DELETE FROM global_sacred_book_first_slot WHERE character_id = ?", (role_id,))
         return True
-    return database.execute("""
+    return (
+        database.execute(
+            """
         INSERT INTO global_sacred_book_first_slot (character_id, book_id)
         SELECT character_id, book_id FROM global_sacred_books WHERE character_id = ? AND book_id = ?
         ON CONFLICT (character_id) DO UPDATE SET book_id = excluded.book_id
-    """, (role_id, book_id)).rowcount == 1
+    """,
+            (role_id, book_id),
+        ).rowcount
+        == 1
+    )
 
 
 def resolve_equip_bonuses(database, role_id):
     """Read the installed Resolve rank for the confirmed physical profession."""
-    saved = database.execute("""
+    saved = database.execute(
+        """
         SELECT book.rank
         FROM global_sacred_book_first_slot AS slot
         JOIN global_sacred_books AS book USING (character_id, book_id)
         JOIN global_roles AS role USING (character_id)
         WHERE slot.character_id = ? AND slot.book_id = ? AND role.profession = ?
-    """, (role_id, RESOLVE_ID, BLADEMASTER)).fetchone()
+    """,
+        (role_id, RESOLVE_ID, BLADEMASTER),
+    ).fetchone()
     return RESOLVE_EQUIP_BONUSES[saved[0]] if saved is not None else (0, 0)
 
 
 def first_slot_snapshot(database, role_id, books):
     """Encode the saved unbound slot and the Unformed board identity."""
-    saved = database.execute("""
+    saved = database.execute(
+        """
         SELECT book_id FROM global_sacred_book_first_slot WHERE character_id = ?
-    """, (role_id,)).fetchone()
+    """,
+        (role_id,),
+    ).fetchone()
     slot = b""
     if saved is not None and saved[0] in books:
         slot = integer(1, 0) + integer(2, saved[0]) + integer(3, 0)
@@ -327,12 +366,18 @@ def activate_book(database, role_id, book_id, book):
     Returns:
         True when a first-rank activation was inserted.
     """
-    return database.execute("""
+    return (
+        database.execute(
+            """
         INSERT INTO global_sacred_books (character_id, book_id)
         SELECT ?, ?
         WHERE EXISTS (SELECT 1 FROM global_bag WHERE character_id = ? AND item_id = ?)
         ON CONFLICT (character_id, book_id) DO NOTHING
-    """, (role_id, book_id, role_id, book.item_id)).rowcount == 1
+    """,
+            (role_id, book_id, role_id, book.item_id),
+        ).rowcount
+        == 1
+    )
 
 
 def upgrade_book(database, role_id, book_id, book, default_silver):
@@ -352,14 +397,18 @@ def upgrade_book(database, role_id, book_id, book, default_silver):
     upgrade = book.upgrade
     if upgrade is None:
         return None
-    current = database.execute("""
+    current = database.execute(
+        """
         SELECT rank FROM global_sacred_books WHERE character_id = ? AND book_id = ?
-    """, (role_id, book_id)).fetchone()
+    """,
+        (role_id, book_id),
+    ).fetchone()
     if current is None or current[0] != 1:
         return None
 
-    materials = [(slot, stack) for slot, stack in load_bag(database, role_id).items()
-                 if stack.item_id == upgrade.item_id]
+    materials = [
+        (slot, stack) for slot, stack in load_bag(database, role_id).items() if stack.item_id == upgrade.item_id
+    ]
     if sum(stack.quantity for _, stack in materials) < upgrade.quantity:
         return None
     silver = None
@@ -376,9 +425,12 @@ def upgrade_book(database, role_id, book_id, book, default_silver):
         remaining -= amount
         if not remaining:
             break
-    saved = database.execute("""
+    saved = database.execute(
+        """
         UPDATE global_sacred_books SET rank = 2 WHERE character_id = ? AND book_id = ? AND rank = 1
-    """, (role_id, book_id))
+    """,
+        (role_id, book_id),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the checked Sacred Book rank")
     return changes, silver
@@ -394,9 +446,12 @@ def active_books(database, role_id, books):
     Returns:
         Active book IDs and ranks ordered by book ID.
     """
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT book_id, rank FROM global_sacred_books WHERE character_id = ? ORDER BY book_id
-    """, (role_id,))
+    """,
+        (role_id,),
+    )
     return tuple((book_id, rank) for book_id, rank in rows if book_id in books)
 
 

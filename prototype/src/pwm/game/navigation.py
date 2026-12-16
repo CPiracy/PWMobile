@@ -1,9 +1,8 @@
 """Read the navigation grid used by game scenes."""
 
-from array import array
 import math
 import struct
-
+from array import array
 
 HEADER = struct.Struct("<4sI4fii")
 CELL = struct.Struct("<4xBB")
@@ -77,9 +76,16 @@ def read_poles(payload, *, cell_offsets=None, populated_region_cells=None):
             raise ValueError(f"truncated intervals in region {region}")
 
     return {
-        "version": version, "step": step, "world_size": [width, depth], "max_y": max_y,
-        "grid": [nx, nz], "populated_cells": populated, "grid_intervals": grid_intervals,
-        "extra_grid_intervals": extra_intervals, "regions": regions, "region_cells": region_cells,
+        "version": version,
+        "step": step,
+        "world_size": [width, depth],
+        "max_y": max_y,
+        "grid": [nx, nz],
+        "populated_cells": populated,
+        "grid_intervals": grid_intervals,
+        "extra_grid_intervals": extra_intervals,
+        "regions": regions,
+        "region_cells": region_cells,
         "region_intervals": region_intervals,
     }
 
@@ -110,8 +116,10 @@ class PoleGrid:
         ix, iz = cell
         offset = self.offsets[ix * self.nz + iz]
         main, _ = CELL.unpack_from(self.payload, offset)
-        return tuple(INTERVAL_TOP.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)[0] / 100
-                     for index in range(main))
+        return tuple(
+            INTERVAL_TOP.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)[0] / 100
+            for index in range(main)
+        )
 
     def in_water(self, position):
         """Check whether the position lies in a supported water layer."""
@@ -129,8 +137,9 @@ class PoleGrid:
         start = header + CELL.size
         if not water:
             return
-        solids = sorted(INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)[::-1]
-                        for index in range(main))
+        solids = sorted(
+            INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)[::-1] for index in range(main)
+        )
         for index in range(main, main + water):
             surface, bed = INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)
             for bottom, top in solids:
@@ -150,8 +159,10 @@ class PoleGrid:
 
     def resolve_entry(self, position):
         """Resolve an unconditional base surface using the original entry hint."""
-        if not isinstance(position, (list, tuple)) or len(position) != 3 or not all(
-            type(value) in (float, int) and abs(value) <= 1e7 for value in position
+        if (
+            not isinstance(position, (list, tuple))
+            or len(position) != 3
+            or not all(type(value) in (float, int) and abs(value) <= 1e7 for value in position)
         ):
             raise ValueError("Invalid map entry coordinates")
         x, y, z = position
@@ -170,7 +181,7 @@ class PoleGrid:
             heights = {height for height in heights if struct.pack("<f", height) == hint}
             if len(heights) != 1:
                 raise ValueError("Entry cell has multiple base surfaces without an exact height match")
-        height, = heights
+        (height,) = heights
         low, high = wire_interval(height - self.step, height + self.step)
         if not low <= y <= high:
             raise ValueError("Entry hint differs from the base surface by more than one grid step")

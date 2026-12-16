@@ -1,16 +1,16 @@
+import sqlite3
+import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
-import unittest
 from unittest.mock import patch
 
-from pwm.game.local_campaign import CONTENT
-from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
+from pwm.api.local_world import LocalWorldServer
+from pwm.game.local_campaign import CONTENT
 
 ACCOUNTS = {"sender": TEST_KEY, "recipient": OTHER_KEY, "observer": "local-trade-observer-test-access-key"}
 
@@ -37,11 +37,18 @@ class LocalTradeTest(unittest.TestCase):
                     self.assertEqual(status, 201, session)
                     self.tokens[account] = session["token"]
                     if account not in self.roles:
-                        self.roles[account] = self.call(account, "POST", "/characters", {"name": account},
-                                                        status=201)["id"]
-                    self.call(account, "POST", "/world/enter", {
-                        "character_id": self.roles[account], "locale": "EN",
-                    })
+                        self.roles[account] = self.call(account, "POST", "/characters", {"name": account}, status=201)[
+                            "id"
+                        ]
+                    self.call(
+                        account,
+                        "POST",
+                        "/world/enter",
+                        {
+                            "character_id": self.roles[account],
+                            "locale": "EN",
+                        },
+                    )
                 yield
             finally:
                 server.shutdown()
@@ -54,8 +61,13 @@ class LocalTradeTest(unittest.TestCase):
 
     def act(self, account, action, target=None, *, key=None, status=200, **extra):
         self.request_number += 1
-        body = {"character_id": self.roles[account], "request_id": key or f"trade-{self.request_number}",
-                "action": action, "target": target, **extra}
+        body = {
+            "character_id": self.roles[account],
+            "request_id": key or f"trade-{self.request_number}",
+            "action": action,
+            "target": target,
+            **extra,
+        }
         return self.call(account, "POST", "/world/action", body, status=status)
 
     def world(self, account):
@@ -94,7 +106,9 @@ class LocalTradeTest(unittest.TestCase):
             self.assertEqual(self.act("sender", "sell", coat, status=409), {"error": "item_not_sellable"})
             self.act("sender", "unequip_costume")
             offer = self.act("sender", "trade_offer", terms)["trade"]["id"]
-            self.assertEqual(self.act("recipient", "trade_accept", offer, status=409), {"error": "costume_already_owned"})
+            self.assertEqual(
+                self.act("recipient", "trade_accept", offer, status=409), {"error": "costume_already_owned"}
+            )
             self.assertEqual(self.world("sender")["costume_colors"], {coat: "indigo"})
             self.act("recipient", "sell", coat)
             self.act("recipient", "trade_accept", offer)
@@ -130,8 +144,10 @@ class LocalTradeTest(unittest.TestCase):
             sender_after = self.world("sender")
             self.assertEqual(sender_after["items"], {"tonic": 2})
             self.assertEqual(sender_after["state_version"], sender_before["state_version"] + 1)
-            self.assertEqual(self.act("sender", "wait", state_version=sender_before["state_version"], status=409),
-                             {"error": "stale_world_state"})
+            self.assertEqual(
+                self.act("sender", "wait", state_version=sender_before["state_version"], status=409),
+                {"error": "stale_world_state"},
+            )
             for field in ("scene", "position", "quests", "health", "energy", "coins"):
                 self.assertEqual(sender_before[field], sender_after[field])
 
@@ -168,15 +184,26 @@ class LocalTradeTest(unittest.TestCase):
         """Leave the two roles' assets intact after insufficient funds and cancellation."""
         with self.serve():
             role_id = self.roles["recipient"]
-            for give, receive in (({"coins": True}, "tonic"), ({"coins": 0}, "tonic"),
-                                  ({"coins": -1}, "tonic"), ({"coins": 1}, {"coins": 2})):
+            for give, receive in (
+                ({"coins": True}, "tonic"),
+                ({"coins": 0}, "tonic"),
+                ({"coins": -1}, "tonic"),
+                ({"coins": 1}, {"coins": 2}),
+            ):
                 with self.subTest(give=give, receive=receive):
                     terms = {"role_id": role_id, "give": give, "receive": receive}
                     self.act("sender", "trade_offer", terms, status=400)
             before = {role: self.world(role) for role in ("sender", "recipient")}
-            self.act("sender", "trade_offer", {
-                "role_id": role_id, "give": {"coins": 6}, "receive": "tonic",
-            }, status=409)
+            self.act(
+                "sender",
+                "trade_offer",
+                {
+                    "role_id": role_id,
+                    "give": {"coins": 6},
+                    "receive": "tonic",
+                },
+                status=409,
+            )
             terms = {"role_id": role_id, "give": "tonic", "receive": {"coins": 6}}
             offer = self.act("sender", "trade_offer", terms)["trade"]
             self.assertEqual(offer["receive"], terms["receive"])
@@ -206,13 +233,15 @@ class LocalTradeTest(unittest.TestCase):
             self.act("sender", "move", [0, 0, 0])
             self.act("sender", "sell", "reed")
             before = {account: self.world(account) for account in ("sender", "recipient")}
-            self.assertEqual(self.act("recipient", "trade_accept", pending["id"], status=409),
-                             {"error": "trade_item_unavailable"})
+            self.assertEqual(
+                self.act("recipient", "trade_accept", pending["id"], status=409), {"error": "trade_item_unavailable"}
+            )
             self.assertEqual(self.trades("recipient"), [pending])
             self.now = pending["expires_at"]
             self.assertEqual(self.trades("recipient"), [{**pending, "status": "expired"}])
-            self.assertEqual(self.act("recipient", "trade_accept", pending["id"], status=409),
-                             {"error": "trade_closed"})
+            self.assertEqual(
+                self.act("recipient", "trade_accept", pending["id"], status=409), {"error": "trade_closed"}
+            )
             self.assertEqual({account: self.world(account) for account in before}, before)
 
     def test_recipient_can_cancel_as_instance_expires_while_sender_is_signed_out(self):
@@ -224,13 +253,16 @@ class LocalTradeTest(unittest.TestCase):
             self.act("recipient", "wait")
             deadline = self.now + 1
             with closing(sqlite3.connect(self.database)) as database, database:
-                database.execute("""
+                database.execute(
+                    """
                     UPDATE campaign_state SET state = json_set(
                         state, '$.scene', 'lab-vault', '$.instance', json_object(
                             'id', 'trade-vault', 'phase', 'warden', 'status', 'active', 'deadline', ?,
                             'return_to', json_object('scene', 'lab-entry', 'position', json_array(0, 0))))
                     WHERE character_id = ?
-                """, (deadline, self.roles["recipient"]))
+                """,
+                    (deadline, self.roles["recipient"]),
+                )
             self.now = deadline
             receipt = self.act("recipient", "trade_cancel", pending["id"], key="cancel-at-timeout")
             self.assertEqual(receipt["event"], "trade_cancel")
@@ -245,8 +277,9 @@ class LocalTradeTest(unittest.TestCase):
             self.assertEqual(replayed["id"], pending["id"])
             self.assertEqual(self.trades("sender"), [receipt["trade"]])
             self.assertEqual(self.trades("recipient"), [receipt["trade"]])
-            self.assertEqual(self.act("recipient", "trade_accept", pending["id"], status=409),
-                             {"error": "trade_closed"})
+            self.assertEqual(
+                self.act("recipient", "trade_accept", pending["id"], status=409), {"error": "trade_closed"}
+            )
             sender, recipient = (self.world(role) for role in ("sender", "recipient"))
             self.assertEqual((sender["coins"], sender["items"]), (5, {"tonic": 1}))
             self.assertEqual(recipient, receipt["campaign"])
@@ -259,13 +292,20 @@ class LocalTradeTest(unittest.TestCase):
             pending = self.offer()
 
             def decide(account, action):
-                return request(self.port, "POST", "/world/action", self.tokens[account], {
-                    "character_id": self.roles[account], "request_id": action,
-                    "action": action, "target": pending["id"],
-                })
+                return request(
+                    self.port,
+                    "POST",
+                    "/world/action",
+                    self.tokens[account],
+                    {
+                        "character_id": self.roles[account],
+                        "request_id": action,
+                        "action": action,
+                        "target": pending["id"],
+                    },
+                )
 
-            results = together(lambda: decide("recipient", "trade_accept"),
-                               lambda: decide("sender", "trade_cancel"))
+            results = together(lambda: decide("recipient", "trade_accept"), lambda: decide("sender", "trade_cancel"))
             self.assertEqual(sorted(status for status, _ in results), [200, 409])
             outcome = next(response["trade"] for status, response in results if status == 200)
             self.assertEqual(self.trades("sender"), [outcome])
@@ -290,8 +330,10 @@ class LocalTradeTest(unittest.TestCase):
                     WHEN NEW.character_id = (SELECT id FROM characters WHERE name = 'recipient')
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.act("recipient", "trade_accept", pending["id"], key="retry", status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.act("recipient", "trade_accept", pending["id"], key="retry", status=503),
+                {"error": "storage_unavailable"},
+            )
             self.assertEqual({account: self.world(account) for account in before}, before)
             self.assertEqual(self.trades("sender"), [pending])
             with closing(sqlite3.connect(self.database)) as database, database:
@@ -316,8 +358,10 @@ class LocalTradeTest(unittest.TestCase):
             self.assertEqual(pending["give"], terms["give"])
             self.assertEqual(pending["receive"], "fiber")
             before = {account: self.world(account) for account in ("sender", "recipient")}
-            self.assertEqual(self.act("recipient", "trade_accept", pending["id"], key="accept-bundle", status=409),
-                             {"error": "trade_item_unavailable"})
+            self.assertEqual(
+                self.act("recipient", "trade_accept", pending["id"], key="accept-bundle", status=409),
+                {"error": "trade_item_unavailable"},
+            )
             self.assertEqual({account: self.world(account) for account in before}, before)
             self.assertEqual(self.trades("recipient"), [pending])
 
@@ -366,8 +410,9 @@ class LocalTradeTest(unittest.TestCase):
                     else:
                         self.now = pending["expires_at"]
                         self.assertEqual(self.trades("recipient")[0], {**pending, "status": "expired"})
-                        self.assertEqual(self.act("recipient", "trade_accept", pending["id"], status=409),
-                                         {"error": "trade_closed"})
+                        self.assertEqual(
+                            self.act("recipient", "trade_accept", pending["id"], status=409), {"error": "trade_closed"}
+                        )
                     for account, original in before.items():
                         current = self.world(account)
                         self.assertEqual((current["items"], current["coins"]), (original["items"], original["coins"]))

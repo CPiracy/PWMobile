@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pwm.game.global_depot import depot_categories_from_tables
 from prepare_global_depot import export_categories
+
+from pwm.game.global_depot import depot_categories_from_tables
 
 
 class DepotExportTest(unittest.TestCase):
@@ -17,10 +18,8 @@ class DepotExportTest(unittest.TestCase):
     def test_roundtrip_keeps_only_selected_storable_items_and_numeric_levels(self):
         export_categories(self.directory, self.groups, self.items)
         self.assertEqual(depot_categories_from_tables(self.directory, {120, 6000}), ({1: 1, 2: 90}, {120: 1}))
-        self.assertEqual((self.directory / "StorageItemGroup_JD.txt").read_bytes(),
-                         b"Id\tLevelLimit\n1\t1\n2\t90\n")
-        self.assertEqual((self.directory / "StorageItem_JD.txt").read_bytes(),
-                         b"Id\tGroupId\n120\t1\n310\t2\n")
+        self.assertEqual((self.directory / "StorageItemGroup_JD.txt").read_bytes(), b"Id\tLevelLimit\n1\t1\n2\t90\n")
+        self.assertEqual((self.directory / "StorageItem_JD.txt").read_bytes(), b"Id\tGroupId\n120\t1\n310\t2\n")
 
     def test_existing_file_is_preserved_and_no_partial_pair_is_created(self):
         for name in ("StorageItem_JD.txt", "StorageItemGroup_JD.txt"):

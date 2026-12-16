@@ -1,16 +1,16 @@
 """Verify a quest reward can unlock, equip, ride and restore a mount."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as fixture
+import test_global_practice as practice
 
 from pwm.game.global_game import GlobalGameServer, Scene
 from pwm.game.global_inventory import BagItem, BagProfile
 from pwm.game.global_mount_skins import MountSkin
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-import test_global_practice as practice
-
 
 ITEM_ID = 970001
 FASHION_ID = 970002
@@ -36,8 +36,12 @@ class MountQuestRewardTest(unittest.TestCase):
         """Consume a quest token and recover both appearance and riding after restart."""
         scene = Scene(11, fixture.SPAWN, mount_min_level=1)
         mount = MountSkin(FASHION_ID, 0, COLOR_ID, 50, auto_mount_id=MOUNT_ID)
-        bag = BagProfile(4, {ITEM_ID: BagItem(1, True, mount_skin=mount)},
-                         mount_skins_enabled=True, mount_ids_by_fashion={FASHION_ID: MOUNT_ID})
+        bag = BagProfile(
+            4,
+            {ITEM_ID: BagItem(1, True, mount_skin=mount)},
+            mount_skins_enabled=True,
+            mount_ids_by_fashion={FASHION_ID: MOUNT_ID},
+        )
         quest = {
             "mission_id": MISSION_ID,
             "scene_class": scene.class_id,
@@ -46,8 +50,9 @@ class MountQuestRewardTest(unittest.TestCase):
             "items": [{"item_id": ITEM_ID, "quantity": 1}],
         }
         factory = partial(GlobalGameServer, scene_players=True)
-        serve = partial(self.serve, scene, quest=quest, bag=bag, game_factory=factory,
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve, scene, quest=quest, bag=bag, game_factory=factory, starting_stats=fixture.LAB_STARTING_STATS
+        )
         config = {587: 0, 801: 1}
         no_mount = 2**64 - 1
 
@@ -68,32 +73,47 @@ class MountQuestRewardTest(unittest.TestCase):
                 self.assertIn(10482, dict(self.replies(client)))
                 client.send(12895, integer(1, MISSION_ID))
                 rewards = self.replies(client)
-                bag_updates = [dict(scalar_fields(dict(scalar_fields(body))[3]))
-                               for opcode, body in rewards if opcode == 10408]
+                bag_updates = [
+                    dict(scalar_fields(dict(scalar_fields(body))[3])) for opcode, body in rewards if opcode == 10408
+                ]
                 self.assertEqual(len(bag_updates), 1)
                 self.assertEqual((bag_updates[0][1], bag_updates[0][4]), (ITEM_ID, 1))
                 guid = bag_updates[0][2]
 
                 client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
                 use_result = self.replies(client)
-                self.assertEqual(dict(use_result)[12299], integer(1, role) + integer(2, MOUNT_ID)
-                                 + integer(3, FASHION_ID) + integer(4, -1))
+                self.assertEqual(
+                    dict(use_result)[12299],
+                    integer(1, role) + integer(2, MOUNT_ID) + integer(3, FASHION_ID) + integer(4, -1),
+                )
                 self.assertIn(13062, dict(use_result))
                 self.assertIn(10408, dict(use_result))
                 with closing(web.connect()) as database:
-                    self.assertIsNone(database.execute(
-                        "SELECT 1 FROM global_bag WHERE character_id = ? AND guid = ?", (role, guid),
-                    ).fetchone())
+                    self.assertIsNone(
+                        database.execute(
+                            "SELECT 1 FROM global_bag WHERE character_id = ? AND guid = ?",
+                            (role, guid),
+                        ).fetchone()
+                    )
 
                 client.send(12826, integer(1, MOUNT_ID))
-                self.assertEqual(self.take(client, 12299), {
-                    1: role, 2: MOUNT_ID, 3: FASHION_ID, 4: COMPOSED_COLOR,
-                })
+                self.assertEqual(
+                    self.take(client, 12299),
+                    {
+                        1: role,
+                        2: MOUNT_ID,
+                        3: FASHION_ID,
+                        4: COMPOSED_COLOR,
+                    },
+                )
                 with closing(web.connect()) as database:
-                    owned = database.execute("""
+                    owned = database.execute(
+                        """
                         SELECT fashion_id, auto_mount_id, riding, expires_at
                         FROM global_mount_skins WHERE character_id = ?
-                    """, (role,)).fetchone()
+                    """,
+                        (role,),
+                    ).fetchone()
                     self.assertEqual(tuple(owned), (FASHION_ID, MOUNT_ID, 1, 0))
 
         with serve() as (web, game):
@@ -105,15 +125,19 @@ class MountQuestRewardTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12035), config)
                 self.assertEqual(self.take(client, 10954)[5], role)
                 player = self.take(client, 12507)
-                self.assertEqual((player[4], player[7], player[58], player[59]),
-                                 (role, MOUNT_ID, FASHION_ID, COMPOSED_COLOR))
+                self.assertEqual(
+                    (player[4], player[7], player[58], player[59]), (role, MOUNT_ID, FASHION_ID, COMPOSED_COLOR)
+                )
                 client.send(10276, integer(1, 1))
                 restored = self.replies(client)
                 self.assertIn(10431, dict(restored))
                 self.assertEqual(dict(scalar_fields(dict(restored)[12336])), {1: MOUNT_ID, 2: MOUNT_ID})
                 with closing(web.connect()) as database:
-                    owned = database.execute("""
+                    owned = database.execute(
+                        """
                         SELECT fashion_id, auto_mount_id, riding, expires_at
                         FROM global_mount_skins WHERE character_id = ?
-                    """, (role,)).fetchone()
+                    """,
+                        (role,),
+                    ).fetchone()
                     self.assertEqual(tuple(owned), (FASHION_ID, MOUNT_ID, 1, 0))

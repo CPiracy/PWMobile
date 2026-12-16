@@ -5,7 +5,6 @@ from sqlite3 import IntegrityError
 
 from pwm.protocol.global_wire import blob, integer
 
-
 MATCH_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_battle_matches (
         scene_class INTEGER NOT NULL,
@@ -37,14 +36,20 @@ UPGRADE_SCHEMA = """
 
 def remember(database, match, key):
     """Keep the original match definition once combat or settlement begins."""
-    database.execute("""
+    database.execute(
+        """
         INSERT INTO global_practice_battle_matches (scene_class, scene_instance, start_at, match_key)
         VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING
-    """, (*match, key))
-    saved, = database.execute("""
+    """,
+        (*match, key),
+    )
+    (saved,) = database.execute(
+        """
         SELECT match_key FROM global_practice_battle_matches
         WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-    """, match).fetchone()
+    """,
+        match,
+    ).fetchone()
     if saved != key:
         raise IntegrityError("Conflicting practice battle definition")
 
@@ -54,36 +59,57 @@ def prepare(database, scene, admission):
     room = (scene.class_id, scene.instance)
     match = (*room, admission.battle.start_at)
     key = admission.battle_entry_key(scene)
-    registered = database.execute("""
+    registered = database.execute(
+        """
         SELECT match_key FROM global_practice_battle_matches
         WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-    """, match).fetchone()
+    """,
+        match,
+    ).fetchone()
     if registered is not None:
         return registered[0] == key
 
-    previous = {start for start, in database.execute("""
+    previous = {
+        start
+        for (start,) in database.execute(
+            """
         SELECT start_at FROM global_practice_battle_results WHERE scene_class = ? AND scene_instance = ?
         UNION SELECT start_at FROM global_practice_battle_reward_receipts WHERE scene_class = ? AND scene_instance = ?
         UNION SELECT start_at FROM global_battle_standings WHERE scene_class = ? AND scene_instance = ?
-    """, room * 3)}
-    upgraded = database.execute("""
+    """,
+            room * 3,
+        )
+    }
+    upgraded = database.execute(
+        """
         INSERT INTO global_practice_battle_upgrades (scene_class, scene_instance) VALUES (?, ?)
         ON CONFLICT DO NOTHING
-    """, room)
+    """,
+        room,
+    )
     if not upgraded.rowcount:
         return match[2] not in previous
 
-    ordinary = {role_id: hp for role_id, hp in database.execute("""
+    ordinary = {
+        role_id: hp
+        for role_id, hp in database.execute(
+            """
         SELECT character_id, hp FROM global_combat_targets
         WHERE scene_class = ? AND scene_instance = ? AND server_id = ?
-    """, (*room, admission.battle.score_target))}
+    """,
+            (*room, admission.battle.score_target),
+        )
+    }
     if match[2] not in previous and (previous or not ordinary):
         return True
 
     entries = {}
-    for role, entry_key in database.execute("""
+    for role, entry_key in database.execute(
+        """
         SELECT character_id, match_key FROM global_practice_match_entries WHERE scene_class = ?
-    """, (scene.class_id,)):
+    """,
+        (scene.class_id,),
+    ):
         instance, start, roles, _, _ = json.loads(entry_key)
         if roles and isinstance(roles[0], list):
             roles = roles[0] + roles[1]
@@ -100,32 +126,41 @@ def prepare(database, scene, admission):
     carried = [(role, hp) for role, hp in ordinary.items() if role in entrants]
     if carried or match[2] in previous:
         remember(database, match, original)
-        database.executemany("""
+        database.executemany(
+            """
             INSERT INTO global_practice_battle_targets
                 (scene_class, scene_instance, start_at, character_id, server_id, hp)
             VALUES (?, ?, ?, ?, ?, ?)
-        """, ((*match, role, admission.battle.score_target, hp) for role, hp in carried))
+        """,
+            ((*match, role, admission.battle.score_target, hp) for role, hp in carried),
+        )
         return original == key
     return True
 
 
 def health(database, match, role_id, target):
     """Read the participant's target HP for the selected match."""
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT hp FROM global_practice_battle_targets
         WHERE scene_class = ? AND scene_instance = ? AND start_at = ? AND character_id = ? AND server_id = ?
-    """, (*match, role_id, target)).fetchone()
+    """,
+        (*match, role_id, target),
+    ).fetchone()
     return row[0] if row is not None else None
 
 
 def save_health(database, match, role_id, target, hp):
     """Store the final HP after an attack in the caller's transaction."""
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_practice_battle_targets
             (scene_class, scene_instance, start_at, character_id, server_id, hp)
         VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT DO UPDATE SET hp = excluded.hp
-    """, (*match, role_id, target, hp))
+    """,
+        (*match, role_id, target, hp),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save practice battle target")
 
@@ -146,19 +181,33 @@ def member_results(database, admission, players, scorers):
         Encoded member rows to send before the result window opens.
     """
     parameters = ", ".join("?" for _ in admission.role_ids)
-    profiles = {row["id"]: row for row in database.execute(f"""
+    profiles = {
+        row["id"]: row
+        for row in database.execute(
+            f"""
         SELECT c.id, c.name, g.sex, g.profession
         FROM characters AS c JOIN global_roles AS g ON g.character_id = c.id
         WHERE c.id IN ({parameters})
-    """, admission.role_ids)}
+    """,
+            admission.role_ids,
+        )
+    }
     rows = []
     for role_id in admission.role_ids:
         if role_id not in players or role_id not in profiles:
             continue
         army = admission.battle.armies[admission.side_index(role_id)]
         role = profiles[role_id]
-        rows.append(integer(1, role_id) + integer(2, 0) + integer(3, 0)
-                    + integer(4, int(role_id in scorers)) + integer(5, 0)
-                    + integer(6, role["profession"]) + blob(7, role["name"].encode())
-                    + integer(8, army.id) + integer(9, 0) + integer(10, role["sex"]))
+        rows.append(
+            integer(1, role_id)
+            + integer(2, 0)
+            + integer(3, 0)
+            + integer(4, int(role_id in scorers))
+            + integer(5, 0)
+            + integer(6, role["profession"])
+            + blob(7, role["name"].encode())
+            + integer(8, army.id)
+            + integer(9, 0)
+            + integer(10, role["sex"])
+        )
     return rows

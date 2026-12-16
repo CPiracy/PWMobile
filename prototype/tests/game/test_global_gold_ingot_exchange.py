@@ -1,14 +1,15 @@
 """Verify the explicitly configured Gold Ingot to Silver Coin exchange."""
 
+import unittest
 from contextlib import closing, contextmanager
 from functools import partial
-import unittest
+
+import test_global_game as fixture
+from test_local_world import request
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.protocol.global_wire import integer
-import test_global_game as fixture
-from test_local_world import request
 
 
 class GoldIngotExchangeTest(unittest.TestCase):
@@ -39,11 +40,11 @@ class GoldIngotExchangeTest(unittest.TestCase):
         with self.serve(game_factory=factory) as (web, game):
             saved = {}
             for amount, silver, gold, final_silver, final_gold in cases:
-                role = game.create_role("local", f"Coins{amount}", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
-                                        (42, 131))["id"]
+                role = game.create_role("local", f"Coins{amount}", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
                 with closing(web.connect()) as database, database:
-                    database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
-                                         ((role, 0, silver), (role, 1, gold)))
+                    database.executemany(
+                        "INSERT INTO global_wallet VALUES (?, ?, ?)", ((role, 0, silver), (role, 1, gold))
+                    )
                 with self.enter(web, game, role) as client:
                     self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 11: gold})
                     client.send(12878, integer(1, 1) + integer(2, 0) + integer(3, amount) + integer(4, 1))
@@ -63,11 +64,12 @@ class GoldIngotExchangeTest(unittest.TestCase):
         limit = MAX_BALANCE
         initial = {0: limit - 6619, 1: 5, 2: 2, 3: 4}
         with self.serve(game_factory=factory) as (web, game):
-            role = game.create_role("local", "MixedExchange", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
-                                    (42, 131))["id"]
+            role = game.create_role("local", "MixedExchange", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
             with closing(web.connect()) as database, database:
-                database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
-                                     ((role, currency, amount) for currency, amount in initial.items()))
+                database.executemany(
+                    "INSERT INTO global_wallet VALUES (?, ?, ?)",
+                    ((role, currency, amount) for currency, amount in initial.items()),
+                )
             path = f"/characters/{role}/wallet/test-recharges"
             order = {"order_id": "mixed"}
             token, _ = self.ticket(web, fixture.TEST_KEY)
@@ -76,8 +78,7 @@ class GoldIngotExchangeTest(unittest.TestCase):
                 self.assertEqual(status, 200)
             self.assertEqual(receipt["balance_after"], 17)
             with self.enter(web, game, role) as client:
-                self.assertEqual(self.take(client, 12432),
-                                 {1: role, 10: limit - 6619, 11: 5, 12: 2, 13: 4, 51: 17})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: limit - 6619, 11: 5, 12: 2, 13: 4, 51: 17})
                 steps = (
                     (1, 3, {10: limit - 6600, 11: 2}),
                     (3, 1, {10: limit - 6000, 13: 3}),
@@ -111,11 +112,12 @@ class GoldIngotExchangeTest(unittest.TestCase):
         base = {10: 700, 11: 5, 12: 2, 51: 17}
         test_server = partial(GlobalGameServer, test_recharges={})
         with self.serve(game_factory=partial(test_server, currency_exchange=config)) as (web, game):
-            role = game.create_role("local", "GoldIngotExchange", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
-                                    (42, 131))["id"]
+            role = game.create_role("local", "GoldIngotExchange", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
             with closing(web.connect()) as database, database:
-                database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
-                                     ((role, 0, 700), (role, 1, 5), (role, 2, 2), (role, 4, 17)))
+                database.executemany(
+                    "INSERT INTO global_wallet VALUES (?, ?, ?)",
+                    ((role, 0, 700), (role, 1, 5), (role, 2, 2), (role, 4, 17)),
+                )
             with self.enter(web, game, role) as client:
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 700, 11: 5, 51: 17})
                 client.send(12878, convert)

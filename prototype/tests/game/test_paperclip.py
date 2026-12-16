@@ -1,16 +1,17 @@
 """Verify optional Paperclip book rewards without treating text IDs as amounts."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_authored_meridians as meridians
+import test_global_game as fixture
+from protocol.examples import example_body
 
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_shop import MAX_BALANCE, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_authored_meridians as meridians
-import test_global_game as fixture
 
 
 class PaperclipTest(unittest.TestCase):
@@ -24,8 +25,10 @@ class PaperclipTest(unittest.TestCase):
     replies = meridians.AuthoredMeridianTest.replies
 
     def profile(self, **options):
-        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
-                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n")
+        common = (
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+            "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+        )
         uses = "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
         items = {}
         for item, text in zip(range(70211, 70220), range(22041, 22050), strict=True):
@@ -49,16 +52,21 @@ class PaperclipTest(unittest.TestCase):
         path.write_text(rows.replace("22043", "22044"), encoding="utf-8-sig")
         items = {str(item): {"bound": True} for item in range(70211, 70215)}
         bag = backpack_from_tables(self.directory, {"slots": 4, "items": items, "paperclip_book_silver": 7})
-        self.assertEqual({key: item.wallet_credit for key, item in bag.items.items() if item.wallet_credit},
-                         {70214: (0, 7)})
+        self.assertEqual(
+            {key: item.wallet_credit for key, item in bag.items.items() if item.wallet_credit}, {70214: (0, 7)}
+        )
 
     def test_manual_use_then_sort_then_relogin(self):
-        serve = partial(self.serve, bag=self.profile(paperclip_book_silver=7),
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve, bag=self.profile(paperclip_book_silver=7), starting_stats=fixture.LAB_STARTING_STATS
+        )
         role = None
         for restored in (False, True):
-            with (serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-                  closing(web.connect()) as db):
+            with (
+                serve() as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                closing(web.connect()) as db,
+            ):
                 self.take(client, 10003)
                 if restored:
                     client.send(11271, integer(1, role))

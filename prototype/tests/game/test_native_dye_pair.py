@@ -1,13 +1,14 @@
 """Exercise the native Black and White two-component dye request."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_authored_meridians
+import test_global_game as fixture
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_authored_meridians
-import test_global_game as fixture
 
 
 class NativeDyePairTest(unittest.TestCase):
@@ -23,18 +24,23 @@ class NativeDyePairTest(unittest.TestCase):
 
     def test_black_and_white_are_charged_and_restored_together(self):
         outfit, black, white = 22014, 24535, 24500
-        bag = {"slots": 2, "items": {
-            str(outfit): {"max_stack": 1, "bound": True, "costume": 4, "costume_visual": 131},
-            str(black): {"max_stack": 99, "bound": True},
-            str(white): {"max_stack": 99, "bound": True},
-        }}
+        bag = {
+            "slots": 2,
+            "items": {
+                str(outfit): {"max_stack": 1, "bound": True, "costume": 4, "costume_visual": 131},
+                str(black): {"max_stack": 99, "bound": True},
+                str(white): {"max_stack": 99, "bound": True},
+            },
+        }
         serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, scene_players=True))
         request = bytes.fromhex("08 04 10 04 18 01 20 01")
         for restored in (False, True):
-            with (serve() as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as owner,
-                  self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as observer,
-                  closing(web.connect()) as database):
+            with (
+                serve() as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as owner,
+                self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as observer,
+                closing(web.connect()) as database,
+            ):
                 if not restored:
                     roles = []
                 for index, (client, name) in enumerate(((owner, "DyePairOwner"), (observer, "DyePairWatcher"))):
@@ -60,9 +66,13 @@ class NativeDyePairTest(unittest.TestCase):
                 self.replies(observer)
                 owner_id = roles[0]
                 if restored:
-                    self.assertEqual(database.execute(
-                        "SELECT color_index FROM global_costume_dye WHERE character_id = ?", (owner_id,),
-                    ).fetchone()[0], 4)
+                    self.assertEqual(
+                        database.execute(
+                            "SELECT color_index FROM global_costume_dye WHERE character_id = ?",
+                            (owner_id,),
+                        ).fetchone()[0],
+                        4,
+                    )
                     continue
                 self.assertTrue(game.grant_item("local", owner_id, outfit, 1))
                 stack = dict(scalar_fields(self.take(owner, 10408)[3]))
@@ -92,15 +102,28 @@ class NativeDyePairTest(unittest.TestCase):
                 database.execute("DROP TRIGGER skip_dye_pair")
                 owner.send(10640, request)
                 packets = self.replies(owner)
-                self.assertEqual([dict(scalar_fields(dict(scalar_fields(body))[3]))[4]
-                                  for message, body in packets if message == 10408], [9, 0])
+                self.assertEqual(
+                    [
+                        dict(scalar_fields(dict(scalar_fields(body))[3]))[4]
+                        for message, body in packets
+                        if message == 10408
+                    ],
+                    [9, 0],
+                )
                 self.assert_colors(dict(scalar_fields(dict(packets)[11727]))[2])
                 self.assertEqual(dict(scalar_fields(dict(packets)[12366])), {1: 92, 2: 0})
                 self.assert_model(dict(packets)[10716], owner_id)
                 self.assert_model(dict(self.replies(observer))[10716], owner_id)
-                self.assertEqual([tuple(row) for row in database.execute(
-                    "SELECT item_id, quantity FROM global_bag WHERE character_id = ?", (owner_id,),
-                )], [(black, 9)])
+                self.assertEqual(
+                    [
+                        tuple(row)
+                        for row in database.execute(
+                            "SELECT item_id, quantity FROM global_bag WHERE character_id = ?",
+                            (owner_id,),
+                        )
+                    ],
+                    [(black, 9)],
+                )
                 owner.send(12356)
                 self.assertEqual(dict(scalar_fields(self.take(owner, 10333)[1]))[160], 92)
                 after = tuple(database.iterdump())
@@ -113,8 +136,9 @@ class NativeDyePairTest(unittest.TestCase):
         """Check that the only newly unlocked colors are White and Black."""
         fields = list(scalar_fields(payload))
         self.assertEqual(dict(fields)[4], 4)
-        self.assertEqual([value for field, value in fields if field == 3],
-                         [int(index in (0, 4)) for index in range(50)])
+        self.assertEqual(
+            [value for field, value in fields if field == 3], [int(index in (0, 4)) for index in range(50)]
+        )
 
     def assert_model(self, payload, owner_id, *, visible=False):
         """Check either the scene snapshot or the live costume update."""

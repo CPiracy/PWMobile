@@ -1,16 +1,16 @@
 """Verify an authored ordinary skill reset over the local TCP service."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as game_tests
+from protocol.examples import example_body
 
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_global_game as game_tests
-
 
 SKILL = 875701
 RANK_TWO = 875702
@@ -24,13 +24,25 @@ BAG = {"slots": 2, "items": {str(ITEM): {"max_stack": 3, "bound": True}}}
 COMBAT = {
     "attacks": [dict(EFFECT, profession=1, skill_id=BASIC, min_level=1)],
     "targets": [{"scene_class": SCENE.class_id, "server_id": TARGET, "hp": 30}],
-    "skill_bar": [{
-        "profession": 1, "known_skills": [SKILL, OTHER], "editable_slots": [2],
-        "default_slots": {"1": OTHER}, "attack_skills": {str(SKILL): EFFECT},
-        "practice_upgrades": {str(SKILL): {"silver_cost": 7, "spirit_cost": 5, "requires_learning": True,
-                                           "rank_two_skill_id": RANK_TWO, "effect": dict(EFFECT, damage=7)}},
-        "reset_item_id": ITEM,
-    }],
+    "skill_bar": [
+        {
+            "profession": 1,
+            "known_skills": [SKILL, OTHER],
+            "editable_slots": [2],
+            "default_slots": {"1": OTHER},
+            "attack_skills": {str(SKILL): EFFECT},
+            "practice_upgrades": {
+                str(SKILL): {
+                    "silver_cost": 7,
+                    "spirit_cost": 5,
+                    "requires_learning": True,
+                    "rank_two_skill_id": RANK_TWO,
+                    "effect": dict(EFFECT, damage=7),
+                }
+            },
+            "reset_item_id": ITEM,
+        }
+    ],
 }
 
 
@@ -89,12 +101,14 @@ class AuthoredSkillResetTest(unittest.TestCase):
             rank: Expected level of the trained skill.
             slot: Expected skill ID or empty marker in the edited slot.
         """
-        skills, = [payload for message, payload in messages if message == 11754]
+        (skills,) = [payload for message, payload in messages if message == 11754]
         fields = list(scalar_fields(skills))
         self.assertEqual([value for tag, value in fields if tag == 1], [BASIC, skill, OTHER])
         self.assertEqual([value for tag, value in fields if tag == 7], [1, rank, 1])
-        slots, = [payload for message, payload in messages if message == 12914]
-        self.assertEqual(list(scalar_fields(slots)), [(1, value) for value in (BASIC, OTHER, slot, *([2**64 - 1] * 25))])
+        (slots,) = [payload for message, payload in messages if message == 12914]
+        self.assertEqual(
+            list(scalar_fields(slots)), [(1, value) for value in (BASIC, OTHER, slot, *([2**64 - 1] * 25))]
+        )
 
     def assert_balances(self, game, role, *, tokens, silver, spirit):
         """Check the backing bag, silver wallet, and Spirit together after a reset attempt.
@@ -107,11 +121,14 @@ class AuthoredSkillResetTest(unittest.TestCase):
             spirit: Expected Spirit total.
         """
         with closing(game.world.connect()) as database:
-            self.assertEqual(sum(stack.quantity for stack in load_bag(database, role).values()
-                                 if stack.item_id == ITEM), tokens)
+            self.assertEqual(
+                sum(stack.quantity for stack in load_bag(database, role).values() if stack.item_id == ITEM), tokens
+            )
             self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), silver)
-            self.assertEqual(database.execute("SELECT skill_soul FROM global_roles WHERE character_id = ?",
-                                              (role,)).fetchone()[0], spirit)
+            self.assertEqual(
+                database.execute("SELECT skill_soul FROM global_roles WHERE character_id = ?", (role,)).fetchone()[0],
+                spirit,
+            )
 
     def test_reset_restores_first_rank_keeps_the_binding_and_spends_one_item(self):
         """Persist the first-rank binding and keep the already paid balances."""

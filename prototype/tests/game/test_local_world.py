@@ -1,21 +1,20 @@
-from contextlib import closing, contextmanager
-from email.message import Message
 import http.client
-from io import BytesIO
 import json
-from pathlib import Path
-from select import select
 import shutil
 import sqlite3
 import ssl
 import subprocess
+import unittest
+from contextlib import closing, contextmanager
+from email.message import Message
+from io import BytesIO
+from pathlib import Path
+from select import select
 from tempfile import TemporaryDirectory
 from threading import Thread
-import unittest
 from unittest.mock import patch
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
-
 
 TEST_KEY = "local-test-key-used-only-by-this-suite"
 
@@ -116,7 +115,9 @@ class LocalWorldTest(unittest.TestCase):
             status, character = request(port, "POST", "/characters", token, {"name": " A\u0301lba "})
             self.assertEqual(status, 201)
             self.assertEqual(character["name"], "Álba")
-            status, entry = request(port, "POST", "/world/enter", token, {"character_id": character["id"], "locale": "ES"})
+            status, entry = request(
+                port, "POST", "/world/enter", token, {"character_id": character["id"], "locale": "ES"}
+            )
             self.assertEqual(status, 200)
             self.assertEqual(entry["character"], character)
             self.assertEqual(entry["locale"], "ES")
@@ -135,7 +136,9 @@ class LocalWorldTest(unittest.TestCase):
             self.assertEqual(request(port, "GET", "/characters", token)[0], 401)
             token = self.login(port)
             self.assertEqual(request(port, "GET", "/characters", token), (200, {"characters": [character]}))
-            status, entry = request(port, "POST", "/world/enter", token, {"character_id": character["id"], "locale": "EN"})
+            status, entry = request(
+                port, "POST", "/world/enter", token, {"character_id": character["id"], "locale": "EN"}
+            )
             self.assertEqual(status, 200)
             self.assertEqual(entry["character"], character)
             self.assertEqual(entry["locale"], "EN")
@@ -249,10 +252,26 @@ class LocalWorldTest(unittest.TestCase):
         certificate = self.directory / "localhost.pem"
         key = self.directory / "localhost.key"
         subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-             "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
-             "-keyout", str(key), "-out", str(certificate)],
-            check=True, capture_output=True,
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=DNS:localhost",
+                "-keyout",
+                str(key),
+                "-out",
+                str(certificate),
+            ],
+            check=True,
+            capture_output=True,
         )
         server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_context.load_cert_chain(certificate, key)
@@ -271,24 +290,27 @@ class LocalWorldTest(unittest.TestCase):
             self.assertEqual(request(port, "GET", route), (401, {"error": "session_required"}))
             token = self.login(port)
             self.assertEqual(request(port, "GET", route, token), (409, {"error": "enter_world_first"}))
-            self.assertEqual(request(port, "POST", route, token, {"text": "Hello"}),
-                             (409, {"error": "enter_world_first"}))
+            self.assertEqual(
+                request(port, "POST", route, token, {"text": "Hello"}), (409, {"error": "enter_world_first"})
+            )
             status, role = request(port, "POST", "/characters", token, {"name": "Chatter"})
             self.assertEqual(status, 201)
             entry = {"character_id": role["id"], "locale": "EN"}
             self.assertEqual(request(port, "POST", "/world/enter", token, entry)[0], 200)
             for value in (None, [], "  ", "Split\nline", "x" * 257, "\ud800"):
                 with self.subTest(value=value):
-                    self.assertEqual(request(port, "POST", route, token, {"text": value}),
-                                     (400, {"error": "invalid_chat_text"}))
+                    self.assertEqual(
+                        request(port, "POST", route, token, {"text": value}), (400, {"error": "invalid_chat_text"})
+                    )
             self.assertEqual(request(port, "GET", route, token), (200, {"messages": []}))
 
             for index in range(65):
                 self.assertEqual(request(port, "POST", route, token, {"text": f"Message {index}"})[0], 201)
             status, history = request(port, "GET", route, token)
             self.assertEqual(status, 200)
-            self.assertEqual([message["text"] for message in history["messages"]],
-                             [f"Message {index}" for index in range(1, 65)])
+            self.assertEqual(
+                [message["text"] for message in history["messages"]], [f"Message {index}" for index in range(1, 65)]
+            )
             self.assertEqual(request(port, "DELETE", "/session", token)[0], 200)
             self.assertEqual(request(port, "GET", route, token), (401, {"error": "session_required"}))
 

@@ -1,17 +1,25 @@
 """Verify the instance voice route from a native party admission."""
 
+import unittest
 from contextlib import ExitStack, closing
 from functools import partial
-import unittest
 
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
-from pwm.game.global_phoenix import ANSWER, DESTINATION, OPEN, OPEN_PAYLOAD, RETRY_BUFFER_SECONDS, SOURCE, WINDOW_SECONDS
-from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game import local_party
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 from test_local_world import request
 
+from pwm.game import local_party
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_phoenix import (
+    ANSWER,
+    DESTINATION,
+    OPEN,
+    OPEN_PAYLOAD,
+    RETRY_BUFFER_SECONDS,
+    SOURCE,
+    WINDOW_SECONDS,
+)
+from pwm.protocol.global_wire import integer, scalar_fields
 
 SIGNAL = "/world/party/instance/signal"
 PARTY_SIGNAL = "/world/party/signal"
@@ -76,9 +84,13 @@ class TcpInstanceSignalTest(unittest.TestCase):
         self.assertIn(10141, dict(self.replies(clients[2])))
         for path in (SIGNAL, PARTY_SIGNAL):
             self.assertEqual(signal(2, path=path), ENABLED)
-            self.assertEqual(signal(3, path=path)["samples"], [
-                SAMPLE | {"sender_id": 1}, during_block | {"sender_id": 1},
-            ])
+            self.assertEqual(
+                signal(3, path=path)["samples"],
+                [
+                    SAMPLE | {"sender_id": 1},
+                    during_block | {"sender_id": 1},
+                ],
+            )
             signal(1, path=path, body=SAMPLE, status=201)
             self.assertEqual(signal(2, path=path), received)
 
@@ -92,11 +104,19 @@ class TcpInstanceSignalTest(unittest.TestCase):
         roster = (1, 2, 3)
         source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster)
         target, deadline = 9310, 1100
-        copy = Scene(DESTINATION, source.spawn, instance=37, exit_to=SOURCE,
-                     copy_progress=True, copy_deadline=deadline, npcs=(SceneNpc(target, 9311, source.spawn, 1, 2),))
+        copy = Scene(
+            DESTINATION,
+            source.spawn,
+            instance=37,
+            exit_to=SOURCE,
+            copy_progress=True,
+            copy_deadline=deadline,
+            npcs=(SceneNpc(target, 9311, source.spawn, 1, 2),),
+        )
         combat = {
-            "attacks": [{"profession": 1, "skill_id": 9312, "min_level": 1,
-                         "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+            "attacks": [
+                {"profession": 1, "skill_id": 9312, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
             "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}],
         }
         accounts = fixture.ACCOUNTS | {"third": "third-tcp-instance-signal-test-key"}
@@ -104,9 +124,17 @@ class TcpInstanceSignalTest(unittest.TestCase):
         if check_visitor:
             accounts["visitor"] = "visitor-tcp-instance-signal-test-key"
         factory = partial(GlobalGameServer, scene_players=True)
-        with (self.serve(source, extra_scenes=(copy,), combat=combat, accounts=accounts,
-                         starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
-              ExitStack() as stack):
+        with (
+            self.serve(
+                source,
+                extra_scenes=(copy,),
+                combat=combat,
+                accounts=accounts,
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=factory,
+            ) as (web, game),
+            ExitStack() as stack,
+        ):
             now = 1000
             web.clock = lambda: now
             clients, tokens = {}, {}
@@ -137,8 +165,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.replies(client)
                 self.assertEqual(signal(role, status=409), {"error": "enter_world_first"})
-                status, selected = request(web.server_port, "POST", "/world/enter", token,
-                                           {"character_id": role, "locale": "EN"})
+                status, selected = request(
+                    web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+                )
                 self.assertEqual(status, 200, selected)
 
             for role, key in zip(roster, participant_keys, strict=True):

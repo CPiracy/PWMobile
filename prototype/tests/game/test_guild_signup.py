@@ -1,19 +1,18 @@
 """Exercise Guild League readiness separately from the authored training match."""
 
-from contextlib import closing, ExitStack
-from functools import partial
 import struct
 import unittest
+from contextlib import ExitStack, closing
+from functools import partial
 
-from pwm.game.global_game import GlobalGameServer, PracticeAdmission, Scene, SceneNpc
-from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game import global_battle_standings
-from pwm.game import local_guild
-from pwm.game import local_party
-from pwm.game.local_round import configure_seasons
-from protocol.examples import example_body
 import test_global_game as fixture
 import test_global_practice as practice
+from protocol.examples import example_body
+
+from pwm.game import global_battle_standings, local_guild, local_party
+from pwm.game.global_game import GlobalGameServer, PracticeAdmission, Scene, SceneNpc
+from pwm.game.local_round import configure_seasons
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class GuildSignupTest(unittest.TestCase):
@@ -30,9 +29,15 @@ class GuildSignupTest(unittest.TestCase):
     replies = practice.GlobalPracticeTest.replies
 
     def test_guild_rosters_preserve_sides_and_reject_ambiguous_assignments(self):
-        battle = {"start_at": 1010, "score_target": 9761, "finish_on_target": True,
-                  "armies": [{"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
-                             {"id": 9766, "name": "Birch", "home": (1, 0, 0)}]}
+        battle = {
+            "start_at": 1010,
+            "score_target": 9761,
+            "finish_on_target": True,
+            "armies": [
+                {"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
+                {"id": 9766, "name": "Birch", "home": (1, 0, 0)},
+            ],
+        }
         arena = Scene(147, (0, 0, 0), instance=46)
         first, second = list(range(1, 19)), list(range(19, 43))
         config = dict(scene_class=147, guild_ids=[1, 2], battle=battle, guild_rosters=[first, second])
@@ -41,8 +46,9 @@ class GuildSignupTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 PracticeAdmission(**config, auction_reward=rule | change)
         with self.assertRaises(ValueError):
-            PracticeAdmission(**(config | {"battle": battle | {"reward": {"item_id": 71001, "quantity": 1}}}),
-                              auction_reward=rule)
+            PracticeAdmission(
+                **(config | {"battle": battle | {"reward": {"item_id": 71001, "quantity": 1}}}), auction_reward=rule
+            )
         match = PracticeAdmission(**config)
         self.assertFalse(match.second_side_first(18))
         self.assertTrue(match.second_side_first(19))
@@ -54,10 +60,16 @@ class GuildSignupTest(unittest.TestCase):
                 self.assertFalse(match.accepts_army(guild, members))
         changed = PracticeAdmission(**(config | {"guild_rosters": [first + [19], second[1:]]}))
         self.assertNotEqual(match.battle_entry_key(arena), changed.battle_entry_key(arena))
-        for change in ({"guild_rosters": [first, second + [43]]}, {"guild_rosters": [first[1:], second]},
-                       {"guild_rosters": [first, [18] + second[1:]]}, {"guild_rosters": [first, first]},
-                       {"guild_ids": None}, {"scene_class": 3512}, {"role_ids": [1, 19]},
-                       {"battle": battle | {"finish_on_target": False, "reward": {"item_id": 1, "quantity": 1}}}):
+        for change in (
+            {"guild_rosters": [first, second + [43]]},
+            {"guild_rosters": [first[1:], second]},
+            {"guild_rosters": [first, [18] + second[1:]]},
+            {"guild_rosters": [first, first]},
+            {"guild_ids": None},
+            {"scene_class": 3512},
+            {"role_ids": [1, 19]},
+            {"battle": battle | {"finish_on_target": False, "reward": {"item_id": 1, "quantity": 1}}},
+        ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 PracticeAdmission(**(config | change))
 
@@ -72,31 +84,62 @@ class GuildSignupTest(unittest.TestCase):
     def check_league_route(self, *, full_rosters):
         accounts = {f"player{i}": f"league-route-synthetic-test-player-key-{i}" for i in range(36)}
         city = Scene(6, fixture.SPAWN, npcs=(SceneNpc(99101, 3415, fixture.SPAWN, 1, 0),))
-        arena = Scene(147, (0, 0, 0), instance=46, exit_to=517,
-                      npcs=(SceneNpc(9761, 9764, (1, 0, 0), 1, 2),))
-        combat = {"attacks": [{"profession": 1, "skill_id": 9762, "min_level": 1,
-                               "damage": 1, "radius": 3, "cooldown_ms": 1000}],
-                  "targets": [{"scene_class": 147, "server_id": 9761, "hp": 1}]}
+        arena = Scene(147, (0, 0, 0), instance=46, exit_to=517, npcs=(SceneNpc(9761, 9764, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": 9762, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": 147, "server_id": 9761, "hp": 1}],
+        }
         rosters = [list(range(1, 19)), list(range(19, 37))]
         assignments = {"guild_rosters": rosters} if full_rosters else {"role_ids": [1, 19]}
         settings = {}
         bag = None
         if full_rosters:
-            assignments["auction_reward"] = {"item_id": 71001, "exclusive": False,
-                                             "guild_duration": 300, "world_duration": 600}
+            assignments["auction_reward"] = {
+                "item_id": 71001,
+                "exclusive": False,
+                "guild_duration": 300,
+                "world_duration": 600,
+            }
             settings = {"test_guild_auction": True, "test_bid_credits": 100, "guild_storage_slots": 2}
             bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False}}}
-        lounge = Scene(517, fixture.SPAWN, instance=37, exit_to=6, practice_admission={
-            "scene_class": 147, **assignments, "guild_ids": [1, 2],
-            "battle": {"start_at": 1010, "spawn_at_home": True, "score_target": 9761,
-                       "home_safe_radius": 0.25, "finish_on_target": True,
-                       "armies": [{"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
-                                  {"id": 9766, "name": "Birch", "home": (1, 0, 0)}]},
-        })
+        lounge = Scene(
+            517,
+            fixture.SPAWN,
+            instance=37,
+            exit_to=6,
+            practice_admission={
+                "scene_class": 147,
+                **assignments,
+                "guild_ids": [1, 2],
+                "battle": {
+                    "start_at": 1010,
+                    "spawn_at_home": True,
+                    "score_target": 9761,
+                    "home_safe_radius": 0.25,
+                    "finish_on_target": True,
+                    "armies": [
+                        {"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
+                        {"id": 9766, "name": "Birch", "home": (1, 0, 0)},
+                    ],
+                },
+            },
+        )
         peers = {}
         factory = partial(GlobalGameServer, scene_players=True, **settings)
-        with self.serve(city, accounts=accounts, game_factory=factory, extra_scenes=(lounge, arena), combat=combat, bag=bag,
-                        starting_stats=fixture.LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+        with (
+            self.serve(
+                city,
+                accounts=accounts,
+                game_factory=factory,
+                extra_scenes=(lounge, arena),
+                combat=combat,
+                bag=bag,
+                starting_stats=fixture.LAB_STARTING_STATS,
+            ) as (web, game),
+            ExitStack() as stack,
+        ):
             game.daemon_threads = False
             web.clock = lambda: 1000
             for index, key in enumerate(accounts.values()):
@@ -137,10 +180,12 @@ class GuildSignupTest(unittest.TestCase):
                     self.assertNotIn(11155, dict(self.replies(peers[role])))
                 if full_rosters and leader == 1:
                     with closing(web.connect()) as db, db:
-                        db.execute("""INSERT INTO global_practice_match_entries
+                        db.execute(
+                            """INSERT INTO global_practice_match_entries
                                       (character_id, scene_class, match_key, lobby_class, is_observer)
                                       VALUES (36, 147, ?, 517, 1)""",
-                                   (lounge.practice_admission.battle_entry_key(arena),))
+                            (lounge.practice_admission.battle_entry_key(arena),),
+                        )
                     peers[leader].send(11449, example_body(11449, "enter_battle"))
                     self.assertNotIn(10954, dict(self.replies(peers[leader])))
                     with closing(web.connect()) as db, db:
@@ -193,9 +238,10 @@ class GuildSignupTest(unittest.TestCase):
                 self.assertEqual((scores[2], scores[4]), (0, 0))
             with closing(web.connect()) as db:
                 rooms = db.execute("SELECT character_id, scene_class, scene_instance FROM global_roles").fetchall()
-            self.assertEqual({tuple(row) for row in rooms}, {
-                (role, 147, 46) if role in admitted else (role, 517, 37) for role in peers
-            })
+            self.assertEqual(
+                {tuple(row) for row in rooms},
+                {(role, 147, 46) if role in admitted else (role, 517, 37) for role in peers},
+            )
 
             attack = integer(1, 9762) + integer(2, 9761)
             if full_rosters:
@@ -213,21 +259,23 @@ class GuildSignupTest(unittest.TestCase):
                 for role in [36, *range(1, 36)]:
                     frames = self.replies(peers[role])
                     rows = [dict(scalar_fields(body)) for code, body in frames if code == 12487]
-                    self.assertEqual([(row[1], row[8], row[4]) for row in rows],
-                                     [(member, 9765 if member <= 18 else 9766, int(member == 36))
-                                      for member in range(1, 37)])
+                    self.assertEqual(
+                        [(row[1], row[8], row[4]) for row in rows],
+                        [(member, 9765 if member <= 18 else 9766, int(member == 36)) for member in range(1, 37)],
+                    )
                     self.assertEqual([body for code, body in frames if code == 10943], [integer(1, 9766)])
                     score = dict(scalar_fields(dict(frames)[13057]))
                     self.assertEqual((score[2], score[4]), (0, 1) if role <= 18 else (1, 0))
                 with closing(web.connect()) as db:
                     seasons = configure_seasons([{"starts_at": 1000, "ends_at": 2000}])
                     board = global_battle_standings.season_guilds(db, seasons, 1100)["147"]
-                    self.assertEqual([(r["guild_id"], r["wins"], r["losses"]) for r in board],
-                                     [(2, 1, 0), (1, 0, 1)])
-                    lot, = db.execute("SELECT lot_id, guild_id, guild_until FROM lab_auction_event_rewards")
+                    self.assertEqual([(r["guild_id"], r["wins"], r["losses"]) for r in board], [(2, 1, 0), (1, 0, 1)])
+                    (lot,) = db.execute("SELECT lot_id, guild_id, guild_until FROM lab_auction_event_rewards")
                     self.assertEqual((lot["guild_id"], lot["guild_until"]), (2, 1310))
-                    members = db.execute("SELECT role_id FROM lab_auction_event_shares WHERE lot_id = ? ORDER BY role_id",
-                                         (lot["lot_id"],))
+                    members = db.execute(
+                        "SELECT role_id FROM lab_auction_event_shares WHERE lot_id = ? ORDER BY role_id",
+                        (lot["lot_id"],),
+                    )
                     self.assertEqual([row[0] for row in members], rosters[1])
                     self.assertFalse(db.execute("SELECT 1 FROM global_bag WHERE item_id = 71001").fetchone())
                 return
@@ -242,9 +290,14 @@ class GuildSignupTest(unittest.TestCase):
             for role in (1, 19):
                 frames = self.replies(peers[role])
                 board = [(code, body) for code, body in frames if code in (12487, 10943)]
-                self.assertEqual(board, [(12487, example_body(12487, "cedar")),
-                                         (12487, example_body(12487, "birch")),
-                                         (10943, example_body(10943, "cedar_wins"))])
+                self.assertEqual(
+                    board,
+                    [
+                        (12487, example_body(12487, "cedar")),
+                        (12487, example_body(12487, "birch")),
+                        (10943, example_body(10943, "cedar_wins")),
+                    ],
+                )
                 score = dict(scalar_fields(dict(frames)[13057]))
                 self.assertEqual((score[2], score[4]), (1, 0) if role == 1 else (0, 1))
             for role in (2, 20):
@@ -277,12 +330,19 @@ class GuildSignupTest(unittest.TestCase):
 
         def expected(values, *, new=False):
             """List the actual role identifiers before their corresponding readiness states."""
-            return ([(1, i) for i in range(1, len(values) + 1)]
-                    + [(2, value) for value in values] + [(3, int(new))])
+            return [(1, i) for i in range(1, len(values) + 1)] + [(2, value) for value in values] + [(3, int(new))]
 
         lounge = Scene(517, fixture.SPAWN, instance=37, exit_to=6)
-        with self.serve(city, accounts=accounts, game_factory=factory, extra_scenes=(lounge,),
-                        starting_stats=fixture.LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+        with (
+            self.serve(
+                city,
+                accounts=accounts,
+                game_factory=factory,
+                extra_scenes=(lounge,),
+                starting_stats=fixture.LAB_STARTING_STATS,
+            ) as (web, game),
+            ExitStack() as stack,
+        ):
             now = 1000
             web.clock = lambda: now
             for index, key in enumerate(accounts.values()):
@@ -349,7 +409,9 @@ class GuildSignupTest(unittest.TestCase):
                 """)
             self.assertEqual(send(1), [initial])
             for role in range(2, 19):
-                self.assertEqual(send(role, 10422, example_body(10422, "confirm"))[-1], expected([1] * role + [0] * (18 - role)))
+                self.assertEqual(
+                    send(role, 10422, example_body(10422, "confirm"))[-1], expected([1] * role + [0] * (18 - role))
+                )
             self.assertFalse(assignments)
             with closing(web.connect()) as db, db:
                 count = db.execute("SELECT COUNT(*) FROM global_roles WHERE scene_class = 6").fetchone()[0]
@@ -367,7 +429,9 @@ class GuildSignupTest(unittest.TestCase):
             for peer in clients[1:24]:
                 states(peer)
             for role in range(2, 25):
-                self.assertEqual(send(role, 10422, example_body(10422, "confirm"))[-1], expected([1] * role + [0] * (24 - role)))
+                self.assertEqual(
+                    send(role, 10422, example_body(10422, "confirm"))[-1], expected([1] * role + [0] * (24 - role))
+                )
             self.assertEqual(states(clients[0])[-1], expected([1] * 24))
             self.assertEqual(states(clients[24]), [])
             self.assertEqual(send(24, 10422, b""), [])

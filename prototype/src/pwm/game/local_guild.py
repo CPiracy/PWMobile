@@ -6,7 +6,6 @@ from time import time
 
 from pwm.game.local_rules import RuleError, require
 
-
 STORAGE_ACTIONS = {"guild_deposit", "guild_withdraw"}
 RELATION_ACTIONS = {"propose_pact", "accept_pact", "end_pact", "declare_conflict", "end_conflict"}
 
@@ -104,12 +103,15 @@ def membership(database, character_id):
         The guild row with the member's permissions and known acceptance time,
         or None if the role has no accepted membership.
     """
-    return database.execute("""
+    return database.execute(
+        """
         SELECT guild.id, guild.name, guild.leader_id, link.can_invite,
                (link.can_withdraw OR link.storage_officer) AS can_withdraw, link.accepted_at, link.membership_id
         FROM local_guild_relationships AS link JOIN local_guilds AS guild ON guild.id = link.guild_id
         WHERE link.character_id = ? AND link.accepted = 1
-    """, (character_id,)).fetchone()
+    """,
+        (character_id,),
+    ).fetchone()
 
 
 def single_active_alliance(database, guild_id):
@@ -122,14 +124,17 @@ def single_active_alliance(database, guild_id):
     Returns:
         The allied guild's ID and name, or None without a unique active pact.
     """
-    allies = database.execute("""
+    allies = database.execute(
+        """
         SELECT ally.id, ally.name FROM local_guild_pacts AS pact
         JOIN local_guilds AS ally ON ally.id = CASE
             WHEN pact.first_guild_id = ? THEN pact.second_guild_id ELSE pact.first_guild_id END
         WHERE pact.kind = 'pact' AND pact.status = 'active'
           AND (pact.first_guild_id = ? OR pact.second_guild_id = ?)
         LIMIT 2
-    """, (guild_id, guild_id, guild_id)).fetchall()
+    """,
+        (guild_id, guild_id, guild_id),
+    ).fetchall()
     return tuple(allies[0]) if len(allies) == 1 else None
 
 
@@ -164,8 +169,12 @@ def storage_view(database, character_id, item_id):
     current = membership(database, character_id)
     require(current is not None, "guild_membership_required", 403)
     guild_id = current["id"]
-    return {"guild_id": guild_id, "item": item_id, "quantity": storage_quantity(database, guild_id),
-            "can_withdraw": current["leader_id"] == character_id or bool(current["can_withdraw"])}
+    return {
+        "guild_id": guild_id,
+        "item": item_id,
+        "quantity": storage_quantity(database, guild_id),
+        "can_withdraw": current["leader_id"] == character_id or bool(current["can_withdraw"]),
+    }
 
 
 def save_storage(database, guild_id, quantity):
@@ -179,10 +188,13 @@ def save_storage(database, guild_id, quantity):
     Raises:
         IntegrityError: The stock row was not written.
     """
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO local_guild_storage (guild_id, quantity) VALUES (?, ?)
         ON CONFLICT (guild_id) DO UPDATE SET quantity = excluded.quantity
-    """, (guild_id, quantity))
+    """,
+        (guild_id, quantity),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save guild storage")
 
@@ -197,13 +209,16 @@ def members(database, guild_id):
     Returns:
         A cursor over accepted characters and their assigned permissions.
     """
-    return database.execute("""
+    return database.execute(
+        """
         SELECT member.id, member.name, link.can_invite, link.storage_officer, link.membership_id,
                (link.can_withdraw OR link.storage_officer) AS can_withdraw
         FROM local_guild_relationships AS link JOIN characters AS member ON member.id = link.character_id
         WHERE link.guild_id = ? AND link.accepted = 1
         ORDER BY member.id
-    """, (guild_id,))
+    """,
+        (guild_id,),
+    )
 
 
 def snapshot(database, character_id):
@@ -221,31 +236,46 @@ def snapshot(database, character_id):
     if current is not None:
         roster = members(database, current["id"])
         guild = {
-            "id": current["id"], "name": current["name"], "leader_id": current["leader_id"],
+            "id": current["id"],
+            "name": current["name"],
+            "leader_id": current["leader_id"],
             "members": [
-                dict(id=member["id"], name=member["name"], can_invite=bool(member["can_invite"]),
-                     can_withdraw=member["id"] == current["leader_id"] or bool(member["can_withdraw"]),
-                     **({"storage_officer": True} if member["storage_officer"] else {}))
+                dict(
+                    id=member["id"],
+                    name=member["name"],
+                    can_invite=bool(member["can_invite"]),
+                    can_withdraw=member["id"] == current["leader_id"] or bool(member["can_withdraw"]),
+                    **({"storage_officer": True} if member["storage_officer"] else {}),
+                )
                 for member in roster
             ],
         }
-        relations = database.execute("""
+        relations = database.execute(
+            """
             SELECT id, first_guild_id, second_guild_id, proposed_by, status, kind FROM local_guild_pacts
             WHERE first_guild_id = ? OR second_guild_id = ? ORDER BY id
-        """, (current["id"], current["id"]))
+        """,
+            (current["id"], current["id"]),
+        )
         for relation in relations:
-            view = {"id": relation["id"], "guild_ids": [relation["first_guild_id"], relation["second_guild_id"]],
-                    "status": relation["status"]}
+            view = {
+                "id": relation["id"],
+                "guild_ids": [relation["first_guild_id"], relation["second_guild_id"]],
+                "status": relation["status"],
+            }
             if relation["kind"] == "pact":
                 guild.setdefault("pacts", []).append(view | {"proposed_by": relation["proposed_by"]})
             else:
                 guild.setdefault("conflicts", []).append(view | {"declared_by": relation["proposed_by"]})
-    invitations = database.execute("""
+    invitations = database.execute(
+        """
         SELECT guild.id, guild.name
         FROM local_guild_relationships AS link JOIN local_guilds AS guild ON guild.id = link.guild_id
         WHERE link.character_id = ? AND link.accepted = 0
         ORDER BY guild.id
-    """, (character_id,))
+    """,
+        (character_id,),
+    )
     return {"guild": guild, "invitations": [dict(row) for row in invitations]}
 
 
@@ -263,12 +293,16 @@ def create(database, character_id, proposed_name, *, clock=time):
     """
     name = proposed_name.strip() if isinstance(proposed_name, str) else ""
     require(1 <= len(name) <= 32 and name.isprintable(), "invalid_guild_name", 400)
-    guild_id = database.execute("INSERT INTO local_guilds (name, leader_id) VALUES (?, ?)",
-                                (name, character_id)).lastrowid
-    database.execute("""
+    guild_id = database.execute(
+        "INSERT INTO local_guilds (name, leader_id) VALUES (?, ?)", (name, character_id)
+    ).lastrowid
+    database.execute(
+        """
         INSERT INTO local_guild_relationships (guild_id, character_id, accepted, can_invite, membership_id, accepted_at)
         VALUES (?, ?, 1, 1, ?, ?)
-    """, (guild_id, character_id, secrets.token_hex(16), int(clock())))
+    """,
+        (guild_id, character_id, secrets.token_hex(16), int(clock())),
+    )
 
 
 def accept(database, character_id, guild_id, *, clock=time):
@@ -284,10 +318,13 @@ def accept(database, character_id, guild_id, *, clock=time):
         local_rules.RuleError: The guild ID or the character's invitation is invalid.
     """
     require(type(guild_id) is int and 0 < guild_id < 2**63, "invalid_guild_id", 400)
-    changed = database.execute("""
+    changed = database.execute(
+        """
         UPDATE local_guild_relationships SET accepted = 1, membership_id = ?, accepted_at = ?
         WHERE guild_id = ? AND character_id = ? AND accepted = 0
-    """, (secrets.token_hex(16), int(clock()), guild_id, character_id))
+    """,
+        (secrets.token_hex(16), int(clock()), guild_id, character_id),
+    )
     require(changed.rowcount == 1, "guild_invitation_not_found", 404)
 
 
@@ -304,14 +341,18 @@ def invite(database, current, account_id, target):
         local_rules.RuleError: Permission is missing or the role cannot be invited.
     """
     require(current["can_invite"], "guild_invite_permission_required", 403)
-    other = database.execute("SELECT 1 FROM characters WHERE id = ? AND account_id <> ?",
-                             (target, account_id)).fetchone()
+    other = database.execute(
+        "SELECT 1 FROM characters WHERE id = ? AND account_id <> ?", (target, account_id)
+    ).fetchone()
     require(other is not None, "character_not_found", 404)
     require(membership(database, target) is None, "target_already_in_guild")
-    inserted = database.execute("""
+    inserted = database.execute(
+        """
         INSERT INTO local_guild_relationships (guild_id, character_id) VALUES (?, ?)
         ON CONFLICT (guild_id, character_id) DO NOTHING
-    """, (current["id"], target))
+    """,
+        (current["id"], target),
+    )
     require(inserted.rowcount == 1, "guild_invitation_exists")
 
 
@@ -328,26 +369,33 @@ def leave(database, current, character_id):
     """
     guild_id = current["id"]
     if character_id == current["leader_id"]:
-        other = database.execute("""
+        other = database.execute(
+            """
             SELECT 1 FROM local_guild_relationships WHERE guild_id = ? AND accepted = 1 AND character_id <> ?
-        """, (guild_id, character_id)).fetchone()
+        """,
+            (guild_id, character_id),
+        ).fetchone()
         require(other is None, "guild_has_members")
         auctions = database.execute("""
             SELECT 1 FROM sqlite_master WHERE type='table' AND name='lab_auction_event_rewards'
         """).fetchone()
         if auctions:
-            pending = database.execute("""
+            pending = database.execute(
+                """
                 SELECT 1 FROM lab_auction_event_rewards e
                 JOIN lab_auction_bid_lots l ON l.id = e.lot_id
                 WHERE e.guild_id = ? AND l.closed_at IS NULL LIMIT 1
-            """, (guild_id,)).fetchone()
+            """,
+                (guild_id,),
+            ).fetchone()
             require(pending is None, "guild_auction_pending")
         stack = database.execute("SELECT 1 FROM global_guild_storage WHERE guild_id = ? LIMIT 1", (guild_id,))
         require(storage_quantity(database, guild_id) == 0 and stack.fetchone() is None, "guild_storage_not_empty")
         database.execute("DELETE FROM local_guilds WHERE id = ?", (guild_id,))
     else:
-        database.execute("DELETE FROM local_guild_relationships WHERE guild_id = ? AND character_id = ?",
-                         (guild_id, character_id))
+        database.execute(
+            "DELETE FROM local_guild_relationships WHERE guild_id = ? AND character_id = ?", (guild_id, character_id)
+        )
 
 
 def change_relation(database, guild_id, action, target):
@@ -368,24 +416,36 @@ def change_relation(database, guild_id, action, target):
     kind = "conflict" if action in ("declare_conflict", "end_conflict") else "pact"
     if action in ("propose_pact", "declare_conflict"):
         require(guild_id != target, f"guild_{kind}_self_target", 400)
-        require(database.execute("SELECT 1 FROM local_guilds WHERE id = ?", (target,)).fetchone() is not None,
-                "guild_not_found", 404)
+        require(
+            database.execute("SELECT 1 FROM local_guilds WHERE id = ?", (target,)).fetchone() is not None,
+            "guild_not_found",
+            404,
+        )
         pair = tuple(sorted((guild_id, target)))
-        existing = database.execute("""
+        existing = database.execute(
+            """
             SELECT kind FROM local_guild_pacts WHERE first_guild_id = ? AND second_guild_id = ?
-        """, pair).fetchone()
+        """,
+            pair,
+        ).fetchone()
         if existing is not None:
             raise RuleError(f"guild_{existing['kind']}_exists")
         status = "active" if kind == "conflict" else "pending"
-        changed = database.execute("""
+        changed = database.execute(
+            """
             INSERT INTO local_guild_pacts (first_guild_id, second_guild_id, proposed_by, kind, status)
             VALUES (?, ?, ?, ?, ?)
-        """, (*pair, guild_id, kind, status))
+        """,
+            (*pair, guild_id, kind, status),
+        )
     else:
-        pact = database.execute("""
+        pact = database.execute(
+            """
             SELECT proposed_by, status FROM local_guild_pacts
             WHERE id = ? AND kind = ? AND (first_guild_id = ? OR second_guild_id = ?)
-        """, (target, kind, guild_id, guild_id)).fetchone()
+        """,
+            (target, kind, guild_id, guild_id),
+        ).fetchone()
         require(pact is not None, f"guild_{kind}_not_found", 404)
         if action == "accept_pact":
             require(guild_id != pact["proposed_by"], "guild_pact_recipient_required", 403)
@@ -413,9 +473,21 @@ def apply(database, character_id, account_id, body, *, clock=time):
         local_rules.RuleError: An action parameter or membership requirement is invalid.
     """
     action = body.get("action")
-    require(action in ("create", "accept", "invite", "set_invite_permission", "set_withdraw_permission", "leave",
-                       "set_storage_officer", *RELATION_ACTIONS),
-            "invalid_guild_action", 400)
+    require(
+        action
+        in (
+            "create",
+            "accept",
+            "invite",
+            "set_invite_permission",
+            "set_withdraw_permission",
+            "leave",
+            "set_storage_officer",
+            *RELATION_ACTIONS,
+        ),
+        "invalid_guild_action",
+        400,
+    )
     current = membership(database, character_id)
     if action in ("create", "accept"):
         require(current is None, "guild_already_joined")
@@ -423,8 +495,9 @@ def apply(database, character_id, account_id, body, *, clock=time):
             create(database, character_id, body.get("name"), clock=clock)
         else:
             accept(database, character_id, body.get("guild_id"), clock=clock)
-        database.execute("DELETE FROM local_guild_relationships WHERE character_id = ? AND accepted = 0",
-                         (character_id,))
+        database.execute(
+            "DELETE FROM local_guild_relationships WHERE character_id = ? AND accepted = 0", (character_id,)
+        )
         return
 
     require(current is not None, "guild_membership_required")
@@ -449,8 +522,11 @@ def apply(database, character_id, account_id, body, *, clock=time):
         column = f"can_{permission}"
         allowed = body.get("allowed")
         require(type(allowed) is bool, f"invalid_{permission}_permission", 400)
-    changed = database.execute(f"""
+    changed = database.execute(
+        f"""
         UPDATE local_guild_relationships SET {column} = ?
         WHERE guild_id = ? AND character_id = ? AND accepted = 1 AND character_id <> ?
-    """, (allowed, current["id"], target, character_id))
+    """,
+        (allowed, current["id"], target, character_id),
+    )
     require(changed.rowcount == 1, "guild_member_not_found", 404)

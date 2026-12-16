@@ -1,16 +1,17 @@
 """Exercise separate timed story phases across role reconnects."""
 
-from contextlib import ExitStack
-from functools import partial
 import struct
 import unittest
+from contextlib import ExitStack
+from functools import partial
+
+import test_global_game as fixture
+import test_practice_admission as practice_fixture
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_missions import COMPLETED, WAIT_ENTER_COPY_SCENE
-from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.navigation import PoleGrid
-import test_global_game as fixture
-import test_practice_admission as practice_fixture
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class StoryCopyDeadlineTest(unittest.TestCase):
@@ -33,21 +34,49 @@ class StoryCopyDeadlineTest(unittest.TestCase):
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + floor * 2)
         source = Scene(source_id, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
         spawn = (0.75, 2.5, 0.25)
-        trial = Scene(copy_id, spawn, ground=ground, require_ground_contact=True,
-                      exit_to=source_id, environment_id=9, npcs=(SceneNpc(actor, 7717, spawn, 1, 2),))
+        trial = Scene(
+            copy_id,
+            spawn,
+            ground=ground,
+            require_ground_contact=True,
+            exit_to=source_id,
+            environment_id=9,
+            npcs=(SceneNpc(actor, 7717, spawn, 1, 2),),
+        )
         limit = 120
-        quest = {"mission_id": mission_id, "scene_class": source_id, "experience": 5, "silver": 7,
-                 "npc": {"data_id": 7718, "position": list(source.spawn), "radius": 1},
-                 "action": {"copy_scene": {"scene_class": copy_id, "min_level": 1, "profession": 1,
-                                           "excluded_missions": [], "return_position": list(source.spawn),
-                                           "time_limit_seconds": limit,
-                                           "events": [{"story": story}, {"cutscene": cutscene, "npcs": [actor]}]}}}
-        combat = {"attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                               "damage": 5, "radius": 2, "cooldown_ms": 1000}],
-                  "targets": [{"scene_class": copy_id, "server_id": actor, "hp": 5, "experience": 11}]}
-        serve = partial(self.serve, source, extra_scenes=(trial,), quest=quest, combat=combat,
-                        starting_stats=fixture.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, scene_players=True))
+        quest = {
+            "mission_id": mission_id,
+            "scene_class": source_id,
+            "experience": 5,
+            "silver": 7,
+            "npc": {"data_id": 7718, "position": list(source.spawn), "radius": 1},
+            "action": {
+                "copy_scene": {
+                    "scene_class": copy_id,
+                    "min_level": 1,
+                    "profession": 1,
+                    "excluded_missions": [],
+                    "return_position": list(source.spawn),
+                    "time_limit_seconds": limit,
+                    "events": [{"story": story}, {"cutscene": cutscene, "npcs": [actor]}],
+                }
+            },
+        }
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 5, "radius": 2, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": copy_id, "server_id": actor, "hp": 5, "experience": 11}],
+        }
+        serve = partial(
+            self.serve,
+            source,
+            extra_scenes=(trial,),
+            quest=quest,
+            combat=combat,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        )
         mission = integer(1, mission_id)
         now = 1000
 
@@ -81,8 +110,10 @@ class StoryCopyDeadlineTest(unittest.TestCase):
 
         with serve() as (web, game), ExitStack() as stack:
             web.clock = lambda: now
-            left, right = (stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
-                           for key in (fixture.TEST_KEY, fixture.OTHER_KEY))
+            left, right = (
+                stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                for key in (fixture.TEST_KEY, fixture.OTHER_KEY)
+            )
             for role, client in ((1, left), (2, right)):
                 select(client, role, fresh=True)
             enter(left, 1, fresh=True)
@@ -96,8 +127,10 @@ class StoryCopyDeadlineTest(unittest.TestCase):
         now = 1000 + limit
         with serve() as (web, game), ExitStack() as stack:
             web.clock = lambda: now
-            left, right = (stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
-                           for key in (fixture.TEST_KEY, fixture.OTHER_KEY))
+            left, right = (
+                stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                for key in (fixture.TEST_KEY, fixture.OTHER_KEY)
+            )
             expired = select(left, 1)
             self.assertEqual(dict(scalar_fields(expired[11977])), {1: 0, 2: copy_id, 11: 30000})
             self.assertTrue({10870, 11370}.isdisjoint(expired))

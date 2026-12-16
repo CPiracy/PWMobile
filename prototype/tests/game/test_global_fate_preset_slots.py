@@ -1,23 +1,22 @@
 """Verify local Fate preset item ownership and slot persistence."""
 
+import sqlite3
+import unittest
 from contextlib import closing
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
-import unittest
 
 from pwm.game.global_fate_presets import (
     SCHEMA,
     active_preset,
     create_slot_schema,
     create_upgrade_schema,
-    snapshot,
     slots,
+    snapshot,
     update_slot,
     upgrade,
     upgraded,
 )
-
 
 ALLOWED_SLOTS = {0: {7001}, 1: {7001, 7002}}
 
@@ -39,14 +38,17 @@ class FatePresetSlotsTest(unittest.TestCase):
             )
         """)
         self.database.executemany("INSERT INTO global_roles VALUES (?)", ((1,), (2,)))
-        self.database.executemany("INSERT INTO global_bag VALUES (?, ?, ?, ?, 1, ?)", (
-            (10, 1, 0, 7001, 1),
-            (11, 1, 1, 7002, 1),
-            (12, 1, 2, 7001, 2),
-            (13, 1, 3, 7001, 1),
-            (20, 2, 0, 7001, 1),
-            (30, 1, 4, 8000, 3),
-        ))
+        self.database.executemany(
+            "INSERT INTO global_bag VALUES (?, ?, ?, ?, 1, ?)",
+            (
+                (10, 1, 0, 7001, 1),
+                (11, 1, 1, 7002, 1),
+                (12, 1, 2, 7001, 2),
+                (13, 1, 3, 7001, 1),
+                (20, 2, 0, 7001, 1),
+                (30, 1, 4, 8000, 3),
+            ),
+        )
         self.database.execute(SCHEMA)
         create_slot_schema(self.database)
         create_upgrade_schema(self.database)
@@ -105,9 +107,12 @@ class FatePresetSlotsTest(unittest.TestCase):
             self.assertTrue(update_slot(self.database, 1, 0, 0, 10, allowed_slots=ALLOWED_SLOTS))
             self.database.execute("DELETE FROM global_bag WHERE guid = 10")
             self.assertEqual(slots(self.database, 1, allowed_slots=ALLOWED_SLOTS), {})
-            self.assertEqual(self.database.execute(
-                "SELECT COUNT(*) FROM global_fate_preset_slots WHERE character_id = 1"
-            ).fetchone()[0], 0)
+            self.assertEqual(
+                self.database.execute(
+                    "SELECT COUNT(*) FROM global_fate_preset_slots WHERE character_id = 1"
+                ).fetchone()[0],
+                0,
+            )
 
     def test_database_failure_rolls_back_slot_write(self):
         with self.database:
@@ -128,9 +133,7 @@ class FatePresetSlotsTest(unittest.TestCase):
             self.assertFalse(upgrade(self.database, 1, 20, item_ids={7001}, material_id=8000, quantity=2))
             self.assertFalse(upgrade(self.database, 1, 12, item_ids={7001}, material_id=8000, quantity=2))
             self.assertFalse(upgrade(self.database, 1, 2**63, item_ids={7001}, material_id=8000, quantity=2))
-            self.assertEqual(self.database.execute(
-                "SELECT quantity FROM global_bag WHERE guid = 30"
-            ).fetchone()[0], 1)
+            self.assertEqual(self.database.execute("SELECT quantity FROM global_bag WHERE guid = 30").fetchone()[0], 1)
 
         self.database.close()
         self.database = self.enterContext(closing(sqlite3.connect(self.database_path)))
@@ -153,9 +156,7 @@ class FatePresetSlotsTest(unittest.TestCase):
                 """)
                 upgrade(self.database, 1, 10, item_ids={7001}, material_id=8000, quantity=2)
         self.assertFalse(upgraded(self.database, 10))
-        self.assertEqual(self.database.execute(
-            "SELECT quantity FROM global_bag WHERE guid = 30"
-        ).fetchone()[0], 3)
+        self.assertEqual(self.database.execute("SELECT quantity FROM global_bag WHERE guid = 30").fetchone()[0], 3)
 
     def test_ignored_upgrade_write_does_not_consume_material(self):
         with self.database:
@@ -165,9 +166,7 @@ class FatePresetSlotsTest(unittest.TestCase):
             """)
             self.assertFalse(upgrade(self.database, 1, 10, item_ids={7001}, material_id=8000, quantity=2))
         self.assertFalse(upgraded(self.database, 10))
-        self.assertEqual(self.database.execute(
-            "SELECT quantity FROM global_bag WHERE guid = 30"
-        ).fetchone()[0], 3)
+        self.assertEqual(self.database.execute("SELECT quantity FROM global_bag WHERE guid = 30").fetchone()[0], 3)
 
 
 if __name__ == "__main__":

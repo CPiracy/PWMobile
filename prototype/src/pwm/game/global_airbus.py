@@ -1,13 +1,18 @@
 """Board and finish configured AirBus routes in the local Global game server."""
 
-from dataclasses import dataclass
 import struct
+from dataclasses import dataclass
 
 from pwm.game.global_missions import (
-    COMPLETED, MAX_MISSION_ID, TURNED_IN, MissionArea, mission_is_turned_in, mission_stage, parse_area,
+    COMPLETED,
+    MAX_MISSION_ID,
+    TURNED_IN,
+    MissionArea,
+    mission_is_turned_in,
+    mission_stage,
+    parse_area,
 )
 from pwm.protocol.global_wire import integer, real, scalar_fields
-
 
 BEGIN_AIRBUS = 12343
 AIRBUS_DATA = 11348
@@ -65,8 +70,10 @@ class BoardingPoint:
     def available(self, database, role_id):
         return (
             (self.create_mission is None or mission_stage(database, role_id, self.create_mission) is not None)
-            and (self.remove_mission is None
-                 or mission_stage(database, role_id, self.remove_mission) not in (COMPLETED, TURNED_IN))
+            and (
+                self.remove_mission is None
+                or mission_stage(database, role_id, self.remove_mission) not in (COMPLETED, TURNED_IN)
+            )
             and any(mission_is_turned_in(database, role_id, mission_id) for mission_id in self.unlock_missions)
         )
 
@@ -109,10 +116,7 @@ def parse_airbus(config, scenes, missions, *, admission_scenes=()):
         if not isinstance(unlock, list) or not unlock:
             raise ValueError("AirBus boarding requires unlock missions")
         gates = [mission_id for mission_id in (create, remove) if mission_id is not None]
-        if any(
-            type(mission_id) is not int or not 1 <= mission_id <= MAX_MISSION_ID
-            for mission_id in unlock + gates
-        ):
+        if any(type(mission_id) is not int or not 1 <= mission_id <= MAX_MISSION_ID for mission_id in unlock + gates):
             raise ValueError("Invalid AirBus mission IDs")
         if (create is not None and create not in missions) or not any(mission_id in missions for mission_id in unlock):
             raise ValueError("AirBus boarding requires its creation mission and at least one configured unlock mission")
@@ -122,21 +126,29 @@ def parse_airbus(config, scenes, missions, *, admission_scenes=()):
         arrival = None
         if "arrival" in row:
             settings = row["arrival"]
-            if (not isinstance(settings, dict)
-                    or settings.keys() != {"position", "radius", "last_index", "min_travel_ms"}
-                    or not all(type(settings[key]) is int and 0 < settings[key] <= MAX_LINE_ID
-                               for key in ("last_index", "min_travel_ms"))):
+            if (
+                not isinstance(settings, dict)
+                or settings.keys() != {"position", "radius", "last_index", "min_travel_ms"}
+                or not all(
+                    type(settings[key]) is int and 0 < settings[key] <= MAX_LINE_ID
+                    for key in ("last_index", "min_travel_ms")
+                )
+            ):
                 raise ValueError("An AirBus arrival requires an endpoint, a last index and a minimum duration")
             area = parse_area(settings["position"], settings["radius"])
             profile = scenes[transfer.scene_class if transfer is not None else scene]
             if not profile.accepts_saved_position(area.position, profile.ground_profile):
                 raise ValueError("An AirBus arrival requires a saved position in the final scene")
             arrival = AirBusArrival(area, settings["last_index"], settings["min_travel_ms"])
-        if transfer is not None and (arrival is None or transfer.next_index >= arrival.last_index
-                                     or transfer.min_travel_ms > arrival.min_travel_ms):
+        if transfer is not None and (
+            arrival is None
+            or transfer.next_index >= arrival.last_index
+            or transfer.min_travel_ms > arrival.min_travel_ms
+        ):
             raise ValueError("An AirBus transfer must precede a configured arrival")
-        point = BoardingPoint(parse_area(row["position"], row["radius"]), create, remove, frozenset(unlock),
-                              arrival, transfer)
+        point = BoardingPoint(
+            parse_area(row["position"], row["radius"]), create, remove, frozenset(unlock), arrival, transfer
+        )
         routes.setdefault((scene, line), []).append(point)
     return routes
 
@@ -157,14 +169,24 @@ def parse_airbus_transfer(settings, source_scene, scenes, admission_scenes):
         ValueError: The boundary or its destination is invalid.
     """
     fields = {"scene_class", "position", "checkpoint_position", "radius", "next_index", "min_travel_ms"}
-    if (not isinstance(settings, dict) or settings.keys() != fields
-            or not all(type(settings[key]) is int and 0 < settings[key] <= MAX_LINE_ID
-                       for key in ("scene_class", "next_index", "min_travel_ms"))):
+    if (
+        not isinstance(settings, dict)
+        or settings.keys() != fields
+        or not all(
+            type(settings[key]) is int and 0 < settings[key] <= MAX_LINE_ID
+            for key in ("scene_class", "next_index", "min_travel_ms")
+        )
+    ):
         raise ValueError("An AirBus transfer requires a destination and one timed checkpoint")
     scene_class = settings["scene_class"]
     profile = scenes.get(scene_class)
-    if (profile is None or scene_class == source_scene or scene_class in admission_scenes
-            or profile.exit_to is not None or profile.copy_deadline is not None):
+    if (
+        profile is None
+        or scene_class == source_scene
+        or scene_class in admission_scenes
+        or profile.exit_to is not None
+        or profile.copy_deadline is not None
+    ):
         raise ValueError("An AirBus transfer requires a different scene without a separate admission")
     source = parse_area(settings["checkpoint_position"], settings["radius"])
     destination = parse_area(settings["position"], settings["radius"])
@@ -259,5 +281,10 @@ def airbus_message(role_id, line_id, position):
         The outgoing AirBus state body.
     """
     active = line_id >= 0
-    return (integer(1, role_id) + integer(2, int(active)) + integer(3, line_id) + integer(4, 0 if active else -1)
-            + b"".join(real(tag, value) for tag, value in enumerate(position, 5)))
+    return (
+        integer(1, role_id)
+        + integer(2, int(active))
+        + integer(3, line_id)
+        + integer(4, 0 if active else -1)
+        + b"".join(real(tag, value) for tag, value in enumerate(position, 5))
+    )

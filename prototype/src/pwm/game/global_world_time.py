@@ -1,6 +1,5 @@
 """Shared reset boundary for world quotas without a profile-specific calendar."""
 
-
 DAY_START_HOUR = 4
 UTC_OFFSET_MINUTES = 0
 DAY_SECONDS = 86400

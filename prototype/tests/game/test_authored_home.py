@@ -1,20 +1,19 @@
 """Verify an authored personal home over the local TCP service."""
 
-from contextlib import closing
-from functools import partial
 import json
 import sqlite3
-from struct import unpack
 import unittest
+from contextlib import closing
+from functools import partial
+from struct import unpack
 from unittest.mock import patch
 
-from pwm.game.global_game import GlobalGameServer, Scene, load_scene
-from pwm.game import global_homestead
-from pwm.protocol.global_wire import blob, integer, real, scalar_fields
-from pwm.game import local_campaign
-from protocol.examples import example_body
 import test_global_game as game_tests
+from protocol.examples import example_body
 
+from pwm.game import global_homestead, local_campaign
+from pwm.game.global_game import GlobalGameServer, Scene, load_scene
+from pwm.protocol.global_wire import blob, integer, real, scalar_fields
 
 START = Scene(732401, (21.0, 5.0, 36.0))
 HOME = Scene(732402, (11.0, 7.0, 81.0), exit_to=START.class_id)
@@ -41,7 +40,12 @@ class AuthoredHomeTest(unittest.TestCase):
         campaign = local_campaign.Campaign(0)
         campaign.data["plot"] = {"objects": [{"kind": "waypost", "cell": [1, 1], "level": 2}]}
         layout = global_homestead.home_layout_message(
-            home, owner, campaign, HOME.spawn, home_stats=global_homestead.HomeStats(1, 66, 32, 0), master_name="Лис",
+            home,
+            owner,
+            campaign,
+            HOME.spawn,
+            home_stats=global_homestead.HomeStats(1, 66, 32, 0),
+            master_name="Лис",
         )
         layout += global_homestead.home_furniture_ownership({247: 1})
         self.assertEqual(layout, example_body(12510, "waypost"))
@@ -49,7 +53,10 @@ class AuthoredHomeTest(unittest.TestCase):
     def test_home_stats_are_optional_and_reject_invalid_values(self):
         """Keep the default home snapshot unchanged and validate UI fixture values."""
         payload = global_homestead.home_layout_message(
-            1, 2, local_campaign.Campaign(0), HOME.spawn,
+            1,
+            2,
+            local_campaign.Campaign(0),
+            HOME.spawn,
         )
         self.assertFalse({8, 9, 10, 11} & {tag for tag, _ in scalar_fields(payload)})
         for stats in (
@@ -63,9 +70,13 @@ class AuthoredHomeTest(unittest.TestCase):
 
     def test_home_grid_origin_requires_a_finite_three_coordinate_position(self):
         """Reject malformed editor-grid anchors at profile construction."""
-        for origin in ((1.0, 2.0), (1.0, 2.0, float("nan")),
-                       (1.0, 2.0, float("inf")), (True, 2.0, 3.0),
-                       (0.0, 0.0, 1e7 + 1)):
+        for origin in (
+            (1.0, 2.0),
+            (1.0, 2.0, float("nan")),
+            (1.0, 2.0, float("inf")),
+            (True, 2.0, 3.0),
+            (0.0, 0.0, 1e7 + 1),
+        ):
             with self.subTest(origin=origin), self.assertRaises(ValueError):
                 Scene(HOME.class_id, HOME.spawn, home_grid_origin=origin)
 
@@ -222,8 +233,10 @@ class AuthoredHomeTest(unittest.TestCase):
                     owners.append(role)
             with closing(game.world.connect()) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_personal_homes").fetchone()[0], 0)
-                database.executemany("UPDATE global_role_stats SET level = ? WHERE character_id = ?",
-                                     ((MIN_LEVEL, role) for role in owners))
+                database.executemany(
+                    "UPDATE global_role_stats SET level = ? WHERE character_id = ?",
+                    ((MIN_LEVEL, role) for role in owners),
+                )
 
             _, first_ticket = self.ticket(web, keys[0])
             _, second_ticket = self.ticket(web, keys[1])
@@ -271,8 +284,9 @@ class AuthoredHomeTest(unittest.TestCase):
 
     def test_guest_enters_an_allowed_home_and_cannot_restore_a_revoked_visit(self):
         """Use the authored plot permission for entry and recheck it on login."""
-        home_scene = Scene(HOME.class_id, HOME_WORLD_POSITION, exit_to=START.class_id,
-                           home_grid_origin=HOME_GRID_ORIGIN)
+        home_scene = Scene(
+            HOME.class_id, HOME_WORLD_POSITION, exit_to=START.class_id, home_grid_origin=HOME_GRID_ORIGIN
+        )
         factory = partial(GlobalGameServer, home_scene=home_scene, home_min_level=1)
         serve = partial(self.serve, START, game_factory=factory)
         guest_key, host_key = game_tests.OTHER_KEY, game_tests.TEST_KEY
@@ -291,15 +305,20 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.acknowledge(client)
             with closing(game.world.connect()) as database, database:
                 campaign = local_campaign.load(database, roles[1], int(game.world.clock()))
-                campaign.data["plot"] = {"objects": [
-                    {"kind": "waypost", "cell": [0, 0], "level": 2},
-                ]}
+                campaign.data["plot"] = {
+                    "objects": [
+                        {"kind": "waypost", "cell": [0, 0], "level": 2},
+                    ]
+                }
                 local_campaign.save(database, roles[1], campaign)
 
         guest, host = roles
         guest_guid, host_guid = home_guids
-        for stage, expected, instance in (("grant", START, START.instance), ("restore", HOME, host),
-                                          ("revoked", START, START.instance)):
+        for stage, expected, instance in (
+            ("grant", START, START.instance),
+            ("restore", HOME, host),
+            ("revoked", START, START.instance),
+        ):
             with self.subTest(stage=stage), serve() as (web, game):
                 host_token, _ = self.ticket(web, host_key)
                 _, guest_ticket = self.ticket(web, guest_key)
@@ -311,11 +330,17 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: guest})
                     self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 1})
                     self.assertEqual(self.assigned_home(client, guest), guest_guid)
-                    self.expect_scene(client, guest, expected, instance=instance,
-                                      position=HOME_WORLD_POSITION if expected is HOME else None)
+                    self.expect_scene(
+                        client,
+                        guest,
+                        expected,
+                        instance=instance,
+                        position=HOME_WORLD_POSITION if expected is HOME else None,
+                    )
                     if expected is HOME:
-                        layout = self.expect_home_layout(client, host_guid, host, acknowledge=True,
-                                                         owner_name="PaintedHeron")
+                        layout = self.expect_home_layout(
+                            client, host_guid, host, acknowledge=True, owner_name="PaintedHeron"
+                        )
                         self.assertEqual(list(layout.values()), [HOME_GRID_ORIGIN])
                     else:
                         self.acknowledge(client)
@@ -327,8 +352,9 @@ class AuthoredHomeTest(unittest.TestCase):
                         self.set_guest_access(web, host_token, host, guest, allowed=True)
                         client.send(11866, integer(1, host_guid))
                         self.expect_scene(client, guest, home_scene, instance=host, position=HOME_WORLD_POSITION)
-                        layout = self.expect_home_layout(client, host_guid, host, acknowledge=True,
-                                                         owner_name="PaintedHeron")
+                        layout = self.expect_home_layout(
+                            client, host_guid, host, acknowledge=True, owner_name="PaintedHeron"
+                        )
                         self.assertEqual(list(layout.values()), [HOME_GRID_ORIGIN])
 
     def set_guest_access(self, web, token, host, guest, *, allowed):
@@ -344,8 +370,12 @@ class AuthoredHomeTest(unittest.TestCase):
         body = {"character_id": host, "locale": "EN"}
         status, response = game_tests.request(web.server_port, "POST", "/world/enter", token, body)
         self.assertEqual(status, 200, response)
-        body = {"character_id": host, "request_id": str(allowed), "action": "plot_guest",
-                "target": {"role_id": guest, "allowed": allowed}}
+        body = {
+            "character_id": host,
+            "request_id": str(allowed),
+            "action": "plot_guest",
+            "target": {"role_id": guest, "allowed": allowed},
+        }
         status, response = game_tests.request(web.server_port, "POST", "/world/action", token, body)
         self.assertEqual(status, 200, response)
 
@@ -353,20 +383,30 @@ class AuthoredHomeTest(unittest.TestCase):
         """Debit the owner only once and publish the replacement function before the receipt."""
         old_guid, new_guid = 2**32 + 17, 2**32 + 18
         profile = self.directory / "home.json"
-        profile.write_text(json.dumps({
-            "class_id": HOME.class_id, "spawn": HOME_WORLD_POSITION, "exit_to": START.class_id,
-            "home_grid_origin": HOME_GRID_ORIGIN,
-            "home_function_upgrade": {
-                "old_guid": old_guid, "old_config_id": 601, "new_guid": new_guid, "new_config_id": 602,
-                "material_id": 734001, "quantity": 2,
-            },
-            "home_stats": {"level": 1, "plant": 180, "tame": 180, "mining": 180},
-        }), encoding="utf-8")
+        profile.write_text(
+            json.dumps(
+                {
+                    "class_id": HOME.class_id,
+                    "spawn": HOME_WORLD_POSITION,
+                    "exit_to": START.class_id,
+                    "home_grid_origin": HOME_GRID_ORIGIN,
+                    "home_function_upgrade": {
+                        "old_guid": old_guid,
+                        "old_config_id": 601,
+                        "new_guid": new_guid,
+                        "new_config_id": 602,
+                        "material_id": 734001,
+                        "quantity": 2,
+                    },
+                    "home_stats": {"level": 1, "plant": 180, "tame": 180, "mining": 180},
+                }
+            ),
+            encoding="utf-8",
+        )
         factory = partial(GlobalGameServer, home_scene=load_scene(profile), home_min_level=1)
         config = {587: 0, 824: 1, 825: 1}
         bag = {"slots": 2, "items": {"734001": {"max_stack": 10, "bound": True}}}
-        serve = partial(self.serve, START, game_factory=factory, bag=bag,
-                        starting_stats=game_tests.LAB_STARTING_STATS)
+        serve = partial(self.serve, START, game_factory=factory, bag=bag, starting_stats=game_tests.LAB_STARTING_STATS)
 
         with serve() as (web, game):
             with closing(web.connect()) as db, db:
@@ -387,9 +427,11 @@ class AuthoredHomeTest(unittest.TestCase):
                 home, guest_home = homes
                 with closing(game.world.connect()) as database:
                     layout = local_campaign.load(database, owner_id, int(game.world.clock()))
-                    layout.data["plot"] = {"objects": [
-                        {"kind": "waypost", "cell": [1, 2], "level": 2},
-                    ]}
+                    layout.data["plot"] = {
+                        "objects": [
+                            {"kind": "waypost", "cell": [1, 2], "level": 2},
+                        ]
+                    }
                     local_campaign.save(database, owner_id, layout)
                 request = example_body(10984, "selected_hue_house_example")
                 self.assertEqual(request, integer(1, home) + integer(2, old_guid))
@@ -400,10 +442,17 @@ class AuthoredHomeTest(unittest.TestCase):
                 for client, role in ((owner, owner_id), (guest, guest_id)):
                     client.send(11866, integer(1, home))
                     self.expect_scene(client, role, HOME, instance=owner_id)
-                    self.expect_home_function(client, home, owner_id, old_guid, 601, entering=True,
-                                              stats={8: 1, 9: 180, 10: 180, 11: 180},
-                                              expected_layout=[(241.0, 300.0, 226.0)],
-                                              expected_master_name="CedarSmith")
+                    self.expect_home_function(
+                        client,
+                        home,
+                        owner_id,
+                        old_guid,
+                        601,
+                        entering=True,
+                        stats={8: 1, 9: 180, 10: 180, 11: 180},
+                        expected_layout=[(241.0, 300.0, 226.0)],
+                        expected_master_name="CedarSmith",
+                    )
 
                 self.assertTrue(game.grant_item("second", guest_id, 734001, 4))
                 self.take(guest, 10408)
@@ -416,8 +465,11 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.assertTrue(game.grant_item("local", owner_id, 734001, 3))
                 self.take(owner, 10408)
 
-                for invalid in (integer(1, home + 1) + integer(2, old_guid),
-                                integer(1, home) + integer(2, new_guid), request + integer(2, old_guid)):
+                for invalid in (
+                    integer(1, home + 1) + integer(2, old_guid),
+                    integer(1, home) + integer(2, new_guid),
+                    request + integer(2, old_guid),
+                ):
                     owner.send(10984, invalid)
                     self.flush_commands(owner)
 
@@ -429,46 +481,94 @@ class AuthoredHomeTest(unittest.TestCase):
                     owner.send(10984, request)
                     self.flush_commands(owner)
                     database.execute("DROP TRIGGER reject_home_upgrade")
-                    self.assertEqual(list(map(tuple, database.execute("""
+                    self.assertEqual(
+                        list(
+                            map(
+                                tuple,
+                                database.execute("""
                         SELECT character_id, quantity FROM global_bag ORDER BY character_id
-                    """))), [(owner_id, 4), (guest_id, 4)])
+                    """),
+                            )
+                        ),
+                        [(owner_id, 4), (guest_id, 4)],
+                    )
 
                 owner.send(10984, request)
-                self.expect_home_function(owner, home, owner_id, new_guid, 602,
-                                          stats={8: 1, 9: 180, 10: 180, 11: 180},
-                                          expected_layout=[(241.0, 300.0, 226.0)],
-                                          expected_master_name="CedarSmith")
+                self.expect_home_function(
+                    owner,
+                    home,
+                    owner_id,
+                    new_guid,
+                    602,
+                    stats={8: 1, 9: 180, 10: 180, 11: 180},
+                    expected_layout=[(241.0, 300.0, 226.0)],
+                    expected_master_name="CedarSmith",
+                )
                 self.assertEqual(self.take_body(owner, 12966), example_body(12966, "hue_house_levelup_example"))
                 item = dict(scalar_fields(self.take(owner, 10408)[3]))
                 self.assertEqual((item[1], item[4]), (734001, 2))
-                self.expect_home_function(guest, home, owner_id, new_guid, 602,
-                                          stats={8: 1, 9: 180, 10: 180, 11: 180},
-                                          expected_layout=[(241.0, 300.0, 226.0)],
-                                          expected_master_name="CedarSmith")
+                self.expect_home_function(
+                    guest,
+                    home,
+                    owner_id,
+                    new_guid,
+                    602,
+                    stats={8: 1, 9: 180, 10: 180, 11: 180},
+                    expected_layout=[(241.0, 300.0, 226.0)],
+                    expected_master_name="CedarSmith",
+                )
                 owner.send(10984, request)
                 self.flush_commands(owner)
 
         with serve() as (web, game):
-            for key, role, own_home in ((game_tests.TEST_KEY, owner_id, home),
-                                        (game_tests.OTHER_KEY, guest_id, guest_home)):
+            for key, role, own_home in (
+                (game_tests.TEST_KEY, owner_id, home),
+                (game_tests.OTHER_KEY, guest_id, guest_home),
+            ):
                 _, ticket = self.ticket(web, key)
                 with self.connect(game, ticket) as client:
                     self.select(client, role, config=config)
                     self.assertEqual(self.assigned_home(client, role), own_home)
                     self.expect_scene(client, role, HOME, instance=owner_id)
-                    self.expect_home_function(client, home, owner_id, new_guid, 602, entering=True,
-                                              stats={8: 1, 9: 180, 10: 180, 11: 180},
-                                              expected_layout=[(241.0, 300.0, 226.0)],
-                                              expected_master_name="CedarSmith")
+                    self.expect_home_function(
+                        client,
+                        home,
+                        owner_id,
+                        new_guid,
+                        602,
+                        entering=True,
+                        stats={8: 1, 9: 180, 10: 180, 11: 180},
+                        expected_layout=[(241.0, 300.0, 226.0)],
+                        expected_master_name="CedarSmith",
+                    )
                     client.send(10984, request)
                     self.flush_commands(client)
             with closing(game.world.connect()) as database:
-                self.assertEqual(list(map(tuple, database.execute("""
+                self.assertEqual(
+                    list(
+                        map(
+                            tuple,
+                            database.execute("""
                     SELECT character_id, quantity FROM global_bag ORDER BY character_id
-                """))), [(owner_id, 2), (guest_id, 4)])
+                """),
+                        )
+                    ),
+                    [(owner_id, 2), (guest_id, 4)],
+                )
 
-    def expect_home_function(self, client, home, owner_id, guid, config_id, *, entering=False, stats=None,
-                             expected_layout=None, expected_master_name=None):
+    def expect_home_function(
+        self,
+        client,
+        home,
+        owner_id,
+        guid,
+        config_id,
+        *,
+        entering=False,
+        stats=None,
+        expected_layout=None,
+        expected_master_name=None,
+    ):
         """Read the authored function list and optionally complete scene entry.
 
         Args:
@@ -486,8 +586,9 @@ class AuthoredHomeTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             client.send(1)
         snapshot = self.take(client, 12510, repeated=True)
-        self.assertEqual([dict(scalar_fields(body)) for field, body in snapshot if field == 64],
-                         [{1: guid, 2: config_id}])
+        self.assertEqual(
+            [dict(scalar_fields(body)) for field, body in snapshot if field == 64], [{1: guid, 2: config_id}]
+        )
         self.assertEqual(dict(snapshot)[66], 1)
         self.assertEqual([dict(snapshot)[field] for field in (1, 2, 3)], [2, home, owner_id])
         if expected_master_name is not None:
@@ -509,8 +610,13 @@ class AuthoredHomeTest(unittest.TestCase):
 
     def test_owner_opens_decoration_and_places_one_configured_furniture(self):
         """Save the first authored furniture and restore its assigned identity."""
-        decoration = Scene(HOME.class_id, HOME_WORLD_POSITION, exit_to=START.class_id,
-                           home_grid_origin=HOME_GRID_ORIGIN, home_furniture_id=247)
+        decoration = Scene(
+            HOME.class_id,
+            HOME_WORLD_POSITION,
+            exit_to=START.class_id,
+            home_grid_origin=HOME_GRID_ORIGIN,
+            home_furniture_id=247,
+        )
         factory = partial(GlobalGameServer, home_scene=decoration)
         serve = partial(self.serve, START, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
         config = {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8}
@@ -522,8 +628,13 @@ class AuthoredHomeTest(unittest.TestCase):
 
         def placement(home, master, *, item_id=247, guid=0, xyz=(239.9998779296875, 299.99371337890625, 224.0)):
             """Encode one Scene-state furniture entry at the measured preview position."""
-            entry = (integer(1, guid) + integer(2, item_id) + integer(3, 2) + integer(4, 0)
-                     + b"".join(real(tag, value) for tag, value in enumerate(xyz, start=5)))
+            entry = (
+                integer(1, guid)
+                + integer(2, item_id)
+                + integer(3, 2)
+                + integer(4, 0)
+                + b"".join(real(tag, value) for tag, value in enumerate(xyz, start=5))
+            )
             return integer(1, home) + integer(2, master) + integer(3, 2) + blob(4, entry)
 
         def scene_snapshot(client, home, master, *, owned):
@@ -563,8 +674,10 @@ class AuthoredHomeTest(unittest.TestCase):
 
                 request = placement(home, owner)
                 for peer, message, rejected in (
-                    (visitor, 12289, edit_mode(home, owner)), (visitor, 12712, request),
-                    (client, 12712, request), (client, 12289, edit_mode(home + 1, owner)),
+                    (visitor, 12289, edit_mode(home, owner)),
+                    (visitor, 12712, request),
+                    (client, 12712, request),
+                    (client, 12289, edit_mode(home + 1, owner)),
                 ):
                     peer.send(message, rejected)
                     self.flush_commands(peer)
@@ -577,10 +690,13 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.flush_commands(client)
                 client.send(12289, edit_mode(home, owner))
                 self.assertEqual(self.take(client, 12738), {1: home, 2: 1, 3: 1})
-                for rejected in (placement(home, owner, item_id=248), placement(home, owner, guid=999),
-                                 placement(home, owner, xyz=(239, 300, 224)),
-                                 placement(home, owner, xyz=(240, 299.98, 224)),
-                                 placement(home, owner, xyz=(float("nan"), 300, 224))):
+                for rejected in (
+                    placement(home, owner, item_id=248),
+                    placement(home, owner, guid=999),
+                    placement(home, owner, xyz=(239, 300, 224)),
+                    placement(home, owner, xyz=(240, 299.98, 224)),
+                    placement(home, owner, xyz=(float("nan"), 300, 224)),
+                ):
                     client.send(12712, rejected)
                     self.flush_commands(client)
 
@@ -597,7 +713,7 @@ class AuthoredHomeTest(unittest.TestCase):
                     database.execute("DROP TRIGGER reject_furniture_write")
 
                 client.send(12712, example_body(12712, "place_lamp"))
-                building, = scene_snapshot(client, home, owner, owned=1)
+                (building,) = scene_snapshot(client, home, owner, owned=1)
                 self.assertEqual(scene_snapshot(visitor, home, owner, owned=None), [building])
                 values = dict(scalar_fields(building))
                 self.assertGreater(values[1], 0)
@@ -626,8 +742,13 @@ class AuthoredHomeTest(unittest.TestCase):
 
     def test_owner_crafts_redwood_stools_and_restores_workshop_resources(self):
         """Debit all three home resources and restore the granted furniture together."""
-        workshop = Scene(HOME.class_id, (240.0, 300.0, 224.0), exit_to=START.class_id,
-                         home_workshop=True, home_stats={"level": 1, "plant": 66, "tame": 32, "mining": 32})
+        workshop = Scene(
+            HOME.class_id,
+            (240.0, 300.0, 224.0),
+            exit_to=START.class_id,
+            home_workshop=True,
+            home_stats={"level": 1, "plant": 66, "tame": 32, "mining": 32},
+        )
         factory = partial(GlobalGameServer, home_scene=workshop)
         serve = partial(self.serve, START, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
         config = {587: 0, 824: 1, 825: 1, 849: 1, 1698: 1, 1765: 8}
@@ -643,8 +764,10 @@ class AuthoredHomeTest(unittest.TestCase):
             self.assertEqual((selected[1], selected[2], selected[3]), (2, home, owner))
             self.assertEqual(selected[4], b"WorkshopOwner")
             self.assertEqual(tuple(selected[tag] for tag in (8, 9, 10, 11)), (1, *states))
-            self.assertEqual([body for tag, body in fields if tag == 65],
-                             [] if owned is None else [integer(1, 14) + integer(2, owned)])
+            self.assertEqual(
+                [body for tag, body in fields if tag == 65],
+                [] if owned is None else [integer(1, 14) + integer(2, owned)],
+            )
             if owned is None:
                 self.assertNotIn(67, selected)
             else:
@@ -677,10 +800,14 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.assertEqual(self.take(peer, 12432)[1], role)
                     self.flush_commands(peer)
 
-                for peer, rejected in ((visitor, craft(home)), (client, craft(home + 1)),
-                                       (client, craft(home, 999)), (client, craft(home, quantity=0)),
-                                       (client, craft(home, quantity=3)),
-                                       (client, craft(home) + integer(3, 1))):
+                for peer, rejected in (
+                    (visitor, craft(home)),
+                    (client, craft(home + 1)),
+                    (client, craft(home, 999)),
+                    (client, craft(home, quantity=0)),
+                    (client, craft(home, quantity=3)),
+                    (client, craft(home) + integer(3, 1)),
+                ):
                     peer.send(12422, rejected)
                     self.flush_commands(client)
                     self.flush_commands(visitor)
@@ -706,8 +833,15 @@ class AuthoredHomeTest(unittest.TestCase):
 
                 client.send(12289, integer(1, home) + integer(2, 1) + integer(3, owner))
                 self.assertEqual(self.take(client, 12738), {1: home, 2: 1, 3: 1})
-                preview = (integer(1, 0) + integer(2, 14) + integer(3, 2) + integer(4, 0)
-                           + real(5, 240) + real(6, 300) + real(7, 224))
+                preview = (
+                    integer(1, 0)
+                    + integer(2, 14)
+                    + integer(3, 2)
+                    + integer(4, 0)
+                    + real(5, 240)
+                    + real(6, 300)
+                    + real(7, 224)
+                )
                 placement = integer(1, home) + integer(2, owner) + integer(3, 2) + blob(4, preview)
                 client.send(12712, placement)
                 snapshot(client, home, owner, (0, 0, 0), owned=2, placed=1)
@@ -741,10 +875,12 @@ class AuthoredHomeTest(unittest.TestCase):
                     database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (MIN_LEVEL, role))
                     legacy = local_campaign.load(database, role, 0)
                     legacy.data["coins"] = 9
-                    legacy.data["plot"] = {"objects": [
-                        {"kind": "waypost", "cell": [0, 0], "level": 2},
-                        {"kind": "waypost", "cell": [2, 1], "level": 1},
-                    ]}
+                    legacy.data["plot"] = {
+                        "objects": [
+                            {"kind": "waypost", "cell": [0, 0], "level": 2},
+                            {"kind": "waypost", "cell": [2, 1], "level": 1},
+                        ]
+                    }
                     local_campaign.save(database, role, legacy)
 
             token, ticket = self.ticket(web, game_tests.TEST_KEY)
@@ -755,20 +891,33 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.acknowledge(client)
                 client.send(11866, integer(1, home))
                 self.expect_scene(client, role, HOME, instance=role)
-                before = self.expect_home_layout(client, home, role, acknowledge=True,
-                                                 owner_name="MapleArchitect")
+                before = self.expect_home_layout(client, home, role, acknowledge=True, owner_name="MapleArchitect")
                 self.assertEqual(list(before.values()), [(11.0, 7.0, 81.0), (13.0, 7.0, 82.0)])
                 moving, stationary = before
 
                 def move(x, y, z, *, master=role, home_guid=home, object_guid=moving, object_id=732403):
                     """Build the client save message with one Scene-status object."""
-                    item = (integer(1, object_guid) + integer(2, object_id) + integer(3, 2) + integer(4, 0)
-                            + real(5, x) + real(6, y) + real(7, z))
+                    item = (
+                        integer(1, object_guid)
+                        + integer(2, object_id)
+                        + integer(3, 2)
+                        + integer(4, 0)
+                        + real(5, x)
+                        + real(6, y)
+                        + real(7, z)
+                    )
                     return integer(1, home_guid) + integer(2, master) + integer(3, 2) + blob(4, item)
 
-                for refused in (move(12, 7, 82, master=role + 1), move(12, 7, 82, home_guid=home + 1),
-                                move(12, 7, 82, object_guid=999), move(12, 7, 82, object_id=732404),
-                                move(13, 7, 82), move(14, 7, 81), move(12, 8, 82), move(float("nan"), 7, 82)):
+                for refused in (
+                    move(12, 7, 82, master=role + 1),
+                    move(12, 7, 82, home_guid=home + 1),
+                    move(12, 7, 82, object_guid=999),
+                    move(12, 7, 82, object_id=732404),
+                    move(13, 7, 82),
+                    move(14, 7, 81),
+                    move(12, 8, 82),
+                    move(float("nan"), 7, 82),
+                ):
                     client.send(12712, refused)
                     self.flush_commands(client)
 
@@ -777,11 +926,15 @@ class AuthoredHomeTest(unittest.TestCase):
                         CREATE TRIGGER reject_plot_write BEFORE UPDATE ON campaign_state
                         BEGIN SELECT RAISE(ABORT, 'test write failure'); END
                     """)
-                    prior = database.execute("SELECT state FROM campaign_state WHERE character_id = ?", (role,)).fetchone()
+                    prior = database.execute(
+                        "SELECT state FROM campaign_state WHERE character_id = ?", (role,)
+                    ).fetchone()
                     client.send(12712, move(12, 7, 82))
                     self.flush_commands(client)
-                    self.assertEqual(database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
-                                                      (role,)).fetchone(), prior)
+                    self.assertEqual(
+                        database.execute("SELECT state FROM campaign_state WHERE character_id = ?", (role,)).fetchone(),
+                        prior,
+                    )
                     database.execute("DROP TRIGGER reject_plot_write")
 
                 request = move(12, 7, 82)
@@ -791,14 +944,19 @@ class AuthoredHomeTest(unittest.TestCase):
                 client.send(12712, move(12, 7, 82))
                 self.flush_commands(client)
 
-            status, _ = game_tests.request(web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"})
+            status, _ = game_tests.request(
+                web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+            )
             self.assertEqual(status, 200)
             status, plot = game_tests.request(web.server_port, "GET", f"/world/plots/{role}", token)
             self.assertEqual(status, 200)
-            self.assertEqual(plot["objects"], [
-                {"kind": "waypost", "cell": [1, 1], "level": 2},
-                {"kind": "waypost", "cell": [2, 1], "level": 1},
-            ])
+            self.assertEqual(
+                plot["objects"],
+                [
+                    {"kind": "waypost", "cell": [1, 1], "level": 2},
+                    {"kind": "waypost", "cell": [2, 1], "level": 1},
+                ],
+            )
             with closing(game.world.connect()) as database:
                 self.assertEqual(local_campaign.load(database, role, 0).data["coins"], 9)
 
@@ -808,32 +966,51 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.select(client, role)
                 self.assertEqual(self.assigned_home(client, role), home)
                 self.expect_scene(client, role, HOME, instance=role)
-                self.assertEqual(self.expect_home_layout(client, home, role, acknowledge=True,
-                                                         owner_name="MapleArchitect"),
-                                 {moving: (12.0, 7.0, 82.0), stationary: before[stationary]})
+                self.assertEqual(
+                    self.expect_home_layout(client, home, role, acknowledge=True, owner_name="MapleArchitect"),
+                    {moving: (12.0, 7.0, 82.0), stationary: before[stationary]},
+                )
 
-                status, _ = game_tests.request(web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"})
+                status, _ = game_tests.request(
+                    web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+                )
                 self.assertEqual(status, 200)
                 with patch.dict(local_campaign.CONTENT["plot"], {"allow_remove": True}):
                     for action in ("plot_remove", "plot_place"):
-                        status, _ = game_tests.request(web.server_port, "POST", "/world/action", token, {
-                            "character_id": role, "request_id": action, "action": action,
-                            "target": {"kind": "waypost", "cell": [1, 1]},
-                        })
+                        status, _ = game_tests.request(
+                            web.server_port,
+                            "POST",
+                            "/world/action",
+                            token,
+                            {
+                                "character_id": role,
+                                "request_id": action,
+                                "action": action,
+                                "target": {"kind": "waypost", "cell": [1, 1]},
+                            },
+                        )
                         self.assertEqual(status, 200)
                 client.send(12712, move(11, 7, 81))
                 self.flush_commands(client)
                 status, replacement = game_tests.request(web.server_port, "GET", f"/world/plots/{role}", token)
                 self.assertEqual(status, 200)
-                self.assertCountEqual(replacement["objects"], [
-                    {"kind": "waypost", "cell": [1, 1], "level": 1},
-                    {"kind": "waypost", "cell": [2, 1], "level": 1},
-                ])
+                self.assertCountEqual(
+                    replacement["objects"],
+                    [
+                        {"kind": "waypost", "cell": [1, 1], "level": 1},
+                        {"kind": "waypost", "cell": [2, 1], "level": 1},
+                    ],
+                )
 
     def test_owner_moves_owned_furniture_with_native_fractional_ground_height(self):
         """Accept the native editor's small Y drift and notify the active visitor."""
-        decoration = Scene(HOME.class_id, HOME_WORLD_POSITION, exit_to=START.class_id,
-                           home_grid_origin=HOME_GRID_ORIGIN, home_furniture_id=247)
+        decoration = Scene(
+            HOME.class_id,
+            HOME_WORLD_POSITION,
+            exit_to=START.class_id,
+            home_grid_origin=HOME_GRID_ORIGIN,
+            home_furniture_id=247,
+        )
         factory = partial(GlobalGameServer, home_scene=decoration)
         serve = partial(self.serve, START, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
 
@@ -862,8 +1039,9 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.acknowledge(visitor)
             with closing(game.world.connect()) as database:
                 campaign = local_campaign.load(database, owner, 0)
-                campaign.data["plot"] = {"objects": [{"kind": "furniture", "furniture_id": 247,
-                                                        "cell": [0, 0], "level": 1, "guid": 1}]}
+                campaign.data["plot"] = {
+                    "objects": [{"kind": "furniture", "furniture_id": 247, "cell": [0, 0], "level": 1, "guid": 1}]
+                }
                 local_campaign.save(database, owner, campaign)
             self.set_guest_access(web, owner_token, owner, guest, allowed=True)
             _, owner_ticket = self.ticket(web, game_tests.TEST_KEY)
@@ -884,19 +1062,30 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.expect_scene(visitor, guest, decoration, instance=owner)
                 visitor.send(10276, integer(1, 1))
                 layout = self.take(visitor, 12510, repeated=True)
-                elements = [dict(scalar_fields(value, wire_types={1: 0, 2: 0, 3: 0,
-                                                                   4: 5, 5: 5, 6: 5}))
-                            for tag, value in layout if tag == 20]
+                elements = [
+                    dict(scalar_fields(value, wire_types={1: 0, 2: 0, 3: 0, 4: 5, 5: 5, 6: 5}))
+                    for tag, value in layout
+                    if tag == 20
+                ]
                 self.assertEqual([(element[1], element[2], element[3]) for element in elements], [(1, 247, 0)])
-                self.assertEqual([tuple(unpack("<f", element[tag])[0] for tag in (4, 5, 6))
-                                  for element in elements], [(240.0, 300.0, 224.0)])
+                self.assertEqual(
+                    [tuple(unpack("<f", element[tag])[0] for tag in (4, 5, 6)) for element in elements],
+                    [(240.0, 300.0, 224.0)],
+                )
                 self.assertEqual(self.take(visitor, 12432)[1], guest)
                 self.flush_commands(visitor)
 
                 def move(x=241.0, y=299.993713, z=224.0, *, guid=1, item_id=247):
                     """Encode a native Move for the existing placed lamp."""
-                    item = (integer(1, guid) + integer(2, item_id) + integer(3, 2) + integer(4, 0)
-                            + real(5, x) + real(6, y) + real(7, z))
+                    item = (
+                        integer(1, guid)
+                        + integer(2, item_id)
+                        + integer(3, 2)
+                        + integer(4, 0)
+                        + real(5, x)
+                        + real(6, y)
+                        + real(7, z)
+                    )
                     return integer(1, home) + integer(2, owner) + integer(3, 2) + blob(4, item)
 
                 for refused in (move(item_id=248), move(y=299.98), move(x=float("nan"))):
@@ -914,8 +1103,9 @@ class AuthoredHomeTest(unittest.TestCase):
 
             with closing(game.world.connect()) as database:
                 saved = local_campaign.load(database, owner, 0).data["plot"]["objects"]
-                self.assertEqual(saved, [{"kind": "furniture", "furniture_id": 247,
-                                          "cell": [1, 0], "level": 1, "guid": 1}])
+                self.assertEqual(
+                    saved, [{"kind": "furniture", "furniture_id": 247, "cell": [1, 0], "level": 1, "guid": 1}]
+                )
 
     def expect_home_layout(self, client, home, role, *, acknowledge=False, owner_name=None):
         """Decode the native scene home synchronization and its placed elements.

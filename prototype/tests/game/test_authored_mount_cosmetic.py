@@ -1,35 +1,43 @@
 """Verify timed appearances in a standalone authored profile."""
 
+import sqlite3
+import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from threading import RLock
 from time import monotonic
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, call, patch
 
+from pwm.api.local_world import LocalWorldServer
 from pwm.game.global_game import GameHandler, GlobalGameServer, Scene
 from pwm.game.global_inventory import UPDATE_ITEM, parse_bag
 from pwm.game.global_mount_skins import (
-    FASHION_ADD, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA, NO_MOUNT, MountSkin,
-    collect_mount_skin, mount_collected, mount_data,
+    FASHION_ADD,
+    FASHION_SYNC,
+    MOUNT_COLLECTED_FLAG,
+    MOUNT_DATA,
+    NO_MOUNT,
+    MountSkin,
+    collect_mount_skin,
+    mount_collected,
+    mount_data,
 )
 from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.api.local_world import LocalWorldServer
-
 
 ITEM_ID = 700101
 FASHION_ID = 710101
 DURATION = 37
 BAG = {
     "slots": 2,
-    "items": {str(ITEM_ID): {
-        "max_stack": 2,
-        "bound": True,
-        "mount_skin": {"fashion_id": FASHION_ID, "color_id": 12, "duration_seconds": DURATION},
-    }},
+    "items": {
+        str(ITEM_ID): {
+            "max_stack": 2,
+            "bound": True,
+            "mount_skin": {"fashion_id": FASHION_ID, "color_id": 12, "duration_seconds": DURATION},
+        }
+    },
 }
 
 
@@ -46,11 +54,19 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
         Yields:
             Game service connected to the test's persistent database.
         """
-        with LocalWorldServer(self.database, port=0, accounts={"local": "synthetic-local-cosmetic-fixture-key"}) as world:
+        with LocalWorldServer(
+            self.database, port=0, accounts={"local": "synthetic-local-cosmetic-fixture-key"}
+        ) as world:
             world.clock = self.clock
             stats = {"4:0": {"max_hp": 20, "max_mp": 10, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}}
-            with GlobalGameServer(world, 0, Scene(731, (1.0, 2.0, 3.0), mount_min_level=1),
-                                  send_mask=b"local-test", bag=BAG, starting_stats=stats) as game:
+            with GlobalGameServer(
+                world,
+                0,
+                Scene(731, (1.0, 2.0, 3.0), mount_min_level=1),
+                send_mask=b"local-test",
+                bag=BAG,
+                starting_stats=stats,
+            ) as game:
                 yield game
 
     def handler(self, game, role_id):
@@ -68,8 +84,9 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
         handler.role_id = role_id
         handler.request = object()
         handler.token = "cosmetic-test-session"
-        handler.account = SimpleNamespace(id="local", lock=RLock(), game_socket=handler.request,
-                                          token=handler.token, deadline=monotonic() + 60)
+        handler.account = SimpleNamespace(
+            id="local", lock=RLock(), game_socket=handler.request, token=handler.token, deadline=monotonic() + 60
+        )
         handler.scene_acknowledged = True
         handler.scene = game.scene
         handler.scene_player = None
@@ -116,8 +133,9 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
             handler.use_bag_item(use)
             handler.reply.assert_not_called()
             with closing(game.world.connect()) as database:
-                self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,))
-                                 .fetchone()[0], 1)
+                self.assertEqual(
+                    database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,)).fetchone()[0], 1
+                )
 
         with self.game() as game:
             self.clock.return_value = expires - 1
@@ -169,8 +187,9 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
             self.clock.return_value = expires
             handler.periodic_update()
             game.connections.clear()
-            peer.write_reply.assert_called_once_with(MOUNT_DATA, mount_data(role), expected_player=peer.scene_player,
-                                                     visible_player=handler.scene_player)
+            peer.write_reply.assert_called_once_with(
+                MOUNT_DATA, mount_data(role), expected_player=peer.scene_player, visible_player=handler.scene_player
+            )
             stranger.write_reply.assert_not_called()
             self.assertIsNone(handler.selected_mount_skin)
             handler.reply.assert_any_call(MOUNT_DATA, mount_data(role))
@@ -206,8 +225,9 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
             handler.reply.assert_not_called()
             with closing(game.world.connect()) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mount_skins").fetchone()[0], 0)
-                self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,))
-                                 .fetchone()[0], 1)
+                self.assertEqual(
+                    database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,)).fetchone()[0], 1
+                )
 
     def test_timed_cosmetic_with_session_appearance(self):
         """Retain a session appearance with the same ID through ownership expiry."""
@@ -221,8 +241,10 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
             handler.use_bag_item(use)
             self.assertEqual([args[0] for args, _ in handler.reply.call_args_list], [UPDATE_ITEM])
             handler.sync_mount_wardrobe(int(game.world.clock()))
-            self.assertEqual([value for field, value in scalar_fields(handler.reply.call_args.args[1])
-                              if field == 1], [session_appearance])
+            self.assertEqual(
+                [value for field, value in scalar_fields(handler.reply.call_args.args[1]) if field == 1],
+                [session_appearance],
+            )
             self.clock.return_value += DURATION
             handler.periodic_update()
             self.assertEqual(dict(scalar_fields(handler.reply.call_args_list[-2].args[1]))[1], session_appearance)

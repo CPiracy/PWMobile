@@ -2,9 +2,8 @@
 
 from sqlite3 import IntegrityError
 
-from pwm.protocol.global_wire import integer
 from pwm.game.global_world_time import world_day
-
+from pwm.protocol.global_wire import integer
 
 SYNC = 11123
 DAILY_ITEM_LIMIT = 40000
@@ -46,10 +45,13 @@ def sync(database, role_id, now, *, credit=0):
             return None
         total += credit
         items += credit
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_reputation (character_id, total, day, items) VALUES (?, ?, ?, ?)
             ON CONFLICT(character_id) DO UPDATE SET total=excluded.total, day=excluded.day, items=excluded.items
-        """, (role_id, total, day, items))
+        """,
+            (role_id, total, day, items),
+        )
         if saved.rowcount != 1:
             raise IntegrityError("Reputation was not saved")
     return integer(1, total) + integer(2, items) + integer(3, 0) + integer(4, items)

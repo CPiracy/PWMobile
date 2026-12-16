@@ -1,14 +1,13 @@
 """Persist the authored refinement rank by the item's existing GUID."""
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, MAX_BAG_GUID, Stack, consume_item_stack, load_bag, positive_item_integer
-from pwm.protocol.global_wire import scalar_fields
 from pwm.game.local_rules import RuleError, require
-
+from pwm.protocol.global_wire import scalar_fields
 
 REFINE_EQUIPMENT = 10180
 REFINE_RESULT = 10171
@@ -39,7 +38,9 @@ def create_refinement_schema(database):
     database.execute(SCHEMA)
     columns = {row[1] for row in database.execute("PRAGMA table_info(lab_item_refinements)")}
     if "level" not in columns:
-        database.execute("ALTER TABLE lab_item_refinements ADD COLUMN level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)")
+        database.execute(
+            "ALTER TABLE lab_item_refinements ADD COLUMN level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)"
+        )
 
 
 def refine_request(payload):
@@ -62,11 +63,14 @@ def refine_request(payload):
         return None
     values = dict(fields)
     npc_id = values.get(7)
-    if (len(values) != len(fields) or values.get(1) not in (BACKPACK, EQUIPMENT_PACK)
-            or not all(0 < values.get(tag, 0) <= MAX_BAG_GUID for tag in (2, 3))
-            or values.get(4, 0) not in (0, UNSPECIFIED_SELECTION)
-            or any(values.get(tag, 0) for tag in (5, 6))
-            or (npc_id != UNSPECIFIED_SELECTION and not positive_item_integer(npc_id))):
+    if (
+        len(values) != len(fields)
+        or values.get(1) not in (BACKPACK, EQUIPMENT_PACK)
+        or not all(0 < values.get(tag, 0) <= MAX_BAG_GUID for tag in (2, 3))
+        or values.get(4, 0) not in (0, UNSPECIFIED_SELECTION)
+        or any(values.get(tag, 0) for tag in (5, 6))
+        or (npc_id != UNSPECIFIED_SELECTION and not positive_item_integer(npc_id))
+    ):
         return None
     return RefineRequest(values[1], values[2], values[3], None if npc_id == UNSPECIFIED_SELECTION else npc_id)
 
@@ -82,13 +86,18 @@ def refinement_levels(database, role_id, item_id):
     Returns:
         The saved rank by GUID for each owned, bound single item.
     """
-    return dict(database.execute("""
+    return dict(
+        database.execute(
+            """
         SELECT guid, level FROM global_bag JOIN lab_item_refinements USING (guid)
         WHERE character_id = :role_id AND item_id = :item_id AND bound = 1 AND quantity = 1
         UNION ALL
         SELECT guid, level FROM global_equipment JOIN lab_item_refinements USING (guid)
         WHERE character_id = :role_id AND item_id = :item_id AND bound = 1 AND quantity = 1
-    """, {"role_id": role_id, "item_id": item_id}))
+    """,
+            {"role_id": role_id, "item_id": item_id},
+        )
+    )
 
 
 def inherit_request(payload):
@@ -108,8 +117,14 @@ def inherit_request(payload):
         return None
     values = dict(fields)
     destination, source = values.get(2, 0), values.get(3, 0)
-    if (len(fields) == len(values) and values.get(1) == BACKPACK and values.get(4, 0) == 0
-            and 0 < source <= MAX_BAG_GUID and 0 < destination <= MAX_BAG_GUID and source != destination):
+    if (
+        len(fields) == len(values)
+        and values.get(1) == BACKPACK
+        and values.get(4, 0) == 0
+        and 0 < source <= MAX_BAG_GUID
+        and 0 < destination <= MAX_BAG_GUID
+        and source != destination
+    ):
         return source, destination
 
 
@@ -128,17 +143,23 @@ def move_refinement(database, role_id, source_guid, destination_guid, rule):
         local_rules.RuleError: The items or ranks are ineligible.
         IntegrityError: The rank write was skipped.
     """
-    ranks = dict(database.execute("""
+    ranks = dict(
+        database.execute(
+            """
         SELECT guid, level FROM global_bag LEFT JOIN lab_item_refinements USING (guid)
         WHERE character_id = ? AND item_id = ? AND bound = 1 AND quantity = 1 AND guid IN (?, ?)
-    """, (role_id, rule.item_id, source_guid, destination_guid)))
+    """,
+            (role_id, rule.item_id, source_guid, destination_guid),
+        )
+    )
     require(ranks.keys() == {source_guid, destination_guid}, "refinement_item_unavailable", 404)
     level = ranks[source_guid]
     require(level is not None, "refinement_source_unranked")
     require(ranks[destination_guid] is None, "refinement_destination_ranked")
 
     moved = database.execute(
-        "UPDATE lab_item_refinements SET guid = ? WHERE guid = ?", (destination_guid, source_guid),
+        "UPDATE lab_item_refinements SET guid = ? WHERE guid = ?",
+        (destination_guid, source_guid),
     )
     if moved.rowcount != 1:
         raise IntegrityError("Could not move refinement")
@@ -168,19 +189,25 @@ def transfer_refinement(database, role_id, source_guid, destination_guid, rule, 
     """
     key = f"refinement:{request_id}"
     command = json.dumps([source_guid, destination_guid])
-    receipt = database.execute("""
+    receipt = database.execute(
+        """
         SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
-    """, (role_id, key)).fetchone()
+    """,
+        (role_id, key),
+    ).fetchone()
     if receipt is not None:
         require(receipt[0] == command, "request_id_reused")
         return json.loads(receipt[1])
 
     level = move_refinement(database, role_id, source_guid, destination_guid, rule)
     result = {"source_guid": source_guid, "destination_guid": destination_guid, "item_id": rule.item_id, "level": level}
-    recorded = database.execute("""
+    recorded = database.execute(
+        """
         INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
         VALUES (?, ?, ?, ?)
-    """, (role_id, key, command, json.dumps(result)))
+    """,
+        (role_id, key, command, json.dumps(result)),
+    )
     if recorded.rowcount != 1:
         raise IntegrityError("Could not save refinement transfer receipt")
     return result
@@ -211,11 +238,14 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
     """
     require(0 < guid <= MAX_BAG_GUID, "invalid_refinement_guid", 400)
     role_id = role["id"]
-    item = database.execute("""
+    item = database.execute(
+        """
         SELECT ?, slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
         UNION ALL
         SELECT ?, slot, item_id, bound, quantity FROM global_equipment WHERE character_id = ? AND guid = ?
-    """, (BACKPACK, role_id, guid, EQUIPMENT_PACK, role_id, guid)).fetchone()
+    """,
+        (BACKPACK, role_id, guid, EQUIPMENT_PACK, role_id, guid),
+    ).fetchone()
     require(item is not None and tuple(item)[2:] == (rule.item_id, 1, 1), "refinement_item_unavailable", 404)
     if request is not None:
         require(item[0] == request.pack, "refinement_item_unavailable", 404)
@@ -227,8 +257,11 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
 
     step = rule.ladder[level - 1] if level else rule
     require(role["level"] >= step.min_level, "refinement_level_required")
-    materials = {slot: stack for slot, stack in load_bag(database, role_id).items()
-                 if stack.item_id == rule.material_id and (request is None or stack.guid == request.material_guid)}
+    materials = {
+        slot: stack
+        for slot, stack in load_bag(database, role_id).items()
+        if stack.item_id == rule.material_id and (request is None or stack.guid == request.material_guid)
+    }
     remaining = step.material_quantity
     require(sum(stack.quantity for stack in materials.values()) >= remaining, "refinement_material_required")
     changes = {}
@@ -272,9 +305,12 @@ def refine_automatically(database, role, guid, rule, target_level, request_id):
     role_id = role["id"]
     key = f"refinement-auto:{request_id}"
     command = json.dumps([guid, target_level])
-    receipt = database.execute("""
+    receipt = database.execute(
+        """
         SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
-    """, (role_id, key)).fetchone()
+    """,
+        (role_id, key),
+    ).fetchone()
     if receipt is not None:
         require(receipt[0] == command, "request_id_reused")
         return json.loads(receipt[1]), {}, None
@@ -294,10 +330,13 @@ def refine_automatically(database, role, guid, rule, target_level, request_id):
         changes.update(consumed)
 
     result = state | {"target_level": target_level, "stop_reason": reason}
-    recorded = database.execute("""
+    recorded = database.execute(
+        """
         INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
         VALUES (?, ?, ?, ?)
-    """, (role_id, key, command, json.dumps(result)))
+    """,
+        (role_id, key, command, json.dumps(result)),
+    )
     if recorded.rowcount != 1:
         raise IntegrityError("Could not save auto refinement receipt")
     return result, changes, upgraded

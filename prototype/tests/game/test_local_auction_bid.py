@@ -6,8 +6,18 @@ from pwm.game import local_guild
 from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, add_items, load_bag, parse_bag
 from pwm.game.global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
 from pwm.game.local_auction_bid import (
-    BID_CREDIT_CURRENCY, MAX_BID_CREDITS, active_world_item_lots, advance_event_rewards, close_bid_lot, create_bid_lot,
-    create_event_reward, event_payouts, initialize, place_bid, read_bid_lot, sale_history,
+    BID_CREDIT_CURRENCY,
+    MAX_BID_CREDITS,
+    active_world_item_lots,
+    advance_event_rewards,
+    close_bid_lot,
+    create_bid_lot,
+    create_event_reward,
+    event_payouts,
+    initialize,
+    place_bid,
+    read_bid_lot,
+    sale_history,
 )
 from pwm.game.local_rules import RuleError
 
@@ -37,10 +47,17 @@ class LocalAuctionBidTest(unittest.TestCase):
 
     def test_create_and_read_bid_lot(self):
         """Expose a persisted lot and reject invalid deadlines and owners."""
-        self.assertEqual(read_bid_lot(self.database, self.lot_id), {
-            "lot_id": self.lot_id, "owner_id": 1, "expires_at": 200,
-            "bidder_id": None, "amount": 0, "closed_at": None,
-        })
+        self.assertEqual(
+            read_bid_lot(self.database, self.lot_id),
+            {
+                "lot_id": self.lot_id,
+                "owner_id": 1,
+                "expires_at": 200,
+                "bidder_id": None,
+                "amount": 0,
+                "closed_at": None,
+            },
+        )
         self.assertIsNone(read_bid_lot(self.database, self.lot_id + 1))
         expected = tuple(self.database.iterdump())
         for owner_id, expires_at, error in (
@@ -55,6 +72,7 @@ class LocalAuctionBidTest(unittest.TestCase):
 
     def test_deadlines_use_the_time_at_the_start_of_the_write(self):
         """Use a time sample taken after the write transaction begins."""
+
         def deadline():
             """Require the clock to run while the deadline can still govern the write."""
             self.assertTrue(self.database.in_transaction)
@@ -78,8 +96,7 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.assertEqual(self.balances(), (70, 20))
         state = read_bid_lot(self.database, self.lot_id)
         self.assertEqual((state["bidder_id"], state["amount"]), (3, 80))
-        self.assertEqual(tuple(wallet_balance(self.database, role_id, YUANBAO, 0) for role_id in (2, 3)),
-                         (700, 1000))
+        self.assertEqual(tuple(wallet_balance(self.database, role_id, YUANBAO, 0) for role_id in (2, 3)), (700, 1000))
 
     def test_invalid_bids_do_not_change_lot_or_wallets(self):
         """Reject invalid, non-increasing, unaffordable, owned, or expired bids."""
@@ -160,8 +177,16 @@ class LocalAuctionBidTest(unittest.TestCase):
             stack = add_items(self.database, 1, bag, item, 1)[0]
         participants = [1, 4, 5, 6]
         with patch("pwm.game.local_auction_bid.membership", return_value={"id": 9}):
-            lot = create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid,
-                                 guild_only=True, event_participants=participants)
+            lot = create_bid_lot(
+                self.database,
+                1,
+                200,
+                lambda: 90,
+                bag=bag,
+                item_guid=stack.guid,
+                guild_only=True,
+                event_participants=participants,
+            )
             place_bid(self.database, lot, 3, 100, lambda: 160, initial=0, bag=bag)
         participants[-1] = 2
 
@@ -191,8 +216,9 @@ class LocalAuctionBidTest(unittest.TestCase):
     def reward(self, *, exclusive=False, key="final-1", roles=(1, 2)):
         with self.database:
             self.database.execute("BEGIN IMMEDIATE")
-            return create_event_reward(self.database, key, 9, roles, 820702, self.bag, 90, 200,
-                                       exclusive=exclusive, world_duration=600)
+            return create_event_reward(
+                self.database, key, 9, roles, 820702, self.bag, 90, 200, exclusive=exclusive, world_duration=600
+            )
 
     def test_event_reward_rolls_over_once_at_world_reset_without_a_seller(self):
         self.database.execute(BAG_SCHEMA)
@@ -229,7 +255,7 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.database.execute("ALTER TABLE lab_auction_event_shares DROP COLUMN payout")
         self.database.row_factory = sqlite3.Row
         initialize(self.database)
-        receipt, = sale_history(self.database, 1)
+        (receipt,) = sale_history(self.database, 1)
         self.assertEqual(receipt["price"], 10)
         self.assertNotIn("payout", receipt)
         self.assertNotIn("fee", receipt)
@@ -259,7 +285,7 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.assertEqual(wallet_balance(reopened, 1, BID_CREDIT_CURRENCY, 0), 4)
         self.assertEqual(wallet_balance(reopened, 3, YUANBAO, 0), 1000)
         for role, payout in ((1, 4), (2, 5), (3, None)):
-            history, = sale_history(reopened, role)
+            (history,) = sale_history(reopened, role)
             self.assertEqual(history["price"], 10)
             self.assertEqual(history["guild_id"], 9)
             self.assertEqual(history["currency"], BID_CREDIT_CURRENCY)
@@ -299,9 +325,12 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.prepare_storage()
         with self.database:
             self.database.execute("INSERT INTO local_guilds VALUES (9, 'East', 1)")
-            self.database.executemany("""
+            self.database.executemany(
+                """
                 INSERT INTO local_guild_relationships (guild_id, character_id, accepted) VALUES (9, ?, 1)
-            """, [(1,), (2,)])
+            """,
+                [(1,), (2,)],
+            )
         lot = self.reward(exclusive=True)
         self.database.row_factory = sqlite3.Row
         with self.database:
@@ -368,8 +397,10 @@ class LocalAuctionBidTest(unittest.TestCase):
         advance(15002)
         advance(15003)
         self.assertEqual(read_bid_lot(self.database, lot)["closure"], "guild_storage")
-        self.assertEqual(self.database.execute(
-            "SELECT guild_id, slot, item_id, quantity FROM global_guild_storage").fetchall(), [(9, 0, 820702, 1)])
+        self.assertEqual(
+            self.database.execute("SELECT guild_id, slot, item_id, quantity FROM global_guild_storage").fetchall(),
+            [(9, 0, 820702, 1)],
+        )
         self.assertEqual(self.balances(), (70, 100))
         self.assertFalse(load_bag(self.database, 1))
 
@@ -386,8 +417,11 @@ class LocalAuctionBidTest(unittest.TestCase):
         with self.database:
             self.database.execute("INSERT INTO local_guilds VALUES (9, 'East', 1)")
         lot = self.reward()
-        self.assertTrue(close_bid_lot(self.database, lot, lambda: 16000, initial=0, viewer_id=1,
-                                      bag=self.bag, guild_storage_slots=1))
+        self.assertTrue(
+            close_bid_lot(
+                self.database, lot, lambda: 16000, initial=0, viewer_id=1, bag=self.bag, guild_storage_slots=1
+            )
+        )
         self.assertEqual(read_bid_lot(self.database, lot)["closure"], "guild_storage")
         self.assertEqual(self.database.execute("SELECT item_id FROM global_guild_storage").fetchall(), [(820702,)])
 
@@ -420,8 +454,16 @@ class LocalAuctionBidTest(unittest.TestCase):
         with patch("pwm.game.local_auction_bid.membership", return_value={"id": 9}):
             for roles in ([], [1, 1], [True], [999]):
                 with self.subTest(roles=roles), self.assertRaises(RuleError):
-                    create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid,
-                                   guild_only=True, event_participants=roles)
+                    create_bid_lot(
+                        self.database,
+                        1,
+                        200,
+                        lambda: 90,
+                        bag=bag,
+                        item_guid=stack.guid,
+                        guild_only=True,
+                        event_participants=roles,
+                    )
                 self.assertEqual(tuple(self.database.iterdump()), before)
 
     def test_world_item_cannot_be_cancelled_after_the_first_accepted_bid(self):
@@ -465,9 +507,14 @@ class LocalAuctionBidTest(unittest.TestCase):
                 self.assertNotIn("closure", read_bid_lot(self.database, lot))
                 self.assertTrue(close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=bag))
                 receipt = read_bid_lot(self.database, lot)
-                self.assertEqual(receipt["delivery"], {
-                    "item_id": item, "recipient_id": 1, "price": 0,
-                })
+                self.assertEqual(
+                    receipt["delivery"],
+                    {
+                        "item_id": item,
+                        "recipient_id": 1,
+                        "price": 0,
+                    },
+                )
                 self.assertFalse(close_bid_lot(self.database, lot, lambda: 250, owner_id=1, initial=0, bag=bag))
                 self.assertEqual(read_bid_lot(self.database, lot), receipt)
                 self.assertEqual(load_bag(self.database, 1)[0].quantity, 1)
@@ -496,15 +543,25 @@ class LocalAuctionBidTest(unittest.TestCase):
                     place_bid(self.database, lot, 3, 25, lambda: 101, initial=0, bag=changed_bag)
                 self.assertEqual(self.balances(), (before[0] - 20 if sold else before[0], before[1]))
                 closed_at = 200 if sold else 110
-                self.assertTrue(close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=changed_bag))
-                self.assertFalse(close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=changed_bag))
+                self.assertTrue(
+                    close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=changed_bag)
+                )
+                self.assertFalse(
+                    close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=changed_bag)
+                )
                 recipient = 2 if sold else 1
-                self.assertEqual(read_bid_lot(self.database, lot)["delivery"], {
-                    "item_id": item, "recipient_id": recipient, "price": 20 if sold else 0,
-                })
+                self.assertEqual(
+                    read_bid_lot(self.database, lot)["delivery"],
+                    {
+                        "item_id": item,
+                        "recipient_id": recipient,
+                        "price": 20 if sold else 0,
+                    },
+                )
                 restored = list(load_bag(self.database, recipient).values())
-                self.assertEqual([(stack.item_id, stack.bound, stack.quantity) for stack in restored],
-                                 [(item, False, 1)])
+                self.assertEqual(
+                    [(stack.item_id, stack.bound, stack.quantity) for stack in restored], [(item, False, 1)]
+                )
                 self.assertEqual(self.balances(), (before[0] - 20 if sold else before[0], before[1]))
                 self.assertEqual(wallet_balance(self.database, 1, BID_CREDIT_CURRENCY, 0), 20 if sold else 0)
                 with self.database:

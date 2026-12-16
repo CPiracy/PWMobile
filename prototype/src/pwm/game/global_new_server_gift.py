@@ -1,12 +1,11 @@
 """Sequential gifts for a character signing in to an authored world."""
 
-from dataclasses import dataclass
 import sqlite3
+from dataclasses import dataclass
 
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import blob, integer
-
 
 OPEN_COMMON_LOGIN_REWARDS = 1696
 CLAIM = 10031
@@ -54,8 +53,13 @@ class NewServerGift:
                 if not isinstance(entry, dict) or entry.keys() != {"item_id", "quantity"}:
                     raise ValueError("Expected an item and quantity")
                 item, quantity = entry["item_id"], entry["quantity"]
-                if (not positive_item_integer(item) or not positive_item_integer(quantity)
-                        or bag is None or item not in bag.items or item in bundle):
+                if (
+                    not positive_item_integer(item)
+                    or not positive_item_integer(quantity)
+                    or bag is None
+                    or item not in bag.items
+                    or item in bundle
+                ):
                     raise ValueError("Invalid or repeated new server gift item")
                 bundle[item] = quantity
             if "silver" in reward:
@@ -81,9 +85,12 @@ class NewServerGift:
 
     def progress(self, database, role_id, day):
         """Read the count and eligibility for the next unclaimed bundle."""
-        row = database.execute("""
+        row = database.execute(
+            """
             SELECT claimed, last_day FROM global_new_server_gifts WHERE character_id = ?
-        """, (role_id,)).fetchone()
+        """,
+            (role_id,),
+        ).fetchone()
         if row is None:
             return 0, True
         claimed, last_day = row
@@ -113,10 +120,13 @@ class NewServerGift:
                     database.rollback()
                     return None
                 slots.update(changed)
-        mark = database.execute("""
+        mark = database.execute(
+            """
             INSERT INTO global_new_server_gifts (character_id, claimed, last_day) VALUES (?, ?, ?)
             ON CONFLICT(character_id) DO UPDATE SET claimed = excluded.claimed, last_day = excluded.last_day
-        """, (role_id, count + 1, day))
+        """,
+            (role_id, count + 1, day),
+        )
         if mark.rowcount != 1:
             raise sqlite3.IntegrityError("Could not save new server gift progress")
         return slots, balance

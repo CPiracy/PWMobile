@@ -1,22 +1,24 @@
 """Verify an authored artifact base-level upgrade through Global TCP."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_artifacts as equipment
 
 from pwm.game.global_artifacts import ArtifactPack
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_artifacts as equipment
-
 
 MATERIAL = 871411
 BAG = {"slots": 2, "items": {str(MATERIAL): {"max_stack": 2, "bound": True}}}
 PROFILE = equipment.PROFILE | {
-    "artifacts": equipment.PROFILE["artifacts"] | {
-        str(equipment.FIRST): equipment.PROFILE["artifacts"][str(equipment.FIRST)] | {
+    "artifacts": equipment.PROFILE["artifacts"]
+    | {
+        str(equipment.FIRST): equipment.PROFILE["artifacts"][str(equipment.FIRST)]
+        | {
             "upgrade_material": {"item_id": MATERIAL, "quantity": 3},
         },
     },
@@ -61,13 +63,13 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
         items = PROFILE["artifacts"].copy()
         first, second = str(equipment.FIRST), str(equipment.SECOND)
         items[first] = items[first] | {
-            "max_hp_bonus": 16, "equipped_rating": 266,
+            "max_hp_bonus": 16,
+            "equipped_rating": 266,
             "upgrade_material": {"item_id": MATERIAL, "quantity": 1, "max_hp_bonus": 24, "equipped_rating": 274},
         }
         items[second] = items[second] | {"minimum_level": 1, "max_hp_bonus": 12, "equipped_rating": 262}
         factory = partial(GlobalGameServer, artifacts=PROFILE | {"artifacts": items})
-        serve = partial(self.serve, bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS,
-                        game_factory=factory)
+        serve = partial(self.serve, bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS, game_factory=factory)
         with serve() as (web, game):
             _, ticket = self.ticket(web, equipment.fixture.TEST_KEY)
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
@@ -110,7 +112,9 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
                     self.assertEqual((stats[2], stats[5]), (61, maximum))
                     self.assertEqual(stats[14], 262 if pos == 2 else 274)
         with serve() as (web, _), closing(web.connect()) as database:
-            row = database.execute("SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?", (role,)).fetchone()
+            row = database.execute(
+                "SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?", (role,)
+            ).fetchone()
             self.assertEqual(tuple(row), (61, 73))
         with self.serve(bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS) as (web, _):
             with closing(web.connect()) as database, database:
@@ -123,8 +127,7 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
 
     def check_upgrade(self, profile, price):
         factory = partial(GlobalGameServer, artifacts=profile)
-        serve = partial(self.serve, bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS,
-                        game_factory=factory)
+        serve = partial(self.serve, bag=BAG, starting_stats=equipment.fixture.LAB_STARTING_STATS, game_factory=factory)
         request = integer(1, 0)
         upgraded = equipment.PACK[0] | {7: 3}
 
@@ -205,8 +208,9 @@ class GlobalArtifactUpgradeTest(unittest.TestCase):
                 self.read_scene(client, role, config=equipment.PACK_CONFIG)
                 client.send(10276, integer(1, 1))
                 snapshot = self.take(client, 11127, repeated=True)
-                self.assertEqual([dict(scalar_fields(entry)) for _, entry in snapshot[:2]],
-                                 [upgraded, equipment.PACK[1]])
+                self.assertEqual(
+                    [dict(scalar_fields(entry)) for _, entry in snapshot[:2]], [upgraded, equipment.PACK[1]]
+                )
                 self.assertEqual(snapshot[2:], [(2, 0), (3, 0), (4, 4)])
                 self.take(client, 11606)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), remaining_item)

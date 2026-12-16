@@ -4,7 +4,12 @@ import unittest
 from pathlib import Path
 
 from pwm.game.global_depot import (
-    DEPOT_SCHEMA, DepotProfile, depot_from_tables, depot_item_guid, load_depot, move_depot,
+    DEPOT_SCHEMA,
+    DepotProfile,
+    depot_from_tables,
+    depot_item_guid,
+    load_depot,
+    move_depot,
 )
 from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, Stack, add_items, load_bag
 from pwm.protocol.global_wire import blob, integer
@@ -19,9 +24,14 @@ class GlobalDepotTest(unittest.TestCase):
         self.database.execute(BAG_SCHEMA)
         self.database.execute(DEPOT_SCHEMA)
         self.database.executemany("INSERT INTO global_roles VALUES (?)", ((1,), (2,)))
-        self.bag = BagProfile(2, {
-            6000: BagItem(9999, True), 6100: BagItem(9999, True), 1000: BagItem(99, True),
-        })
+        self.bag = BagProfile(
+            2,
+            {
+                6000: BagItem(9999, True),
+                6100: BagItem(9999, True),
+                1000: BagItem(99, True),
+            },
+        )
         self.depot = DepotProfile(1, frozenset({6000, 6100}), {})
         with self.database:
             add_items(self.database, 1, self.bag, 6000, 4)
@@ -80,10 +90,13 @@ class GlobalDepotTest(unittest.TestCase):
         with self.database:
             quest_item = add_items(self.database, 2, self.bag, 1000, 1)[0]
             self.database.execute("DELETE FROM global_bag WHERE guid = ?", (quest_item.guid,))
-            self.database.execute("""
+            self.database.execute(
+                """
                 INSERT INTO global_depot (guid, character_id, slot, item_id, bound, quantity)
                 VALUES (?, 1, 0, ?, ?, ?)
-            """, (quest_item.guid, quest_item.item_id, quest_item.bound, quest_item.quantity))
+            """,
+                (quest_item.guid, quest_item.item_id, quest_item.bound, quest_item.quantity),
+            )
 
         self.assertIsNone(self.move(quest_item.guid, deposit=False))
         self.assertEqual(load_bag(self.database, 1), bag_before)
@@ -121,22 +134,35 @@ class GlobalDepotTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tables = Path(directory)
             (tables / "CommonItem_JD.txt").write_text(
-                "Id\tIsCanStorage\n6000\t1\n6100\t1\n1000\t0\n36179\t1\n", encoding="utf-8",
+                "Id\tIsCanStorage\n6000\t1\n6100\t1\n1000\t0\n36179\t1\n",
+                encoding="utf-8",
             )
             (tables / "NpcAttr_JD.txt").write_text(
                 "Id\tDialogID\tDialogRadius\n3419\t381\t2\n5683\t381\t2\n7001\t381\t2.5\n"
-                "7002\t808\t10\n7003\t381\t-1\n", encoding="utf-8",
+                "7002\t808\t10\n7003\t381\t-1\n",
+                encoding="utf-8",
             )
             (tables / "NpcDialog_JD.txt").write_text(
-                "Id\tOptionText1\n381\tOpen the Depot\n808\tOpen the Depot\n", encoding="utf-8",
+                "Id\tOptionText1\n381\tOpen the Depot\n808\tOpen the Depot\n",
+                encoding="utf-8",
             )
-            self.assertEqual(depot_from_tables(tables, self.bag, npc_data_ids={3419, 5683, 7001, 7002, 7003}),
-                             DepotProfile(25, frozenset({6000, 6100}), {3419: 2, 5683: 2, 7001: 2.5}))
+            self.assertEqual(
+                depot_from_tables(tables, self.bag, npc_data_ids={3419, 5683, 7001, 7002, 7003}),
+                DepotProfile(25, frozenset({6000, 6100}), {3419: 2, 5683: 2, 7001: 2.5}),
+            )
 
     def test_request_has_exactly_one_valid_guid(self):
         self.assertEqual(depot_item_guid(integer(1, 23)), 23)
-        for payload in (b"", b"\x08", integer(1, 0), integer(1, 2**63), integer(2, 23),
-                        integer(1, 23) * 2, integer(1, 23) + integer(2, 4), blob(1, b"x")):
+        for payload in (
+            b"",
+            b"\x08",
+            integer(1, 0),
+            integer(1, 2**63),
+            integer(2, 23),
+            integer(1, 23) * 2,
+            integer(1, 23) + integer(2, 4),
+            blob(1, b"x"),
+        ):
             with self.subTest(payload=payload):
                 self.assertIsNone(depot_item_guid(payload))
 

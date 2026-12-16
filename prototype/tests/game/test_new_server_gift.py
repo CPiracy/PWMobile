@@ -1,27 +1,35 @@
 """Exercise sequential gift claims independently of Daily Sign-In."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as fixture
+import test_global_practice as practice
 
 from pwm.game.global_game import GlobalGameServer, Scene
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-import test_global_practice as practice
-
 
 REQUEST = integer(1, 1)
 RESET = 20 * 86400 + 4 * 3600
-BAG = {"slots": 2, "items": {
-    "20105": {"max_stack": 1, "bound": True, "mount_skin": {
-        "fashion_id": 81, "color_id": 12, "duration_seconds": 604800, "mount_id": 1}},
-    "2000": {"max_stack": 99, "bound": True},
-}}
-GIFTS = {"rewards": [
-    {"items": [{"item_id": 20105, "quantity": 1}, {"item_id": 2000, "quantity": 5}], "silver": 100000},
-    {"silver": 9},
-]}
+BAG = {
+    "slots": 2,
+    "items": {
+        "20105": {
+            "max_stack": 1,
+            "bound": True,
+            "mount_skin": {"fashion_id": 81, "color_id": 12, "duration_seconds": 604800, "mount_id": 1},
+        },
+        "2000": {"max_stack": 99, "bound": True},
+    },
+}
+GIFTS = {
+    "rewards": [
+        {"items": [{"item_id": 20105, "quantity": 1}, {"item_id": 2000, "quantity": 5}], "silver": 100000},
+        {"silver": 9},
+    ]
+}
 
 
 class NewServerGiftTest(unittest.TestCase):
@@ -38,8 +46,12 @@ class NewServerGiftTest(unittest.TestCase):
 
     def world(self, *, bag=BAG, gifts=GIFTS):
         factory = partial(GlobalGameServer, new_server_gift=gifts)
-        return self.serve(Scene(11, fixture.SPAWN, mount_min_level=1), game_factory=factory,
-                          bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+        return self.serve(
+            Scene(11, fixture.SPAWN, mount_min_level=1),
+            game_factory=factory,
+            bag=bag,
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
 
     def enter(self, client, *, returning=False, name="GiftOwner"):
         self.take(client, 10003)
@@ -60,8 +72,7 @@ class NewServerGiftTest(unittest.TestCase):
     def test_claim_use_and_reset_after_restart(self):
         """Keep the seven-day timer anchored at use and advance at most once per reset."""
         now = RESET - 100
-        with (self.world() as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with self.world() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             web.clock = lambda: now
             self.assertEqual(dict(scalar_fields(self.enter(client)))[3], 1)
             client.send(10948, REQUEST)
@@ -90,8 +101,7 @@ class NewServerGiftTest(unittest.TestCase):
             with closing(web.connect()) as db:
                 row = db.execute("SELECT fashion_id, expires_at FROM global_mount_skins").fetchone()
                 self.assertEqual(tuple(row), (81, now + 604800))
-        with (self.world() as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with self.world() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             web.clock = lambda: now
             self.assertEqual(dict(scalar_fields(self.enter(client, returning=True)))[3], 0)
             client.send(10031, REQUEST)
@@ -111,8 +121,10 @@ class NewServerGiftTest(unittest.TestCase):
 
     def test_reject_partial_bundle(self):
         """The voucher must not be left behind if the stone stack cannot fit."""
-        with (self.world(bag=BAG | {"slots": 1}) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.world(bag=BAG | {"slots": 1}) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             web.clock = lambda: RESET
             self.enter(client)
             client.send(10031, REQUEST)
@@ -127,10 +139,12 @@ class NewServerGiftTest(unittest.TestCase):
         """Neither an interrupted transaction nor a missed login consumes a bundle."""
         now = RESET - 3 * 3600 - 1
         gifts = GIFTS | {"utc_offset_minutes": 180}
-        with (self.world(gifts=gifts) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as a,
-              self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as b,
-              closing(web.connect()) as db):
+        with (
+            self.world(gifts=gifts) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as a,
+            self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as b,
+            closing(web.connect()) as db,
+        ):
             web.clock = lambda: now
             self.enter(a)
             self.enter(b, name="SecondOwner")
@@ -157,10 +171,14 @@ class NewServerGiftTest(unittest.TestCase):
     def test_invalid_profiles_are_rejected_before_use(self):
         """Reject unknown items, duplicate lines and invalid time offsets."""
         item = {"item_id": 2000, "quantity": 1}
-        for profile in ({"rewards": []}, {"rewards": [{}]}, {"rewards": [{"silver": True}]},
-                        {"rewards": [{"items": [item, item]}]},
-                        {"rewards": [{"items": [item | {"item_id": 999}]}]},
-                        GIFTS | {"utc_offset_minutes": 841}):
+        for profile in (
+            {"rewards": []},
+            {"rewards": [{}]},
+            {"rewards": [{"silver": True}]},
+            {"rewards": [{"items": [item, item]}]},
+            {"rewards": [{"items": [item | {"item_id": 999}]}]},
+            GIFTS | {"utc_offset_minutes": 841},
+        ):
             with self.subTest(profile=profile), self.assertRaises(ValueError):
                 with self.world(gifts=profile):
                     self.fail("Invalid new server gift profile accepted")

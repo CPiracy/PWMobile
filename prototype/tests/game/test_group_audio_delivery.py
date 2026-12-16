@@ -6,7 +6,6 @@ from unittest.mock import patch
 import test_local_guild as guild_tests
 import test_local_party as party_tests
 
-
 FRAME_COUNT = 125
 SAMPLES_PER_FRAME = 64
 POLL_INTERVAL = 20
@@ -63,14 +62,16 @@ class GroupAudioDeliveryTest(unittest.TestCase):
         party_accounts = party_tests.ACCOUNTS | {"east": "fourth-group-audio-delivery-test-account-key"}
         party.now = 2_000
 
-        with patch("pwm.api.local_world.monotonic", side_effect=lambda: party.now), party.serve(accounts=party_accounts):
+        with (
+            patch("pwm.api.local_world.monotonic", side_effect=lambda: party.now),
+            party.serve(accounts=party_accounts),
+        ):
             for account in party_accounts:
                 party.enter(account)
             party.join_party("north", "west")
             party.join_party("north", "south")
             party_roles = party.roles
-            self.assert_room_signal(party, "/world/party/signal", ("north", "west"), "south", "east",
-                                    party_roles)
+            self.assert_room_signal(party, "/world/party/signal", ("north", "west"), "south", "east", party_roles)
 
             for account in party_accounts:
                 party.reach_annex(account)
@@ -81,8 +82,9 @@ class GroupAudioDeliveryTest(unittest.TestCase):
                 self.assertEqual(entered["id"], instance["id"])
             neighbor = party.command("east", "travel", "annex-gate")["instance"]
             self.assertNotEqual(neighbor["id"], instance["id"])
-            self.assert_room_signal(party, "/world/party/instance/signal", ("north", "west"), "south", "east",
-                                    party_roles)
+            self.assert_room_signal(
+                party, "/world/party/instance/signal", ("north", "west"), "south", "east", party_roles
+            )
 
         guild = self.guild_fixture()
         with patch("pwm.api.local_world.monotonic", return_value=33_000), guild.serve():
@@ -91,5 +93,12 @@ class GroupAudioDeliveryTest(unittest.TestCase):
             for account in ("member", "candidate"):
                 guild.act("leader", "invite", target=roles[account]["id"])
                 guild.act(account, "accept", guild_id=first["id"])
-            self.assert_room_signal(guild, "/world/guild/signal", ("leader", "member"), "candidate", "outsider",
-                                    {name: role["id"] for name, role in roles.items()}, guild=True)
+            self.assert_room_signal(
+                guild,
+                "/world/guild/signal",
+                ("leader", "member"),
+                "candidate",
+                "outsider",
+                {name: role["id"] for name, role in roles.items()},
+                guild=True,
+            )

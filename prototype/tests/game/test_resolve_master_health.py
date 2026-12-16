@@ -1,14 +1,15 @@
 """Verify the real Resolve Master HP through the ordinary Global listener."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_authored_meridians
+import test_global_game as fixture
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_authored_meridians
-import test_global_game as fixture
 
 
 class ResolveMasterHealthTest(unittest.TestCase):
@@ -22,26 +23,33 @@ class ResolveMasterHealthTest(unittest.TestCase):
     replies = test_authored_meridians.AuthoredMeridianTest.replies
 
     def test_book_health_is_atomic_and_restored_without_healing(self):
-        resolve = {"item_id": 8000, "luck_bonus": 1, "max_hp_bonus": 37,
-                   "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 2,
-                               "silver_cost": 1000, "max_hp_bonus": 75}}
-        bag = {"slots": 2, "items": {"8000": {"max_stack": 1, "bound": True},
-                                    "8108": {"max_stack": 99, "bound": True}}}
+        resolve = {
+            "item_id": 8000,
+            "luck_bonus": 1,
+            "max_hp_bonus": 37,
+            "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 2, "silver_cost": 1000, "max_hp_bonus": 75},
+        }
+        bag = {"slots": 2, "items": {"8000": {"max_stack": 1, "bound": True}, "8108": {"max_stack": 99, "bound": True}}}
         factory = partial(GlobalGameServer, sacred_books={"1": resolve})
         serve = partial(self.serve, bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory)
         request = integer(1, 1)
         for restored in (False, True):
-            with (serve() as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-                  closing(web.connect()) as database):
+            with (
+                serve() as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                closing(web.connect()) as database,
+            ):
                 if not restored:
-                    role = game.create_role("local", "ResolveMasterHealth",
-                                            {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                    role = game.create_role(
+                        "local", "ResolveMasterHealth", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131]
+                    )["id"]
                     self.assertTrue(game.grant_item("local", role, 8000, 1))
                     self.assertTrue(game.grant_item("local", role, 8108, 2))
                     with database:
-                        database.execute("UPDATE global_role_stats SET level = 55, hp = 5, max_hp = 100 "
-                                         "WHERE character_id = ?", (role,))
+                        database.execute(
+                            "UPDATE global_role_stats SET level = 55, hp = 5, max_hp = 100 WHERE character_id = ?",
+                            (role,),
+                        )
                         save_wallet_balance(database, role, SILVER_COIN, 1000)
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
@@ -69,39 +77,66 @@ class ResolveMasterHealthTest(unittest.TestCase):
                 database.execute("DROP TRIGGER skip_book_health")
                 client.send(12604, request)
                 self.assert_health(client, self.replies(client), 175, 2)
-                self.assertEqual(tuple(database.execute(
-                    "SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?", (role,),
-                ).fetchone()), (5, 175))
-                self.assertEqual(database.execute(
-                    "SELECT COUNT(*) FROM global_bag WHERE character_id = ? AND item_id = 8108", (role,),
-                ).fetchone()[0], 0)
+                self.assertEqual(
+                    tuple(
+                        database.execute(
+                            "SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()
+                    ),
+                    (5, 175),
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT COUNT(*) FROM global_bag WHERE character_id = ? AND item_id = 8108",
+                        (role,),
+                    ).fetchone()[0],
+                    0,
+                )
 
     def test_existing_rank_two_is_credited_once_when_enabling_health(self):
         """Apply the full R2 effect to an earlier saved rank and leave zero HP intact."""
-        legacy = {"item_id": 8000, "luck_bonus": 1,
-                  "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 2, "silver_cost": 1000}}
+        legacy = {
+            "item_id": 8000,
+            "luck_bonus": 1,
+            "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 2, "silver_cost": 1000},
+        }
         enabled = legacy | {"max_hp_bonus": 37, "upgrade": legacy["upgrade"] | {"max_hp_bonus": 75}}
-        bag = {"slots": 2, "items": {"8000": {"max_stack": 1, "bound": True},
-                                    "8108": {"max_stack": 99, "bound": True}}}
+        bag = {"slots": 2, "items": {"8000": {"max_stack": 1, "bound": True}, "8108": {"max_stack": 99, "bound": True}}}
         serve = partial(self.serve, bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
-        with (serve(game_factory=partial(GlobalGameServer, sacred_books={"1": legacy})) as (web, game),
-              closing(web.connect()) as database):
-            role = game.create_role("local", "EarlierResolve",
-                                    {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+        with (
+            serve(game_factory=partial(GlobalGameServer, sacred_books={"1": legacy})) as (web, game),
+            closing(web.connect()) as database,
+        ):
+            role = game.create_role("local", "EarlierResolve", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             database.execute("ALTER TABLE global_sacred_books DROP COLUMN applied_max_hp")
             database.execute("INSERT INTO global_sacred_books (character_id, book_id, rank) VALUES (?, 1, 2)", (role,))
             database.execute("UPDATE global_role_stats SET hp = 0, max_hp = 100 WHERE character_id = ?", (role,))
         factory = partial(GlobalGameServer, sacred_books={"1": enabled})
         for attempt in range(2):
-            with (self.subTest(boot=attempt), serve(game_factory=factory) as (web, _),
-                  closing(web.connect()) as database):
-                self.assertEqual(tuple(database.execute(
-                    "SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?", (role,),
-                ).fetchone()), (0, 175))
-                self.assertEqual(tuple(database.execute(
-                    "SELECT rank, applied_max_hp FROM global_sacred_books WHERE character_id = ?", (role,),
-                ).fetchone()), (2, 75))
-
+            with (
+                self.subTest(boot=attempt),
+                serve(game_factory=factory) as (web, _),
+                closing(web.connect()) as database,
+            ):
+                self.assertEqual(
+                    tuple(
+                        database.execute(
+                            "SELECT hp, max_hp FROM global_role_stats WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()
+                    ),
+                    (0, 175),
+                )
+                self.assertEqual(
+                    tuple(
+                        database.execute(
+                            "SELECT rank, applied_max_hp FROM global_sacred_books WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()
+                    ),
+                    (2, 75),
+                )
 
     def assert_health(self, client, replies, maximum, luck):
         """Check the live update and the separately requested role view."""

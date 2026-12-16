@@ -1,14 +1,15 @@
 """Enter a configured Cuju round by the documented native signup request."""
 
-from contextlib import closing, ExitStack
-from functools import partial
 import unittest
+from contextlib import ExitStack, closing
+from functools import partial
+
+import test_global_game as fixture
+import test_global_practice as practice_fixture
+from protocol.examples import example_body
 
 from pwm.game.global_game import GlobalGameServer, Scene
 from pwm.protocol.global_wire import integer, real, scalar_fields
-from protocol.examples import example_body
-import test_global_game as fixture
-import test_global_practice as practice_fixture
 
 
 class CujuAdmissionTest(unittest.TestCase):
@@ -46,8 +47,13 @@ class CujuAdmissionTest(unittest.TestCase):
         lobby = Scene(lobby_id, (0, 0, 0), practice_admission={"scene_class": arena_id, "role_ids": [1, 2]})
         arena = Scene(arena_id, (2, 0, 0), instance=37, exit_to=lobby_id, ball_round_id=round_id)
         accounts = fixture.ACCOUNTS | {"visitor": "synthetic-third-account-for-cuju-signup"}
-        serve = partial(self.serve, lobby, accounts=accounts, extra_scenes=(arena,),
-                        game_factory=partial(GlobalGameServer, scene_players=True))
+        serve = partial(
+            self.serve,
+            lobby,
+            accounts=accounts,
+            extra_scenes=(arena,),
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        )
 
         def verify_denied(client, command=10120, payload=b""):
             client.send(command, payload)
@@ -55,13 +61,15 @@ class CujuAdmissionTest(unittest.TestCase):
 
         def assert_initial_board(packets):
             board = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 13041]
-            self.assertEqual([(fields[1], fields[5], fields[4], fields[6], fields[7]) for fields in board],
-                             [(1, 1, 0, 0, 0), (2, 2, 0, 0, 0)])
+            self.assertEqual(
+                [(fields[1], fields[5], fields[4], fields[6], fields[7]) for fields in board],
+                [(1, 1, 0, 0, 0), (2, 2, 0, 0, 0)],
+            )
 
         def ball_for(token):
             status, state = fixture.request(web.server_port, "GET", "/world/round", token)
             self.assertEqual(status, 200, state)
-            match, = state["rounds"]
+            (match,) = state["rounds"]
             return match["ball"]
 
         with serve() as (web, game), ExitStack() as stack:
@@ -78,19 +86,25 @@ class CujuAdmissionTest(unittest.TestCase):
                 verify_denied(client)
                 client.send(10276, integer(1, 1))
                 self.replies(client)
-                self.assertEqual(fixture.request(web.server_port, "POST", "/world/enter", token,
-                                                 {"character_id": role, "locale": "EN"})[0], 200)
+                self.assertEqual(
+                    fixture.request(
+                        web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+                    )[0],
+                    200,
+                )
             first, second, visitor = clients
             verify_denied(first)
             verify_denied(first, 11449)
-            status, proposed = fixture.request(web.server_port, "POST", "/world/round", tokens[0],
-                                               {"action": "invite", "target": 2, "mode": "ball"})
+            status, proposed = fixture.request(
+                web.server_port, "POST", "/world/round", tokens[0], {"action": "invite", "target": 2, "mode": "ball"}
+            )
             self.assertEqual(status, 201, proposed)
             self.assertEqual(proposed["round"]["id"], round_id)
             verify_denied(first)
             verify_denied(second)
-            status, accepted = fixture.request(web.server_port, "POST", "/world/round", tokens[1],
-                                               {"action": "accept", "round_id": round_id})
+            status, accepted = fixture.request(
+                web.server_port, "POST", "/world/round", tokens[1], {"action": "accept", "round_id": round_id}
+            )
             self.assertEqual(status, 200, accepted)
             initial = {"position": 0, "version": 0, "turn_id": 1}
             self.assertEqual(accepted["round"]["ball"], initial)
@@ -100,7 +114,7 @@ class CujuAdmissionTest(unittest.TestCase):
 
             for role, client in enumerate((first, second), 1):
                 client.send(10120, example_body(10120, "sign_up"))
-                assigned, = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 10954]
+                (assigned,) = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 10954]
                 self.assertEqual((assigned[1], assigned[2], assigned[5]), (arena_id, arena.instance, role))
                 client.send(10276, integer(1, 1))
                 assert_initial_board(self.replies(client))
@@ -161,8 +175,9 @@ class CujuAdmissionTest(unittest.TestCase):
             self.read_scene(client, role, class_id=scene)
             client.send(10276, integer(1, 1))
             packets = self.replies(client)
-            status, state = fixture.request(web.server_port, "POST", "/world/enter", token,
-                                            {"character_id": role, "locale": "EN"})
+            status, state = fixture.request(
+                web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+            )
             self.assertEqual(status, 200, state)
             return token, client, packets
 
@@ -177,8 +192,10 @@ class CujuAdmissionTest(unittest.TestCase):
         def assert_board(packets, players):
             """Check all side assignments and both zero scores."""
             board = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 13041]
-            self.assertEqual([(fields[1], fields[5], fields[4], fields[6], fields[7]) for fields in board],
-                             [(players[0], 1, 0, 0, 0), (players[1], 2, 0, 0, 0)])
+            self.assertEqual(
+                [(fields[1], fields[5], fields[4], fields[6], fields[7]) for fields in board],
+                [(players[0], 1, 0, 0, 0), (players[1], 2, 0, 0, 0)],
+            )
             self.assertNotIn(10068, dict(packets))
 
         with serve(1) as (web, game), ExitStack() as stack:
@@ -195,9 +212,15 @@ class CujuAdmissionTest(unittest.TestCase):
             second.send(10449)
             self.assertEqual(dict(scalar_fields(dict(self.replies(second))[10954]))[1], lobby.class_id)
             with closing(web.connect()) as database:
-                self.assertEqual([tuple(row) for row in database.execute("""
+                self.assertEqual(
+                    [
+                        tuple(row)
+                        for row in database.execute("""
                     SELECT character_id, round_id FROM global_cuju_entries
-                """)], [(1, match["id"])])
+                """)
+                    ],
+                    [(1, match["id"])],
+                )
             next_match = post(web, right, {"action": "invite", "target": 1, "mode": "ball"}, 201)
 
         with serve(next_match["id"]) as (web, game), ExitStack() as stack:

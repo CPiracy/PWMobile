@@ -35,17 +35,25 @@ class DuelTiming:
 
     def __post_init__(self):
         """Validate duel intervals and require a timed fight for practice damage."""
-        if (not positive_item_integer(self.confirm_seconds) or type(self.prepare_seconds) is not int
-                or not 1 <= self.prepare_seconds < 60
-                or (self.fight_seconds is not None and not positive_item_integer(self.fight_seconds))
-                or (self.hit_damage is not None and (self.fight_seconds is None
-                                                    or not positive_item_integer(self.hit_damage)))):
+        if (
+            not positive_item_integer(self.confirm_seconds)
+            or type(self.prepare_seconds) is not int
+            or not 1 <= self.prepare_seconds < 60
+            or (self.fight_seconds is not None and not positive_item_integer(self.fight_seconds))
+            or (
+                self.hit_damage is not None
+                and (self.fight_seconds is None or not positive_item_integer(self.hit_damage))
+            )
+        ):
             raise ValueError("Invalid Global duel timing")
 
     @classmethod
     def parse(cls, config):
-        if (not isinstance(config, dict) or not {"confirm_seconds", "prepare_seconds"} <= config.keys()
-                or config.keys() - cls.__dataclass_fields__.keys()):
+        if (
+            not isinstance(config, dict)
+            or not {"confirm_seconds", "prepare_seconds"} <= config.keys()
+            or config.keys() - cls.__dataclass_fields__.keys()
+        ):
             raise ValueError("Invalid Global duel timing")
         return cls(**config)
 
@@ -78,8 +86,7 @@ class Duels:
 
     def active(self, player, now):
         pair = self.pairs.get(player)
-        if (pair is not None and pair.deadline <= now
-                and (pair.phase is None or pair.fight_seconds is None)):
+        if pair is not None and pair.deadline <= now and (pair.phase is None or pair.fight_seconds is None):
             self.discard(player, expect_reply=True)
             return None
         return pair
@@ -111,8 +118,13 @@ class Duels:
             if pair.fight_seconds is None or pair.deadline > now:
                 continue
             if pair.phase == SHOW_COUNTDOWN:
-                active = DuelPair(pair.challenger, pair.recipient, now + pair.fight_seconds,
-                                  phase=START_FIGHT, fight_seconds=pair.fight_seconds)
+                active = DuelPair(
+                    pair.challenger,
+                    pair.recipient,
+                    now + pair.fight_seconds,
+                    phase=START_FIGHT,
+                    fight_seconds=pair.fight_seconds,
+                )
                 self.reserve(active)
                 updates.append((active, START_FIGHT))
             elif pair.phase == START_FIGHT:
@@ -138,15 +150,13 @@ def duel_argument(message, payload):
     if len(fields) != 1:
         return None
     _, value = fields[0]
-    if ((message == START_DUEL and 0 < value < 2**63)
-            or (message == DUEL_REPLY and value in (ACCEPT, DECLINE))):
+    if (message == START_DUEL and 0 < value < 2**63) or (message == DUEL_REPLY and value in (ACCEPT, DECLINE)):
         return value
     return None
 
 
 def invitation_packet(challenger, confirmation_seconds):
-    return (integer(1, challenger["id"]) + blob(2, challenger["name"].encode("utf-8"))
-            + integer(3, confirmation_seconds))
+    return integer(1, challenger["id"]) + blob(2, challenger["name"].encode("utf-8")) + integer(3, confirmation_seconds)
 
 
 def preparation_packet(opponent_id, deadline):

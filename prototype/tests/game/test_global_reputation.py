@@ -1,16 +1,17 @@
 """Exercise Dark Sigil use and role-level daily limits over TCP."""
 
-from contextlib import closing
-from functools import partial
 import sqlite3
 import unittest
+from contextlib import closing
+from functools import partial
+
+import test_global_game as fixture
+import test_global_practice as practice
+from protocol.examples import example_body
 
 from pwm.game import global_reputation
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_global_game as fixture
-import test_global_practice as practice
 
 
 class ReputationTest(unittest.TestCase):
@@ -28,11 +29,14 @@ class ReputationTest(unittest.TestCase):
 
     def sigils(self):
         items = ((929, 2), (930, 4), (931, 6))
-        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
-                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
-                  + "".join(f"{key}\t9999\t1\t59\t999\t-1\t0\t-1\t-1\t1\n" for key, _ in items))
-        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
-                + "".join(f"{key}\t265\t0\t1\t{amount}\t0\t-1\t12\n" for key, amount in items))
+        common = (
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+            "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+            + "".join(f"{key}\t9999\t1\t59\t999\t-1\t0\t-1\t-1\t1\n" for key, _ in items)
+        )
+        uses = "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n" + "".join(
+            f"{key}\t265\t0\t1\t{amount}\t0\t-1\t12\n" for key, amount in items
+        )
         for table, content in (("CommonItem", common), ("UsableItem", uses)):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         return backpack_from_tables(self.directory, {"slots": 4, "items": {str(k): {"bound": True} for k, _ in items}})
@@ -46,15 +50,19 @@ class ReputationTest(unittest.TestCase):
             self.assertIsNone(global_reputation.sync(db, 1, before, credit=1))
             self.assertIsNone(global_reputation.sync(db, 2, before))
             self.assertEqual(global_reputation.sync(db, 2, before, credit=20), example_body(11123, "three_grades"))
-            self.assertEqual(dict(scalar_fields(global_reputation.sync(db, 1, before + 1))),
-                             {1: 40000, 2: 0, 3: 0, 4: 0})
+            self.assertEqual(
+                dict(scalar_fields(global_reputation.sync(db, 1, before + 1))), {1: 40000, 2: 0, 3: 0, 4: 0}
+            )
             db.execute("UPDATE global_reputation SET total=2147483646 WHERE character_id=1")
             self.assertIsNone(global_reputation.sync(db, 1, before + 1, credit=2))
             self.assertEqual(dict(scalar_fields(global_reputation.sync(db, 1, before + 1)))[1], 2147483646)
 
     def test_auto_use_respects_level_and_rolls_back_all_sigils_on_a_late_write_failure(self):
-        with (self.serve(bag=self.sigils(), starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-              closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(bag=self.sigils(), starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+            closing(web.connect()) as db,
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             role = self.create(client, "SigilSort")
             self.read_scene(client, role)
@@ -83,8 +91,11 @@ class ReputationTest(unittest.TestCase):
     def test_manual_use_and_sort_share_cap_across_restart_and_reset_at_four(self):
         serve = partial(self.serve, bag=self.sigils(), starting_stats=fixture.LAB_STARTING_STATS)
         now = 86400 + 4 * 3600 - 1
-        with (serve() as (web, game), closing(web.connect()) as db,
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            serve() as (web, game),
+            closing(web.connect()) as db,
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             web.clock = lambda: now
             self.take(client, 10003)
             role = self.create(client, "SigilLimit")

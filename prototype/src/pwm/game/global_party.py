@@ -5,7 +5,6 @@ from sqlite3 import IntegrityError
 from pwm.game import local_party
 from pwm.protocol.global_wire import blob, integer, real, scalar_fields
 
-
 INVITE = 11649
 RECEIVE_INVITE = 11422
 RESPOND = 12720
@@ -42,8 +41,11 @@ def invite_target(payload):
     except (IndexError, ValueError):
         return None
     values = dict(fields)
-    if (len(fields) != len(values) or values.get(2, UINT64_MAX) != UINT64_MAX
-            or any(values.get(field, 0) > INT32_MAX for field in (3, 4))):
+    if (
+        len(fields) != len(values)
+        or values.get(2, UINT64_MAX) != UINT64_MAX
+        or any(values.get(field, 0) > INT32_MAX for field in (3, 4))
+    ):
         return None
     target = values.get(1, 0)
     if target == UINT64_MAX:
@@ -58,8 +60,7 @@ def requests_group_conversion(payload):
     except (IndexError, ValueError):
         return False
     values = dict(fields)
-    return (len(fields) == 3 and values.get(1) == UINT64_MAX
-            and 0 < values.get(2, 0) <= values.get(3, 0) <= INT32_MAX)
+    return len(fields) == 3 and values.get(1) == UINT64_MAX and 0 < values.get(2, 0) <= values.get(3, 0) <= INT32_MAX
 
 
 def member_target(payload):
@@ -131,17 +132,25 @@ def join_request_prompt(database, applicant_id, room):
     Returns:
         The prompt body, or None if the selected character is unavailable.
     """
-    applicant = database.execute("""
+    applicant = database.execute(
+        """
         SELECT c.name, COALESCE(s.level, 1) AS level, g.profession
         FROM characters c JOIN global_roles g ON c.id = g.character_id
         LEFT JOIN global_role_stats s ON c.id = s.character_id
         WHERE c.id = ?
-    """, (applicant_id,)).fetchone()
+    """,
+        (applicant_id,),
+    ).fetchone()
     if applicant is None:
         return None
-    return (integer(1, applicant_id) + blob(2, applicant["name"].encode("utf-8"))
-            + integer(3, applicant["level"]) + integer(4, room[0]) + integer(5, room[1])
-            + integer(8, applicant["profession"]))
+    return (
+        integer(1, applicant_id)
+        + blob(2, applicant["name"].encode("utf-8"))
+        + integer(3, applicant["level"])
+        + integer(4, room[0])
+        + integer(5, room[1])
+        + integer(8, applicant["profession"])
+    )
 
 
 def join_applicant_state(applicant_id, team_id, active):
@@ -167,9 +176,16 @@ def invite_response(payload):
     except (IndexError, ValueError):
         return None
     result, inviter, sign = (values.get(field, 0) for field in (1, 3, 5))
-    if (len(fields) != len(values) or values.get(1) not in (0, 1) or values.get(2, 0) > INT32_MAX
-            or (result and values.get(2, 0)) or not 0 < inviter <= INT32_MAX or not 0 < sign <= INT32_MAX
-            or values.get(6, UINT64_MAX) != UINT64_MAX or values.get(7, 0) != 0):
+    if (
+        len(fields) != len(values)
+        or values.get(1) not in (0, 1)
+        or values.get(2, 0) > INT32_MAX
+        or (result and values.get(2, 0))
+        or not 0 < inviter <= INT32_MAX
+        or not 0 < sign <= INT32_MAX
+        or values.get(6, UINT64_MAX) != UINT64_MAX
+        or values.get(7, 0) != 0
+    ):
         return None
     return inviter, sign, bool(result)
 
@@ -177,14 +193,24 @@ def invite_response(payload):
 def invite_message(inviter, sign, room):
     """Encode the inviter, their current scene, and the reply correlation field."""
     name = inviter["name"].encode("utf-8")
-    return (integer(1, inviter["id"]) + blob(2, name) + integer(3, sign)
-            + integer(4, room[0]) + integer(5, room[1]) + integer(7, NO_TARGET)
-            + integer(8, inviter["id"]) + blob(9, name) + integer(10, NO_ARMY) + integer(11, 0))
+    return (
+        integer(1, inviter["id"])
+        + blob(2, name)
+        + integer(3, sign)
+        + integer(4, room[0])
+        + integer(5, room[1])
+        + integer(7, NO_TARGET)
+        + integer(8, inviter["id"])
+        + blob(9, name)
+        + integer(10, NO_ARMY)
+        + integer(11, 0)
+    )
 
 
 def team_members(database, team_id):
     """Read Global character details in the roster order expected by the client."""
-    return database.execute("""
+    return database.execute(
+        """
         SELECT p.is_group, m.membership_id, c.id, c.name, g.sex, g.profession, g.scene_class, g.x, g.y, g.z,
                COALESCE(s.level, 1) AS level, COALESCE(s.hp, 1) AS hp, COALESCE(s.max_hp, 1) AS max_hp
         FROM party_members m JOIN parties p ON m.party_id = p.id
@@ -193,7 +219,9 @@ def team_members(database, team_id):
         LEFT JOIN global_role_stats s ON c.id = s.character_id
         WHERE m.party_id = ?
         ORDER BY c.id != p.leader_id, c.id
-    """, (team_id,)).fetchall()
+    """,
+        (team_id,),
+    ).fetchall()
 
 
 def membership_attributes(role_id, team_id=NO_TEAM, *, leader=False, group=False):
@@ -238,13 +266,22 @@ def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_gu
         active_room = rooms.get(member["id"])
         scene = scenes.get(member["scene_class"], default_scene)
         scene_class, instance = active_room or (scene.class_id, scene.instance)
-        body += (integer(5, member["id"]) + blob(6, member["name"].encode("utf-8"))
-                 + integer(7, member["level"]) + integer(8, member["profession"])
-                 + integer(9, member["hp"]) + integer(10, member["max_hp"])
-                 + integer(11, scene_class) + integer(12, instance)
-                 + real(13, member["x"]) + real(14, member["y"]) + real(15, member["z"])
-                 + integer(16, 0 if active_room else 2) + integer(17, member["sex"])
-                 + integer(20, 0))
+        body += (
+            integer(5, member["id"])
+            + blob(6, member["name"].encode("utf-8"))
+            + integer(7, member["level"])
+            + integer(8, member["profession"])
+            + integer(9, member["hp"])
+            + integer(10, member["max_hp"])
+            + integer(11, scene_class)
+            + integer(12, instance)
+            + real(13, member["x"])
+            + real(14, member["y"])
+            + real(15, member["z"])
+            + integer(16, 0 if active_room else 2)
+            + integer(17, member["sex"])
+            + integer(20, 0)
+        )
     army_id = NO_ARMY
     if members and members[0]["is_group"]:
         army_id = team_id
@@ -274,8 +311,7 @@ def inviting_team(database, inviter_id, invitee_id):
     if current is None:
         local_party.create(database, inviter_id)
         current = local_party.party_for(database, inviter_id)
-    if (current["leader_id"] != inviter_id
-            or len(local_party.members(database, current["id"])) >= capacity(current)):
+    if current["leader_id"] != inviter_id or len(local_party.members(database, current["id"])) >= capacity(current):
         return None
     return current["id"], current["membership_id"], current["leadership_revision"]
 
@@ -293,10 +329,14 @@ def can_honor_invite(database, inviter_id, team_id, membership_id, leadership_re
         Whether the invitation can still be honored.
     """
     current = local_party.party_for(database, inviter_id)
-    return (current is not None and current["id"] == team_id and current["leader_id"] == inviter_id
-            and current["membership_id"] == membership_id
-            and current["leadership_revision"] == leadership_revision
-            and len(local_party.members(database, team_id)) < capacity(current))
+    return (
+        current is not None
+        and current["id"] == team_id
+        and current["leader_id"] == inviter_id
+        and current["membership_id"] == membership_id
+        and current["leadership_revision"] == leadership_revision
+        and len(local_party.members(database, team_id)) < capacity(current)
+    )
 
 
 def accept_invite(database, invitee_id, inviter_id, team_id, membership_id, leadership_revision):
@@ -317,8 +357,9 @@ def accept_invite(database, invitee_id, inviter_id, team_id, membership_id, lead
     Raises:
         IntegrityError: A membership or invitation change did not persist.
     """
-    if (local_party.party_for(database, invitee_id) is not None
-            or not can_honor_invite(database, inviter_id, team_id, membership_id, leadership_revision)):
+    if local_party.party_for(database, invitee_id) is not None or not can_honor_invite(
+        database, inviter_id, team_id, membership_id, leadership_revision
+    ):
         return False
     local_party.join(database, invitee_id, team_id)
     database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (invitee_id,))

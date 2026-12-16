@@ -1,9 +1,9 @@
 """Verify contributor selection for authored shared ground drops."""
 
-from contextlib import closing
 import sqlite3
-from types import SimpleNamespace
 import unittest
+from contextlib import closing
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from pwm.game.global_ground_items import (
@@ -77,13 +77,17 @@ class RecordContributionTest(unittest.TestCase):
         expected = {10, 20}
 
         for ordered_positions in (positions, dict(reversed(tuple(positions.items())))):
+
             def choose_one(candidates):
                 self.assertEqual(set(candidates), expected)
                 return candidates[0]
 
-            with self.subTest(order=tuple(ordered_positions)), patch(
-                "pwm.game.global_ground_items.choice",
-                side_effect=choose_one,
+            with (
+                self.subTest(order=tuple(ordered_positions)),
+                patch(
+                    "pwm.game.global_ground_items.choice",
+                    side_effect=choose_one,
+                ),
             ):
                 self.assertIn(select_recipient(self.database, drop, ordered_positions), expected)
 

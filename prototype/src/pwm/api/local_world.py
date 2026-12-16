@@ -1,31 +1,29 @@
 #!/usr/bin/env python3
 """Run the local world prototype over its loopback JSON API."""
 
-from collections import deque
-from contextlib import closing, contextmanager, suppress
-from hashlib import pbkdf2_hmac
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
 import secrets
 import sqlite3
+from collections import deque
+from contextlib import closing, contextmanager, suppress
+from hashlib import pbkdf2_hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, RLock
 from time import monotonic, time
 from unicodedata import normalize
 
-from pwm.game import global_auction
-from pwm.game import global_battle_standings
+from pwm.game import global_auction, global_battle_standings
 from pwm.game import local_campaign as campaign
 from pwm.game import local_friends as friends
 from pwm.game import local_guild as guild
-from pwm.game import local_party as party
 from pwm.game import local_partners as partners
+from pwm.game import local_party as party
 from pwm.game import local_round as rounds
 from pwm.game import local_shared_instance as shared_instance
 from pwm.game import local_trade as trade
 from pwm.game.global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, positive_item_integer
 from pwm.protocol.global_wire import close_game_socket
-
 
 LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT", "RU")
 SESSION_SECONDS = 3600
@@ -186,9 +184,13 @@ class WorldHandler(BaseHTTPRequestHandler):
         a valid body. Use the existing socket timeout and skip bodies whose
         length is invalid or whose sender expects a response before sending.
         """
-        if (self.command != "POST" or self.headers.get_all("Expect") or self.headers.get_all("Transfer-Encoding")
-                or len(self.headers.get_all("Content-Type", [])) != 1
-                or self.headers.get_content_type() != "application/json"):
+        if (
+            self.command != "POST"
+            or self.headers.get_all("Expect")
+            or self.headers.get_all("Transfer-Encoding")
+            or len(self.headers.get_all("Content-Type", [])) != 1
+            or self.headers.get_content_type() != "application/json"
+        ):
             return
         size = self.declared_body_size()
         if size is not None and 0 < size <= self.body_limit:
@@ -229,9 +231,15 @@ class WorldHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Serve a read request on the local world API."""
         if self.path == "/bootstrap":
-            self.reply(200, {
-                "api_version": 1, "locales": LOCALES, "world": "lab", "resource_revision": campaign.REVISION,
-            })
+            self.reply(
+                200,
+                {
+                    "api_version": 1,
+                    "locales": LOCALES,
+                    "world": "lab",
+                    "resource_revision": campaign.REVISION,
+                },
+            )
         elif self.path == "/world/catalog":
             self.reply(200, campaign.public_catalog())
         elif self.path == "/world/chat":
@@ -299,7 +307,8 @@ class WorldHandler(BaseHTTPRequestHandler):
         try:
             with closing(self.server.connect()) as database:
                 rows = database.execute(
-                    "SELECT id, name FROM characters WHERE account_id = ? ORDER BY id", (account.id,),
+                    "SELECT id, name FROM characters WHERE account_id = ? ORDER BY id",
+                    (account.id,),
                 )
                 characters = [dict(row) for row in rows]
         except sqlite3.Error:
@@ -365,10 +374,13 @@ class WorldHandler(BaseHTTPRequestHandler):
                     if self.server.plot_presence:
                         guests = game.data.get("plot", {}).get("guests", ())
                         online_guests = self.server.online_role_ids().intersection(guests)
-                        result["presence"] = {"guest_role_ids": [
-                            guest_id for guest_id in sorted(online_guests)
-                            if campaign.load(database, guest_id, now).data.get("plot_visit_owner") == owner_id
-                        ]}
+                        result["presence"] = {
+                            "guest_role_ids": [
+                                guest_id
+                                for guest_id in sorted(online_guests)
+                                if campaign.load(database, guest_id, now).data.get("plot_visit_owner") == owner_id
+                            ]
+                        }
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -501,15 +513,23 @@ class WorldHandler(BaseHTTPRequestHandler):
                 "sort": (),
             }
             fields = arguments.get(action) if isinstance(action, str) else None
-            if (fields is None or body.keys() != {"action", "request_id", *fields}
-                    or not isinstance(key, str) or not campaign.ID_PATTERN.fullmatch(key)
-                    or (action == "exchange" and not all(positive_item_integer(body[k]) for k in fields))
-                    or (action not in ("sort", "exchange") and (type(guid) is not int or not 0 < guid <= MAX_BAG_GUID))
-                    or (action == "merge" and (type(destination_guid) is not int
-                                               or not 0 < destination_guid <= MAX_BAG_GUID))
-                    or (action == "split" and not positive_item_integer(quantity))
-                    or (action in ("move", "split") and (type(destination_slot) is not int
-                                                        or not 0 <= destination_slot < MAX_ITEM_INTEGER))):
+            if (
+                fields is None
+                or body.keys() != {"action", "request_id", *fields}
+                or not isinstance(key, str)
+                or not campaign.ID_PATTERN.fullmatch(key)
+                or (action == "exchange" and not all(positive_item_integer(body[k]) for k in fields))
+                or (action not in ("sort", "exchange") and (type(guid) is not int or not 0 < guid <= MAX_BAG_GUID))
+                or (
+                    action == "merge"
+                    and (type(destination_guid) is not int or not 0 < destination_guid <= MAX_BAG_GUID)
+                )
+                or (action == "split" and not positive_item_integer(quantity))
+                or (
+                    action in ("move", "split")
+                    and (type(destination_slot) is not int or not 0 <= destination_slot < MAX_ITEM_INTEGER)
+                )
+            ):
                 error = action if fields is not None else "split"
                 self.reply(400, {"error": f"invalid_inventory_{error}"})
                 return
@@ -541,8 +561,14 @@ class WorldHandler(BaseHTTPRequestHandler):
             account = self.account_from_password()
         else:
             key = self.bearer()
-            account = next((profile for profile in self.server.configured_accounts.values()
-                            if secrets.compare_digest(key, profile.access_key)), None)
+            account = next(
+                (
+                    profile
+                    for profile in self.server.configured_accounts.values()
+                    if secrets.compare_digest(key, profile.access_key)
+                ),
+                None,
+            )
             if account is None:
                 self.reply(401, {"error": "invalid_access_key"})
         if account is None:
@@ -691,8 +717,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                 if body is None:
                     return
                 action, guid = body.get("action"), body.get("guid")
-                if (body.keys() != {"action", "guid"} or action not in ("equip", "unequip", "deposit", "withdraw")
-                        or type(guid) is not int or not 0 < guid <= MAX_BAG_GUID):
+                if (
+                    body.keys() != {"action", "guid"}
+                    or action not in ("equip", "unequip", "deposit", "withdraw")
+                    or type(guid) is not int
+                    or not 0 < guid <= MAX_BAG_GUID
+                ):
                     self.reply(400, {"error": "invalid_equipped_container_request"})
                     return
                 operation = (action, guid)
@@ -775,8 +805,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                 if body is None:
                     return
                 action, guid = body.get("action"), body.get("guid")
-                if (body.keys() != {"action", "guid"} or action not in ("deposit", "withdraw")
-                        or type(guid) is not int or not 0 < guid < 2**63):
+                if (
+                    body.keys() != {"action", "guid"}
+                    or action not in ("deposit", "withdraw")
+                    or type(guid) is not int
+                    or not 0 < guid < 2**63
+                ):
                     self.reply(400, {"error": f"invalid_{scope}_storage_request"})
                     return
                 transfer = (action == "deposit", guid)
@@ -811,8 +845,12 @@ class WorldHandler(BaseHTTPRequestHandler):
             if body:
                 operation = "target_level" if auto else "destination_guid"
                 value, key = body.get(operation), body.get("request_id")
-                if (body.keys() != {operation, "request_id"} or guid > MAX_BAG_GUID
-                        or not isinstance(key, str) or not campaign.ID_PATTERN.fullmatch(key)):
+                if (
+                    body.keys() != {operation, "request_id"}
+                    or guid > MAX_BAG_GUID
+                    or not isinstance(key, str)
+                    or not campaign.ID_PATTERN.fullmatch(key)
+                ):
                     self.reply(400, {"error": "invalid_refinement_request"})
                     return
                 if auto and not positive_item_integer(value):
@@ -1057,7 +1095,8 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def owned_character(self, database, account, character_id):
         character = database.execute(
-            "SELECT id, name FROM characters WHERE id = ? AND account_id = ?", (character_id, account.id),
+            "SELECT id, name FROM characters WHERE id = ? AND account_id = ?",
+            (character_id, account.id),
         ).fetchone()
         if character is None:
             raise campaign.RuleError("character_not_found", 404)
@@ -1082,16 +1121,19 @@ class WorldHandler(BaseHTTPRequestHandler):
         view = game.view(locale=locale)
         self.server.select_online_role(account, character_id)
         account.locale = locale
-        self.reply(200, {
-            "character": dict(character),
-            "locale": locale,
-            "world": "lab",
-            "scene": view["scene"],
-            "spawn": view["position"],
-            "npcs": view["npcs"],
-            "quest": {"id": campaign.INTRO_QUEST_ID, "complete": game.guided},
-            "campaign": view,
-        })
+        self.reply(
+            200,
+            {
+                "character": dict(character),
+                "locale": locale,
+                "world": "lab",
+                "scene": view["scene"],
+                "spawn": view["position"],
+                "npcs": view["npcs"],
+                "quest": {"id": campaign.INTRO_QUEST_ID, "complete": game.guided},
+                "campaign": view,
+            },
+        )
 
     def current_world(self, account):
         """Return the requested state for the account's selected character.
@@ -1209,17 +1251,27 @@ class WorldHandler(BaseHTTPRequestHandler):
                     database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
                     self.owned_character(database, account, character_id)
                     if self.path == "/world/friends/inbox":
-                        result = ({"messages": friends.inbox(database, character_id)} if body is None
-                                  else friends.send_message(database, character_id, body))
+                        result = (
+                            {"messages": friends.inbox(database, character_id)}
+                            if body is None
+                            else friends.send_message(database, character_id, body)
+                        )
                     elif appointment:
-                        result = {"slot": partners.appointment(
-                            database, character_id, self.server.clock(), self.server.partnership_appointment, body,
-                        )}
+                        result = {
+                            "slot": partners.appointment(
+                                database,
+                                character_id,
+                                self.server.clock(),
+                                self.server.partnership_appointment,
+                                body,
+                            )
+                        }
                     elif relationships is partners:
                         now = self.server.clock()
                         if body is not None:
-                            partners.apply(database, character_id, account.id, body, now,
-                                           self.server.partnership_proposal_seconds)
+                            partners.apply(
+                                database, character_id, account.id, body, now, self.server.partnership_proposal_seconds
+                            )
                         result = partners.snapshot(database, character_id, now)
                     else:
                         if body is not None:
@@ -1295,14 +1347,23 @@ class WorldHandler(BaseHTTPRequestHandler):
                         if in_party or "audio" in content:
                             message["id"] = secrets.token_hex(16)
                         if in_party:
-                            audience = {row[0] for row in database.execute(
-                                "SELECT membership_id FROM party_members WHERE party_id = ?", (membership["id"],))}
+                            audience = {
+                                row[0]
+                                for row in database.execute(
+                                    "SELECT membership_id FROM party_members WHERE party_id = ?", (membership["id"],)
+                                )
+                            }
                         history.append((audience, message))
                         result = {"message": message}
                     else:
                         blocked = friends.blocked_chat_sender_ids(database, character_id)
-                        result = {"messages": [message for audience, message in history
-                                               if reader in audience and message["author"]["id"] not in blocked]}
+                        result = {
+                            "messages": [
+                                message
+                                for audience, message in history
+                                if reader in audience and message["author"]["id"] not in blocked
+                            ]
+                        }
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1331,18 +1392,26 @@ class WorldHandler(BaseHTTPRequestHandler):
             samples = body.get("samples")
             after = body.get("after")
             if update and not (
-                body.keys() == {"after"} and isinstance(after, str) and re.fullmatch(r"(?:[0-9a-f]{32})?", after)
-                or receive_only or body.keys() == {"enabled"} and type(enabled) is bool
-                or body.keys() == {"samples"} and isinstance(samples, list)
-                and len(samples) == GROUP_SIGNAL_LENGTH and all(type(value) is int and 0 <= value <= 255
-                                                                for value in samples)
+                body.keys() == {"after"}
+                and isinstance(after, str)
+                and re.fullmatch(r"(?:[0-9a-f]{32})?", after)
+                or receive_only
+                or body.keys() == {"enabled"}
+                and type(enabled) is bool
+                or body.keys() == {"samples"}
+                and isinstance(samples, list)
+                and len(samples) == GROUP_SIGNAL_LENGTH
+                and all(type(value) is int and 0 <= value <= 255 for value in samples)
             ):
                 self.reply(400, {"error": "invalid_group_signal"})
                 return
             try:
                 campaign.require(account.character_id is not None, "enter_world_first")
-                peers = (self.server.game.team_peers()
-                         if self.path == INSTANCE_SIGNAL_ROUTE and self.server.game is not None else {})
+                peers = (
+                    self.server.game.team_peers()
+                    if self.path == INSTANCE_SIGNAL_ROUTE and self.server.game is not None
+                    else {}
+                )
                 with closing(self.server.connect()) as database, database:
                     database.execute("BEGIN IMMEDIATE")
                     self.owned_character(database, account, account.character_id)
@@ -1352,9 +1421,17 @@ class WorldHandler(BaseHTTPRequestHandler):
                     else:
                         membership = party.party_for(database, account.character_id)
                         campaign.require(membership is not None, "party_membership_required", 403)
-                    result = self.server.exchange_group_signal(database, account, membership, self.path,
-                                                               enabled, samples, receive_only=receive_only,
-                                                               after=after, peers=peers)
+                    result = self.server.exchange_group_signal(
+                        database,
+                        account,
+                        membership,
+                        self.path,
+                        enabled,
+                        samples,
+                        receive_only=receive_only,
+                        after=after,
+                        peers=peers,
+                    )
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1404,9 +1481,13 @@ class WorldHandler(BaseHTTPRequestHandler):
                     else:
                         with closing(self.server.connect()) as database:
                             blocked = friends.blocked_chat_sender_ids(database, player.role["id"])
-                        result = {"messages": [message for author, recipients, message in history
-                                               if player in recipients and author in audience
-                                               and author.role["id"] not in blocked]}
+                        result = {
+                            "messages": [
+                                message
+                                for author, recipients, message in history
+                                if player in recipients and author in audience and author.role["id"] not in blocked
+                            ]
+                        }
         if reachable is None:
             self.reply(409, {"error": "scene_not_confirmed"})
         else:
@@ -1446,11 +1527,12 @@ class WorldHandler(BaseHTTPRequestHandler):
             except sqlite3.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
-            if (self.server.game is not None and body is not None
-                    and body["action"] in ("create", "accept", "leave")):
+            if self.server.game is not None and body is not None and body["action"] in ("create", "accept", "leave"):
                 membership = result["guild"]
                 self.server.game.sync_guild_chat_membership(
-                    account, character_id, membership["id"] if membership is not None else None,
+                    account,
+                    character_id,
+                    membership["id"] if membership is not None else None,
                 )
             self.reply(200, result)
 
@@ -1482,8 +1564,9 @@ class WorldHandler(BaseHTTPRequestHandler):
                         now = int(self.server.clock())
                         if update:
                             queue = queue.copy()
-                            party.update_matchmaking(database, queue, character_id, account.id, now, body,
-                                                     scenes=campaign.CONTENT["scenes"])
+                            party.update_matchmaking(
+                                database, queue, character_id, account.id, now, body, scenes=campaign.CONTENT["scenes"]
+                            )
                         result = party.matchmaking_status(database, queue, character_id, now)
                     if update:
                         self.server.matchmaking_queue = queue
@@ -1520,10 +1603,13 @@ class WorldHandler(BaseHTTPRequestHandler):
                     if self.path == "/world/round/leaderboard":
                         campaign.require(bool(seasons), "round_season_unavailable", 404)
                         latest = next((season for season in reversed(seasons) if season.ends_at <= now), None)
-                        status, result = 200, {
-                            "current": rounds.season_standings(database, rounds.active_season(seasons, now), now),
-                            "last_finished": rounds.season_standings(database, latest, now),
-                        }
+                        status, result = (
+                            200,
+                            {
+                                "current": rounds.season_standings(database, rounds.active_season(seasons, now), now),
+                                "last_finished": rounds.season_standings(database, latest, now),
+                            },
+                        )
                         for board in result.values():
                             if board is not None:
                                 at = min(now, board["ends_at"] - 1)
@@ -1609,7 +1695,10 @@ class WorldHandler(BaseHTTPRequestHandler):
             database.execute("BEGIN IMMEDIATE")
             character = self.owned_character(database, account, character_id)
             game = campaign.refresh(
-                database, character_id, int(self.server.clock()), story_timing=self.server.story_timing,
+                database,
+                character_id,
+                int(self.server.clock()),
+                story_timing=self.server.story_timing,
             )
             if include_party_companions:
                 companions = campaign.party_companions(database, character_id, game)
@@ -1645,7 +1734,11 @@ class WorldHandler(BaseHTTPRequestHandler):
             database.execute("BEGIN IMMEDIATE")
             self.owned_character(database, account, character_id)
             result, bag_slots = campaign.process(
-                database, character_id, int(self.server.clock()), body, story_timing=self.server.story_timing,
+                database,
+                character_id,
+                int(self.server.clock()),
+                body,
+                story_timing=self.server.story_timing,
                 locale=account.locale,
                 online_roles=self.server.online_role_ids if self.server.party_follow else None,
             )
@@ -1681,7 +1774,11 @@ class WorldHandler(BaseHTTPRequestHandler):
                     return
                 if "emote" in body and "text" not in body:
                     emote = body["emote"]
-                    if body.keys() != {"emote"} or not isinstance(emote, str) or not campaign.ID_PATTERN.fullmatch(emote):
+                    if (
+                        body.keys() != {"emote"}
+                        or not isinstance(emote, str)
+                        or not campaign.ID_PATTERN.fullmatch(emote)
+                    ):
                         self.reply(400, {"error": "invalid_chat_emote"})
                         return
                     if emote not in campaign.CONTENT.get("chat_emotes", ()):
@@ -1715,13 +1812,17 @@ class WorldHandler(BaseHTTPRequestHandler):
                     if publish:
                         message = {"author": dict(character), **content}
                         if frame_profile is not None:
-                            campaign.require(game.quest_status(frame_profile["requires"]) == "complete",
-                                             "chat_frame_locked", 403)
+                            campaign.require(
+                                game.quest_status(frame_profile["requires"]) == "complete", "chat_frame_locked", 403
+                            )
                             message["frame"] = frame
                         if "item_link" in body:
                             item_link = body["item_link"]
-                            campaign.require(isinstance(item_link, str) and item_link in campaign.CONTENT["items"],
-                                             "invalid_chat_item_link", 400)
+                            campaign.require(
+                                isinstance(item_link, str) and item_link in campaign.CONTENT["items"],
+                                "invalid_chat_item_link",
+                                400,
+                            )
                             campaign.require(game.data["items"].get(item_link, 0) > 0, "chat_item_not_owned", 403)
                             message["item_link"] = item_link
                         history.append((scope, message))
@@ -1729,8 +1830,13 @@ class WorldHandler(BaseHTTPRequestHandler):
                     else:
                         with closing(self.server.connect()) as database:
                             blocked = friends.blocked_chat_sender_ids(database, account.character_id)
-                        result = {"messages": [message for area, message in history
-                                               if area == scope and message["author"]["id"] not in blocked]}
+                        result = {
+                            "messages": [
+                                message
+                                for area, message in history
+                                if area == scope and message["author"]["id"] not in blocked
+                            ]
+                        }
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1741,9 +1847,22 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 
 class LocalWorldServer(ThreadingHTTPServer):
-    def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False,
-                 partnership_proposal_seconds=None, partnership_appointment=None,
-                 round_seasons=None, story_timing=None, party_follow=False, plot_presence=False):
+    def __init__(
+        self,
+        state,
+        access_key=None,
+        port=8060,
+        tls=None,
+        *,
+        accounts=None,
+        allow_registration=False,
+        partnership_proposal_seconds=None,
+        partnership_appointment=None,
+        round_seasons=None,
+        story_timing=None,
+        party_follow=False,
+        plot_presence=False,
+    ):
         """Configure the local HTTP world and its state.
 
         Args:
@@ -1769,7 +1888,9 @@ class LocalWorldServer(ThreadingHTTPServer):
             raise ValueError("Partnership proposal lifetime must be an integer from 1 to 2147483647 seconds")
         if story_timing is not None and (
             not isinstance(story_timing, dict)
-            or not {"command", "duration_seconds"} <= story_timing.keys() <= {"command", "duration_seconds", "skip_command"}
+            or not {"command", "duration_seconds"}
+            <= story_timing.keys()
+            <= {"command", "duration_seconds", "skip_command"}
             or not isinstance(story_timing["command"], str)
             or not campaign.ID_PATTERN.fullmatch(story_timing["command"])
             or type(story_timing["duration_seconds"]) is not int
@@ -1862,18 +1983,22 @@ class LocalWorldServer(ThreadingHTTPServer):
         salt = secrets.token_bytes(16)
         digest = password_hash(password, salt)
         with closing(self.connect()) as database:
-            result = database.execute("""
+            result = database.execute(
+                """
                 INSERT INTO registered_accounts (id, salt, password_hash)
                 SELECT ?, ?, ?
                 WHERE NOT EXISTS (SELECT 1 FROM characters WHERE account_id = ?)
                 ON CONFLICT(id) DO NOTHING
-            """, (account_id, salt, digest, account_id))
+            """,
+                (account_id, salt, digest, account_id),
+            )
             return result.rowcount == 1
 
     def authenticate_password(self, account_id, password):
         with closing(self.connect()) as database:
             row = database.execute(
-                "SELECT salt, password_hash FROM registered_accounts WHERE id = ?", (account_id,),
+                "SELECT salt, password_hash FROM registered_accounts WHERE id = ?",
+                (account_id,),
             ).fetchone()
         if row is None or not secrets.compare_digest(password_hash(password, row["salt"]), row["password_hash"]):
             return None
@@ -1914,22 +2039,34 @@ class LocalWorldServer(ThreadingHTTPServer):
         now = int(self.clock())
         visitor = campaign.load(database, character_id, now)
         instance = visitor.data["instance"]
-        campaign.require(instance is not None and instance.get("party_id") == party_id
-                         and party.rally_location(database, visitor) is not None, "active_party_instance_required")
+        campaign.require(
+            instance is not None
+            and instance.get("party_id") == party_id
+            and party.rally_location(database, visitor) is not None,
+            "active_party_instance_required",
+        )
         instance_id = instance["id"]
         admitted = {}
         for member_id, membership_id in members.items():
             peer = visitor if member_id == character_id else campaign.load(database, member_id, now)
             peer_instance = peer.data["instance"]
-            if (peer_instance and peer_instance.get("party_id") == party_id and peer_instance["id"] == instance_id
-                    and peer_instance["status"] == "active" and now < peer_instance["deadline"]
-                    and peer.data["scene"] == visitor.data["scene"] and peer.data["health"] > 0):
+            if (
+                peer_instance
+                and peer_instance.get("party_id") == party_id
+                and peer_instance["id"] == instance_id
+                and peer_instance["status"] == "active"
+                and now < peer_instance["deadline"]
+                and peer.data["scene"] == visitor.data["scene"]
+                and peer.data["health"] > 0
+            ):
                 entry_id = peer.data.get("party_instance_entry_id", instance_id)
                 admitted[member_id] = (membership_id, instance_id, entry_id)
         campaign.require(character_id in admitted, "active_party_instance_required")
         return admitted
 
-    def exchange_group_signal(self, database, account, membership, route, enabled, samples, *, receive_only, after, peers):
+    def exchange_group_signal(
+        self, database, account, membership, route, enabled, samples, *, receive_only, after, peers
+    ):
         """Scope a temporary signal to the current members and opt-in sessions.
 
         Recheck the recorded audience on read. A changed membership or opt-in
@@ -1960,19 +2097,30 @@ class LocalWorldServer(ThreadingHTTPServer):
             campaign.RuleError: The caller tries to send before opting in.
         """
         if route == GUILD_SIGNAL_ROUTE:
-            members = dict(database.execute("""
+            members = dict(
+                database.execute(
+                    """
                 SELECT character_id, membership_id FROM local_guild_relationships
                 WHERE guild_id = ? AND accepted = 1 AND membership_id IS NOT NULL
-            """, (membership["id"],)))
+            """,
+                    (membership["id"],),
+                )
+            )
             campaign.require(account.character_id in members, "guild_membership_required", 403)
-        elif (route == INSTANCE_SIGNAL_ROUTE and account.character_id in peers
-              and peers[account.character_id][1].scene.copy_progress):
+        elif (
+            route == INSTANCE_SIGNAL_ROUTE
+            and account.character_id in peers
+            and peers[account.character_id][1].scene.copy_progress
+        ):
             members = self.game.copy_signal_members(database, peers, account.character_id, membership["id"])
             campaign.require(account.character_id in members, "active_party_instance_required")
         else:
-            members = dict(database.execute(
-                "SELECT character_id, membership_id FROM party_members WHERE party_id = ?", (membership["id"],),
-            ))
+            members = dict(
+                database.execute(
+                    "SELECT character_id, membership_id FROM party_members WHERE party_id = ?",
+                    (membership["id"],),
+                )
+            )
             if route == INSTANCE_SIGNAL_ROUTE:
                 members = self.instance_signal_members(database, account.character_id, membership["id"], members)
         if samples is not None:
@@ -1992,9 +2140,13 @@ class LocalWorldServer(ThreadingHTTPServer):
                     account.signal_selections[route] = selection
                 selection["receive_only"] = receive_only
             token = selection["token"] if selection is not None else None
-            active = {entry["token"]: peer.character_id for peer in self.accounts.values()
-                      if (entry := peer.signal_selections.get(route)) is not None and now < peer.deadline
-                      and members.get(peer.character_id) == entry["identity"]}
+            active = {
+                entry["token"]: peer.character_id
+                for peer in self.accounts.values()
+                if (entry := peer.signal_selections.get(route)) is not None
+                and now < peer.deadline
+                and members.get(peer.character_id) == entry["identity"]
+            }
             for key, history in tuple(self.signal_histories.items()):
                 while history and history[0][0] <= now:
                     history.popleft()
@@ -2033,8 +2185,11 @@ class LocalWorldServer(ThreadingHTTPServer):
         """Snapshot selected roles with unexpired sessions without locking accounts."""
         with self.accounts_lock:
             now = monotonic()
-            return {account.character_id for account in self.accounts.values()
-                    if account.character_id is not None and now < account.deadline}
+            return {
+                account.character_id
+                for account in self.accounts.values()
+                if account.character_id is not None and now < account.deadline
+            }
 
     @staticmethod
     def store_character(database, account_id, name):

@@ -1,22 +1,22 @@
 """Verify personal guild rank spending in an authored TCP profile."""
 
+import unittest
 from contextlib import closing
 from dataclasses import replace
 from functools import partial
-import unittest
 from unittest.mock import patch
 
+import test_global_game as game_tests
+from protocol.examples import example_body
+
+from pwm.game import local_guild
 from pwm.game.global_combat import SHOW_DAMAGE, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL
 from pwm.game.global_craft import contribution_balance, save_craft_contribution
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_guild_training import parse_training
-from pwm.game.global_inventory import BagItem, BagProfile, MAX_ITEM_INTEGER
+from pwm.game.global_inventory import MAX_ITEM_INTEGER, BagItem, BagProfile
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game import local_guild
-from protocol.examples import example_body
-import test_global_game as game_tests
-
 
 SCENE = Scene(739090, (5.0, 9.0, 14.0))
 INDEX = 4
@@ -31,9 +31,17 @@ PROFILE = {
         {"contribution": 1, "silver": 1},
     ],
 }
-BAG = {"slots": 2, "items": {str(TOKEN): {
-    "max_stack": 1, "bound": True, "can_batch_use": False, "grant_contribution": 2,
-}}}
+BAG = {
+    "slots": 2,
+    "items": {
+        str(TOKEN): {
+            "max_stack": 1,
+            "bound": True,
+            "can_batch_use": False,
+            "grant_contribution": 2,
+        }
+    },
+}
 
 
 class AuthoredGuildTrainingTest(unittest.TestCase):
@@ -93,13 +101,15 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
             hall_level: Expected authored guild hall level.
             opened: Expected configured direction state.
         """
-        payload, = [payload for message, payload in messages if message == 11279]
+        (payload,) = [payload for message, payload in messages if message == 11279]
         fields = list(scalar_fields(payload))
         self.assertEqual(dict(fields)[1], guild)
         self.assertEqual(dict(fields)[26], hall_level)
         for field, selected in ((28, opened), (29, rank), (30, 0)):
-            self.assertEqual([value for tag, value in fields if tag == field],
-                             [selected if index == INDEX else 0 for index in range(45)])
+            self.assertEqual(
+                [value for tag, value in fields if tag == field],
+                [selected if index == INDEX else 0 for index in range(45)],
+            )
 
     def seed_role(self, game, account_id, name, *, contribution, silver):
         """Create a role funded through the shared Contribution and silver stores.
@@ -124,10 +134,13 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
     def test_sort_redeems_contribution_and_silver_as_one_change(self):
         """Keep both stacks at the contribution cap and publish only committed totals."""
         factory = partial(GlobalGameServer, guild_training=PROFILE)
-        bag = BagProfile(4, {
-            802: BagItem(99, True, wallet_credit=(SILVER_COIN, 10000), can_batch_use=True),
-            858: BagItem(99, True, restore_resource="contribution", restore_amount=10, can_batch_use=True),
-        })
+        bag = BagProfile(
+            4,
+            {
+                802: BagItem(99, True, wallet_credit=(SILVER_COIN, 10000), can_batch_use=True),
+                858: BagItem(99, True, restore_resource="contribution", restore_amount=10, can_batch_use=True),
+            },
+        )
         serve = partial(self.serve, SCENE, bag=bag, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
         request = example_body(10562, "sort_silver_and_contribution")
         with serve() as (web, game):
@@ -186,10 +199,13 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
 
                 with closing(game.world.connect()) as database:
                     save_wallet_balance(database, member, SILVER_COIN, 30)
-                for wrong in (integer(1, INDEX) + integer(2, GUILD + 1) + integer(3, 0),
-                              integer(1, INDEX + 1) + integer(2, GUILD) + integer(3, 0),
-                              integer(1, INDEX) + integer(2, GUILD) + integer(3, 1),
-                              request + integer(3, 0), request[:-1]):
+                for wrong in (
+                    integer(1, INDEX) + integer(2, GUILD + 1) + integer(3, 0),
+                    integer(1, INDEX + 1) + integer(2, GUILD) + integer(3, 0),
+                    integer(1, INDEX) + integer(2, GUILD) + integer(3, 1),
+                    request + integer(3, 0),
+                    request[:-1],
+                ):
                     with self.subTest(payload=wrong.hex()):
                         client.send(12639, wrong)
                         self.assertEqual(self.replies(client), [])
@@ -231,19 +247,33 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 messages = self.enter(client, member)
                 self.assert_snapshot(messages, 2)
-                self.assertIn({1: member, 10: 12, 32: 1},
-                              [dict(scalar_fields(payload)) for msg, payload in messages if msg == 12432])
+                self.assertIn(
+                    {1: member, 10: 12, 32: 1},
+                    [dict(scalar_fields(payload)) for msg, payload in messages if msg == 12432],
+                )
                 client.send(12639, request)
                 self.assertEqual(self.replies(client), [])
 
             with closing(game.world.connect()) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_guild_training").fetchone()[0], 1)
-                self.assertEqual([tuple(row) for row in database.execute("""
+                self.assertEqual(
+                    [
+                        tuple(row)
+                        for row in database.execute("""
                     SELECT role_id, contribution FROM global_craft_contribution ORDER BY role_id
-                """)], [(member, 1), (outsider, 30)])
-                self.assertEqual([tuple(row) for row in database.execute("""
+                """)
+                    ],
+                    [(member, 1), (outsider, 30)],
+                )
+                self.assertEqual(
+                    [
+                        tuple(row)
+                        for row in database.execute("""
                     SELECT character_id, balance FROM global_wallet WHERE currency_type = 0 ORDER BY character_id
-                """)], [(member, 12), (outsider, 30)])
+                """)
+                    ],
+                    [(member, 12), (outsider, 30)],
+                )
 
     def test_move_to_lower_hall_preserves_rank_and_uses_current_cap(self):
         """Retain the role's attack bonus across hall changes and restarts."""
@@ -255,18 +285,30 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         }
         target, legacy_target = 739092, 739093
         skill, followup = 739094, 739095
-        scene = replace(SCENE, npcs=tuple(
-            SceneNpc(actor_id, actor_id, SCENE.spawn, 1, 0) for actor_id in (target, legacy_target)
-        ))
+        scene = replace(
+            SCENE, npcs=tuple(SceneNpc(actor_id, actor_id, SCENE.spawn, 1, 0) for actor_id in (target, legacy_target))
+        )
         combat = {
-            "attacks": [{"profession": 1, "skill_id": skill, "followup_skill_ids": [followup],
-                         "min_level": 1, "damage": 10, "radius": 2, "cooldown_ms": 1000}],
-            "targets": [{"scene_class": scene.class_id, "server_id": actor_id, "hp": hp}
-                        for actor_id, hp in ((target, 64), (legacy_target, 20))],
+            "attacks": [
+                {
+                    "profession": 1,
+                    "skill_id": skill,
+                    "followup_skill_ids": [followup],
+                    "min_level": 1,
+                    "damage": 10,
+                    "radius": 2,
+                    "cooldown_ms": 1000,
+                }
+            ],
+            "targets": [
+                {"scene_class": scene.class_id, "server_id": actor_id, "hp": hp}
+                for actor_id, hp in ((target, 64), (legacy_target, 20))
+            ],
         }
         factory = partial(GlobalGameServer, guild_training=profile | {"basic_damage_per_rank": 2})
-        serve = partial(self.serve, scene, game_factory=factory, combat=combat,
-                        starting_stats=game_tests.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve, scene, game_factory=factory, combat=combat, starting_stats=game_tests.LAB_STARTING_STATS
+        )
         now = 1_000_000_000
         self.enterContext(patch("pwm.game.global_game.time_ns", side_effect=lambda: now))
 
@@ -281,12 +323,20 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                 attack_skill: Basic skill or its follow-up.
             """
             client.send(USE_SKILL, integer(1, attack_skill) + integer(2, actor))
-            impacts = [(message, dict(scalar_fields(body))) for message, body in self.replies(client)
-                       if message in (TARGET_HP, SHOW_DAMAGE)]
-            self.assertEqual(impacts, [] if hp is None else [
-                (TARGET_HP, {1: actor, 2: hp}),
-                (SHOW_DAMAGE, {1: actor, 2: TARGET_DAMAGE_FROM_PLAYER, 3: damage}),
-            ])
+            impacts = [
+                (message, dict(scalar_fields(body)))
+                for message, body in self.replies(client)
+                if message in (TARGET_HP, SHOW_DAMAGE)
+            ]
+            self.assertEqual(
+                impacts,
+                []
+                if hp is None
+                else [
+                    (TARGET_HP, {1: actor, 2: hp}),
+                    (SHOW_DAMAGE, {1: actor, 2: TARGET_DAMAGE_FROM_PLAYER, 3: damage}),
+                ],
+            )
 
         high_request = integer(1, INDEX) + integer(2, high) + integer(3, 0)
         low_request = integer(1, INDEX) + integer(2, low) + integer(3, 0)
@@ -309,8 +359,12 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
             chief_token, _ = self.ticket(web, game_tests.TEST_KEY)
             member_token, ticket = self.ticket(web, game_tests.OTHER_KEY)
             for token, role in ((chief_token, low_chief), (member_token, member)):
-                self.assertEqual(game_tests.request(web.server_port, "POST", "/world/enter", token,
-                                                   {"character_id": role, "locale": "EN"})[0], 200)
+                self.assertEqual(
+                    game_tests.request(
+                        web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+                    )[0],
+                    200,
+                )
             with self.connect(game, ticket) as client:
                 self.assert_snapshot(self.enter(client, member), 0, guild=high, hall_level=2)
                 attack(client, 54, 10)
@@ -321,13 +375,23 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                     attack(client, hp, 10 + 2 * rank)
                     attack(client, None, None)
 
-                self.assertEqual(game_tests.request(web.server_port, "POST", "/world/guild", member_token,
-                                                   {"action": "leave"})[0], 200)
+                self.assertEqual(
+                    game_tests.request(web.server_port, "POST", "/world/guild", member_token, {"action": "leave"})[0],
+                    200,
+                )
                 self.assertEqual(self.replies(client), [(11279, integer(1, 2**64 - 1))])
-                self.assertEqual(game_tests.request(web.server_port, "POST", "/world/guild", chief_token,
-                                                   {"action": "invite", "target": member})[0], 200)
-                self.assertEqual(game_tests.request(web.server_port, "POST", "/world/guild", member_token,
-                                                   {"action": "accept", "guild_id": low})[0], 200)
+                self.assertEqual(
+                    game_tests.request(
+                        web.server_port, "POST", "/world/guild", chief_token, {"action": "invite", "target": member}
+                    )[0],
+                    200,
+                )
+                self.assertEqual(
+                    game_tests.request(
+                        web.server_port, "POST", "/world/guild", member_token, {"action": "accept", "guild_id": low}
+                    )[0],
+                    200,
+                )
                 self.assert_snapshot(self.replies(client), 2, guild=low, hall_level=1)
                 for payload in (high_request, low_request):
                     client.send(12639, payload)
@@ -350,8 +414,10 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 messages = self.enter(client, member)
                 self.assert_snapshot(messages, 2, guild=low, hall_level=1)
-                self.assertIn({1: member, 10: 12, 32: 3},
-                              [dict(scalar_fields(payload)) for msg, payload in messages if msg == 12432])
+                self.assertIn(
+                    {1: member, 10: 12, 32: 3},
+                    [dict(scalar_fields(payload)) for msg, payload in messages if msg == 12432],
+                )
                 client.send(12639, low_request)
                 self.assertEqual(self.replies(client), [])
                 now += 1_000_000_000
@@ -369,8 +435,9 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         """Accept explicit damage bonuses only within the authored damage range."""
         for value in (1, MAX_ITEM_INTEGER):
             with self.subTest(value=value):
-                self.assertEqual(parse_training(PROFILE | {"basic_damage_per_rank": value}).basic_damage_per_rank,
-                                 value)
+                self.assertEqual(
+                    parse_training(PROFILE | {"basic_damage_per_rank": value}).basic_damage_per_rank, value
+                )
         for value in (None, True, 0, -1, 1.5, "2", MAX_ITEM_INTEGER + 1):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_training(PROFILE | {"basic_damage_per_rank": value})
@@ -378,10 +445,21 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
     def test_explicit_hall_levels_only_accept_configured_guilds_and_positive_levels(self):
         """Validate authored hall overrides independently from training costs and caps."""
         valid = {"1": MAX_ITEM_INTEGER}
-        self.assertEqual(parse_training(PROFILE | {"guild_hall_levels": valid}).guild_hall_levels,
-                         {GUILD: MAX_ITEM_INTEGER})
-        for levels in (None, [], {"2": 1}, {"01": 1}, {GUILD: 1}, {"1": True},
-                       {"1": 0}, {"1": -1}, {"1": "2"}, {"1": MAX_ITEM_INTEGER + 1}):
+        self.assertEqual(
+            parse_training(PROFILE | {"guild_hall_levels": valid}).guild_hall_levels, {GUILD: MAX_ITEM_INTEGER}
+        )
+        for levels in (
+            None,
+            [],
+            {"2": 1},
+            {"01": 1},
+            {GUILD: 1},
+            {"1": True},
+            {"1": 0},
+            {"1": -1},
+            {"1": "2"},
+            {"1": MAX_ITEM_INTEGER + 1},
+        ):
             with self.subTest(levels=levels), self.assertRaises(ValueError):
                 parse_training(PROFILE | {"guild_hall_levels": levels})
 
@@ -389,8 +467,7 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         """Keep the authored direction chief-controlled, guild-scoped and persistent."""
         profile = PROFILE | {"guild_limits": {"1": 2, "2": 2}}
         factory = partial(GlobalGameServer, guild_training=profile)
-        serve = partial(self.serve, SCENE, bag=BAG, game_factory=factory,
-                        starting_stats=game_tests.LAB_STARTING_STATS)
+        serve = partial(self.serve, SCENE, bag=BAG, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
         close_request = integer(1, GUILD)
         open_request = close_request + integer(2, INDEX)
         duplicate_request = open_request + integer(2, INDEX)
@@ -428,13 +505,17 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                 client.send(11369)
                 self.assert_snapshot(self.replies(client), 0, opened=0)
                 with closing(game.world.connect()) as database:
-                    before = (contribution_balance(database, member, 0),
-                              wallet_balance(database, member, SILVER_COIN, 0))
+                    before = (
+                        contribution_balance(database, member, 0),
+                        wallet_balance(database, member, SILVER_COIN, 0),
+                    )
                 client.send(12639, rank_request)
                 self.assertEqual(self.replies(client), [])
                 with closing(game.world.connect()) as database:
-                    self.assertEqual((contribution_balance(database, member, 0),
-                                      wallet_balance(database, member, SILVER_COIN, 0)), before)
+                    self.assertEqual(
+                        (contribution_balance(database, member, 0), wallet_balance(database, member, SILVER_COIN, 0)),
+                        before,
+                    )
 
             _, chief_ticket = self.ticket(web, game_tests.TEST_KEY)
             with self.connect(game, chief_ticket) as client:
@@ -461,16 +542,20 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
             with self.connect(game, chief_ticket) as client:
                 self.assert_snapshot(self.enter(client, chief), 0, opened=0)
                 with closing(game.world.connect()) as database:
-                    before = (contribution_balance(database, member, 0),
-                              wallet_balance(database, member, SILVER_COIN, 0))
+                    before = (
+                        contribution_balance(database, member, 0),
+                        wallet_balance(database, member, SILVER_COIN, 0),
+                    )
             _, member_ticket = self.ticket(web, game_tests.OTHER_KEY)
             with self.connect(game, member_ticket) as client:
                 self.assert_snapshot(self.enter(client, member), 1, opened=0)
                 client.send(12639, rank_request)
                 self.assertEqual(self.replies(client), [])
                 with closing(game.world.connect()) as database:
-                    self.assertEqual((contribution_balance(database, member, 0),
-                                      wallet_balance(database, member, SILVER_COIN, 0)), before)
+                    self.assertEqual(
+                        (contribution_balance(database, member, 0), wallet_balance(database, member, SILVER_COIN, 0)),
+                        before,
+                    )
             _, second_ticket = self.ticket(web, game_tests.TEST_KEY)
             with self.connect(game, second_ticket) as client:
                 self.assert_snapshot(self.enter(client, second_chief), 0, guild=2)

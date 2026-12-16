@@ -1,16 +1,23 @@
 """Mailbox messages and transactional attachment delivery."""
 
-from dataclasses import dataclass, replace
 import re
 import secrets
+from dataclasses import dataclass, replace
 from sqlite3 import IntegrityError
 
 from pwm.game import global_resale
-from pwm.game.global_inventory import MAX_BAG_GUID, Stack, add_items, consume_item_stack, load_bag, positive_item_integer, restore_sack
+from pwm.game.global_inventory import (
+    MAX_BAG_GUID,
+    Stack,
+    add_items,
+    consume_item_stack,
+    load_bag,
+    positive_item_integer,
+    restore_sack,
+)
 from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import MAX_FRAME, blob, integer, scalar_fields
 from pwm.game.local_rules import require
-
+from pwm.protocol.global_wire import MAX_FRAME, blob, integer, scalar_fields
 
 AUCTION_MAIL_BASE = 2**42
 MARKET_MAIL_BASE = 2**48
@@ -86,8 +93,7 @@ class Mail:
     @property
     def has_attachment(self):
         """Return whether the letter has an item or any currency to claim."""
-        return (self.item_id is not None or self.silver > 0
-                or self.bound_ingots > 0 or self.unbound_ingots > 0)
+        return self.item_id is not None or self.silver > 0 or self.bound_ingots > 0 or self.unbound_ingots > 0
 
     def packet(self):
         """Encode a complete GC_MAIL_UPDATE; a partial update resets client attachments."""
@@ -123,7 +129,7 @@ class MailClaim:
 
 def _recover_transfer_sources(database):
     """Match unclaimed legacy attachments to their existing transfer receipts."""
-    tables = {name for name, in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    tables = {name for (name,) in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
     database.execute("""
         UPDATE global_mail AS mail SET source_guid = receipt.stack_guid
         FROM lab_player_mail AS receipt
@@ -132,16 +138,20 @@ def _recover_transfer_sources(database):
           AND receipt.quantity = mail.quantity
     """)
     if {"global_auction_lots", "lab_auction_sales"} <= tables:
-        database.execute("""
+        database.execute(
+            """
             UPDATE global_mail AS mail SET source_guid = lot.source_guid
             FROM global_auction_lots AS lot LEFT JOIN lab_auction_sales AS sale ON sale.lot_id = lot.id
             WHERE mail.guid = ? + lot.id AND mail.item_id = lot.item_id AND mail.quantity = lot.quantity
               AND mail.claimed = 0 AND mail.deleted = 0
               AND ((lot.cancelled_at IS NOT NULL AND mail.role_id = lot.owner_id AND mail.writer = 'World Auction')
                 OR (mail.role_id = sale.buyer_id AND mail.writer = 'Local auction'))
-        """, (AUCTION_MAIL_BASE,))
+        """,
+            (AUCTION_MAIL_BASE,),
+        )
     if {"global_market_lots", "global_market_deals", "global_markets"} <= tables:
-        database.execute("""
+        database.execute(
+            """
             UPDATE global_mail AS mail SET source_guid = lot.source_guid
             FROM global_market_lots AS lot JOIN global_markets AS shop ON shop.id = lot.market_id
             LEFT JOIN global_market_deals AS deal ON deal.lot_id = lot.id
@@ -149,7 +159,9 @@ def _recover_transfer_sources(database):
               AND mail.claimed = 0 AND mail.deleted = 0 AND lot.listed = 0
               AND ((mail.guid = ?1 + 3 * lot.id AND mail.role_id = deal.buyer_id)
                 OR (mail.guid = ?1 + 3 * lot.id + 2 AND deal.id IS NULL AND mail.role_id = shop.owner_id))
-        """, (MARKET_MAIL_BASE,))
+        """,
+            (MARKET_MAIL_BASE,),
+        )
 
 
 def initialize_mail(database):
@@ -204,19 +216,34 @@ def parse_mail(config, bag, now):
         if not isinstance(entry, dict) or not required <= entry.keys() <= allowed:
             raise ValueError("A system delivery needs guid, role_id, writer, content and sent_at")
         mail = Mail(**entry)
-        if not (type(mail.guid) is int and 0 < mail.guid <= MAX_BALANCE and positive_item_integer(mail.role_id)
-                and type(mail.sent_at) is int and 0 < mail.sent_at <= now
-                and all(type(amount) is int and 0 <= amount <= MAX_BALANCE
-                        for amount in (mail.silver, mail.bound_ingots, mail.unbound_ingots))):
+        if not (
+            type(mail.guid) is int
+            and 0 < mail.guid <= MAX_BALANCE
+            and positive_item_integer(mail.role_id)
+            and type(mail.sent_at) is int
+            and 0 < mail.sent_at <= now
+            and all(
+                type(amount) is int and 0 <= amount <= MAX_BALANCE
+                for amount in (mail.silver, mail.bound_ingots, mail.unbound_ingots)
+            )
+        ):
             raise ValueError("Invalid system delivery identifiers, time or currency")
-        if (not isinstance(mail.writer, str) or not mail.writer.strip() or not isinstance(mail.content, str)
-                or len(mail.writer.encode()) + len(mail.content.encode()) >= MAX_FRAME - 128):
+        if (
+            not isinstance(mail.writer, str)
+            or not mail.writer.strip()
+            or not isinstance(mail.content, str)
+            or len(mail.writer.encode()) + len(mail.content.encode()) >= MAX_FRAME - 128
+        ):
             raise ValueError("Mail writer and content must fit one game frame")
         if mail.item_id is None:
             if "quantity" in entry:
                 raise ValueError("A mail quantity requires an item")
-        elif (bag is None or not positive_item_integer(mail.item_id) or mail.item_id not in bag.items
-              or not positive_item_integer(mail.quantity)):
+        elif (
+            bag is None
+            or not positive_item_integer(mail.item_id)
+            or mail.item_id not in bag.items
+            or not positive_item_integer(mail.quantity)
+        ):
             raise ValueError("Invalid mail attachment or item missing from backpack catalogue")
         if mail.item_id is not None:
             mail = replace(mail, bound=bag.items[mail.item_id].bound)
@@ -259,33 +286,52 @@ def deliver(database, mail, *, source_guid=None):
         IntegrityError: A new delivery was not inserted.
         ValueError: The GUID already belongs to a different delivery.
     """
-    delivery = (mail.role_id, mail.writer, mail.content, mail.sent_at, mail.item_id, mail.quantity,
-                mail.silver, mail.bound_ingots, mail.unbound_ingots, source_guid)
-    previous = database.execute("""
+    delivery = (
+        mail.role_id,
+        mail.writer,
+        mail.content,
+        mail.sent_at,
+        mail.item_id,
+        mail.quantity,
+        mail.silver,
+        mail.bound_ingots,
+        mail.unbound_ingots,
+        source_guid,
+    )
+    previous = database.execute(
+        """
         SELECT role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots, source_guid
         FROM global_mail WHERE guid = ?
-    """, (mail.guid,)).fetchone()
+    """,
+        (mail.guid,),
+    ).fetchone()
     if previous is not None:
         if tuple(previous) != delivery:
             raise ValueError(f"Mail GUID {mail.guid} already belongs to a different delivery")
         return False
 
-    count = database.execute("""
+    count = database.execute(
+        """
         SELECT COUNT(*) FROM global_mail
         WHERE role_id = ? AND deleted = 0 AND sent_at <= ?
           AND (expires_at IS NULL OR expires_at > ?)
-    """, (mail.role_id, mail.sent_at, mail.sent_at)).fetchone()[0]
+    """,
+        (mail.role_id, mail.sent_at, mail.sent_at),
+    ).fetchone()[0]
     expires_at = None
     if count >= MAIL_RETENTION_THRESHOLD:
         retention = 21 if mail.bound_ingots or mail.unbound_ingots else (10 if mail.has_attachment else 4)
         expires_at = mail.sent_at + retention * DAY
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_mail (
             guid, role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots,
             source_guid, expires_at, bound
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (mail.guid, *delivery, expires_at, mail.bound))
+    """,
+        (mail.guid, *delivery, expires_at, mail.bound),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save mail delivery")
     return True
@@ -330,32 +376,54 @@ def send_player_attachment(database, account_id, role_id, bag, body, now, *, sta
     recipient_id, amount = body.get("recipient_id"), body.get(attachment_key)
     content, request_id = body.get("message"), body.get("request_id")
     limit = MAX_BALANCE if is_currency else MAX_BAG_GUID
-    require(body.keys() == {"recipient_id", attachment_key, "message", "request_id"}
-            and positive_item_integer(recipient_id) and type(amount) is int and 0 < amount <= limit
-            and isinstance(content, str) and 0 < len(content) <= 512 and content.isprintable()
-            and isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id),
-            "invalid_mail_request", 400)
+    require(
+        body.keys() == {"recipient_id", attachment_key, "message", "request_id"}
+        and positive_item_integer(recipient_id)
+        and type(amount) is int
+        and 0 < amount <= limit
+        and isinstance(content, str)
+        and 0 < len(content) <= 512
+        and content.isprintable()
+        and isinstance(request_id, str)
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id),
+        "invalid_mail_request",
+        400,
+    )
     require(is_currency or bag is not None, "mail_unavailable", 404)
     guid, silver = (0, amount) if is_currency else (amount, 0)
-    sender = database.execute("""
+    sender = database.execute(
+        """
         SELECT characters.name FROM characters JOIN global_roles ON global_roles.character_id = characters.id
         WHERE characters.id = ? AND account_id = ?
-    """, (role_id, account_id)).fetchone()
+    """,
+        (role_id, account_id),
+    ).fetchone()
     require(sender is not None, "character_not_found", 404)
-    previous = database.execute("""
+    previous = database.execute(
+        """
         SELECT sent.recipient_id, sent.stack_guid, sent.content, letter.silver, sent.mail_guid, sent.quantity
         FROM lab_player_mail AS sent JOIN global_mail AS letter ON letter.guid = sent.mail_guid
         WHERE sent.sender_id = ? AND sent.request_id = ?
-    """, (role_id, request_id)).fetchone()
+    """,
+        (role_id, request_id),
+    ).fetchone()
     if previous is not None:
         require(tuple(previous)[:4] == (recipient_id, guid, content, silver), "mail_request_conflict")
-        return {"recipient_id": recipient_id, "mail_guid": previous["mail_guid"],
-                receipt_key: previous[receipt_key]}, {}, {}, None, None
+        return (
+            {"recipient_id": recipient_id, "mail_guid": previous["mail_guid"], receipt_key: previous[receipt_key]},
+            {},
+            {},
+            None,
+            None,
+        )
     require(recipient_id != role_id, "mail_recipient_unavailable")
-    recipient = database.execute("""
+    recipient = database.execute(
+        """
         SELECT account_id FROM characters JOIN global_roles ON global_roles.character_id = characters.id
         WHERE characters.id = ?
-    """, (recipient_id,)).fetchone()
+    """,
+        (recipient_id,),
+    ).fetchone()
     require(recipient is not None, "mail_recipient_unavailable", 404)
     mail_guid = allocate_mail_guid(database)
     mail = Mail(mail_guid, recipient_id, sender["name"], content, now, silver=silver)
@@ -378,19 +446,27 @@ def send_player_attachment(database, account_id, role_id, bag, body, now, *, sta
         until = global_resale.deadline(database, guid)
         if until > now:
             global_resale.restrict(database, mail_guid, until, kind="mail")
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO lab_player_mail (sender_id, request_id, recipient_id, stack_guid, content, mail_guid, quantity)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (role_id, request_id, recipient_id, guid, content, mail_guid, mail.quantity))
+    """,
+        (role_id, request_id, recipient_id, guid, content, mail_guid, mail.quantity),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save player mail receipt")
-    receipt = {"recipient_id": recipient_id, "mail_guid": mail_guid, receipt_key: silver if is_currency else mail.quantity}
+    receipt = {
+        "recipient_id": recipient_id,
+        "mail_guid": mail_guid,
+        receipt_key: silver if is_currency else mail.quantity,
+    }
     return receipt, slots, balances, mail, recipient[0]
 
 
 def inbox(database, role_id, now):
-    return [Mail(*row) for row in database.execute(MAIL_COLUMNS + " ORDER BY sent_at DESC, guid DESC",
-                                                   (role_id, now, now))]
+    return [
+        Mail(*row) for row in database.execute(MAIL_COLUMNS + " ORDER BY sent_at DESC, guid DESC", (role_id, now, now))
+    ]
 
 
 def find_mail(database, role_id, guid, now):
@@ -503,8 +579,11 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
         return None
     balances = {
         currency: wallet_balance(database, role_id, currency, wallet_defaults.get(currency, 0)) + amount
-        for currency, amount in ((SILVER_COIN, mail.silver), (YUANBAO, mail.unbound_ingots),
-                                 (BOUND_INGOTS, mail.bound_ingots))
+        for currency, amount in (
+            (SILVER_COIN, mail.silver),
+            (YUANBAO, mail.unbound_ingots),
+            (BOUND_INGOTS, mail.bound_ingots),
+        )
         if amount
     }
     if any(balance > MAX_BALANCE for balance in balances.values()):
@@ -513,9 +592,13 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
     if mail.item_id is not None:
         if bag is None or mail.item_id not in bag.items:
             return None
-        source_guid, = database.execute("SELECT source_guid FROM global_mail WHERE guid = ?", (guid,)).fetchone()
-        if (source_guid is not None and bag.container and bag.container.native_sack_slot
-                and bag.container.item_id == mail.item_id):
+        (source_guid,) = database.execute("SELECT source_guid FROM global_mail WHERE guid = ?", (guid,)).fetchone()
+        if (
+            source_guid is not None
+            and bag.container
+            and bag.container.native_sack_slot
+            and bag.container.item_id == mail.item_id
+        ):
             if mail.quantity != 1:
                 return None
             slots = restore_sack(database, role_id, bag, mail.item_id, source_guid, bound=mail.bound)

@@ -1,14 +1,14 @@
 """Verify Star Shift proposal and confirmation over the local Global listener."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
 from unittest.mock import patch
+
+import test_global_constellation as constellation
 
 from pwm.game.global_game import GameHandler, GlobalGameServer
 from pwm.protocol.global_wire import integer
-import test_global_constellation as constellation
-
 
 FIRST, SECOND = constellation.FIRST, constellation.SECOND
 ORIGINAL = {"element_id": 871001, "element_value": 7, "base_id": 871002, "base_value": 19}
@@ -17,9 +17,15 @@ PROFILE = constellation.PROFILE | {
     "minimum_level": 1,
     "star_shift": {"slot_id": FIRST, "initial": ORIGINAL, "replacement": REPLACEMENT},
 }
-COSTED_PROFILE = PROFILE | {"star_shift": PROFILE["star_shift"] | {"material": {
-    "item_id": constellation.CHIP, "quantity": 2,
-}}}
+COSTED_PROFILE = PROFILE | {
+    "star_shift": PROFILE["star_shift"]
+    | {
+        "material": {
+            "item_id": constellation.CHIP,
+            "quantity": 2,
+        }
+    }
+}
 FIRST_SLOT, SECOND_SLOT = integer(1, FIRST), integer(1, SECOND)
 PREVIEW = {1: FIRST, 2: 871003, 3: 871004}
 
@@ -47,8 +53,15 @@ class GlobalStarShiftTest(unittest.TestCase):
             properties: Expected element and base property identifiers and values.
             ranks: Expected ranks of the first and second slot.
         """
-        first = {1: FIRST, 2: ranks[0], 3: 1, 4: properties["element_id"], 5: properties["element_value"],
-                 6: properties["base_id"], 7: properties["base_value"]}
+        first = {
+            1: FIRST,
+            2: ranks[0],
+            3: 1,
+            4: properties["element_id"],
+            5: properties["element_value"],
+            6: properties["base_id"],
+            7: properties["base_value"],
+        }
         second = {1: SECOND, 2: ranks[1], 3: int(bool(ranks[0]))}
         self.assertEqual(self.slots(client), [first, second])
 
@@ -95,8 +108,12 @@ class GlobalStarShiftTest(unittest.TestCase):
     def test_only_confirmed_star_shift_changes_current_properties_and_survives_restart(self):
         """Check preview, role isolation, retries, atomic writes and restoration over TCP."""
         factory = partial(GlobalGameServer, constellation=PROFILE)
-        serve = partial(self.serve, bag=constellation.BAG, starting_stats=constellation.fixture.LAB_STARTING_STATS,
-                        game_factory=factory)
+        serve = partial(
+            self.serve,
+            bag=constellation.BAG,
+            starting_stats=constellation.fixture.LAB_STARTING_STATS,
+            game_factory=factory,
+        )
         with serve() as (web, game):
             _, ticket = self.ticket(web, constellation.fixture.TEST_KEY)
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
@@ -110,8 +127,13 @@ class GlobalStarShiftTest(unittest.TestCase):
                 self.acknowledge(client, 3, ORIGINAL, (0, 0))
 
                 before = tuple(database.iterdump())
-                for message, payload in ((12905, FIRST_SLOT), (12493, SECOND_SLOT), (12493, FIRST_SLOT * 2),
-                                         (12905, integer(2, FIRST)), (12493, b"\x08\x80")):
+                for message, payload in (
+                    (12905, FIRST_SLOT),
+                    (12493, SECOND_SLOT),
+                    (12493, FIRST_SLOT * 2),
+                    (12905, integer(2, FIRST)),
+                    (12493, b"\x08\x80"),
+                ):
                     client.send(message, payload)
                     self.flush_commands(client)
                 self.assertEqual(tuple(database.iterdump()), before)
@@ -201,8 +223,12 @@ class GlobalStarShiftTest(unittest.TestCase):
     def test_costed_star_shift_previews_free_and_spends_only_on_confirm(self):
         """Keep the free preview and commit material with the replacement once."""
         factory = partial(GlobalGameServer, constellation=COSTED_PROFILE)
-        serve = partial(self.serve, bag=constellation.BAG, starting_stats=constellation.fixture.LAB_STARTING_STATS,
-                        game_factory=factory)
+        serve = partial(
+            self.serve,
+            bag=constellation.BAG,
+            starting_stats=constellation.fixture.LAB_STARTING_STATS,
+            game_factory=factory,
+        )
         with serve() as (web, game):
             _, ticket = self.ticket(web, constellation.fixture.TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -238,8 +264,9 @@ class GlobalStarShiftTest(unittest.TestCase):
                 client.send(12905, FIRST_SLOT)
                 self.take(client, 10408)
                 self.assert_current(client, REPLACEMENT, (0, 0))
-                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag WHERE character_id = ?",
-                                                  (role,)).fetchone()[0], 0)
+                self.assertEqual(
+                    database.execute("SELECT COUNT(*) FROM global_bag WHERE character_id = ?", (role,)).fetchone()[0], 0
+                )
                 settled = tuple(database.iterdump())
                 client.send(12905, FIRST_SLOT)
                 self.flush_commands(client)
@@ -255,8 +282,12 @@ class GlobalStarShiftTest(unittest.TestCase):
     def test_confirmed_properties_survive_loss_of_the_confirmation_snapshot(self):
         """Recover the confirmed state when the reply fails after the database commit."""
         factory = partial(GlobalGameServer, constellation=PROFILE)
-        serve = partial(self.serve, bag=constellation.BAG, starting_stats=constellation.fixture.LAB_STARTING_STATS,
-                        game_factory=factory)
+        serve = partial(
+            self.serve,
+            bag=constellation.BAG,
+            starting_stats=constellation.fixture.LAB_STARTING_STATS,
+            game_factory=factory,
+        )
         reply = GameHandler.reply
 
         def drop_confirmed_snapshot(handler, message, body):

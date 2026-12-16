@@ -1,12 +1,11 @@
 """Exercise durable rosters and possession in shared local ball rounds."""
 
-from contextlib import closing
 import sqlite3
 import unittest
+from contextlib import closing
 
 from pwm.game import local_round
 from pwm.game.local_rules import RuleError
-
 
 FIRST = (3, 5, 1)
 SECOND = (6, 4, 2)
@@ -123,9 +122,9 @@ class TeamRoundTest(unittest.TestCase):
         round_id = self.start()
         _, response = self.act(4, "snatch_ball", round_id=round_id, version=0)
         match = response["round"]
-        self.assertEqual(match["players"], [
-            {"character_id": role, "side": side, "score": goals} for role, side, goals in ROSTER
-        ])
+        self.assertEqual(
+            match["players"], [{"character_id": role, "side": side, "score": goals} for role, side, goals in ROSTER]
+        )
         self.assertEqual(match["team_scores"], [{"side": 1, "score": 0}, {"side": 2, "score": 0}])
         self.assertEqual(self.snapshot(1), [match])
         self.act(1, "leave", round_id=round_id)

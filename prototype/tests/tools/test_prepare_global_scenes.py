@@ -1,12 +1,13 @@
 import hashlib
 import json
-from pathlib import Path
 import struct
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from test_inspect_poles import HEADER
 
 from pwm.game.global_game import load_scene
-from test_inspect_poles import HEADER
 
 
 class PrepareGlobalScenesTest(unittest.TestCase):
@@ -26,9 +27,12 @@ class PrepareGlobalScenesTest(unittest.TestCase):
             directory.mkdir()
             (directory / manifest).write_text("{}", encoding="utf-8")
         audit = root / "coverage.tsv"
-        audit.write_text("scene_class\tpoles\tentry_status\tcopy_scene\n"
-                         "42\tmap/testscene.poles\tstatic_grounded_candidate\t0\n"
-                         "43\tmap/absent.poles\theld_for_review\t0\n", encoding="utf-8")
+        audit.write_text(
+            "scene_class\tpoles\tentry_status\tcopy_scene\n"
+            "42\tmap/testscene.poles\tstatic_grounded_candidate\t0\n"
+            "43\tmap/absent.poles\theld_for_review\t0\n",
+            encoding="utf-8",
+        )
         positions = {42: (0.25, 2.5, 0.25), 43: (9.0, 8.0, 7.0)}
         profiles = root / "scenes"
         self.assertEqual(prepare(cache, audit, profiles, positions, {42: 232}), 1)

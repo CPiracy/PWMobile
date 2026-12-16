@@ -1,10 +1,9 @@
 """Packet framing and scalar fields for the Global 1.799.0 lab client."""
 
-from contextlib import suppress
 import socket
 import struct
 import zlib
-
+from contextlib import suppress
 
 HEADER = struct.Struct("!IH")
 SESSION = 10001

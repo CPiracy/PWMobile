@@ -1,20 +1,21 @@
+import json
+import sqlite3
+import unittest
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from http.client import HTTPConnection
-import json
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
-import unittest
 from unittest.mock import patch
 
+from test_local_accounts import together
+from test_local_world import TEST_KEY, request
+
+from pwm.api.local_world import LocalWorldServer
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import add_items
 from pwm.game.local_campaign import CONTENT
-from pwm.api.local_world import LocalWorldServer
-from test_local_accounts import together
-from test_local_world import TEST_KEY, request
 
 
 class CampaignTest(unittest.TestCase):
@@ -53,7 +54,10 @@ class CampaignTest(unittest.TestCase):
     def enter(self, character, locale="EN"):
         self.character = character
         status, entry = request(
-            self.port, "POST", "/world/enter", self.token,
+            self.port,
+            "POST",
+            "/world/enter",
+            self.token,
             {"character_id": character, "locale": locale, "resource_revision": self.revision},
         )
         self.assertEqual(status, 200, entry)
@@ -63,7 +67,10 @@ class CampaignTest(unittest.TestCase):
     def command(self, action, target=None, *, status=200, key=None, **extra):
         self.sequence += 1
         result, response = request(
-            self.port, "POST", "/world/action", self.token,
+            self.port,
+            "POST",
+            "/world/action",
+            self.token,
             {
                 "character_id": self.character,
                 "request_id": key if key is not None else f"step-{self.sequence}",
@@ -150,7 +157,9 @@ class CampaignTest(unittest.TestCase):
             self.open_note_dialogue()
             self.assertNotIn("story_prompt", self.enter(observer))
             self.assertEqual(
-                self.command("story_respond", {"attempt_id": prompt["attempt_id"], "command": "signal-ready"}, status=409),
+                self.command(
+                    "story_respond", {"attempt_id": prompt["attempt_id"], "command": "signal-ready"}, status=409
+                ),
                 {"error": "story_prompt_not_pending"},
             )
 
@@ -159,7 +168,9 @@ class CampaignTest(unittest.TestCase):
             resumed = self.enter(hiker)
             self.assertEqual(resumed["story_prompt"], prompt)
             refused = {"attempt_id": prompt["attempt_id"], "command": "Signal-ready"}
-            self.assertEqual(self.command("story_respond", refused, status=409), {"error": "story_prompt_command_invalid"})
+            self.assertEqual(
+                self.command("story_respond", refused, status=409), {"error": "story_prompt_command_invalid"}
+            )
             self.assertEqual(self.enter(hiker), resumed)
             reply = {**refused, "command": "signal-ready"}
             closed = self.command("dialogue_close")
@@ -214,14 +225,18 @@ class CampaignTest(unittest.TestCase):
         with self.serve(story_timing=profile | {"skip_command": "new-skip"}):
             self.assertEqual(self.enter(hiker)["story_prompt"], pending)
             answer = {"attempt_id": pending["attempt_id"], "command": "skip-intro"}
-            self.assertEqual(self.command("story_respond", answer | {"command": "new-skip"}, status=409),
-                             {"error": "story_prompt_command_invalid"})
+            self.assertEqual(
+                self.command("story_respond", answer | {"command": "new-skip"}, status=409),
+                {"error": "story_prompt_command_invalid"},
+            )
             skipped = self.command("story_respond", answer, key="skip-story")
             self.assertNotIn("dialogue", skipped)
             self.assertNotIn("story_prompt", skipped)
             self.assertNotIn("trail-note", skipped["items"])
-            self.assertEqual(self.command("story_respond", answer | {"command": "signal-ready"}, status=409),
-                             {"error": "story_prompt_not_pending"})
+            self.assertEqual(
+                self.command("story_respond", answer | {"command": "signal-ready"}, status=409),
+                {"error": "story_prompt_not_pending"},
+            )
 
         with self.serve():
             self.assertEqual(self.enter(hiker), skipped)
@@ -237,14 +252,26 @@ class CampaignTest(unittest.TestCase):
             self.open_note_dialogue()
             prompt = self.command("dialogue_choose", "take-note")["story_prompt"]
             self.now = prompt["deadline"] - 1
-            targets = [{"attempt_id": prompt["attempt_id"], "command": command}
-                       for command in ("signal-ready", "skip-intro")]
-            replies = together(*(
-                lambda target=target: request(self.port, "POST", "/world/action", self.token, {
-                    "character_id": hiker, "action": "story_respond",
-                    "target": target, "request_id": target["command"],
-                }) for target in targets
-            ))
+            targets = [
+                {"attempt_id": prompt["attempt_id"], "command": command} for command in ("signal-ready", "skip-intro")
+            ]
+            replies = together(
+                *(
+                    lambda target=target: request(
+                        self.port,
+                        "POST",
+                        "/world/action",
+                        self.token,
+                        {
+                            "character_id": hiker,
+                            "action": "story_respond",
+                            "target": target,
+                            "request_id": target["command"],
+                        },
+                    )
+                    for target in targets
+                )
+            )
             self.assertCountEqual([status for status, _ in replies], [200, 409])
             winner = 0 if replies[0][0] == 200 else 1
             state = replies[winner][1]["campaign"]
@@ -280,7 +307,9 @@ class CampaignTest(unittest.TestCase):
             self.assertNotEqual(current["attempt_id"], old["attempt_id"])
             self.assertEqual(current["deadline"], 2_008)
             self.assertEqual(self.command("dialogue_choose", "take-note", key="first-prompt")["story_prompt"], old)
-            self.assertEqual(self.command("story_respond", late, status=409), {"error": "story_prompt_attempt_mismatch"})
+            self.assertEqual(
+                self.command("story_respond", late, status=409), {"error": "story_prompt_attempt_mismatch"}
+            )
             self.assertEqual(self.enter(hiker)["story_prompt"], current)
             self.assertEqual(
                 self.command("story_respond", {**late, "attempt_id": current["attempt_id"]})["items"]["trail-note"], 1
@@ -315,7 +344,8 @@ class CampaignTest(unittest.TestCase):
     def test_story_prompt_profile_rejects_invalid_options(self):
         """Refuse an invalid author profile before starting the local world."""
         for profile in (
-            {}, {"command": "signal-ready", "duration_seconds": True},
+            {},
+            {"command": "signal-ready", "duration_seconds": True},
             {"command": "signal-ready", "duration_seconds": 0},
             {"command": "", "duration_seconds": 5},
             {"command": "signal-ready", "duration_seconds": 5, "extra": 1},
@@ -361,24 +391,36 @@ class CampaignTest(unittest.TestCase):
                     self.assertEqual(self.enter(avatar), ready)
 
             awarded = self.command("turn_in", selection, key=key)
-            self.assertEqual(awarded["quests"][quest], {
-                "status": "complete", "progress": [1], "reward_choice": "fiber",
-            })
+            self.assertEqual(
+                awarded["quests"][quest],
+                {
+                    "status": "complete",
+                    "progress": [1],
+                    "reward_choice": "fiber",
+                },
+            )
             self.assertEqual(awarded["items"], {"tonic": 1, "fiber": 3})
             self.assertEqual((awarded["xp"], awarded["coins"]), (ready["xp"] + 1, ready["coins"] + 2))
 
         with self.serve():
             self.assertEqual(self.enter(avatar), awarded)
             self.assertEqual(self.command("turn_in", {"reward": "fiber", "quest": quest}, key=key), awarded)
-            self.assertEqual(self.command("turn_in", {"quest": quest, "reward": "tonic"}, key=key, status=409),
-                             {"error": "request_id_reused"})
+            self.assertEqual(
+                self.command("turn_in", {"quest": quest, "reward": "tonic"}, key=key, status=409),
+                {"error": "request_id_reused"},
+            )
             self.assertEqual(self.command("turn_in", selection, status=409), {"error": "quest_not_active"})
             self.assertEqual(self.enter(avatar), awarded)
             with closing(sqlite3.connect(self.database)) as database:
-                receipts = database.execute("""
+                receipts = database.execute(
+                    """
                     SELECT response FROM campaign_requests WHERE character_id = ? AND request_id = ?
-                """, (avatar, key)).fetchall()
-            self.assertEqual([json.loads(receipt) for receipt, in receipts], [{"event": "turn_in", "campaign": awarded}])
+                """,
+                    (avatar, key),
+                ).fetchall()
+            self.assertEqual(
+                [json.loads(receipt) for (receipt,) in receipts], [{"event": "turn_in", "campaign": awarded}]
+            )
 
     def test_brace_reduces_counterattacks_until_the_saved_deadline(self):
         with self.serve():
@@ -448,8 +490,9 @@ class CampaignTest(unittest.TestCase):
         with self.serve():
             self.now += 7
             self.assertEqual(self.enter(avatar), defeated)
-            self.assertEqual(self.command("use_skill", "field-mote", skill="strike", status=404),
-                             {"error": "monster_not_found"})
+            self.assertEqual(
+                self.command("use_skill", "field-mote", skill="strike", status=404), {"error": "monster_not_found"}
+            )
             self.now += 1
             status, state = request(self.port, "GET", "/world/state", self.token)
             self.assertEqual(status, 200, state)
@@ -505,8 +548,10 @@ class CampaignTest(unittest.TestCase):
             for z in range(4, -1, -1):
                 self.command("move", [0, 0, z])
             self.walk(1, 2, 3)
-            self.assertEqual(self.command("travel", "field-path")["monsters"],
-                             [{"id": "field-mote", "position": [4, 0, 0], "health": 6}])
+            self.assertEqual(
+                self.command("travel", "field-path")["monsters"],
+                [{"id": "field-mote", "position": [4, 0, 0], "health": 6}],
+            )
 
     def test_tutorial_event_appears_after_the_prerequisite_and_keeps_its_utc_window(self):
         """Publish the event only for the eligible role and show its next UTC window."""
@@ -524,8 +569,7 @@ class CampaignTest(unittest.TestCase):
             visitor = self.create("EventVisitor")
             self.enter(guide)
             self.assertEqual(events(), [])
-            self.assertEqual(self.command("accept", "station-log", status=409),
-                             {"error": "prerequisite_missing"})
+            self.assertEqual(self.command("accept", "station-log", status=409), {"error": "prerequisite_missing"})
             self.command("talk", "lab-guide")
             self.assertEqual(events(), [open_event])
             self.assertEqual(self.command("accept", "station-log")["quests"]["station-log"]["deadline"], 33_420)
@@ -536,9 +580,12 @@ class CampaignTest(unittest.TestCase):
             self.enter(guide)
             self.assertEqual(events(), [open_event])
             self.now = 33_420
-            self.assertEqual(events(), [
-                {"id": "station-log", "open": False, "starts_at": 119_400, "ends_at": 119_820},
-            ])
+            self.assertEqual(
+                events(),
+                [
+                    {"id": "station-log", "open": False, "starts_at": 119_400, "ends_at": 119_820},
+                ],
+            )
             self.assertEqual(self.enter(guide)["quests"]["station-log"]["status"], "expired")
             self.enter(visitor)
             self.assertEqual(events(), [])
@@ -615,8 +662,13 @@ class CampaignTest(unittest.TestCase):
                     self.assertEqual(accepted["deadline"], 33_000 + duration)
                 for z in range(1, 5):
                     self.command("move", [0, 0, z])
-            status, state = request(self.port, "POST", "/world/party", self.token,
-                                    {"character_id": reporter, "action": "invite", "target": peer})
+            status, state = request(
+                self.port,
+                "POST",
+                "/world/party",
+                self.token,
+                {"character_id": reporter, "action": "invite", "target": peer},
+            )
             self.assertEqual(status, 200, state)
             instance = self.command("party_travel", "annex-gate")["instance"]
             self.command("talk", "annex-surveyor")
@@ -624,8 +676,13 @@ class CampaignTest(unittest.TestCase):
             self.enter(peer)
             status, state = request(self.port, "GET", "/world/party", self.token)
             self.assertEqual(status, 200, state)
-            status, state = request(self.port, "POST", "/world/party", self.token,
-                                    {"character_id": peer, "action": "accept", "target": state["invitations"][0]["id"]})
+            status, state = request(
+                self.port,
+                "POST",
+                "/world/party",
+                self.token,
+                {"character_id": peer, "action": "accept", "target": state["invitations"][0]["id"]},
+            )
             self.assertEqual(status, 200, state)
             self.assertEqual(self.command("party_travel", "annex-gate")["instance"]["id"], instance["id"])
             self.command("talk", "annex-surveyor")
@@ -637,9 +694,15 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(finished["quests"][quest]["progress"], [1, 1])
 
             restored = self.enter(peer)
-            self.assertEqual(restored["quests"][quest], {
-                "status": "expired", "progress": [1, 0], "deadline": 33_005, "remaining": 0,
-            })
+            self.assertEqual(
+                restored["quests"][quest],
+                {
+                    "status": "expired",
+                    "progress": [1, 0],
+                    "deadline": 33_005,
+                    "remaining": 0,
+                },
+            )
             self.command("travel", "annex-exit")
             for z in range(4, -1, -1):
                 self.command("move", [0, 0, z])
@@ -679,9 +742,15 @@ class CampaignTest(unittest.TestCase):
                 for now in (292_200, start - 1):
                     with self.subTest(now=now):
                         self.now = now
-                        self.assertEqual(event(), {
-                            "id": quest, "open": False, "starts_at": start, "ends_at": end,
-                        })
+                        self.assertEqual(
+                            event(),
+                            {
+                                "id": quest,
+                                "open": False,
+                                "starts_at": start,
+                                "ends_at": end,
+                            },
+                        )
                         self.assertEqual(self.command("accept", quest, status=409), closed)
 
                 self.now = start
@@ -696,9 +765,15 @@ class CampaignTest(unittest.TestCase):
 
             self.now = end - 1
             with self.serve():
-                self.assertEqual(self.enter(pending)["quests"][quest], {
-                    "status": "active", "progress": [0], "deadline": end, "remaining": 1,
-                })
+                self.assertEqual(
+                    self.enter(pending)["quests"][quest],
+                    {
+                        "status": "active",
+                        "progress": [0],
+                        "deadline": end,
+                        "remaining": 1,
+                    },
+                )
                 self.enter(finisher)
                 self.assertIsNone(event()["reward"]["chosen"])
 
@@ -706,9 +781,15 @@ class CampaignTest(unittest.TestCase):
             with self.serve():
                 self.assertEqual(self.enter(pending)["quests"][quest]["status"], "expired")
                 self.enter(finisher)
-                self.assertEqual(event(), {
-                    "id": quest, "open": False, "starts_at": next_start, "ends_at": next_end,
-                })
+                self.assertEqual(
+                    event(),
+                    {
+                        "id": quest,
+                        "open": False,
+                        "starts_at": next_start,
+                        "ends_at": next_end,
+                    },
+                )
                 self.assertEqual(self.command("accept", quest, status=409), closed)
                 self.assertEqual(self.command("claim_event_reward", "fiber", status=409), unavailable)
 
@@ -717,9 +798,15 @@ class CampaignTest(unittest.TestCase):
                 self.assertEqual(self.command("claim_event_reward", "fiber", status=409), unavailable)
                 for role in (finisher, pending):
                     self.enter(role)
-                    self.assertEqual(self.command("accept", quest)["quests"][quest], {
-                        "status": "active", "progress": [0], "deadline": next_end, "remaining": 420,
-                    })
+                    self.assertEqual(
+                        self.command("accept", quest)["quests"][quest],
+                        {
+                            "status": "active",
+                            "progress": [0],
+                            "deadline": next_end,
+                            "remaining": 420,
+                        },
+                    )
 
     def test_tutorial_event_reward_choice_is_once_per_completed_window(self):
         """Publish, save and replay one chosen event reward for the completing role."""
@@ -753,8 +840,9 @@ class CampaignTest(unittest.TestCase):
             chosen = self.command(action, "fiber", key="event-first")
             self.assertEqual(chosen["items"], {"tonic": 1, "fiber": 1})
             self.assertEqual(chosen["quests"][quest]["reward_choice"], "fiber")
-            self.assertEqual(self.command(action, "tonic", key="event-first", status=409),
-                             {"error": "request_id_reused"})
+            self.assertEqual(
+                self.command(action, "tonic", key="event-first", status=409), {"error": "request_id_reused"}
+            )
             self.assertEqual(self.command(action, "tonic", status=409), already_claimed)
             self.enter(witness)
             self.command("talk", "lab-guide")
@@ -824,20 +912,29 @@ class CampaignTest(unittest.TestCase):
                     self.enter(role)
                     self.assertEqual(self.command(action, "fiber", key="station-choice"), legacy)
                     self.assertEqual(events()[station]["reward"], {"choices": station_choices, "chosen": "fiber"})
-                    self.assertEqual(events()[weekly], {
-                        "id": weekly, "open": True, "starts_at": 378_600, "ends_at": 379_020,
-                    })
-                    self.assertEqual(self.command(action, selection, status=409),
-                                     {"error": "event_reward_unavailable"})
+                    self.assertEqual(
+                        events()[weekly],
+                        {
+                            "id": weekly,
+                            "open": True,
+                            "starts_at": 378_600,
+                            "ends_at": 379_020,
+                        },
+                    )
+                    self.assertEqual(self.command(action, selection, status=409), {"error": "event_reward_unavailable"})
                     self.command("accept", weekly)
                     self.command("talk", "lab-guide")
                     self.command("turn_in", weekly)
                     self.assertEqual(events()[weekly]["reward"], {"choices": weekly_choices, "chosen": None})
                     before = saved_state()
-                    self.assertEqual(self.command(action, {"event": weekly, "choice": "fiber"}, status=404),
-                                     {"error": "event_reward_option_not_found"})
-                    self.assertEqual(self.command(action, selection, key="station-choice", status=409),
-                                     {"error": "request_id_reused"})
+                    self.assertEqual(
+                        self.command(action, {"event": weekly, "choice": "fiber"}, status=404),
+                        {"error": "event_reward_option_not_found"},
+                    )
+                    self.assertEqual(
+                        self.command(action, selection, key="station-choice", status=409),
+                        {"error": "request_id_reused"},
+                    )
                     self.assertEqual(saved_state(), before)
                     chosen = self.command(action, selection, key="weekly-choice")
                     self.assertEqual(chosen["items"], {"tonic": 1, "fiber": 1, "reed": 2})
@@ -847,17 +944,20 @@ class CampaignTest(unittest.TestCase):
                     self.assertEqual(events()[weekly]["reward"], {"choices": weekly_choices, "chosen": "reed"})
                     before = saved_state()
                     self.assertEqual(self.command(action, "fiber", key="station-choice"), legacy)
-                    self.assertEqual(self.command(action, {"choice": "reed", "event": weekly}, key="weekly-choice"),
-                                     chosen)
+                    self.assertEqual(
+                        self.command(action, {"choice": "reed", "event": weekly}, key="weekly-choice"), chosen
+                    )
                     for target in ("tonic", {"event": weekly, "choice": "tonic"}):
                         with self.subTest(target=target):
-                            self.assertEqual(self.command(action, target, status=409),
-                                             {"error": "event_reward_already_claimed"})
+                            self.assertEqual(
+                                self.command(action, target, status=409), {"error": "event_reward_already_claimed"}
+                            )
                     with patch.dict(CONTENT):
                         del CONTENT["event_reward"]
                         CONTENT["event_rewards"] = {station: station_choices, weekly: weekly_choices}
-                        self.assertEqual(self.command(action, "tonic", status=400),
-                                         {"error": "event_reward_event_required"})
+                        self.assertEqual(
+                            self.command(action, "tonic", status=400), {"error": "event_reward_event_required"}
+                        )
                     self.assertEqual(saved_state(), before)
 
     def test_owner_profile_weekly_survey_uses_its_own_window_and_rewards(self):
@@ -881,9 +981,15 @@ class CampaignTest(unittest.TestCase):
             self.enter(role)
             self.assertNotIn(weekly, events())
             self.finish_field()
-            self.assertEqual(events().get(weekly), {
-                "id": weekly, "open": True, "starts_at": 378_600, "ends_at": 379_020,
-            })
+            self.assertEqual(
+                events().get(weekly),
+                {
+                    "id": weekly,
+                    "open": True,
+                    "starts_at": 378_600,
+                    "ends_at": 379_020,
+                },
+            )
             self.command("accept", weekly)
             self.command("talk", "lab-guide")
             completed = self.command("turn_in", weekly)
@@ -894,9 +1000,15 @@ class CampaignTest(unittest.TestCase):
         self.now = 379_020
         with self.serve():
             self.assertEqual(self.enter(role)["items"], awarded["items"])
-            self.assertEqual(events()[weekly], {
-                "id": weekly, "open": False, "starts_at": 983_400, "ends_at": 983_820,
-            })
+            self.assertEqual(
+                events()[weekly],
+                {
+                    "id": weekly,
+                    "open": False,
+                    "starts_at": 983_400,
+                    "ends_at": 983_820,
+                },
+            )
             self.assertEqual(self.command(action, next_choice, status=409), unavailable)
             self.assertEqual(self.command(action, first_choice, key="first-survey-choice"), awarded)
 
@@ -908,9 +1020,13 @@ class CampaignTest(unittest.TestCase):
             self.command("turn_in", weekly)
             self.assertEqual(events()[weekly]["reward"], {"choices": choices, "chosen": None})
             next_award = self.command(action, next_choice, key="next-survey-choice")
-            self.assertEqual(next_award["items"], {
-                **awarded["items"], "tonic": awarded["items"].get("tonic", 0) + 3,
-            })
+            self.assertEqual(
+                next_award["items"],
+                {
+                    **awarded["items"],
+                    "tonic": awarded["items"].get("tonic", 0) + 3,
+                },
+            )
             self.assertEqual(self.command(action, first_choice, key="first-survey-choice"), awarded)
             self.assertEqual(self.enter(role)["items"], next_award["items"])
             self.assertEqual(events()[weekly]["reward"], {"choices": choices, "chosen": "tonic"})
@@ -931,8 +1047,10 @@ class CampaignTest(unittest.TestCase):
                     WHEN NEW.request_id = 'event-retry'
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.command("claim_event_reward", "fiber", key="event-retry", status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.command("claim_event_reward", "fiber", key="event-retry", status=503),
+                {"error": "storage_unavailable"},
+            )
             self.assertEqual(self.enter(character), before)
 
         with self.serve():
@@ -986,8 +1104,12 @@ class CampaignTest(unittest.TestCase):
         """Reject an impossible reward while allowing one costume or a stack."""
         rule = {"requires": "lab-meet-guide"}
         invalid = rule | {"reward": {"item": "survey-coat", "quantity": 2}}
-        with patch.dict(CONTENT, {"trial_progress": invalid}), self.assertRaisesRegex(
-            ValueError, "Trial progress requires quantity 1 for a unique costume",
+        with (
+            patch.dict(CONTENT, {"trial_progress": invalid}),
+            self.assertRaisesRegex(
+                ValueError,
+                "Trial progress requires quantity 1 for a unique costume",
+            ),
         ):
             with self.serve():
                 pass
@@ -1016,9 +1138,15 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(trader)["station_credits"], 0)
             status, catalog = request(self.port, "GET", "/world/catalog")
             self.assertEqual(status, 200)
-            self.assertEqual(catalog["station_exchange"], {
-                "npc": "lab-guide", "coins_per_credit": 4, "fee": 1, "max_credits": 2,
-            })
+            self.assertEqual(
+                catalog["station_exchange"],
+                {
+                    "npc": "lab-guide",
+                    "coins_per_credit": 4,
+                    "fee": 1,
+                    "max_credits": 2,
+                },
+            )
 
             self.now = 33_000
             self.assertEqual(self.command("accept", "station-log")["station_credits"], 0)
@@ -1028,8 +1156,9 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("turn_in", "station-log", key="station-funds"), funded)
             for amount in (False, 0, -1, 3, 1.0, "1"):
                 with self.subTest(amount=amount):
-                    self.assertEqual(self.command(action, amount, status=400),
-                                     {"error": "invalid_station_credit_amount"})
+                    self.assertEqual(
+                        self.command(action, amount, status=400), {"error": "invalid_station_credit_amount"}
+                    )
             self.assertEqual(self.enter(trader), funded)
 
             with closing(sqlite3.connect(self.database)) as database:
@@ -1061,11 +1190,11 @@ class CampaignTest(unittest.TestCase):
             self.command("talk", "lab-guide")
             next_reward = self.command("turn_in", "station-log")
             partial_trade = self.command(action, 1)
-            self.assertEqual((partial_trade["station_credits"], partial_trade["coins"]),
-                             (1, next_reward["coins"] + 3))
+            self.assertEqual((partial_trade["station_credits"], partial_trade["coins"]), (1, next_reward["coins"] + 3))
 
     def test_daily_reward_requires_the_intro_and_persists_once_per_utc_day(self):
         """Claim one daily supply after the intro and carry it across restarts."""
+
         def reward_status():
             """Read the selected role's current daily reward status."""
             status, state = request(self.port, "GET", "/world/daily-reward", self.token)
@@ -1079,22 +1208,25 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(catalog["daily_reward"], {"id": "daily-supplies", "item": "tonic", "quantity": 1})
             avatar = self.create("Daily Explorer")
             self.enter(avatar)
-            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", status=409),
-                             {"error": "daily_reward_locked"})
-            self.assertEqual(reward_status(),
-                             {"day": "2024-01-01", "claimed_on": None, "available": False})
+            self.assertEqual(
+                self.command("claim_daily_reward", "daily-supplies", status=409), {"error": "daily_reward_locked"}
+            )
+            self.assertEqual(reward_status(), {"day": "2024-01-01", "claimed_on": None, "available": False})
             introduced = self.command("talk", "lab-guide")
             self.assertTrue(reward_status()["available"])
-            self.assertEqual(self.command("claim_daily_reward", "unknown", status=404),
-                             {"error": "daily_reward_not_found"})
+            self.assertEqual(
+                self.command("claim_daily_reward", "unknown", status=404), {"error": "daily_reward_not_found"}
+            )
 
             with closing(sqlite3.connect(self.database)) as database:
                 database.execute("""
                     CREATE TRIGGER skip_daily_save BEFORE UPDATE OF state ON campaign_state
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", status=503, key="daily-first"),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.command("claim_daily_reward", "daily-supplies", status=503, key="daily-first"),
+                {"error": "storage_unavailable"},
+            )
             self.assertEqual(self.enter(avatar), introduced)
             self.assertTrue(reward_status()["available"])
             with closing(sqlite3.connect(self.database)) as database:
@@ -1104,31 +1236,48 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(first["items"], {"tonic": 2})
             first_status = {"day": "2024-01-01", "claimed_on": "2024-01-01", "available": False}
             self.assertEqual(reward_status(), first_status)
-            status, receipt = request(self.port, "POST", "/world/action", self.token, {
-                "character_id": avatar, "request_id": "daily-first",
-                "action": "claim_daily_reward", "target": "daily-supplies",
-            })
-            self.assertEqual((status, receipt), (200, {
-                "event": "claim_daily_reward", "campaign": first, "daily_reward": first_status,
-            }))
-            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", status=409),
-                             {"error": "daily_reward_already_claimed"})
+            status, receipt = request(
+                self.port,
+                "POST",
+                "/world/action",
+                self.token,
+                {
+                    "character_id": avatar,
+                    "request_id": "daily-first",
+                    "action": "claim_daily_reward",
+                    "target": "daily-supplies",
+                },
+            )
+            self.assertEqual(
+                (status, receipt),
+                (
+                    200,
+                    {
+                        "event": "claim_daily_reward",
+                        "campaign": first,
+                        "daily_reward": first_status,
+                    },
+                ),
+            )
+            self.assertEqual(
+                self.command("claim_daily_reward", "daily-supplies", status=409),
+                {"error": "daily_reward_already_claimed"},
+            )
             other = self.create("Daily Partner")
             self.enter(other)
             self.command("talk", "lab-guide")
-            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", key="daily-first")["items"],
-                             {"tonic": 2})
+            self.assertEqual(
+                self.command("claim_daily_reward", "daily-supplies", key="daily-first")["items"], {"tonic": 2}
+            )
             self.assertEqual(self.enter(avatar), first)
 
         with self.serve():
             self.assertEqual(self.enter(avatar), first)
             self.now += 1
-            self.assertEqual(reward_status(),
-                             {"day": "2024-01-02", "claimed_on": "2024-01-01", "available": True})
+            self.assertEqual(reward_status(), {"day": "2024-01-02", "claimed_on": "2024-01-01", "available": True})
             second = self.command("claim_daily_reward", "daily-supplies", key="daily-second")
             self.assertEqual(second["items"], {"tonic": 3})
-            self.assertEqual(reward_status(),
-                             {"day": "2024-01-02", "claimed_on": "2024-01-02", "available": False})
+            self.assertEqual(reward_status(), {"day": "2024-01-02", "claimed_on": "2024-01-02", "available": False})
 
         with self.serve():
             self.assertEqual(self.enter(avatar), second)
@@ -1176,6 +1325,7 @@ class CampaignTest(unittest.TestCase):
 
     def test_daily_activeness_claims_both_tiers_once_per_role_and_utc_day(self):
         """Earn independent daily activity rewards and restore them after a restart."""
+
         def activeness():
             """Read the selected role's UTC activity and reward status."""
             status, state = request(self.port, "GET", "/world/daily-reward", self.token)
@@ -1192,13 +1342,19 @@ class CampaignTest(unittest.TestCase):
         with self.serve():
             avatar = self.create("Field Explorer")
             self.enter(avatar)
-            self.assertEqual(activeness(), {"day": "2024-01-01", "points": 0, "rewards": {
-                lower: {"required_points": 1, "claimed_on": None, "available": False},
-                higher: {"required_points": 2, "claimed_on": None, "available": False},
-            }})
+            self.assertEqual(
+                activeness(),
+                {
+                    "day": "2024-01-01",
+                    "points": 0,
+                    "rewards": {
+                        lower: {"required_points": 1, "claimed_on": None, "available": False},
+                        higher: {"required_points": 2, "claimed_on": None, "available": False},
+                    },
+                },
+            )
             self.assertEqual(self.command(action, lower, status=409), locked)
-            self.assertEqual(self.command(action, "unknown", status=404),
-                             {"error": "activeness_reward_not_found"})
+            self.assertEqual(self.command(action, "unknown", status=404), {"error": "activeness_reward_not_found"})
 
             self.command("talk", "lab-guide")
             self.walk(1, 2, 3, 4)
@@ -1223,16 +1379,18 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(progress["points"], 2)
             self.assertFalse(progress["rewards"][lower]["available"])
             self.assertTrue(progress["rewards"][higher]["available"])
-            self.assertEqual(self.command(action, higher, key="activity-first", status=409),
-                             {"error": "request_id_reused"})
+            self.assertEqual(
+                self.command(action, higher, key="activity-first", status=409), {"error": "request_id_reused"}
+            )
 
             with closing(sqlite3.connect(self.database)) as database:
                 database.execute("""
                     CREATE TRIGGER skip_activity_receipt BEFORE INSERT ON campaign_requests
                     WHEN NEW.request_id = 'activity-higher' BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.command(action, higher, key="activity-higher", status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.command(action, higher, key="activity-higher", status=503), {"error": "storage_unavailable"}
+            )
             self.assertEqual(self.enter(avatar), gathered)
             self.assertEqual(activeness(), progress)
             with closing(sqlite3.connect(self.database)) as database:
@@ -1284,36 +1442,35 @@ class CampaignTest(unittest.TestCase):
         with self.serve():
             owner, other = (self.create(name) for name in ("Scout Keeper", "Scout Visitor"))
             self.enter(owner)
-            self.assertEqual(self.command("claim_companion", companion, status=409),
-                             {"error": "companion_locked"})
+            self.assertEqual(self.command("claim_companion", companion, status=409), {"error": "companion_locked"})
             status, catalog = request(self.port, "GET", "/world/catalog")
             self.assertEqual(status, 200)
-            self.assertEqual(catalog["companion"],
-                             {"id": companion, "name": "Field Scout", "requires": "lab-meet-guide"})
+            self.assertEqual(
+                catalog["companion"], {"id": companion, "name": "Field Scout", "requires": "lab-meet-guide"}
+            )
             locked = companion_state()
-            self.assertEqual((locked["id"], locked["claimable"], locked["owned"], locked["active"]),
-                             (companion, False, False, False))
+            self.assertEqual(
+                (locked["id"], locked["claimable"], locked["owned"], locked["active"]), (companion, False, False, False)
+            )
 
             self.command("talk", "lab-guide")
             self.assertEqual(companion_state(), locked | {"claimable": True})
-            self.assertEqual(self.command("summon_companion", companion, status=409),
-                             {"error": "companion_not_owned"})
-            self.assertEqual(self.command("claim_companion", "unknown", status=404),
-                             {"error": "companion_not_found"})
+            self.assertEqual(self.command("summon_companion", companion, status=409), {"error": "companion_not_owned"})
+            self.assertEqual(self.command("claim_companion", "unknown", status=404), {"error": "companion_not_found"})
             claimed = self.command("claim_companion", companion, key="companion-claim")
             self.assertEqual(self.command("claim_companion", companion, key="companion-claim"), claimed)
             inactive = locked | {"owned": True}
             self.assertEqual(claimed["companion"], inactive)
-            self.assertEqual(self.command("claim_companion", companion, status=409),
-                             {"error": "companion_already_claimed"})
+            self.assertEqual(
+                self.command("claim_companion", companion, status=409), {"error": "companion_already_claimed"}
+            )
             active = inactive | {"active": True}
             self.assertEqual(self.command("summon_companion", companion)["companion"], active)
 
             self.enter(other)
             self.command("talk", "lab-guide")
             self.assertEqual(companion_state(), locked | {"claimable": True})
-            self.assertEqual(self.command("dismiss_companion", companion, status=409),
-                             {"error": "companion_not_owned"})
+            self.assertEqual(self.command("dismiss_companion", companion, status=409), {"error": "companion_not_owned"})
             self.assertEqual(self.enter(owner)["companion"], active)
 
         with self.serve():
@@ -1347,26 +1504,38 @@ class CampaignTest(unittest.TestCase):
                         WHEN NEW.request_id = 'field-scout-reward'
                         BEGIN SELECT RAISE(IGNORE); END
                     """)
-                self.assertEqual(self.command("turn_in", quest_id, status=503, key="field-scout-reward"),
-                                 {"error": "storage_unavailable"})
+                self.assertEqual(
+                    self.command("turn_in", quest_id, status=503, key="field-scout-reward"),
+                    {"error": "storage_unavailable"},
+                )
                 self.assertEqual(self.enter(owner), ready)
                 with closing(sqlite3.connect(self.database)) as database:
-                    saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
-                                              (owner,)).fetchone()
+                    (saved,) = database.execute(
+                        "SELECT state FROM campaign_state WHERE character_id = ?", (owner,)
+                    ).fetchone()
                     database.execute("DROP TRIGGER skip_companion_quest_receipt")
                 self.assertNotIn("companion_activations", json.loads(saved))
 
                 awarded = self.command("turn_in", quest_id, key="field-scout-reward")
-                self.assertEqual(awarded["companion"], {
-                    "id": companion, "name": "Field Scout", "requires": "lab-meet-guide",
-                    "claimable": False, "owned": True, "active": False,
-                })
+                self.assertEqual(
+                    awarded["companion"],
+                    {
+                        "id": companion,
+                        "name": "Field Scout",
+                        "requires": "lab-meet-guide",
+                        "claimable": False,
+                        "owned": True,
+                        "active": False,
+                    },
+                )
                 self.assertEqual(self.command("turn_in", quest_id, key="field-scout-reward"), awarded)
-                self.assertEqual(self.command("claim_companion", companion, status=409),
-                                 {"error": "companion_already_claimed"})
+                self.assertEqual(
+                    self.command("claim_companion", companion, status=409), {"error": "companion_already_claimed"}
+                )
                 with closing(sqlite3.connect(self.database)) as database:
-                    saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
-                                              (owner,)).fetchone()
+                    (saved,) = database.execute(
+                        "SELECT state FROM campaign_state WHERE character_id = ?", (owner,)
+                    ).fetchone()
                 self.assertEqual(json.loads(saved)["companion_activations"], {companion: False})
 
             with self.serve():
@@ -1389,13 +1558,21 @@ class CampaignTest(unittest.TestCase):
                 self.prepare_field_study()
                 awarded = self.command("turn_in", quest_id)
 
-                self.assertEqual(awarded["companion"], {
-                    "id": companion, "name": "Field Scout", "requires": "lab-meet-guide",
-                    "claimable": False, "owned": True, "active": True,
-                })
+                self.assertEqual(
+                    awarded["companion"],
+                    {
+                        "id": companion,
+                        "name": "Field Scout",
+                        "requires": "lab-meet-guide",
+                        "claimable": False,
+                        "owned": True,
+                        "active": True,
+                    },
+                )
                 with closing(sqlite3.connect(self.database)) as database:
-                    saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
-                                              (owner,)).fetchone()
+                    (saved,) = database.execute(
+                        "SELECT state FROM campaign_state WHERE character_id = ?", (owner,)
+                    ).fetchone()
                 self.assertEqual(json.loads(saved)["companion_activations"], {companion: True})
 
     def test_companion_training_changes_gather_reach_only_while_active(self):
@@ -1404,20 +1581,20 @@ class CampaignTest(unittest.TestCase):
         with self.serve():
             owner, other = (self.create(name) for name in ("Scout Trainer", "Second Scout"))
             self.enter(owner)
-            self.assertEqual(self.command("train_companion", companion, status=409),
-                             {"error": "companion_not_owned"})
+            self.assertEqual(self.command("train_companion", companion, status=409), {"error": "companion_not_owned"})
             self.command("talk", "lab-guide")
             self.command("claim_companion", companion)
-            self.assertEqual(self.command("train_companion", companion, status=409),
-                             {"error": "companion_not_active"})
+            self.assertEqual(self.command("train_companion", companion, status=409), {"error": "companion_not_active"})
             active = self.command("summon_companion", companion)
             self.assertEqual(active["companion_progress"], {"rank": 1, "gather_reach": 1})
-            self.assertEqual(self.command("train_companion", companion, status=409),
-                             {"error": "companion_material_missing"})
+            self.assertEqual(
+                self.command("train_companion", companion, status=409), {"error": "companion_material_missing"}
+            )
             self.assertEqual(self.enter(owner), active)
             with closing(sqlite3.connect(self.database)) as database:
-                saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
-                                          (owner,)).fetchone()
+                (saved,) = database.execute(
+                    "SELECT state FROM campaign_state WHERE character_id = ?", (owner,)
+                ).fetchone()
             self.assertNotIn("companion_rank", json.loads(saved))
 
             self.walk(1, 2, 3, 4)
@@ -1433,8 +1610,7 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(defeated["items"]["fiber"], 2)
             self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
             dismissed = self.command("dismiss_companion", companion)
-            self.assertEqual(self.command("train_companion", companion, status=409),
-                             {"error": "companion_not_active"})
+            self.assertEqual(self.command("train_companion", companion, status=409), {"error": "companion_not_active"})
             self.assertEqual(self.enter(owner), dismissed)
             self.command("summon_companion", companion)
 
@@ -1456,14 +1632,16 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(owner), inactive)
             self.assertEqual(self.command("train_companion", companion, key="training-once"), trained)
             self.assertEqual(self.enter(owner), inactive)
-            self.assertEqual(self.command("summon_companion", companion)["companion_progress"],
-                             {"rank": 2, "gather_reach": 2})
+            self.assertEqual(
+                self.command("summon_companion", companion)["companion_progress"], {"rank": 2, "gather_reach": 2}
+            )
             self.assertEqual(self.command("gather", "reed-bank")["items"]["reed"], 2)
             self.enter(other)
             self.command("talk", "lab-guide")
             self.command("claim_companion", companion)
-            self.assertEqual(self.command("summon_companion", companion)["companion_progress"],
-                             {"rank": 1, "gather_reach": 1})
+            self.assertEqual(
+                self.command("summon_companion", companion)["companion_progress"], {"rank": 1, "gather_reach": 1}
+            )
 
     def test_companion_skill_book_is_spent_once_and_restores_its_effect(self):
         """Learn one compatible book and restore its active effect after login."""
@@ -1481,8 +1659,9 @@ class CampaignTest(unittest.TestCase):
             for item in (book, book, "lichen-fieldbook", "shoal-fieldbook"):
                 before = self.command("buy", item)
             self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
-            self.assertEqual(self.command(learn, "shoal-fieldbook", status=409),
-                             {"error": "companion_book_incompatible"})
+            self.assertEqual(
+                self.command(learn, "shoal-fieldbook", status=409), {"error": "companion_book_incompatible"}
+            )
             self.assertEqual(self.enter(owner), before)
 
             with closing(sqlite3.connect(self.database)) as database, database:
@@ -1491,15 +1670,21 @@ class CampaignTest(unittest.TestCase):
                     WHEN NEW.request_id = 'learn-rollback'
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.command(learn, book, key="learn-rollback", status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.command(learn, book, key="learn-rollback", status=503), {"error": "storage_unavailable"}
+            )
             self.assertEqual(self.enter(owner), before)
 
             learned = self.command(learn, book, key="study-book")
             self.assertEqual(learned["items"], before["items"] | {book: 1})
-            self.assertEqual(learned["companion_progress"], {
-                "rank": 1, "gather_reach": 2, "skill": {"id": "fern-sense", "slot": "fieldcraft"},
-            })
+            self.assertEqual(
+                learned["companion_progress"],
+                {
+                    "rank": 1,
+                    "gather_reach": 2,
+                    "skill": {"id": "fern-sense", "slot": "fieldcraft"},
+                },
+            )
             self.assertEqual(self.command(learn, book, key="study-book"), learned)
             for item in (book, "lichen-fieldbook"):
                 self.assertEqual(self.command(learn, item, status=409), {"error": "companion_skill_slot_occupied"})
@@ -1509,8 +1694,7 @@ class CampaignTest(unittest.TestCase):
 
         with self.serve():
             self.assertEqual(self.enter(other)["companion_progress"], {"rank": None, "gather_reach": 1})
-            self.assertEqual(self.command(learn, book, key="study-book", status=409),
-                             {"error": "companion_not_owned"})
+            self.assertEqual(self.command(learn, book, key="study-book", status=409), {"error": "companion_not_owned"})
             self.assertEqual(self.enter(owner), inactive)
             self.assertEqual(self.command(learn, book, key="study-book"), learned)
             self.assertEqual(self.enter(owner), inactive)
@@ -1527,36 +1711,58 @@ class CampaignTest(unittest.TestCase):
             self.command("buy", "lichen-fieldbook")
             studied = self.command(learn, "lichen-fieldbook", key="study-book")
             self.assertNotIn("lichen-fieldbook", studied["items"])
-            self.assertEqual(studied["companion_progress"], {
-                "rank": 1, "gather_reach": 1, "skill": {"id": "lichen-sense", "slot": "fieldcraft"},
-            })
+            self.assertEqual(
+                studied["companion_progress"],
+                {
+                    "rank": 1,
+                    "gather_reach": 1,
+                    "skill": {"id": "lichen-sense", "slot": "fieldcraft"},
+                },
+            )
             self.assertEqual(self.command("summon_companion", companion)["companion_progress"]["gather_reach"], 3)
 
     def test_practice_pet_skill_book_uses_role_backpack_and_restores_skill(self):
         """Spend a Global backpack book once and expose its saved pet skill after reentry."""
         book, species = 930001, 930002
-        profile = {str(book): {"item_id": book, "pet_data_id": species, "skill_id": "sprout-sense",
-                          "slot": "forage"}}
+        profile = {str(book): {"item_id": book, "pet_data_id": species, "skill_id": "sprout-sense", "slot": "forage"}}
         spawn, npc_id = (1, 0, 1), 930003
-        scene = Scene(930004, spawn, npcs=(SceneNpc(npc_id, species, spawn, 1, 0),), practice_pet={
-            "role_id": 1, "data_id": species, "name": "Sproutfin", "tame_target_id": npc_id,
-        })
+        scene = Scene(
+            930004,
+            spawn,
+            npcs=(SceneNpc(npc_id, species, spawn, 1, 0),),
+            practice_pet={
+                "role_id": 1,
+                "data_id": species,
+                "name": "Sproutfin",
+                "tame_target_id": npc_id,
+            },
+        )
         bag = {"slots": 2, "items": {str(book): {"max_stack": 10, "bound": True}}}
         with patch.dict(CONTENT, {"practice_pet_skill_books": profile}):
-            with self.serve() as web, GlobalGameServer(
-                web, 0, scene, send_mask=b"local-test-mask", scene_players=True, bag=bag,
-            ) as game:
+            with (
+                self.serve() as web,
+                GlobalGameServer(
+                    web,
+                    0,
+                    scene,
+                    send_mask=b"local-test-mask",
+                    scene_players=True,
+                    bag=bag,
+                ) as game,
+            ):
                 account_id = self.token.partition(".")[0]
                 owner = game.create_role(account_id, "SkillPetOwner", {2: 0, 3: 1}, ())["id"]
                 self.assertTrue(game.grant_practice_tame(account_id, scene.practice_pet))
                 other = self.create("Other Skill Role")
                 self.enter(other)
-                self.assertEqual(self.command("learn_companion_skill", str(book), status=409),
-                                 {"error": "companion_not_owned"})
+                self.assertEqual(
+                    self.command("learn_companion_skill", str(book), status=409), {"error": "companion_not_owned"}
+                )
                 self.assertNotIn("practice_pet", request(self.port, "GET", "/world/state", self.token)[1])
                 self.enter(owner)
-                self.assertEqual(self.command("learn_companion_skill", str(book), status=409),
-                                 {"error": "companion_book_missing"})
+                self.assertEqual(
+                    self.command("learn_companion_skill", str(book), status=409), {"error": "companion_book_missing"}
+                )
                 with closing(web.connect()) as database, database:
                     self.assertIsNotNone(add_items(database, owner, game.bag, book, 2))
                     database.execute("""
@@ -1564,8 +1770,12 @@ class CampaignTest(unittest.TestCase):
                         BEGIN SELECT RAISE(IGNORE); END
                     """)
 
-                body = {"character_id": owner, "request_id": "learn-pet-rollback",
-                        "action": "learn_companion_skill", "target": str(book)}
+                body = {
+                    "character_id": owner,
+                    "request_id": "learn-pet-rollback",
+                    "action": "learn_companion_skill",
+                    "target": str(book),
+                }
                 failed = request(self.port, "POST", "/world/action", self.token, body)
                 self.assertEqual(failed, (503, {"error": "storage_unavailable"}))
                 with closing(web.connect()) as database, database:
@@ -1575,13 +1785,18 @@ class CampaignTest(unittest.TestCase):
                 body["request_id"] = "learn-pet-book"
                 status, learned = request(self.port, "POST", "/world/action", self.token, body)
                 self.assertEqual(status, 200, learned)
-                self.assertEqual(learned["practice_pet"], {"data_id": species, "name": "Sproutfin",
-                                                            "skill": {"id": "sprout-sense", "slot": "forage"}})
+                self.assertEqual(
+                    learned["practice_pet"],
+                    {"data_id": species, "name": "Sproutfin", "skill": {"id": "sprout-sense", "slot": "forage"}},
+                )
                 self.assertEqual(request(self.port, "POST", "/world/action", self.token, body), (200, learned))
-                self.assertEqual(self.command("learn_companion_skill", str(book), status=409),
-                                 {"error": "companion_skill_slot_occupied"})
-                self.assertEqual(request(self.port, "GET", "/world/state", self.token)[1]["practice_pet"],
-                                 learned["practice_pet"])
+                self.assertEqual(
+                    self.command("learn_companion_skill", str(book), status=409),
+                    {"error": "companion_skill_slot_occupied"},
+                )
+                self.assertEqual(
+                    request(self.port, "GET", "/world/state", self.token)[1]["practice_pet"], learned["practice_pet"]
+                )
 
             with self.serve():
                 self.enter(owner)
@@ -1589,8 +1804,10 @@ class CampaignTest(unittest.TestCase):
                 self.assertEqual(state[0], 200)
                 self.assertEqual(state[1]["practice_pet"], learned["practice_pet"])
                 with closing(sqlite3.connect(self.database)) as database:
-                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE character_id = ?",
-                                                       (owner,)).fetchall(), [(1,)])
+                    self.assertEqual(
+                        database.execute("SELECT quantity FROM global_bag WHERE character_id = ?", (owner,)).fetchall(),
+                        [(1,)],
+                    )
 
     def test_companion_dismissal_survives_profile_switch_for_second_role(self):
         """Restore each role's own companion only in the matching profile."""
@@ -1605,12 +1822,15 @@ class CampaignTest(unittest.TestCase):
                 self.command("claim_companion", scout)
             scout_active = self.command("summon_companion", scout)["companion"]
             with closing(sqlite3.connect(self.database)) as database, database:
-                database.execute("""
+                database.execute(
+                    """
                     UPDATE campaign_state
                     SET state = json_set(json_remove(state, '$.companion_activations'),
                                          '$.companion_active', json('true'))
                     WHERE character_id = ?
-                """, (second,))
+                """,
+                    (second,),
+                )
 
         shoal_profile = patch("pwm.game.local_campaign.COMPANION", COMPANION | {"id": shoal})
         with shoal_profile, self.serve():
@@ -1678,10 +1898,13 @@ class CampaignTest(unittest.TestCase):
             self.command("claim_companion", scout)
             self.command("summon_companion", scout)
             with closing(sqlite3.connect(self.database)) as database, database:
-                database.execute("""
+                database.execute(
+                    """
                     UPDATE campaign_state SET state = json_set(state, '$.companion_rank', 2)
                     WHERE character_id = ?
-                """, (legacy,))
+                """,
+                    (legacy,),
+                )
 
             self.enter(owner)
             self.command("talk", "lab-guide")
@@ -1742,10 +1965,13 @@ class CampaignTest(unittest.TestCase):
                 self.command("travel", "field-path")
                 self.command("buy", "shoal-fieldbook")
                 with closing(sqlite3.connect(self.database)) as database, database:
-                    database.execute("""
+                    database.execute(
+                        """
                         UPDATE campaign_state SET state = json_set(state, '$.companion_skill', json(?))
                         WHERE character_id = ?
-                    """, (json.dumps(skill), owner))
+                    """,
+                        (json.dumps(skill), owner),
+                    )
 
         scout_progress = {"rank": 1, "gather_reach": 2, "skill": {"id": "fern-sense", "slot": "fieldcraft"}}
         shoal_progress = {"rank": 1, "gather_reach": 2, "skill": {"id": "shoal-sense", "slot": "fieldcraft"}}
@@ -1760,8 +1986,9 @@ class CampaignTest(unittest.TestCase):
                     learned = self.command("learn_companion_skill", "shoal-fieldbook", key="learn-shoal")
                     self.assertEqual(learned["companion_progress"], shoal_progress)
                     self.assertNotIn("shoal-fieldbook", learned["items"])
-                    self.assertEqual(self.command("learn_companion_skill", "shoal-fieldbook", key="learn-shoal"),
-                                     learned)
+                    self.assertEqual(
+                        self.command("learn_companion_skill", "shoal-fieldbook", key="learn-shoal"), learned
+                    )
 
         with self.serve():
             for owner in owners:
@@ -1798,8 +2025,9 @@ class CampaignTest(unittest.TestCase):
             before = self.enter(other)
             self.assertEqual(before["companion_progress"]["rank"], 1)
             self.assertEqual(before["items"]["fiber"], 1)
-            self.assertEqual(self.command("train_companion", companion, key=key, status=409),
-                             {"error": "companion_not_active"})
+            self.assertEqual(
+                self.command("train_companion", companion, key=key, status=409), {"error": "companion_not_active"}
+            )
             self.assertEqual(self.enter(other), before)
 
             self.command("summon_companion", companion)
@@ -1928,7 +2156,10 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual((status, catalog["revision"]), (200, "lab-3"))
             self.assertIn("lab-vault", catalog["scenes"])
             status, _ = request(
-                self.port, "POST", "/world/enter", self.token,
+                self.port,
+                "POST",
+                "/world/enter",
+                self.token,
                 {"character_id": avatar, "locale": "EN", "resource_revision": "lab-2"},
             )
             self.assertEqual(status, 409)
@@ -1962,9 +2193,18 @@ class CampaignTest(unittest.TestCase):
             self.finish_field()
             first = self.reach_vault()["instance"]
             self.now += 60
-            status, response = request(self.port, "POST", "/world/action", self.token, {
-                "character_id": avatar, "request_id": "expired-move", "action": "move", "target": [1, 0, 0],
-            })
+            status, response = request(
+                self.port,
+                "POST",
+                "/world/action",
+                self.token,
+                {
+                    "character_id": avatar,
+                    "request_id": "expired-move",
+                    "action": "move",
+                    "target": [1, 0, 0],
+                },
+            )
             self.assertEqual((status, response["event"]), (200, "instance_timeout"))
             state = response["campaign"]
             self.assertEqual(state["scene"], "lab-field")
@@ -2033,7 +2273,8 @@ class CampaignTest(unittest.TestCase):
             other = self.create("Dye Observer")
             initial = self.enter(avatar)
             self.assertEqual(
-                self.command("dye_costume", indigo, status=409), {"error": "costume_not_worn"},
+                self.command("dye_costume", indigo, status=409),
+                {"error": "costume_not_worn"},
             )
             self.assertEqual(self.enter(avatar), initial)
             self.walk(1, 2, 3, 4)
@@ -2041,7 +2282,8 @@ class CampaignTest(unittest.TestCase):
             self.command("buy", "survey-coat")
             before = self.command("equip", "survey-coat")
             self.assertEqual(
-                self.command("dye_costume", indigo, status=409), {"error": "dye_item_required"},
+                self.command("dye_costume", indigo, status=409),
+                {"error": "dye_item_required"},
             )
             self.assertEqual(self.enter(avatar), before)
             before = self.command("buy", "clothing-dye")
@@ -2055,9 +2297,21 @@ class CampaignTest(unittest.TestCase):
                     self.assertEqual(self.enter(avatar), before)
 
             observer = self.enter(other)
-            self.assertEqual(request(self.port, "POST", "/world/action", self.token, {
-                "character_id": avatar, "request_id": "wrong-role-dye", "action": "dye_costume", "target": indigo,
-            }), (409, {"error": "enter_world_first"}))
+            self.assertEqual(
+                request(
+                    self.port,
+                    "POST",
+                    "/world/action",
+                    self.token,
+                    {
+                        "character_id": avatar,
+                        "request_id": "wrong-role-dye",
+                        "action": "dye_costume",
+                        "target": indigo,
+                    },
+                ),
+                (409, {"error": "enter_world_first"}),
+            )
             self.assertEqual(self.enter(other), observer)
             self.assertEqual(self.enter(avatar), before)
 
@@ -2123,8 +2377,9 @@ class CampaignTest(unittest.TestCase):
             amount = before["items"]["tonic"]
             self.assertGreater(amount, 2)
             for value in (0, -1, True, 1.5):
-                self.assertEqual(self.command("sell", single | {"quantity": value}, status=400),
-                                 {"error": "invalid_target"})
+                self.assertEqual(
+                    self.command("sell", single | {"quantity": value}, status=400), {"error": "invalid_target"}
+                )
             for invalid in (single | {"quantity": amount + 1}, {"item": "copper-tool", "quantity": 1}):
                 self.assertEqual(self.command("sell", invalid, status=409), {"error": "item_not_sellable"})
             self.assertEqual(self.enter(role), before)
@@ -2134,8 +2389,7 @@ class CampaignTest(unittest.TestCase):
                     CREATE TRIGGER skip_bulk_sale_receipt BEFORE INSERT ON campaign_requests
                     WHEN NEW.request_id = 'bulk-sale' BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.command("sell", bulk, key="bulk-sale", status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(self.command("sell", bulk, key="bulk-sale", status=503), {"error": "storage_unavailable"})
             self.assertEqual(self.enter(role), before)
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("DROP TRIGGER skip_bulk_sale_receipt")
@@ -2166,8 +2420,15 @@ class CampaignTest(unittest.TestCase):
         closed = {"error": "merchant_offer_closed"}
         exhausted = {"error": "merchant_offer_limit_reached"}
         published = {
-            "id": offer_id, "npc": "field-merchant", "item": "tonic", "price": 2, "regular_price": 3,
-            "open": False, "starts_at": 33_000, "ends_at": 33_420, "remaining": 1,
+            "id": offer_id,
+            "npc": "field-merchant",
+            "item": "tonic",
+            "price": 2,
+            "regular_price": 3,
+            "open": False,
+            "starts_at": 33_000,
+            "ends_at": 33_420,
+            "remaining": 1,
         }
         self.now = 32_999
         with self.serve():
@@ -2184,10 +2445,16 @@ class CampaignTest(unittest.TestCase):
             status, catalog = request(self.port, "GET", "/world/catalog")
             self.assertEqual(status, 200, catalog)
             self.assertEqual(catalog["items"]["tonic"]["buy"], 3)
-            self.assertEqual(catalog["merchant_offer"], {
-                "id": offer_id, "npc": "field-merchant", "item": "tonic", "price": 2,
-                "window": {"start_utc_second": 33_000, "duration_seconds": 420},
-            })
+            self.assertEqual(
+                catalog["merchant_offer"],
+                {
+                    "id": offer_id,
+                    "npc": "field-merchant",
+                    "item": "tonic",
+                    "price": 2,
+                    "window": {"start_utc_second": 33_000, "duration_seconds": 420},
+                },
+            )
 
             self.now += 1
             opened = published | {"open": True}
@@ -2202,8 +2469,9 @@ class CampaignTest(unittest.TestCase):
                     CREATE TRIGGER skip_offer_receipt BEFORE INSERT ON campaign_requests
                     WHEN NEW.request_id = 'morning-offer-first' BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.command(action, offer_id, key="morning-offer-first", status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.command(action, offer_id, key="morning-offer-first", status=503), {"error": "storage_unavailable"}
+            )
             self.assertEqual(self.enter(avatar), regular)
             self.assertEqual(storefront(), opened)
             with closing(sqlite3.connect(self.database)) as database:
@@ -2226,9 +2494,18 @@ class CampaignTest(unittest.TestCase):
         with self.serve():
             self.assertEqual(self.enter(avatar), discounted)
             self.assertEqual(storefront(), opened | {"remaining": 0})
-            status, replay = request(self.port, "POST", "/world/action", self.token, {
-                "character_id": avatar, "request_id": "morning-offer-first", "action": action, "target": offer_id,
-            })
+            status, replay = request(
+                self.port,
+                "POST",
+                "/world/action",
+                self.token,
+                {
+                    "character_id": avatar,
+                    "request_id": "morning-offer-first",
+                    "action": action,
+                    "target": offer_id,
+                },
+            )
             self.assertEqual((status, replay), (200, {"event": action, "campaign": discounted}))
 
             self.now = 33_420
@@ -2240,8 +2517,7 @@ class CampaignTest(unittest.TestCase):
             self.now += 1
             self.assertEqual(storefront(), upcoming | {"open": True})
             retry_key = "morning-offer-next"
-            self.assertEqual(self.command(action, offer_id, key=retry_key, status=409),
-                             {"error": "insufficient_coins"})
+            self.assertEqual(self.command(action, offer_id, key=retry_key, status=409), {"error": "insufficient_coins"})
             self.assertEqual(self.command(action, offer_id, key="morning-offer-first"), discounted)
             self.assertEqual(self.enter(avatar), discounted)
             self.assertEqual(storefront(), upcoming | {"open": True})
@@ -2262,9 +2538,15 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(maker), initial)
             status, catalog = request(self.port, "GET", "/world/catalog")
             self.assertEqual(status, 200)
-            self.assertEqual(catalog["recipes"][recipe], {
-                "learning_cost": 3, "materials": {"reed": 1}, "item": "fiber", "quantity": 1,
-            })
+            self.assertEqual(
+                catalog["recipes"][recipe],
+                {
+                    "learning_cost": 3,
+                    "materials": {"reed": 1},
+                    "item": "fiber",
+                    "quantity": 1,
+                },
+            )
             self.command("talk", "lab-guide")
             self.walk(1, 2, 3)
             self.command("travel", "field-path")
@@ -2273,8 +2555,10 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("recipe_make", recipe, status=409), {"error": "recipe_not_learned"})
             self.assertEqual(self.enter(maker), harvested)
             learned = self.command("recipe_learn", recipe, key="learn-cord")
-            self.assertEqual((learned["learned_recipes"], learned["coins"], learned["items"]),
-                             ([recipe], harvested["coins"] - 3, harvested["items"]))
+            self.assertEqual(
+                (learned["learned_recipes"], learned["coins"], learned["items"]),
+                ([recipe], harvested["coins"] - 3, harvested["items"]),
+            )
             self.assertEqual(self.command("recipe_learn", recipe, key="learn-cord"), learned)
             self.assertEqual(self.command("recipe_learn", recipe, status=409), {"error": "recipe_already_learned"})
 
@@ -2291,10 +2575,12 @@ class CampaignTest(unittest.TestCase):
             self.command("buy", "tonic")
             self.walk(1)
             other = self.command("gather", "reed-bank")
-            self.assertEqual(self.command("recipe_learn", recipe, key="learn-cord", status=409),
-                             {"error": "insufficient_coins"})
-            self.assertEqual(self.command("recipe_make", recipe, key="make-cord", status=409),
-                             {"error": "recipe_not_learned"})
+            self.assertEqual(
+                self.command("recipe_learn", recipe, key="learn-cord", status=409), {"error": "insufficient_coins"}
+            )
+            self.assertEqual(
+                self.command("recipe_make", recipe, key="make-cord", status=409), {"error": "recipe_not_learned"}
+            )
             self.assertEqual(self.enter(visitor), other)
 
         with self.serve():
@@ -2325,9 +2611,19 @@ class CampaignTest(unittest.TestCase):
         def make_elixir():
             """Return the raw response from the same elixir craft request."""
             with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as connection:
-                connection.request("POST", "/world/action", json.dumps({
-                    "character_id": avatar, "request_id": elixir_key, "action": "recipe_make", "target": recipe,
-                }), {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+                connection.request(
+                    "POST",
+                    "/world/action",
+                    json.dumps(
+                        {
+                            "character_id": avatar,
+                            "request_id": elixir_key,
+                            "action": "recipe_make",
+                            "target": recipe,
+                        }
+                    ),
+                    {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+                )
                 response = connection.getresponse()
                 self.assertEqual(response.status, 200)
                 return response.read()
@@ -2344,8 +2640,9 @@ class CampaignTest(unittest.TestCase):
             self.command("gather", "reed-bank")
             gathered = gather_again()
             self.assertEqual(gathered["items"], {"tonic": 1, "reed": 2})
-            self.assertEqual(self.command("recipe_make", "reed-cord", status=409, key=practice_key),
-                             {"error": "recipe_bag_full"})
+            self.assertEqual(
+                self.command("recipe_make", "reed-cord", status=409, key=practice_key), {"error": "recipe_bag_full"}
+            )
             self.assertEqual(self.enter(avatar), gathered)
             self.command("sell", "reed")
             trained = self.command("recipe_make", "reed-cord", key=practice_key)
@@ -2359,8 +2656,9 @@ class CampaignTest(unittest.TestCase):
             stacked = self.command("recipe_make", "reed-cord")
             self.assertEqual(stacked["items"], {"tonic": 1, "fiber": 2})
             self.assertEqual(stacked["craft"], {"rank": 2, "experience": 2})
-            self.assertEqual(self.command("recipe_make", recipe, status=409, key=elixir_key),
-                             {"error": "recipe_bag_full"})
+            self.assertEqual(
+                self.command("recipe_make", recipe, status=409, key=elixir_key), {"error": "recipe_bag_full"}
+            )
             self.assertEqual(self.enter(avatar), stacked)
 
         with self.serve():
@@ -2405,8 +2703,9 @@ class CampaignTest(unittest.TestCase):
                 self.assertEqual(learned["learned_recipes"], ["reed-cord", recipe])
                 self.assertEqual(learned["coins"], gathered["coins"] - entry["learning_cost"])
                 self.assertEqual(learned["items"], gathered["items"])
-                self.assertEqual(self.command("recipe_make", recipe, status=409, key="make-mix"),
-                                 {"error": "recipe_rank_required"})
+                self.assertEqual(
+                    self.command("recipe_make", recipe, status=409, key="make-mix"), {"error": "recipe_rank_required"}
+                )
                 self.assertEqual(self.enter(maker), learned)
                 trained = self.command("recipe_make", "reed-cord")
                 self.assertEqual(trained["craft"], {"rank": 2, "experience": 1})
@@ -2419,8 +2718,7 @@ class CampaignTest(unittest.TestCase):
                 made = self.command("recipe_make", recipe, key="make-mix")
                 self.assertEqual(made["items"], {"tonic": 1, item: 1})
                 self.assertEqual((made["coins"], made["craft"]), (trained["coins"], trained["craft"]))
-                self.assertEqual(self.command("recipe_make", recipe, status=409),
-                                 {"error": "recipe_materials_missing"})
+                self.assertEqual(self.command("recipe_make", recipe, status=409), {"error": "recipe_materials_missing"})
 
             with self.serve(accounts=accounts):
                 self.assertEqual(self.enter(maker), made)
@@ -2431,8 +2729,9 @@ class CampaignTest(unittest.TestCase):
                 guest = self.create("Ranked Guest")
                 state = self.enter(guest)
                 self.assertNotIn("learned_recipes", state)
-                self.assertEqual(self.command("recipe_make", recipe, status=409, key="make-mix"),
-                                 {"error": "recipe_not_learned"})
+                self.assertEqual(
+                    self.command("recipe_make", recipe, status=409, key="make-mix"), {"error": "recipe_not_learned"}
+                )
                 self.assertEqual(self.enter(guest), state)
 
     def test_failed_command_receipt_rolls_back_the_game_state(self):
@@ -2498,12 +2797,24 @@ class CampaignTest(unittest.TestCase):
             self.enter(avatar)
             for identity, token, result in ((other, self.token, 409), (avatar, None, 401)):
                 with self.subTest(identity=identity):
-                    status, _ = request(self.port, "POST", "/world/action", token, {
-                        "character_id": identity, "request_id": "scope", "action": "move", "target": [1, 0, 0],
-                    })
+                    status, _ = request(
+                        self.port,
+                        "POST",
+                        "/world/action",
+                        token,
+                        {
+                            "character_id": identity,
+                            "request_id": "scope",
+                            "action": "move",
+                            "target": [1, 0, 0],
+                        },
+                    )
                     self.assertEqual(status, result)
-            for action, target, key in (("move", [True, 0, 0], "key"), ("talk", "lab-guide", "bad key"),
-                                        ("unknown", "lab-guide", "key")):
+            for action, target, key in (
+                ("move", [True, 0, 0], "key"),
+                ("talk", "lab-guide", "bad key"),
+                ("unknown", "lab-guide", "key"),
+            ):
                 with self.subTest(action=action, key=key):
                     self.command(action, target, key=key, status=400)
             first = self.command("move", [1, 0, 0], key="same")
@@ -2516,8 +2827,9 @@ class CampaignTest(unittest.TestCase):
         field = CONTENT["scenes"]["lab-field"]
         landmark = "test-waypost"
         boundary = {"x": 3, "west": "meadow", "east": "orchard", "landmarks": {landmark: "orchard"}}
-        scenes = CONTENT["scenes"] | {"lab-field": field | {"region_boundary": boundary,
-                                                         "npcs": field["npcs"] | {landmark: [3, 0]}}}
+        scenes = CONTENT["scenes"] | {
+            "lab-field": field | {"region_boundary": boundary, "npcs": field["npcs"] | {landmark: [3, 0]}}
+        }
         with patch.dict(CONTENT, {"scenes": scenes}), self.serve():
             role = self.create("Region Walker")
             self.enter(role)
@@ -2599,24 +2911,28 @@ class CampaignTest(unittest.TestCase):
             self.command("takeoff")
             self.walk(2, 3)
             field = self.command("travel", "field-path")
-            self.assertEqual((field["scene"], field["position"], field["movement_mode"]),
-                             ("lab-field", [0, 0, 0], "flight"))
+            self.assertEqual(
+                (field["scene"], field["position"], field["movement_mode"]), ("lab-field", [0, 0, 0], "flight")
+            )
 
         with self.serve():
             self.assertEqual(self.enter(avatar), field)
             self.walk(1)
             self.command("move", [1, 0, 1])
             overlook = self.command("travel", "overlook-path")
-            self.assertEqual((overlook["scene"], overlook["position"], overlook["movement_mode"]),
-                             ("lab-overlook", [0, 0, 0], "ground"))
+            self.assertEqual(
+                (overlook["scene"], overlook["position"], overlook["movement_mode"]),
+                ("lab-overlook", [0, 0, 0], "ground"),
+            )
             self.assertEqual(self.command("takeoff", status=409), {"error": "flight_unavailable"})
             self.assertEqual(self.enter(avatar), overlook)
 
         with self.serve():
             self.assertEqual(self.enter(avatar), overlook)
             returned = self.command("travel", "overlook-return")
-            self.assertEqual((returned["scene"], returned["position"], returned["movement_mode"]),
-                             ("lab-field", [1, 0, 2], "ground"))
+            self.assertEqual(
+                (returned["scene"], returned["position"], returned["movement_mode"]), ("lab-field", [1, 0, 2], "ground")
+            )
             self.assertEqual(self.command("takeoff")["movement_mode"], "flight")
 
     def test_delayed_landing_can_be_cancelled_and_finishes_once_after_restart(self):
@@ -2825,7 +3141,11 @@ class CampaignTest(unittest.TestCase):
             self.assertNotEqual(newer["instance"]["id"], first["id"])
 
             delayed = self.command(
-                "travel", "annex-exit", key="delayed-exit", state_version=entered["state_version"], status=409,
+                "travel",
+                "annex-exit",
+                key="delayed-exit",
+                state_version=entered["state_version"],
+                status=409,
             )
             self.assertEqual(delayed["error"], "stale_world_state")
             status, state = request(self.port, "GET", "/world/state", self.token)
@@ -2879,8 +3199,9 @@ class CampaignTest(unittest.TestCase):
             self.walk(1, 2, 3)
             self.command("travel", "field-path")
             self.walk(1, 2)
-            self.assertEqual(self.command("use_skill", "field-mote", skill="pulse", status=409),
-                             {"error": "skill_not_learned"})
+            self.assertEqual(
+                self.command("use_skill", "field-mote", skill="pulse", status=409), {"error": "skill_not_learned"}
+            )
             self.walk(1, 0)
             self.command("travel", "entry-path")
             self.walk(3)
@@ -2924,8 +3245,9 @@ class CampaignTest(unittest.TestCase):
             first = self.command("skill_use", cast)
             self.assertEqual((first["monsters"][0]["health"], first["energy"]), (4, 5))
             advanced = self.command("skill_upgrade", "pulse", key="rank-up")
-            self.assertEqual((advanced["skill_ranks"], advanced["coins"], advanced["skill_bar"][0]),
-                             ({"pulse": 2}, 0, "pulse"))
+            self.assertEqual(
+                (advanced["skill_ranks"], advanced["coins"], advanced["skill_bar"][0]), ({"pulse": 2}, 0, "pulse")
+            )
             self.assertEqual(self.command("skill_use", cast, status=409), {"error": "skill_on_cooldown"})
 
         with self.serve():
@@ -2976,8 +3298,10 @@ class CampaignTest(unittest.TestCase):
                     WHEN NEW.request_id = 'reset-focus' BEGIN SELECT RAISE(IGNORE); END
                 """)
                 try:
-                    self.assertEqual(self.command("skill_reset", "focus-bolt", key="reset-focus", status=503),
-                                     {"error": "storage_unavailable"})
+                    self.assertEqual(
+                        self.command("skill_reset", "focus-bolt", key="reset-focus", status=503),
+                        {"error": "storage_unavailable"},
+                    )
                     self.assertEqual(self.enter(avatar), first)
                 finally:
                     database.execute("DROP TRIGGER skip_reset_receipt")
@@ -2994,8 +3318,9 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(avatar), reset)
             self.assertEqual(self.command("skill_use", {"slot": 1, "monster": "field-mote"}, key="prepare"), charged)
             self.assertEqual(self.enter(avatar), reset)
-            self.assertEqual(self.command("use_skill", "field-mote", skill="focus-bolt", status=409),
-                             {"error": "skill_not_learned"})
+            self.assertEqual(
+                self.command("use_skill", "field-mote", skill="focus-bolt", status=409), {"error": "skill_not_learned"}
+            )
             cast = self.command("skill_use", {"slot": 4, "monster": "field-mote"})
             self.assertEqual((cast["monsters"][0]["health"], cast["energy"]), (2, 4))
             self.assertEqual(self.command("skill_reset", "focus-bolt", key="reset-focus"), reset)
@@ -3025,9 +3350,14 @@ class CampaignTest(unittest.TestCase):
             self.command("travel", "field-path")
             self.walk(1, 2)
             charged = self.command("skill_use", cast, key="initial-focus")
-            self.assertEqual(charged["pending_cast"], {
-                "skill": "focus-bolt", "target": "field-mote", "ready_at": self.now + 2,
-            })
+            self.assertEqual(
+                charged["pending_cast"],
+                {
+                    "skill": "focus-bolt",
+                    "target": "field-mote",
+                    "ready_at": self.now + 2,
+                },
+            )
             self.assertEqual((charged["monsters"][0]["health"], charged["energy"]), (6, 6))
             self.assertEqual(self.command("skill_use", cast, key="initial-focus"), charged)
             self.command("skill_use", cast, status=409)
@@ -3094,14 +3424,20 @@ class CampaignTest(unittest.TestCase):
                         self.assertEqual((released["monsters"][0]["health"], released["energy"]), (3, 4))
                     else:
                         self.assertNotIn("pending_cast", restored)
-                        self.assertEqual(self.command("skill_interrupt", status=409),
-                                         {"error": "no_pending_skill_charge"})
+                        self.assertEqual(
+                            self.command("skill_interrupt", status=409), {"error": "no_pending_skill_charge"}
+                        )
                         self.assertEqual(self.command("skill_use", cast, key=f"prepare-{now}"), charged)
                         prepared = self.command("use_skill", "field-mote", skill="focus-bolt")
-                        self.assertEqual(prepared["pending_cast"], {
-                            "skill": "focus-bolt", "target": "field-mote", "ready_at": 2_007,
-                            "expires_at": 2_010,
-                        })
+                        self.assertEqual(
+                            prepared["pending_cast"],
+                            {
+                                "skill": "focus-bolt",
+                                "target": "field-mote",
+                                "ready_at": 2_007,
+                                "expires_at": 2_010,
+                            },
+                        )
                         self.assertEqual((prepared["monsters"], prepared["energy"]), (charged["monsters"], 6))
 
     def test_same_scene_portal_cancels_the_prepared_skill_after_restart(self):
@@ -3144,23 +3480,27 @@ class CampaignTest(unittest.TestCase):
             avatar = self.create("Panel Owner")
             spare = self.create("Other Panel")
             self.assertEqual(self.enter(avatar).get("skill_bar"), [None, None, None, None])
-            self.assertEqual(self.command("skill_assign", {"slot": 1, "skill": "strike"})["skill_bar"],
-                             ["strike", None, None, None])
+            self.assertEqual(
+                self.command("skill_assign", {"slot": 1, "skill": "strike"})["skill_bar"], ["strike", None, None, None]
+            )
             before = self.command("skill_assign", {"slot": 2, "skill": "spark"})
             for slot in (False, 0, 5):
                 with self.subTest(slot=slot):
                     result = self.command("skill_assign", {"slot": slot, "skill": "strike"}, status=400)
                     self.assertEqual(result, {"error": "invalid_skill_slot"})
-            self.assertEqual(self.command("skill_assign", {"slot": 4, "skill": "unknown"}, status=404),
-                             {"error": "skill_not_found"})
+            self.assertEqual(
+                self.command("skill_assign", {"slot": 4, "skill": "unknown"}, status=404), {"error": "skill_not_found"}
+            )
             for target, error in (
                 ({"slot": 2, "destination": 1}, "skill_slot_occupied"),
                 ({"slot": 3, "destination": 4}, "skill_slot_empty"),
             ):
                 with self.subTest(target=target):
                     self.assertEqual(self.command("skill_move", target, status=409), {"error": error})
-            self.assertEqual(self.command("skill_assign", {"slot": 4, "skill": "spark"}, status=409),
-                             {"error": "skill_already_bound"})
+            self.assertEqual(
+                self.command("skill_assign", {"slot": 4, "skill": "spark"}, status=409),
+                {"error": "skill_already_bound"},
+            )
             self.assertEqual(request(self.port, "GET", "/world/state", self.token), (200, {"campaign": before}))
             moved = self.command("skill_move", {"slot": 2, "destination": 3}, key="move-spark")
             self.assertEqual(moved["skill_bar"], ["strike", None, "spark", None])
@@ -3174,12 +3514,16 @@ class CampaignTest(unittest.TestCase):
             cast = self.command("skill_use", {"slot": 3, "monster": "field-mote"}, key="cast-from-panel")
             self.assertEqual(cast["energy"], 4)
             self.assertEqual(cast["monsters"][0]["health"], 2)
-            self.assertEqual(self.command("skill_use", {"slot": 3, "monster": "field-mote"}, status=409),
-                             {"error": "skill_on_cooldown"})
+            self.assertEqual(
+                self.command("skill_use", {"slot": 3, "monster": "field-mote"}, status=409),
+                {"error": "skill_on_cooldown"},
+            )
             removed = self.command("skill_remove", {"slot": 3})
             self.assertEqual(removed["skill_bar"], ["strike", None, None, None])
-            self.assertEqual(self.command("skill_use", {"slot": 3, "monster": "field-mote"}, status=409),
-                             {"error": "skill_slot_empty"})
+            self.assertEqual(
+                self.command("skill_use", {"slot": 3, "monster": "field-mote"}, status=409),
+                {"error": "skill_slot_empty"},
+            )
             retry = self.command("skill_use", {"monster": "field-mote", "slot": 3}, key="cast-from-panel")
             self.assertEqual(retry, cast)
             self.assertEqual(request(self.port, "GET", "/world/state", self.token), (200, {"campaign": removed}))
@@ -3198,8 +3542,7 @@ class CampaignTest(unittest.TestCase):
             observer = self.create("Observer")
             third = self.create("Third Role")
             self.assertEqual(self.enter(avatar).get("achievement"), initial)
-            self.assertEqual(self.command("claim_achievement", identifier, status=409),
-                             {"error": "achievement_locked"})
+            self.assertEqual(self.command("claim_achievement", identifier, status=409), {"error": "achievement_locked"})
             first = self.command("talk", "lab-guide")
             self.assertEqual(first["achievement"], {**initial, "completed": 1})
             field = self.finish_field()
@@ -3212,8 +3555,9 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(awarded["achievement"], {**complete, "claimed": True})
             self.assertEqual(awarded["items"]["tonic"], before["items"]["tonic"] + 1)
             self.assertEqual(self.command("claim_achievement", identifier, key="achievement-award"), awarded)
-            self.assertEqual(self.command("claim_achievement", identifier, status=409),
-                             {"error": "achievement_already_claimed"})
+            self.assertEqual(
+                self.command("claim_achievement", identifier, status=409), {"error": "achievement_already_claimed"}
+            )
 
         with self.serve():
             self.assertEqual(self.enter(avatar), awarded)
@@ -3222,5 +3566,4 @@ class CampaignTest(unittest.TestCase):
             other_state = self.enter(third)
             self.assertEqual(other_state["achievement"], initial)
             self.assertEqual(other_state["items"]["tonic"], 1)
-            self.assertEqual(self.command("claim_achievement", identifier, status=409),
-                             {"error": "achievement_locked"})
+            self.assertEqual(self.command("claim_achievement", identifier, status=409), {"error": "achievement_locked"})

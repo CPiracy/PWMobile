@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
-from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, can_allocate_bag_guids, positive_item_integer
 from pwm.game import global_mail
+from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, can_allocate_bag_guids, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer
 
@@ -62,8 +62,14 @@ def configured_id(value):
     """
     if value == "0":
         return 0
-    if (not isinstance(value, str) or not value.isascii() or not value.isdecimal()
-            or value.startswith("0") or len(value) > 10 or not positive_item_integer(int(value))):
+    if (
+        not isinstance(value, str)
+        or not value.isascii()
+        or not value.isdecimal()
+        or value.startswith("0")
+        or len(value) > 10
+        or not positive_item_integer(int(value))
+    ):
         raise ValueError("Invalid achievement ID")
     return int(value)
 
@@ -95,8 +101,12 @@ def parse_level_records(config):
                     raise ValueError("Invalid achievement silver reward")
             if "item_id" in fields:
                 reward = definition["item_id"], definition["quantity"]
-        if (not positive_item_integer(level) or type(points) is not int or not 0 <= points <= MAX_ITEM_INTEGER
-                or (reward is not None and not all(map(positive_item_integer, reward)))):
+        if (
+            not positive_item_integer(level)
+            or type(points) is not int
+            or not 0 <= points <= MAX_ITEM_INTEGER
+            or (reward is not None and not all(map(positive_item_integer, reward)))
+        ):
             raise ValueError("Invalid achievement level or reward")
         records.append(LevelRecord(record_id, level, reward, points, silver))
     if sum(record.points for record in records) > MAX_ITEM_INTEGER:
@@ -130,12 +140,23 @@ def parse_point_rewards(config, records):
             items = definition["items"]
         else:
             raise ValueError("Invalid achievement point reward fields")
-        if (not positive_item_integer(minimum) or minimum > maximum or not isinstance(items, list) or not items
-                or not all(isinstance(item, dict) and item.keys() == {"item_id", "quantity"}
-                           and all(map(positive_item_integer, item.values())) for item in items)):
+        if (
+            not positive_item_integer(minimum)
+            or minimum > maximum
+            or not isinstance(items, list)
+            or not items
+            or not all(
+                isinstance(item, dict)
+                and item.keys() == {"item_id", "quantity"}
+                and all(map(positive_item_integer, item.values()))
+                for item in items
+            )
+        ):
             raise ValueError("Invalid achievement point threshold or items")
         rewards[integer(1, reward_id)] = PointReward(
-            reward_id, minimum, tuple((item["item_id"], item["quantity"]) for item in items),
+            reward_id,
+            minimum,
+            tuple((item["item_id"], item["quantity"]) for item in items),
         )
     return rewards
 
@@ -162,9 +183,15 @@ def point_reward_snapshot(database, role_id):
     Returns:
         The repeated reward ID field of the ordinary reward snapshot.
     """
-    return b"".join(integer(1, reward_id) for reward_id, in database.execute("""
+    return b"".join(
+        integer(1, reward_id)
+        for (reward_id,) in database.execute(
+            """
         SELECT reward_id FROM global_achievement_point_claims WHERE character_id = ? ORDER BY reward_id
-    """, (role_id,)))
+    """,
+            (role_id,),
+        )
+    )
 
 
 def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
@@ -187,9 +214,15 @@ def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
         IntegrityError: A backpack, mailbox or claim write was refused.
     """
     key = role_id, reward.reward_id
-    if database.execute("""
+    if (
+        database.execute(
+            """
         SELECT 1 FROM global_achievement_point_claims WHERE character_id = ? AND reward_id = ?
-    """, key).fetchone() is not None:
+    """,
+            key,
+        ).fetchone()
+        is not None
+    ):
         return None
     slots = {}
     letters = []
@@ -202,15 +235,26 @@ def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
         if mail_time is None or quantity > item.max_stack or not can_allocate_bag_guids(database, 1):
             return None
         letter = global_mail.Mail(
-            global_mail.allocate_mail_guid(database), role_id, "Achievements",
-            "Your reward is attached because your inventory was full.", mail_time,
-            item_id=item_id, quantity=quantity, bound=item.bound,
+            global_mail.allocate_mail_guid(database),
+            role_id,
+            "Achievements",
+            "Your reward is attached because your inventory was full.",
+            mail_time,
+            item_id=item_id,
+            quantity=quantity,
+            bound=item.bound,
         )
         global_mail.deliver(database, letter)
         letters.append(letter)
-    if database.execute("""
+    if (
+        database.execute(
+            """
         INSERT INTO global_achievement_point_claims (character_id, reward_id) VALUES (?, ?)
-    """, key).rowcount != 1:
+    """,
+            key,
+        ).rowcount
+        != 1
+    ):
         raise IntegrityError("Could not save the achievement point reward claim")
     return slots, letters
 
@@ -224,9 +268,13 @@ def claimed_records(database, role_id):
     Returns:
         Set of record IDs whose rewards the role received.
     """
-    return {record_id for record_id, in database.execute(
-        "SELECT record_id FROM global_achievement_claims WHERE character_id = ?", (role_id,),
-    )}
+    return {
+        record_id
+        for (record_id,) in database.execute(
+            "SELECT record_id FROM global_achievement_claims WHERE character_id = ?",
+            (role_id,),
+        )
+    }
 
 
 def claim_record_reward(database, role_id, bag, record, *, starting_silver):
@@ -248,9 +296,15 @@ def claim_record_reward(database, role_id, bag, record, *, starting_silver):
         IntegrityError: The backpack, wallet, or claim marker was not written.
     """
     key = role_id, record.record_id
-    if database.execute("""
+    if (
+        database.execute(
+            """
         SELECT 1 FROM global_achievement_claims WHERE character_id = ? AND record_id = ?
-    """, key).fetchone() is not None:
+    """,
+            key,
+        ).fetchone()
+        is not None
+    ):
         return None
     slots, balance = (), None
     if record.silver:
@@ -262,9 +316,15 @@ def claim_record_reward(database, role_id, bag, record, *, starting_silver):
         slots = add_items(database, role_id, bag, *record.reward)
         if slots is None:
             return None
-    if database.execute("""
+    if (
+        database.execute(
+            """
         INSERT INTO global_achievement_claims (character_id, record_id) VALUES (?, ?)
-    """, key).rowcount != 1:
+    """,
+            key,
+        ).rowcount
+        != 1
+    ):
         raise IntegrityError("Could not save the achievement reward claim")
     return slots, balance
 
@@ -279,9 +339,11 @@ def level_snapshot(records, level, claimed):
     Returns:
         Matching arrays of record IDs, completion flags and claim flags.
     """
-    return (b"".join(integer(1, record.record_id) for record in records)
-            + b"".join(integer(2, level >= record.min_level or record.record_id in claimed) for record in records)
-            + b"".join(integer(3, record.record_id in claimed) for record in records))
+    return (
+        b"".join(integer(1, record.record_id) for record in records)
+        + b"".join(integer(2, level >= record.min_level or record.record_id in claimed) for record in records)
+        + b"".join(integer(3, record.record_id in claimed) for record in records)
+    )
 
 
 def record_update(record_id, *, claimed):

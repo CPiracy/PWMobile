@@ -1,14 +1,15 @@
 """Exercise earned companion deployments and their Fate group bonuses."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
 
-from pwm.game.global_game import GlobalGameServer
-from pwm.protocol.global_wire import integer, scalar_fields
 import test_global_game as fixture
 import test_global_practice as practice
 from test_local_world import TEST_KEY, request
+
+from pwm.game.global_game import GlobalGameServer
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class FateCompanionDeploymentTest(unittest.TestCase):
@@ -26,21 +27,31 @@ class FateCompanionDeploymentTest(unittest.TestCase):
         """Compare TCP Stats to the HTTP loadout across deployment, preset changes and restart."""
         first, second, charm, dust = 9201, 9202, 71001, 71002
         missions = {str(first): 7501, str(second): 7502}
-        quests = [{"mission_id": mission, "scene_class": 11,
-                   "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
-                   "action": {"complete_on_accept": True}}
-                  for mission in missions.values()]
-        profile = {"slots": {"1": [charm], "2": [charm]}, "strength": 3,
-                   "resonance_strength": 5,
-                   "upgrade": {"item_id": dust, "quantity": 1, "strength": 7},
-                   "slot_companions": {"2": 1},
-                   "companion_rates": {str(first): 30, str(second): 80}}
-        bag = {"slots": 3, "items": {str(charm): {"max_stack": 1, "bound": True},
-                                      str(dust): {"max_stack": 1, "bound": True}}}
-        factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile,
-                          eidolon_missions=missions)
-        serve = partial(self.serve, game_factory=factory, quest=quests, bag=bag,
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        quests = [
+            {
+                "mission_id": mission,
+                "scene_class": 11,
+                "npc": {"data_id": 7503, "position": list(fixture.SPAWN), "radius": 1},
+                "action": {"complete_on_accept": True},
+            }
+            for mission in missions.values()
+        ]
+        profile = {
+            "slots": {"1": [charm], "2": [charm]},
+            "strength": 3,
+            "resonance_strength": 5,
+            "upgrade": {"item_id": dust, "quantity": 1, "strength": 7},
+            "slot_companions": {"2": 1},
+            "companion_rates": {str(first): 30, str(second): 80},
+        }
+        bag = {
+            "slots": 3,
+            "items": {str(charm): {"max_stack": 1, "bound": True}, str(dust): {"max_stack": 1, "bound": True}},
+        }
+        factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile, eidolon_missions=missions)
+        serve = partial(
+            self.serve, game_factory=factory, quest=quests, bag=bag, starting_stats=fixture.LAB_STARTING_STATS
+        )
 
         def check_bonus(expected):
             """Compare the active set with the strength received by the connected role."""
@@ -60,13 +71,33 @@ class FateCompanionDeploymentTest(unittest.TestCase):
                 self.assertTrue(game.grant_item("local", role, charm, 2))
                 path = f"/characters/{role}/fate-charms"
                 with closing(web.connect()) as database:
-                    guids = [row[0] for row in database.execute(
-                        "SELECT guid FROM global_bag WHERE character_id = ? ORDER BY guid", (role,))]
-                self.assertEqual(request(web.server_port, "POST", path, token, {
-                    "action": "equip", "slot": 2, "preset": 0, "guid": guids[1],
-                })[0], 409)
-                self.assertEqual(request(web.server_port, "POST", path, token,
-                                         {"action": "deploy", "position": 1, "guid": first})[0], 409)
+                    guids = [
+                        row[0]
+                        for row in database.execute(
+                            "SELECT guid FROM global_bag WHERE character_id = ? ORDER BY guid", (role,)
+                        )
+                    ]
+                self.assertEqual(
+                    request(
+                        web.server_port,
+                        "POST",
+                        path,
+                        token,
+                        {
+                            "action": "equip",
+                            "slot": 2,
+                            "preset": 0,
+                            "guid": guids[1],
+                        },
+                    )[0],
+                    409,
+                )
+                self.assertEqual(
+                    request(web.server_port, "POST", path, token, {"action": "deploy", "position": 1, "guid": first})[
+                        0
+                    ],
+                    409,
+                )
 
                 for mission in missions.values():
                     payload = integer(1, mission)
@@ -78,9 +109,21 @@ class FateCompanionDeploymentTest(unittest.TestCase):
                 deploy = {"action": "deploy", "position": 1, "guid": second}
                 self.assertEqual(request(web.server_port, "POST", path, token, deploy)[0], 200)
                 for slot, guid in enumerate(guids, 1):
-                    self.assertEqual(request(web.server_port, "POST", path, token, {
-                        "action": "equip", "slot": slot, "preset": 0, "guid": guid,
-                    })[0], 200)
+                    self.assertEqual(
+                        request(
+                            web.server_port,
+                            "POST",
+                            path,
+                            token,
+                            {
+                                "action": "equip",
+                                "slot": slot,
+                                "preset": 0,
+                                "guid": guid,
+                            },
+                        )[0],
+                        200,
+                    )
                 check_bonus(14)
                 for companion, bonus in ((None, 8), (first, 10)):
                     change = deploy | {"guid": companion}

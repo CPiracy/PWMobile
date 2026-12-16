@@ -5,11 +5,10 @@ from dataclasses import dataclass
 from socket import SHUT_RDWR
 from sqlite3 import Error
 
-from pwm.game.global_party import TEAM_SIZE
-from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.events import record
+from pwm.game.global_party import TEAM_SIZE
 from pwm.game.local_party import party_for
-
+from pwm.protocol.global_wire import integer, scalar_fields
 
 MIN_MEMBERS = 3
 SOURCE = 6
@@ -87,10 +86,13 @@ class Readiness:
             return
         values = dict((first, second))
         choice = values.get(2)
-        if (values.get(1) != DESTINATION
-                or not (choice == 1 or message == ANSWER and choice == NO)
-                or not handler.scene_acknowledged
-                or handler.role_selection_pending or not handler.scene.phoenix_readiness):
+        if (
+            values.get(1) != DESTINATION
+            or not (choice == 1 or message == ANSWER and choice == NO)
+            or not handler.scene_acknowledged
+            or handler.role_selection_pending
+            or not handler.scene.phoenix_readiness
+        ):
             return
         with server.team_lock:
             now = server.world.clock()
@@ -168,12 +170,14 @@ class Readiness:
                 locks.enter_context(handler.account.lock)
             try:
                 with server.team_lock:
-                    if (self.attempts.get(party) is not attempt or attempt.outcome != "ready"
-                            or server.world.clock() >= attempt.deadline
-                            or self._snapshot(server, attempt.leader, server.team_peers())
-                            != (party, attempt.signature, attempt.peers)
-                            or any(peer.practice_aircraft is not None or peer.airbus_ride is not None
-                                   for peer in handlers)):
+                    if (
+                        self.attempts.get(party) is not attempt
+                        or attempt.outcome != "ready"
+                        or server.world.clock() >= attempt.deadline
+                        or self._snapshot(server, attempt.leader, server.team_peers())
+                        != (party, attempt.signature, attempt.peers)
+                        or any(peer.practice_aircraft is not None or peer.airbus_ride is not None for peer in handlers)
+                    ):
                         return
                     entries = tuple((peer.account.id, role) for role, (peer, _) in attempt.peers.items())
                     roles = server.persist_phoenix_admission(entries, destination, ready_deadline=attempt.deadline)
@@ -264,11 +268,17 @@ class Readiness:
             if membership is None or membership["leader_id"] != leader:
                 return None
             party = membership["id"]
-            members = tuple(tuple(row) for row in database.execute("""
+            members = tuple(
+                tuple(row)
+                for row in database.execute(
+                    """
                 SELECT m.character_id, m.membership_id, COALESCE(s.level, 1)
                 FROM party_members AS m LEFT JOIN global_role_stats AS s ON s.character_id = m.character_id
                 WHERE m.party_id = ? ORDER BY m.character_id != ?, m.character_id
-            """, (party, leader)))
+            """,
+                    (party, leader),
+                )
+            )
         room = leader_peer[1].room
         minimum = leader_peer[1].scene.phoenix_min_level
         if not MIN_MEMBERS <= len(members) <= TEAM_SIZE or any(

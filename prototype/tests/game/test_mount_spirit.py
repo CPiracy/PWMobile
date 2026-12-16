@@ -1,19 +1,22 @@
 """Exercise the quest-earned Mount Spirit through the Fairy collection."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as fixture
+import test_global_practice as practice
+from protocol.examples import example_body
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_global_game as fixture
-import test_global_practice as practice
 
-
-QUEST = {"mission_id": 522, "scene_class": 11,
-         "npc": {"data_id": 2647, "position": list(fixture.SPAWN), "radius": 2},
-         "action": {"complete_on_accept": True}}
+QUEST = {
+    "mission_id": 522,
+    "scene_class": 11,
+    "npc": {"data_id": 2647, "position": list(fixture.SPAWN), "radius": 2},
+    "action": {"complete_on_accept": True},
+}
 MISSION = integer(1, 522)
 NONE = 2**64 - 1
 
@@ -57,9 +60,13 @@ class MountSpiritTest(unittest.TestCase):
 
         role = None
         for restart in (False, True):
-            with (self.serve(quest=quest, game_factory=factory, bag=bag,
-                             starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with (
+                self.serve(quest=quest, game_factory=factory, bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (
+                    web,
+                    game,
+                ),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
                 self.take(client, 10003)
                 if restart:
                     client.send(11271, integer(1, role))
@@ -87,13 +94,20 @@ class MountSpiritTest(unittest.TestCase):
                     client.send(10086, example_body(10086, "open"))
                     self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "fighting"))
                     with closing(web.connect()) as db:
-                        self.assertEqual(db.execute(
-                            "SELECT quantity FROM global_bag WHERE character_id=? AND item_id=11006", (role,)
-                        ).fetchone()[0], 2)
+                        self.assertEqual(
+                            db.execute(
+                                "SELECT quantity FROM global_bag WHERE character_id=? AND item_id=11006", (role,)
+                            ).fetchone()[0],
+                            2,
+                        )
                     client.send(11280, example_body(11280, "recall"))
                     self.assertEqual(dict(self.replies(client))[11906], example_body(11906, "recalled"))
-                    for invalid in (example_body(10053, "normal_book_example"), learn[:-1],
-                                    learn + integer(2, 4), learn[:-1] + b"\x01"):
+                    for invalid in (
+                        example_body(10053, "normal_book_example"),
+                        learn[:-1],
+                        learn + integer(2, 4),
+                        learn[:-1] + b"\x01",
+                    ):
                         self.assertEqual(attempt(client, invalid), [])
                     with closing(web.connect()) as db:
                         db.execute("UPDATE global_bag SET item_id=11550 WHERE character_id=?", (role,))
@@ -120,12 +134,16 @@ class MountSpiritTest(unittest.TestCase):
         books = (11003, 11006)
         quest = QUEST | {"items": [{"item_id": item, "quantity": 1} for item in books]}
         bag = {"slots": 4, "items": {str(item): {"max_stack": 10, "bound": True} for item in books}}
-        serve = partial(self.serve, quest=quest, game_factory=partial(GlobalGameServer, mount_spirit_mission=522),
-                        bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve,
+            quest=quest,
+            game_factory=partial(GlobalGameServer, mount_spirit_mission=522),
+            bag=bag,
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
         role = None
         for restart in (False, True):
-            with (serve() as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 if restart:
                     client.send(11271, integer(1, role))
@@ -164,8 +182,13 @@ class MountSpiritTest(unittest.TestCase):
         books = (11007, 11009, 10019)
         quest = QUEST | {"items": [{"item_id": item, "quantity": 1} for item in books]}
         bag = {"slots": 4, "items": {str(item): {"max_stack": 10, "bound": True} for item in books}}
-        serve = partial(self.serve, quest=quest, game_factory=partial(GlobalGameServer, mount_spirit_mission=522),
-                        bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve,
+            quest=quest,
+            game_factory=partial(GlobalGameServer, mount_spirit_mission=522),
+            bag=bag,
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
         swap = example_body(10589, "support")
 
         def assert_roster(packet, skill, bonus, absent):
@@ -177,8 +200,7 @@ class MountSpiritTest(unittest.TestCase):
 
         role = None
         for restart in (False, True):
-            with (serve() as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 if restart:
                     client.send(11271, integer(1, role))
@@ -202,11 +224,13 @@ class MountSpiritTest(unittest.TestCase):
                     self.assertFalse({10408, 10397}.intersection(dict(self.replies(client))))
                     client.send(11280, example_body(11280, "recall"))
                     self.assertIn(11906, dict(self.replies(client)))
-                    for invalid in (integer(1, 1) + integer(2, 5) + integer(3, 7),
-                                    integer(1, 9308) + integer(2, 5) + integer(3, 5),
-                                    integer(1, 9308) + integer(2, 5) + integer(3, 4),
-                                    swap + integer(3, 7),
-                                    integer(1, 9308) + integer(2, 4) + integer(3, 7)):
+                    for invalid in (
+                        integer(1, 1) + integer(2, 5) + integer(3, 7),
+                        integer(1, 9308) + integer(2, 5) + integer(3, 5),
+                        integer(1, 9308) + integer(2, 5) + integer(3, 4),
+                        swap + integer(3, 7),
+                        integer(1, 9308) + integer(2, 4) + integer(3, 7),
+                    ):
                         client.send(10589, invalid)
                         self.assertFalse({10408, 10397}.intersection(dict(self.replies(client))))
                     with closing(web.connect()) as db, db:
@@ -298,8 +322,9 @@ class MountSpiritTest(unittest.TestCase):
                         database.execute("UPDATE global_role_stats SET level=? WHERE character_id=?", (level, role))
                     client.send(10276, integer(1, 1))
                     replies = dict(self.replies(client))
-                    missions = [dict(scalar_fields(entry))[1] for tag, entry in scalar_fields(replies[11306])
-                                if tag == 1]
+                    missions = [
+                        dict(scalar_fields(entry))[1] for tag, entry in scalar_fields(replies[11306]) if tag == 1
+                    ]
                     self.assertEqual(missions, [522] if level == 30 else [])
                     self.assertEqual(dict(scalar_fields(replies[10397])), {3: 0})
                     client.send(12895, MISSION)

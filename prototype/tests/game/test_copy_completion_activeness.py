@@ -1,18 +1,19 @@
 """Exercise calendar credit and its reward after an authored copy victory."""
 
-from contextlib import closing
-from functools import partial
 import struct
 import unittest
+from contextlib import closing
+from functools import partial
 from unittest.mock import patch
+
+import test_global_game as fixture
+import test_global_practice as practice_fixture
 
 from pwm.game.global_activeness import ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_missions import COMPLETED
-from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.navigation import PoleGrid
-import test_global_game as fixture
-import test_global_practice as practice_fixture
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class CopyCompletionActivenessTest(unittest.TestCase):
@@ -34,29 +35,64 @@ class CopyCompletionActivenessTest(unittest.TestCase):
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + cell * 2)
         source = Scene(source_id, return_position, ground=ground, require_ground_contact=True)
-        copy = Scene(copy_id, battle_position, ground=ground, require_ground_contact=True,
-                     exit_to=source_id, environment_id=9,
-                     npcs=tuple(SceneNpc(target, target + 10, battle_position, 3, 1) for target in (first, final)))
-        quest = {"mission_id": mission_id, "scene_class": source_id,
-                 "npc": {"data_id": 9070, "position": list(return_position), "radius": 0.1},
-                 "action": {"copy_scene": {"scene_class": copy_id, "profession": 1, "min_level": 1,
-                                           "excluded_missions": [], "return_position": list(return_position),
-                                           "events": [{"cutscene": cutscene}], "defeat_targets": [first, final],
-                                           "victory_exit_seconds": 5}}}
-        calendar = {"day_start_hour_utc": 4, "minimum_level": 1,
-                    "copy_completion": {"mission_id": mission_id, "activity_id": 5, "points": 7, "limit": 1},
-                    "reward": {"award_index": 2, "required_points": 7, "item_id": reward, "quantity": 1}}
-        combat = {
-            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                         "damage": 10, "radius": 2.5, "cooldown_ms": 1000}],
-            "targets": [{"scene_class": copy_id, "server_id": first, "hp": 10, "requires_mission": mission_id},
-                        {"scene_class": copy_id, "server_id": final, "hp": 10, "requires_mission": mission_id,
-                         "requires_defeated": [first]}],
+        copy = Scene(
+            copy_id,
+            battle_position,
+            ground=ground,
+            require_ground_contact=True,
+            exit_to=source_id,
+            environment_id=9,
+            npcs=tuple(SceneNpc(target, target + 10, battle_position, 3, 1) for target in (first, final)),
+        )
+        quest = {
+            "mission_id": mission_id,
+            "scene_class": source_id,
+            "npc": {"data_id": 9070, "position": list(return_position), "radius": 0.1},
+            "action": {
+                "copy_scene": {
+                    "scene_class": copy_id,
+                    "profession": 1,
+                    "min_level": 1,
+                    "excluded_missions": [],
+                    "return_position": list(return_position),
+                    "events": [{"cutscene": cutscene}],
+                    "defeat_targets": [first, final],
+                    "victory_exit_seconds": 5,
+                }
+            },
         }
-        serve = partial(self.serve, source, extra_scenes=(copy,), quest=quest, combat=combat,
-                        game_factory=partial(GlobalGameServer, scene_players=True),
-                        starting_stats=fixture.LAB_STARTING_STATS, activeness=calendar,
-                        bag={"slots": 1, "items": {str(reward): {"max_stack": 10, "bound": True}}})
+        calendar = {
+            "day_start_hour_utc": 4,
+            "minimum_level": 1,
+            "copy_completion": {"mission_id": mission_id, "activity_id": 5, "points": 7, "limit": 1},
+            "reward": {"award_index": 2, "required_points": 7, "item_id": reward, "quantity": 1},
+        }
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
+            ],
+            "targets": [
+                {"scene_class": copy_id, "server_id": first, "hp": 10, "requires_mission": mission_id},
+                {
+                    "scene_class": copy_id,
+                    "server_id": final,
+                    "hp": 10,
+                    "requires_mission": mission_id,
+                    "requires_defeated": [first],
+                },
+            ],
+        }
+        serve = partial(
+            self.serve,
+            source,
+            extra_scenes=(copy,),
+            quest=quest,
+            combat=combat,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+            starting_stats=fixture.LAB_STARTING_STATS,
+            activeness=calendar,
+            bag={"slots": 1, "items": {str(reward): {"max_stack": 10, "bound": True}}},
+        )
         wall, attack_clock = 100000, 1_000_000_000
         claim = integer(1, calendar["reward"]["award_index"])
 
@@ -66,8 +102,10 @@ class CopyCompletionActivenessTest(unittest.TestCase):
             self.assertEqual(dict(data)[1], completions * 7)
             self.assertEqual(dict(data)[2], flags)
             counters = [value for tag, value in data if tag == 3]
-            self.assertEqual([(index, count) for index, count in enumerate(counters) if count],
-                             [(5, completions)] if completions else [])
+            self.assertEqual(
+                [(index, count) for index, count in enumerate(counters) if count],
+                [(5, completions)] if completions else [],
+            )
 
         def attack(client, target):
             client.send(12890, integer(1, skill) + integer(2, target))
@@ -80,8 +118,12 @@ class CopyCompletionActivenessTest(unittest.TestCase):
             with serve(activeness=invalid_calendar):
                 self.fail("An unknown mission was accepted as an Activeness objective")
 
-        with (patch("pwm.game.global_game.time", lambda: wall), patch("pwm.game.global_game.time_ns", lambda: attack_clock),
-              serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            patch("pwm.game.global_game.time", lambda: wall),
+            patch("pwm.game.global_game.time_ns", lambda: attack_clock),
+            serve() as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             web.clock = lambda: wall
             self.take(client, 10003)
             role = self.create(client, "CalendarCopy")
@@ -110,8 +152,11 @@ class CopyCompletionActivenessTest(unittest.TestCase):
 
         wall += 5
         for already_claimed in (False, True):
-            with (patch("pwm.game.global_game.time", lambda: wall), serve() as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with (
+                patch("pwm.game.global_game.time", lambda: wall),
+                serve() as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
                 web.clock = lambda: wall
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
@@ -125,9 +170,12 @@ class CopyCompletionActivenessTest(unittest.TestCase):
                 self.assertEqual(10408 in dict(self.replies(client)), not already_claimed)
                 verify_calendar(client, 1, 4)
                 with closing(web.connect()) as database:
-                    items = database.execute("""
+                    items = database.execute(
+                        """
                         SELECT item_id, quantity FROM global_bag WHERE character_id = ?
-                    """, (role,)).fetchall()
+                    """,
+                        (role,),
+                    ).fetchall()
                     self.assertEqual([tuple(row) for row in items], [(reward, 1)])
                 if already_claimed:
                     wall += 86400

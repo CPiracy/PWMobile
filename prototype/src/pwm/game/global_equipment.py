@@ -5,7 +5,6 @@ from sqlite3 import IntegrityError
 from pwm.game.global_inventory import EQUIPPED_CONTAINER_SLOT, Stack, load_bag, owned_bag_stack, positive_item_integer
 from pwm.protocol.global_wire import blob, integer, scalar_fields
 
-
 EQUIP_ITEM = 11816
 UNEQUIP_ITEM = 10657
 START_KIT_PACK = 11690
@@ -46,11 +45,16 @@ EQUIPPED_CONTAINER_SCHEMA = """
 
 def load_equipped_container(database, container_guid):
     """Load the stacks belonging to one equipped container instance."""
-    return {slot: Stack(item_id, guid, bool(bound), quantity)
-            for slot, item_id, guid, bound, quantity in database.execute("""
+    return {
+        slot: Stack(item_id, guid, bool(bound), quantity)
+        for slot, item_id, guid, bound, quantity in database.execute(
+            """
                 SELECT slot, item_id, guid, bound, quantity FROM global_equipped_container
                 WHERE container_guid = ? ORDER BY slot
-            """, (container_guid,))}
+            """,
+            (container_guid,),
+        )
+    }
 
 
 def move_container_stack(database, profile, role_id, container_guid, guid, *, deposit, quantity=None):
@@ -100,10 +104,13 @@ def move_container_stack(database, profile, role_id, container_guid, guid, *, de
     table, owner_column, owner_id = origin
     removed = database.execute(f"DELETE FROM {table} WHERE {owner_column} = ? AND guid = ?", (owner_id, guid))
     table, owner_column, owner_id = destination
-    saved = database.execute(f"""
+    saved = database.execute(
+        f"""
         INSERT INTO {table} (guid, {owner_column}, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (guid, owner_id, free_slot, stack.item_id, stack.bound, stack.quantity))
+    """,
+        (guid, owner_id, free_slot, stack.item_id, stack.bound, stack.quantity),
+    )
     if removed.rowcount != 1 or saved.rowcount != 1:
         raise IntegrityError("Could not move the validated container stack")
     return {slot: None} if deposit else {free_slot: stack}
@@ -170,11 +177,16 @@ def weapon_visual_id(profile, item_id):
 
 def load_equipment(database, role_id):
     """Load equipment for the initial client snapshot."""
-    return {slot: Stack(item_id, guid, bool(bound), quantity)
-            for slot, item_id, guid, bound, quantity in database.execute("""
+    return {
+        slot: Stack(item_id, guid, bool(bound), quantity)
+        for slot, item_id, guid, bound, quantity in database.execute(
+            """
                 SELECT slot, item_id, guid, bound, quantity FROM global_equipment
                 WHERE character_id = ? ORDER BY slot
-            """, (role_id,))}
+            """,
+            (role_id,),
+        )
+    }
 
 
 def move_equipment(database, profile, role, guid, *, equip):
@@ -198,26 +210,37 @@ def move_equipment(database, profile, role, guid, *, equip):
     if not equip:
         source, destination = destination, source
     role_id = role["id"]
-    row = database.execute(f"""
+    row = database.execute(
+        f"""
         SELECT slot, item_id, bound, quantity FROM {source} WHERE character_id = ? AND guid = ?
-    """, (role_id, guid)).fetchone()
+    """,
+        (role_id, guid),
+    ).fetchone()
     if row is None:
         return None
     source_slot, item_id, bound, quantity = row
     replaced = None
     if equip:
         rule = profile.equipment.get(item_id)
-        if (rule is None or quantity != 1 or not rule.min_level <= role["level"] <= rule.max_level
-                or rule.profession not in (-1, role["profession"])):
+        if (
+            rule is None
+            or quantity != 1
+            or not rule.min_level <= role["level"] <= rule.max_level
+            or rule.profession not in (-1, role["profession"])
+        ):
             return None
         destination_slot = rule.slot
         replaced = load_equipment(database, role_id).get(destination_slot)
         if replaced is not None and destination_slot != WEAPON_SLOT:
             return None
     else:
-        if source_slot == EQUIPPED_CONTAINER_SLOT and database.execute(
-            "SELECT 1 FROM global_equipped_container WHERE container_guid = ? LIMIT 1", (guid,),
-        ).fetchone():
+        if (
+            source_slot == EQUIPPED_CONTAINER_SLOT
+            and database.execute(
+                "SELECT 1 FROM global_equipped_container WHERE container_guid = ? LIMIT 1",
+                (guid,),
+            ).fetchone()
+        ):
             return None
         occupied = load_bag(database, role_id)
         destination_slot = next((slot for slot in range(profile.slots) if slot not in occupied), None)
@@ -231,16 +254,22 @@ def move_equipment(database, profile, role, guid, *, equip):
         removed = database.execute("DELETE FROM global_equipment WHERE guid = ?", (replaced.guid,))
         if removed.rowcount != 1:
             raise IntegrityError("Could not remove the replaced equipment item")
-        inserted = database.execute("""
+        inserted = database.execute(
+            """
             INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity)
             VALUES (?, ?, ?, ?, ?, ?)
-        """, (replaced.guid, role_id, source_slot, replaced.item_id, replaced.bound, replaced.quantity))
+        """,
+            (replaced.guid, role_id, source_slot, replaced.item_id, replaced.bound, replaced.quantity),
+        )
         if inserted.rowcount != 1:
             raise IntegrityError("Could not return the replaced equipment item to the backpack")
-    inserted = database.execute(f"""
+    inserted = database.execute(
+        f"""
         INSERT INTO {destination} (guid, character_id, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (guid, role_id, destination_slot, item_id, bound, quantity))
+    """,
+        (guid, role_id, destination_slot, item_id, bound, quantity),
+    )
     if inserted.rowcount != 1:
         raise IntegrityError("Could not store the equipment transfer destination item")
     return source_slot, destination_slot, Stack(item_id, guid, bool(bound), quantity), replaced

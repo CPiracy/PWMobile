@@ -1,18 +1,18 @@
+import json
+import sqlite3
+import unittest
 from base64 import b64encode
 from contextlib import closing, contextmanager
-import json
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
-import unittest
 from unittest.mock import patch
 
-from pwm.game.local_campaign import CONTENT
-from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
+from pwm.api.local_world import LocalWorldServer
+from pwm.game.local_campaign import CONTENT
 
 ACCOUNTS = {
     "leader": TEST_KEY,
@@ -38,8 +38,9 @@ class LocalGuildTest(unittest.TestCase):
             worker = Thread(target=server.serve_forever)
             worker.start()
             try:
-                self.tokens = {name: self.call("POST", "/session", key, status=201)["token"]
-                               for name, key in ACCOUNTS.items()}
+                self.tokens = {
+                    name: self.call("POST", "/session", key, status=201)["token"] for name, key in ACCOUNTS.items()
+                }
                 yield
             finally:
                 server.shutdown()
@@ -69,9 +70,18 @@ class LocalGuildTest(unittest.TestCase):
 
     def storage_action(self, account, role, action, key, *, status=200):
         """Perform one guild storage action with a fixed request identifier."""
-        return self.call("POST", "/world/action", self.tokens[account], {
-            "character_id": role["id"], "action": action, "target": "tonic", "request_id": key,
-        }, status=status)
+        return self.call(
+            "POST",
+            "/world/action",
+            self.tokens[account],
+            {
+                "character_id": role["id"],
+                "action": action,
+                "target": "tonic",
+                "request_id": key,
+            },
+            status=status,
+        )
 
     def test_guild_pact_only_current_leaders_share_and_manage_the_same_pair(self):
         """Settle one concurrent proposal and keep stale actions out of the next pact."""
@@ -82,17 +92,20 @@ class LocalGuildTest(unittest.TestCase):
             self.act("outsider", "create", name="Cairn Studio")
             self.act("leader", "invite", target=roles["member"]["id"])
             self.act("member", "accept", guild_id=first)
-            self.assertEqual(self.act("leader", "propose_pact", target=first, status=400),
-                             {"error": "guild_pact_self_target"})
+            self.assertEqual(
+                self.act("leader", "propose_pact", target=first, status=400), {"error": "guild_pact_self_target"}
+            )
             outcomes = together(
-                lambda: request(self.port, "POST", ROUTE, self.tokens["leader"],
-                                {"action": "propose_pact", "target": second}),
-                lambda: request(self.port, "POST", ROUTE, self.tokens["candidate"],
-                                {"action": "propose_pact", "target": first}),
+                lambda: request(
+                    self.port, "POST", ROUTE, self.tokens["leader"], {"action": "propose_pact", "target": second}
+                ),
+                lambda: request(
+                    self.port, "POST", ROUTE, self.tokens["candidate"], {"action": "propose_pact", "target": first}
+                ),
             )
             self.assertCountEqual([status for status, _ in outcomes], [200, 409])
             winner = next(response for status, response in outcomes if status == 200)
-            pending, = winner["guild"]["pacts"]
+            (pending,) = winner["guild"]["pacts"]
             pact_id = pending["id"]
             self.assertEqual(pending["status"], "pending")
             self.assertEqual(pending["guild_ids"], [first, second])
@@ -100,12 +113,15 @@ class LocalGuildTest(unittest.TestCase):
             for account in ("leader", "candidate", "member"):
                 self.assertEqual(self.guild(account)["guild"]["pacts"], [pending])
             self.assertNotIn("pacts", self.guild("outsider")["guild"])
-            self.assertEqual(self.act(origin, "accept_pact", target=pact_id, status=403),
-                             {"error": "guild_pact_recipient_required"})
-            self.assertEqual(self.act("member", "accept_pact", target=pact_id, status=403),
-                             {"error": "guild_leader_required"})
-            self.assertEqual(self.act("outsider", "end_pact", target=pact_id, status=404),
-                             {"error": "guild_pact_not_found"})
+            self.assertEqual(
+                self.act(origin, "accept_pact", target=pact_id, status=403), {"error": "guild_pact_recipient_required"}
+            )
+            self.assertEqual(
+                self.act("member", "accept_pact", target=pact_id, status=403), {"error": "guild_leader_required"}
+            )
+            self.assertEqual(
+                self.act("outsider", "end_pact", target=pact_id, status=404), {"error": "guild_pact_not_found"}
+            )
 
         with self.serve():
             for account, role in roles.items():
@@ -114,12 +130,15 @@ class LocalGuildTest(unittest.TestCase):
             active = pending | {"status": "active"}
             state = self.act(recipient, "accept_pact", target=pact_id)
             self.assertEqual(state["guild"]["pacts"], [active])
-            self.assertEqual(self.act(recipient, "accept_pact", target=pact_id, status=409),
-                             {"error": "guild_pact_not_pending"})
-            self.assertEqual(self.act("member", "end_pact", target=pact_id, status=403),
-                             {"error": "guild_leader_required"})
-            self.assertEqual(self.act("outsider", "end_pact", target=pact_id, status=404),
-                             {"error": "guild_pact_not_found"})
+            self.assertEqual(
+                self.act(recipient, "accept_pact", target=pact_id, status=409), {"error": "guild_pact_not_pending"}
+            )
+            self.assertEqual(
+                self.act("member", "end_pact", target=pact_id, status=403), {"error": "guild_leader_required"}
+            )
+            self.assertEqual(
+                self.act("outsider", "end_pact", target=pact_id, status=404), {"error": "guild_pact_not_found"}
+            )
             for account in ("leader", "candidate", "member"):
                 self.assertEqual(self.guild(account)["guild"]["pacts"], [active])
 
@@ -132,8 +151,9 @@ class LocalGuildTest(unittest.TestCase):
             for account in ("leader", "candidate", "member"):
                 self.assertNotIn("pacts", self.guild(account)["guild"])
 
-            self.assertEqual(self.act(recipient, "end_pact", target=pact_id, status=404),
-                             {"error": "guild_pact_not_found"})
+            self.assertEqual(
+                self.act(recipient, "end_pact", target=pact_id, status=404), {"error": "guild_pact_not_found"}
+            )
             for account in ("leader", "candidate", "member"):
                 self.assertNotIn("pacts", self.guild(account)["guild"])
 
@@ -142,18 +162,22 @@ class LocalGuildTest(unittest.TestCase):
                 self.enter(account, role)
             for account in ("leader", "candidate", "member"):
                 self.assertNotIn("pacts", self.guild(account)["guild"])
-            self.assertEqual(self.act(recipient, "end_pact", target=pact_id, status=404),
-                             {"error": "guild_pact_not_found"})
-            renewed, = self.act("leader", "propose_pact", target=second)["guild"]["pacts"]
+            self.assertEqual(
+                self.act(recipient, "end_pact", target=pact_id, status=404), {"error": "guild_pact_not_found"}
+            )
+            (renewed,) = self.act("leader", "propose_pact", target=second)["guild"]["pacts"]
             self.assertNotEqual(renewed["id"], pact_id)
-            self.assertEqual(self.act("candidate", "accept_pact", target=pact_id, status=404),
-                             {"error": "guild_pact_not_found"})
+            self.assertEqual(
+                self.act("candidate", "accept_pact", target=pact_id, status=404), {"error": "guild_pact_not_found"}
+            )
             self.assertEqual(self.guild("leader")["guild"]["pacts"], [renewed])
             self.act("candidate", "leave")
             self.assertNotIn("pacts", self.guild("leader")["guild"])
             self.act("candidate", "create", name="New Birch Library")
-            self.assertEqual(self.act("candidate", "accept_pact", target=renewed["id"], status=404),
-                             {"error": "guild_pact_not_found"})
+            self.assertEqual(
+                self.act("candidate", "accept_pact", target=renewed["id"], status=404),
+                {"error": "guild_pact_not_found"},
+            )
 
     def test_guild_conflict_is_shared_exclusive_and_stale_end_cannot_change_a_new_one(self):
         """Use accepted rosters and current leaders for one durable pair of guilds."""
@@ -164,23 +188,29 @@ class LocalGuildTest(unittest.TestCase):
             self.act("outsider", "create", name="Cairn Studio")
             self.act("leader", "invite", target=roles["member"]["id"])
             self.act("member", "accept", guild_id=first)
-            self.assertEqual(self.act("member", "declare_conflict", target=second, status=403),
-                             {"error": "guild_leader_required"})
-            conflict, = self.act("leader", "declare_conflict", target=second)["guild"]["conflicts"]
+            self.assertEqual(
+                self.act("member", "declare_conflict", target=second, status=403), {"error": "guild_leader_required"}
+            )
+            (conflict,) = self.act("leader", "declare_conflict", target=second)["guild"]["conflicts"]
             old_id = conflict["id"]
-            self.assertEqual(conflict, {"id": old_id, "guild_ids": [first, second],
-                                        "declared_by": first, "status": "active"})
+            self.assertEqual(
+                conflict, {"id": old_id, "guild_ids": [first, second], "declared_by": first, "status": "active"}
+            )
             for account in ("leader", "member", "candidate"):
                 self.assertEqual(self.guild(account)["guild"]["conflicts"], [conflict])
             self.assertNotIn("conflicts", self.guild("outsider")["guild"])
-            self.assertEqual(self.act("outsider", "end_conflict", target=old_id, status=404),
-                             {"error": "guild_conflict_not_found"})
-            self.assertEqual(self.act("member", "end_conflict", target=old_id, status=403),
-                             {"error": "guild_leader_required"})
-            self.assertEqual(self.act("candidate", "propose_pact", target=first, status=409),
-                             {"error": "guild_conflict_exists"})
-            self.assertEqual(self.act("candidate", "end_pact", target=old_id, status=404),
-                             {"error": "guild_pact_not_found"})
+            self.assertEqual(
+                self.act("outsider", "end_conflict", target=old_id, status=404), {"error": "guild_conflict_not_found"}
+            )
+            self.assertEqual(
+                self.act("member", "end_conflict", target=old_id, status=403), {"error": "guild_leader_required"}
+            )
+            self.assertEqual(
+                self.act("candidate", "propose_pact", target=first, status=409), {"error": "guild_conflict_exists"}
+            )
+            self.assertEqual(
+                self.act("candidate", "end_pact", target=old_id, status=404), {"error": "guild_pact_not_found"}
+            )
 
         with self.serve():
             for account, role in roles.items():
@@ -189,24 +219,36 @@ class LocalGuildTest(unittest.TestCase):
             self.act("candidate", "end_conflict", target=old_id)
             for account in ("leader", "member", "candidate"):
                 self.assertNotIn("conflicts", self.guild(account)["guild"])
-            pact, = self.act("candidate", "propose_pact", target=first)["guild"]["pacts"]
+            (pact,) = self.act("candidate", "propose_pact", target=first)["guild"]["pacts"]
             self.act("leader", "accept_pact", target=pact["id"])
-            self.assertEqual(self.act("leader", "declare_conflict", target=second, status=409),
-                             {"error": "guild_pact_exists"})
+            self.assertEqual(
+                self.act("leader", "declare_conflict", target=second, status=409), {"error": "guild_pact_exists"}
+            )
             self.act("leader", "end_pact", target=pact["id"])
-            replacement, = self.act("candidate", "declare_conflict", target=first)["guild"]["conflicts"]
+            (replacement,) = self.act("candidate", "declare_conflict", target=first)["guild"]["conflicts"]
             self.assertGreater(replacement["id"], old_id)
-            self.assertEqual(self.act("leader", "end_conflict", target=old_id, status=404),
-                             {"error": "guild_conflict_not_found"})
+            self.assertEqual(
+                self.act("leader", "end_conflict", target=old_id, status=404), {"error": "guild_conflict_not_found"}
+            )
             self.assertEqual(self.guild("leader")["guild"]["conflicts"], [replacement])
 
     def test_guild_training_buys_one_personal_energy_rank(self):
         """Use campaign coins once and keep the rank with the character."""
+
         def action(account, name, key, target=None, *, status=200):
             """Send a campaign action with a fixed receipt identifier."""
-            return self.call("POST", "/world/action", self.tokens[account], {
-                "character_id": roles[account]["id"], "request_id": key, "action": name, "target": target,
-            }, status=status)
+            return self.call(
+                "POST",
+                "/world/action",
+                self.tokens[account],
+                {
+                    "character_id": roles[account]["id"],
+                    "request_id": key,
+                    "action": name,
+                    "target": target,
+                },
+                status=status,
+            )
 
         def world(account):
             """Read the selected role's current campaign."""
@@ -217,13 +259,15 @@ class LocalGuildTest(unittest.TestCase):
             first = self.act("leader", "create", name="Workshop")["guild"]
             second = self.act("outsider", "create", name="Library")["guild"]
             self.act("leader", "invite", target=roles["member"]["id"])
-            self.assertEqual(action("member", "guild_train", "train", status=403),
-                             {"error": "guild_membership_required"})
+            self.assertEqual(
+                action("member", "guild_train", "train", status=403), {"error": "guild_membership_required"}
+            )
             self.act("member", "accept", guild_id=first["id"])
             initial = action("member", "wait", "save-before-training")["campaign"]
             with closing(sqlite3.connect(self.database)) as database:
-                previous = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
-                                            (roles["member"]["id"],)).fetchone()
+                previous = database.execute(
+                    "SELECT state FROM campaign_state WHERE character_id = ?", (roles["member"]["id"],)
+                ).fetchone()
             self.assertNotIn("guild_training_rank", json.loads(previous[0]))
             self.assertEqual((initial["guild_training_rank"], initial["max_energy"]), (0, 6))
             with closing(sqlite3.connect(self.database)) as database, database:
@@ -232,8 +276,7 @@ class LocalGuildTest(unittest.TestCase):
                     WHEN NEW.request_id = 'train'
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(action("member", "guild_train", "train", status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(action("member", "guild_train", "train", status=503), {"error": "storage_unavailable"})
             self.assertEqual(world("member"), initial)
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("DROP TRIGGER skip_training_receipt")
@@ -243,8 +286,7 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual((campaign["guild_training_rank"], campaign["coins"]), (1, initial["coins"] - 4))
             self.assertEqual((campaign["energy"], campaign["max_energy"]), (6, 7))
             self.assertEqual((campaign["health"], campaign["max_health"]), (initial["health"], initial["max_health"]))
-            self.assertEqual(action("member", "guild_train", "over-cap", status=409),
-                             {"error": "guild_training_cap"})
+            self.assertEqual(action("member", "guild_train", "over-cap", status=409), {"error": "guild_training_cap"})
             self.assertEqual(world("member"), campaign)
             self.assertEqual(action("member", "wait", "recover")["campaign"]["energy"], 7)
             self.assertEqual(action("member", "wait", "still-capped")["campaign"]["energy"], 7)
@@ -255,13 +297,15 @@ class LocalGuildTest(unittest.TestCase):
             action("leader", "travel", "lead-field", "field-path")
             spent = action("leader", "buy", "lead-potion", "tonic")["campaign"]
             self.assertEqual(spent["coins"], 2)
-            self.assertEqual(action("leader", "guild_train", "cant-afford", status=409),
-                             {"error": "insufficient_coins"})
+            self.assertEqual(
+                action("leader", "guild_train", "cant-afford", status=409), {"error": "insufficient_coins"}
+            )
             self.assertEqual(world("leader"), spent)
 
             self.act("member", "leave")
-            self.assertEqual(action("member", "guild_train", "after-leave", status=403),
-                             {"error": "guild_membership_required"})
+            self.assertEqual(
+                action("member", "guild_train", "after-leave", status=403), {"error": "guild_membership_required"}
+            )
             self.assertEqual(action("member", "guild_train", "train"), trained)
             self.act("outsider", "invite", target=roles["member"]["id"])
             self.act("member", "accept", guild_id=second["id"])
@@ -272,8 +316,9 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(world("member"), before_restart)
             self.assertEqual(action("member", "guild_train", "train"), trained)
             self.assertEqual(world("member"), before_restart)
-            self.assertEqual(action("member", "guild_train", "new-guild-cap", status=409),
-                             {"error": "guild_training_cap"})
+            self.assertEqual(
+                action("member", "guild_train", "new-guild-cap", status=409), {"error": "guild_training_cap"}
+            )
 
     def campaign_action(self, account, role, action, key, target=None, *, status=200):
         """Send a campaign action with a fixed receipt identifier.
@@ -289,9 +334,18 @@ class LocalGuildTest(unittest.TestCase):
         Returns:
             The decoded action response.
         """
-        return self.call("POST", "/world/action", self.tokens[account], {
-            "character_id": role["id"], "action": action, "target": target, "request_id": key,
-        }, status=status)
+        return self.call(
+            "POST",
+            "/world/action",
+            self.tokens[account],
+            {
+                "character_id": role["id"],
+                "action": action,
+                "target": target,
+                "request_id": key,
+            },
+            status=status,
+        )
 
     def test_training_direction_uses_the_authored_profile_and_preserves_old_saves(self):
         """Keep the original capacity until the character chooses another effect."""
@@ -305,18 +359,22 @@ class LocalGuildTest(unittest.TestCase):
                 self.assertEqual((trained["guild_training_rank"], trained["energy"], trained["max_energy"]), (1, 7, 7))
                 self.assertNotIn("guild_training_direction", trained)
                 with closing(sqlite3.connect(self.database)) as database:
-                    saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
-                                              (role["id"],)).fetchone()
+                    (saved,) = database.execute(
+                        "SELECT state FROM campaign_state WHERE character_id = ?", (role["id"],)
+                    ).fetchone()
                 self.assertNotIn("guild_training_direction", json.loads(saved))
-                self.assertEqual(self.campaign_action("leader", role, "guild_select_training", "disabled", "vitality",
-                                                      status=404), {"error": "guild_training_direction_not_found"})
+                self.assertEqual(
+                    self.campaign_action("leader", role, "guild_select_training", "disabled", "vitality", status=404),
+                    {"error": "guild_training_direction_not_found"},
+                )
 
         with self.serve():
             self.enter("leader", role)
             untrained = self.enter("member")
             catalog = self.call("GET", "/world/catalog", self.tokens["leader"])
-            self.assertEqual(catalog["guild_training_directions"],
-                             {"endurance": "max_energy", "vitality": "max_health"})
+            self.assertEqual(
+                catalog["guild_training_directions"], {"endurance": "max_energy", "vitality": "max_health"}
+            )
             world = self.call("GET", "/world/state", self.tokens["leader"])["campaign"]
             self.assertEqual(world, trained | {"guild_training_direction": "endurance"})
             for target, status, error in (
@@ -324,19 +382,29 @@ class LocalGuildTest(unittest.TestCase):
                 ("unlisted", 404, "guild_training_direction_not_found"),
             ):
                 with self.subTest(target=target):
-                    failure = self.campaign_action("leader", role, "guild_select_training", "invalid", target,
-                                                   status=status)
+                    failure = self.campaign_action(
+                        "leader", role, "guild_select_training", "invalid", target, status=status
+                    )
                     self.assertEqual(failure, {"error": error})
             self.assertEqual(self.call("GET", "/world/state", self.tokens["leader"])["campaign"], world)
-            self.assertEqual(self.campaign_action("member", untrained, "guild_select_training", "no-rank", "vitality",
-                                                  status=409), {"error": "guild_training_rank_required"})
+            self.assertEqual(
+                self.campaign_action("member", untrained, "guild_select_training", "no-rank", "vitality", status=409),
+                {"error": "guild_training_rank_required"},
+            )
 
             receipt = self.campaign_action("leader", role, "guild_select_training", "switch", "vitality")
             selected = receipt["campaign"]
-            self.assertEqual(selected, world | {
-                "guild_training_direction": "vitality", "energy": 6, "max_energy": 6, "max_health": 13,
-                "state_version": world["state_version"] + 1,
-            })
+            self.assertEqual(
+                selected,
+                world
+                | {
+                    "guild_training_direction": "vitality",
+                    "energy": 6,
+                    "max_energy": 6,
+                    "max_health": 13,
+                    "state_version": world["state_version"] + 1,
+                },
+            )
             healed = self.campaign_action("leader", role, "use_item", "heal", "tonic")["campaign"]
             self.assertEqual(healed["health"], 13)
             self.act("leader", "leave")
@@ -347,10 +415,17 @@ class LocalGuildTest(unittest.TestCase):
             replayed = self.campaign_action("leader", role, "guild_select_training", "switch", "vitality")
             self.assertEqual(replayed, receipt)
             restored = self.campaign_action("leader", role, "guild_select_training", "restore", "endurance")["campaign"]
-            self.assertEqual(restored, healed | {
-                "guild_training_direction": "endurance", "health": 12, "max_health": 12, "max_energy": 7,
-                "state_version": healed["state_version"] + 1,
-            })
+            self.assertEqual(
+                restored,
+                healed
+                | {
+                    "guild_training_direction": "endurance",
+                    "health": 12,
+                    "max_health": 12,
+                    "max_energy": 7,
+                    "state_version": healed["state_version"] + 1,
+                },
+            )
 
     def test_training_profile_switch_clamps_and_saves_without_refilling_resources(self):
         """Keep a trained role's current resources within the active profile."""
@@ -360,16 +435,18 @@ class LocalGuildTest(unittest.TestCase):
             self.campaign_action("leader", role, "guild_train", "rank-one")
             self.campaign_action("leader", role, "guild_select_training", "switch", "vitality")
             healed = self.campaign_action("leader", role, "use_item", "heal", "tonic")["campaign"]
-            self.assertEqual((healed["health"], healed["max_health"], healed["energy"], healed["max_energy"]),
-                             (13, 13, 6, 6))
+            self.assertEqual(
+                (healed["health"], healed["max_health"], healed["energy"], healed["max_energy"]), (13, 13, 6, 6)
+            )
 
         with patch.dict(CONTENT):
             CONTENT.pop("guild_training_directions")
             with self.serve():
                 self.enter("leader", role)
                 legacy = self.call("GET", "/world/state", self.tokens["leader"])["campaign"]
-                self.assertEqual((legacy["health"], legacy["max_health"], legacy["energy"], legacy["max_energy"]),
-                                 (12, 12, 6, 7))
+                self.assertEqual(
+                    (legacy["health"], legacy["max_health"], legacy["energy"], legacy["max_energy"]), (12, 12, 6, 7)
+                )
                 self.assertEqual(legacy["state_version"], healed["state_version"] + 1)
                 self.assertNotIn("guild_training_direction", legacy)
                 self.enter("leader", role)
@@ -395,6 +472,7 @@ class LocalGuildTest(unittest.TestCase):
 
     def test_upgraded_guild_training_is_atomic_and_survives_moving_to_a_smaller_hall(self):
         """Buy a second rank only in the configured hall and retain its energy after moving."""
+
         def action(name, key, target=None, *, status=200):
             """Send a campaign action for the member under training.
 
@@ -433,8 +511,9 @@ class LocalGuildTest(unittest.TestCase):
                 self.act("member", "leave")
                 self.act("outsider", "invite", target=role["id"])
                 self.act("member", "accept", guild_id=smaller["id"])
-                self.assertEqual(action("guild_train", "smaller-before-buying", status=409),
-                                 {"error": "guild_training_cap"})
+                self.assertEqual(
+                    action("guild_train", "smaller-before-buying", status=409), {"error": "guild_training_cap"}
+                )
                 self.assertEqual(self.call("GET", "/world/state", self.tokens["member"])["campaign"], before)
                 self.act("member", "leave")
                 self.act("leader", "invite", target=role["id"])
@@ -457,8 +536,15 @@ class LocalGuildTest(unittest.TestCase):
                 self.assertEqual(action("guild_train", "rank-two"), receipt)
                 self.assertEqual(action("guild_train", "higher", status=409), {"error": "guild_training_cap"})
                 selected = action("guild_select_training", "vitality", "vitality")["campaign"]
-                self.assertEqual((selected["guild_training_rank"], selected["max_energy"], selected["max_health"],
-                                  selected["coins"]), (2, 6, 14, 0))
+                self.assertEqual(
+                    (
+                        selected["guild_training_rank"],
+                        selected["max_energy"],
+                        selected["max_health"],
+                        selected["coins"],
+                    ),
+                    (2, 6, 14, 0),
+                )
                 self.act("member", "leave")
                 self.act("outsider", "invite", target=role["id"])
                 self.act("member", "accept", guild_id=smaller["id"])
@@ -469,10 +555,16 @@ class LocalGuildTest(unittest.TestCase):
                 self.assertEqual(action("guild_train", "rank-two"), receipt)
                 self.assertEqual(action("guild_train", "smaller-hall", status=409), {"error": "guild_training_cap"})
                 restored = action("guild_select_training", "endurance", "endurance")["campaign"]
-                self.assertEqual(restored, selected | {
-                    "guild_training_direction": "endurance", "max_energy": 8, "max_health": 12,
-                    "state_version": selected["state_version"] + 1,
-                })
+                self.assertEqual(
+                    restored,
+                    selected
+                    | {
+                        "guild_training_direction": "endurance",
+                        "max_energy": 8,
+                        "max_health": 12,
+                        "state_version": selected["state_version"] + 1,
+                    },
+                )
                 action("wait", "recover")
                 self.assertEqual(action("wait", "recover-cap")["campaign"]["energy"], 8)
 
@@ -485,8 +577,9 @@ class LocalGuildTest(unittest.TestCase):
             self.act("leader", "invite", target=roles["member"]["id"])
             denied = {"error": "guild_membership_required"}
             self.assertEqual(self.storage("member", status=403), denied)
-            self.assertEqual(self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=403),
-                             denied)
+            self.assertEqual(
+                self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=403), denied
+            )
 
             self.act("member", "accept", guild_id=first["id"])
             member_stock = {"guild_id": first["id"], "item": "tonic", "quantity": 0, "can_withdraw": False}
@@ -495,21 +588,27 @@ class LocalGuildTest(unittest.TestCase):
             self.act("leader", "set_invite_permission", target=roles["member"]["id"], allowed=True)
             receipt = self.storage_action("member", roles["member"], "guild_deposit", "deposit")
             self.assertEqual(self.storage_action("member", roles["member"], "guild_deposit", "deposit"), receipt)
-            self.assertEqual((receipt["campaign"]["items"], receipt["guild_storage"]),
-                             ({}, member_stock | {"quantity": 1}))
-            self.assertEqual(self.storage_action("member", roles["member"], "guild_withdraw", "withdraw", status=403),
-                             {"error": "guild_leader_required"})
+            self.assertEqual(
+                (receipt["campaign"]["items"], receipt["guild_storage"]), ({}, member_stock | {"quantity": 1})
+            )
+            self.assertEqual(
+                self.storage_action("member", roles["member"], "guild_withdraw", "withdraw", status=403),
+                {"error": "guild_leader_required"},
+            )
             self.assertEqual(self.storage("outsider"), other_stock)
 
             self.act("member", "leave")
             self.assertEqual(self.storage("member", status=403), denied)
-            self.assertEqual(self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=403),
-                             denied)
+            self.assertEqual(
+                self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=403), denied
+            )
             self.act("outsider", "invite", target=roles["member"]["id"])
             self.act("member", "accept", guild_id=second["id"])
             self.assertEqual(self.storage("member"), other_stock | {"can_withdraw": False})
-            self.assertEqual(self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=409),
-                             {"error": "request_id_reused"})
+            self.assertEqual(
+                self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=409),
+                {"error": "request_id_reused"},
+            )
             self.assertEqual(self.act("leader", "leave", status=409), {"error": "guild_storage_not_empty"})
             leader_stock = member_stock | {"quantity": 1, "can_withdraw": True}
             self.assertEqual(self.storage("leader"), leader_stock)
@@ -519,12 +618,23 @@ class LocalGuildTest(unittest.TestCase):
                 self.enter(name, role)
             self.assertEqual(self.storage("leader"), leader_stock)
             self.assertEqual(self.storage("outsider"), other_stock)
-            responses = together(*(
-                lambda key=key: request(self.port, "POST", "/world/action", self.tokens["leader"], {
-                    "character_id": roles["leader"]["id"], "action": "guild_withdraw",
-                    "target": "tonic", "request_id": key,
-                }) for key in ("first", "second")
-            ))
+            responses = together(
+                *(
+                    lambda key=key: request(
+                        self.port,
+                        "POST",
+                        "/world/action",
+                        self.tokens["leader"],
+                        {
+                            "character_id": roles["leader"]["id"],
+                            "action": "guild_withdraw",
+                            "target": "tonic",
+                            "request_id": key,
+                        },
+                    )
+                    for key in ("first", "second")
+                )
+            )
             self.assertEqual(sorted(status for status, _ in responses), [200, 409])
             winner = next(body for status, body in responses if status == 200)
             refusal = next(body for status, body in responses if status == 409)
@@ -548,15 +658,25 @@ class LocalGuildTest(unittest.TestCase):
             self.act("leader", "set_withdraw_permission", target=roles["member"]["id"], allowed=True)
             self.storage_action("leader", roles["leader"], "guild_deposit", "last-item")
 
-            outcomes = together(*(
-                lambda name=name: request(self.port, "POST", "/world/action", self.tokens[name], {
-                    "character_id": roles[name]["id"], "action": "guild_withdraw", "target": "tonic",
-                    "request_id": f"race-{name}",
-                }) for name in roles
-            ))
+            outcomes = together(
+                *(
+                    lambda name=name: request(
+                        self.port,
+                        "POST",
+                        "/world/action",
+                        self.tokens[name],
+                        {
+                            "character_id": roles[name]["id"],
+                            "action": "guild_withdraw",
+                            "target": "tonic",
+                            "request_id": f"race-{name}",
+                        },
+                    )
+                    for name in roles
+                )
+            )
             self.assertCountEqual([status for status, _ in outcomes], [200, 409])
-            self.assertEqual(next(body for status, body in outcomes if status == 409),
-                             {"error": "guild_storage_empty"})
+            self.assertEqual(next(body for status, body in outcomes if status == 409), {"error": "guild_storage_empty"})
             self.assertEqual(self.storage("leader")["quantity"], 0)
 
         with self.serve():
@@ -581,17 +701,24 @@ class LocalGuildTest(unittest.TestCase):
             self.enter("leader", alternate)
             denied = {"error": "guild_membership_required"}
             self.assertEqual(self.storage("leader", status=403), denied)
-            self.assertEqual(self.storage_action("leader", alternate, "guild_withdraw", "withdraw", status=403),
-                             denied)
-            self.assertEqual(self.storage_action("leader", leader, "guild_withdraw", "withdraw", status=409),
-                             {"error": "enter_world_first"})
+            self.assertEqual(self.storage_action("leader", alternate, "guild_withdraw", "withdraw", status=403), denied)
+            self.assertEqual(
+                self.storage_action("leader", leader, "guild_withdraw", "withdraw", status=409),
+                {"error": "enter_world_first"},
+            )
             self.assertEqual(self.call("GET", "/world/state", token)["campaign"]["items"], {"tonic": 1})
 
             self.enter("leader", leader)
             self.assertEqual(self.storage_action("leader", leader, "guild_withdraw", "withdraw"), receipt)
-            self.assertEqual(self.storage("leader"), {
-                "guild_id": guild["id"], "item": "tonic", "quantity": 1, "can_withdraw": True,
-            })
+            self.assertEqual(
+                self.storage("leader"),
+                {
+                    "guild_id": guild["id"],
+                    "item": "tonic",
+                    "quantity": 1,
+                    "can_withdraw": True,
+                },
+            )
             self.assertEqual(self.call("GET", "/world/state", token)["campaign"]["items"], {})
 
     def test_withdrawal_during_revocation_keeps_exactly_one_copy_after_restart(self):
@@ -605,9 +732,18 @@ class LocalGuildTest(unittest.TestCase):
             self.act("leader", "set_withdraw_permission", target=member["id"], allowed=True)
             _, (status, reply) = together(
                 lambda: self.act("leader", "set_withdraw_permission", target=member["id"], allowed=False),
-                lambda: request(self.port, "POST", "/world/action", self.tokens["member"], {
-                    "character_id": member["id"], "action": "guild_withdraw", "target": "tonic", "request_id": "take",
-                }),
+                lambda: request(
+                    self.port,
+                    "POST",
+                    "/world/action",
+                    self.tokens["member"],
+                    {
+                        "character_id": member["id"],
+                        "action": "guild_withdraw",
+                        "target": "tonic",
+                        "request_id": "take",
+                    },
+                ),
             )
             self.assertIn(status, (200, 403))
             if status == 403:
@@ -633,20 +769,26 @@ class LocalGuildTest(unittest.TestCase):
             self.act("leader", "invite", target=candidate["id"])
             grant = "set_withdraw_permission"
             denied = {"error": "guild_leader_required"}
-            self.assertEqual(self.act("leader", grant, target=member["id"], allowed=True, status=404),
-                             {"error": "guild_member_not_found"})
+            self.assertEqual(
+                self.act("leader", grant, target=member["id"], allowed=True, status=404),
+                {"error": "guild_member_not_found"},
+            )
             self.act("member", "accept", guild_id=guild_id)
             self.act("candidate", "accept", guild_id=guild_id)
             self.assertEqual(self.act("member", grant, target=candidate["id"], allowed=True, status=403), denied)
-            self.assertEqual(self.act("leader", grant, target=member["id"], allowed=1, status=400),
-                             {"error": "invalid_withdraw_permission"})
+            self.assertEqual(
+                self.act("leader", grant, target=member["id"], allowed=1, status=400),
+                {"error": "invalid_withdraw_permission"},
+            )
             self.storage_action("leader", leader, "guild_deposit", "leader-deposit")
             self.storage_action("member", member, "guild_deposit", "member-deposit")
             self.act("leader", grant, target=member["id"], allowed=True)
             self.assertTrue(self.storage("member")["can_withdraw"])
             self.assertFalse(self.storage("candidate")["can_withdraw"])
-            self.assertEqual(self.storage_action("candidate", member, "guild_withdraw", "foreign", status=409),
-                             {"error": "enter_world_first"})
+            self.assertEqual(
+                self.storage_action("candidate", member, "guild_withdraw", "foreign", status=409),
+                {"error": "enter_world_first"},
+            )
 
         with self.serve():
             self.enter("leader", leader)
@@ -675,10 +817,14 @@ class LocalGuildTest(unittest.TestCase):
             self.assertIsNone(self.guild("member")["guild"])
             joined = self.act("member", "accept", guild_id=guild["id"])
             self.assertEqual(joined["guild"]["members"], [leader, ordinary])
-            self.assertEqual(self.act("member", grant, target=ordinary["id"], allowed=True, status=403),
-                             {"error": "guild_leader_required"})
-            self.assertEqual(self.act("outsider", grant, target=ordinary["id"], allowed=True, status=409),
-                             {"error": "guild_membership_required"})
+            self.assertEqual(
+                self.act("member", grant, target=ordinary["id"], allowed=True, status=403),
+                {"error": "guild_leader_required"},
+            )
+            self.assertEqual(
+                self.act("outsider", grant, target=ordinary["id"], allowed=True, status=409),
+                {"error": "guild_membership_required"},
+            )
             granted = self.act("leader", grant, target=ordinary["id"], allowed=True)
             self.assertEqual(granted["guild"]["members"], [leader, approved])
             self.assertEqual(self.guild("member"), granted)
@@ -721,7 +867,7 @@ class LocalGuildTest(unittest.TestCase):
             self.enter("member", member)
             for viewer in ("leader", "member"):
                 roster = self.guild(viewer)["guild"]["members"]
-                officer, = [entry for entry in roster if entry.get("storage_officer")]
+                (officer,) = [entry for entry in roster if entry.get("storage_officer")]
                 self.assertEqual(officer["id"], target)
                 self.assertTrue(officer["can_withdraw"])
             self.act("leader", "set_withdraw_permission", target=target, allowed=False)
@@ -754,8 +900,10 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(receipt["guild_storage"]["quantity"], 1)
             self.assertEqual(receipt["campaign"]["items"], {"tonic": 1})
             self.act("member", "leave")
-            self.assertEqual(self.storage_action("member", member, "guild_withdraw", "left", status=403),
-                             {"error": "guild_membership_required"})
+            self.assertEqual(
+                self.storage_action("member", member, "guild_withdraw", "left", status=403),
+                {"error": "guild_membership_required"},
+            )
 
         with self.serve():
             self.enter("leader", leader)
@@ -818,8 +966,10 @@ class LocalGuildTest(unittest.TestCase):
                             BEGIN SELECT RAISE(IGNORE); END
                         """)
                     try:
-                        self.assertEqual(self.storage_action("leader", role, "guild_deposit", "retry", status=503),
-                                         {"error": "storage_unavailable"})
+                        self.assertEqual(
+                            self.storage_action("leader", role, "guild_deposit", "retry", status=503),
+                            {"error": "storage_unavailable"},
+                        )
                         self.assertEqual(self.storage("leader")["quantity"], 0)
                         state = self.call("GET", "/world/state", self.tokens["leader"])
                         self.assertEqual(state["campaign"]["items"], {"tonic": 1})
@@ -852,27 +1002,40 @@ class LocalGuildTest(unittest.TestCase):
             for account in ("member", "candidate"):
                 self.assertEqual(self.call("GET", path, self.tokens[account]), received)
             self.assertEqual(self.call("GET", path, self.tokens["outsider"]), empty)
-            self.assertEqual(self.call("POST", path, self.tokens["member"], sample, status=409),
-                             {"error": "group_signal_receive_only"})
+            self.assertEqual(
+                self.call("POST", path, self.tokens["member"], sample, status=409),
+                {"error": "group_signal_receive_only"},
+            )
             self.assertEqual(self.call("POST", path, self.tokens["member"], enable), received)
             self.call("POST", path, self.tokens["member"], sample, status=201)
-            self.assertEqual(self.call("GET", path, self.tokens["leader"]),
-                             ready | {"samples": [sample | {"sender_id": roles["member"]["id"]}]})
+            self.assertEqual(
+                self.call("GET", path, self.tokens["leader"]),
+                ready | {"samples": [sample | {"sender_id": roles["member"]["id"]}]},
+            )
 
             self.act("member", "leave")
-            self.assertEqual(self.call("GET", path, self.tokens["member"], status=403),
-                             {"error": "guild_membership_required"})
+            self.assertEqual(
+                self.call("GET", path, self.tokens["member"], status=403), {"error": "guild_membership_required"}
+            )
             self.act("leader", "invite", target=roles["member"]["id"])
             self.act("member", "accept", guild_id=guild_id)
             self.assertEqual(self.call("GET", path, self.tokens["member"]), empty)
             self.assertEqual(self.call("POST", path, self.tokens["member"], enable), ready)
             self.assertEqual(self.call("GET", path, self.tokens["candidate"]), received)
 
-            self.call("POST", party, self.tokens["leader"], {"character_id": roles["leader"]["id"],
-                                                             "action": "invite", "target": roles["outsider"]["id"]})
-            invitation, = self.call("GET", party, self.tokens["outsider"])["invitations"]
-            self.call("POST", party, self.tokens["outsider"], {"character_id": roles["outsider"]["id"],
-                                                               "action": "accept", "target": invitation["id"]})
+            self.call(
+                "POST",
+                party,
+                self.tokens["leader"],
+                {"character_id": roles["leader"]["id"], "action": "invite", "target": roles["outsider"]["id"]},
+            )
+            (invitation,) = self.call("GET", party, self.tokens["outsider"])["invitations"]
+            self.call(
+                "POST",
+                party,
+                self.tokens["outsider"],
+                {"character_id": roles["outsider"]["id"], "action": "accept", "target": invitation["id"]},
+            )
             for account in ("leader", "outsider"):
                 self.assertEqual(self.call("POST", group, self.tokens[account], enable), ready)
             self.call("POST", group, self.tokens["leader"], sample, status=201)
@@ -908,8 +1071,9 @@ class LocalGuildTest(unittest.TestCase):
             self.call("POST", path, sender, tone, status=201)
             self.assertEqual(self.call("POST", path, listener, listen), ready)
             self.call("POST", path, sender, tone, status=201)
-            self.assertEqual(self.call("GET", path, listener),
-                             ready | {"samples": [tone | {"sender_id": leader["id"]}]})
+            self.assertEqual(
+                self.call("GET", path, listener), ready | {"samples": [tone | {"sender_id": leader["id"]}]}
+            )
 
     def test_guild_chat_checks_current_membership_and_separates_guild_histories(self):
         """Share the chat with accepted members until they leave the guild."""
@@ -917,8 +1081,7 @@ class LocalGuildTest(unittest.TestCase):
         denied = {"error": "guild_membership_required"}
         with self.serve():
             self.assertEqual(self.call("GET", path, status=401), {"error": "session_required"})
-            self.assertEqual(self.call("GET", path, self.tokens["member"], status=409),
-                             {"error": "enter_world_first"})
+            self.assertEqual(self.call("GET", path, self.tokens["member"], status=409), {"error": "enter_world_first"})
             roles = {account: self.enter(account) for account in ("leader", "member", "outsider")}
             leader_token, member_token, other_token = (self.tokens[name] for name in roles)
             first = self.act("leader", "create", name="Workshop")["guild"]
@@ -926,24 +1089,31 @@ class LocalGuildTest(unittest.TestCase):
             self.act("leader", "invite", target=roles["member"]["id"])
 
             first_message = {"author": roles["leader"], "text": "Meet at the workshop"}
-            self.assertEqual(self.call("POST", path, leader_token, {"text": " Meet at the workshop "}, status=201),
-                             {"message": first_message})
+            self.assertEqual(
+                self.call("POST", path, leader_token, {"text": " Meet at the workshop "}, status=201),
+                {"message": first_message},
+            )
             self.assertEqual(self.call("GET", path, member_token, status=403), denied)
             self.assertEqual(self.call("POST", path, member_token, {"text": "Waiting"}, status=403), denied)
             self.assertEqual(self.call("GET", path, other_token), {"messages": []})
             second_message = {"author": roles["outsider"], "text": "Meet at the library"}
-            self.assertEqual(self.call("POST", path, other_token, {"text": second_message["text"]}, status=201),
-                             {"message": second_message})
+            self.assertEqual(
+                self.call("POST", path, other_token, {"text": second_message["text"]}, status=201),
+                {"message": second_message},
+            )
 
             self.act("member", "accept", guild_id=first["id"])
             self.assertEqual(self.call("GET", path, member_token), {"messages": [first_message]})
             for value in (None, " ", "one\ntwo", "x" * 257):
                 with self.subTest(value=value):
-                    self.assertEqual(self.call("POST", path, member_token, {"text": value}, status=400),
-                                     {"error": "invalid_chat_text"})
+                    self.assertEqual(
+                        self.call("POST", path, member_token, {"text": value}, status=400),
+                        {"error": "invalid_chat_text"},
+                    )
             reply = {"author": roles["member"], "text": "On my way"}
-            self.assertEqual(self.call("POST", path, member_token, {"text": reply["text"]}, status=201),
-                             {"message": reply})
+            self.assertEqual(
+                self.call("POST", path, member_token, {"text": reply["text"]}, status=201), {"message": reply}
+            )
             self.assertEqual(self.call("GET", path, leader_token), {"messages": [first_message, reply]})
 
             self.act("member", "leave")
@@ -999,8 +1169,7 @@ class LocalGuildTest(unittest.TestCase):
         """Authorize invitations and roster access through current guild membership."""
         with self.serve():
             self.assertEqual(self.call("GET", ROUTE, status=401), {"error": "session_required"})
-            self.assertEqual(self.call("GET", ROUTE, self.tokens["leader"], status=409),
-                             {"error": "enter_world_first"})
+            self.assertEqual(self.call("GET", ROUTE, self.tokens["leader"], status=409), {"error": "enter_world_first"})
             roles = {account: self.enter(account) for account in ACCOUNTS}
             guild = self.act("leader", "create", name="Workshop")["guild"]
             invitation = {"id": guild["id"], "name": "Workshop"}
@@ -1011,17 +1180,25 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(guild["members"], [leader])
             self.act("leader", "invite", target=roles["member"]["id"])
             self.assertEqual(self.guild("member"), {"guild": None, "invitations": [invitation]})
-            self.assertEqual(self.act("outsider", "accept", guild_id=guild["id"], status=404),
-                             {"error": "guild_invitation_not_found"})
+            self.assertEqual(
+                self.act("outsider", "accept", guild_id=guild["id"], status=404),
+                {"error": "guild_invitation_not_found"},
+            )
             self.assertEqual(self.guild("outsider"), EMPTY)
             joined = self.act("member", "accept", guild_id=guild["id"])
             self.assertEqual(joined["guild"]["members"], [leader, ordinary_member])
-            self.assertEqual(self.act("member", "invite", target=roles["candidate"]["id"], status=403),
-                             {"error": "guild_invite_permission_required"})
-            self.assertEqual(self.act("member", "set_invite_permission", target=ordinary_member["id"],
-                                      allowed=True, status=403), {"error": "guild_leader_required"})
-            self.assertEqual(self.act("leader", "set_invite_permission", target=roles["outsider"]["id"],
-                                      allowed=True, status=404), {"error": "guild_member_not_found"})
+            self.assertEqual(
+                self.act("member", "invite", target=roles["candidate"]["id"], status=403),
+                {"error": "guild_invite_permission_required"},
+            )
+            self.assertEqual(
+                self.act("member", "set_invite_permission", target=ordinary_member["id"], allowed=True, status=403),
+                {"error": "guild_leader_required"},
+            )
+            self.assertEqual(
+                self.act("leader", "set_invite_permission", target=roles["outsider"]["id"], allowed=True, status=404),
+                {"error": "guild_member_not_found"},
+            )
             self.assertEqual(self.guild("leader")["guild"]["members"], [leader, ordinary_member])
             granted = self.act("leader", "set_invite_permission", target=ordinary_member["id"], allowed=True)
             self.assertEqual(granted["guild"]["members"], [leader, recruiter])
@@ -1036,8 +1213,10 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(self.guild("candidate"), {"guild": None, "invitations": [invitation]})
             self.act("leader", "set_invite_permission", target=ordinary_member["id"], allowed=False)
             self.assertEqual(self.guild("member")["guild"]["members"], [leader, ordinary_member])
-            self.assertEqual(self.act("member", "invite", target=roles["outsider"]["id"], status=403),
-                             {"error": "guild_invite_permission_required"})
+            self.assertEqual(
+                self.act("member", "invite", target=roles["outsider"]["id"], status=403),
+                {"error": "guild_invite_permission_required"},
+            )
             self.assertEqual(self.guild("outsider"), EMPTY)
             accepted = self.act("candidate", "accept", guild_id=guild["id"])
             candidate = {**roles["candidate"], "can_invite": False, "can_withdraw": False}
@@ -1046,8 +1225,10 @@ class LocalGuildTest(unittest.TestCase):
             self.act("leader", "set_invite_permission", target=ordinary_member["id"], allowed=True)
             self.assertEqual(self.act("member", "leave"), EMPTY)
             self.assertEqual(self.guild("member"), EMPTY)
-            self.assertEqual(self.act("member", "invite", target=roles["outsider"]["id"], status=409),
-                             {"error": "guild_membership_required"})
+            self.assertEqual(
+                self.act("member", "invite", target=roles["outsider"]["id"], status=409),
+                {"error": "guild_membership_required"},
+            )
             self.assertEqual(self.guild("leader")["guild"]["members"], [leader, candidate])
 
         with self.serve():
@@ -1061,10 +1242,16 @@ class LocalGuildTest(unittest.TestCase):
             candidate = self.enter("candidate")
             created = self.act("leader", "create", name="Workshop")["guild"]
             self.act("leader", "invite", target=candidate["id"])
-            self.assertEqual(self.guild("candidate"), {
-                "guild": None, "invitations": [{"id": created["id"], "name": "Workshop"}],
-            })
+            self.assertEqual(
+                self.guild("candidate"),
+                {
+                    "guild": None,
+                    "invitations": [{"id": created["id"], "name": "Workshop"}],
+                },
+            )
             self.assertEqual(self.act("leader", "leave"), EMPTY)
             self.assertEqual(self.guild("candidate"), EMPTY)
-            self.assertEqual(self.act("candidate", "accept", guild_id=created["id"], status=404),
-                             {"error": "guild_invitation_not_found"})
+            self.assertEqual(
+                self.act("candidate", "accept", guild_id=created["id"], status=404),
+                {"error": "guild_invitation_not_found"},
+            )

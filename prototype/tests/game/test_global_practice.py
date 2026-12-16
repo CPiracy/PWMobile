@@ -1,18 +1,18 @@
 """Exercise the authored Practice profile over the local Global TCP listener."""
 
+import json
+import unittest
 from contextlib import closing
 from functools import partial
-import json
 from pathlib import Path
-import unittest
 from unittest.mock import patch
+
+import test_global_game as fixture
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import BagItem, BagProfile, load_bag
 from pwm.game.global_practice import Breakthrough, ensure_practice_schema, node_rank, parse_nodes
 from pwm.protocol.global_wire import blob, integer, scalar_fields
-import test_global_game as fixture
-
 
 NODE = 70123
 PROFILE = {"node_id": NODE, "min_level": 4, "silver_cost": 37, "luck_bonus": 13}
@@ -77,8 +77,11 @@ class GlobalPracticeTest(unittest.TestCase):
         with self.serve(starting_stats=STATS, game_factory=factory) as (web, game):
             _, target_ticket = self.ticket(web, fixture.TEST_KEY)
             _, other_ticket = self.ticket(web, fixture.OTHER_KEY)
-            with self.connect(game, target_ticket) as target, self.connect(game, other_ticket) as other, \
-                    closing(web.connect()) as database:
+            with (
+                self.connect(game, target_ticket) as target,
+                self.connect(game, other_ticket) as other,
+                closing(web.connect()) as database,
+            ):
                 self.take(target, 10003)
                 target_role = self.create(target, "TargetPractice")
                 self.take(target, 12035)
@@ -94,14 +97,12 @@ class GlobalPracticeTest(unittest.TestCase):
 
                 target.send(10276, integer(1, 1))
                 target_packets = self.replies(target)
-                target_fields = [dict(scalar_fields(body)) for message, body in target_packets
-                                 if message == 12432]
+                target_fields = [dict(scalar_fields(body)) for message, body in target_packets if message == 12432]
                 self.assertIn({1: target_role, 43: 1}, target_fields)
 
                 other.send(10276, integer(1, 1))
                 other_packets = self.replies(other)
-                other_fields = [dict(scalar_fields(body)) for message, body in other_packets
-                                if message == 12432]
+                other_fields = [dict(scalar_fields(body)) for message, body in other_packets if message == 12432]
                 self.assertTrue(any(fields.get(1) == other_role for fields in other_fields))
                 self.assertFalse(any(43 in fields for fields in other_fields))
 
@@ -115,9 +116,10 @@ class GlobalPracticeTest(unittest.TestCase):
                 self.read_scene(target, target_role, include_config=False)
                 target.send(10276, integer(1, 1))
                 packets = self.replies(target)
-                self.assertIn({1: target_role, 43: 1}, [dict(scalar_fields(body))
-                                                          for message, body in packets
-                                                          if message == 12432])
+                self.assertIn(
+                    {1: target_role, 43: 1},
+                    [dict(scalar_fields(body)) for message, body in packets if message == 12432],
+                )
 
     def test_practice_rejects_invalid_upgrades_and_restores_committed_rank(self):
         """Verify the Practice packets, atomic purchase, and re-entry state."""
@@ -141,8 +143,7 @@ class GlobalPracticeTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 packets = self.replies(client)
                 self.check_balance_and_luck(packets, role, 100, 7)
-                self.assertFalse(any(43 in dict(scalar_fields(body)) for message, body in packets
-                                     if message == 12432))
+                self.assertFalse(any(43 in dict(scalar_fields(body)) for message, body in packets if message == 12432))
                 client.send(11710, UPGRADE)
                 self.assertEqual(self.replies(client), [])
                 self.assertEqual(tuple(database.iterdump()), before)
@@ -207,12 +208,19 @@ class GlobalPracticeTest(unittest.TestCase):
         Prepare the earlier story turn-in independently so the wire test can
         exercise both sides of the purchase gate without the trial renderer.
         """
-        path = Path(__file__).resolve().parents[3] / "experiments" / "progression_profiles" / "global-17990-inspired-blademaster.json"
+        path = (
+            Path(__file__).resolve().parents[3]
+            / "experiments"
+            / "progression_profiles"
+            / "global-17990-inspired-blademaster.json"
+        )
         factory = partial(GlobalGameServer, practice=json.loads(path.read_text(encoding="utf-8")))
         snapshot = b"".join(blob(1, integer(1, node_id) + integer(2, 1)) for node_id in (5020, 5021, 5022))
         bag = BagProfile(4, {}, physical_attack_base=(42, 59))
-        with self.serve(starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS, bag=bag,
-                        game_factory=factory) as (web, game):
+        with self.serve(starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS, bag=bag, game_factory=factory) as (
+            web,
+            game,
+        ):
             _, ticket = self.ticket(web, fixture.TEST_KEY)
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
                 self.take(client, 10003)
@@ -227,18 +235,21 @@ class GlobalPracticeTest(unittest.TestCase):
 
                 client.send(11710, integer(1, 5020))
                 self.assertEqual(self.replies(client), [])
-                self.assertEqual(database.execute(
-                    "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
-                ).fetchone()[0], 17858)
+                self.assertEqual(
+                    database.execute("SELECT balance FROM global_wallet WHERE character_id = ?", (role,)).fetchone()[0],
+                    17858,
+                )
 
-                database.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 2273, 3)",
-                                 (role,))
+                database.execute(
+                    "INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 2273, 3)", (role,)
+                )
                 database.execute("UPDATE global_roles SET profession = 2 WHERE character_id = ?", (role,))
                 client.send(11710, integer(1, 5020))
                 self.assertEqual(self.replies(client), [])
-                self.assertEqual(database.execute(
-                    "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
-                ).fetchone()[0], 17858)
+                self.assertEqual(
+                    database.execute("SELECT balance FROM global_wallet WHERE character_id = ?", (role,)).fetchone()[0],
+                    17858,
+                )
                 database.execute("UPDATE global_roles SET profession = 4 WHERE character_id = ?", (role,))
                 for node_id in (5021, 5022):
                     client.send(11710, integer(1, node_id))
@@ -255,17 +266,29 @@ class GlobalPracticeTest(unittest.TestCase):
                 database.execute("DROP TRIGGER ignore_practice_health")
 
                 for node_id, expected_balance, expected_attack in (
-                    (5020, 16358, (42, 59)), (5021, 14858, (42, 74)), (5022, 13358, (57, 74)),
+                    (5020, 16358, (42, 59)),
+                    (5021, 14858, (42, 74)),
+                    (5022, 13358, (57, 74)),
                 ):
                     client.send(11710, integer(1, node_id))
                     packets = self.replies(client)
                     self.assertIn((10377, integer(1, node_id) + integer(2, 1)), packets)
-                    self.assertEqual(database.execute(
-                        "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
-                    ).fetchone()[0], expected_balance)
+                    self.assertEqual(
+                        database.execute(
+                            "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
+                        ).fetchone()[0],
+                        expected_balance,
+                    )
                     self.assertEqual(game.physical_attack_report(role)["effective"], expected_attack)
-                    maximum_hp = dict(scalar_fields(next(body for message, body in reversed(packets)
-                                                         if message == 12432 and 5 in dict(scalar_fields(body)))))
+                    maximum_hp = dict(
+                        scalar_fields(
+                            next(
+                                body
+                                for message, body in reversed(packets)
+                                if message == 12432 and 5 in dict(scalar_fields(body))
+                            )
+                        )
+                    )
                     self.assertEqual((maximum_hp[2], maximum_hp[5]), (328, 357))
 
                 committed = tuple(database.iterdump())
@@ -286,8 +309,7 @@ class GlobalPracticeTest(unittest.TestCase):
                 self.replies(client)
                 client.send(12356)
                 properties = dict(scalar_fields(self.take(client, 10333)[1]))
-                self.assertEqual((properties[6], properties[7], properties[67], properties[68]),
-                                 (328, 357, 57, 74))
+                self.assertEqual((properties[6], properties[7], properties[67], properties[68]), (328, 357, 57, 74))
                 client.send(11710, integer(1, 5021))
                 self.assertEqual(self.replies(client), [])
 
@@ -313,7 +335,7 @@ class GlobalPracticeTest(unittest.TestCase):
             """
             client.send(12356)
             packets = self.replies(client)
-            view, = [payload for message, payload in packets if message == 10333]
+            (view,) = [payload for message, payload in packets if message == 10333]
             return dict(scalar_fields(dict(scalar_fields(view))[1])).get(104)
 
         with serve() as (web, game):
@@ -339,8 +361,10 @@ class GlobalPracticeTest(unittest.TestCase):
                 self.assertEqual(tuple(database.iterdump()), before)
                 client.send(11710, UPGRADE)
                 replies = self.replies(client)
-                self.assertEqual([(message, body) for message, body in replies if message in (10377, 10481, 12955)],
-                                 [(10377, PROMOTED), (10481, opened)])
+                self.assertEqual(
+                    [(message, body) for message, body in replies if message in (10377, 10481, 12955)],
+                    [(10377, PROMOTED), (10481, opened)],
+                )
                 self.check_balance_and_luck(replies, role, 63, 20)
                 self.assertEqual(displayed_luck(client), 20)
 
@@ -370,13 +394,20 @@ class GlobalPracticeTest(unittest.TestCase):
                 database.execute("DROP TRIGGER reject_breakthrough")
 
                 client.send(10393, requested)
-                self.assertEqual(self.replies(client), [
-                    (12432, integer(1, role) + integer(10, 63 - cost)), (10481, completed), (12955, success),
-                ])
+                self.assertEqual(
+                    self.replies(client),
+                    [
+                        (12432, integer(1, role) + integer(10, 63 - cost)),
+                        (10481, completed),
+                        (12955, success),
+                    ],
+                )
                 self.assertEqual(tuple(database.execute("SELECT balance FROM global_wallet").fetchone()), (44,))
                 self.assertEqual(displayed_luck(client), 29)
-                self.assertEqual([tuple(row) for row in database.execute("SELECT character_id, node_id FROM global_practice_ranks")],
-                                 [(role, NODE)])
+                self.assertEqual(
+                    [tuple(row) for row in database.execute("SELECT character_id, node_id FROM global_practice_ranks")],
+                    [(role, NODE)],
+                )
                 committed = tuple(database.iterdump())
                 client.send(10393, requested)
                 self.assertEqual(self.replies(client), [])
@@ -416,8 +447,14 @@ class GlobalPracticeTest(unittest.TestCase):
     def test_pill_rule_defaults_to_full_charge_and_rejects_conflicting_effects(self):
         rule = {"stage": 2, "pill_id": 2075}
         self.assertEqual(Breakthrough.parse(rule).chance_per_pill, 100)
-        for setting in ({"silver_cost": 3}, {"chance_per_pill": 0}, {"chance_per_pill": 101},
-                        {"chance_per_pill": True}, {"pill_id": 0}, {"required_mission": 8192}):
+        for setting in (
+            {"silver_cost": 3},
+            {"chance_per_pill": 0},
+            {"chance_per_pill": 101},
+            {"chance_per_pill": True},
+            {"pill_id": 0},
+            {"required_mission": 8192},
+        ):
             with self.subTest(setting=setting), self.assertRaises(ValueError):
                 Breakthrough.parse(rule | setting)
         factory = partial(GlobalGameServer, practice=PROFILE | {"breakthrough": rule})
@@ -428,8 +465,9 @@ class GlobalPracticeTest(unittest.TestCase):
 
     def test_charge_uses_one_pill_and_restores_the_configured_chance(self):
         stage = integer(1, 2)
-        profile = PROFILE | {"breakthrough": {"stage": 2, "pill_id": 2075, "chance_per_pill": 60,
-                                              "required_mission": 4212}}
+        profile = PROFILE | {
+            "breakthrough": {"stage": 2, "pill_id": 2075, "chance_per_pill": 60, "required_mission": 4212}
+        }
         factory = partial(GlobalGameServer, practice=profile)
         bag = {"slots": 2, "items": {"2075": {"max_stack": 10, "bound": True}}}
 
@@ -437,17 +475,23 @@ class GlobalPracticeTest(unittest.TestCase):
             return blob(1, stage + integer(2, 1) + integer(3, completed) + integer(4, chance))
 
         for phase in ("charge", "retry", "done"):
-            with (self.serve(game_factory=factory, bag=bag, starting_stats=STATS) as (web, game),
-                  closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with (
+                self.serve(game_factory=factory, bag=bag, starting_stats=STATS) as (web, game),
+                closing(web.connect()) as db,
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
                 if phase == "charge":
                     role = game.create_role("local", "PillPractice", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
                     self.assertTrue(game.grant_item("local", role, 2075, 4))
                     use = integer(1, 0) + integer(2, load_bag(db, role)[0].guid) + integer(3, 1)
                     with db:
                         db.execute("UPDATE global_role_stats SET level = 178")
-                        db.execute("INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)", (role, NODE))
-                        db.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 4212, 3)",
-                                   (role,))
+                        db.execute(
+                            "INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)", (role, NODE)
+                        )
+                        db.execute(
+                            "INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 4212, 3)", (role,)
+                        )
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 replies = dict(self.replies(client))
@@ -463,11 +507,15 @@ class GlobalPracticeTest(unittest.TestCase):
                     self.assertIsNone(charge())
                     with db:
                         db.execute("UPDATE global_role_stats SET level = 179")
-                        db.execute("UPDATE global_missions SET stage=2 WHERE character_id=? AND mission_id=4212", (role,))
+                        db.execute(
+                            "UPDATE global_missions SET stage=2 WHERE character_id=? AND mission_id=4212", (role,)
+                        )
                     self.assertIsNone(charge())
                     self.assertEqual(load_bag(db, role)[0].quantity, 4)
                     with db:
-                        db.execute("UPDATE global_missions SET stage=3 WHERE character_id=? AND mission_id=4212", (role,))
+                        db.execute(
+                            "UPDATE global_missions SET stage=3 WHERE character_id=? AND mission_id=4212", (role,)
+                        )
                     client.send(10393, stage)
                     self.assertFalse(self.replies(client))
                     db.execute("""CREATE TRIGGER reject_pill BEFORE UPDATE ON global_bag
@@ -480,13 +528,17 @@ class GlobalPracticeTest(unittest.TestCase):
                     self.assertEqual(load_bag(db, role)[0].quantity, 3)
                 elif phase == "retry":
                     with db:
-                        db.execute("UPDATE global_missions SET stage=2 WHERE character_id=? AND mission_id=4212", (role,))
+                        db.execute(
+                            "UPDATE global_missions SET stage=2 WHERE character_id=? AND mission_id=4212", (role,)
+                        )
                     before = tuple(db.iterdump())
                     client.send(10393, stage)
                     self.assertFalse(self.replies(client))
                     self.assertEqual(tuple(db.iterdump()), before)
                     with db:
-                        db.execute("UPDATE global_missions SET stage=3 WHERE character_id=? AND mission_id=4212", (role,))
+                        db.execute(
+                            "UPDATE global_missions SET stage=3 WHERE character_id=? AND mission_id=4212", (role,)
+                        )
                     with patch("pwm.game.global_practice.randrange", return_value=60):
                         client.send(10393, stage)
                         self.assertEqual(self.replies(client), [(10481, state(0))])
@@ -510,17 +562,25 @@ class GlobalPracticeTest(unittest.TestCase):
                     client.send(10393, stage)
                     self.assertFalse(self.replies(client))
                     self.assertEqual(load_bag(db, role)[0].quantity, 1)
-                    self.assertIsNone(db.execute("SELECT 1 FROM global_wallet WHERE character_id=?", (role,)).fetchone())
+                    self.assertIsNone(
+                        db.execute("SELECT 1 FROM global_wallet WHERE character_id=?", (role,)).fetchone()
+                    )
 
     def test_pill_breakthrough_selects_a_configured_node_and_opens_next_stage(self):
         """Keep ordered stage completion and its selected node across entry."""
         other = NODE + 1
         config = [
             PROFILE,
-            (PROFILE | {"node_id": other, "breakthroughs": [
-                {"stage": 2, "pill_id": 2075, "candidate_node_ids": [other, NODE], "luck_bonus": 5},
-                {"stage": 3, "pill_id": 2076, "candidate_node_ids": [NODE], "luck_bonus": 7},
-            ]}),
+            (
+                PROFILE
+                | {
+                    "node_id": other,
+                    "breakthroughs": [
+                        {"stage": 2, "pill_id": 2075, "candidate_node_ids": [other, NODE], "luck_bonus": 5},
+                        {"stage": 3, "pill_id": 2076, "candidate_node_ids": [NODE], "luck_bonus": 7},
+                    ],
+                }
+            ),
         ]
         factory = partial(GlobalGameServer, practice=config)
         bag = {"slots": 2, "items": {str(pill): {"max_stack": 10, "bound": True} for pill in (2075, 2076)}}
@@ -530,19 +590,25 @@ class GlobalPracticeTest(unittest.TestCase):
             return blob(1, integer(1, stage) + integer(2, learned) + integer(3, completed) + integer(4, chance))
 
         for phase in ("first stage", "next stage", "completed"):
-            with (self.serve(game_factory=factory, bag=bag, starting_stats=STATS) as (web, game),
-                  closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with (
+                self.serve(game_factory=factory, bag=bag, starting_stats=STATS) as (web, game),
+                closing(web.connect()) as db,
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
                 if phase == "first stage":
-                    role = game.create_role("local", "PillSequence", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
-                                            [42, 131])["id"]
+                    role = game.create_role("local", "PillSequence", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
                     for pill in (2075, 2076):
                         self.assertTrue(game.grant_item("local", role, pill, 2))
-                    uses = {stack.item_id: integer(1, 0) + integer(2, stack.guid) + integer(3, 1)
-                            for stack in load_bag(db, role).values()}
+                    uses = {
+                        stack.item_id: integer(1, 0) + integer(2, stack.guid) + integer(3, 1)
+                        for stack in load_bag(db, role).values()
+                    }
                     with db:
                         db.execute("UPDATE global_role_stats SET level=179, luck=7 WHERE character_id=?", (role,))
                         db.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
-                        db.execute("INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)", (role, other))
+                        db.execute(
+                            "INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)", (role, other)
+                        )
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 expected = {
@@ -580,8 +646,9 @@ class GlobalPracticeTest(unittest.TestCase):
                     for stage, pill in ((2, 2075), (3, 2076)):
                         self.assertEqual(send(10894, uses[pill]), {})
                         self.assertEqual(send(10393, integer(1, stage)), {})
-                    self.assertEqual({stack.item_id: stack.quantity for stack in load_bag(db, role).values()},
-                                     {2075: 1, 2076: 1})
+                    self.assertEqual(
+                        {stack.item_id: stack.quantity for stack in load_bag(db, role).values()}, {2075: 1, 2076: 1}
+                    )
                     persisted = db.execute("SELECT node_id, stage FROM global_practice_breakthroughs ORDER BY stage")
                     self.assertEqual([tuple(row) for row in persisted], [(NODE, 2), (NODE, 3)])
                     stats = dict(scalar_fields(dict(scalar_fields(send(12356, b"")[10333]))[1]))
@@ -591,32 +658,43 @@ class GlobalPracticeTest(unittest.TestCase):
         """Keep legacy progress when the owner is absent from the new candidate list."""
         other = NODE + 1
         config = [
-            PROFILE | {"breakthroughs": [
-                {"stage": 2, "silver_cost": 10, "candidate_node_ids": [other]},
-                {"stage": 3, "silver_cost": 10},
-            ]},
+            PROFILE
+            | {
+                "breakthroughs": [
+                    {"stage": 2, "silver_cost": 10, "candidate_node_ids": [other]},
+                    {"stage": 3, "silver_cost": 10},
+                ]
+            },
             PROFILE | {"node_id": other},
         ]
         factory = partial(GlobalGameServer, practice=config)
-        with (self.serve(game_factory=factory, starting_stats=STATS) as (web, game),
-              closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
-            role = game.create_role("local", "LegacyPractice", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
-                                    [42, 131])["id"]
+        with (
+            self.serve(game_factory=factory, starting_stats=STATS) as (web, game),
+            closing(web.connect()) as db,
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
+            role = game.create_role("local", "LegacyPractice", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             with db:
                 db.execute("UPDATE global_role_stats SET level=179 WHERE character_id=?", (role,))
                 db.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
-                db.executemany("INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)", [(role, NODE), (role, other)])
+                db.executemany(
+                    "INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)",
+                    [(role, NODE), (role, other)],
+                )
                 db.execute("INSERT INTO global_practice_breakthroughs VALUES (?, ?, 2)", (role, NODE))
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             snapshot = dict(self.replies(client))[10698]
-            self.assertEqual(snapshot, blob(1, integer(1, 2) + integer(2, 1) + integer(3, 1) + integer(4, 0))
-                             + blob(1, integer(1, 3) + integer(2, 1) + integer(3, 0) + integer(4, 100)))
+            self.assertEqual(
+                snapshot,
+                blob(1, integer(1, 2) + integer(2, 1) + integer(3, 1) + integer(4, 0))
+                + blob(1, integer(1, 3) + integer(2, 1) + integer(3, 0) + integer(4, 100)),
+            )
             client.send(10276, integer(1, 1))
             self.replies(client)
             client.send(10393, integer(1, 2))
             self.assertEqual(self.replies(client), [])
-            balance, = db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()
+            (balance,) = db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()
             self.assertEqual(balance, 100)
 
     def test_unconfigured_server_ignores_practice_packet(self):
@@ -641,12 +719,13 @@ class GlobalPracticeTest(unittest.TestCase):
         """Check next-rank costs, full prerequisites, repeat and entry persistence."""
         first, second = NODE, NODE + 1
         nodes = [
-            {"node_id": first, "min_level": 4,
-             "ranks": [{"silver_cost": 10, "bonus": {"max_hp": 2}},
-                       {"silver_cost": 20, "bonus": {"max_hp": 3}}],
-             "breakthrough": {"stage": 1, "silver_cost": 5}},
-            {"node_id": second, "min_level": 4, "silver_cost": 7,
-             "prerequisite_id": first, "prerequisite_rank": 2},
+            {
+                "node_id": first,
+                "min_level": 4,
+                "ranks": [{"silver_cost": 10, "bonus": {"max_hp": 2}}, {"silver_cost": 20, "bonus": {"max_hp": 3}}],
+                "breakthrough": {"stage": 1, "silver_cost": 5},
+            },
+            {"node_id": second, "min_level": 4, "silver_cost": 7, "prerequisite_id": first, "prerequisite_rank": 2},
         ]
         parsed = parse_nodes(nodes)
         self.assertEqual(parsed[first].bonus_for_rank(2), {"max_hp": 5})
@@ -668,7 +747,9 @@ class GlobalPracticeTest(unittest.TestCase):
                 packets = self.replies(client)
                 self.assertIn((10377, integer(1, first) + integer(2, 1)), packets)
                 self.assertEqual(node_rank(db, role, first), 1)
-                self.assertEqual(db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()[0], 90)
+                self.assertEqual(
+                    db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()[0], 90
+                )
                 self.assertFalse(parsed[first].breakthroughs[0].eligible(db, {"id": role, "hp": 1, "level": 4}))
                 client.send(11710, integer(1, second))
                 self.replies(client)
@@ -677,7 +758,9 @@ class GlobalPracticeTest(unittest.TestCase):
                 packets = self.replies(client)
                 self.assertIn((10377, integer(1, first) + integer(2, 2)), packets)
                 self.assertEqual(node_rank(db, role, first), 2)
-                self.assertEqual(db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()[0], 70)
+                self.assertEqual(
+                    db.execute("SELECT balance FROM global_wallet WHERE character_id=?", (role,)).fetchone()[0], 70
+                )
                 self.assertTrue(parsed[first].breakthroughs[0].eligible(db, {"id": role, "hp": 1, "level": 4}))
                 client.send(11710, integer(1, first))
                 self.replies(client)
@@ -697,9 +780,12 @@ class GlobalPracticeTest(unittest.TestCase):
     def test_migrate_legacy_rank_schema(self):
         """Preserve old purchases as rank one across repeated migration."""
         import sqlite3
+
         with closing(sqlite3.connect(":memory:")) as db:
-            db.execute("CREATE TABLE global_practice_ranks (character_id INTEGER, node_id INTEGER, "
-                       "PRIMARY KEY(character_id, node_id))")
+            db.execute(
+                "CREATE TABLE global_practice_ranks (character_id INTEGER, node_id INTEGER, "
+                "PRIMARY KEY(character_id, node_id))"
+            )
             db.execute("INSERT INTO global_practice_ranks VALUES (1, 42)")
             ensure_practice_schema(db)
             ensure_practice_schema(db)
@@ -708,9 +794,12 @@ class GlobalPracticeTest(unittest.TestCase):
 
     def test_invalid_rank_profiles_are_rejected(self):
         base = {"node_id": NODE, "min_level": 4}
-        for change in ({"ranks": []}, {"ranks": [{"silver_cost": 0}]},
-                       {"ranks": [{"silver_cost": 1}], "silver_cost": 2},
-                       {"silver_cost": 1, "prerequisite_rank": 2},
-                       {"silver_cost": 1, "prerequisite_id": NODE + 1, "prerequisite_rank": 2}):
+        for change in (
+            {"ranks": []},
+            {"ranks": [{"silver_cost": 0}]},
+            {"ranks": [{"silver_cost": 1}], "silver_cost": 2},
+            {"silver_cost": 1, "prerequisite_rank": 2},
+            {"silver_cost": 1, "prerequisite_id": NODE + 1, "prerequisite_rank": 2},
+        ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 parse_nodes([base | change, {"node_id": NODE + 1, "min_level": 4, "silver_cost": 1}])

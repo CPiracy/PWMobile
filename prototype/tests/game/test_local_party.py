@@ -1,18 +1,18 @@
+import sqlite3
+import unittest
 from base64 import b64encode
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-import unittest
 from unittest.mock import patch
 
-from pwm.game.local_campaign import CONTENT
-from pwm.api.local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
+from pwm.api.local_world import LocalWorldServer
+from pwm.game.local_campaign import CONTENT
 
 ACCOUNTS = {
     "north": TEST_KEY,
@@ -57,7 +57,10 @@ class PartyTest(unittest.TestCase):
             role = self.call(player, "POST", "/characters", {"name": player}, status=201)
             self.roles[player] = role["id"]
         return self.call(
-            player, "POST", "/world/enter", {"character_id": self.roles[player], "locale": "EN"},
+            player,
+            "POST",
+            "/world/enter",
+            {"character_id": self.roles[player], "locale": "EN"},
         )
 
     def party(self, player):
@@ -79,8 +82,11 @@ class PartyTest(unittest.TestCase):
     def command(self, player, action, target, *, status=200, **extra):
         self.sequence += 1
         body = {
-            "character_id": self.roles[player], "action": action, "target": target,
-            "request_id": f"step-{self.sequence}", **extra,
+            "character_id": self.roles[player],
+            "action": action,
+            "target": target,
+            "request_id": f"step-{self.sequence}",
+            **extra,
         }
         response = self.call(player, "POST", "/world/action", body, status=status)
         return response["campaign"] if status == 200 else response
@@ -355,12 +361,14 @@ class PartyTest(unittest.TestCase):
             self.call("north", "POST", group, sample, status=201)
             self.assertEqual(self.call("east", "GET", group), received)
             self.assertEqual(self.call("west", "GET", group), empty)
-            self.assertEqual(self.call("west", "POST", path, sample, status=409),
-                             {"error": "group_signal_receive_only"})
+            self.assertEqual(
+                self.call("west", "POST", path, sample, status=409), {"error": "group_signal_receive_only"}
+            )
             self.assertEqual(self.call("west", "POST", path, {"enabled": True}), received)
             self.call("west", "POST", path, sample, status=201)
-            self.assertEqual(self.call("north", "GET", path),
-                             enabled | {"samples": [sample | {"sender_id": self.roles["west"]}]})
+            self.assertEqual(
+                self.call("north", "GET", path), enabled | {"samples": [sample | {"sender_id": self.roles["west"]}]}
+            )
             self.assertEqual(self.call("west", "GET", group), empty)
 
             self.command("west", "travel", "annex-exit")
@@ -420,8 +428,9 @@ class PartyTest(unittest.TestCase):
                 clip = {"samples": [96 + index, 160] * 32}
                 self.call("north", "POST", path, clip, status=201)
                 for listener in listeners:
-                    self.assertEqual(self.call(listener, "GET", path)["samples"],
-                                     [clip | {"sender_id": self.roles["north"]}])
+                    self.assertEqual(
+                        self.call(listener, "GET", path)["samples"], [clip | {"sender_id": self.roles["north"]}]
+                    )
 
     def test_instance_signal_survives_leadership_transfer(self):
         """Keep both listeners in the same room while they exchange leadership."""
@@ -437,8 +446,9 @@ class PartyTest(unittest.TestCase):
             first = {"enabled": True, "samples": [before | {"sender_id": self.roles["north"]}]}
             self.assertEqual(self.call("west", "GET", path), first)
 
-            transferred = self.act("north", "transfer_leadership", self.roles["west"],
-                                   membership_id=self.party("north")["membership_id"])
+            transferred = self.act(
+                "north", "transfer_leadership", self.roles["west"], membership_id=self.party("north")["membership_id"]
+            )
             self.assertEqual(transferred["party"]["leader_id"], self.roles["west"])
             self.assertEqual(transferred["party"]["id"], party_id)
             self.call("west", "POST", path, after, status=201)
@@ -464,8 +474,7 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.call("east", "GET", path)["samples"], [])
             for index in range(33):
                 self.call("south", "POST", path, {"samples": [index] * 64}, status=201)
-            self.assertEqual(self.call("west", "GET", path)["samples"],
-                             [tone | {"sender_id": self.roles["north"]}])
+            self.assertEqual(self.call("west", "GET", path)["samples"], [tone | {"sender_id": self.roles["north"]}])
             received = self.call("east", "GET", path)["samples"]
             self.assertEqual([frame["samples"][0] for frame in received], list(range(1, 33)))
             self.assertEqual({frame["sender_id"] for frame in received}, {self.roles["south"]})
@@ -533,10 +542,11 @@ class PartyTest(unittest.TestCase):
             self.join_party("north", "west")
             for x in range(1, 4):
                 self.command("north", "move", [x, 0, 0])
-            self.assertEqual(self.command("west", "follow_step", None, status=409),
-                             {"error": "follow_not_started"})
-            self.assertEqual(self.command("west", "follow_start", self.roles["south"], status=409),
-                             {"error": "follow_target_unavailable"})
+            self.assertEqual(self.command("west", "follow_step", None, status=409), {"error": "follow_not_started"})
+            self.assertEqual(
+                self.command("west", "follow_start", self.roles["south"], status=409),
+                {"error": "follow_target_unavailable"},
+            )
             self.assertEqual(self.command("west", "follow_start", True, status=400), {"error": "invalid_target"})
             self.assertEqual(self.command("west", "follow_start", self.roles["north"])["position"], [0, 0, 0])
 
@@ -551,12 +561,18 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.world("west")["position"], [1, 0, 0])
             for position in ([2, 0, 0], [3, 0, 0], [3, 0, 1], [3, 0, 1]):
                 self.assertEqual(self.command("west", "follow_step", None)["position"], position)
-            stopped = self.call("west", "POST", "/world/action", {
-                "character_id": self.roles["west"], "action": "follow_stop", "request_id": "stop-following",
-            })
+            stopped = self.call(
+                "west",
+                "POST",
+                "/world/action",
+                {
+                    "character_id": self.roles["west"],
+                    "action": "follow_stop",
+                    "request_id": "stop-following",
+                },
+            )
             self.assertIsNone(stopped["follow_target"])
-            self.assertEqual(self.command("west", "follow_step", None, status=409),
-                             {"error": "follow_not_started"})
+            self.assertEqual(self.command("west", "follow_step", None, status=409), {"error": "follow_not_started"})
             self.assertEqual(self.world("west")["position"], [3, 0, 1])
 
     def test_follow_is_disabled_by_default_even_with_a_saved_target(self):
@@ -582,21 +598,26 @@ class PartyTest(unittest.TestCase):
             self.command("west", "move", [1, 0, 0])
             self.command("north", "follow_start", self.roles["west"])
             self.call("west", "DELETE", "/session")
-            self.assertEqual(self.command("north", "follow_start", self.roles["west"], status=409),
-                             {"error": "follow_target_unavailable"})
-            self.assertEqual(self.command("north", "follow_step", None, status=409),
-                             {"error": "follow_target_unavailable"})
+            self.assertEqual(
+                self.command("north", "follow_start", self.roles["west"], status=409),
+                {"error": "follow_target_unavailable"},
+            )
+            self.assertEqual(
+                self.command("north", "follow_step", None, status=409), {"error": "follow_target_unavailable"}
+            )
 
             status, session = request(self.port, "POST", "/session", ACCOUNTS["west"])
             self.assertEqual(status, 201)
             self.tokens["west"] = session["token"]
             self.enter("west")
             self.leave("west", party_id)
-            self.assertEqual(self.command("north", "follow_step", None, status=409),
-                             {"error": "follow_target_unavailable"})
+            self.assertEqual(
+                self.command("north", "follow_step", None, status=409), {"error": "follow_target_unavailable"}
+            )
             self.join_party("north", "west")
-            self.assertEqual(self.command("north", "follow_step", None, status=409),
-                             {"error": "follow_target_unavailable"})
+            self.assertEqual(
+                self.command("north", "follow_step", None, status=409), {"error": "follow_target_unavailable"}
+            )
             self.assertEqual(self.world("north")["position"], [0, 0, 0])
             self.command("north", "follow_start", self.roles["west"])
             self.assertEqual(self.command("north", "follow_step", None)["position"], [1, 0, 0])
@@ -614,8 +635,9 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.command("west", "follow_step", None, status=409), {"error": "blocked_position"})
             self.assertEqual(self.world("west"), before)
             self.command("north", "takeoff", None)
-            self.assertEqual(self.command("west", "follow_step", None, status=409),
-                             {"error": "follow_location_unavailable"})
+            self.assertEqual(
+                self.command("west", "follow_step", None, status=409), {"error": "follow_location_unavailable"}
+            )
             self.command("north", "land", None)
             self.command("west", "move", [0, 0, 0])
             self.assertEqual(self.command("west", "follow_step", None)["position"], [1, 0, 0])
@@ -626,15 +648,19 @@ class PartyTest(unittest.TestCase):
             self.join_party("north", "west")
             self.command("west", "follow_start", self.roles["north"])
             shared = self.command("north", "party_travel", "annex-gate")["instance"]
-            self.assertEqual(self.command("west", "follow_step", None, status=409),
-                             {"error": "follow_location_unavailable"})
+            self.assertEqual(
+                self.command("west", "follow_step", None, status=409), {"error": "follow_location_unavailable"}
+            )
             self.assertEqual(self.world("west")["scene"], "lab-entry")
             solo = self.command("west", "travel", "annex-gate")["instance"]
             self.assertNotEqual(solo["id"], shared["id"])
-            self.assertEqual(self.command("west", "follow_step", None, status=409),
-                             {"error": "follow_location_unavailable"})
-            self.assertEqual(self.command("west", "follow_start", self.roles["north"], status=409),
-                             {"error": "follow_location_unavailable"})
+            self.assertEqual(
+                self.command("west", "follow_step", None, status=409), {"error": "follow_location_unavailable"}
+            )
+            self.assertEqual(
+                self.command("west", "follow_start", self.roles["north"], status=409),
+                {"error": "follow_location_unavailable"},
+            )
             self.command("west", "follow_stop", None)
             self.assertEqual(self.world("west")["instance"]["id"], solo["id"])
 
@@ -733,15 +759,21 @@ class PartyTest(unittest.TestCase):
         accounts = ACCOUNTS | {"east": "fourth-account-only-for-profession-match"}
         join = {"action": "join", "destination": "lab-vault", "require_ready": True}
         vault = CONTENT["scenes"]["lab-vault"]
-        with patch.dict(vault, party_min_members=3, party_match_professions={"2": 1, "4": 1}), self.serve(accounts=accounts):
+        with (
+            patch.dict(vault, party_min_members=3, party_match_professions={"2": 1, "4": 1}),
+            self.serve(accounts=accounts),
+        ):
             for player in accounts:
                 self.enter(player)
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY, profession INTEGER)")
-                database.executemany("INSERT INTO global_roles VALUES (?, ?)", [
-                    (self.roles[player], profession)
-                    for player, profession in (("north", 2), ("west", 6), ("south", 6), ("east", 4))
-                ])
+                database.executemany(
+                    "INSERT INTO global_roles VALUES (?, ?)",
+                    [
+                        (self.roles[player], profession)
+                        for player, profession in (("north", 2), ("west", 6), ("south", 6), ("east", 4))
+                    ],
+                )
 
             waiting = {}
             for player in ("north", "west", "south"):
@@ -757,8 +789,10 @@ class PartyTest(unittest.TestCase):
             self.call("west", "POST", path, ready)
             party = self.call("east", "POST", path, ready)["party"]
             self.assertEqual(party["leader_id"], self.roles["north"])
-            self.assertCountEqual([member["id"] for member in party["members"]],
-                                  [self.roles[player] for player in ("north", "west", "east")])
+            self.assertCountEqual(
+                [member["id"] for member in party["members"]],
+                [self.roles[player] for player in ("north", "west", "east")],
+            )
             self.assertEqual(self.call("south", "GET", path), waiting["south"])
 
     def test_matchmaking_can_take_a_qualified_alternate_from_a_waiting_account(self):
@@ -772,30 +806,40 @@ class PartyTest(unittest.TestCase):
             alternate = self.call("west", "POST", "/characters", {"name": "westhealer"}, status=201)["id"]
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY, profession INTEGER)")
-                database.executemany("INSERT INTO global_roles VALUES (?, ?)", [
-                    (self.roles["north"], 2), (self.roles["west"], 6), (alternate, 4), (self.roles["south"], 2),
-                ])
+                database.executemany(
+                    "INSERT INTO global_roles VALUES (?, ?)",
+                    [
+                        (self.roles["north"], 2),
+                        (self.roles["west"], 6),
+                        (alternate, 4),
+                        (self.roles["south"], 2),
+                    ],
+                )
 
             self.assertEqual(self.call("north", "POST", path, join)["status"], "waiting")
             first_west = self.call("west", "POST", path, join)
             self.call("west", "POST", "/world/enter", {"character_id": alternate, "locale": "EN"})
             self.assertEqual(self.call("west", "POST", path, join)["status"], "waiting")
             party = self.call("south", "POST", path, join)["party"]
-            self.assertCountEqual([member["id"] for member in party["members"]],
-                                  [self.roles["north"], alternate, self.roles["south"]])
+            self.assertCountEqual(
+                [member["id"] for member in party["members"]], [self.roles["north"], alternate, self.roles["south"]]
+            )
             self.enter("west")
             self.assertEqual(self.call("west", "GET", path), first_west)
 
     def test_matchmaking_rejects_bad_authored_profession_minima(self):
         """Fail to load an invalid profession or an impossible party size."""
         vault = CONTENT["scenes"]["lab-vault"]
-        for minima, size in (({"invalid": 1}, 3), ({"2": True}, 3),
-                             ({"2": 2, "4": 2}, 3), ({"2": 2, "4": 1}, None)):
+        for minima, size in (({"invalid": 1}, 3), ({"2": True}, 3), ({"2": 2, "4": 2}, 3), ({"2": 2, "4": 1}, None)):
             profile = {"party_match_professions": minima}
             if size is not None:
                 profile["party_max_members"] = size
-            with (self.subTest(profile=profile), patch.dict(vault, profile),
-                  self.assertRaisesRegex(ValueError, "matchmaking profession"), self.serve()):
+            with (
+                self.subTest(profile=profile),
+                patch.dict(vault, profile),
+                self.assertRaisesRegex(ValueError, "matchmaking profession"),
+                self.serve(),
+            ):
                 self.fail("Server started with invalid matchmaking profession minima")
 
     def test_matchmaking_prefers_an_earlier_qualified_prefix_to_a_later_alternate(self):
@@ -826,8 +870,7 @@ class PartyTest(unittest.TestCase):
                     WHEN NEW.character_id = {self.roles["south"]}
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-                self.assertEqual(self.call("south", "POST", path, ready, status=503),
-                                 {"error": "storage_unavailable"})
+                self.assertEqual(self.call("south", "POST", path, ready, status=503), {"error": "storage_unavailable"})
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 0)
                 database.execute("DROP TRIGGER skip_last_member")
             for player in ACCOUNTS:
@@ -838,8 +881,9 @@ class PartyTest(unittest.TestCase):
     def test_six_member_proposal_cancels_together_and_can_match_again_without_confirmation(self):
         """Withdraw every slot of one proposal while preserving an unrelated wait."""
         path = "/world/matchmaking"
-        accounts = ACCOUNTS | {name: f"extended-queue-account-for-testing-{name}"
-                               for name in ("east", "hill", "lake", "arch")}
+        accounts = ACCOUNTS | {
+            name: f"extended-queue-account-for-testing-{name}" for name in ("east", "hill", "lake", "arch")
+        }
         players = tuple(accounts)[:6]
         join = {"action": "join", "destination": "lab-vault", "require_ready": True}
         vault = CONTENT["scenes"]["lab-vault"] | {"party_min_members": 6, "party_max_members": 6}
@@ -868,8 +912,10 @@ class PartyTest(unittest.TestCase):
             self.reach_vault("north", "study-gate")
             self.reach_vault("west", "vault-gate")
             self.enter("south")
-            self.assertEqual(self.call("north", "POST", path, vault | {"destination": "unknown"}, status=400),
-                             {"error": "invalid_matchmaking_request"})
+            self.assertEqual(
+                self.call("north", "POST", path, vault | {"destination": "unknown"}, status=400),
+                {"error": "invalid_matchmaking_request"},
+            )
             north = self.call("north", "POST", path, vault)
             west = self.call("west", "POST", path, annex)
             south = self.call("south", "POST", path, annex | {"require_ready": False})
@@ -881,8 +927,9 @@ class PartyTest(unittest.TestCase):
             self.assertEqual((proposal["status"], proposal["destination"]), ("confirming", "lab-vault"))
             self.assertEqual(self.call("north", "GET", path), proposal)
             self.assertEqual(self.call("south", "GET", path), south)
-            self.assertEqual(self.call("west", "POST", path, annex, status=409),
-                             {"error": "match_proposal_destination_locked"})
+            self.assertEqual(
+                self.call("west", "POST", path, annex, status=409), {"error": "match_proposal_destination_locked"}
+            )
             ready = {"action": "ready", "proposal_id": proposal["proposal_id"]}
             self.assertEqual(self.call("north", "POST", path, ready), proposal | {"confirmed": True})
 
@@ -896,8 +943,9 @@ class PartyTest(unittest.TestCase):
             for z in (3, 4):
                 self.command("north", "move", [0, 0, z])
             before = self.world("north")
-            self.assertEqual(self.command("north", "party_travel", "annex-gate", status=409),
-                             {"error": "match_destination_required"})
+            self.assertEqual(
+                self.command("north", "party_travel", "annex-gate", status=409), {"error": "match_destination_required"}
+            )
             self.assertEqual(self.world("north"), before)
             opened = self.command("north", "party_travel", "study-gate")
             joined = self.command("west", "party_travel", "vault-gate")
@@ -923,8 +971,9 @@ class PartyTest(unittest.TestCase):
             status, session = request(self.port, "POST", "/session", TEST_KEY)
             self.assertEqual(status, 201)
             self.tokens["north2"] = session["token"]
-            status, _ = request(self.port, "POST", "/world/enter", self.tokens["north2"],
-                                {"character_id": second_role, "locale": "EN"})
+            status, _ = request(
+                self.port, "POST", "/world/enter", self.tokens["north2"], {"character_id": second_role, "locale": "EN"}
+            )
             self.assertEqual(status, 200)
             self.call("north2", "POST", path, annex)
             status, session = request(self.port, "POST", "/session", TEST_KEY)
@@ -932,8 +981,7 @@ class PartyTest(unittest.TestCase):
             self.tokens["north"] = session["token"]
             self.enter("north")
             repeated = self.call("north", "POST", path, annex)
-            self.assertEqual((repeated["status"], repeated["expires_at"]),
-                             (first["status"], first["expires_at"]))
+            self.assertEqual((repeated["status"], repeated["expires_at"]), (first["status"], first["expires_at"]))
             proposal = self.call("south", "POST", path, annex)
             self.assertEqual(proposal["status"], "confirming")
             north_status = self.call("north", "GET", path)
@@ -971,8 +1019,7 @@ class PartyTest(unittest.TestCase):
                     WHEN NEW.character_id = {self.roles["west"]}
                     BEGIN INSERT INTO match_commit_failure VALUES (-1); END;
                 """)
-            self.assertEqual(self.call("west", "POST", path, join, status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(self.call("west", "POST", path, join, status=503), {"error": "storage_unavailable"})
             self.assertEqual(self.call("north", "GET", path), waiting)
             self.assertEqual(self.call("west", "GET", path), {"status": "idle"})
             for name in ("north", "west"):
@@ -984,8 +1031,9 @@ class PartyTest(unittest.TestCase):
             matched = self.call("west", "POST", path, join)
             self.assertEqual(matched["status"], "grouped")
             self.assertEqual(matched["party"]["leader_id"], self.roles["north"])
-            self.assertEqual([member["id"] for member in matched["party"]["members"]],
-                             [self.roles["north"], self.roles["west"]])
+            self.assertEqual(
+                [member["id"] for member in matched["party"]["members"]], [self.roles["north"], self.roles["west"]]
+            )
             self.assertEqual(self.call("north", "GET", path), matched)
 
     def test_matchmaking_excludes_cancelled_expired_and_manually_grouped_roles(self):
@@ -1007,8 +1055,7 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.call("south", "GET", path), {"status": "idle"})
             self.assertEqual(self.call("north", "POST", path, join)["status"], "waiting")
             selected = self.call("south", "POST", path, join)["party"]
-            self.assertEqual({role["id"] for role in selected["members"]},
-                             {self.roles["north"], self.roles["south"]})
+            self.assertEqual({role["id"] for role in selected["members"]}, {self.roles["north"], self.roles["south"]})
 
     def test_matchmaking_excludes_own_account_and_matches_only_one_simultaneous_partner(self):
         path = "/world/matchmaking"
@@ -1022,7 +1069,11 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(status, 201, session)
             token = session["token"]
             status, entered = request(
-                self.port, "POST", "/world/enter", token, {"character_id": other_role, "locale": "EN"},
+                self.port,
+                "POST",
+                "/world/enter",
+                token,
+                {"character_id": other_role, "locale": "EN"},
             )
             self.assertEqual(status, 200, entered)
             status, other_waiting = request(self.port, "POST", path, token, join)
@@ -1072,16 +1123,18 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.call("north", "DELETE", "/session"), {"status": "signed_out"})
             self.call("north", "GET", path, status=401)
             self.assertEqual(self.call("west", "GET", path), {"status": "idle"})
-            self.assertEqual(self.call("west", "POST", path, ready, status=409),
-                             {"error": "match_proposal_unavailable"})
+            self.assertEqual(
+                self.call("west", "POST", path, ready, status=409), {"error": "match_proposal_unavailable"}
+            )
             self.assertEqual(self.call("south", "GET", path), waiting)
             status, new_session = request(self.port, "POST", "/session", ACCOUNTS["north"])
             self.assertEqual(status, 201, new_session)
             self.tokens["north"] = new_session["token"]
             self.enter("north")
             self.assertEqual(self.call("north", "GET", path), {"status": "idle"})
-            self.assertEqual(self.call("north", "POST", path, ready, status=409),
-                             {"error": "match_proposal_unavailable"})
+            self.assertEqual(
+                self.call("north", "POST", path, ready, status=409), {"error": "match_proposal_unavailable"}
+            )
             with closing(sqlite3.connect(self.database)) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 0)
 
@@ -1096,8 +1149,9 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(grouped["status"], "grouped")
             self.assertEqual(grouped["party"]["leader_id"], self.roles["south"])
             self.assertEqual(self.call("west", "GET", path), grouped)
-            self.assertCountEqual([member["id"] for member in grouped["party"]["members"]],
-                                  [self.roles["west"], self.roles["south"]])
+            self.assertCountEqual(
+                [member["id"] for member in grouped["party"]["members"]], [self.roles["west"], self.roles["south"]]
+            )
 
     def test_explicit_signout_removes_waiting_role_before_the_next_match(self):
         """Exclude an unmatched role from later immediate matchmaking after sign-out."""
@@ -1144,8 +1198,9 @@ class PartyTest(unittest.TestCase):
             self.call("north", "POST", path, join)
             next_offer = self.call("west", "POST", path, join)
             self.assertNotEqual(next_offer["proposal_id"], offered["proposal_id"])
-            self.assertEqual(self.call("west", "POST", path, ready, status=409),
-                             {"error": "match_proposal_unavailable"})
+            self.assertEqual(
+                self.call("west", "POST", path, ready, status=409), {"error": "match_proposal_unavailable"}
+            )
             self.assertEqual(self.call("north", "GET", path), next_offer)
             self.assertEqual(self.call("west", "GET", path), next_offer)
             ready = {"action": "ready", "proposal_id": next_offer["proposal_id"]}
@@ -1175,8 +1230,7 @@ class PartyTest(unittest.TestCase):
             second = self.call("west", "POST", path, join)
             self.assertNotEqual(second["proposal_id"], first["proposal_id"])
             self.call("north", "POST", path, stale, status=409)
-            self.call("north", "POST", path,
-                      {"action": "cancel", "proposal_id": first["proposal_id"]}, status=409)
+            self.call("north", "POST", path, {"action": "cancel", "proposal_id": first["proposal_id"]}, status=409)
             self.call("west", "POST", path, {"action": "cancel"}, status=409)
             self.assertEqual(self.call("north", "GET", path), second)
             cancel = {"action": "cancel", "proposal_id": second["proposal_id"]}
@@ -1197,15 +1251,17 @@ class PartyTest(unittest.TestCase):
             self.assertTrue(self.call("north", "POST", path, stale)["confirmed"])
 
             self.now = first["expires_at"]
-            self.assertEqual(self.call("west", "POST", path, stale, status=409),
-                             {"error": "match_proposal_unavailable"})
+            self.assertEqual(
+                self.call("west", "POST", path, stale, status=409), {"error": "match_proposal_unavailable"}
+            )
             self.assertEqual(self.call("north", "GET", path), {"status": "expired"})
             self.assertEqual(self.call("west", "GET", path), {"status": "expired"})
 
             alternate = self.call("west", "POST", "/characters", {"name": "west2"}, status=201)["id"]
             self.call("west", "POST", "/world/enter", {"character_id": alternate, "locale": "EN"})
-            self.assertEqual(self.call("west", "POST", path, cancel, status=409),
-                             {"error": "match_proposal_unavailable"})
+            self.assertEqual(
+                self.call("west", "POST", path, cancel, status=409), {"error": "match_proposal_unavailable"}
+            )
             self.enter("west")
             self.assertEqual(self.call("west", "POST", path, cancel), {"status": "idle"})
             self.assertEqual(self.call("north", "GET", path), {"status": "idle"})
@@ -1227,8 +1283,9 @@ class PartyTest(unittest.TestCase):
             grouped = self.call("west", "POST", path, ready)
             self.assertEqual(grouped["status"], "grouped")
             self.assertEqual(self.call("south", "GET", path), grouped)
-            self.assertCountEqual([member["id"] for member in grouped["party"]["members"]],
-                                  [self.roles["west"], self.roles["south"]])
+            self.assertCountEqual(
+                [member["id"] for member in grouped["party"]["members"]], [self.roles["west"], self.roles["south"]]
+            )
             self.call("west", "POST", path, ready, status=409)
             self.assertEqual(self.call("north", "GET", path), {"status": "idle"})
             with closing(sqlite3.connect(self.database)) as database:
@@ -1324,9 +1381,12 @@ class PartyTest(unittest.TestCase):
                     self.assertEqual(party_rows, [])
                 else:
                     self.assertEqual(party_rows, [(expected_party["id"],)])
-                    instances = database.execute("""
+                    instances = database.execute(
+                        """
                         SELECT id FROM party_instances WHERE party_id = ? AND status = 'active'
-                    """, (expected_party["id"],)).fetchall()
+                    """,
+                        (expected_party["id"],),
+                    ).fetchall()
                     self.assertEqual(instances, [])
 
             if expected_party is not None:
@@ -1335,7 +1395,8 @@ class PartyTest(unittest.TestCase):
                 self.assertEqual(joined, opened)
                 with closing(sqlite3.connect(self.database)) as database:
                     instances = database.execute(
-                        "SELECT id FROM party_instances WHERE party_id = ?", (expected_party["id"],),
+                        "SELECT id FROM party_instances WHERE party_id = ?",
+                        (expected_party["id"],),
                     ).fetchall()
                     self.assertEqual(instances, [(opened["id"],)])
 
@@ -1354,8 +1415,10 @@ class PartyTest(unittest.TestCase):
                     expires_at INTEGER NOT NULL
                 )
             """)
-            database.execute("INSERT INTO party_match_queue (character_id, expires_at) VALUES (?, ?)",
-                             (self.roles["north"], self.now + 60))
+            database.execute(
+                "INSERT INTO party_match_queue (character_id, expires_at) VALUES (?, ?)",
+                (self.roles["north"], self.now + 60),
+            )
         with self.serve():
             self.enter("north")
             self.enter("west")
@@ -1363,9 +1426,11 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.call("north", "POST", path, join)["status"], "waiting")
             self.assertEqual(self.call("west", "POST", path, join)["status"], "grouped")
             with closing(sqlite3.connect(self.database)) as database:
-                self.assertIsNone(database.execute(
-                    "SELECT name FROM sqlite_schema WHERE name = 'party_match_queue'",
-                ).fetchone())
+                self.assertIsNone(
+                    database.execute(
+                        "SELECT name FROM sqlite_schema WHERE name = 'party_match_queue'",
+                    ).fetchone()
+                )
 
     def test_invite_decline_join_transfer_and_expire_after_restart(self):
         with self.serve():
@@ -1403,8 +1468,9 @@ class PartyTest(unittest.TestCase):
             self.now = invite["expires_at"]
             self.assertEqual(self.party("west")["outgoing_invitations"], [])
             self.assertEqual(self.party("south")["invitations"], [])
-            self.assertEqual(self.act("west", "cancel_invite", invite["id"], status=409),
-                             {"error": "invitation_not_pending"})
+            self.assertEqual(
+                self.act("west", "cancel_invite", invite["id"], status=409), {"error": "invitation_not_pending"}
+            )
             self.act("south", "accept", invite["id"], status=409)
             self.assertIsNone(self.leave("west", party_id)["party"])
             new_party = self.act("west", "invite", self.roles["south"])["party"]
@@ -1431,8 +1497,13 @@ class PartyTest(unittest.TestCase):
                 original_revision = database.execute(revision_query, (party_id,)).fetchone()
 
             def transfer(actor, target, status=200, membership=None):
-                return self.act(actor, "transfer_leadership", self.roles[target], status=status,
-                                membership_id=membership if membership is not None else memberships[actor])
+                return self.act(
+                    actor,
+                    "transfer_leadership",
+                    self.roles[target],
+                    status=status,
+                    membership_id=membership if membership is not None else memberships[actor],
+                )
 
             self.assertEqual(transfer("west", "north", 403), {"error": "leader_required"})
             self.assertEqual(transfer("north", "west", 409, "0" * 32), {"error": "party_changed"})
@@ -1450,8 +1521,9 @@ class PartyTest(unittest.TestCase):
                         self.assertEqual(self.party("west")["rally"], rally)
                         self.assertEqual(self.party("south")["invitations"], [invitation])
                         with closing(sqlite3.connect(self.database)) as database:
-                            self.assertEqual(database.execute(revision_query, (party_id,)).fetchone(),
-                                             original_revision)
+                            self.assertEqual(
+                                database.execute(revision_query, (party_id,)).fetchone(), original_revision
+                            )
                     finally:
                         with closing(sqlite3.connect(self.database)) as database, database:
                             database.execute("DROP TRIGGER skip_leadership")
@@ -1484,10 +1556,16 @@ class PartyTest(unittest.TestCase):
             position = self.command("north", "move", [1, 0, 0])["position"]
             stationary = self.world("west")
             first = self.act("north", "rally")["rally"]
-            self.assertEqual(first, {
-                "leader_id": self.roles["north"], "scene": "lab-entry", "instance_id": None,
-                "position": position, "expires_at": self.now + 30,
-            })
+            self.assertEqual(
+                first,
+                {
+                    "leader_id": self.roles["north"],
+                    "scene": "lab-entry",
+                    "instance_id": None,
+                    "position": position,
+                    "expires_at": self.now + 30,
+                },
+            )
             self.assertEqual(self.party("west")["rally"], first)
             self.assertEqual(self.world("west"), stationary)
             self.assertNotIn("rally", self.party("south"))
@@ -1567,11 +1645,11 @@ class PartyTest(unittest.TestCase):
                 self.enter(name)
             created = self.act("north", "invite", self.roles["west"])["party"]
             party_id = created["id"]
-            invitation, = self.party("west")["invitations"]
+            (invitation,) = self.party("west")["invitations"]
             first = self.act("west", "accept", invitation["id"])
             self.leave("west", party_id)
 
-            pending, = self.act("west", "apply_to_join", party_id)["join_requests"]
+            (pending,) = self.act("west", "apply_to_join", party_id)["join_requests"]
             self.assertEqual(pending["applicant_id"], self.roles["west"])
             self.assertEqual(pending["party_id"], party_id)
             self.assertEqual(self.act("west", "apply_to_join", party_id)["join_requests"], [pending])
@@ -1588,15 +1666,15 @@ class PartyTest(unittest.TestCase):
             self.now = pending["expires_at"]
             self.act("north", "accept_join_request", pending["id"], status=409)
             self.assertNotIn("join_requests", self.party("west"))
-            declined, = self.act("west", "apply_to_join", party_id)["join_requests"]
+            (declined,) = self.act("west", "apply_to_join", party_id)["join_requests"]
             self.assertNotEqual(declined["id"], pending["id"])
             self.act("north", "decline_join_request", declined["id"])
             self.assertIsNone(self.party("west")["party"])
-            renewed, = self.act("west", "apply_to_join", party_id)["join_requests"]
+            (renewed,) = self.act("west", "apply_to_join", party_id)["join_requests"]
             self.act("north", "accept_join_request", declined["id"], status=409)
             self.assertEqual(self.party("west")["join_requests"], [renewed])
             self.act("north", "invite", self.roles["west"])
-            parallel_invite, = self.party("west")["invitations"]
+            (parallel_invite,) = self.party("west")["invitations"]
             joined = self.act("north", "accept_join_request", renewed["id"])["party"]
             self.assertEqual(joined, first["party"])
             self.act("west", "accept", parallel_invite["id"], status=409)
@@ -1617,12 +1695,12 @@ class PartyTest(unittest.TestCase):
             for name in ACCOUNTS:
                 self.enter(name)
             party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
-            invitation, = self.party("west")["invitations"]
-            original_request, = self.act("west", "apply_to_join", party_id)["join_requests"]
+            (invitation,) = self.party("west")["invitations"]
+            (original_request,) = self.act("west", "apply_to_join", party_id)["join_requests"]
             self.act("west", "accept", invitation["id"])
             self.act("north", "accept_join_request", original_request["id"], status=409)
             self.assertNotIn("join_requests", self.party("north"))
-            pending, = self.act("south", "apply_to_join", party_id)["join_requests"]
+            (pending,) = self.act("south", "apply_to_join", party_id)["join_requests"]
             self.assertNotIn("join_requests", self.party("west"))
             self.act("west", "decline_join_request", pending["id"], status=409)
             self.leave("north", party_id)
@@ -1643,19 +1721,38 @@ class PartyTest(unittest.TestCase):
                 self.enter(name)
             north = self.act("north", "invite", self.roles["west"])["party"]
             south = self.act("south", "invite", self.roles["west"])["party"]
-            competing = next(invite for invite in self.party("west")["invitations"]
-                             if invite["party_id"] == south["id"])
-            pending, = self.act("west", "apply_to_join", north["id"])["join_requests"]
-            self.assertEqual(self.act("south", "accept_join_request", pending["id"], status=409),
-                             {"error": "join_request_not_pending"})
+            competing = next(
+                invite for invite in self.party("west")["invitations"] if invite["party_id"] == south["id"]
+            )
+            (pending,) = self.act("west", "apply_to_join", north["id"])["join_requests"]
+            self.assertEqual(
+                self.act("south", "accept_join_request", pending["id"], status=409),
+                {"error": "join_request_not_pending"},
+            )
             self.assertEqual(self.party("north")["join_requests"], [pending])
             application, invited = together(
-                lambda: request(self.port, "POST", "/world/party", self.tokens["north"], {
-                    "character_id": self.roles["north"], "action": "accept_join_request", "target": pending["id"],
-                }),
-                lambda: request(self.port, "POST", "/world/party", self.tokens["west"], {
-                    "character_id": self.roles["west"], "action": "accept", "target": competing["id"],
-                }),
+                lambda: request(
+                    self.port,
+                    "POST",
+                    "/world/party",
+                    self.tokens["north"],
+                    {
+                        "character_id": self.roles["north"],
+                        "action": "accept_join_request",
+                        "target": pending["id"],
+                    },
+                ),
+                lambda: request(
+                    self.port,
+                    "POST",
+                    "/world/party",
+                    self.tokens["west"],
+                    {
+                        "character_id": self.roles["west"],
+                        "action": "accept",
+                        "target": competing["id"],
+                    },
+                ),
             )
             self.assertEqual(sorted([application[0], invited[0]]), [200, 409])
             accepted = application[1]["party"] if application[0] == 200 else invited[1]["party"]
@@ -1680,14 +1777,22 @@ class PartyTest(unittest.TestCase):
                 lambda: self.act("south", "invite", self.roles["west"])["party"],
             )
             invitations = {invite["party_id"]: invite["id"] for invite in self.party("west")["invitations"]}
-            answers = together(*(
-                lambda group=group: request(
-                    self.port, "POST", "/world/party", self.tokens["west"], {
-                        "character_id": self.roles["west"], "action": "accept", "target": invitations[group["id"]],
-                    },
+            answers = together(
+                *(
+                    lambda group=group: request(
+                        self.port,
+                        "POST",
+                        "/world/party",
+                        self.tokens["west"],
+                        {
+                            "character_id": self.roles["west"],
+                            "action": "accept",
+                            "target": invitations[group["id"]],
+                        },
+                    )
+                    for group in (north, south)
                 )
-                for group in (north, south)
-            ))
+            )
             self.assertEqual(sorted(status for status, _ in answers), [200, 409])
             membership = self.party("west")
             self.assertEqual(membership["invitations"], [])
@@ -1706,13 +1811,16 @@ class PartyTest(unittest.TestCase):
             pending = {invitation["party_id"]: invitation for invitation in self.party("west")["invitations"]}
             revoked, competing = pending[north["id"]], pending[south["id"]]
 
-            self.assertEqual(self.act("south", "cancel_invite", revoked["id"], status=409),
-                             {"error": "invitation_not_pending"})
-            self.assertEqual(self.act("west", "cancel_invite", revoked["id"], status=409),
-                             {"error": "leader_required"})
-            self.assertEqual(self.party("north")["outgoing_invitations"], [
-                {"id": revoked["id"], "invitee_id": self.roles["west"], "expires_at": revoked["expires_at"]},
-            ])
+            self.assertEqual(
+                self.act("south", "cancel_invite", revoked["id"], status=409), {"error": "invitation_not_pending"}
+            )
+            self.assertEqual(self.act("west", "cancel_invite", revoked["id"], status=409), {"error": "leader_required"})
+            self.assertEqual(
+                self.party("north")["outgoing_invitations"],
+                [
+                    {"id": revoked["id"], "invitee_id": self.roles["west"], "expires_at": revoked["expires_at"]},
+                ],
+            )
             response = self.act("north", "cancel_invite", revoked["id"])
             self.assertEqual((response["party"], response["outgoing_invitations"]), (north, []))
             self.assertEqual(self.party("west")["invitations"], [competing])
@@ -1723,15 +1831,16 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.party("west")["invitations"], [competing])
             self.assertEqual(self.party("north")["outgoing_invitations"], [])
 
-            renewed, = self.act("north", "invite", self.roles["west"])["outgoing_invitations"]
+            (renewed,) = self.act("north", "invite", self.roles["west"])["outgoing_invitations"]
             self.assertNotEqual(renewed["id"], revoked["id"])
-            self.assertEqual(self.act("north", "cancel_invite", revoked["id"], status=409),
-                             {"error": "invitation_not_pending"})
-            self.assertEqual(self.act("west", "accept", revoked["id"], status=409),
-                             {"error": "invitation_not_pending"})
+            self.assertEqual(
+                self.act("north", "cancel_invite", revoked["id"], status=409), {"error": "invitation_not_pending"}
+            )
+            self.assertEqual(self.act("west", "accept", revoked["id"], status=409), {"error": "invitation_not_pending"})
             self.assertEqual(self.party("north")["outgoing_invitations"], [renewed])
-            self.assertEqual({invite["id"] for invite in self.party("west")["invitations"]},
-                             {competing["id"], renewed["id"]})
+            self.assertEqual(
+                {invite["id"] for invite in self.party("west")["invitations"]}, {competing["id"], renewed["id"]}
+            )
             joined = self.act("west", "accept", renewed["id"])
             self.assertEqual(joined["party"]["id"], north["id"])
             self.assertEqual(self.party("north")["outgoing_invitations"], [])
@@ -1743,14 +1852,30 @@ class PartyTest(unittest.TestCase):
             self.enter("north")
             self.enter("west")
             party = self.act("north", "invite", self.roles["west"])["party"]
-            invitation, = self.party("west")["invitations"]
+            (invitation,) = self.party("west")["invitations"]
             cancelled, accepted = together(
-                lambda: request(self.port, "POST", "/world/party", self.tokens["north"], {
-                    "character_id": self.roles["north"], "action": "cancel_invite", "target": invitation["id"],
-                }),
-                lambda: request(self.port, "POST", "/world/party", self.tokens["west"], {
-                    "character_id": self.roles["west"], "action": "accept", "target": invitation["id"],
-                }),
+                lambda: request(
+                    self.port,
+                    "POST",
+                    "/world/party",
+                    self.tokens["north"],
+                    {
+                        "character_id": self.roles["north"],
+                        "action": "cancel_invite",
+                        "target": invitation["id"],
+                    },
+                ),
+                lambda: request(
+                    self.port,
+                    "POST",
+                    "/world/party",
+                    self.tokens["west"],
+                    {
+                        "character_id": self.roles["west"],
+                        "action": "accept",
+                        "target": invitation["id"],
+                    },
+                ),
             )
             self.assertEqual(sorted([cancelled[0], accepted[0]]), [200, 409])
             rejected = accepted if cancelled[0] == 200 else cancelled
@@ -1803,12 +1928,22 @@ class PartyTest(unittest.TestCase):
             self.enter("west")
             for body in ({"action": []}, {"action": "invite"}, {"action": "invite", "target": True}):
                 with self.subTest(body=body):
-                    self.call("north", "POST", "/world/party", {"character_id": self.roles["north"], **body}, status=400)
+                    self.call(
+                        "north", "POST", "/world/party", {"character_id": self.roles["north"], **body}, status=400
+                    )
             self.act("north", "invite", self.roles["north"], status=409)
             self.act("north", "invite", 123456, status=404)
-            self.call("north", "POST", "/world/party", {
-                "character_id": self.roles["west"], "action": "invite", "target": self.roles["west"],
-            }, status=409)
+            self.call(
+                "north",
+                "POST",
+                "/world/party",
+                {
+                    "character_id": self.roles["west"],
+                    "action": "invite",
+                    "target": self.roles["west"],
+                },
+                status=409,
+            )
             self.assertEqual(self.party("north"), {"party": None, "invitations": []})
             self.assertEqual(self.party("west"), {"party": None, "invitations": []})
 
@@ -1842,14 +1977,12 @@ class PartyTest(unittest.TestCase):
             claimed = self.command("west", "turn_in", "annex-survey", request_id="annex-reward")
             self.assertEqual((claimed["xp"], claimed["coins"]), (3, 7))
             self.assertEqual(self.command("west", "turn_in", "annex-survey", request_id="annex-reward"), claimed)
-            self.assertEqual(self.command("west", "turn_in", "annex-survey", status=409),
-                             {"error": "quest_not_active"})
+            self.assertEqual(self.command("west", "turn_in", "annex-survey", status=409), {"error": "quest_not_active"})
             self.assertEqual(self.world("west"), claimed)
 
     def test_annex_survey_does_not_advance_ineligible_group_members(self):
         """Keep earlier, absent, and distant roles on their own objectives."""
-        for condition, progress in (("earlier", [0, 0]), ("left", [1, 0]),
-                                    ("separate", [1, 0]), ("distant", [1, 0])):
+        for condition, progress in (("earlier", [0, 0]), ("left", [1, 0]), ("separate", [1, 0]), ("distant", [1, 0])):
             with self.subTest(condition=condition):
                 self.database = self.database.with_name(f"party-{condition}.sqlite3")
                 self.roles.clear()
@@ -1858,8 +1991,9 @@ class PartyTest(unittest.TestCase):
                     self.assertIn("annex-coordinator", [npc["id"] for npc in self.world("north")["npcs"]])
                     earlier = self.world("west")
                     self.assertNotIn("annex-coordinator", [npc["id"] for npc in earlier["npcs"]])
-                    self.assertEqual(self.command("west", "talk", "annex-coordinator", status=404),
-                                     {"error": "npc_not_found"})
+                    self.assertEqual(
+                        self.command("west", "talk", "annex-coordinator", status=404), {"error": "npc_not_found"}
+                    )
                     self.assertEqual(self.world("west"), earlier)
                     if condition != "earlier":
                         self.command("west", "talk", "annex-surveyor")
@@ -1886,9 +2020,14 @@ class PartyTest(unittest.TestCase):
     def test_annex_survey_projects_only_the_current_shared_objective(self):
         """Show the actionable report to each eligible role across membership changes."""
         quest = "annex-survey"
-        objectives = [{
-            "quest": quest, "action": "talk", "target": "annex-coordinator", "position": [0, 0, 2],
-        }]
+        objectives = [
+            {
+                "quest": quest,
+                "action": "talk",
+                "target": "annex-coordinator",
+                "position": [0, 0, 2],
+            }
+        ]
         with self.serve():
             party_id, instance_id = self.begin_annex_survey()
             north, west = self.world("north"), self.world("west")
@@ -1917,7 +2056,7 @@ class PartyTest(unittest.TestCase):
                 restored = self.enter(player)["campaign"]
                 self.assertEqual(restored["instance"]["id"], instance_id)
                 self.assertEqual(restored.get("shared_objectives"), objectives)
-            objective, = objectives
+            (objective,) = objectives
             report = self.command("west", objective["action"], objective["target"])
             for state in (report, self.world("north")):
                 self.assertEqual(state["quests"][quest]["progress"], [1, 1])
@@ -1934,34 +2073,43 @@ class PartyTest(unittest.TestCase):
             for player in ("north", "west"):
                 self.enter(player)
                 self.command(player, "talk", "lab-guide")
-                self.assertEqual(self.command(player, "accept", quest, status=409),
-                                 {"error": "quest_window_closed"})
+                self.assertEqual(self.command(player, "accept", quest, status=409), {"error": "quest_window_closed"})
             old_move = self.command("north", "move", [1, 0, 0], request_id="move-before-window")
             self.now = opening
             for player in ("north", "west"):
                 accepted = self.command(player, "accept", quest)
-                self.assertEqual(accepted["quests"][quest], {
-                    "status": "active", "progress": [0], "deadline": closing, "remaining": 420,
-                })
-                self.assertEqual(self.command(player, "accept", quest, status=409),
-                                 {"error": "quest_already_taken"})
+                self.assertEqual(
+                    accepted["quests"][quest],
+                    {
+                        "status": "active",
+                        "progress": [0],
+                        "deadline": closing,
+                        "remaining": 420,
+                    },
+                )
+                self.assertEqual(self.command(player, "accept", quest, status=409), {"error": "quest_already_taken"})
                 self.command(player, "talk", "lab-guide")
             self.now = closing - 1
             for player in ("north", "west"):
                 self.assertEqual(self.world(player)["quests"][quest]["remaining"], 1)
             claimed = self.command("north", "turn_in", quest, request_id="station-reward")
             self.assertEqual((claimed["xp"], claimed["coins"]), (4, 6))
-            self.assertEqual(self.command("north", "accept", quest, status=409),
-                             {"error": "quest_already_taken"})
+            self.assertEqual(self.command("north", "accept", quest, status=409), {"error": "quest_already_taken"})
             self.assertEqual(self.command("north", "turn_in", quest, status=409), {"error": "quest_not_active"})
 
         self.now = closing
         with self.serve():
             self.assertEqual(self.enter("north")["campaign"], claimed)
             expired = self.enter("west")["campaign"]
-            self.assertEqual(expired["quests"][quest], {
-                "status": "expired", "progress": [1], "deadline": closing, "remaining": 0,
-            })
+            self.assertEqual(
+                expired["quests"][quest],
+                {
+                    "status": "expired",
+                    "progress": [1],
+                    "deadline": closing,
+                    "remaining": 0,
+                },
+            )
             self.assertEqual((expired["xp"], expired["coins"]), (0, 5))
             self.assertEqual(self.command("west", "turn_in", quest, status=409), {"error": "quest_not_active"})
             self.assertEqual(self.command("west", "accept", quest, status=409), {"error": "quest_window_closed"})
@@ -1972,11 +2120,16 @@ class PartyTest(unittest.TestCase):
             self.now = opening + day
             for player in ("north", "west"):
                 reopened = self.command(player, "accept", quest)
-                self.assertEqual(reopened["quests"][quest], {
-                    "status": "active", "progress": [0], "deadline": closing + day, "remaining": 420,
-                })
-                self.assertEqual(self.command(player, "accept", quest, status=409),
-                                 {"error": "quest_already_taken"})
+                self.assertEqual(
+                    reopened["quests"][quest],
+                    {
+                        "status": "active",
+                        "progress": [0],
+                        "deadline": closing + day,
+                        "remaining": 420,
+                    },
+                )
+                self.assertEqual(self.command(player, "accept", quest, status=409), {"error": "quest_already_taken"})
             self.command("north", "talk", "lab-guide")
             next_reward = self.command("north", "turn_in", quest, request_id="station-reward-next-day")
             self.assertEqual((next_reward["xp"], next_reward["coins"]), (8, 7))
@@ -1987,7 +2140,8 @@ class PartyTest(unittest.TestCase):
             party_id = self.join_party("north", "west")
             for player, error in (("west", "leader_required"), ("south", "party_required")):
                 self.assertEqual(
-                    self.command(player, "party_travel", "annex-gate", status=409)["error"], error,
+                    self.command(player, "party_travel", "annex-gate", status=409)["error"],
+                    error,
                 )
             north = self.command("north", "party_travel", "annex-gate")
             west = self.command("west", "party_travel", "annex-gate")
@@ -2008,7 +2162,11 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(victory["instance"]["status"], "cleared")
             self.assertEqual(victory["xp"], 1)
             denied = self.command(
-                "west", "use_skill", "annex-guard", skill="strike", state_version=before["state_version"],
+                "west",
+                "use_skill",
+                "annex-guard",
+                skill="strike",
+                state_version=before["state_version"],
                 status=409,
             )
             self.assertEqual(denied["error"], "stale_world_state")
@@ -2035,8 +2193,7 @@ class PartyTest(unittest.TestCase):
             self.reach_annex("north", "west", "south")
             party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
             self.act("south", "invite", self.roles["west"])
-            invitation = next(invite for invite in self.party("west")["invitations"]
-                              if invite["party_id"] == party_id)
+            invitation = next(invite for invite in self.party("west")["invitations"] if invite["party_id"] == party_id)
             self.act("west", "accept", invitation["id"])
             first = self.command("north", "party_travel", "annex-gate")["instance"]
             self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"]["id"], first["id"])
@@ -2060,9 +2217,12 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.world("west")["party_companions"], visible)
             self.command("west", "claim_companion", companion)
             self.command("west", "summon_companion", companion)
-            self.assertEqual(self.world("north")["party_companions"], [
-                {"owner_id": self.roles["west"], "companion_id": companion, "active": True},
-            ])
+            self.assertEqual(
+                self.world("north")["party_companions"],
+                [
+                    {"owner_id": self.roles["west"], "companion_id": companion, "active": True},
+                ],
+            )
             self.leave("north", party_id)
             self.assertNotIn("party_companions", self.world("west"))
             self.assertNotIn("party_companions", self.world("north"))
@@ -2075,10 +2235,13 @@ class PartyTest(unittest.TestCase):
             self.command("north", "claim_companion", scout)
             self.command("north", "summon_companion", scout)
             with closing(sqlite3.connect(self.database)) as database, database:
-                database.execute("""
+                database.execute(
+                    """
                     UPDATE campaign_state SET state = json_set(state, '$.companion_rank', 2)
                     WHERE character_id = ?
-                """, (self.roles["north"],))
+                """,
+                    (self.roles["north"],),
+                )
             self.assertEqual(self.world("north")["companion_progress"], {"rank": 2, "gather_reach": 2})
             visible = self.world("west")["party_companions"]
 
@@ -2090,8 +2253,9 @@ class PartyTest(unittest.TestCase):
             self.assertFalse(restored["companion"]["active"])
             self.assertEqual(restored["companion_progress"], {"rank": 2, "gather_reach": 1})
             self.assertNotIn("party_companions", self.world("west"))
-            self.assertEqual(self.command("north", "summon_companion", scout, status=409),
-                             {"error": "companion_scene_unavailable"})
+            self.assertEqual(
+                self.command("north", "summon_companion", scout, status=409), {"error": "companion_scene_unavailable"}
+            )
             self.command("north", "travel", "annex-exit")
             active = self.command("north", "summon_companion", scout)
             self.assertEqual(active["companion_progress"], {"rank": 2, "gather_reach": 2})
@@ -2144,9 +2308,13 @@ class PartyTest(unittest.TestCase):
                 self.act("west", "accept", invitation)
                 self.command("west", "party_travel", "annex-gate")
 
-            self.assertNotIn("party_companions", self.read_during_presence_change(
-                sign_out_then_join, change_after_sample=True,
-            ))
+            self.assertNotIn(
+                "party_companions",
+                self.read_during_presence_change(
+                    sign_out_then_join,
+                    change_after_sample=True,
+                ),
+            )
             self.assertNotIn("party_companions", self.world("west"))
 
     def read_during_presence_change(self, transition, *, change_after_sample=False):
@@ -2183,8 +2351,7 @@ class PartyTest(unittest.TestCase):
             self.reach_annex("north", "west", "south")
             party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
             self.act("south", "invite", self.roles["west"])
-            invitation = next(invite for invite in self.party("west")["invitations"]
-                              if invite["party_id"] == party_id)
+            invitation = next(invite for invite in self.party("west")["invitations"] if invite["party_id"] == party_id)
             self.act("west", "accept", invitation["id"])
             shared = self.command("north", "party_travel", "annex-gate")["instance"]
             self.command("west", "party_travel", "annex-gate")
@@ -2197,7 +2364,7 @@ class PartyTest(unittest.TestCase):
             hit = self.command("north", "use_skill", "annex-scout", skill="strike")
             self.assertNotIn("party_loot", hit)
             victory = self.command("north", "use_skill", "annex-scout", skill="strike", request_id="scout-victory")
-            drop, = victory["party_loot"]
+            (drop,) = victory["party_loot"]
             self.assertEqual((drop["item"], drop["position"]), ("fiber", [3, 0, 2]))
             self.assertEqual((victory["xp"], victory["items"]), (starting_xp + 1, before["north"]))
             self.assertEqual(self.world("west")["party_loot"], [drop])
@@ -2209,8 +2376,9 @@ class PartyTest(unittest.TestCase):
             denied = self.command("west", "pick_party_loot", drop["id"], status=409)
             self.assertEqual(denied, {"error": "party_loot_out_of_range"})
             self.assertEqual(self.world("west")["party_loot"], [drop])
-            self.assertEqual(self.command("north", "use_skill", "annex-scout", skill="strike",
-                                          request_id="scout-victory"), victory)
+            self.assertEqual(
+                self.command("north", "use_skill", "annex-scout", skill="strike", request_id="scout-victory"), victory
+            )
             self.assertEqual(self.world("west")["party_loot"], [drop])
 
         with self.serve():
@@ -2220,17 +2388,23 @@ class PartyTest(unittest.TestCase):
             for step in approach:
                 self.command("west", "move", step)
             players = ("north", "west")
-            bodies = {name: {
-                "character_id": self.roles[name], "action": "pick_party_loot",
-                "target": drop["id"], "request_id": "shared-drop",
-            } for name in players}
-            outcomes = together(*(
-                lambda player=name: request(self.port, "POST", "/world/action", self.tokens[player], bodies[player])
+            bodies = {
+                name: {
+                    "character_id": self.roles[name],
+                    "action": "pick_party_loot",
+                    "target": drop["id"],
+                    "request_id": "shared-drop",
+                }
                 for name in players
-            ))
+            }
+            outcomes = together(
+                *(
+                    lambda player=name: request(self.port, "POST", "/world/action", self.tokens[player], bodies[player])
+                    for name in players
+                )
+            )
             self.assertEqual(sorted(status for status, _ in outcomes), [200, 404])
-            winner, receipt = next((name, result) for name, (status, result) in zip(players, outcomes)
-                                   if status == 200)
+            winner, receipt = next((name, result) for name, (status, result) in zip(players, outcomes) if status == 200)
             expected = before[winner] | {"fiber": before[winner].get("fiber", 0) + 1}
             self.assertEqual(receipt["campaign"]["items"], expected)
 
@@ -2280,8 +2454,10 @@ class PartyTest(unittest.TestCase):
                 waiting = self.enter(player)["campaign"]
                 self.assertEqual(waiting["instance"]["id"], instance_id)
                 self.assertEqual(waiting["monsters"], before[player]["monsters"])
-            self.assertEqual(self.command("west", "use_skill", scout["id"], skill="strike", status=404),
-                             {"error": "monster_not_found"})
+            self.assertEqual(
+                self.command("west", "use_skill", scout["id"], skill="strike", status=404),
+                {"error": "monster_not_found"},
+            )
             self.now += 1
             north, west = together(lambda: self.world("north"), lambda: self.world("west"))
             self.assertEqual(north["monsters"], west["monsters"])
@@ -2290,8 +2466,9 @@ class PartyTest(unittest.TestCase):
                 self.assertEqual(restored["state_version"], before[player]["state_version"] + 1)
                 for field in ("xp", "items", "quests"):
                     self.assertEqual(restored[field], before[player][field])
-            self.assertEqual(self.command("north", "use_skill", scout["id"], skill="strike", request_id="scout-first"),
-                             defeated)
+            self.assertEqual(
+                self.command("north", "use_skill", scout["id"], skill="strike", request_id="scout-first"), defeated
+            )
             self.assertEqual(self.enter("south")["campaign"]["monsters"], solo["monsters"])
 
             self.command("west", "skill_assign", {"slot": 1, "skill": "strike"})
@@ -2330,8 +2507,9 @@ class PartyTest(unittest.TestCase):
                 self.assertIsNone(returned["instance"])
                 self.assertEqual(returned["last_instance"], {"id": first["id"], "status": "timeout"})
                 with closing(sqlite3.connect(self.database)) as database:
-                    saved_status = database.execute("SELECT status FROM party_instances WHERE id = ?",
-                                                    (first["id"],)).fetchone()
+                    saved_status = database.execute(
+                        "SELECT status FROM party_instances WHERE id = ?", (first["id"],)
+                    ).fetchone()
                 self.assertEqual(saved_status, ("timeout",))
             fresh = self.command("north", "party_travel", "annex-gate")
             self.assertNotEqual(fresh["instance"]["id"], first["id"])
@@ -2344,8 +2522,9 @@ class PartyTest(unittest.TestCase):
             self.join_party("north", "west")
             old = self.command("north", "party_travel", "annex-gate")["instance"]
             with closing(sqlite3.connect(self.database)) as database, database:
-                database.execute("UPDATE party_instances SET monsters = ? WHERE id = ?",
-                                 ('{"annex-guard": 3}', old["id"]))
+                database.execute(
+                    "UPDATE party_instances SET monsters = ? WHERE id = ?", ('{"annex-guard": 3}', old["id"])
+                )
 
         with self.serve():
             self.enter("west")
@@ -2371,8 +2550,10 @@ class PartyTest(unittest.TestCase):
                     CREATE TRIGGER skip_shared_instance BEFORE INSERT ON party_instances
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.command("north", "party_travel", "annex-gate", request_id="open-annex", status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.command("north", "party_travel", "annex-gate", request_id="open-annex", status=503),
+                {"error": "storage_unavailable"},
+            )
             self.assertEqual({player: self.world(player) for player in before}, before)
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("DROP TRIGGER skip_shared_instance")
@@ -2409,8 +2590,9 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.world("west"), opened)
             old = opened["instance"]
             self.assertEqual(self.command("north", "party_travel", "annex-gate")["instance"], old)
-            self.act("west", "transfer_leadership", self.roles["north"],
-                     membership_id=self.party("west")["membership_id"])
+            self.act(
+                "west", "transfer_leadership", self.roles["north"], membership_id=self.party("west")["membership_id"]
+            )
             private = self.command("south", "travel", "annex-gate")["instance"]
             self.assertNotEqual(private["id"], old["id"])
             self.call("west", "DELETE", "/session")
@@ -2426,14 +2608,18 @@ class PartyTest(unittest.TestCase):
                 self.assertIsNone(returned["instance"])
                 self.assertEqual(returned["last_instance"], {"id": previous["id"], "status": "timeout"})
                 self.assertEqual(returned["position"], [0, 0, 5])
-            self.assertEqual(self.command("west", "party_travel", "annex-gate", request_id="old-annex", status=409),
-                             {"error": "stale_party_instance_entry"})
+            self.assertEqual(
+                self.command("west", "party_travel", "annex-gate", request_id="old-annex", status=409),
+                {"error": "stale_party_instance_entry"},
+            )
             self.assertIsNone(self.world("west")["instance"])
             admitted = self.command("west", "party_travel", "annex-gate", request_id="new-annex")
             self.assertEqual(admitted["instance"], new)
             self.assertEqual(self.command("west", "party_travel", "annex-gate", request_id="new-annex"), admitted)
-            self.assertEqual(self.command("west", "party_travel", "annex-gate", request_id="old-annex", status=409),
-                             {"error": "stale_party_instance_entry"})
+            self.assertEqual(
+                self.command("west", "party_travel", "annex-gate", request_id="old-annex", status=409),
+                {"error": "stale_party_instance_entry"},
+            )
             self.assertEqual(self.world("west"), admitted)
             self.assertEqual(self.world("north")["instance"], new)
 
@@ -2465,13 +2651,21 @@ class PartyTest(unittest.TestCase):
                 self.command(player, "party_travel", "annex-gate")
                 moved = self.command(player, "move", [1, 0, 0])
                 bodies[player] = {
-                    "character_id": self.roles[player], "action": "use_skill", "target": "annex-guard",
-                    "skill": "strike", "request_id": "final-hit", "state_version": moved["state_version"],
+                    "character_id": self.roles[player],
+                    "action": "use_skill",
+                    "target": "annex-guard",
+                    "skill": "strike",
+                    "request_id": "final-hit",
+                    "state_version": moved["state_version"],
                 }
-            outcomes = together(*(
-                lambda player=player: request(self.port, "POST", "/world/action", self.tokens[player], bodies[player])
-                for player in ("north", "west")
-            ))
+            outcomes = together(
+                *(
+                    lambda player=player: request(
+                        self.port, "POST", "/world/action", self.tokens[player], bodies[player]
+                    )
+                    for player in ("north", "west")
+                )
+            )
             self.assertEqual(sorted(status for status, _ in outcomes), [200, 409])
             self.assertIn((409, {"error": "stale_world_state"}), outcomes)
             north, west = [self.world(player) for player in ("north", "west")]
@@ -2487,7 +2681,10 @@ class PartyTest(unittest.TestCase):
             self.command("west", "party_travel", "annex-gate")
             membership = self.party("west")["membership_id"]
             request_body = {
-                "character_id": self.roles["west"], "action": "leave", "target": party_id, "membership_id": membership,
+                "character_id": self.roles["west"],
+                "action": "leave",
+                "target": party_id,
+                "membership_id": membership,
             }
             self.call("west", "POST", "/world/party", request_body)
             self.now = first["deadline"]
@@ -2517,8 +2714,9 @@ class PartyTest(unittest.TestCase):
             for player in ACCOUNTS:
                 self.enter(player)
                 self.assertEqual(self.party(player), before[player])
-            transferred = self.act("north", "transfer_leadership", self.roles["west"],
-                                   membership_id=before["north"]["membership_id"])
+            transferred = self.act(
+                "north", "transfer_leadership", self.roles["west"], membership_id=before["north"]["membership_id"]
+            )
             self.assertEqual(transferred["party"], {**before["north"]["party"], "leader_id": self.roles["west"]})
             self.assertEqual(transferred["membership_id"], before["north"]["membership_id"])
             self.assertEqual(self.party("west")["membership_id"], before["west"]["membership_id"])
@@ -2572,8 +2770,9 @@ class PartyTest(unittest.TestCase):
             target = {"role_id": self.roles["west"], "item": "tonic"}
             unavailable = {"error": "party_heal_target_unavailable"}
             self.assertEqual(self.command("north", action, target, status=409), unavailable)
-            self.assertEqual(self.command("north", action, target | {"role_id": self.roles["south"]}, status=409),
-                             unavailable)
+            self.assertEqual(
+                self.command("north", action, target | {"role_id": self.roles["south"]}, status=409), unavailable
+            )
             self.command("west", "travel", "annex-gate")
             self.assertEqual(self.command("north", action, target, status=409), unavailable)
             self.command("west", "travel", "annex-exit")
@@ -2587,15 +2786,17 @@ class PartyTest(unittest.TestCase):
                 self.command("west", "move", [x, 0, 0])
             before_sender, before_peer = self.world("north"), self.world("west")
             self.assertEqual(before_peer["health"], before_peer["max_health"] - 1)
-            self.assertEqual(self.command("north", action, target | {"item": "fiber"}, status=409),
-                             {"error": "item_not_usable"})
+            self.assertEqual(
+                self.command("north", action, target | {"item": "fiber"}, status=409), {"error": "item_not_usable"}
+            )
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("""
                     CREATE TRIGGER skip_party_heal_receipt BEFORE INSERT ON campaign_requests
                     WHEN NEW.request_id = 'annex-heal' BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.command("north", action, target, request_id=key, status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.command("north", action, target, request_id=key, status=503), {"error": "storage_unavailable"}
+            )
             self.assertEqual((self.world("north"), self.world("west")), (before_sender, before_peer))
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("DROP TRIGGER skip_party_heal_receipt")
@@ -2619,7 +2820,7 @@ class PartyTest(unittest.TestCase):
             self.reach_vault("west", "vault-gate")
             self.reach_vault("south", "study-gate")
             party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
-            invitation, = self.party("west")["invitations"]
+            (invitation,) = self.party("west")["invitations"]
             before = self.world("north")
             denied = self.command("north", "party_travel", "study-gate", request_id="open-vault", status=409)
             self.assertEqual(denied, {"error": "party_too_small"})
@@ -2677,7 +2878,7 @@ class PartyTest(unittest.TestCase):
             self.act("north", "invite", self.roles["south"])
             denied("north", "party_too_small")
 
-            invitation, = self.party("south")["invitations"]
+            (invitation,) = self.party("south")["invitations"]
             self.act("south", "accept", invitation["id"])
             self.assertEqual(self.world("south")["scene"], "lab-field")
             denied("north", "party_too_small")
@@ -2718,10 +2919,13 @@ class PartyTest(unittest.TestCase):
                     self.assertEqual(denied, {"error": "party_level_required"})
                     self.assertEqual(tuple(database.iterdump()), before)
                     with database:
-                        database.execute("""
+                        database.execute(
+                            """
                             UPDATE campaign_state SET state = json_set(state, '$.xp', 10)
                             WHERE character_id = ?
-                        """, (self.roles[player],))
+                        """,
+                            (self.roles[player],),
+                        )
                     entries.append(self.command(player, "party_travel", gate, request_id=key)["instance"])
                 self.assertEqual(entries[0], entries[1])
 
@@ -2817,17 +3021,14 @@ class PartyTest(unittest.TestCase):
                 first = self.command("north", "party_travel", "study-gate")["instance"]
                 self.command("west", "party_travel", "vault-gate")
                 for portal in (inside, outside):
-                    self.assertEqual(self.command("west", "travel", portal, status=409),
-                                     {"error": "portal_locked"})
+                    self.assertEqual(self.command("west", "travel", portal, status=409), {"error": "portal_locked"})
                 self.now = first["deadline"]
-                for player, scene, position in (("north", "lab-entry", [0, 0, 3]),
-                                                ("west", "lab-field", [6, 0, 0])):
+                for player, scene, position in (("north", "lab-entry", [0, 0, 3]), ("west", "lab-field", [6, 0, 0])):
                     expired = self.command(player, "travel", outside)
                     self.assertEqual((expired["scene"], expired["position"]), (scene, position))
                     self.assertEqual(expired["last_instance"], {"id": first["id"], "status": "timeout"})
                     self.assertIsNone(expired["instance"])
-                    self.assertEqual(self.command(player, "travel", inside, status=404),
-                                     {"error": "portal_not_found"})
+                    self.assertEqual(self.command(player, "travel", inside, status=404), {"error": "portal_not_found"})
 
                 second = self.command("north", "party_travel", "study-gate")["instance"]
                 self.assertNotEqual(second["id"], first["id"])
@@ -2836,8 +3037,7 @@ class PartyTest(unittest.TestCase):
                 for x in (1, 2):
                     self.command("north", "move", [x, 0, 0])
                 self.command("north", "use_skill", "vault-sentinel", skill="strike")
-                self.assertEqual(self.command("west", "travel", inside, status=409),
-                                 {"error": "portal_locked"})
+                self.assertEqual(self.command("west", "travel", inside, status=409), {"error": "portal_locked"})
                 for x in (3, 4):
                     self.command("north", "move", [x, 0, 0])
                 self.command("north", "use_skill", "vault-keeper", skill="strike")
@@ -2865,8 +3065,7 @@ class PartyTest(unittest.TestCase):
                 self.assertEqual(departed["last_instance"], cleared)
                 self.reach_vault("south", "study-gate")
                 self.command("south", "travel", "study-gate")
-                self.assertEqual(self.command("south", "travel", outside, status=409),
-                                 {"error": "portal_locked"})
+                self.assertEqual(self.command("south", "travel", outside, status=409), {"error": "portal_locked"})
 
             with self.serve():
                 restored = self.enter("north")["campaign"]
@@ -2910,12 +3109,14 @@ class PartyTest(unittest.TestCase):
 
             self.assertEqual(self.leave("west", party), {"party": None, "invitations": []})
             returned = self.world("west")
-            self.assertEqual((returned["scene"], returned["position"], returned["instance"]),
-                             ("lab-field", [6, 0, 0], None))
+            self.assertEqual(
+                (returned["scene"], returned["position"], returned["instance"]), ("lab-field", [6, 0, 0], None)
+            )
             self.assertEqual(self.party("north")["party"]["leader_id"], self.roles["north"])
             self.assertEqual(self.world("north"), before["north"][1])
-            self.assertEqual(self.command("west", "party_travel", "vault-gate", status=409),
-                             {"error": "party_required"})
+            self.assertEqual(
+                self.command("west", "party_travel", "vault-gate", status=409), {"error": "party_required"}
+            )
 
     def test_former_leader_can_reenter_after_accepting_a_fresh_membership(self):
         """Recover shared progress through a fresh portal without restoring the old membership."""
@@ -2926,9 +3127,13 @@ class PartyTest(unittest.TestCase):
             party = self.join_party("north", "west")
             instance = self.command("north", "party_travel", "study-gate")["instance"]
             self.assertEqual(instance["return_to"], {"scene": "lab-entry", "position": [0, 0, 3]})
-            self.assertEqual(self.command("west", "party_travel", "vault-gate")["instance"], instance | {
-                "return_to": {"scene": "lab-field", "position": [6, 0, 0]},
-            })
+            self.assertEqual(
+                self.command("west", "party_travel", "vault-gate")["instance"],
+                instance
+                | {
+                    "return_to": {"scene": "lab-field", "position": [6, 0, 0]},
+                },
+            )
             solo = self.command("south", "travel", "study-gate")
             self.assertNotEqual(solo["instance"]["id"], instance["id"])
             for x in (1, 2, 3):
@@ -2941,8 +3146,10 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.world("north")["monsters"], damaged["monsters"])
             old_membership = self.party("north")["membership_id"]
             old_leave = {
-                "character_id": self.roles["north"], "action": "leave",
-                "target": party, "membership_id": old_membership,
+                "character_id": self.roles["north"],
+                "action": "leave",
+                "target": party,
+                "membership_id": old_membership,
             }
             self.call("north", "POST", "/world/party", old_leave)
             abandoned = self.world("north")
@@ -2951,9 +3158,10 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(abandoned["last_instance"], {"id": instance["id"], "status": "abandoned"})
             self.assertEqual(self.party("west")["party"]["leader_id"], self.roles["west"])
             self.act("west", "invite", self.roles["north"])
-            invitation, = self.party("north")["invitations"]
-            self.assertEqual(self.command("north", "party_travel", "study-gate", status=409),
-                             {"error": "party_required"})
+            (invitation,) = self.party("north")["invitations"]
+            self.assertEqual(
+                self.command("north", "party_travel", "study-gate", status=409), {"error": "party_required"}
+            )
             self.assertEqual(self.world("north"), abandoned)
             self.act("north", "accept", invitation["id"])
             self.assertNotEqual(self.party("north")["membership_id"], old_membership)
@@ -2975,9 +3183,15 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(outsider["instance"], solo["instance"] | {"remaining": 57})
             self.assertEqual(outsider["monsters"], solo["monsters"])
             with closing(sqlite3.connect(self.database)) as database:
-                self.assertEqual(database.execute("""
+                self.assertEqual(
+                    database.execute(
+                        """
                     SELECT id, phase, deadline FROM party_instances WHERE party_id = ?
-                """, (party,)).fetchall(), [(instance["id"], "warden", instance["deadline"])])
+                """,
+                        (party,),
+                    ).fetchall(),
+                    [(instance["id"], "warden", instance["deadline"])],
+                )
 
     def test_vault_shares_damage_phase_and_objective_across_two_entrances(self):
         """Restore the shared victory and grant each eligible survivor one quest reward."""
@@ -3042,11 +3256,13 @@ class PartyTest(unittest.TestCase):
                 rewards[player] = claimed
 
             outsider = self.enter("south")["campaign"]
-            self.assertEqual(self.command("south", "party_travel", "study-gate", status=409),
-                             {"error": "party_required"})
+            self.assertEqual(
+                self.command("south", "party_travel", "study-gate", status=409), {"error": "party_required"}
+            )
             self.assertEqual(self.join_party("north", "south"), party_id)
-            self.assertEqual(self.command("south", "party_travel", "study-gate", status=409),
-                             {"error": "leader_required"})
+            self.assertEqual(
+                self.command("south", "party_travel", "study-gate", status=409), {"error": "leader_required"}
+            )
             self.assertIsNone(outsider["instance"])
             self.assertEqual(self.world("south"), outsider)
             for z in (1, 0):
@@ -3068,8 +3284,9 @@ class PartyTest(unittest.TestCase):
             self.reach_annex("north", "west", "south")
             party_id = self.join_party("north", "west")
             public = {"author": {"id": self.roles["west"], "name": "west"}, "text": "At the entrance"}
-            self.assertEqual(self.call("west", "POST", route, {"text": public["text"]}, status=201),
-                             {"message": public})
+            self.assertEqual(
+                self.call("west", "POST", route, {"text": public["text"]}, status=201), {"message": public}
+            )
             self.assertEqual(self.call("north", "GET", route), {"messages": [public]})
 
             shared = self.command("north", "party_travel", "annex-gate")
@@ -3100,18 +3317,20 @@ class PartyTest(unittest.TestCase):
             for player in ACCOUNTS:
                 self.enter(player)
             self.assertEqual(self.call("north", "POST", route, framed, status=403), locked)
-            self.assertEqual(self.call("north", "POST", route, framed | {"frame": []}, status=400),
-                             {"error": "invalid_chat_frame"})
-            self.assertEqual(self.call("north", "POST", route, framed | {"frame": "unknown"}, status=404),
-                             {"error": "chat_frame_not_found"})
+            self.assertEqual(
+                self.call("north", "POST", route, framed | {"frame": []}, status=400), {"error": "invalid_chat_frame"}
+            )
+            self.assertEqual(
+                self.call("north", "POST", route, framed | {"frame": "unknown"}, status=404),
+                {"error": "chat_frame_not_found"},
+            )
             for viewer in viewers:
                 self.assertEqual(self.call(viewer, "GET", route), {"messages": []})
             catalog = self.call("north", "GET", "/world/catalog")
             self.assertEqual(catalog["chat_frames"][frame_id], {"requires": "lab-meet-guide"})
 
             old = {"author": {"id": self.roles["west"], "name": "west"}, "text": "Hello"}
-            self.assertEqual(self.call("west", "POST", route, {"text": old["text"]}, status=201),
-                             {"message": old})
+            self.assertEqual(self.call("west", "POST", route, {"text": old["text"]}, status=201), {"message": old})
             self.command("north", "talk", "lab-guide")
             alternate = self.call("north", "POST", "/characters", {"name": "Alternate Writer"}, status=201)
             self.call("north", "POST", "/world/enter", {"character_id": alternate["id"], "locale": "EN"})
@@ -3120,8 +3339,9 @@ class PartyTest(unittest.TestCase):
 
             self.enter("north")
             awarded = framed | {"author": {"id": self.roles["north"], "name": "north"}}
-            self.assertEqual(self.call("north", "POST", route, framed | {"author": old["author"]}, status=201),
-                             {"message": awarded})
+            self.assertEqual(
+                self.call("north", "POST", route, framed | {"author": old["author"]}, status=201), {"message": awarded}
+            )
             for viewer in viewers:
                 self.assertEqual(self.call(viewer, "GET", route), {"messages": [old, awarded]})
 
@@ -3148,8 +3368,7 @@ class PartyTest(unittest.TestCase):
                     self.assertEqual(invalid, {"error": "invalid_chat_item_link"})
 
             plain = {"author": {"id": self.roles["west"], "name": "west"}, "text": "Hello"}
-            self.assertEqual(self.call("west", "POST", route, {"text": plain["text"]}, status=201),
-                             {"message": plain})
+            self.assertEqual(self.call("west", "POST", route, {"text": plain["text"]}, status=201), {"message": plain})
             self.command("north", "talk", "lab-guide")
             for x in range(1, 5):
                 self.command("north", "move", [x, 0, 0])
@@ -3191,8 +3410,7 @@ class PartyTest(unittest.TestCase):
             self.command("south", "travel", "annex-gate")
             self.command("south", "talk", "annex-surveyor")
 
-            report = self.call("north", "POST", route, {"text": "Report ready", "phase": [0, 0]},
-                               status=201)["message"]
+            report = self.call("north", "POST", route, {"text": "Report ready", "phase": [0, 0]}, status=201)["message"]
             self.assertEqual(self.call("west", "GET", route), {"messages": []})
             self.assertEqual(self.call("south", "GET", route), {"messages": []})
             explicit = self.call("west", "GET", f"{route}?character_id={self.roles['north']}", status=404)
@@ -3243,8 +3461,9 @@ class PartyTest(unittest.TestCase):
             celebrated = {"author": author, "emote": "celebrate"}
             self.assertEqual(self.call("north", "POST", route, {"text": " Ready "}, status=201), {"message": text})
             for message in (acknowledged, celebrated):
-                self.assertEqual(self.call("north", "POST", route, {"emote": message["emote"]}, status=201),
-                                 {"message": message})
+                self.assertEqual(
+                    self.call("north", "POST", route, {"emote": message["emote"]}, status=201), {"message": message}
+                )
             rejected = {
                 "unlisted": (404, "chat_emote_not_found"),
                 "x" * 64: (404, "chat_emote_not_found"),

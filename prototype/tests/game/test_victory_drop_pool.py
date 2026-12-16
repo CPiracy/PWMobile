@@ -1,18 +1,19 @@
 """Verify independent authored loot rolls and an empty outcome over TCP."""
 
-from functools import partial
 import json
-from pathlib import Path
 import unittest
+from functools import partial
+from pathlib import Path
 from unittest.mock import call, patch
+
+import test_global_game as fixture
+import test_global_practice as practice_fixture
+from prepare_loot import generate
 
 from pwm.game.global_combat import VictoryDropPool, parse_combat
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile
 from pwm.protocol.global_wire import integer, scalar_fields
-from prepare_loot import generate
-import test_global_game as fixture
-import test_global_practice as practice_fixture
 
 
 class VictoryDropPoolTest(unittest.TestCase):
@@ -30,24 +31,41 @@ class VictoryDropPoolTest(unittest.TestCase):
         """Keep repeated item rolls separate and persist them across restart."""
         scene_id, first, second, third, skill, ore, fiber = range(9370, 9377)
         actors = first, second, third
-        scene = Scene(scene_id, (0, 0, 0), npcs=tuple(SceneNpc(actor, actor + 10, (1, 0, 0), 1, 2)
-                                                    for actor in actors))
-        shared_pool = {"entries": [{"item_id": ore, "quantity": 2, "weight": 2},
-                                   {"item_id": fiber, "quantity": 1, "weight": 3}], "no_drop_weight": 5, "rolls": 3}
+        scene = Scene(scene_id, (0, 0, 0), npcs=tuple(SceneNpc(actor, actor + 10, (1, 0, 0), 1, 2) for actor in actors))
+        shared_pool = {
+            "entries": [{"item_id": ore, "quantity": 2, "weight": 2}, {"item_id": fiber, "quantity": 1, "weight": 3}],
+            "no_drop_weight": 5,
+            "rolls": 3,
+        }
         smaller_pool = {"entries": [{"item_id": fiber, "quantity": 2, "weight": 1}], "no_drop_weight": 2}
         combat = {
-            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                         "damage": 1, "radius": 3, "cooldown_ms": 1000}],
-            "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 1, "experience": 2,
-                         "shared_respawn_ms": 60_000,
-                         ("victory_drop_pool_id" if index < 2 else "victory_drop_pool"):
-                             65001 if index < 2 else smaller_pool}
-                        for index, actor in enumerate(actors)],
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [
+                {
+                    "scene_class": scene_id,
+                    "server_id": actor,
+                    "hp": 1,
+                    "experience": 2,
+                    "shared_respawn_ms": 60_000,
+                    ("victory_drop_pool_id" if index < 2 else "victory_drop_pool"): 65001
+                    if index < 2
+                    else smaller_pool,
+                }
+                for index, actor in enumerate(actors)
+            ],
             "victory_drop_pools": {"65001": shared_pool},
         }
         bag = BagProfile(2, {ore: BagItem(10, False, pickup_bound=True), fiber: BagItem(10, False, pickup_bound=False)})
-        serve = partial(self.serve, scene, combat=combat, bag=bag, starting_stats=fixture.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, scene_players=True))
+        serve = partial(
+            self.serve,
+            scene,
+            combat=combat,
+            bag=bag,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        )
         now = 100
 
         def drops(packets):
@@ -62,16 +80,20 @@ class VictoryDropPoolTest(unittest.TestCase):
                 self.fail("The pool accepted a reward outside the bag profile")
 
         with serve() as (web, game):
-            with (patch("pwm.api.local_world.time", lambda: now), patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
-                  patch("pwm.game.global_combat.randrange", side_effect=[0, 5, 1, 5, 8, 9, 0]) as draw,
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            with (
+                patch("pwm.api.local_world.time", lambda: now),
+                patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
+                patch("pwm.game.global_combat.randrange", side_effect=[0, 5, 1, 5, 8, 9, 0]) as draw,
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
                 self.take(client, 10003)
                 role = self.create(client, "PoolRoute")
                 self.read_scene(client, role, class_id=scene_id)
                 client.send(10276, integer(1, 1))
                 view = self.replies(client)
-                visible = [dict(scalar_fields(dict(scalar_fields(body))[1]))[1]
-                           for opcode, body in view if opcode == 10870]
+                visible = [
+                    dict(scalar_fields(dict(scalar_fields(body))[1]))[1] for opcode, body in view if opcode == 10870
+                ]
                 self.assertCountEqual(visible, actors)
                 self.assertEqual(drops(view), [])
                 won_drops = []
@@ -86,9 +108,12 @@ class VictoryDropPoolTest(unittest.TestCase):
                 self.assertEqual(draw.call_args_list, [call(10)] * 6 + [call(3)])
                 self.assertEqual(len({drop[1] for drop in won_drops}), 3)
 
-        with (patch("pwm.api.local_world.time", lambda: now), serve() as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-              patch("pwm.game.global_combat.randrange") as draw):
+        with (
+            patch("pwm.api.local_world.time", lambda: now),
+            serve() as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            patch("pwm.game.global_combat.randrange") as draw,
+        ):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.take(client, 12354)
@@ -116,14 +141,21 @@ class VictoryDropPoolTest(unittest.TestCase):
         scene = Scene(9370, (0, 0, 0), npcs=(SceneNpc(9371, 9381, (1, 0, 0), 1, 2),))
         drops = {"entries": [{"item_id": 9375, "quantity": 2, "weight": 1}]}
         target = {"scene_class": scene.class_id, "server_id": 9371, "hp": 1, "shared_respawn_ms": 60000}
-        profile = {"attacks": [{"profession": 1, "skill_id": 9374, "min_level": 1,
-                                "damage": 1, "radius": 3, "cooldown_ms": 1000}]}
+        profile = {
+            "attacks": [
+                {"profession": 1, "skill_id": 9374, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ]
+        }
         invalid = (
             target | {"victory_drop_pool": drops | {"entries": []}},
             target | {"victory_drop_pool": drops | {"no_drop_weight": -1}},
             target | {"victory_drop_pool": {"entries": [drops["entries"][0] | {"weight": True}]}},
             target | {"victory_drop_pool": drops, "victory_drop": {"item_id": 9375, "quantity": 1}},
-            {key: value for key, value in (target | {"victory_drop_pool": drops}).items() if key != "shared_respawn_ms"},
+            {
+                key: value
+                for key, value in (target | {"victory_drop_pool": drops}).items()
+                if key != "shared_respawn_ms"
+            },
             target | {"victory_drop_pool_id": True},
             target | {"victory_drop_pool_id": "65001"},
             target | {"victory_drop_pool_id": 65001, "victory_drop": {"item_id": 9375, "quantity": 1}},
@@ -137,22 +169,28 @@ class VictoryDropPoolTest(unittest.TestCase):
                 parse_combat(candidate, {scene.class_id: scene}, {})
         for invalid_catalog in ({"065001": drops}, {"65001": drops | {"entries": []}}, []):
             with self.subTest(catalog=invalid_catalog), self.assertRaises(ValueError):
-                parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}],
-                             "victory_drop_pools": invalid_catalog}, {scene.class_id: scene}, {})
+                parse_combat(
+                    profile
+                    | {"targets": [target | {"victory_drop_pool_id": 65001}], "victory_drop_pools": invalid_catalog},
+                    {scene.class_id: scene},
+                    {},
+                )
         with self.assertRaisesRegex(ValueError, "unknown victory drop pool"):
-            parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}]},
-                         {scene.class_id: scene}, {})
-        _, targets, _ = parse_combat(profile | {"targets": [target | {"victory_drop_pool": drops}]},
-                                     {scene.class_id: scene}, {})
+            parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}]}, {scene.class_id: scene}, {})
+        _, targets, _ = parse_combat(
+            profile | {"targets": [target | {"victory_drop_pool": drops}]}, {scene.class_id: scene}, {}
+        )
         with patch("pwm.game.global_combat.randrange", return_value=0) as draw:
-            reward, = targets[scene.class_id, 9371].draw_victory_drops()
+            (reward,) = targets[scene.class_id, 9371].draw_victory_drops()
         self.assertEqual((reward.item_id, reward.quantity), (9375, 2))
         draw.assert_called_once_with(1)
-        _, targets, _ = parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}],
-                                               "victory_drop_pools": {"65001": drops}},
-                                     {scene.class_id: scene}, {})
+        _, targets, _ = parse_combat(
+            profile | {"targets": [target | {"victory_drop_pool_id": 65001}], "victory_drop_pools": {"65001": drops}},
+            {scene.class_id: scene},
+            {},
+        )
         with patch("pwm.game.global_combat.randrange", return_value=0) as draw:
-            reward, = targets[scene.class_id, 9371].draw_victory_drops()
+            (reward,) = targets[scene.class_id, 9371].draw_victory_drops()
         self.assertEqual((reward.item_id, reward.quantity), (9375, 2))
         draw.assert_called_once_with(1)
 
@@ -168,9 +206,14 @@ class VictoryDropPoolTest(unittest.TestCase):
         self.assertEqual(VictoryDropPool.parse(profile).rolls, 1)
 
     def test_stack_counts_and_first_roll_only_rewards(self):
-        profile = {"rolls": 2, "count_weights": [1, 2, 1, 1], "entries": [
-            {"item_id": 6000, "quantity": 2, "weight": 4},
-            {"item_id": 2000, "quantity": 1, "weight": 1, "first_roll_only": True}]}
+        profile = {
+            "rolls": 2,
+            "count_weights": [1, 2, 1, 1],
+            "entries": [
+                {"item_id": 6000, "quantity": 2, "weight": 4},
+                {"item_id": 2000, "quantity": 1, "weight": 1, "first_roll_only": True},
+            ],
+        }
         pool = VictoryDropPool.parse(profile)
         with patch("pwm.game.global_combat.randrange", side_effect=[3, 4, 0, 4, 4, 0, 4]) as draw:
             self.assertEqual([(d.item_id, d.quantity) for d in pool.draw()], [(2000, 1), (6000, 2), (6000, 2)])
@@ -189,19 +232,31 @@ class VictoryDropPoolTest(unittest.TestCase):
         scene_id, skill = 592, 9374
         actors = (6667, 6671, 6672)
         scene = Scene(scene_id, (0, 0, 0), npcs=tuple(SceneNpc(i, 22964, (1, 0, 0), 1, 2) for i in actors))
-        base = {"attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                             "damage": 1, "radius": 3, "cooldown_ms": 1000}],
-                "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 1,
-                             "shared_respawn_ms": 60000} for actor in actors]}
+        base = {
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [
+                {"scene_class": scene_id, "server_id": actor, "hp": 1, "shared_respawn_ms": 60000} for actor in actors
+            ],
+        }
         rules = Path(__file__).resolve().parents[3] / "config" / "loot" / "estimated.json"
         combat = generate(base, {scene_id: scene}, {22964: (22000, 0, 1)}, json.loads(rules.read_text()))
         bag = BagProfile(4, {i: BagItem(9999, True, pickup_bound=True) for i in (6000, 6100)})
         now = 100
-        with (self.serve(scene, combat=combat, bag=bag, starting_stats=fixture.LAB_STARTING_STATS,
-                         game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
-              patch("pwm.api.local_world.time", lambda: now), patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
-              patch("pwm.game.global_combat.randrange", side_effect=[59, 60, 39, 95, 40, 0]),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(
+                scene,
+                combat=combat,
+                bag=bag,
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            ) as (web, game),
+            patch("pwm.api.local_world.time", lambda: now),
+            patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
+            patch("pwm.game.global_combat.randrange", side_effect=[59, 60, 39, 95, 40, 0]),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             role = self.create(client, "SharedList")
             self.read_scene(client, role, class_id=scene_id)

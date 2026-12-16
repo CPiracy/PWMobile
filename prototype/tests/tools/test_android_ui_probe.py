@@ -1,10 +1,10 @@
 """Drive the neutral API probe with deterministic Android and HTTP fixtures."""
 
 import json
-from pathlib import Path
 import socket
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.request import urlopen
 from xml.etree import ElementTree
@@ -24,10 +24,17 @@ def layout(result="", *, enabled=True, package=PACKAGE):
         Bytes matching UIAutomator's hierarchy and status trailer.
     """
     root = ElementTree.Element("hierarchy")
-    ElementTree.SubElement(root, "node", {
-        "package": package, "class": "android.widget.Button", "text": "Проверить API",
-        "enabled": str(enabled).lower(), "bounds": "[20,40][220,100]",
-    })
+    ElementTree.SubElement(
+        root,
+        "node",
+        {
+            "package": package,
+            "class": "android.widget.Button",
+            "text": "Проверить API",
+            "enabled": str(enabled).lower(),
+            "bounds": "[20,40][220,100]",
+        },
+    )
     ElementTree.SubElement(root, "node", {"package": package, "text": result})
     return ElementTree.tostring(root, encoding="utf-8") + b"\nUI hierchary dumped to: /dev/tty\n"
 
@@ -110,13 +117,17 @@ class AndroidUiProbeTest(unittest.TestCase):
     def test_interrupt_records_a_failure_and_cleans_up_the_current_phase(self):
         """Retain the cancellation and cleanup results after an interrupted UI read."""
         device = FakeDevice()
-        with TemporaryDirectory() as directory, patch("diagnostic_android.ui_api_probe.check_view", side_effect=KeyboardInterrupt):
+        with (
+            TemporaryDirectory() as directory,
+            patch("diagnostic_android.ui_api_probe.check_view", side_effect=KeyboardInterrupt),
+        ):
             try:
                 rows = run_probe(device, Path(directory), timeout=0.25)
             except KeyboardInterrupt:
                 self.fail("The interrupted check must be reported")
-        self.assertEqual([(row["name"], row["status"]) for row in rows],
-                         [("cancelled", "failed"), ("cleanup", "passed")])
+        self.assertEqual(
+            [(row["name"], row["status"]) for row in rows], [("cancelled", "failed"), ("cleanup", "passed")]
+        )
         self.assertFalse(device.running)
         self.assertIsNone(device.target)
 
@@ -143,8 +154,9 @@ class AndroidUiProbeTest(unittest.TestCase):
             write_report(output, {"android_api": 34}, rows)
             report = json.loads((output / "summary.json").read_text(encoding="utf-8"))
             junit = ElementTree.parse(output / "junit.xml").getroot()
-            self.assertEqual([row["name"] for row in report["checks"]],
-                             ["connected", "disconnected", "recovered", "cleanup"])
+            self.assertEqual(
+                [row["name"] for row in report["checks"]], ["connected", "disconnected", "recovered", "cleanup"]
+            )
             self.assertEqual([row.get("app_elapsed_ms") for row in report["checks"][:3]], [11, 6, 11])
             self.assertEqual([row.get("visit") for row in report["checks"][:3]], [1, None, 2])
             self.assertIn("Connection refused", report["checks"][1]["observed"])

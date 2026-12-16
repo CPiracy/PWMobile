@@ -1,19 +1,19 @@
 """Join the documented campaign transitions on an authored TCP test map."""
 
+import struct
+import unittest
 from contextlib import closing
 from functools import partial
-import struct
 from time import monotonic
-import unittest
 from unittest.mock import patch
 
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
-from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, WAIT_ENTER_COPY_SCENE
-from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, WAIT_ENTER_COPY_SCENE
+from pwm.game.navigation import PoleGrid
+from pwm.protocol.global_wire import integer, scalar_fields
 
 JUMP_LOWER = (2.25, 2.5, 0.25)
 JUMP_UPPER = (0.25, 6.0, 0.25)
@@ -52,8 +52,17 @@ def assert_landing(test, client, role, serial, replies, *, reflect_at=None):
     """
     phases = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
     takeoff = (JUMP_LEDGE[0] + 0.015625, 6.0, JUMP_LEDGE[2])
-    points = (takeoff, takeoff, (0.75, 5.75, 0.25), (1.0, 5.25, 0.25), (1.25, 4.75, 0.25),
-              (1.5, 4.25, 0.25), (2.25, 3.75, 0.25), JUMP_LOWER, JUMP_LOWER)
+    points = (
+        takeoff,
+        takeoff,
+        (0.75, 5.75, 0.25),
+        (1.0, 5.25, 0.25),
+        (1.25, 4.75, 0.25),
+        (1.5, 4.25, 0.25),
+        (2.25, 3.75, 0.25),
+        JUMP_LOWER,
+        JUMP_LOWER,
+    )
     elapsed = (0, 0, 0.25, 0.375, 0.5, 0.625, 0.75, 0.78125, 0.90625)
     walking = integer(4, 1) + integer(6, serial)
     direction = -1 if reflect_at is not None else 1
@@ -69,9 +78,14 @@ def assert_landing(test, client, role, serial, replies, *, reflect_at=None):
                 motion = (0, 0, 0, 0.03125)
             else:
                 motion = (direction * 0.25, 0, 0, 0.125)
-            client.send(12027, integer(1, times) + fixture.position(jump_point(point, reflect_at), 2)
-                        + fixture.position((27 + seconds,), 5)
-                        + integer(6, section) + fixture.position(motion, 7))
+            client.send(
+                12027,
+                integer(1, times)
+                + fixture.position(jump_point(point, reflect_at), 2)
+                + fixture.position((27 + seconds,), 5)
+                + integer(6, section)
+                + fixture.position(motion, 7),
+            )
             ack = dict(scalar_fields(dict(replies(client))[11101]))
             test.assertEqual((ack[1], ack[2], ack[7]), (role, times, section))
         client.send(13032, fixture.position(jump_point(JUMP_LOWER, reflect_at)) + walking)
@@ -96,13 +110,36 @@ class CampaignRouteTest(unittest.TestCase):
         spawn, tracks = (2.125, 2.5, 0.25), (2.375, 2.5, 0.25)
         lower, upper = JUMP_LOWER, JUMP_UPPER
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 0.0, 5, 1) + b"".join(JUMP_CELLS))
-        scene = Scene(scene_id, spawn, ground=ground, require_ground_contact=True, practice_jump=True,
-                      mission_portal={"portal_id": portal, "mission_id": jump, "source": list(lower),
-                                      "radius": 0.1, "destination": list(upper)},
-                      jump_landing={"mission_id": jump, "departure": list(upper), "departure_radius": 0.375,
-                                    "landing": list(lower), "landing_radius": 0.1})
-        copy = Scene(copy_id, lower, ground=ground, require_ground_contact=True, exit_to=scene_id,
-                     environment_id=9, npcs=(SceneNpc(target, 9050, lower, 3, 1),))
+        scene = Scene(
+            scene_id,
+            spawn,
+            ground=ground,
+            require_ground_contact=True,
+            practice_jump=True,
+            mission_portal={
+                "portal_id": portal,
+                "mission_id": jump,
+                "source": list(lower),
+                "radius": 0.1,
+                "destination": list(upper),
+            },
+            jump_landing={
+                "mission_id": jump,
+                "departure": list(upper),
+                "departure_radius": 0.375,
+                "landing": list(lower),
+                "landing_radius": 0.1,
+            },
+        )
+        copy = Scene(
+            copy_id,
+            lower,
+            ground=ground,
+            require_ground_contact=True,
+            exit_to=scene_id,
+            environment_id=9,
+            npcs=(SceneNpc(target, 9050, lower, 3, 1),),
+        )
         guide = {"data_id": 9051, "position": list(spawn), "radius": 0.1}
         at_tracks = {"position": list(tracks), "radius": 0.1}
         at_guard = {"data_id": 9052, "position": list(lower), "radius": 0.1}
@@ -110,27 +147,65 @@ class CampaignRouteTest(unittest.TestCase):
         route = [
             dict(mission_id=introduction, npc=guide, action=ready, auto_accept_next=guard),
             dict(mission_id=guard, prerequisite_id=introduction, npc=None, turn_in_npc=guide, action=ready),
-            dict(mission_id=clues, prerequisite_id=guard, npc=guide, turn_in_npc=at_tracks,
-                 action=at_tracks | {"requires_interaction": True}),
-            dict(mission_id=battle, prerequisite_id=clues, npc=at_tracks | {"data_id": 9053}, turn_in_npc=guide,
-                 action={"copy_scene": {"scene_class": copy_id, "min_level": 1, "profession": 1,
-                                        "excluded_missions": [], "return_position": list(tracks),
-                                        "announce_first_event_on_assignment": True, "events": [{"cutscene": cutscene}],
-                                        "defeat_targets": [target], "victory_exit_seconds": 5}}),
-            dict(mission_id=jump, prerequisite_id=battle, npc=guide, turn_in_on_interaction=True, auto_accept_next=report,
-                 action={"position": list(upper), "radius": 0.1, "requires_interaction": True}),
-            dict(mission_id=report, prerequisite_id=jump, npc=None, turn_in_npc=at_guard, action=ready,
-                 items=[{"item_id": reward, "quantity": 1}]),
+            dict(
+                mission_id=clues,
+                prerequisite_id=guard,
+                npc=guide,
+                turn_in_npc=at_tracks,
+                action=at_tracks | {"requires_interaction": True},
+            ),
+            dict(
+                mission_id=battle,
+                prerequisite_id=clues,
+                npc=at_tracks | {"data_id": 9053},
+                turn_in_npc=guide,
+                action={
+                    "copy_scene": {
+                        "scene_class": copy_id,
+                        "min_level": 1,
+                        "profession": 1,
+                        "excluded_missions": [],
+                        "return_position": list(tracks),
+                        "announce_first_event_on_assignment": True,
+                        "events": [{"cutscene": cutscene}],
+                        "defeat_targets": [target],
+                        "victory_exit_seconds": 5,
+                    }
+                },
+            ),
+            dict(
+                mission_id=jump,
+                prerequisite_id=battle,
+                npc=guide,
+                turn_in_on_interaction=True,
+                auto_accept_next=report,
+                action={"position": list(upper), "radius": 0.1, "requires_interaction": True},
+            ),
+            dict(
+                mission_id=report,
+                prerequisite_id=jump,
+                npc=None,
+                turn_in_npc=at_guard,
+                action=ready,
+                items=[{"item_id": reward, "quantity": 1}],
+            ),
         ]
         combat = {
-            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                         "damage": 10, "radius": 2.5, "cooldown_ms": 1000}],
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
+            ],
             "targets": [{"scene_class": copy_id, "server_id": target, "hp": 10, "requires_mission": battle}],
         }
-        serve = partial(self.serve, scene, extra_scenes=(copy,), quest=[dict(step, scene_class=scene_id) for step in route],
-                        starting_stats=fixture.LAB_STARTING_STATS, combat=combat,
-                        game_factory=partial(GlobalGameServer, scene_players=True),
-                        bag={"slots": 1, "items": {str(reward): {"max_stack": 10, "bound": True}}})
+        serve = partial(
+            self.serve,
+            scene,
+            extra_scenes=(copy,),
+            quest=[dict(step, scene_class=scene_id) for step in route],
+            starting_stats=fixture.LAB_STARTING_STATS,
+            combat=combat,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+            bag={"slots": 1, "items": {str(reward): {"max_stack": 10, "bound": True}}},
+        )
 
         def verify_entry(packets, mission_id, stage=ACCEPTED):
             data = dict(scalar_fields(dict(packets)[10482]))
@@ -164,12 +239,18 @@ class CampaignRouteTest(unittest.TestCase):
             return dict(self.replies(client))
 
         def saved(database, role):
-            stages = database.execute("""
+            stages = database.execute(
+                """
                 SELECT mission_id, stage FROM global_missions WHERE character_id = ? ORDER BY mission_id
-            """, (role,)).fetchall()
-            items = database.execute("""
+            """,
+                (role,),
+            ).fetchall()
+            items = database.execute(
+                """
                 SELECT item_id, quantity FROM global_bag WHERE character_id = ? ORDER BY item_id
-            """, (role,)).fetchall()
+            """,
+                (role,),
+            ).fetchall()
             return [tuple(row) for row in stages], [tuple(row) for row in items]
 
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
@@ -206,8 +287,10 @@ class CampaignRouteTest(unittest.TestCase):
             client.send(12890, attack)
             self.assertIn(11977, dict(self.replies(client)))
             with closing(web.connect()) as database:
-                self.assertEqual(saved(database, role),
-                                 ([(step, TURNED_IN) for step in (introduction, guard, clues)] + [(battle, ACCEPTED)], []))
+                self.assertEqual(
+                    saved(database, role),
+                    ([(step, TURNED_IN) for step in (introduction, guard, clues)] + [(battle, ACCEPTED)], []),
+                )
 
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             web.clock = lambda: 10005
@@ -235,5 +318,7 @@ class CampaignRouteTest(unittest.TestCase):
             turn_in(client, report)
             turn_in(client, report, allowed=False)
             with closing(web.connect()) as database:
-                self.assertEqual(saved(database, role), ([(step, TURNED_IN) for step in range(introduction, report + 1)],
-                                                        [(reward, 1)]))
+                self.assertEqual(
+                    saved(database, role),
+                    ([(step, TURNED_IN) for step in range(introduction, report + 1)], [(reward, 1)]),
+                )

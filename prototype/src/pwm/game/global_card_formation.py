@@ -1,12 +1,11 @@
 """Maintain prepared cards across configured local formations."""
 
-from dataclasses import dataclass
 import sqlite3
+from dataclasses import dataclass
 
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.global_wire import blob, integer, scalar_fields
-
 
 CARD_OPERATION = 10498
 SYNC_CARD = 11656
@@ -88,9 +87,7 @@ def initialize(database):
     ).fetchone()
     normalized_sql = "".join(active_sql[0].lower().split()) if active_sql else ""
     if active_sql and "active_idxin(-1,0,1)" not in normalized_sql:
-        database.execute(
-            "ALTER TABLE global_card_formation_active RENAME TO global_card_formation_active_legacy"
-        )
+        database.execute("ALTER TABLE global_card_formation_active RENAME TO global_card_formation_active_legacy")
         database.execute(ACTIVE_SCHEMA)
         database.execute("""
             INSERT INTO global_card_formation_active (character_id, active_idx)
@@ -114,13 +111,19 @@ class PreparedCard:
         """Validate one ordinary card without assigning an equipment slot."""
         if not isinstance(config, dict) or config.keys() != {"guid", "card_id", "slots"}:
             raise ValueError("Expected card GUID, ID and slots")
-        if (type(config["guid"]) is not int or not 0 < config["guid"] < 2**63
-                or not positive_item_integer(config["card_id"])):
+        if (
+            type(config["guid"]) is not int
+            or not 0 < config["guid"] < 2**63
+            or not positive_item_integer(config["card_id"])
+        ):
             raise ValueError("Invalid card identifier")
         slots = config["slots"]
-        if not isinstance(slots, list) or not slots or any(
-            type(slot) is not int or slot not in range(ORDINARY_SLOT_COUNT) for slot in slots
-        ) or len(set(slots)) != len(slots):
+        if (
+            not isinstance(slots, list)
+            or not slots
+            or any(type(slot) is not int or slot not in range(ORDINARY_SLOT_COUNT) for slot in slots)
+            or len(set(slots)) != len(slots)
+        ):
             raise ValueError("Card formation requires distinct ordinary slots")
         return cls(config["guid"], config["card_id"], frozenset(slots))
 
@@ -138,10 +141,14 @@ class Resonance:
         if not isinstance(rule, dict) or rule.keys() != {"card_ids", "critical_bonus"}:
             raise ValueError("Invalid card resonance rule")
         ids = rule["card_ids"]
-        if (not isinstance(ids, list) or not 2 <= len(ids) <= ORDINARY_SLOT_COUNT
-                or not all(map(positive_item_integer, ids)) or len(set(ids)) != len(ids)
-                or not set(ids) <= {card.card_id for card in cards}
-                or not positive_item_integer(rule["critical_bonus"])):
+        if (
+            not isinstance(ids, list)
+            or not 2 <= len(ids) <= ORDINARY_SLOT_COUNT
+            or not all(map(positive_item_integer, ids))
+            or len(set(ids)) != len(ids)
+            or not set(ids) <= {card.card_id for card in cards}
+            or not positive_item_integer(rule["critical_bonus"])
+        ):
             raise ValueError("Invalid resonance card IDs or critical bonus")
         return cls(frozenset(ids), rule["critical_bonus"])
 
@@ -175,7 +182,14 @@ class CardFormation:
         """
         if config is None:
             return None
-        optional = {"upgrade", "array_count", "rank_material_guid", "reward_mission_id", "additional_cards", "resonance"}
+        optional = {
+            "upgrade",
+            "array_count",
+            "rank_material_guid",
+            "reward_mission_id",
+            "additional_cards",
+            "resonance",
+        }
         if not isinstance(config, dict) or config.keys() - optional != {"role_id", "guid", "card_id", "slots"}:
             raise ValueError("Card formation requires role_id, guid, card_id and slots")
         if type(config["role_id"]) is not int or not 0 < config["role_id"] < 2**63:
@@ -196,20 +210,31 @@ class CardFormation:
         upgrade = config.get("upgrade")
         rank_material_guid = config.get("rank_material_guid")
         if "rank_material_guid" in config and (
-            upgrade is not None or type(rank_material_guid) is not int
-            or not 0 < rank_material_guid < 2**63 or rank_material_guid in guids
+            upgrade is not None
+            or type(rank_material_guid) is not int
+            or not 0 < rank_material_guid < 2**63
+            or rank_material_guid in guids
         ):
             raise ValueError("Rune rank requires a distinct material card GUID")
         if upgrade is None:
             material_id, quantity = None, 0
-        elif (not isinstance(upgrade, dict) or upgrade.keys() != {"item_id", "quantity"}
-              or not all(map(positive_item_integer, upgrade.values()))):
+        elif (
+            not isinstance(upgrade, dict)
+            or upgrade.keys() != {"item_id", "quantity"}
+            or not all(map(positive_item_integer, upgrade.values()))
+        ):
             raise ValueError("Card upgrade requires a positive material item and quantity")
         else:
             material_id, quantity = upgrade["item_id"], upgrade["quantity"]
         return cls(
-            config["role_id"], primary, additional, array_count,
-            material_id, quantity, rank_material_guid, config.get("reward_mission_id"),
+            config["role_id"],
+            primary,
+            additional,
+            array_count,
+            material_id,
+            quantity,
+            rank_material_guid,
+            config.get("reward_mission_id"),
             Resonance.parse(config["resonance"], (primary, *additional)) if "resonance" in config else None,
         )
 
@@ -238,16 +263,21 @@ class CardFormation:
         """Credit one EXP template in the owner's open inventory transaction."""
         if role_id != self.role_id or not self.available(database):
             return False
-        templates = {row[0] for row in database.execute(
-            "SELECT card_id FROM global_exp_runes WHERE character_id = ?", (role_id,))}
+        templates = {
+            row[0]
+            for row in database.execute("SELECT card_id FROM global_exp_runes WHERE character_id = ?", (role_id,))
+        }
         if card_id not in templates:
             duplicate = self.rank_material_guid is not None and not self.card_rank(database)
             if 1 + len(self.additional_cards) + duplicate + len(templates) >= RUNE_CAPACITY:
                 return False
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_exp_runes (character_id, card_id, quantity) VALUES (?, ?, ?)
             ON CONFLICT (character_id, card_id) DO UPDATE SET quantity = quantity + excluded.quantity
-        """, (role_id, card_id, count))
+        """,
+            (role_id, card_id, count),
+        )
         if saved.rowcount != 1:
             raise sqlite3.IntegrityError("EXP rune grant was skipped")
         return True
@@ -268,9 +298,14 @@ class CardFormation:
         values = dict(fields)
         coordinates = [value for tag, value in fields if tag == 4]
         card = next((entry for entry in (self.primary, *self.additional_cards) if entry.guid == values.get(2)), None)
-        if (len(fields) == 4 and values.get(1) in (EQUIP, UNEQUIP) and card is not None
-                and len(coordinates) == 2 and coordinates[0] in range(self.array_count)
-                and coordinates[1] in card.slots):
+        if (
+            len(fields) == 4
+            and values.get(1) in (EQUIP, UNEQUIP)
+            and card is not None
+            and len(coordinates) == 2
+            and coordinates[0] in range(self.array_count)
+            and coordinates[1] in card.slots
+        ):
             return values[1], card.guid, coordinates[0], coordinates[1]
         return None
 
@@ -293,8 +328,7 @@ class CardFormation:
         values = dict(fields)
         if len(fields) != len(values) or values.pop(2, 0) != 0:
             return None
-        if (values.keys() == {1, 4} and values[1] in (OPEN_ARRAY, CLOSE_ARRAY)
-                and values[4] in range(self.array_count)):
+        if values.keys() == {1, 4} and values[1] in (OPEN_ARRAY, CLOSE_ARRAY) and values[4] in range(self.array_count):
             return values[1], values[4]
         return None
 
@@ -317,9 +351,12 @@ class CardFormation:
 
     def save_rank(self, database):
         """Save the first rank in the caller's write transaction."""
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_card_formation_rank (character_id, card_guid, rank) VALUES (?, ?, 1)
-        """, (self.role_id, self.guid))
+        """,
+            (self.role_id, self.guid),
+        )
         if saved.rowcount != 1:
             raise sqlite3.IntegrityError("Could not save the card rank")
 
@@ -353,11 +390,17 @@ class CardFormation:
         active = self.active_index(database)
         if active < 0:
             return 0
-        placed = dict(database.execute("""
+        placed = dict(
+            database.execute(
+                """
             SELECT card_guid, slot FROM global_card_formation_slot WHERE character_id = ? AND array_idx = ?
-        """, (self.role_id, active)))
-        equipped = {card.card_id for card in (self.primary, *self.additional_cards)
-                    if placed.get(card.guid) in card.slots}
+        """,
+                (self.role_id, active),
+            )
+        )
+        equipped = {
+            card.card_id for card in (self.primary, *self.additional_cards) if placed.get(card.guid) in card.slots
+        }
         return self.resonance.critical_bonus if self.resonance.card_ids <= equipped else 0
 
     def card_rank(self, database):
@@ -370,9 +413,12 @@ class CardFormation:
         """
         if self.upgrade_material_id is None and self.rank_material_guid is None:
             return 1
-        row = database.execute("""
+        row = database.execute(
+            """
             SELECT rank FROM global_card_formation_rank WHERE character_id = ? AND card_guid = ?
-        """, (self.role_id, self.guid)).fetchone()
+        """,
+            (self.role_id, self.guid),
+        ).fetchone()
         return row[0] if row is not None else 0
 
     def snapshot(self, database, *, change=None, active_change=None, rank_up=False):
@@ -410,10 +456,13 @@ class CardFormation:
                 return None
             next_active_idx = array_idx if operation == OPEN_ARRAY else -1
             if next_active_idx != active_idx:
-                saved = database.execute("""
+                saved = database.execute(
+                    """
                     INSERT INTO global_card_formation_active (character_id, active_idx) VALUES (?, ?)
                     ON CONFLICT (character_id) DO UPDATE SET active_idx = excluded.active_idx
-                """, (self.role_id, next_active_idx))
+                """,
+                    (self.role_id, next_active_idx),
+                )
                 if saved.rowcount != 1:
                     return None
             active_idx = next_active_idx
@@ -423,28 +472,40 @@ class CardFormation:
         if change is not None:
             operation, guid, array_idx, slot = change
             if operation == EQUIP:
-                occupant = database.execute("""
+                occupant = database.execute(
+                    """
                     SELECT card_guid FROM global_card_formation_slot
                     WHERE character_id = ? AND array_idx = ? AND slot = ?
-                """, (self.role_id, array_idx, slot)).fetchone()
+                """,
+                    (self.role_id, array_idx, slot),
+                ).fetchone()
                 if occupant and occupant[0] != guid and slot in allowed.get(occupant[0], ()):
                     return None
-                saved = database.execute("""
+                saved = database.execute(
+                    """
                     INSERT OR REPLACE INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
                     VALUES (?, ?, ?, ?)
-                """, (self.role_id, array_idx, guid, slot))
+                """,
+                    (self.role_id, array_idx, guid, slot),
+                )
                 sync_type = EQUIPPED
             else:
-                saved = database.execute("""
+                saved = database.execute(
+                    """
                     DELETE FROM global_card_formation_slot
                     WHERE character_id = ? AND array_idx = ? AND card_guid = ? AND slot = ?
-                """, (self.role_id, array_idx, guid, slot))
+                """,
+                    (self.role_id, array_idx, guid, slot),
+                )
                 sync_type = UNEQUIPPED
             if saved.rowcount != 1:
                 return None
-        rows = database.execute("""
+        rows = database.execute(
+            """
             SELECT array_idx, slot, card_guid FROM global_card_formation_slot WHERE character_id = ?
-        """, (self.role_id,))
+        """,
+            (self.role_id,),
+        )
         equipped = {(idx, slot): guid for idx, slot, guid in rows if slot in allowed.get(guid, ())}
         arrays = b"".join(
             blob(2, b"".join(integer(1, equipped.get((idx, slot), 0)) for slot in range(SLOT_COUNT)))
@@ -457,12 +518,21 @@ class CardFormation:
             blob(1, integer(1, guid) + integer(2, template) + integer(3, level) + integer(4, 1) + integer(6, 1))
             for guid, template, level in records
         )
-        stacks = database.execute("""
+        stacks = database.execute(
+            """
             SELECT card_id, quantity FROM global_exp_runes WHERE character_id = ? ORDER BY card_id
-        """, (self.role_id,))
+        """,
+            (self.role_id,),
+        )
         cards += b"".join(
-            blob(1, integer(1, (1 << 63) | card_id) + integer(2, card_id)
-                 + integer(3, 0) + integer(4, 1) + integer(6, quantity))
+            blob(
+                1,
+                integer(1, (1 << 63) | card_id)
+                + integer(2, card_id)
+                + integer(3, 0)
+                + integer(4, 1)
+                + integer(6, quantity),
+            )
             for card_id, quantity in stacks
         )
         return cards + arrays + integer(3, active_idx) + integer(4, 0) + integer(5, sync_type)

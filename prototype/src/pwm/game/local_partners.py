@@ -58,31 +58,52 @@ def configure_appointment(slot):
     """Validate and copy the optional authored appointment window in Unix seconds."""
     if slot is None:
         return None
-    if (not isinstance(slot, dict) or slot.keys() != {"starts_at", "ends_at"}
-            or any(type(value) is not int for value in slot.values())
-            or not 0 <= slot["starts_at"] < slot["ends_at"] < 2**53):
+    if (
+        not isinstance(slot, dict)
+        or slot.keys() != {"starts_at", "ends_at"}
+        or any(type(value) is not int for value in slot.values())
+        or not 0 <= slot["starts_at"] < slot["ends_at"] < 2**53
+    ):
         raise ValueError("Invalid partnership appointment: expected increasing integer Unix seconds")
     return slot.copy()
 
 
 def appointment(database, character_id, now, slot, body=None):
     """Read or update the calendar slot for a selected role in the caller's transaction."""
-    pair = database.execute("""
+    pair = database.execute(
+        """
         SELECT id, proposer_id, recipient_id FROM local_partnerships
         WHERE accepted = 1 AND (proposer_id = ?1 OR recipient_id = ?1)
-    """, (character_id,)).fetchone()
-    current = database.execute("""
+    """,
+        (character_id,),
+    ).fetchone()
+    current = database.execute(
+        """
         SELECT id, partnership_id, guest_id, starts_at, ends_at FROM local_partnership_appointments
         WHERE ends_at > ?
-    """, (now,)).fetchone()
+    """,
+        (now,),
+    ).fetchone()
     if body is not None:
         if body.get("action") == "reserve":
             return reserve_appointment(database, character_id, now, slot, pair, current, body)
         target = body.get("reservation_id")
-        require(body.get("action") == "cancel" and body.keys() == {"action", "reservation_id"}
-                and type(target) is int and 0 < target < 2**63, "invalid_appointment_action", 400)
-        require(current is not None and pair is not None and current["partnership_id"] == pair["id"]
-                and current["id"] == target, "appointment_not_found", 404)
+        require(
+            body.get("action") == "cancel"
+            and body.keys() == {"action", "reservation_id"}
+            and type(target) is int
+            and 0 < target < 2**63,
+            "invalid_appointment_action",
+            400,
+        )
+        require(
+            current is not None
+            and pair is not None
+            and current["partnership_id"] == pair["id"]
+            and current["id"] == target,
+            "appointment_not_found",
+            404,
+        )
         removed = database.execute("DELETE FROM local_partnership_appointments WHERE id = ?", (target,))
         if removed.rowcount != 1:
             raise IntegrityError("Could not cancel partnership appointment")
@@ -98,8 +119,10 @@ def appointment(database, character_id, now, slot, body=None):
 def appointment_view(current, now):
     """Return the reservation and its access state at the given server time."""
     return {
-        "reservation_id": current["id"], "guest_id": current["guest_id"],
-        "starts_at": current["starts_at"], "ends_at": current["ends_at"],
+        "reservation_id": current["id"],
+        "guest_id": current["guest_id"],
+        "starts_at": current["starts_at"],
+        "ends_at": current["ends_at"],
         "can_enter": current["starts_at"] <= now < current["ends_at"],
     }
 
@@ -118,7 +141,8 @@ def active_ceremony(database, character_id, now):
     Returns:
         The visible appointment and partner names and IDs, or None.
     """
-    return database.execute("""
+    return database.execute(
+        """
         SELECT a.id, proposer.id AS proposer_id, proposer.name AS proposer_name,
                recipient.id AS recipient_id, recipient.name AS recipient_name
         FROM local_partnership_appointments AS a
@@ -127,20 +151,30 @@ def active_ceremony(database, character_id, now):
         JOIN characters AS recipient ON p.recipient_id = recipient.id
         WHERE a.starts_at <= ?1 AND ?1 < a.ends_at
           AND ?2 IN (a.guest_id, p.proposer_id, p.recipient_id)
-    """, (now, character_id)).fetchone()
+    """,
+        (now, character_id),
+    ).fetchone()
 
 
 def reserve_appointment(database, character_id, now, slot, pair, current, body):
     """Save one reservation receipt for the selected role in the current transaction."""
     guest_id, request_id = body.get("guest_id"), body.get("request_id")
-    require(body.keys() == {"action", "guest_id", "request_id"}
-            and type(guest_id) is int and 0 < guest_id < 2**63
-            and isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id),
-            "invalid_appointment_action", 400)
-    previous = database.execute("""
+    require(
+        body.keys() == {"action", "guest_id", "request_id"}
+        and type(guest_id) is int
+        and 0 < guest_id < 2**63
+        and isinstance(request_id, str)
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id),
+        "invalid_appointment_action",
+        400,
+    )
+    previous = database.execute(
+        """
         SELECT guest_id, response FROM local_partnership_appointment_receipts
         WHERE character_id = ? AND request_id = ?
-    """, (character_id, request_id)).fetchone()
+    """,
+        (character_id, request_id),
+    ).fetchone()
     if previous is not None:
         require(previous["guest_id"] == guest_id, "request_id_reused")
         return json.loads(previous["response"])
@@ -151,10 +185,13 @@ def reserve_appointment(database, character_id, now, slot, pair, current, body):
     else:
         current = create_appointment(database, now, slot, pair, guest_id)
     response = appointment_view(current, now)
-    receipt = database.execute("""
+    receipt = database.execute(
+        """
         INSERT INTO local_partnership_appointment_receipts (character_id, request_id, guest_id, response)
         VALUES (?, ?, ?, ?)
-    """, (character_id, request_id, guest_id, json.dumps(response)))
+    """,
+        (character_id, request_id, guest_id, json.dumps(response)),
+    )
     if receipt.rowcount != 1:
         raise IntegrityError("Could not save appointment receipt")
     return response
@@ -167,10 +204,13 @@ def create_appointment(database, now, slot, pair, guest_id):
     guest = database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone()
     require(guest is not None, "character_not_found", 404)
     database.execute("DELETE FROM local_partnership_appointments WHERE ends_at <= ?", (now,))
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO local_partnership_appointments (partnership_id, guest_id, starts_at, ends_at)
         VALUES (?, ?, ?, ?)
-    """, (pair["id"], guest_id, slot["starts_at"], slot["ends_at"]))
+    """,
+        (pair["id"], guest_id, slot["starts_at"], slot["ends_at"]),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not reserve partnership appointment")
     return {**slot, "id": saved.lastrowid, "guest_id": guest_id}
@@ -188,7 +228,8 @@ def snapshot(database, character_id, now):
         The active partnership and the role's incoming and outgoing proposals.
     """
     result = {"partner": None, "incoming": [], "outgoing": []}
-    for row in database.execute("""
+    for row in database.execute(
+        """
         SELECT pair.id, pair.proposer_id, pair.accepted, other.id AS role_id, other.name
         FROM local_partnerships AS pair
         JOIN characters AS other ON other.id = CASE
@@ -197,7 +238,9 @@ def snapshot(database, character_id, now):
         WHERE (pair.proposer_id = :role OR pair.recipient_id = :role)
           AND (pair.expires_at IS NULL OR pair.expires_at > :now)
         ORDER BY pair.id
-    """, {"role": character_id, "now": now}):
+    """,
+        {"role": character_id, "now": now},
+    ):
         state = {"id": row["id"], "role": {"id": row["role_id"], "name": row["name"]}}
         if row["accepted"]:
             result["partner"] = state
@@ -218,10 +261,13 @@ def require_available(database, first, second):
     Raises:
         RuleError: A role already has an active partner.
     """
-    active = database.execute("""
+    active = database.execute(
+        """
         SELECT 1 FROM local_partnerships
         WHERE accepted = 1 AND (proposer_id IN (?1, ?2) OR recipient_id IN (?1, ?2))
-    """, (first, second)).fetchone()
+    """,
+        (first, second),
+    ).fetchone()
     require(active is None, "partnership_already_active")
 
 
@@ -241,24 +287,34 @@ def propose(database, character_id, account_id, target, now, proposal_seconds):
         IntegrityError: A required proposal write did not take effect.
     """
     require(target != character_id, "invalid_partner_target", 400)
-    other = database.execute("SELECT 1 FROM characters WHERE id = ? AND account_id <> ?",
-                             (target, account_id)).fetchone()
+    other = database.execute(
+        "SELECT 1 FROM characters WHERE id = ? AND account_id <> ?", (target, account_id)
+    ).fetchone()
     require(other is not None, "character_not_found", 404)
     require_available(database, character_id, target)
-    database.execute("""
+    database.execute(
+        """
         DELETE FROM local_partnerships
         WHERE expires_at <= ?3
           AND ((proposer_id = ?1 AND recipient_id = ?2) OR (proposer_id = ?2 AND recipient_id = ?1))
-    """, (character_id, target, now))
-    pending = database.execute("""
+    """,
+        (character_id, target, now),
+    )
+    pending = database.execute(
+        """
         SELECT 1 FROM local_partnerships
         WHERE (proposer_id = ?1 AND recipient_id = ?2) OR (proposer_id = ?2 AND recipient_id = ?1)
-    """, (character_id, target)).fetchone()
+    """,
+        (character_id, target),
+    ).fetchone()
     require(pending is None, "partnership_proposal_exists")
     expires_at = None if proposal_seconds is None else now + proposal_seconds
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO local_partnerships (proposer_id, recipient_id, expires_at) VALUES (?, ?, ?)
-    """, (character_id, target, expires_at))
+    """,
+        (character_id, target, expires_at),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save partnership proposal")
 
@@ -282,32 +338,46 @@ def apply(database, character_id, account_id, body, now, proposal_seconds):
         IntegrityError: The partnership change could not be saved.
     """
     action, target = body.get("action"), body.get("target")
-    require(body.keys() == {"action", "target"} and action in ("propose", "accept", "decline", "cancel", "end")
-            and type(target) is int and 0 < target < 2**63, "invalid_partnership_action", 400)
+    require(
+        body.keys() == {"action", "target"}
+        and action in ("propose", "accept", "decline", "cancel", "end")
+        and type(target) is int
+        and 0 < target < 2**63,
+        "invalid_partnership_action",
+        400,
+    )
     if action == "propose":
         propose(database, character_id, account_id, target, now, proposal_seconds)
         return
-    proposal = database.execute("""
+    proposal = database.execute(
+        """
         SELECT proposer_id, recipient_id, accepted FROM local_partnerships
         WHERE id = ?1 AND (proposer_id = ?2 OR recipient_id = ?2)
           AND (expires_at IS NULL OR expires_at > ?3)
-    """, (target, character_id, now)).fetchone()
+    """,
+        (target, character_id, now),
+    ).fetchone()
     require(proposal is not None, "partnership_not_found", 404)
     proposer_id, recipient_id, accepted = proposal
     required_actor = proposer_id if action == "cancel" else recipient_id
-    require((action == "end" and accepted) or
-            (action != "end" and not accepted and character_id == required_actor),
-            "partnership_not_found", 404)
+    require(
+        (action == "end" and accepted) or (action != "end" and not accepted and character_id == required_actor),
+        "partnership_not_found",
+        404,
+    )
     if action == "accept":
         require_available(database, proposer_id, recipient_id)
         changed = database.execute(
             "UPDATE local_partnerships SET accepted = 1, expires_at = NULL, accepted_at = ? WHERE id = ?",
             (int(now), target),
         )
-        database.execute("""
+        database.execute(
+            """
             DELETE FROM local_partnerships
             WHERE accepted = 0 AND (proposer_id IN (?1, ?2) OR recipient_id IN (?1, ?2))
-        """, (proposer_id, recipient_id))
+        """,
+            (proposer_id, recipient_id),
+        )
     else:
         changed = database.execute("DELETE FROM local_partnerships WHERE id = ?", (target,))
     if changed.rowcount != 1:

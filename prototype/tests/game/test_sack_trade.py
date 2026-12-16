@@ -1,22 +1,25 @@
 """Exercise the existing auction and market routes with a single-slot equipment container."""
 
+import sqlite3
+import unittest
 from dataclasses import replace
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
-import unittest
 
 from pwm.game import global_auction as auction
 from pwm.game import global_market as market
 from pwm.game import local_auction_bid as bid
 from pwm.game.global_equipment import (
-    EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, load_equipped_container, move_container_stack, move_equipment,
+    EQUIPMENT_SCHEMA,
+    EQUIPPED_CONTAINER_SCHEMA,
+    load_equipped_container,
+    move_container_stack,
+    move_equipment,
 )
 from pwm.game.global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag
 from pwm.game.global_mail import claim, inbox, initialize_mail, send_player_attachment
 from pwm.game.global_shop import SILVER_COIN, WALLET_SCHEMA, YUANBAO, save_wallet_balance
 from pwm.game.local_rules import RuleError
-
 
 SACK = 36224
 CHARM = 6600
@@ -33,23 +36,43 @@ class SackTradeTest(unittest.TestCase):
         db = self.db
         db.execute("CREATE TABLE characters (id INTEGER PRIMARY KEY, account_id TEXT, name TEXT)")
         db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY REFERENCES characters (id))")
-        for schema in (BAG_SCHEMA, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, WALLET_SCHEMA,
-                       auction.SCHEMA, auction.BUYOUT_SCHEMA):
+        for schema in (
+            BAG_SCHEMA,
+            EQUIPMENT_SCHEMA,
+            EQUIPPED_CONTAINER_SCHEMA,
+            WALLET_SCHEMA,
+            auction.SCHEMA,
+            auction.BUYOUT_SCHEMA,
+        ):
             db.execute(schema)
         market.initialize_market(db)
         initialize_mail(db)
-        self.bag = parse_bag({"slots": 4, "container": {"item_id": SACK, "slots": 2, "native_sack_slot": True},
-                              "items": {str(SACK): {"bound": False, "max_stack": 1},
-                                        str(CHARM): {"bound": True, "max_stack": 10}}})
+        self.bag = parse_bag(
+            {
+                "slots": 4,
+                "container": {"item_id": SACK, "slots": 2, "native_sack_slot": True},
+                "items": {str(SACK): {"bound": False, "max_stack": 1}, str(CHARM): {"bound": True, "max_stack": 10}},
+            }
+        )
         self.auction_config = {
-            "items": [SACK], "starting_silver": 10000, "max_lots": 1, "base_min": 1, "base_max": 200,
-            "buyout_min": 1, "buyout_max": 500, "fee_rate": 1, "max_fee": 100, "step_percent": 1,
+            "items": [SACK],
+            "starting_silver": 10000,
+            "max_lots": 1,
+            "base_min": 1,
+            "base_max": 200,
+            "buyout_min": 1,
+            "buyout_max": 500,
+            "fee_rate": 1,
+            "max_fee": 100,
+            "step_percent": 1,
             "presentation_seconds": 3600,
         }
         self.auction = auction.parse_auction(self.auction_config, self.bag)
         self.market = market.MarketProfile(
             items={SACK: market.MarketItem(10, market.GOLD_INGOTS, 100, 800, -1)},
-            slots=2, listing_tax=10, deal_tax=10,
+            slots=2,
+            listing_tax=10,
+            deal_tax=10,
             starting_balances={SILVER_COIN: 240_000, market.GOLD_INGOTS: 600},
         )
         with db:
@@ -72,8 +95,13 @@ class SackTradeTest(unittest.TestCase):
     def test_container_exception_does_not_allow_other_equipment_or_stackable_sacks(self):
         for native, limit in ((False, 1), (True, 2)):
             with self.subTest(native=native, limit=limit), self.assertRaises(ValueError):
-                parse_bag({"slots": 4, "container": {"item_id": SACK, "slots": 2, "native_sack_slot": native},
-                           "items": {str(SACK): {"bound": False, "max_stack": limit}}})
+                parse_bag(
+                    {
+                        "slots": 4,
+                        "container": {"item_id": SACK, "slots": 2, "native_sack_slot": native},
+                        "items": {str(SACK): {"bound": False, "max_stack": limit}},
+                    }
+                )
         with self.assertRaises(ValueError):
             auction.parse_auction(self.auction_config, replace(self.bag, container=None))
         with self.assertRaises(ValueError):
@@ -114,7 +142,7 @@ class SackTradeTest(unittest.TestCase):
         tables = ("global_auction_lots", "lab_auction_sales", "global_market_lots", "global_market_deals")
         with db:
             for table in (tables[0], tables[2]):
-                sql, = db.execute("SELECT sql FROM sqlite_schema WHERE name = ?", (table,)).fetchone()
+                (sql,) = db.execute("SELECT sql FROM sqlite_schema WHERE name = ?", (table,)).fetchone()
                 db.execute(f"DROP TABLE {table}")
                 db.execute(sql.replace("source_guid INTEGER NOT NULL,", "source_guid INTEGER NOT NULL UNIQUE,"))
             db.execute("INSERT INTO global_auction_lots VALUES (1, 1, 97, 36224, 1, 100, 200, 1, 100, NULL)")
@@ -133,15 +161,19 @@ class SackTradeTest(unittest.TestCase):
         self.assertTrue(db.in_transaction)
         self.assertEqual(history(), before)
         db.rollback()
-        self.assertIn("source_guid INTEGER NOT NULL UNIQUE", db.execute(
-            "SELECT sql FROM sqlite_schema WHERE name = 'global_market_lots'").fetchone()[0])
+        self.assertIn(
+            "source_guid INTEGER NOT NULL UNIQUE",
+            db.execute("SELECT sql FROM sqlite_schema WHERE name = 'global_market_lots'").fetchone()[0],
+        )
         for _ in range(2):
             auction.initialize_auction(db)
             market.initialize_market(db)
             self.assertEqual(history(), before)
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
             for table in (tables[0], tables[2], tables[3]):
-                self.assertEqual(db.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (table,)).fetchone()[0], 99)
+                self.assertEqual(
+                    db.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (table,)).fetchone()[0], 99
+                )
         with db:
             for table in (tables[0], tables[2]):
                 columns = ", ".join(row[1] for row in db.execute(f"PRAGMA table_info({table})") if row[1] != "id")
@@ -170,8 +202,10 @@ class SackTradeTest(unittest.TestCase):
                 self.connect()
                 bid.initialize(self.db)
                 for expected in (True, False):
-                    self.assertEqual(bid.close_bid_lot(self.db, lot, lambda: NOW + 100, initial=100,
-                                                       owner_id=1, bag=self.bag), expected)
+                    self.assertEqual(
+                        bid.close_bid_lot(self.db, lot, lambda: NOW + 100, initial=100, owner_id=1, bag=self.bag),
+                        expected,
+                    )
                 recipient = 2 if sold else 1
                 self.assertIn(self.sack, load_bag(self.db, recipient).values())
                 self.assertNotIn(self.sack, load_bag(self.db, 3 - recipient).values())
@@ -211,14 +245,16 @@ class SackTradeTest(unittest.TestCase):
             return result.mail if result else None
 
         with self.db:
-            self.assertIsNotNone(move_container_stack(self.db, self.bag, 1, self.sack.guid, self.charm.guid, deposit=False))
+            self.assertIsNotNone(
+                move_container_stack(self.db, self.bag, 1, self.sack.guid, self.charm.guid, deposit=False)
+            )
             self.assertIsNotNone(move_equipment(self.db, self.bag, SELLER, self.sack.guid, equip=False))
             listing = post(self.sack.guid)
             cancel = auction.cancel_listing if world else market.cancel
             letter = cancel(self.db, 1, listing, NOW)
             self.assertIsNone(cancel(self.db, 1, listing, NOW))
             self.assertIsNotNone(claim(self.db, 1, letter.guid, NOW, self.bag, {}))
-            returned, = [s for s in load_bag(self.db, 1).values() if s.item_id == SACK and not s.bound]
+            (returned,) = [s for s in load_bag(self.db, 1).values() if s.item_id == SACK and not s.bound]
             self.assertEqual(returned.guid, self.sack.guid)
             listing = post(returned.guid)
             delivery = buy()
@@ -231,16 +267,19 @@ class SackTradeTest(unittest.TestCase):
             initialize_mail(self.db)
             self.assertIsNone(buy())
             self.assertEqual([m.guid for m in inbox(self.db, 2, NOW)], [delivery.guid])
-            self.db.execute("""
+            self.db.execute(
+                """
                 INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity)
                 VALUES (?, 2, 0, ?, 0, 1)
-            """, (self.sack.guid, SACK))
+            """,
+                (self.sack.guid, SACK),
+            )
             self.assertIsNone(claim(self.db, 2, delivery.guid, NOW, self.bag, {}))
             self.assertFalse(inbox(self.db, 2, NOW)[0].claimed)
             self.db.execute("DELETE FROM global_bag WHERE guid = ?", (self.sack.guid,))
             self.assertIsNotNone(claim(self.db, 2, delivery.guid, NOW, self.bag, {}))
             self.assertIsNone(claim(self.db, 2, delivery.guid, NOW, self.bag, {}))
-            received, = load_bag(self.db, 2).values()
+            (received,) = load_bag(self.db, 2).values()
             self.assertEqual((received.item_id, received.quantity, received.bound), (SACK, 1, False))
             self.assertEqual(received.guid, self.sack.guid)
             self.assertCountEqual(load_bag(self.db, 1).values(), [self.charm, self.bound])

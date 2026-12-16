@@ -1,13 +1,14 @@
 """Check that mount updates do not desynchronize a visible body costume."""
 
+import unittest
 from dataclasses import replace
 from functools import partial
-import unittest
+
+import test_global_game as fixture
+from test_global_game import ACCOUNTS, TEST_KEY, integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, Scene
 from pwm.game.global_inventory import BagItem
-import test_global_game as fixture
-from test_global_game import ACCOUNTS, TEST_KEY, integer, scalar_fields
 
 
 class CostumeMountObserverSyncTest(unittest.TestCase):
@@ -29,8 +30,12 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
         bag = fixture.GlobalGameTest.mount_skin_items_from_tables(
             self,
             selection=[20136],
-            mount_profile={"colors": [22, 7, 1], "mount_id": mount_id, "charm_value": 10,
-                           "color_charm_values": [4, 8, 4]},
+            mount_profile={
+                "colors": [22, 7, 1],
+                "mount_id": mount_id,
+                "charm_value": 10,
+                "color_charm_values": [4, 8, 4],
+            },
         )
         costume_items = {
             940001: BagItem(max_stack=1, bound=True, costume=first_costume, costume_visual=visuals[first_costume]),
@@ -62,9 +67,10 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
             self.take(client, 12432)
             return wardrobe
 
-        with self.serve(scene, bag=bag,
-                        starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS,
-                        game_factory=factory) as (web, game):
+        with self.serve(scene, bag=bag, starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS, game_factory=factory) as (
+            web,
+            game,
+        ):
             _, owner_ticket = self.ticket(web, TEST_KEY)
             _, observer_ticket = self.ticket(web, ACCOUNTS["second"])
             with self.connect(game, owner_ticket) as owner, self.connect(game, observer_ticket) as observer:
@@ -140,8 +146,10 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
                 self.read_scene(observer, observer_id, class_id=scene.class_id, include_config=False)
                 acknowledge(observer)
                 snapshot = self.take(observer, 12507)
-                self.assertEqual((snapshot[4], snapshot.get(7), snapshot[54], snapshot.get(58), snapshot.get(59)),
-                                 (owner_id, mount_id, visuals[second_costume], mount_fashion, 100000022))
+                self.assertEqual(
+                    (snapshot[4], snapshot.get(7), snapshot[54], snapshot.get(58), snapshot.get(59)),
+                    (owner_id, mount_id, visuals[second_costume], mount_fashion, 100000022),
+                )
                 self.assertEqual(self.take(owner, 12507)[4], observer_id)
 
                 account = web.account_for_session("local")
@@ -158,8 +166,7 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
                     handler.enter_scene(game.role(account.id, owner_id), destination=scene)
                 self.take(owner, 10954)
                 owner_snapshot = self.take(owner, 12507)
-                self.assertEqual((owner_snapshot[4], owner_snapshot[54]),
-                                 (owner_id, visuals[second_costume]))
+                self.assertEqual((owner_snapshot[4], owner_snapshot[54]), (owner_id, visuals[second_costume]))
                 wardrobe = acknowledge(owner, auto_mount=mount_id)
                 selections = [value for tag, value in wardrobe if tag == 2]
                 visibility = [value for tag, value in wardrobe if tag == 3]
@@ -167,8 +174,7 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
                 self.assertEqual(visibility[2], 1)
 
                 observer_snapshot = self.take(observer, 12507)
-                self.assertEqual((observer_snapshot[4], observer_snapshot[54]),
-                                 (owner_id, visuals[second_costume]))
+                self.assertEqual((observer_snapshot[4], observer_snapshot[54]), (owner_id, visuals[second_costume]))
                 self.assertEqual(self.take(owner, 12507)[4], observer_id)
                 self.flush_commands(owner)
                 self.flush_commands(observer)

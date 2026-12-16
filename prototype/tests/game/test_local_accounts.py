@@ -1,21 +1,21 @@
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
 import json
-from pathlib import Path
-from queue import Queue
 import sqlite3
 import subprocess
 import sys
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from pathlib import Path
+from queue import Queue
 from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
-import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from pwm.game.local_campaign import CONTENT
-from pwm.api.local_world import LocalWorldServer, SESSION_SECONDS, read_account_file
 from test_local_world import TEST_KEY, request
 
+from pwm.api.local_world import SESSION_SECONDS, LocalWorldServer, read_account_file
+from pwm.game.local_campaign import CONTENT
 
 OTHER_KEY = "different-local-account-key-only-for-tests"
 ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
@@ -75,8 +75,11 @@ class LocalAccountTest(unittest.TestCase):
     @contextmanager
     def serve(self, database=None, *, accounts=ACCOUNTS, allow_registration=False, plot_presence=False):
         with LocalWorldServer(
-            database or self.database, accounts=accounts, port=self.endpoint_port,
-            allow_registration=allow_registration, plot_presence=plot_presence,
+            database or self.database,
+            accounts=accounts,
+            port=self.endpoint_port,
+            allow_registration=allow_registration,
+            plot_presence=plot_presence,
         ) as server:
             server.clock = lambda: 5_000
             self.port = server.server_port
@@ -108,11 +111,23 @@ class LocalAccountTest(unittest.TestCase):
         executable = Path(__file__).resolve().parents[3] / "experiments" / "local_world.py"
         entry = (str(executable),) if crash_at is None else ("-c", CRASH_SERVER, crash_at)
         command = (
-            sys.executable, "-B", *entry, "--state", str(self.database), "--port", "0",
-            "--accounts-file", str(credentials), *options,
+            sys.executable,
+            "-B",
+            *entry,
+            "--state",
+            str(self.database),
+            "--port",
+            "0",
+            "--accounts-file",
+            str(credentials),
+            *options,
         )
         with subprocess.Popen(
-            command, cwd=executable.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            command,
+            cwd=executable.parent,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         ) as process:
             ready = Queue()
             reader = Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True)
@@ -188,12 +203,15 @@ class LocalAccountTest(unittest.TestCase):
             role = self.create(token, "Visitor")
             self.access_trail_keeper(token, role)
             opened = self.action(token, role, "first-talk", "talk", "trail-keeper")["campaign"]
-            self.assertEqual(opened.get("dialogue"), {
-                "npc": "trail-keeper",
-                "node": "welcome",
-                "text": "The marker posts lead through the meadow.",
-                "choices": [{"id": "route", "label": "Ask about the route"}, {"id": "leave", "label": "Leave"}],
-            })
+            self.assertEqual(
+                opened.get("dialogue"),
+                {
+                    "npc": "trail-keeper",
+                    "node": "welcome",
+                    "text": "The marker posts lead through the meadow.",
+                    "choices": [{"id": "route", "label": "Ask about the route"}, {"id": "leave", "label": "Leave"}],
+                },
+            )
             denied = self.action(token, role, "wrong-branch", "dialogue_choose", "take-note", status=409)
             self.assertEqual(denied, {"error": "dialogue_choice_unavailable"})
             self.assertEqual(self.call("GET", "/world/state", token)["campaign"], opened)
@@ -227,9 +245,16 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(branch["items"], {"tonic": 1})
             self.assertIn("take-note", [choice["id"] for choice in branch["dialogue"]["choices"]])
 
-            closed = self.call("POST", "/world/action", token, {
-                "character_id": role["id"], "request_id": "close-route", "action": "dialogue_close",
-            })["campaign"]
+            closed = self.call(
+                "POST",
+                "/world/action",
+                token,
+                {
+                    "character_id": role["id"],
+                    "request_id": "close-route",
+                    "action": "dialogue_close",
+                },
+            )["campaign"]
             self.assertNotIn("dialogue", closed)
             self.assertEqual(closed["items"], branch["items"])
             self.assertEqual(closed["quests"], branch["quests"])
@@ -251,10 +276,15 @@ class LocalAccountTest(unittest.TestCase):
             self.action(token, role, "first-talk", "talk", "trail-keeper")
             original = self.action(token, role, "saved-route", "dialogue_choose", "route")
             english = original["campaign"]["dialogue"]
-            self.assertEqual(english, {
-                "npc": "trail-keeper", "node": "route", "text": "I have a note with the quiet route back.",
-                "choices": [{"id": "take-note", "label": "Take the route note"}, {"id": "leave", "label": "Leave"}],
-            })
+            self.assertEqual(
+                english,
+                {
+                    "npc": "trail-keeper",
+                    "node": "route",
+                    "text": "I have a note with the quiet route back.",
+                    "choices": [{"id": "take-note", "label": "Take the route note"}, {"id": "leave", "label": "Leave"}],
+                },
+            )
             self.assertEqual(self.enter(token, role, locale="XX", status=400), {"error": "unsupported_locale"})
             self.assertEqual(self.call("GET", "/world/state", token)["campaign"], original["campaign"])
 
@@ -487,7 +517,8 @@ class LocalAccountTest(unittest.TestCase):
             first, second = self.sign_in_both()
             left, right = together(lambda: self.create(first, "North"), lambda: self.create(second, "South"))
             left_state, right_state = together(
-                lambda: self.access_annex(first, left), lambda: self.access_annex(second, right),
+                lambda: self.access_annex(first, left),
+                lambda: self.access_annex(second, right),
             )
             left_id, right_id = left_state["instance"]["id"], right_state["instance"]["id"]
             self.assertNotEqual(left_id, right_id)
@@ -516,7 +547,8 @@ class LocalAccountTest(unittest.TestCase):
                 self.assertEqual(self.call("GET", "/characters", token), {"characters": [own]})
                 self.assertEqual(self.enter(token, other, status=404), {"error": "character_not_found"})
             first_scene, second_scene = together(
-                lambda: self.enter(restored_first, left), lambda: self.enter(restored_second, right),
+                lambda: self.enter(restored_first, left),
+                lambda: self.enter(restored_second, right),
             )
             self.assertEqual(first_scene["campaign"], cleared)
             self.assertEqual(second_scene["campaign"], right_state)
@@ -559,8 +591,7 @@ class LocalAccountTest(unittest.TestCase):
             self.enter(first, self.create(first, "Meadow Explorer"))
             self.assertEqual(self.call("POST", meadow, first, {}), {"parcel_id": "meadow"})
             self.enter(first, self.create(first, "Orchard Explorer"))
-            self.assertEqual(self.call("POST", orchard, first, {}, status=409),
-                             {"error": "public_parcel_unavailable"})
+            self.assertEqual(self.call("POST", orchard, first, {}, status=409), {"error": "public_parcel_unavailable"})
             self.assertEqual(self.call("POST", orchard, second, {}), {"parcel_id": "orchard"})
 
     def test_personal_plot_stays_accessible_without_public_parcels(self):
@@ -571,8 +602,10 @@ class LocalAccountTest(unittest.TestCase):
             owner = self.create(token, "Personal Plot Owner")
             self.enter(token, owner)
             self.action(token, owner, "enter-personal-plot", "plot_enter", owner["id"])
-            self.assertEqual(self.call("GET", "/world/plots/current", token),
-                             {"owner_id": owner["id"], "size": [3, 2], "objects": []})
+            self.assertEqual(
+                self.call("GET", "/world/plots/current", token),
+                {"owner_id": owner["id"], "size": [3, 2], "objects": []},
+            )
             self.assertEqual(self.call("POST", path, token, {}, status=404), {"error": "public_parcel_not_found"})
 
     def test_plot_claim_is_explicit_and_preserves_a_legacy_layout_and_guest(self):
@@ -597,8 +630,9 @@ class LocalAccountTest(unittest.TestCase):
             first, second = self.sign_in_both()
             self.enter(second, guest)
             self.assertEqual(self.call("GET", legacy_path, second), saved)
-            self.assertEqual(self.action(second, guest, "legacy-visit", "plot_enter", legacy["id"])["event"],
-                             "plot_enter")
+            self.assertEqual(
+                self.action(second, guest, "legacy-visit", "plot_enter", legacy["id"])["event"], "plot_enter"
+            )
             old_state = self.enter(first, legacy)["campaign"]
             initial = self.enter(first, owner)["campaign"]
             locked = {"error": "plot_locked"}
@@ -608,8 +642,9 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.call("GET", owner_path, second, status=404), {"error": "plot_not_found"})
             for action, target in (("plot_place", build), ("plot_enter", owner["id"]), ("plot_guest", grant)):
                 self.assertEqual(self.action(first, owner, action, action, target, status=409), locked)
-            self.assertEqual(self.action(first, owner, "claim", "plot_claim", None, status=409),
-                             {"error": "prerequisite_missing"})
+            self.assertEqual(
+                self.action(first, owner, "claim", "plot_claim", None, status=409), {"error": "prerequisite_missing"}
+            )
             self.assertEqual(self.enter(first, owner)["campaign"], initial)
 
             guided = self.action(first, owner, "greet", "talk", "lab-guide")["campaign"]
@@ -619,16 +654,18 @@ class LocalAccountTest(unittest.TestCase):
                     CREATE TRIGGER skip_plot_claim_receipt BEFORE INSERT ON campaign_requests
                     WHEN NEW.request_id = 'claim' BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.action(first, owner, "claim", "plot_claim", None, status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.action(first, owner, "claim", "plot_claim", None, status=503), {"error": "storage_unavailable"}
+            )
             self.assertEqual(self.enter(first, owner)["campaign"], guided)
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("DROP TRIGGER skip_plot_claim_receipt")
             receipt = self.action(first, owner, "claim", "plot_claim", None)
             self.assertTrue(receipt["campaign"]["plot_unlocked"])
             self.assertEqual(receipt["campaign"]["coins"], guided["coins"])
-            self.assertEqual(self.call("GET", owner_path, first),
-                             {"owner_id": owner["id"], "size": [3, 2], "objects": []})
+            self.assertEqual(
+                self.call("GET", owner_path, first), {"owner_id": owner["id"], "size": [3, 2], "objects": []}
+            )
             self.action(first, owner, "plot_place", "plot_place", build)
             self.action(first, owner, "plot_enter", "plot_enter", owner["id"])
             built = self.call("GET", "/world/plots/current", first)
@@ -639,16 +676,20 @@ class LocalAccountTest(unittest.TestCase):
             self.assertFalse(self.enter(second, guest)["campaign"]["plot_unlocked"])
             self.assertTrue(self.enter(first, owner)["campaign"]["plot_unlocked"])
             self.assertEqual(self.action(first, owner, "claim", "plot_claim", None), receipt)
-            self.assertEqual(self.action(first, owner, "fresh-claim", "plot_claim", None, status=409),
-                             {"error": "plot_already_claimed"})
+            self.assertEqual(
+                self.action(first, owner, "fresh-claim", "plot_claim", None, status=409),
+                {"error": "plot_already_claimed"},
+            )
             self.assertEqual(self.call("GET", "/world/plots/current", first), built)
 
         with self.serve():
             first, _ = self.sign_in_both()
             self.assertNotIn("plot_unlocked", self.enter(first, owner)["campaign"])
             self.assertEqual(self.action(first, owner, "claim", "plot_claim", None), receipt)
-            self.assertEqual(self.action(first, owner, "claim-after-disable", "plot_claim", None, status=400),
-                             {"error": "unknown_action"})
+            self.assertEqual(
+                self.action(first, owner, "claim-after-disable", "plot_claim", None, status=400),
+                {"error": "unknown_action"},
+            )
             self.assertEqual(self.call("GET", "/world/plots/current", first), built)
 
     def test_plot_placement_and_upgrade_spend_coins_once_and_restore(self):
@@ -662,11 +703,13 @@ class LocalAccountTest(unittest.TestCase):
             empty = {"owner_id": owner["id"], "size": [3, 2], "objects": []}
             target = {"kind": "waypost", "cell": [1, 1]}
             outside = {"kind": "waypost", "cell": [3, 1]}
-            self.assertEqual(self.action(token, owner, "outside", "plot_place", outside, status=409),
-                             {"error": "plot_cell_out_of_bounds"})
+            self.assertEqual(
+                self.action(token, owner, "outside", "plot_place", outside, status=409),
+                {"error": "plot_cell_out_of_bounds"},
+            )
             with closing(sqlite3.connect(self.database)) as database:
                 state_query = "SELECT state FROM campaign_state WHERE character_id = ?"
-                before, = database.execute(state_query, (owner["id"],)).fetchone()
+                (before,) = database.execute(state_query, (owner["id"],)).fetchone()
                 self.assertNotIn("plot", json.loads(before))
                 self.assertEqual(self.call("GET", path, token), empty)
                 self.assertEqual(database.execute(state_query, (owner["id"],)).fetchone(), (before,))
@@ -677,21 +720,26 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.action(token, owner, "install", "plot_place", replay), placed)
             level_one = empty | {"objects": [target | {"level": 1}]}
             self.assertEqual(self.call("GET", path, token), level_one)
-            self.assertEqual(self.action(token, owner, "occupied", "plot_place", target, status=409),
-                             {"error": "plot_cell_occupied"})
+            self.assertEqual(
+                self.action(token, owner, "occupied", "plot_place", target, status=409), {"error": "plot_cell_occupied"}
+            )
             free = {"kind": "waypost", "cell": [0, 1]}
-            self.assertEqual(self.action(token, owner, "empty-upgrade", "plot_upgrade", free, status=409),
-                             {"error": "plot_cell_empty"})
+            self.assertEqual(
+                self.action(token, owner, "empty-upgrade", "plot_upgrade", free, status=409),
+                {"error": "plot_cell_empty"},
+            )
             self.assertEqual(self.call("GET", "/world/state", token)["campaign"], placed["campaign"])
             self.assertEqual(self.call("GET", path, token), level_one)
 
             upgraded = self.action(token, owner, "upgrade", "plot_upgrade", target)
             self.assertEqual(upgraded["campaign"]["coins"], 0)
             self.assertEqual(self.action(token, owner, "upgrade", "plot_upgrade", target), upgraded)
-            self.assertEqual(self.action(token, owner, "max-level", "plot_upgrade", target, status=409),
-                             {"error": "plot_level_max"})
-            self.assertEqual(self.action(token, owner, "low-funds", "plot_place", free, status=409),
-                             {"error": "insufficient_coins"})
+            self.assertEqual(
+                self.action(token, owner, "max-level", "plot_upgrade", target, status=409), {"error": "plot_level_max"}
+            )
+            self.assertEqual(
+                self.action(token, owner, "low-funds", "plot_place", free, status=409), {"error": "insufficient_coins"}
+            )
             level_two = empty | {"objects": [target | {"level": 2}]}
             self.assertEqual(self.call("GET", path, token), level_two)
             self.assertEqual(self.call("GET", "/world/state", token)["campaign"], upgraded["campaign"])
@@ -722,9 +770,14 @@ class LocalAccountTest(unittest.TestCase):
             denied = {"error": "plot_not_found"}
             self.assertEqual(rejected, (denied, denied))
             for token, role in ((first, owner), (second, neighbor)):
-                self.assertEqual(self.call("GET", current, token), {
-                    "owner_id": role["id"], "size": [3, 2], "objects": [],
-                })
+                self.assertEqual(
+                    self.call("GET", current, token),
+                    {
+                        "owner_id": role["id"],
+                        "size": [3, 2],
+                        "objects": [],
+                    },
+                )
 
         with self.serve():
             first, second = self.sign_in_both()
@@ -747,16 +800,19 @@ class LocalAccountTest(unittest.TestCase):
             before = self.call("GET", path, first)
             funds = self.call("GET", "/world/state", first)["campaign"]["coins"]
             movement = {"from": [1, 0], "to": [1, 1]}
-            self.assertEqual(self.action(second, owner, "guest-move", "plot_move", movement, status=409),
-                             {"error": "enter_world_first"})
+            self.assertEqual(
+                self.action(second, owner, "guest-move", "plot_move", movement, status=409),
+                {"error": "enter_world_first"},
+            )
             for name, target, reason in (
                 ("occupied", movement | {"to": [2, 0]}, "plot_cell_occupied"),
                 ("outside", movement | {"to": [3, 0]}, "plot_cell_out_of_bounds"),
                 ("missing", movement | {"from": [0, 0]}, "plot_cell_empty"),
             ):
                 with self.subTest(name=name):
-                    self.assertEqual(self.action(first, owner, name, "plot_move", target, status=409),
-                                     {"error": reason})
+                    self.assertEqual(
+                        self.action(first, owner, name, "plot_move", target, status=409), {"error": reason}
+                    )
                     self.assertEqual(self.call("GET", path, first), before)
             moved = self.action(first, owner, "move", "plot_move", movement)
             after = self.call("GET", path, first)
@@ -785,24 +841,28 @@ class LocalAccountTest(unittest.TestCase):
             self.action(first, owner, "invite", "plot_guest", {"role_id": guest["id"], "allowed": True})
             before = self.call("GET", path, first)
             coins = self.call("GET", "/world/state", first)["campaign"]["coins"]
-            self.assertEqual(self.action(second, owner, "guest-remove", "plot_remove", target, status=409),
-                             {"error": "enter_world_first"})
+            self.assertEqual(
+                self.action(second, owner, "guest-remove", "plot_remove", target, status=409),
+                {"error": "enter_world_first"},
+            )
             for name, argument, error in (
                 ("empty", target | {"cell": [0, 0]}, "plot_cell_empty"),
                 ("outside", target | {"cell": [3, 0]}, "plot_cell_out_of_bounds"),
                 ("mismatch", target | {"kind": "test-other"}, "plot_object_changed"),
             ):
                 with self.subTest(name=name):
-                    self.assertEqual(self.action(first, owner, name, "plot_remove", argument, status=409),
-                                     {"error": error})
+                    self.assertEqual(
+                        self.action(first, owner, name, "plot_remove", argument, status=409), {"error": error}
+                    )
                     self.assertEqual(self.call("GET", path, second), before)
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("""
                     CREATE TRIGGER skip_plot_removal_receipt BEFORE INSERT ON campaign_requests
                     WHEN NEW.request_id = 'remove' BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.action(first, owner, "remove", "plot_remove", target, status=503),
-                             {"error": "storage_unavailable"})
+            self.assertEqual(
+                self.action(first, owner, "remove", "plot_remove", target, status=503), {"error": "storage_unavailable"}
+            )
             self.assertEqual(self.call("GET", path, second), before)
             with closing(sqlite3.connect(self.database)) as database, database:
                 database.execute("DROP TRIGGER skip_plot_removal_receipt")
@@ -816,10 +876,14 @@ class LocalAccountTest(unittest.TestCase):
             self.enter(first, owner)
             self.enter(second, guest)
             self.assertEqual(self.action(first, owner, "remove", "plot_remove", target), removed)
-            self.assertEqual(self.action(first, owner, "remove", "plot_remove", target | {"cell": [0, 0]}, status=409),
-                             {"error": "request_id_reused"})
-            self.assertEqual(self.action(first, owner, "fresh-remove", "plot_remove", target, status=400),
-                             {"error": "unknown_action"})
+            self.assertEqual(
+                self.action(first, owner, "remove", "plot_remove", target | {"cell": [0, 0]}, status=409),
+                {"error": "request_id_reused"},
+            )
+            self.assertEqual(
+                self.action(first, owner, "fresh-remove", "plot_remove", target, status=400),
+                {"error": "unknown_action"},
+            )
             self.assertEqual(self.call("GET", path, second), before)
 
     def test_plot_guest_access_is_role_specific_and_can_be_revoked(self):
@@ -838,8 +902,10 @@ class LocalAccountTest(unittest.TestCase):
             target = {"kind": "waypost", "cell": [1, 0]}
             self.action(first, owner, "install", "plot_place", target)
             invalid = {"role_id": 1_000_000, "allowed": True}
-            self.assertEqual(self.action(first, owner, "unknown-guest", "plot_guest", invalid, status=404),
-                             {"error": "character_not_found"})
+            self.assertEqual(
+                self.action(first, owner, "unknown-guest", "plot_guest", invalid, status=404),
+                {"error": "character_not_found"},
+            )
             grant = {"role_id": guest["id"], "allowed": True}
             self.action(first, owner, "allow-guest", "plot_guest", grant)
             layout = self.call("GET", path, first)
@@ -847,8 +913,9 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.call("GET", path, second), layout)
             host_state = self.call("GET", "/world/state", first)
             for action, attempted in (("plot_place", target), ("plot_upgrade", target), ("plot_guest", grant)):
-                self.assertEqual(self.action(second, owner, action, action, attempted, status=409),
-                                 {"error": "enter_world_first"})
+                self.assertEqual(
+                    self.action(second, owner, action, action, attempted, status=409), {"error": "enter_world_first"}
+                )
             self.assertEqual(self.call("GET", path, first), layout)
             self.assertEqual(self.call("GET", "/world/state", first), host_state)
             self.enter(second, alternate)
@@ -902,8 +969,10 @@ class LocalAccountTest(unittest.TestCase):
             for name in ("scene", "position", "coins", "items"):
                 self.assertEqual(entered["campaign"][name], guest_state[name], name)
             self.assertEqual(self.call("GET", current, second), self.call("GET", path, first))
-            self.assertEqual(self.action(second, host, "guest-build", "plot_place", target, status=409),
-                             {"error": "enter_world_first"})
+            self.assertEqual(
+                self.action(second, host, "guest-build", "plot_place", target, status=409),
+                {"error": "enter_world_first"},
+            )
             self.action(first, host, "upgrade", "plot_upgrade", target)
             upgraded = self.call("GET", path, first)
             self.assertEqual(upgraded["objects"], [target | {"level": 2}])
@@ -990,17 +1059,23 @@ class LocalAccountTest(unittest.TestCase):
             layout = self.call("GET", path, first)
             self.assertEqual(layout["objects"], [after])
             self.assertEqual(self.call("GET", path, second), layout)
-            self.assertEqual(self.action(second, guest, "old-visit", "plot_enter", owner_id, status=409),
-                             {"error": "stale_plot_access"})
+            self.assertEqual(
+                self.action(second, guest, "old-visit", "plot_enter", owner_id, status=409),
+                {"error": "stale_plot_access"},
+            )
             self.assertEqual(self.call("GET", "/world/state", second)["campaign"], guest_state)
             self.assertEqual(self.call("GET", current, second, status=404), {"error": "plot_not_entered"})
             self.assertEqual(layout["presence"], {"guest_role_ids": []})
             entered = self.action(second, guest, "fresh-visit", "plot_enter", owner_id)
             self.assertEqual(entered["campaign"]["plot_visit"], {"owner_id": owner_id})
             self.assertEqual(self.action(second, guest, "fresh-visit", "plot_enter", owner_id), entered)
-            self.assertEqual(self.call("GET", current, second), layout | {
-                "presence": {"guest_role_ids": [guest["id"]]},
-            })
+            self.assertEqual(
+                self.call("GET", current, second),
+                layout
+                | {
+                    "presence": {"guest_role_ids": [guest["id"]]},
+                },
+            )
 
     def test_plot_presence_follows_the_selected_guest_and_ignores_old_receipts(self):
         """Show active visitors to an authorized viewer after role and session changes."""
@@ -1028,8 +1103,10 @@ class LocalAccountTest(unittest.TestCase):
             active = self.call("GET", path, first)
             self.assertEqual(active["presence"], {"guest_role_ids": [guest["id"]]})
             self.assertEqual(self.call("GET", current, second), active)
-            self.assertEqual(self.action(second, owner, "guest-edit", "plot_upgrade", build, status=409),
-                             {"error": "enter_world_first"})
+            self.assertEqual(
+                self.action(second, owner, "guest-edit", "plot_upgrade", build, status=409),
+                {"error": "enter_world_first"},
+            )
             self.action(first, owner, "upgrade", "plot_upgrade", build)
             upgraded = self.call("GET", path, first)
             self.assertEqual(upgraded["objects"], [build | {"level": 2}])
@@ -1060,12 +1137,10 @@ class LocalAccountTest(unittest.TestCase):
 
             self.action(second, guest, "fresh-visit", "plot_enter", owner["id"])
             self.action(first, owner, "revoke", "plot_guest", grant | {"allowed": False})
-            self.assertEqual(self.action(second, guest, "visit", "plot_enter", owner["id"], status=404),
-                             no_access)
+            self.assertEqual(self.action(second, guest, "visit", "plot_enter", owner["id"], status=404), no_access)
             self.assertEqual(self.call("GET", path, second, status=404), no_access)
             self.assertEqual(self.call("GET", current, second, status=404), no_visit)
-            self.assertEqual(self.call("GET", path, first),
-                             upgraded | {"presence": {"guest_role_ids": []}})
+            self.assertEqual(self.call("GET", path, first), upgraded | {"presence": {"guest_role_ids": []}})
 
     def test_plot_presence_drops_only_the_expired_guest_and_restores_the_visit(self):
         """Share an upgrade with two guests and preserve visits across session expiry."""
@@ -1074,8 +1149,10 @@ class LocalAccountTest(unittest.TestCase):
         build = {"kind": "waypost", "cell": [1, 0]}
         start = 100
         clock = start
-        with self.serve(accounts=ACCOUNTS | {"third": third_key}, plot_presence=True), patch(
-                "pwm.api.local_world.monotonic", lambda: clock):
+        with (
+            self.serve(accounts=ACCOUNTS | {"third": third_key}, plot_presence=True),
+            patch("pwm.api.local_world.monotonic", lambda: clock),
+        ):
             first = self.login(OTHER_KEY, "second")
             first_guest = self.create(first, "First Visitor")
             self.enter(first, first_guest)
@@ -1091,8 +1168,9 @@ class LocalAccountTest(unittest.TestCase):
             self.action(owner_token, owner, "place", "plot_place", build)
             for token, guest in ((first, first_guest), (second, second_guest)):
                 self.assertEqual(self.call("GET", path, token, status=404), {"error": "plot_not_found"})
-                self.action(owner_token, owner, f"invite-{guest['id']}", "plot_guest",
-                            {"role_id": guest["id"], "allowed": True})
+                self.action(
+                    owner_token, owner, f"invite-{guest['id']}", "plot_guest", {"role_id": guest["id"], "allowed": True}
+                )
                 self.action(token, guest, "visit", "plot_enter", owner["id"])
 
             clock = start + SESSION_SECONDS - 1
@@ -1106,8 +1184,10 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.call("GET", current, first, status=401), {"error": "session_required"})
             spent = self.action(owner_token, owner, "upgrade", "plot_upgrade", build)["campaign"]
             self.assertEqual(spent["coins"], 0)
-            upgraded = hosts_view | {"objects": [build | {"level": 2}],
-                                    "presence": {"guest_role_ids": [second_guest["id"]]}}
+            upgraded = hosts_view | {
+                "objects": [build | {"level": 2}],
+                "presence": {"guest_role_ids": [second_guest["id"]]},
+            }
             self.assertEqual(self.call("GET", path, owner_token), upgraded)
             self.assertEqual(self.call("GET", current, second), upgraded)
 
@@ -1163,8 +1243,10 @@ class LocalAccountTest(unittest.TestCase):
                         CREATE TRIGGER skip_plot_revocation_receipt BEFORE INSERT ON campaign_requests
                         WHEN NEW.request_id = 'revoke-guest' BEGIN SELECT RAISE(IGNORE); END
                     """)
-                    self.assertEqual(self.action(first, host, "revoke-guest", "plot_guest", revocation, status=503),
-                                     {"error": "storage_unavailable"})
+                    self.assertEqual(
+                        self.action(first, host, "revoke-guest", "plot_guest", revocation, status=503),
+                        {"error": "storage_unavailable"},
+                    )
                     self.assertEqual(self.call("GET", plot, second), layout)
                     self.assertEqual(self.call("GET", current, second), layout)
                     self.assertEqual(self.action(second, guest, "open-visit", "plot_enter", host["id"]), visit)
@@ -1193,26 +1275,31 @@ class LocalAccountTest(unittest.TestCase):
             result = victory["campaign"]
             self.assertEqual((result["xp"], result["items"]), (before["xp"] + 2, before["items"]))
             self.assertEqual(result["monsters"], [])
-            drop, = result["ground_items"]
+            (drop,) = result["ground_items"]
             self.assertEqual(drop, {"id": drop["id"], "item": "fiber", "position": [2, 0, 0]})
             self.assertEqual(result["position"], [0, 0, 0])
-            self.assertEqual(self.action(first, winner, "distant-pick", "pick_item", drop["id"], status=409),
-                             {"error": "ground_item_out_of_range"})
+            self.assertEqual(
+                self.action(first, winner, "distant-pick", "pick_item", drop["id"], status=409),
+                {"error": "ground_item_out_of_range"},
+            )
             self.assertEqual(self.call("GET", state, first)["campaign"], result)
 
             other = self.action(second, visitor, "nearby", "move", [1, 0, 0])["campaign"]
             self.assertEqual(other["monsters"], [{"id": "trail-lantern", "position": [2, 0, 0], "health": 4}])
             self.assertNotIn("ground_items", other)
-            self.assertEqual(self.action(second, visitor, "foreign-pick", "pick_item", drop["id"], status=404),
-                             {"error": "ground_item_not_found"})
+            self.assertEqual(
+                self.action(second, visitor, "foreign-pick", "pick_item", drop["id"], status=404),
+                {"error": "ground_item_not_found"},
+            )
             self.assertEqual(self.call("GET", state, second)["campaign"], other)
 
         with self.serve():
             first, second = self.sign_in_both()
             self.assertEqual(self.enter(first, winner)["campaign"], result)
             self.assertEqual(self.enter(second, visitor)["campaign"], other)
-            self.assertEqual(self.action(first, winner, "defeat-lantern", "use_skill", "trail-lantern", skill="spark"),
-                             victory)
+            self.assertEqual(
+                self.action(first, winner, "defeat-lantern", "use_skill", "trail-lantern", skill="spark"), victory
+            )
             self.assertEqual(self.call("GET", state, first)["campaign"], result)
             self.action(first, winner, "nearby", "move", [1, 0, 0])
             receipt = self.action(first, winner, "pick-fiber", "pick_item", drop["id"])
@@ -1220,8 +1307,10 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(picked["items"], before["items"] | {"fiber": 1})
             self.assertEqual(picked["xp"], result["xp"])
             self.assertNotIn("ground_items", picked)
-            self.assertEqual(self.action(first, winner, "pick-again", "pick_item", drop["id"], status=404),
-                             {"error": "ground_item_not_found"})
+            self.assertEqual(
+                self.action(first, winner, "pick-again", "pick_item", drop["id"], status=404),
+                {"error": "ground_item_not_found"},
+            )
 
         with self.serve():
             first, _ = self.sign_in_both()
@@ -1247,23 +1336,27 @@ class LocalAccountTest(unittest.TestCase):
             self.action(first, owner, "strike", "use_skill", "field-mote", skill="strike")
 
             dropped = self.action(first, owner, "drop-tonic", "drop_item", "tonic")
-            tonic, = dropped["campaign"]["ground_items"]
+            (tonic,) = dropped["campaign"]["ground_items"]
             self.assertEqual(tonic, {"id": tonic["id"], "item": "tonic", "position": [3, 0, 0]})
             self.assertEqual(dropped["campaign"]["items"], {"tonic": 1, "reed": 1, "fiber": 1})
             second_drop = self.action(first, owner, "drop-fiber", "drop_item", "fiber")["campaign"]
-            fiber, = [item for item in second_drop["ground_items"] if item["item"] == "fiber"]
+            (fiber,) = [item for item in second_drop["ground_items"] if item["item"] == "fiber"]
             self.assertNotEqual(fiber["id"], tonic["id"])
             self.assertEqual(second_drop["items"], {"tonic": 1, "reed": 1})
-            self.assertEqual(self.action(first, owner, "drop-quest-item", "drop_item", "reed", status=409),
-                             {"error": "item_not_droppable"})
+            self.assertEqual(
+                self.action(first, owner, "drop-quest-item", "drop_item", "reed", status=409),
+                {"error": "item_not_droppable"},
+            )
             self.assertEqual(self.call("GET", state, first)["campaign"], second_drop)
 
             for x in range(1, 4):
                 self.action(second, visitor, f"visitor-step-{x}", "move", [x, 0, 0])
             peer = self.call("GET", state, second)["campaign"]
             self.assertNotIn("ground_items", peer)
-            self.assertEqual(self.action(second, visitor, "try-foreign-pick", "pick_item", tonic["id"], status=404),
-                             {"error": "ground_item_not_found"})
+            self.assertEqual(
+                self.action(second, visitor, "try-foreign-pick", "pick_item", tonic["id"], status=404),
+                {"error": "ground_item_not_found"},
+            )
             self.assertEqual(self.call("GET", state, second)["campaign"], peer)
             self.action(first, owner, "walk-one-away", "move", [4, 0, 0])
             self.action(first, owner, "walk-two-away", "move", [5, 0, 0])
@@ -1273,8 +1366,10 @@ class LocalAccountTest(unittest.TestCase):
             restored = self.enter(first, owner)["campaign"]
             self.assertEqual(restored["position"], [5, 0, 0])
             self.assertEqual(restored["ground_items"], [tonic, fiber])
-            self.assertEqual(self.action(first, owner, "too-far", "pick_item", tonic["id"], status=409),
-                             {"error": "ground_item_out_of_range"})
+            self.assertEqual(
+                self.action(first, owner, "too-far", "pick_item", tonic["id"], status=409),
+                {"error": "ground_item_out_of_range"},
+            )
             self.assertEqual(self.action(first, owner, "drop-tonic", "drop_item", "tonic"), dropped)
             self.assertEqual(self.call("GET", state, first)["campaign"], restored)
             self.action(first, owner, "return-nearby", "move", [4, 0, 0])
@@ -1308,12 +1403,12 @@ class LocalAccountTest(unittest.TestCase):
             token = self.login(TEST_KEY, "local")
             role = self.create(token, "Scene Keeper")
             self.enter(token, role)
-            outdoor, = self.action(token, role, "outdoor-drop", "drop_item", "tonic")["campaign"]["ground_items"]
+            (outdoor,) = self.action(token, role, "outdoor-drop", "drop_item", "tonic")["campaign"]["ground_items"]
             annex = self.access_annex(token, role)
             self.assertNotIn("ground_items", annex)
             self.action(token, role, "pick-outside", "pick_item", outdoor["id"], status=404)
             self.action(token, role, "daily", "claim_daily_reward", "daily-supplies")
-            indoor, = self.action(token, role, "inside-drop", "drop_item", "tonic")["campaign"]["ground_items"]
+            (indoor,) = self.action(token, role, "inside-drop", "drop_item", "tonic")["campaign"]["ground_items"]
             self.assertNotEqual(indoor["id"], outdoor["id"])
 
         with self.serve():
@@ -1390,8 +1485,10 @@ class LocalAccountTest(unittest.TestCase):
         for phase in ("before-write", "before-reply", "after-reply"):
             with self.subTest(phase=phase):
                 self.database = self.directory / f"{phase}.sqlite3"
-                with (closing(sqlite3.connect(prepared.as_uri() + "?mode=ro", uri=True)) as source,
-                      closing(sqlite3.connect(self.database)) as destination):
+                with (
+                    closing(sqlite3.connect(prepared.as_uri() + "?mode=ro", uri=True)) as source,
+                    closing(sqlite3.connect(self.database)) as destination,
+                ):
                     source.backup(destination)
 
                 crash_at = None if phase == "after-reply" else phase
@@ -1407,9 +1504,12 @@ class LocalAccountTest(unittest.TestCase):
                         acknowledged = self.action(token, role, "collect", "gather", "reed-bank")
 
                 with closing(sqlite3.connect(self.database)) as database:
-                    row = database.execute("""
+                    row = database.execute(
+                        """
                         SELECT response FROM campaign_requests WHERE character_id = ? AND request_id = 'collect'
-                    """, (role["id"],)).fetchone()
+                    """,
+                        (role["id"],),
+                    ).fetchone()
                 receipt = json.loads(row[0]) if row is not None else None
                 self.assertEqual(receipt is None, phase == "before-write")
 
@@ -1478,7 +1578,8 @@ class LocalAccountTest(unittest.TestCase):
             self.call("GET", "/characters", second, status=401)
             self.call("POST", "/session", OTHER_KEY, status=401)
             new_first, new_second = together(
-                lambda: self.login(TEST_KEY, "local"), lambda: self.login(new_key, "second"),
+                lambda: self.login(TEST_KEY, "local"),
+                lambda: self.login(new_key, "second"),
             )
             self.assertEqual(self.enter(new_first, left)["campaign"], first_move["campaign"])
             self.assertEqual(self.enter(new_second, right)["campaign"], second_move["campaign"])

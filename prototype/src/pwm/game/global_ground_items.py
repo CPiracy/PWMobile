@@ -8,7 +8,6 @@ from sqlite3 import IntegrityError
 from pwm.game.global_inventory import add_items, load_bag, positive_item_integer, store_items
 from pwm.protocol.global_wire import integer, real, scalar_fields
 
-
 PICKUP_ITEM = 10483
 DROP_ITEM_INFO = 11292
 PICKUP_RESULT = 12749
@@ -43,10 +42,15 @@ class GroundDrop:
     party_id: int | None = None
 
     def packet(self):
-        return (integer(1, self.obj_id) + integer(2, self.role_id) + integer(3, self.item_id)
-                + b"".join(real(field, value) for field, value in enumerate(self.position, 4))
-                + integer(7, ITEM_DROP_TYPE) + integer(8, self.quantity)
-                + b"".join(real(field, value) for field, value in enumerate(self.position, 9)))
+        return (
+            integer(1, self.obj_id)
+            + integer(2, self.role_id)
+            + integer(3, self.item_id)
+            + b"".join(real(field, value) for field, value in enumerate(self.position, 4))
+            + integer(7, ITEM_DROP_TYPE)
+            + integer(8, self.quantity)
+            + b"".join(real(field, value) for field, value in enumerate(self.position, 9))
+        )
 
 
 def pickup_object_id(payload):
@@ -64,8 +68,9 @@ def initialize_ground_drops(database):
     """Keep old ground items personal when enabling the party scope column."""
     database.execute(GROUND_DROP_SCHEMA)
     if not any(row[1] == "party_id" for row in database.execute("PRAGMA table_info(global_ground_drops)")):
-        database.execute("ALTER TABLE global_ground_drops ADD COLUMN party_id INTEGER "
-                         "REFERENCES parties (id) ON DELETE CASCADE")
+        database.execute(
+            "ALTER TABLE global_ground_drops ADD COLUMN party_id INTEGER REFERENCES parties (id) ON DELETE CASCADE"
+        )
 
 
 def initialize_contributions(database):
@@ -93,8 +98,9 @@ def initialize_contributions(database):
     """)
 
 
-def record_contribution(database, role_id, scene, actor_id, generation, amount, *, final, contributions=None,
-                        opening_hp=0):
+def record_contribution(
+    database, role_id, scene, actor_id, generation, amount, *, final, contributions=None, opening_hp=0
+):
     """Credit effective damage to the membership held at the time of the hit.
 
     On defeat, combine party members and rank solo contributors separately.
@@ -116,38 +122,53 @@ def record_contribution(database, role_id, scene, actor_id, generation, amount, 
         Winning character and optional party on defeat, otherwise None.
     """
     key = scene.class_id, scene.instance, actor_id, generation
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_drop_contributions
             (scene_class, scene_instance, actor_id, generation, character_id, party_id, amount, opening_bonus)
         VALUES (?, ?, ?, ?, ?, (SELECT party_id FROM party_members WHERE character_id = ?), ?, ?)
         ON CONFLICT DO UPDATE SET amount = amount + excluded.amount
-    """, (*key, role_id, role_id, amount, opening_hp // 4))
+    """,
+        (*key, role_id, role_id, amount, opening_hp // 4),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the contribution")
     if not final:
         return None
     if contributions is not None:
-        contributions.extend(database.execute("""
+        contributions.extend(
+            database.execute(
+                """
             SELECT character_id, party_id, amount FROM global_drop_contributions
             WHERE scene_class = ? AND scene_instance = ? AND actor_id = ? AND generation = ?
-        """, key))
-    winner = database.execute("""
+        """,
+                key,
+            )
+        )
+    winner = database.execute(
+        """
         SELECT MIN(character_id), party_id FROM global_drop_contributions
         WHERE scene_class = ? AND scene_instance = ? AND actor_id = ? AND generation = ?
         GROUP BY party_id, CASE WHEN party_id IS NULL THEN character_id END
         ORDER BY SUM(amount) + CASE WHEN party_id IS NULL THEN MAX(opening_bonus) ELSE 0 END DESC, MIN(id)
         LIMIT 1
-    """, key).fetchone()
-    database.execute("""
+    """,
+        key,
+    ).fetchone()
+    database.execute(
+        """
         DELETE FROM global_drop_contributions
         WHERE scene_class = ? AND scene_instance = ? AND actor_id = ? AND generation = ?
-    """, key)
+    """,
+        key,
+    )
     return tuple(winner)
 
 
 def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False):
     """Read private drops or the current party's drops for this recipient."""
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT obj_id, item_id, bound, quantity, x, y, z, party_id
         FROM global_ground_drops
         WHERE scene_class = :scene_class AND scene_instance = :scene_instance
@@ -155,8 +176,15 @@ def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False):
             AND ((NOT :party AND party_id IS NULL AND character_id = :role_id)
                  OR (:party AND party_id = (SELECT party_id FROM party_members WHERE character_id = :role_id)))
         ORDER BY obj_id
-    """, {"scene_class": scene.class_id, "scene_instance": scene.instance, "obj_id": obj_id,
-          "party": party, "role_id": role_id})
+    """,
+        {
+            "scene_class": scene.class_id,
+            "scene_instance": scene.instance,
+            "obj_id": obj_id,
+            "party": party,
+            "role_id": role_id,
+        },
+    )
     return [GroundDrop(row[0], role_id, row[1], bool(row[2]), row[3], tuple(row[4:7]), row[7]) for row in rows]
 
 
@@ -180,16 +208,22 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
         IntegrityError: The drop could not be inserted.
     """
     floor = max(GROUND_OBJECT_FLOOR, role_id, max((npc.server_id for npc in scene.npcs), default=0))
-    obj_id = database.execute("""
+    obj_id = database.execute(
+        """
         SELECT max(?, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'global_ground_drops'), 0)) + 1
-    """, (floor,)).fetchone()[0]
+    """,
+        (floor,),
+    ).fetchone()[0]
     if not positive_item_integer(obj_id):
         return None
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_ground_drops (obj_id, character_id, party_id, scene_class, scene_instance,
                                          item_id, bound, quantity, x, y, z)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (obj_id, role_id, party_id, scene.class_id, scene.instance, item_id, bound, quantity, *position))
+    """,
+        (obj_id, role_id, party_id, scene.class_id, scene.instance, item_id, bound, quantity, *position),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the ground drop")
     return GroundDrop(obj_id, role_id, item_id, bound, quantity, position, party_id)
@@ -206,12 +240,15 @@ def select_recipient(database, drop, positions):
     Returns:
         Selected role ID or None when no member qualifies.
     """
-    members = database.execute("""
+    members = database.execute(
+        """
         SELECT m.character_id FROM party_members AS m
         JOIN global_role_stats AS s ON s.character_id = m.character_id
         WHERE m.party_id = ? AND s.hp > 0
-    """, (drop.party_id,))
-    eligible = [role for role, in members if role in positions and dist(positions[role], drop.position) < 100]
+    """,
+        (drop.party_id,),
+    )
+    eligible = [role for (role,) in members if role in positions and dist(positions[role], drop.position) < 100]
     return choice(eligible) if eligible else None
 
 
@@ -254,9 +291,11 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
             return None
         bag = load_bag(database, picker)
         limit = profile.items[drop.item_id].max_stack
-        if not any((stack := bag.get(slot)) is None or
-                   (stack.item_id == drop.item_id and stack.bound == drop.bound and stack.quantity < limit)
-                   for slot in range(profile.slots)):
+        if not any(
+            (stack := bag.get(slot)) is None
+            or (stack.item_id == drop.item_id and stack.bound == drop.bound and stack.quantity < limit)
+            for slot in range(profile.slots)
+        ):
             return None
         recipient = select_recipient(database, drop, positions)
         if recipient is None:
@@ -268,8 +307,9 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
     in_kitbag = slots is not None
     remainder = None
     if not in_kitbag:
-        result = store_items(database, role_id, profile, drop.item_id, drop.quantity,
-                             bound=drop.bound, partial=drop.party_id is not None)
+        result = store_items(
+            database, role_id, profile, drop.item_id, drop.quantity, bound=drop.bound, partial=drop.party_id is not None
+        )
         if result is None and role_id == picker:
             return None
         slots, excess = result if result is not None else ({}, drop.quantity)

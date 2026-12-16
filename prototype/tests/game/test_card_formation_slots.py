@@ -1,8 +1,8 @@
 """Verify migration and uniqueness rules for card formation slots."""
 
-from contextlib import closing
 import sqlite3
 import unittest
+from contextlib import closing
 
 from pwm.game.global_card_formation import RANK_SCHEMA, CardFormation, initialize
 
@@ -32,8 +32,7 @@ class CardFormationSlotsTest(unittest.TestCase):
         """Refuse a new template at capacity but keep crediting an existing stack."""
         initialize(self.database)
         self.database.execute(RANK_SCHEMA)
-        profile = {"role_id": 1, "guid": 100, "card_id": 1, "slots": [0],
-                   "rank_material_guid": 101}
+        profile = {"role_id": 1, "guid": 100, "card_id": 1, "slots": [0], "rank_material_guid": 101}
         formation = CardFormation.parse(profile)
         self.assertFalse(formation.grant_exp_runes(self.database, 2, 3001, 1))
         self.assertTrue(formation.grant_exp_runes(self.database, 1, 3001, 1))
@@ -58,10 +57,7 @@ class CardFormationSlotsTest(unittest.TestCase):
         self.assertIsNotNone(CardFormation.parse(profile))
 
     def test_parse_rejects_invalid_resonance_card_sets_and_bonuses(self):
-        additional_cards = [
-            {"guid": 100 + card_id, "card_id": card_id, "slots": [0]}
-            for card_id in range(502, 507)
-        ]
+        additional_cards = [{"guid": 100 + card_id, "card_id": card_id, "slots": [0]} for card_id in range(502, 507)]
         base = {
             "role_id": 1,
             "guid": 100,
@@ -88,8 +84,16 @@ class CardFormationSlotsTest(unittest.TestCase):
     def test_rejects_duplicate_guids_materials_and_invalid_slot_rules(self):
         profile = {"role_id": 1, "guid": 10, "card_id": 101, "slots": [1], "rank_material_guid": 20}
         card = {"guid": 30, "card_id": 102, "slots": [2]}
-        for extra in (None, {}, [card, card], [card | {"guid": 10}], [card | {"guid": 20}],
-                      [card | {"slots": [5]}], [card | {"slots": [1, 1]}], [card | {"card_id": 0}]):
+        for extra in (
+            None,
+            {},
+            [card, card],
+            [card | {"guid": 10}],
+            [card | {"guid": 20}],
+            [card | {"slots": [5]}],
+            [card | {"slots": [1, 1]}],
+            [card | {"card_id": 0}],
+        ):
             with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "card|slot"):
                 CardFormation.parse(profile | {"additional_cards": extra})
         formation = CardFormation.parse(profile | {"additional_cards": [card]})
@@ -122,10 +126,16 @@ class CardFormationSlotsTest(unittest.TestCase):
             SELECT character_id, array_idx, card_guid, slot
             FROM global_card_formation_slot ORDER BY character_id, array_idx, slot
         """).fetchall()
-        self.assertEqual(rows, [
-            (1, 0, 200, 0), (1, 0, 201, 1), (1, 0, 100, 2),
-            (1, 1, 101, 4), (2, 0, 102, 3),
-        ])
+        self.assertEqual(
+            rows,
+            [
+                (1, 0, 200, 0),
+                (1, 0, 201, 1),
+                (1, 0, 100, 2),
+                (1, 1, 101, 4),
+                (2, 0, 102, 3),
+            ],
+        )
 
     def test_prevents_duplicate_slot_and_card_but_isolates_roles(self):
         initialize(self.database)

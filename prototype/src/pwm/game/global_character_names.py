@@ -4,14 +4,45 @@ from random import sample
 
 from pwm.protocol.global_wire import blob, integer
 
-
 REQUEST_NAMES = 12293
 NAME_SUGGESTIONS = 11972
 SUGGESTIONS_PER_LIST = 8
-NAME_PREFIXES = ("Alder", "Bay", "Birch", "Briar", "Cedar", "Clover", "Fern", "Hazel",
-                 "Juniper", "Larch", "Linden", "Maple", "Rowan", "Sage", "Willow", "Yarrow")
-NAME_SUFFIXES = ("Brook", "Cloud", "Cove", "Dawn", "Dune", "Fall", "Field", "Glen", "Grove",
-                 "Hill", "Lake", "Meadow", "Mist", "Reed", "Vale", "Wind")
+NAME_PREFIXES = (
+    "Alder",
+    "Bay",
+    "Birch",
+    "Briar",
+    "Cedar",
+    "Clover",
+    "Fern",
+    "Hazel",
+    "Juniper",
+    "Larch",
+    "Linden",
+    "Maple",
+    "Rowan",
+    "Sage",
+    "Willow",
+    "Yarrow",
+)
+NAME_SUFFIXES = (
+    "Brook",
+    "Cloud",
+    "Cove",
+    "Dawn",
+    "Dune",
+    "Fall",
+    "Field",
+    "Glen",
+    "Grove",
+    "Hill",
+    "Lake",
+    "Meadow",
+    "Mist",
+    "Reed",
+    "Vale",
+    "Wind",
+)
 NAME_CANDIDATES = tuple(prefix + suffix for prefix in NAME_PREFIXES for suffix in NAME_SUFFIXES)
 NAME_KEYS = tuple(name.casefold() for name in NAME_CANDIDATES)
 IN_LIST = ",".join("?" for _ in NAME_KEYS)

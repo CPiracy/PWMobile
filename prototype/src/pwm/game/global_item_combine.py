@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from pwm.game.global_inventory import add_items, consume_item_stack, load_bag, positive_item_integer
 from pwm.protocol.global_wire import scalar_fields
 
-
 ITEM_COMBINE = 12104
 
 
@@ -28,8 +27,11 @@ def parse_item_combine(config, bag):
         recipe_id = int(key)
         if not positive_item_integer(recipe_id) or recipe_id in recipes:
             raise ValueError("Invalid or duplicated Item Combine recipe ID")
-        if (not isinstance(row, dict) or row.keys() != {"material", "quantity", "product"}
-                or not all(map(positive_item_integer, row.values()))):
+        if (
+            not isinstance(row, dict)
+            or row.keys() != {"material", "quantity", "product"}
+            or not all(map(positive_item_integer, row.values()))
+        ):
             raise ValueError("An Item Combine recipe requires a material, quantity and product")
         recipe = CombineRecipe(**row)
         if recipe.material == recipe.product or not {recipe.material, recipe.product} <= bag.items.keys():
@@ -79,8 +81,11 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound
         sqlite3.IntegrityError: A validated material or product write failed.
     """
     materials = sorted(
-        ((slot, stack) for slot, stack in load_bag(database, role_id).items()
-         if stack.item_id == recipe.material and (not non_bound_only or not stack.bound)),
+        (
+            (slot, stack)
+            for slot, stack in load_bag(database, role_id).items()
+            if stack.item_id == recipe.material and (not non_bound_only or not stack.bound)
+        ),
         key=lambda entry: not entry[1].bound,
     )
     needed = recipe.quantity

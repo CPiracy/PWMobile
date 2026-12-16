@@ -1,17 +1,17 @@
 """Verify first-order bonuses on the local synthetic checkout endpoint."""
 
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
-import unittest
 
-from pwm.game.global_game import GlobalGameServer, Scene
-from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
-from pwm.api.local_world import LocalWorldServer
 from test_local_world import request
 
+from pwm.api.local_world import LocalWorldServer
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
 
 ACCOUNTS = {
     "local": "local-synthetic-checkout-fixture-key",
@@ -37,8 +37,9 @@ class TestRechargeBonusTest(unittest.TestCase):
             The HTTP world and its wallet service.
         """
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as world:
-            with GlobalGameServer(world, 0, Scene(731, (1.0, 2.0, 3.0)),
-                                  send_mask=b"local-test", test_recharges=profile) as game:
+            with GlobalGameServer(
+                world, 0, Scene(731, (1.0, 2.0, 3.0)), send_mask=b"local-test", test_recharges=profile
+            ) as game:
                 world.game = game
                 worker = Thread(target=world.serve_forever)
                 worker.start()
@@ -84,8 +85,7 @@ class TestRechargeBonusTest(unittest.TestCase):
         """Race two roles and duplicate requests for each order on the same account."""
         with self.serve(PROFILE) as (world, game):
             owner = self.token(world)
-            roles = [game.create_role("local", name, {2: 0, 3: 1}, ())["id"]
-                     for name in ("First", "Second")]
+            roles = [game.create_role("local", name, {2: 0, 3: 1}, ())["id"] for name in ("First", "Second")]
             for role in roles:
                 self.assertEqual(self.order(world, owner, role, "start", "shared")[0], 200)
 
@@ -120,8 +120,9 @@ class TestRechargeBonusTest(unittest.TestCase):
             outsider = game.create_role("other", "Other Receiver", {2: 0, 3: 1}, ())["id"]
             pending = {"order_id": "paper-order", "product": "paper-pack", "amount": 17, "state": "pending"}
             self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, pending))
-            self.assertEqual(self.order(world, owner, first, "cancel", "paper-order"),
-                             (200, pending | {"state": "cancelled"}))
+            self.assertEqual(
+                self.order(world, owner, first, "cancel", "paper-order"), (200, pending | {"state": "cancelled"})
+            )
             self.assertEqual(self.order(world, owner, first, "confirm", "paper-order")[0], 409)
             self.assertEqual(self.order(world, owner, second, "start", "paper-order"), (200, pending))
             self.assertEqual(self.order(world, foreign, second, "confirm", "paper-order")[0], 404)
@@ -155,8 +156,9 @@ class TestRechargeBonusTest(unittest.TestCase):
             self.assertEqual(self.order(world, owner, second, "start", "paper-order"), (200, pending))
             with closing(world.connect()) as database, database:
                 save_wallet_balance(database, first, BOUND_INGOTS, MAX_BALANCE - 17)
-            self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"),
-                             (409, {"error": "wallet_balance_limit"}))
+            self.assertEqual(
+                self.order(world, owner, first, "confirm", "paper-order"), (409, {"error": "wallet_balance_limit"})
+            )
             self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, pending))
             with closing(world.connect()) as database, database:
                 self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), MAX_BALANCE - 17)
@@ -165,8 +167,10 @@ class TestRechargeBonusTest(unittest.TestCase):
                 with self.subTest(write=write), closing(world.connect()) as database, database:
                     database.execute(f"CREATE TRIGGER skip_credit BEFORE {write} BEGIN SELECT RAISE(IGNORE); END")
                     try:
-                        self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"),
-                                         (503, {"error": "storage_unavailable"}))
+                        self.assertEqual(
+                            self.order(world, owner, first, "confirm", "paper-order"),
+                            (503, {"error": "storage_unavailable"}),
+                        )
                         self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, pending))
                         self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 0)
                     finally:
@@ -174,10 +178,14 @@ class TestRechargeBonusTest(unittest.TestCase):
 
         with self.serve(PROFILE) as (world, _):
             owner = self.token(world)
-            self.assertEqual(self.order(world, owner, second, "confirm", "paper-order"),
-                             (200, pending | {"state": "confirmed", "first_bonus": 9, "balance_after": 26}))
-            self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"),
-                             (200, pending | {"state": "confirmed", "balance_after": 17}))
+            self.assertEqual(
+                self.order(world, owner, second, "confirm", "paper-order"),
+                (200, pending | {"state": "confirmed", "first_bonus": 9, "balance_after": 26}),
+            )
+            self.assertEqual(
+                self.order(world, owner, first, "confirm", "paper-order"),
+                (200, pending | {"state": "confirmed", "balance_after": 17}),
+            )
 
     def test_legacy_checkout_history_migrates_and_keeps_its_receipt(self):
         """Keep old confirmations eligible for replay and ineligible for a first bonus."""
@@ -188,8 +196,13 @@ class TestRechargeBonusTest(unittest.TestCase):
             fresh = game.create_role("other", "Fresh Receiver", {2: 0, 3: 1}, ())["id"]
             self.assertEqual(self.order(world, owner, prior, "start", "paper-order")[0], 200)
             self.assertEqual(self.order(world, other, fresh, "start", "paper-order")[0], 200)
-            legacy = {"order_id": "paper-order", "product": "paper-pack", "amount": 17,
-                      "state": "confirmed", "balance_after": 17}
+            legacy = {
+                "order_id": "paper-order",
+                "product": "paper-pack",
+                "amount": 17,
+                "state": "confirmed",
+                "balance_after": 17,
+            }
             self.assertEqual(self.order(world, owner, prior, "confirm", "paper-order"), (200, legacy))
             with closing(world.connect()) as database, database:
                 columns = {row["name"] for row in database.execute("PRAGMA table_info(lab_test_recharges)")}
@@ -206,8 +219,10 @@ class TestRechargeBonusTest(unittest.TestCase):
             self.assertEqual(self.order(world, owner, prior, "refund", "paper-order"), (200, refunded))
             self.assertEqual(self.order(world, owner, sibling, "start", "paper-order")[0], 200)
             self.assertEqual(self.order(world, owner, sibling, "confirm", "paper-order"), (200, legacy))
-            self.assertEqual(self.order(world, other, fresh, "confirm", "paper-order"),
-                             (200, legacy | {"first_bonus": 9, "balance_after": 26}))
+            self.assertEqual(
+                self.order(world, other, fresh, "confirm", "paper-order"),
+                (200, legacy | {"first_bonus": 9, "balance_after": 26}),
+            )
 
     def test_refund_reverses_the_original_grant_once_and_keeps_confirmation_history(self):
         """Reverse the saved credit and bonus atomically through the private HTTP route."""
@@ -216,16 +231,26 @@ class TestRechargeBonusTest(unittest.TestCase):
             first = game.create_role("local", "Refund Receiver", {2: 0, 3: 1}, ())["id"]
             second = game.create_role("local", "Later Receiver", {2: 0, 3: 1}, ())["id"]
             self.assertEqual(self.order(world, owner, first, "start", "paper-order")[0], 200)
-            self.assertEqual(self.order(world, owner, first, "refund", "paper-order"),
-                             (409, {"error": "test_recharge_not_confirmed"}))
-            confirmed = {"order_id": "paper-order", "product": "paper-pack", "amount": 17,
-                         "state": "confirmed", "first_bonus": 9, "balance_after": 26}
+            self.assertEqual(
+                self.order(world, owner, first, "refund", "paper-order"),
+                (409, {"error": "test_recharge_not_confirmed"}),
+            )
+            confirmed = {
+                "order_id": "paper-order",
+                "product": "paper-pack",
+                "amount": 17,
+                "state": "confirmed",
+                "first_bonus": 9,
+                "balance_after": 26,
+            }
             self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"), (200, confirmed))
             self.assertEqual(self.order(world, foreign, first, "refund", "paper-order")[0], 404)
             with closing(world.connect()) as database, database:
                 save_wallet_balance(database, first, BOUND_INGOTS, 25)
-            self.assertEqual(self.order(world, owner, first, "refund", "paper-order"),
-                             (409, {"error": "insufficient_test_recharge_balance"}))
+            self.assertEqual(
+                self.order(world, owner, first, "refund", "paper-order"),
+                (409, {"error": "insufficient_test_recharge_balance"}),
+            )
             self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, confirmed))
             with closing(world.connect()) as database, database:
                 self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 25)
@@ -239,8 +264,9 @@ class TestRechargeBonusTest(unittest.TestCase):
                     CREATE TRIGGER skip_refund BEFORE UPDATE OF balance_after_refund ON lab_test_recharges
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            self.assertEqual(self.order(world, owner, first, "refund", "paper-order"),
-                             (503, {"error": "storage_unavailable"}))
+            self.assertEqual(
+                self.order(world, owner, first, "refund", "paper-order"), (503, {"error": "storage_unavailable"})
+            )
             with closing(world.connect()) as database, database:
                 self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 31)
                 database.execute("DROP TRIGGER skip_refund")
@@ -252,8 +278,13 @@ class TestRechargeBonusTest(unittest.TestCase):
             self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"), (200, confirmed))
             self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, refunded))
             self.assertEqual(self.order(world, owner, second, "start", "later-order")[0], 200)
-            ordinary = {"order_id": "later-order", "product": "paper-pack", "amount": 17,
-                        "state": "confirmed", "balance_after": 17}
+            ordinary = {
+                "order_id": "later-order",
+                "product": "paper-pack",
+                "amount": 17,
+                "state": "confirmed",
+                "balance_after": 17,
+            }
             self.assertEqual(self.order(world, owner, second, "confirm", "later-order"), (200, ordinary))
             with closing(world.connect()) as database:
                 self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 5)

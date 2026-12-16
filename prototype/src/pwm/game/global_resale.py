@@ -2,7 +2,6 @@
 
 from sqlite3 import IntegrityError
 
-
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_resale_deadlines (
         kind TEXT NOT NULL CHECK (kind IN ('mail', 'stack')),
@@ -20,13 +19,19 @@ def allow_relisting(database, lots, sales):
         return
     database.execute("SAVEPOINT allow_relisting")
     try:
-        schema = database.execute("""
+        schema = database.execute(
+            """
             SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?
-        """, (sales,)).fetchone()[0]
-        extras = database.execute("""
+        """,
+            (sales,),
+        ).fetchone()[0]
+        extras = database.execute(
+            """
             SELECT sql FROM sqlite_schema
             WHERE tbl_name IN (?, ?) AND type IN ('index', 'trigger') AND sql IS NOT NULL
-        """, (lots, sales)).fetchall()
+        """,
+            (lots, sales),
+        ).fetchall()
         sequences = database.execute(
             "SELECT name, seq FROM sqlite_sequence WHERE name IN (?, ?)", (lots, sales)
         ).fetchall()
@@ -38,7 +43,7 @@ def allow_relisting(database, lots, sales):
         database.execute(f"INSERT INTO {lots} SELECT * FROM temp.saved_lots")
         database.execute(schema)
         database.execute(f"INSERT INTO {sales} SELECT * FROM temp.saved_sales")
-        for sql, in extras:
+        for (sql,) in extras:
             database.execute(sql)
         for name, sequence in sequences:
             database.execute("DELETE FROM sqlite_sequence WHERE name = ?", (name,))
@@ -59,9 +64,12 @@ def deadline(database, guid, *, kind="stack"):
     """Read the deadline for a named object, including in profiles without a market."""
     if not database.execute("SELECT 1 FROM sqlite_schema WHERE name = 'global_resale_deadlines'").fetchone():
         return 0
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT available_at FROM global_resale_deadlines WHERE kind = ? AND guid = ?
-    """, (kind, guid)).fetchone()
+    """,
+        (kind, guid),
+    ).fetchone()
     return row[0] if row else 0
 
 
@@ -69,9 +77,12 @@ def restrict(database, guid, available_at, *, kind="stack"):
     """Retain the latest restriction when quantities are combined."""
     if not available_at:
         return
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_resale_deadlines (kind, guid, available_at) VALUES (?, ?, ?)
         ON CONFLICT(kind, guid) DO UPDATE SET available_at = MAX(available_at, excluded.available_at)
-    """, (kind, guid, available_at))
+    """,
+        (kind, guid, available_at),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the resale deadline")

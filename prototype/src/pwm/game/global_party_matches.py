@@ -1,16 +1,16 @@
 """Match two confirmed parties in the same local lobby."""
 
+import sqlite3
 from contextlib import ExitStack, closing, suppress
 from dataclasses import replace
 from socket import SHUT_RDWR
-import sqlite3
 from threading import Lock
 from time import monotonic
 
 from pwm.events import record
+from pwm.game import local_round
 from pwm.game.local_match_queue import MatchQueue, PartyEntry
 from pwm.game.local_party import party_for
-from pwm.game import local_round
 from pwm.game.local_rules import RuleError
 
 
@@ -19,19 +19,26 @@ def snapshot(database, leader, peers, lobby):
     party = party_for(database, leader)
     if party is None or party["leader_id"] != leader or party["is_group"]:
         return None
-    roster = database.execute("""
+    roster = database.execute(
+        """
         SELECT m.character_id, m.membership_id, s.hp FROM party_members m
         LEFT JOIN global_role_stats s ON s.character_id = m.character_id
         WHERE m.party_id = ? ORDER BY m.character_id != ?, m.character_id
-    """, (party["id"], leader)).fetchall()
+    """,
+        (party["id"], leader),
+    ).fetchall()
     if len(roster) != 3 or roster[0][0] != leader:
         return None
     for role, membership, hp in roster:
         if hp == 0 or not membership or role not in peers:
             return None
         peer, player = peers[role]
-        if (player.room != lobby or peer.role_selection_pending or peer.practice_aircraft is not None
-                or peer.airbus_ride is not None):
+        if (
+            player.room != lobby
+            or peer.role_selection_pending
+            or peer.practice_aircraft is not None
+            or peer.airbus_ride is not None
+        ):
             return None
     members = tuple((role, membership) for role, membership, _ in roster)
     connections = tuple(peers[role][1] for role, _ in members)
@@ -63,11 +70,15 @@ class PartyMatches:
 
                     def valid(candidate):
                         """Check the waiting snapshot against the current roster."""
-                        return (snapshot(database, candidate.role_ids[0], peers, candidate.lobby) == candidate
-                                and not local_round.has_active_round(database, candidate.role_ids, server.world.clock()))
+                        return snapshot(
+                            database, candidate.role_ids[0], peers, candidate.lobby
+                        ) == candidate and not local_round.has_active_round(
+                            database, candidate.role_ids, server.world.clock()
+                        )
 
-                    self.queue.offer(entry, monotonic(), valid,
-                                     lambda first, second: self.admit(server, peers, first, second))
+                    self.queue.offer(
+                        entry, monotonic(), valid, lambda first, second: self.admit(server, peers, first, second)
+                    )
             except (sqlite3.Error, RuleError) as error:
                 record("party_match_unavailable", role_id=handler.role_id, reason=type(error).__name__)
 
@@ -92,7 +103,9 @@ class PartyMatches:
                     return False
                 lobby = server.cuju_lobby
                 arena = server.scenes[lobby.practice_admission.scene_class]
-                round_id = local_round.start_team_round(database, first.role_ids, second.role_ids, int(server.world.clock()))
+                round_id = local_round.start_team_round(
+                    database, first.role_ids, second.role_ids, int(server.world.clock())
+                )
                 destination = replace(arena, instance=round_id, ball_round_id=round_id)
                 roles = server.save_party_match(database, handlers, destination)
             for peer, role in zip(handlers, roles, strict=True):

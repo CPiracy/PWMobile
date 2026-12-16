@@ -1,18 +1,19 @@
 """Exercise retry of a native scene exit after a rejected write."""
 
+import struct
+import unittest
 from contextlib import closing
 from functools import partial
 from sqlite3 import OperationalError
-import struct
-import unittest
 from unittest.mock import patch
+
+import test_global_game as fixture
+import test_practice_admission as practice_fixture
 
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE
-from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.navigation import PoleGrid
-import test_global_game as fixture
-import test_practice_admission as practice_fixture
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class StoryCopyLeaveRetryTest(unittest.TestCase):
@@ -34,25 +35,41 @@ class StoryCopyLeaveRetryTest(unittest.TestCase):
         floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + floor * 3)
         source = Scene(source_id, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
-        copy = Scene(copy_id, (0.75, 2.5, 0.25), exit_to=source_id, environment_id=9,
-                     ground=ground, require_ground_contact=True)
+        copy = Scene(
+            copy_id, (0.75, 2.5, 0.25), exit_to=source_id, environment_id=9, ground=ground, require_ground_contact=True
+        )
         return_point = (1.25, 2.5, 0.25)
-        quest = {"mission_id": mission_id, "scene_class": source_id,
-                 "npc": {"data_id": 7725, "position": list(return_point), "radius": 2},
-                 "action": {"copy_scene": {"scene_class": copy_id, "profession": 1, "min_level": 1,
-                                           "excluded_missions": [], "return_position": list(return_point),
-                                           "time_limit_seconds": 120,
-                                           "events": [{"story": story}, {"cutscene": cutscene}]}}}
+        quest = {
+            "mission_id": mission_id,
+            "scene_class": source_id,
+            "npc": {"data_id": 7725, "position": list(return_point), "radius": 2},
+            "action": {
+                "copy_scene": {
+                    "scene_class": copy_id,
+                    "profession": 1,
+                    "min_level": 1,
+                    "excluded_missions": [],
+                    "return_position": list(return_point),
+                    "time_limit_seconds": 120,
+                    "events": [{"story": story}, {"cutscene": cutscene}],
+                }
+            },
+        }
         serve = partial(self.serve, source, extra_scenes=(copy,), quest=quest)
 
         def saved(web, role):
             """Read the scene and story phase in the same SQLite snapshot."""
             with closing(web.connect()) as database:
-                return tuple(database.execute("""
+                return tuple(
+                    database.execute(
+                        """
                     SELECT scene_class, x, y, z, stage, copy_event, copy_deadline
                     FROM global_roles JOIN global_missions USING (character_id)
                     WHERE character_id = ? AND mission_id = ?
-                """, (role, mission_id)).fetchone())
+                """,
+                        (role, mission_id),
+                    ).fetchone()
+                )
 
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             web.clock = lambda: 1000
@@ -85,8 +102,7 @@ class StoryCopyLeaveRetryTest(unittest.TestCase):
                     database.execute("DROP TRIGGER skip_story_exit_phase")
 
             client.send(10449)
-            exit_packets = [(opcode, body) for opcode, body in self.replies(client)
-                            if opcode in (11827, 10167, 10954)]
+            exit_packets = [(opcode, body) for opcode, body in self.replies(client) if opcode in (11827, 10167, 10954)]
             self.assertEqual([opcode for opcode, _ in exit_packets], [11827, 11827, 10167, 10954])
             for _, body in exit_packets[:2]:
                 self.assertEqual(dict(scalar_fields(body)), {1: mission_id, 2: 0, 3: WAIT_ENTER_COPY_SCENE})

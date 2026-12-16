@@ -6,7 +6,6 @@ from sqlite3 import IntegrityError
 from pwm.game.global_inventory import consume_item_stack, load_bag, positive_item_integer
 from pwm.protocol.global_wire import scalar_fields
 
-
 FEED_REQUEST = 12911
 HUNGER_UPDATE = 12494
 FEED_RESULT = 11065
@@ -27,9 +26,12 @@ class PracticePetFood:
         Raises:
             ValueError: A field is invalid or the increase exceeds the maximum.
         """
-        if (not all(positive_item_integer(value) for value in (self.group_id, self.item_id,
-                                                               self.increase, self.max_hunger))
-                or self.increase > self.max_hunger):
+        if (
+            not all(
+                positive_item_integer(value) for value in (self.group_id, self.item_id, self.increase, self.max_hunger)
+            )
+            or self.increase > self.max_hunger
+        ):
             raise ValueError("Invalid authored pet food profile")
 
 
@@ -76,9 +78,12 @@ def feed_owned_pet(database, role_id, hunger, food, *, pet_guid):
         return None
     slots = consume_item_stack(database, role_id, slot, stack, 1)
     hunger = min(hunger + food.increase, food.max_hunger)
-    written = database.execute("""
+    written = database.execute(
+        """
         UPDATE global_practice_tames SET hunger = ? WHERE character_id = ? AND pet_guid = ?
-    """, (hunger, role_id, pet_guid))
+    """,
+        (hunger, role_id, pet_guid),
+    )
     if written.rowcount != 1:
         raise IntegrityError("Could not save pet satiety")
     return slots, hunger

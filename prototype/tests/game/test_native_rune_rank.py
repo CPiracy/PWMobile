@@ -1,14 +1,15 @@
 """Exercise the Rune rank button on a prepared pair of real card IDs."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_authored_meridians
+import test_global_game as fixture
+from protocol.examples import example_body
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_authored_meridians
-import test_global_game as fixture
 
 
 class NativeRuneRankTest(unittest.TestCase):
@@ -27,17 +28,25 @@ class NativeRuneRankTest(unittest.TestCase):
         from pwm.game.global_item_data import backpack_from_tables
 
         ids = range(156500, 156506)
-        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
-                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
-                  + "".join(f"{key}\t999\t1\t145\t999\t-1\t0\t-1\t-1\t1\n" for key in ids))
-        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tUseParamC\tUseParamD\tCoolDownId\tNeatenAutoUseType\n"
-                + "".join(f"{key}\t334\t-1\t1\t{card}\t0\t1\t1\t-1\t7\n" for card, key in enumerate(ids, 3001)))
+        common = (
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+            "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+            + "".join(f"{key}\t999\t1\t145\t999\t-1\t0\t-1\t-1\t1\n" for key in ids)
+        )
+        uses = (
+            "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tUseParamC\tUseParamD\tCoolDownId\tNeatenAutoUseType\n"
+            + "".join(f"{key}\t334\t-1\t1\t{card}\t0\t1\t1\t-1\t7\n" for card, key in enumerate(ids, 3001))
+        )
         for table, content in (("CommonItem", common), ("UsableItem", uses)):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         bag = backpack_from_tables(self.directory, {"slots": 7, "items": {str(k): {"bound": True} for k in ids}})
         profile = {"role_id": 1, "guid": 410001, "card_id": 1, "slots": [0]}
-        serve = partial(self.serve, game_factory=partial(GlobalGameServer, card_formations=profile),
-                        bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve,
+            game_factory=partial(GlobalGameServer, card_formations=profile),
+            bag=bag,
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
 
         def quantities(replies):
             fields = list(scalar_fields(dict(replies)[11656]))
@@ -49,8 +58,11 @@ class NativeRuneRankTest(unittest.TestCase):
         sort = example_body(10562, "sort_exp_runes")
         expected = {key: 2 for key in range(3001, 3007)}
         for restored in (False, True):
-            with (serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-                  closing(web.connect()) as db):
+            with (
+                serve() as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                closing(web.connect()) as db,
+            ):
                 if not restored:
                     role = game.create_role("local", "RuneBag", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
                     db.execute("UPDATE global_role_stats SET level = 144 WHERE character_id = ?", (role,))
@@ -94,18 +106,34 @@ class NativeRuneRankTest(unittest.TestCase):
     def test_mission_grants_the_pair_once_and_preserves_the_spent_duplicate(self):
         """Grant both cards on hand-in and restore only the promoted card."""
         target, material = 410001, 410002
-        quest = {"mission_id": 7502, "scene_class": 11,
-                 "npc": {"data_id": 8502, "position": list(fixture.SPAWN), "radius": 1},
-                 "action": {"complete_on_accept": True}}
-        profile = {"role_id": 1, "guid": target, "card_id": 1, "slots": [0],
-                   "rank_material_guid": material, "reward_mission_id": quest["mission_id"]}
-        serve = partial(self.serve, quest=quest, game_factory=partial(GlobalGameServer, card_formations=profile),
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        quest = {
+            "mission_id": 7502,
+            "scene_class": 11,
+            "npc": {"data_id": 8502, "position": list(fixture.SPAWN), "radius": 1},
+            "action": {"complete_on_accept": True},
+        }
+        profile = {
+            "role_id": 1,
+            "guid": target,
+            "card_id": 1,
+            "slots": [0],
+            "rank_material_guid": material,
+            "reward_mission_id": quest["mission_id"],
+        }
+        serve = partial(
+            self.serve,
+            quest=quest,
+            game_factory=partial(GlobalGameServer, card_formations=profile),
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
         mission = integer(1, quest["mission_id"])
         equip = integer(1, 0) + integer(2, target) + integer(4, 0) * 2
         advance = integer(1, 4) + integer(2, target) + integer(3, material)
-        with (serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-              closing(web.connect()) as database):
+        with (
+            serve() as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            closing(web.connect()) as database,
+        ):
             role = game.create_role("local", "EarnedRune", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             database.execute("UPDATE global_role_stats SET level = 145 WHERE character_id = ?", (role,))
             self.take(client, 10003)
@@ -154,11 +182,21 @@ class NativeRuneRankTest(unittest.TestCase):
 
     def test_bag_upgrade_waits_for_the_card_reward(self):
         """Keep the HTTP view and upgrade unavailable until the quest is paid."""
-        quest = {"mission_id": 7503, "scene_class": 11,
-                 "npc": {"data_id": 8503, "position": list(fixture.SPAWN), "radius": 1},
-                 "action": {"complete_on_accept": True}, "items": [{"item_id": 74093, "quantity": 1}]}
-        profile = {"role_id": 1, "guid": 410003, "card_id": 1, "slots": [0],
-                   "upgrade": {"item_id": 74093, "quantity": 1}, "reward_mission_id": quest["mission_id"]}
+        quest = {
+            "mission_id": 7503,
+            "scene_class": 11,
+            "npc": {"data_id": 8503, "position": list(fixture.SPAWN), "radius": 1},
+            "action": {"complete_on_accept": True},
+            "items": [{"item_id": 74093, "quantity": 1}],
+        }
+        profile = {
+            "role_id": 1,
+            "guid": 410003,
+            "card_id": 1,
+            "slots": [0],
+            "upgrade": {"item_id": 74093, "quantity": 1},
+            "reward_mission_id": quest["mission_id"],
+        }
         bag = {"slots": 2, "items": {"74093": {"max_stack": 2, "bound": True}}}
         factory = partial(GlobalGameServer, card_formations=profile)
         with self.serve(quest=quest, game_factory=factory, bag=bag) as (web, game):
@@ -184,16 +222,20 @@ class NativeRuneRankTest(unittest.TestCase):
     def test_consumes_one_unequipped_duplicate_and_restores_rank(self):
         """Apply one valid command and restore the equipment layout after restart."""
         target, material = 410001, 410002
-        profile = {"role_id": 1, "guid": target, "card_id": 1, "slots": [0],
-                   "rank_material_guid": material}
-        serve = partial(self.serve, game_factory=partial(GlobalGameServer, card_formations=profile),
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        profile = {"role_id": 1, "guid": target, "card_id": 1, "slots": [0], "rank_material_guid": material}
+        serve = partial(
+            self.serve,
+            game_factory=partial(GlobalGameServer, card_formations=profile),
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
         rank = integer(1, 4) + integer(2, target)
         request = rank + integer(3, material)
         for restored in (False, True):
-            with (serve() as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-                  closing(web.connect()) as database):
+            with (
+                serve() as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                closing(web.connect()) as database,
+            ):
                 if not restored:
                     role = game.create_role("local", "HarpyRune", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
                     with database:
@@ -203,8 +245,11 @@ class NativeRuneRankTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.read_scene(client, role, level=145, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
-                self.assert_runes(self.replies(client), {target: 1} if restored else {target: 0, material: 0},
-                                  equipped=target if restored else 0)
+                self.assert_runes(
+                    self.replies(client),
+                    {target: 1} if restored else {target: 0, material: 0},
+                    equipped=target if restored else 0,
+                )
                 if restored:
                     before = tuple(database.iterdump())
                     client.send(10498, request)

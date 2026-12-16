@@ -6,12 +6,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from protocol.examples import example_body
+
 from pwm.game.global_depot import (
-    DEPOT_FLAGS_SCHEMA, DEPOT_SCHEMA, DepotProfile, depot_flags_message, depot_from_tables, load_depot,
-    move_quick_depot, set_depot_flag,
+    DEPOT_FLAGS_SCHEMA,
+    DEPOT_SCHEMA,
+    DepotProfile,
+    depot_flags_message,
+    depot_from_tables,
+    load_depot,
+    move_quick_depot,
+    set_depot_flag,
 )
 from pwm.game.global_game import GameHandler
-from protocol.examples import example_body
 from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
 from pwm.protocol.global_wire import integer, transform
 
@@ -22,8 +29,7 @@ class QuickDepotTest(unittest.TestCase):
         self.path = directory / "depot.sqlite"
         self.database = self.enterContext(closing(sqlite3.connect(self.path)))
         self.bag = BagProfile(4, {item: BagItem(99, True) for item in (5000, 6000, 6100, 6200)})
-        self.depot = DepotProfile(2, frozenset({5000, 6000, 6100}), {}, {1: 1, 2: 10},
-                                  {5000: 1, 6000: 2, 6200: 1})
+        self.depot = DepotProfile(2, frozenset({5000, 6000, 6100}), {}, {1: 1, 2: 10}, {5000: 1, 6000: 2, 6200: 1})
         with self.database:
             self.database.execute("PRAGMA foreign_keys = ON")
             self.database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
@@ -31,8 +37,11 @@ class QuickDepotTest(unittest.TestCase):
                 self.database.execute(schema)
             self.database.executemany("INSERT INTO global_roles VALUES (?)", ((1,), (2,)))
             for role, item, amount, kitbag in (
-                (1, 6000, 4, False), (1, 5000, 3, False), (1, 6200, 2, False),
-                (1, 5000, 5, True), (2, 5000, 8, False),
+                (1, 6000, 4, False),
+                (1, 5000, 3, False),
+                (1, 6200, 2, False),
+                (1, 5000, 5, True),
+                (2, 5000, 8, False),
             ):
                 add_items(self.database, role, self.bag, item, amount, kitbag=kitbag)
 
@@ -47,8 +56,11 @@ class QuickDepotTest(unittest.TestCase):
 
     def test_protocol_examples_round_trip_category_choices(self):
         """Apply the request examples and compare the resulting snapshot bytes."""
-        for action, snapshot in (("enable_group_two", "second_group_only"),
-                                 ("disable_group_two", None), ("enable_same_item", "same_item_only")):
+        for action, snapshot in (
+            ("enable_group_two", "second_group_only"),
+            ("disable_group_two", None),
+            ("enable_same_item", "same_item_only"),
+        ):
             with self.subTest(action=action), self.database:
                 self.assertTrue(set_depot_flag(self.database, 1, self.depot, 10, example_body(11579, action)))
                 if snapshot:
@@ -137,8 +149,13 @@ class QuickDepotTest(unittest.TestCase):
 
         handler = object.__new__(GameHandler)
         handler.server = SimpleNamespace(
-            depot=DepotProfile(2, self.depot.storable_items, {3419: 2}, self.depot.group_levels, self.depot.item_groups),
-            world=SimpleNamespace(connect=connect), bag=self.bag, kitbag_items={5000}, auto_probe_role_id=None,
+            depot=DepotProfile(
+                2, self.depot.storable_items, {3419: 2}, self.depot.group_levels, self.depot.item_groups
+            ),
+            world=SimpleNamespace(connect=connect),
+            bag=self.bag,
+            kitbag_items={5000},
+            auto_probe_role_id=None,
         )
         handler.account = SimpleNamespace(id="local")
         handler.role_id = 1

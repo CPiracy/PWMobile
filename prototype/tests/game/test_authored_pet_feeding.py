@@ -1,16 +1,16 @@
 """Verify an authored pet meal over the local TCP service."""
 
-from contextlib import closing
-from functools import partial
 import json
 import sqlite3
 import unittest
+from contextlib import closing
+from functools import partial
+
+import test_global_game as game_tests
 
 from pwm.game.global_game import GlobalGameServer, load_scene
 from pwm.game.global_inventory import load_bag
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as game_tests
-
 
 SCENE = 739230
 FOOD = 739231
@@ -94,12 +94,23 @@ class AuthoredPetFeedingTest(unittest.TestCase):
     def test_feeding_spends_one_owned_item_and_restores_satiety(self):
         """Migrate an existing pet, reject invalid meals, and persist the capped value."""
         profile = self.directory / "meadow-scene.json"
-        profile.write_text(json.dumps({
-            "class_id": SCENE, "spawn": SPAWN,
-            "npcs": [{"server_id": TARGET, "data_id": PET + 1, "position": SPAWN, "level": 1, "force": 0}],
-            "practice_pet": {"role_id": 1, "data_id": PET, "name": "Orchid Skipper", "tame_target_id": TARGET,
-                             "food": {"group_id": GROUP, "item_id": FOOD, "increase": 11, "max_hunger": 19}},
-        }), encoding="utf-8")
+        profile.write_text(
+            json.dumps(
+                {
+                    "class_id": SCENE,
+                    "spawn": SPAWN,
+                    "npcs": [{"server_id": TARGET, "data_id": PET + 1, "position": SPAWN, "level": 1, "force": 0}],
+                    "practice_pet": {
+                        "role_id": 1,
+                        "data_id": PET,
+                        "name": "Orchid Skipper",
+                        "tame_target_id": TARGET,
+                        "food": {"group_id": GROUP, "item_id": FOOD, "increase": 11, "max_hunger": 19},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         factory = partial(GlobalGameServer, scene_players=True)
         scene = load_scene(profile)
         serve = partial(self.serve, scene, bag=BAG, game_factory=factory)
@@ -135,10 +146,13 @@ class AuthoredPetFeedingTest(unittest.TestCase):
                 self.assertEqual(self.replies(client), [])
                 client.send(10276, integer(1, 1))
                 self.replies(client)
-                for request in (meal + integer(3, FOOD), meal[:-1],
-                                integer(1, owner + 1) + integer(2, GROUP) + integer(3, FOOD),
-                                integer(1, owner) + integer(2, GROUP + 1) + integer(3, FOOD),
-                                integer(1, owner) + integer(2, GROUP) + integer(3, FOOD + 1)):
+                for request in (
+                    meal + integer(3, FOOD),
+                    meal[:-1],
+                    integer(1, owner + 1) + integer(2, GROUP) + integer(3, FOOD),
+                    integer(1, owner) + integer(2, GROUP + 1) + integer(3, FOOD),
+                    integer(1, owner) + integer(2, GROUP) + integer(3, FOOD + 1),
+                ):
                     with self.subTest(payload=request.hex()):
                         client.send(12911, request)
                         self.assertEqual(self.replies(client), [])

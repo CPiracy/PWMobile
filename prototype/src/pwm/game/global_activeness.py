@@ -1,12 +1,11 @@
 """Authored Activeness objectives and daily milestones for the Global lab server."""
 
-from dataclasses import dataclass
 import sqlite3
+from dataclasses import dataclass
 
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
-from pwm.protocol.global_wire import integer
 from pwm.game.global_world_time import reset_hour_override, world_day
-
+from pwm.protocol.global_wire import integer
 
 ACTIVENESS_REQUEST = 10147
 ACTIVENESS_CLAIM = 11174
@@ -62,18 +61,24 @@ class Activeness:
         return world_day(now, hour_utc=self.day_start_hour_utc)
 
     def progress(self, database, role_id, day):
-        row = database.execute("""
+        row = database.execute(
+            """
             SELECT defeats, claimed FROM global_activeness WHERE character_id = ? AND day = ?
-        """, (role_id, day)).fetchone()
+        """,
+            (role_id, day),
+        ).fetchone()
         if row is None:
             return 0, 0
         defeats, claimed = row
         flags = 1 << self.reward.award_index if claimed else 0
         if self.additional_rewards:
             award_indexes = {reward.claim_id: reward.award_index for reward in self.additional_rewards}
-            for claim_id, in database.execute("""
+            for (claim_id,) in database.execute(
+                """
                 SELECT claim_id FROM global_activeness_extra_claims WHERE character_id = ? AND day = ?
-            """, (role_id, day)):
+            """,
+                (role_id, day),
+            ):
                 if claim_id in award_indexes:
                     flags |= 1 << award_indexes[claim_id]
         return defeats, flags
@@ -85,9 +90,11 @@ class Activeness:
     def packet(self, defeats, flags):
         if flags >= 2**31:
             flags -= 2**32
-        return (integer(1, self.points(defeats)) + integer(2, flags)
-                + b"".join(integer(3, defeats if slot == self.rule.activity_id else 0)
-                           for slot in range(COUNTER_SLOTS)))
+        return (
+            integer(1, self.points(defeats))
+            + integer(2, flags)
+            + b"".join(integer(3, defeats if slot == self.rule.activity_id else 0) for slot in range(COUNTER_SLOTS))
+        )
 
     def award_defeat(self, database, role, day, npc_data_id):
         """Count a matching authored NPC defeat."""
@@ -119,16 +126,24 @@ class Activeness:
         defeats, flags = self.progress(database, role_id, day)
         if defeats >= self.rule.limit:
             return None
-        if database.execute("""
+        if (
+            database.execute(
+                """
             INSERT INTO global_activeness (character_id, day, defeats, claimed) VALUES (?, ?, 1, 0)
             ON CONFLICT (character_id, day) DO UPDATE SET defeats = defeats + 1
-        """, (role_id, day)).rowcount != 1:
+        """,
+                (role_id, day),
+            ).rowcount
+            != 1
+        ):
             raise sqlite3.IntegrityError("Activeness objective did not update its progress row")
         return self.packet(defeats + 1, flags)
 
     def claim_for_payload(self, payload):
-        return next((reward for reward in (self.reward, *self.additional_rewards)
-                     if payload == integer(1, reward.claim_id)), None)
+        return next(
+            (reward for reward in (self.reward, *self.additional_rewards) if payload == integer(1, reward.claim_id)),
+            None,
+        )
 
     def claim(self, database, role, day, bag, reward):
         """Grant the milestone and record its claim in one write transaction.
@@ -156,13 +171,19 @@ class Activeness:
         if slots is None:
             return None
         if reward is self.reward:
-            saved = database.execute("""
+            saved = database.execute(
+                """
                 UPDATE global_activeness SET claimed = 1 WHERE character_id = ? AND day = ?
-            """, (role_id, day))
+            """,
+                (role_id, day),
+            )
         else:
-            saved = database.execute("""
+            saved = database.execute(
+                """
                 INSERT INTO global_activeness_extra_claims (character_id, day, claim_id) VALUES (?, ?, ?)
-            """, (role_id, day, reward.claim_id))
+            """,
+                (role_id, day, reward.claim_id),
+            )
         if saved.rowcount != 1:
             raise sqlite3.IntegrityError("Activeness milestone claim did not update its progress row")
         return slots, self.packet(defeats, flags | flag)
@@ -176,10 +197,15 @@ def parse_milestone(config, bag, max_points, *, legacy=False):
         raise ValueError("Invalid Activeness milestone")
     index = config["award_index"]
     claim_id = index if legacy else config["claim_id"]
-    if (type(index) is not int or not 0 <= index <= 31
-            or type(claim_id) is not int or not 0 <= claim_id <= MAX_ITEM_INTEGER
-            or not all(positive_item_integer(config[key]) for key in ("required_points", "item_id", "quantity"))
-            or config["item_id"] not in bag.items or config["required_points"] > max_points):
+    if (
+        type(index) is not int
+        or not 0 <= index <= 31
+        or type(claim_id) is not int
+        or not 0 <= claim_id <= MAX_ITEM_INTEGER
+        or not all(positive_item_integer(config[key]) for key in ("required_points", "item_id", "quantity"))
+        or config["item_id"] not in bag.items
+        or config["required_points"] > max_points
+    ):
         raise ValueError("Invalid Activeness milestone")
     return Milestone(**(config | {"claim_id": claim_id}))
 
@@ -189,18 +215,26 @@ def parse_activeness(config, bag):
         return None
     required = {"minimum_level", "reward"}
     objective_keys = {"defeat", "copy_completion"}
-    if (not isinstance(config, dict) or config.keys() - (objective_keys | {"additional_rewards", "day_start_hour_utc"}) != required
-            or len(config.keys() & objective_keys) != 1 or bag is None):
+    if (
+        not isinstance(config, dict)
+        or config.keys() - (objective_keys | {"additional_rewards", "day_start_hour_utc"}) != required
+        or len(config.keys() & objective_keys) != 1
+        or bag is None
+    ):
         raise ValueError("Activeness requires a backpack, one objective and a milestone")
     hour, level = reset_hour_override(config), config["minimum_level"]
     if not positive_item_integer(level):
         raise ValueError("Invalid Activeness day boundary or level")
-    objective, = config.keys() & objective_keys
+    (objective,) = config.keys() & objective_keys
     rule, milestone = config[objective], config["reward"]
     target_field = "npc_data_id" if objective == "defeat" else "mission_id"
-    if (not isinstance(rule, dict) or rule.keys() != {target_field, "activity_id", "points", "limit"}
-            or not all(positive_item_integer(n) for n in rule.values()) or rule["activity_id"] >= COUNTER_SLOTS
-            or not positive_item_integer(rule["points"] * rule["limit"])):
+    if (
+        not isinstance(rule, dict)
+        or rule.keys() != {target_field, "activity_id", "points", "limit"}
+        or not all(positive_item_integer(n) for n in rule.values())
+        or rule["activity_id"] >= COUNTER_SLOTS
+        or not positive_item_integer(rule["points"] * rule["limit"])
+    ):
         raise ValueError("Invalid Activeness objective")
     max_points = rule["points"] * rule["limit"]
     reward = parse_milestone(milestone, bag, max_points, legacy=True)
@@ -209,7 +243,8 @@ def parse_activeness(config, bag):
         raise ValueError("Additional Activeness milestones must be a list")
     additional = tuple(parse_milestone(entry, bag, max_points) for entry in supplemental)
     rewards = (reward, *additional)
-    if (len({entry.claim_id for entry in rewards}) != len(rewards)
-            or len({entry.award_index for entry in rewards}) != len(rewards)):
+    if len({entry.claim_id for entry in rewards}) != len(rewards) or len(
+        {entry.award_index for entry in rewards}
+    ) != len(rewards):
         raise ValueError("Activeness milestone claim IDs and award indexes must be unique")
     return Activeness(hour, level, ActivityRule(**rule), reward, additional)

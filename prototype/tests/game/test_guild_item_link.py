@@ -1,13 +1,14 @@
 """Exercise item tooltips sent through ordinary Guild chat."""
 
+import unittest
 from contextlib import ExitStack, closing
 from functools import partial
-import unittest
+
+import test_authored_meridians
+import test_global_game as fixture
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.protocol.global_wire import blob, integer, scalar_fields
-import test_authored_meridians
-import test_global_game as fixture
 
 
 class GuildItemLinkTest(unittest.TestCase):
@@ -24,9 +25,14 @@ class GuildItemLinkTest(unittest.TestCase):
     def test_only_live_guild_members_can_receive_and_open_an_owned_item(self):
         third_key = "guild-item-link-outsider-fixture"
         bag = {"slots": 4, "items": {"6000": {"max_stack": 5, "bound": True}}}
-        with (self.serve(accounts=fixture.ACCOUNTS | {"third": third_key}, bag=bag,
-                         game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
-              ExitStack() as stack):
+        with (
+            self.serve(
+                accounts=fixture.ACCOUNTS | {"third": third_key},
+                bag=bag,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            ) as (web, game),
+            ExitStack() as stack,
+        ):
             tokens, tickets = zip(*(self.ticket(web, key) for key in (fixture.TEST_KEY, fixture.OTHER_KEY, third_key)))
             clients = tuple(stack.enter_context(self.connect(game, ticket)) for ticket in tickets)
             author, reader, outsider = clients
@@ -35,8 +41,9 @@ class GuildItemLinkTest(unittest.TestCase):
                 self.take(client, 10003)
                 role = self.create(client, name, profession=4)
                 self.read_scene(client, role)
-                status, state = fixture.request(web.server_port, "POST", "/world/enter", token,
-                                                {"character_id": role, "locale": "EN"})
+                status, state = fixture.request(
+                    web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+                )
                 self.assertEqual(status, 200, state)
                 client.send(10276, integer(1, 1))
                 self.replies(client)
@@ -45,8 +52,9 @@ class GuildItemLinkTest(unittest.TestCase):
                 self.replies(client)
 
             def guild_action(index, action, **fields):
-                status, state = fixture.request(web.server_port, "POST", "/world/guild", tokens[index],
-                                                {"action": action} | fields)
+                status, state = fixture.request(
+                    web.server_port, "POST", "/world/guild", tokens[index], {"action": action} | fields
+                )
                 self.assertEqual(status, 200, state)
                 return state
 
@@ -60,10 +68,13 @@ class GuildItemLinkTest(unittest.TestCase):
                 guid = database.execute("SELECT guid FROM global_bag WHERE character_id = ?", (roles[0],)).fetchone()[0]
 
             label = b"<a^Healing Pill^a>"
+
             def link(item_guid):
                 """Encode the ordinary item metadata on the Guild channel."""
-                return (blob(1, label) + integer(2, 3)
-                        + blob(10, integer(1, 0) + integer(3, item_guid) + integer(4, 6000)))
+                return (
+                    blob(1, label) + integer(2, 3) + blob(10, integer(1, 0) + integer(3, item_guid) + integer(4, 6000))
+                )
+
             author.send(10879, link(guid + 1))
             self.assertEqual(self.replies(author), [])
             self.assertEqual(self.replies(reader), [])

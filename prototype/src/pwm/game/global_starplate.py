@@ -7,7 +7,6 @@ from pwm.game.global_equipment import STARPLATE_SLOT
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.protocol.global_wire import blob, integer, scalar_fields
 
-
 STARPLATE_ACTION = 10309
 SYNC_STARPLATE = 11980
 MOON_STARPLATE = 37799
@@ -144,29 +143,47 @@ class Starplate:
         if config is None:
             return None
         required = {"item_id", "min_star_level", "stars"}
-        if not isinstance(config, dict) or not required <= config.keys() <= required | {"experience_feed", "balance_upgrade"}:
+        if not isinstance(config, dict) or not required <= config.keys() <= required | {
+            "experience_feed",
+            "balance_upgrade",
+        }:
             raise ValueError("A Starplate profile requires an item, threshold and stars")
         item_id, min_level, stars = (config[key] for key in ("item_id", "min_star_level", "stars"))
         item = bag.equipment.get(item_id) if bag is not None and positive_item_integer(item_id) else None
         if item is None or item.slot != STARPLATE_SLOT or not positive_item_integer(min_level):
             raise ValueError("Starplate requires an eligible item for equipment slot 16 and a positive threshold")
-        if not isinstance(stars, dict) or not stars or any(
-            not isinstance(key, str) or not key.isascii() or not key.isdecimal() or len(key) > 10
-            or not positive_item_integer(int(key)) or str(int(key)) != key or not positive_item_integer(level)
-            for key, level in stars.items()
+        if (
+            not isinstance(stars, dict)
+            or not stars
+            or any(
+                not isinstance(key, str)
+                or not key.isascii()
+                or not key.isdecimal()
+                or len(key) > 10
+                or not positive_item_integer(int(key))
+                or str(int(key)) != key
+                or not positive_item_integer(level)
+                for key, level in stars.items()
+            )
         ):
             raise ValueError("Starplate needs positive star IDs and levels")
         stars = {int(key): level for key, level in stars.items()}
         feed = config.get("experience_feed")
         if feed is not None:
             required = {"star_id", "item_id", "points", "limit"}
-            if (not isinstance(feed, dict) or not required <= feed.keys() <= required | {"level_up_at", "weekly_limit", "initial_exp"}
-                    or not all(positive_item_integer(value) for value in feed.values())
-                    or feed["star_id"] not in stars or feed["item_id"] not in bag.items
-                    or feed["item_id"] == item_id or feed["points"] > feed["limit"]):
+            if (
+                not isinstance(feed, dict)
+                or not required <= feed.keys() <= required | {"level_up_at", "weekly_limit", "initial_exp"}
+                or not all(positive_item_integer(value) for value in feed.values())
+                or feed["star_id"] not in stars
+                or feed["item_id"] not in bag.items
+                or feed["item_id"] == item_id
+                or feed["points"] > feed["limit"]
+            ):
                 raise ValueError("Starplate experience needs one configured star, a material and a positive limit")
-            if "level_up_at" in feed and (feed["level_up_at"] > feed["limit"]
-                                          or stars[feed["star_id"]] == MAX_ITEM_INTEGER):
+            if "level_up_at" in feed and (
+                feed["level_up_at"] > feed["limit"] or stars[feed["star_id"]] == MAX_ITEM_INTEGER
+            ):
                 raise ValueError("Starplate needs a level-up threshold within the experience limit")
             if "initial_exp" in feed and (
                 "level_up_at" in feed or feed["initial_exp"] + feed["limit"] > MAX_ITEM_INTEGER
@@ -174,23 +191,37 @@ class Starplate:
                 raise ValueError("Starplate initial experience requires a fixed level and a valid wire limit")
             feed = ExperienceFeed(**feed)
         balance_upgrade = config.get("balance_upgrade", False)
-        if type(balance_upgrade) is not bool or (balance_upgrade and (
-            stars.get(BALANCE_STAR) != 1 or not all(star in stars for star in BALANCE_REQUIREMENTS)
-            or BALANCE_MATERIAL not in bag.items or (feed is not None and feed.star_id == BALANCE_STAR)
-        )):
-            raise ValueError("Balance upgrade requires a level-one Balance, its prerequisite stars and Five-Colored Stone")
+        if type(balance_upgrade) is not bool or (
+            balance_upgrade
+            and (
+                stars.get(BALANCE_STAR) != 1
+                or not all(star in stars for star in BALANCE_REQUIREMENTS)
+                or BALANCE_MATERIAL not in bag.items
+                or (feed is not None and feed.star_id == BALANCE_STAR)
+            )
+        ):
+            raise ValueError(
+                "Balance upgrade requires a level-one Balance, its prerequisite stars and Five-Colored Stone"
+            )
         return cls(item_id, min_level, stars, feed, balance_upgrade)
 
     def equipped(self, database, role_id):
         """Return whether the selected role is wearing the configured item."""
-        return database.execute("""
+        return (
+            database.execute(
+                """
             SELECT 1 FROM global_equipment WHERE character_id = ? AND slot = ? AND item_id = ?
-        """, (role_id, STARPLATE_SLOT, self.item_id)).fetchone() is not None
+        """,
+                (role_id, STARPLATE_SLOT, self.item_id),
+            ).fetchone()
+            is not None
+        )
 
     def selected(self, database, role_id):
         """Return the eligible saved selection or zero for an inactive trait."""
-        result = database.execute("SELECT star_id FROM global_starplate_traits WHERE character_id = ?",
-                                  (role_id,)).fetchone()
+        result = database.execute(
+            "SELECT star_id FROM global_starplate_traits WHERE character_id = ?", (role_id,)
+        ).fetchone()
         return result[0] if result and self.star_level(database, role_id, result[0]) >= self.min_star_level else 0
 
     def star_level(self, database, role_id, star):
@@ -205,9 +236,12 @@ class Starplate:
         """
         if star not in self.stars:
             return 0
-        row = database.execute("""
+        row = database.execute(
+            """
             SELECT level FROM global_starplate_experience WHERE character_id = ? AND star_id = ?
-        """, (role_id, star)).fetchone()
+        """,
+            (role_id, star),
+        ).fetchone()
         return max(self.stars[star], row[0] or 0) if row is not None else self.stars[star]
 
     def change_selection(self, database, role_id, star, operation):
@@ -224,9 +258,11 @@ class Starplate:
         Returns:
             The active star ID, zero after cancellation, or None on rejection.
         """
-        if (operation not in (ACTIVATE_TRAIT, CANCEL_TRAIT)
-                or not self.equipped(database, role_id)
-                or self.star_level(database, role_id, star) < self.min_star_level):
+        if (
+            operation not in (ACTIVATE_TRAIT, CANCEL_TRAIT)
+            or not self.equipped(database, role_id)
+            or self.star_level(database, role_id, star) < self.min_star_level
+        ):
             return None
         active = self.selected(database, role_id)
         if operation == CANCEL_TRAIT:
@@ -236,10 +272,13 @@ class Starplate:
             return 0 if removed.rowcount == 1 else None
         if active == star:
             return active
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_starplate_traits (character_id, star_id) VALUES (?, ?)
             ON CONFLICT (character_id) DO UPDATE SET star_id = excluded.star_id
-        """, (role_id, star))
+        """,
+            (role_id, star),
+        )
         return star if saved.rowcount == 1 else None
 
     def balance_level(self, database, role_id):
@@ -252,9 +291,12 @@ class Starplate:
         Returns:
             The current Balance rank.
         """
-        row = database.execute("""
+        row = database.execute(
+            """
             SELECT level FROM global_starplate_stargaze_levels WHERE character_id = ? AND star_id = ?
-        """, (role_id, BALANCE_STAR)).fetchone()
+        """,
+            (role_id, BALANCE_STAR),
+        ).fetchone()
         return row[0] if row is not None else self.stars[BALANCE_STAR]
 
     def upgrade_balance(self, database, role_id, star):
@@ -274,19 +316,28 @@ class Starplate:
         Raises:
             IntegrityError: A checked write could not be saved.
         """
-        if (not self.balance_upgrade or star != BALANCE_STAR or not self.equipped(database, role_id)
-                or self.balance_level(database, role_id) != 1
-                or any(self.star_level(database, role_id, required) < 2 for required in BALANCE_REQUIREMENTS)):
+        if (
+            not self.balance_upgrade
+            or star != BALANCE_STAR
+            or not self.equipped(database, role_id)
+            or self.balance_level(database, role_id) != 1
+            or any(self.star_level(database, role_id, required) < 2 for required in BALANCE_REQUIREMENTS)
+        ):
             return None
-        material = next(((slot, stack) for slot, stack in load_bag(database, role_id).items()
-                         if stack.item_id == BALANCE_MATERIAL), None)
+        material = next(
+            ((slot, stack) for slot, stack in load_bag(database, role_id).items() if stack.item_id == BALANCE_MATERIAL),
+            None,
+        )
         if material is None:
             return None
         slot, stack = material
         slots = consume_item_stack(database, role_id, slot, stack, 1)
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_starplate_stargaze_levels (character_id, star_id, level) VALUES (?, ?, ?)
-        """, (role_id, star, 2))
+        """,
+            (role_id, star, 2),
+        )
         if saved.rowcount != 1:
             raise IntegrityError("Could not save Starplate Balance rank")
         return slots
@@ -313,9 +364,12 @@ class Starplate:
         week_start = week_started_at(now)
         if feed.weekly_limit is not None and self.weekly_feeds_used(database, role_id, week_start) >= feed.weekly_limit:
             return None
-        row = database.execute("""
+        row = database.execute(
+            """
             SELECT experience, level FROM global_starplate_experience WHERE character_id = ? AND star_id = ?
-        """, (role_id, star)).fetchone()
+        """,
+            (role_id, star),
+        ).fetchone()
         previous, level = row if row is not None else (0, None)
         experience = previous + feed.points
         if experience > feed.limit:
@@ -324,26 +378,34 @@ class Starplate:
             if level is not None or feed.level_up_at is None or experience < feed.level_up_at:
                 return None
             level = self.stars[star] + 1
-        material = next(((slot, stack) for slot, stack in load_bag(database, role_id).items()
-                         if stack.item_id == feed.item_id), None)
+        material = next(
+            ((slot, stack) for slot, stack in load_bag(database, role_id).items() if stack.item_id == feed.item_id),
+            None,
+        )
         if material is None:
             return None
         slot, stack = material
         slots = consume_item_stack(database, role_id, slot, stack, 1)
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_starplate_experience (character_id, star_id, experience, level) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, star_id) DO UPDATE SET experience = excluded.experience, level = excluded.level
-        """, (role_id, star, experience, level))
+        """,
+            (role_id, star, experience, level),
+        )
         if saved.rowcount != 1:
             raise IntegrityError("Could not save Starplate experience")
         if feed.weekly_limit is not None:
-            saved_quota = database.execute("""
+            saved_quota = database.execute(
+                """
                 INSERT INTO global_starplate_weekly_feeds (character_id, week_start, used) VALUES (?, ?, 1)
                 ON CONFLICT (character_id) DO UPDATE SET
                     week_start = excluded.week_start,
                     used = CASE WHEN global_starplate_weekly_feeds.week_start = excluded.week_start
                                 THEN global_starplate_weekly_feeds.used + 1 ELSE 1 END
-            """, (role_id, week_start))
+            """,
+                (role_id, week_start),
+            )
             if saved_quota.rowcount != 1:
                 raise IntegrityError("Could not save Starplate weekly feed quota")
         return slots
@@ -358,9 +420,12 @@ class Starplate:
         Returns:
             The number of successful feeds this week or zero for an earlier window.
         """
-        row = database.execute("""
+        row = database.execute(
+            """
             SELECT used FROM global_starplate_weekly_feeds WHERE character_id = ? AND week_start = ?
-        """, (role_id, week_start)).fetchone()
+        """,
+            (role_id, week_start),
+        ).fetchone()
         return row[0] if row is not None else 0
 
     def packet(self, database, role_id, profession, *, now, sync_type=0):
@@ -381,9 +446,15 @@ class Starplate:
         feed = self.experience_feed
         if opened:
             active = self.selected(database, role_id)
-            progress = {star: (points, level) for star, points, level in database.execute("""
+            progress = {
+                star: (points, level)
+                for star, points, level in database.execute(
+                    """
                 SELECT star_id, experience, level FROM global_starplate_experience WHERE character_id = ?
-            """, (role_id,))}
+            """,
+                    (role_id,),
+                )
+            }
             for star, initial in sorted(self.stars.items()):
                 points, level = progress.get(star, (0, None))
                 current = max(initial, level or 0)
@@ -391,9 +462,18 @@ class Starplate:
                     current, points = self.balance_level(database, role_id), 0
                 elif feed is not None and feed.star_id == star and current == initial:
                     points = min(MAX_ITEM_INTEGER, points + feed.initial_exp)
-                stars.append(blob(1, integer(1, star) + integer(2, current)
-                                  + integer(3, points) + integer(4, 0)))
-        used = 0 if feed is None or feed.weekly_limit is None else self.weekly_feeds_used(
-            database, role_id, week_started_at(now))
-        return (b"".join(stars) + integer(2, int(opened)) + integer(3, used) + integer(4, active)
-                + integer(5, sync_type) + integer(6, profession) + integer(7, 0))
+                stars.append(blob(1, integer(1, star) + integer(2, current) + integer(3, points) + integer(4, 0)))
+        used = (
+            0
+            if feed is None or feed.weekly_limit is None
+            else self.weekly_feeds_used(database, role_id, week_started_at(now))
+        )
+        return (
+            b"".join(stars)
+            + integer(2, int(opened))
+            + integer(3, used)
+            + integer(4, active)
+            + integer(5, sync_type)
+            + integer(6, profession)
+            + integer(7, 0)
+        )

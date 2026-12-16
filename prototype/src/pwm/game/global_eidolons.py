@@ -7,7 +7,6 @@ from pwm.game.global_inventory import positive_item_integer, spend_material
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.global_wire import blob, integer, scalar_fields
 
-
 REQUEST_PACK = 12770
 SYNC_PACK = 11652
 SELECT = 10365
@@ -68,16 +67,27 @@ def parse(profile, missions):
         if isinstance(mission, dict):
             mutant = mission.get("mutant", False)
             variant_level = mission.get("variant_level")
-            if (mission.keys() - {"mutant", "variant_level"} != {"mission_id", "data_id"}
-                    or type(mutant) is not bool or type(mission["data_id"]) is not int
-                    or not 0 <= mission["data_id"] < 2**31):
+            if (
+                mission.keys() - {"mutant", "variant_level"} != {"mission_id", "data_id"}
+                or type(mutant) is not bool
+                or type(mission["data_id"]) is not int
+                or not 0 <= mission["data_id"] < 2**31
+            ):
                 raise ValueError("Expected a mission ID and nonnegative Eidolon data ID")
             if "variant_level" in mission and (not mutant or not positive_item_integer(variant_level)):
                 raise ValueError("Expected a positive Eidolon variant level for a mutant companion")
             companion = Companion(mission["data_id"], mutant, variant_level)
             mission = mission["mission_id"]
-        if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or key.startswith("0")
-                or len(key) > 20 or int(key) >= 2**64 - 1 or type(mission) is not int or mission not in missions):
+        if (
+            not isinstance(key, str)
+            or not key.isascii()
+            or not key.isdecimal()
+            or key.startswith("0")
+            or len(key) > 20
+            or int(key) >= 2**64 - 1
+            or type(mission) is not int
+            or mission not in missions
+        ):
             raise ValueError("Expected a valid companion GUID and a configured mission")
         result[int(key)] = mission
         if companion is not None:
@@ -110,11 +120,14 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
         entry = integer(1, guid) + integer(2, companion.data_id) + integer(6, 1)
         if companion.variant_level is not None:
             entry += integer(7, companion.variant_level)
-        skills = database.execute("""
+        skills = database.execute(
+            """
             SELECT skill_id FROM global_eidolon_skills
             WHERE character_id=? AND guid=? AND mission_id=? ORDER BY skill_id
-        """, (role_id, str(guid), mission))
-        for skill, in skills:
+        """,
+            (role_id, str(guid), mission),
+        )
+        for (skill,) in skills:
             tag = 41 if skill == MOON_SHIFT and companion.data_id == MOON_DEITY else 42
             entry += blob(tag, integer(1, skill) + integer(2, 1))
         indices.extend(integer(2, slot))
@@ -172,10 +185,13 @@ def selection(database, role_id, missions, payload=None):
     mission = missions.get(guid)
     if mission is None or not mission_is_turned_in(database, role_id, mission):
         return None
-    database.execute("""
+    database.execute(
+        """
         INSERT INTO global_eidolon_selection (character_id, guid, mission_id) VALUES (?, ?, ?)
         ON CONFLICT(character_id) DO UPDATE SET guid = excluded.guid, mission_id = excluded.mission_id
-    """, (role_id, str(guid), mission))
+    """,
+        (role_id, str(guid), mission),
+    )
     return integer(1, 0) + integer(2, guid)
 
 
@@ -209,21 +225,27 @@ def learn(database, role_id, missions, roster, payload):
     if skill == SWINGING_STRIKE_II and not companion.mutant:
         return None
     if not database.execute(
-            "SELECT 1 FROM global_role_stats WHERE character_id=? AND level BETWEEN 100 AND 999",
-            (role_id,)).fetchone():
+        "SELECT 1 FROM global_role_stats WHERE character_id=? AND level BETWEEN 100 AND 999", (role_id,)
+    ).fetchone():
         return None
     owner = role_id, str(guid), missions[guid]
-    if database.execute("""
+    if database.execute(
+        """
         SELECT 1 FROM global_eidolon_skills WHERE character_id=? AND guid=? AND mission_id=? AND skill_id=?
-    """, (*owner, skill)).fetchone():
+    """,
+        (*owner, skill),
+    ).fetchone():
         return None
     slots = spend_material(database, role_id, book, 1)
     if slots is None:
         return None
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_eidolon_skills (character_id, guid, mission_id, skill_id, learn_type)
         VALUES (?, ?, ?, ?, ?)
-    """, (*owner, skill, kind))
+    """,
+        (*owner, skill, kind),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Eidolon skill was not saved")
     return slots, integer(1, guid) + integer(2, skill) + integer(3, kind)

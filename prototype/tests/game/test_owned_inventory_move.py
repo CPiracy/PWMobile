@@ -1,24 +1,23 @@
 """Verify whole-stack moves through the authored owned-inventory API."""
 
+import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
-import unittest
 from unittest.mock import Mock, patch
 
-from pwm.game.global_game import GlobalGameServer, Scene
-from pwm.game.global_inventory import Stack
-from pwm.api.local_world import LocalWorldServer
 from test_local_world import request
 
+from pwm.api.local_world import LocalWorldServer
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.game.global_inventory import Stack
 
 ACCOUNTS = {
     "local": "local-synthetic-inventory-fixture-key",
     "other": "foreign-synthetic-inventory-fixture-key",
 }
-BAG = {"slots": 4, "items": {"78031": {"max_stack": 10, "bound": True},
-                            "78032": {"max_stack": 10, "bound": False}}}
+BAG = {"slots": 4, "items": {"78031": {"max_stack": 10, "bound": True}, "78032": {"max_stack": 10, "bound": False}}}
 
 
 class OwnedInventoryMoveTest(unittest.TestCase):
@@ -34,8 +33,7 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             The HTTP world and its inventory service.
         """
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as world:
-            with GlobalGameServer(world, 0, Scene(731, (1.0, 2.0, 3.0)),
-                                  send_mask=b"local-test", bag=BAG) as game:
+            with GlobalGameServer(world, 0, Scene(731, (1.0, 2.0, 3.0)), send_mask=b"local-test", bag=BAG) as game:
                 world.game = game
                 worker = Thread(target=world.serve_forever)
                 worker.start()
@@ -89,14 +87,15 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             stack, neighbour = before["items"]
             _, outsider_bag = self.inventory(world, foreign, outsider)
             _, sibling_bag = self.inventory(world, owner, sibling)
-            command = {"action": "move", "request_id": "move-whole", "guid": stack["guid"],
-                       "destination_slot": 3}
+            command = {"action": "move", "request_id": "move-whole", "guid": stack["guid"], "destination_slot": 3}
             after = before | {"items": [neighbour, stack | {"slot": 3}]}
             self.assertEqual(self.inventory(world, foreign, role, command)[0], 404)
             for other_bag in (outsider_bag, sibling_bag):
                 other_guid = other_bag["items"][0]["guid"]
-                self.assertEqual(self.inventory(world, owner, role, command | {"guid": other_guid}),
-                                 (409, {"error": "inventory_move_unavailable"}))
+                self.assertEqual(
+                    self.inventory(world, owner, role, command | {"guid": other_guid}),
+                    (409, {"error": "inventory_move_unavailable"}),
+                )
             self.assertEqual(self.inventory(world, owner, role), (200, before))
 
             account = world.account_for_session("local")
@@ -126,8 +125,10 @@ class OwnedInventoryMoveTest(unittest.TestCase):
         with self.serve() as (world, _):
             owner = self.owner(world)
             self.assertEqual(self.inventory(world, owner, role, command), (200, after))
-            self.assertEqual(self.inventory(world, owner, role, command | {"destination_slot": 2}),
-                             (409, {"error": "request_id_reused"}))
+            self.assertEqual(
+                self.inventory(world, owner, role, command | {"destination_slot": 2}),
+                (409, {"error": "request_id_reused"}),
+            )
             split = command | {"action": "split", "quantity": 1}
             self.assertEqual(self.inventory(world, owner, role, split), (409, {"error": "request_id_reused"}))
             self.assertEqual(self.inventory(world, owner, role), (200, current))
@@ -141,22 +142,30 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             self.assertTrue(game.grant_item("local", role, 78032, 2))
             _, before = self.inventory(world, owner, role)
             stack, neighbour = before["items"]
-            command = {"action": "move", "request_id": "retry-move", "guid": stack["guid"],
-                       "destination_slot": 2}
-            for slot, code, error in ((-1, 400, "invalid_inventory_move"), (0, 409, "inventory_move_unavailable"),
-                                      (1, 409, "inventory_move_unavailable"), (4, 409, "inventory_move_unavailable")):
+            command = {"action": "move", "request_id": "retry-move", "guid": stack["guid"], "destination_slot": 2}
+            for slot, code, error in (
+                (-1, 400, "invalid_inventory_move"),
+                (0, 409, "inventory_move_unavailable"),
+                (1, 409, "inventory_move_unavailable"),
+                (4, 409, "inventory_move_unavailable"),
+            ):
                 with self.subTest(slot=slot):
-                    self.assertEqual(self.inventory(world, owner, role, command | {"destination_slot": slot}),
-                                     (code, {"error": error}))
+                    self.assertEqual(
+                        self.inventory(world, owner, role, command | {"destination_slot": slot}),
+                        (code, {"error": error}),
+                    )
                     self.assertEqual(self.inventory(world, owner, role), (200, before))
 
-            for write in ("UPDATE OF slot ON global_bag WHEN NEW.slot = 2",
-                          "INSERT ON global_bag_split_receipts WHEN NEW.request_id = 'retry-move'"):
+            for write in (
+                "UPDATE OF slot ON global_bag WHEN NEW.slot = 2",
+                "INSERT ON global_bag_split_receipts WHEN NEW.request_id = 'retry-move'",
+            ):
                 with self.subTest(write=write), closing(world.connect()) as database, database:
                     database.execute(f"CREATE TRIGGER skip_move BEFORE {write} BEGIN SELECT RAISE(IGNORE); END")
                     try:
-                        self.assertEqual(self.inventory(world, owner, role, command),
-                                         (503, {"error": "storage_unavailable"}))
+                        self.assertEqual(
+                            self.inventory(world, owner, role, command), (503, {"error": "storage_unavailable"})
+                        )
                         self.assertEqual(self.inventory(world, owner, role), (200, before))
                     finally:
                         database.execute("DROP TRIGGER skip_move")
@@ -173,21 +182,32 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             self.assertTrue(game.grant_item("local", role, 78031, 5))
             _, before = self.inventory(world, owner, role)
             neighbour, recipient = before["items"]
-            split = {"action": "split", "request_id": "separate-for-merge", "guid": recipient["guid"],
-                     "quantity": 2, "destination_slot": 3}
+            split = {
+                "action": "split",
+                "request_id": "separate-for-merge",
+                "guid": recipient["guid"],
+                "quantity": 2,
+                "destination_slot": 3,
+            }
             status, separated = self.inventory(world, owner, role, split)
             self.assertEqual(status, 200, separated)
             donor = separated["items"][-1]
             self.assertNotEqual(donor["guid"], recipient["guid"])
 
-            merge = {"action": "merge", "request_id": "merge-split", "guid": donor["guid"],
-                     "destination_guid": recipient["guid"]}
+            merge = {
+                "action": "merge",
+                "request_id": "merge-split",
+                "guid": donor["guid"],
+                "destination_guid": recipient["guid"],
+            }
             sort = {"action": "sort", "request_id": "sort-pack"}
             self.assertEqual(self.inventory(world, foreign, role, merge), (404, {"error": "character_not_found"}))
             self.assertEqual(self.inventory(world, foreign, role, sort), (404, {"error": "character_not_found"}))
             for guid in (donor["guid"], neighbour["guid"]):
-                self.assertEqual(self.inventory(world, owner, role, merge | {"destination_guid": guid}),
-                                 (409, {"error": "inventory_merge_unavailable"}))
+                self.assertEqual(
+                    self.inventory(world, owner, role, merge | {"destination_guid": guid}),
+                    (409, {"error": "inventory_merge_unavailable"}),
+                )
             self.assertEqual(self.inventory(world, owner, role), (200, separated))
             self.assertEqual(self.inventory(world, owner, role, merge), (200, before))
             self.assertEqual(self.inventory(world, owner, role, split), (200, separated))
@@ -204,8 +224,10 @@ class OwnedInventoryMoveTest(unittest.TestCase):
                 database.execute("DROP TRIGGER skip_sort_receipt")
             sorted_pack = before | {"items": [recipient | {"slot": 0}, neighbour | {"slot": 1}]}
             self.assertEqual(self.inventory(world, owner, role, sort), (200, sorted_pack))
-            self.assertEqual(self.inventory(world, owner, role, sort | {"request_id": merge["request_id"]}),
-                             (409, {"error": "request_id_reused"}))
+            self.assertEqual(
+                self.inventory(world, owner, role, sort | {"request_id": merge["request_id"]}),
+                (409, {"error": "request_id_reused"}),
+            )
 
         with self.serve() as (world, _):
             owner = self.owner(world)
@@ -225,8 +247,12 @@ class OwnedInventoryMoveTest(unittest.TestCase):
                 self.assertTrue(game.grant_item("local", role, 78031, quantity))
             _, full_start = self.inventory(world, owner, full)
             _, sparse_start = self.inventory(world, owner, sparse)
-            move = {"action": "move", "request_id": "make-sparse", "guid": sparse_start["items"][0]["guid"],
-                    "destination_slot": 3}
+            move = {
+                "action": "move",
+                "request_id": "make-sparse",
+                "guid": sparse_start["items"][0]["guid"],
+                "destination_slot": 3,
+            }
             status, sparse_saved = self.inventory(world, owner, sparse, move)
             self.assertEqual(status, 200, sparse_saved)
             self.assertEqual([item["slot"] for item in sparse_saved["items"]], [1, 3])
@@ -253,18 +279,36 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             role = game.create_role("local", "Recovered Satchel", {2: 0, 3: 1}, ())["id"]
             self.assertTrue(game.grant_item("local", role, 78031, 5))
             _, start = self.inventory(world, owner, role)
-            split = {"action": "split", "request_id": "first-split", "guid": start["items"][0]["guid"],
-                     "quantity": 2, "destination_slot": 3}
+            split = {
+                "action": "split",
+                "request_id": "first-split",
+                "guid": start["items"][0]["guid"],
+                "quantity": 2,
+                "destination_slot": 3,
+            }
             status, separated = self.inventory(world, owner, role, split)
             self.assertEqual(status, 200, separated)
             first, last = separated["items"]
-            old_merge = {"action": "merge", "request_id": "original-merge", "guid": first["guid"],
-                         "destination_guid": last["guid"]}
+            old_merge = {
+                "action": "merge",
+                "request_id": "original-merge",
+                "guid": first["guid"],
+                "destination_guid": last["guid"],
+            }
             status, old_receipt = self.inventory(world, owner, role, old_merge)
             self.assertEqual(status, 200, old_receipt)
-            status, saved = self.inventory(world, owner, role, split | {
-                "request_id": "second-split", "guid": last["guid"], "quantity": 3, "destination_slot": 0,
-            })
+            status, saved = self.inventory(
+                world,
+                owner,
+                role,
+                split
+                | {
+                    "request_id": "second-split",
+                    "guid": last["guid"],
+                    "quantity": 3,
+                    "destination_slot": 0,
+                },
+            )
             self.assertEqual(status, 200, saved)
             active, retired = saved["items"]
 
@@ -272,8 +316,9 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             owner = self.owner(world)
             self.assertEqual(self.inventory(world, owner, role, old_merge), (200, old_receipt))
             refused = old_merge | {"request_id": "recover-merge", "guid": active["guid"]}
-            self.assertEqual(self.inventory(world, owner, role, refused),
-                             (409, {"error": "inventory_merge_unavailable"}))
+            self.assertEqual(
+                self.inventory(world, owner, role, refused), (409, {"error": "inventory_merge_unavailable"})
+            )
             self.assertEqual(self.inventory(world, owner, role), (200, saved | {"capacity": 2}))
             recover = refused | {"guid": retired["guid"], "destination_guid": active["guid"]}
             recovered = {"capacity": 2, "items": [active | {"quantity": 5}]}
@@ -297,23 +342,39 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             self.assertFalse(source["bound"])
             self.assertTrue(bound["bound"])
             _, sibling_bag = self.inventory(world, owner, sibling)
-            other, = sibling_bag["items"]
-            split = {"action": "split", "request_id": "separate-unbound", "guid": source["guid"],
-                     "quantity": 2, "destination_slot": 3}
+            (other,) = sibling_bag["items"]
+            split = {
+                "action": "split",
+                "request_id": "separate-unbound",
+                "guid": source["guid"],
+                "quantity": 2,
+                "destination_slot": 3,
+            }
             status, separated = self.inventory(world, owner, role, split)
             self.assertEqual(status, 200, separated)
             donor = separated["items"][-1]
             self.assertNotEqual(donor["guid"], source["guid"])
-            self.assertEqual(separated, initial | {
-                "items": [source | {"quantity": 3}, bound,
-                          source | {"guid": donor["guid"], "slot": 3, "quantity": 2}],
-            })
+            self.assertEqual(
+                separated,
+                initial
+                | {
+                    "items": [
+                        source | {"quantity": 3},
+                        bound,
+                        source | {"guid": donor["guid"], "slot": 3, "quantity": 2},
+                    ],
+                },
+            )
 
             move = {"action": "move", "request_id": "move-unbound", "guid": donor["guid"], "destination_slot": 2}
             moved = separated | {"items": [*separated["items"][:-1], donor | {"slot": 2}]}
             self.assertEqual(self.inventory(world, owner, role, move), (200, moved))
-            merge = {"action": "merge", "request_id": "merge-unbound", "guid": donor["guid"],
-                     "destination_guid": source["guid"]}
+            merge = {
+                "action": "merge",
+                "request_id": "merge-unbound",
+                "guid": donor["guid"],
+                "destination_guid": source["guid"],
+            }
             for destination in (bound, other):
                 with self.subTest(destination=destination):
                     self.assertEqual(
@@ -336,6 +397,8 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             for command, receipt in ((split, separated), (move, moved), (merge, initial)):
                 with self.subTest(action=command["action"]):
                     self.assertEqual(self.inventory(world, owner, role, command), (200, receipt))
-            self.assertEqual(self.inventory(world, owner, role, merge | {"request_id": "stale-donor"}),
-                             (409, {"error": "inventory_merge_unavailable"}))
+            self.assertEqual(
+                self.inventory(world, owner, role, merge | {"request_id": "stale-donor"}),
+                (409, {"error": "inventory_merge_unavailable"}),
+            )
             self.assertEqual(self.inventory(world, owner, role), (200, current))

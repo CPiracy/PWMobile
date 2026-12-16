@@ -6,12 +6,10 @@ from dataclasses import dataclass, field
 from itertools import chain
 from sqlite3 import IntegrityError
 
-from pwm.game import global_resale
-from pwm.game import global_study_bag
+from pwm.game import global_resale, global_study_bag
 from pwm.game.global_chat_frames import CHAT_FRAME_ITEM
 from pwm.game.global_mount_skins import FASHION_COLOR_SLOTS, MountSkin
 from pwm.protocol.global_wire import blob, integer, scalar_fields
-
 
 UPDATE_ITEM = 10408
 RESIZE_BAG = 11606
@@ -199,18 +197,28 @@ class Festival:
 
 def parse_festival(config, items):
     """Validate a timed exchange using catalog items and per-reward limits."""
-    if (not isinstance(config, dict) or config.keys() - {"limit"} != {"run_id", "starts_at", "ends_at", "offers"}
-            or not positive_item_integer(config["run_id"]) or not positive_item_integer(config.get("limit", 10))
-            or type(config["starts_at"]) is not int or type(config["ends_at"]) is not int
-            or not 0 <= config["starts_at"] < config["ends_at"] < 2**53):
+    if (
+        not isinstance(config, dict)
+        or config.keys() - {"limit"} != {"run_id", "starts_at", "ends_at", "offers"}
+        or not positive_item_integer(config["run_id"])
+        or not positive_item_integer(config.get("limit", 10))
+        or type(config["starts_at"]) is not int
+        or type(config["ends_at"]) is not int
+        or not 0 <= config["starts_at"] < config["ends_at"] < 2**53
+    ):
         raise ValueError("Invalid festival run")
 
     def catalog_entries(entries):
         if not isinstance(entries, dict) or not entries:
             raise ValueError("Expected festival item entries")
         for key, value in entries.items():
-            if (not isinstance(key, str) or not key.isascii() or not key.isdecimal()
-                    or str(int(key)) != key or int(key) not in items):
+            if (
+                not isinstance(key, str)
+                or not key.isascii()
+                or not key.isdecimal()
+                or str(int(key)) != key
+                or int(key) not in items
+            ):
                 raise ValueError("Unknown festival item")
             yield int(key), value
 
@@ -220,8 +228,11 @@ def parse_festival(config, items):
             raise ValueError("Invalid festival offer")
         limit = offer.get("limit", config.get("limit", 10))
         materials = dict(catalog_entries(offer["materials"]))
-        if (item in materials or not positive_item_integer(limit)
-                or not all(map(positive_item_integer, materials.values()))):
+        if (
+            item in materials
+            or not positive_item_integer(limit)
+            or not all(map(positive_item_integer, materials.values()))
+        ):
             raise ValueError("Invalid festival recipe or limit")
         offers[item] = limit, materials
     return Festival(config["run_id"], config["starts_at"], config["ends_at"], offers)
@@ -233,10 +244,13 @@ def exchange_festival_item(database, role_id, bag, now, run_id, item_id):
     if not run or run_id != run.run_id or not run.starts_at <= now < run.ends_at or item_id not in run.offers:
         return None
     limit, materials = run.offers[item_id]
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_festival_exchanges (character_id, run_id, item_id, count) VALUES (?, ?, ?, 1)
         ON CONFLICT (character_id, run_id, item_id) DO UPDATE SET count = count + 1 WHERE count < ?
-    """, (role_id, run_id, item_id, limit))
+    """,
+        (role_id, run_id, item_id, limit),
+    )
     if saved.rowcount != 1:
         return None
     changes = {}
@@ -333,10 +347,11 @@ def parse_bag(config):
         elif effect & {"mount_skin", "costume"}:
             allowed = (required, required | levels)
         item_fields = entry.keys() - {"discardable", "costume_visual"}
-        if "costume_visual" in entry and (effect != {"costume"}
-                                          or not positive_item_integer(entry["costume_visual"])):
+        if "costume_visual" in entry and (effect != {"costume"} or not positive_item_integer(entry["costume_visual"])):
             raise ValueError("A costume visual requires a costume and a positive visual ID")
-        if item_fields not in (required, required | levels) and (len(effect) != 1 or item_fields - effect not in allowed):
+        if item_fields not in (required, required | levels) and (
+            len(effect) != 1 or item_fields - effect not in allowed
+        ):
             raise ValueError("A backpack item requires max_stack and bound and supports one use effect")
         if not positive_item_integer(entry["max_stack"]) or type(entry["bound"]) is not bool:
             raise ValueError("Invalid backpack item stack limit or binding")
@@ -347,26 +362,35 @@ def parse_bag(config):
         numeric_effects = (effect - {"mount_skin"}) | (entry.keys() & cooldown_fields)
         if not all(positive_item_integer(entry[key]) for key in numeric_effects):
             raise ValueError("Invalid item effect amount or cooldown")
-        if "min_level" in entry and (type(entry["min_level"]) is not int
-                                     or not positive_item_integer(entry["max_level"])
-                                     or not 0 <= entry["min_level"] <= entry["max_level"]):
+        if "min_level" in entry and (
+            type(entry["min_level"]) is not int
+            or not positive_item_integer(entry["max_level"])
+            or not 0 <= entry["min_level"] <= entry["max_level"]
+        ):
             raise ValueError("Invalid backpack item level limits")
         if effect == {"mount_skin"}:
             cosmetic = entry["mount_skin"]
-            if (not isinstance(cosmetic, dict) or cosmetic.keys() - {"mount_id"} != {"fashion_id", "color_id", "duration_seconds"}
-                    or not positive_item_integer(cosmetic["fashion_id"])
-                    or type(cosmetic["color_id"]) is not int or not 0 <= cosmetic["color_id"] < FASHION_COLOR_SLOTS
-                    or not positive_item_integer(cosmetic["duration_seconds"])):
+            if (
+                not isinstance(cosmetic, dict)
+                or cosmetic.keys() - {"mount_id"} != {"fashion_id", "color_id", "duration_seconds"}
+                or not positive_item_integer(cosmetic["fashion_id"])
+                or type(cosmetic["color_id"]) is not int
+                or not 0 <= cosmetic["color_id"] < FASHION_COLOR_SLOTS
+                or not positive_item_integer(cosmetic["duration_seconds"])
+            ):
                 raise ValueError("Invalid authored timed mount appearance")
             properties = {key: value for key, value in entry.items() if key != "mount_skin"}
             if "mount_id" in cosmetic:
                 mount_id = cosmetic["mount_id"]
-                if (not positive_item_integer(mount_id)
-                        or mount_ids_by_fashion.setdefault(cosmetic["fashion_id"], mount_id) != mount_id):
+                if (
+                    not positive_item_integer(mount_id)
+                    or mount_ids_by_fashion.setdefault(cosmetic["fashion_id"], mount_id) != mount_id
+                ):
                     raise ValueError("Invalid or conflicting mount ID")
             skin = MountSkin(cosmetic["fashion_id"], 0, cosmetic["color_id"], 1)
-            items[item_id] = BagItem(**properties, mount_skin=skin,
-                                     mount_skin_duration_seconds=cosmetic["duration_seconds"])
+            items[item_id] = BagItem(
+                **properties, mount_skin=skin, mount_skin_duration_seconds=cosmetic["duration_seconds"]
+            )
         elif effect == {"costume"}:
             if "costume_visual" in entry:
                 visual = entry["costume_visual"]
@@ -374,7 +398,7 @@ def parse_bag(config):
                     raise ValueError("A costume has conflicting visual IDs")
             items[item_id] = BagItem(**entry)
         elif effect:
-            field, = effect
+            (field,) = effect
             properties = {key: value for key, value in entry.items() if key != field}
             resource = "contribution" if field == "grant_contribution" else field.removeprefix("restore_")
             items[item_id] = BagItem(**properties, restore_resource=resource, restore_amount=entry[field])
@@ -386,8 +410,11 @@ def parse_bag(config):
     equipment = {}
     if "container" in config:
         rule = config["container"]
-        if (not isinstance(rule, dict) or rule.keys() - {"advertise_kitpack", "native_sack_slot"} != {"item_id", "slots"}
-                or not all(positive_item_integer(rule[key]) for key in ("item_id", "slots"))):
+        if (
+            not isinstance(rule, dict)
+            or rule.keys() - {"advertise_kitpack", "native_sack_slot"} != {"item_id", "slots"}
+            or not all(positive_item_integer(rule[key]) for key in ("item_id", "slots"))
+        ):
             raise ValueError("An equipped container needs an item ID and a positive capacity")
         item = items.get(rule["item_id"])
         if item != BagItem(1, True) and not (rule.get("native_sack_slot") is True and item == BagItem(1, False)):
@@ -399,11 +426,20 @@ def parse_bag(config):
         container = EquippedContainer(**rule)
         equipment[container.item_id] = EquipmentRule(EQUIPPED_CONTAINER_SLOT, 0, MAX_ITEM_INTEGER, -1)
     reward_box = parse_reward_box(config["reward_box"], items) if "reward_box" in config else None
-    return BagProfile(config["slots"], items, equipment=equipment, refinement=refinement, chat_frame=chat_frame,
-                      mount_skins_enabled=any(item.mount_skin for item in items.values()), container=container,
-                      mount_ids_by_fashion=mount_ids_by_fashion, gem_socket=gem_socket, reward_box=reward_box,
-                      festival=parse_festival(config["festival"], items) if "festival" in config else None,
-                      auto_sell=parse_sale_prices(config.get("auto_sell", {}), items))
+    return BagProfile(
+        config["slots"],
+        items,
+        equipment=equipment,
+        refinement=refinement,
+        chat_frame=chat_frame,
+        mount_skins_enabled=any(item.mount_skin for item in items.values()),
+        container=container,
+        mount_ids_by_fashion=mount_ids_by_fashion,
+        gem_socket=gem_socket,
+        reward_box=reward_box,
+        festival=parse_festival(config["festival"], items) if "festival" in config else None,
+        auto_sell=parse_sale_prices(config.get("auto_sell", {}), items),
+    )
 
 
 def parse_sale_prices(config, items):
@@ -419,9 +455,16 @@ def parse_sale_prices(config, items):
             raise ValueError("Automatic sales require item prices")
         prices[shop] = {}
         for key, rule in offers.items():
-            if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or key.startswith("0")
-                    or int(key) not in items or not isinstance(rule, dict) or rule.keys() != {"price", "min_level"}
-                    or not all(positive_item_integer(value) for value in rule.values())):
+            if (
+                not isinstance(key, str)
+                or not key.isascii()
+                or not key.isdecimal()
+                or key.startswith("0")
+                or int(key) not in items
+                or not isinstance(rule, dict)
+                or rule.keys() != {"price", "min_level"}
+                or not all(positive_item_integer(value) for value in rule.values())
+            ):
                 raise ValueError("Invalid automatic sale item, price or level")
             prices[shop][int(key)] = rule["price"], rule["min_level"]
     return prices
@@ -445,9 +488,12 @@ def parse_reward_box(config, items):
     item_id, choices = config["item_id"], config["choices"]
     if not positive_item_integer(item_id) or items.get(item_id) not in (BagItem(1, False), BagItem(1, True)):
         raise ValueError("A reward box needs a non-stackable item without another use effect")
-    if (not isinstance(choices, list) or len(choices) != 2
-            or not all(positive_item_integer(choice) and choice != item_id and choice in items for choice in choices)
-            or choices[0] == choices[1]):
+    if (
+        not isinstance(choices, list)
+        or len(choices) != 2
+        or not all(positive_item_integer(choice) and choice != item_id and choice in items for choice in choices)
+        or choices[0] == choices[1]
+    ):
         raise ValueError("A reward box needs two distinct configured reward items")
     quantities = config.get("quantities", [1, 1])
     if not isinstance(quantities, list) or len(quantities) != 2 or not all(map(positive_item_integer, quantities)):
@@ -477,8 +523,11 @@ def parse_refinement_rule(config, items):
     allow_transfer = config.get("allow_transfer", False)
     allow_auto = config.get("allow_auto", False)
     base = {key: value for key, value in config.items() if key not in optional}
-    if (type(allow_transfer) is not bool or type(allow_auto) is not bool
-            or not all(map(positive_item_integer, base.values()))):
+    if (
+        type(allow_transfer) is not bool
+        or type(allow_auto) is not bool
+        or not all(map(positive_item_integer, base.values()))
+    ):
         raise ValueError("Invalid backpack refinement rule")
     ladder = []
     if "ladder" in config:
@@ -486,21 +535,35 @@ def parse_refinement_rule(config, items):
         if not isinstance(steps, list) or not 1 <= len(steps) < MAX_ITEM_INTEGER:
             raise ValueError("Invalid backpack refinement ladder")
         for step in steps:
-            if (not isinstance(step, dict) or step.keys() != step_fields
-                    or not all(map(positive_item_integer, step.values()))):
+            if (
+                not isinstance(step, dict)
+                or step.keys() != step_fields
+                or not all(map(positive_item_integer, step.values()))
+            ):
                 raise ValueError("Invalid backpack refinement step")
             ladder.append(RefinementStep(**step))
     attack_bonuses = config.get("physical_attack_bonus_by_rank", ())
     if "physical_attack_bonus_by_rank" in config and (
-        not isinstance(attack_bonuses, list) or len(attack_bonuses) != 1 + len(ladder)
+        not isinstance(attack_bonuses, list)
+        or len(attack_bonuses) != 1 + len(ladder)
         or any(type(bonus) is not int or not 0 <= bonus <= MAX_ITEM_INTEGER for bonus in attack_bonuses)
     ):
         raise ValueError("Refinement physical attack requires one nonnegative bonus per rank")
-    rule = RefinementRule(**base, ladder=tuple(ladder), allow_transfer=allow_transfer, allow_auto=allow_auto,
-                          physical_attack_bonus_by_rank=tuple(attack_bonuses))
+    rule = RefinementRule(
+        **base,
+        ladder=tuple(ladder),
+        allow_transfer=allow_transfer,
+        allow_auto=allow_auto,
+        physical_attack_bonus_by_rank=tuple(attack_bonuses),
+    )
     item = items.get(rule.item_id)
-    if (item is None or not item.bound or item.max_stack != 1
-            or rule.material_id == rule.item_id or rule.material_id not in items):
+    if (
+        item is None
+        or not item.bound
+        or item.max_stack != 1
+        or rule.material_id == rule.item_id
+        or rule.material_id not in items
+    ):
         raise ValueError("Refinement requires a bound single item and a different catalog material")
     return rule
 
@@ -518,13 +581,17 @@ def parse_gem_socket_rule(config, items):
     """
     required = {"item_id", "gem_id", "strength_bonus"}
     optional = {"min_level", "physical_attack_bonus", "native_role_slot"}
-    if (not isinstance(config, dict) or not required <= config.keys() <= required | optional
-            or not all(positive_item_integer(config[key]) for key in ("item_id", "gem_id"))):
+    if (
+        not isinstance(config, dict)
+        or not required <= config.keys() <= required | optional
+        or not all(positive_item_integer(config[key]) for key in ("item_id", "gem_id"))
+    ):
         raise ValueError("Invalid gem socket rule")
     native = config.get("native_role_slot", False)
     strength = config["strength_bonus"]
-    if type(native) is not bool or not (type(strength) is int and strength == 0 if native
-                                       else positive_item_integer(strength)):
+    if type(native) is not bool or not (
+        type(strength) is int and strength == 0 if native else positive_item_integer(strength)
+    ):
         raise ValueError("Invalid gem socket strength bonus or native mode")
     min_level = config.get("min_level", 0)
     if type(min_level) is not int or not 0 <= min_level <= MAX_ITEM_INTEGER:
@@ -536,8 +603,14 @@ def parse_gem_socket_rule(config, items):
         raise ValueError("Native gem socket requires the known level 15 and attack bonus 18")
     rule = GemSocketRule(**config)
     item, gem = items.get(rule.item_id), items.get(rule.gem_id)
-    if (item is None or not item.bound or item.max_stack != 1
-            or gem is None or not gem.bound or rule.gem_id == rule.item_id):
+    if (
+        item is None
+        or not item.bound
+        or item.max_stack != 1
+        or gem is None
+        or not gem.bound
+        or rule.gem_id == rule.item_id
+    ):
         raise ValueError("Gem socket requires a bound single equipment item and a different bound gem")
     return rule
 
@@ -556,11 +629,16 @@ def kitbag_items_from_catalog(path):
 
 def load_bag(database, role_id, *, kitbag=False):
     table = "global_kitbag" if kitbag else "global_bag"
-    return {slot: Stack(item_id, guid, bool(bound), quantity)
-            for slot, item_id, guid, bound, quantity in database.execute(f"""
+    return {
+        slot: Stack(item_id, guid, bool(bound), quantity)
+        for slot, item_id, guid, bound, quantity in database.execute(
+            f"""
                 SELECT slot, item_id, guid, bound, quantity FROM {table}
                 WHERE character_id = ? ORDER BY slot
-            """, (role_id,))}
+            """,
+            (role_id,),
+        )
+    }
 
 
 def backpack_sort_request(payload):
@@ -571,15 +649,32 @@ def backpack_sort_request(payload):
         return None
     categories = {value for field, value in fields if field == 3}
     options = {field: value for field, value in fields if field != 3}
-    if (len(fields) != len(categories) + len(options) or options.get(1) != BACKPACK
-            or options.get(2) != 1 or options.get(4) not in (0, 1, 2**64 - 1)
-            or not categories <= {AUTO_USE_SILVER, AUTO_USE_SPIRIT, AUTO_USE_CONTRIBUTION,
-                                   AUTO_USE_HONOR, AUTO_USE_PAPERCLIP, AUTO_USE_LOW_GRADE_SHARDS,
-                                   AUTO_USE_EXP_RUNES, AUTO_USE_BOUNTY,
-                                   AUTO_USE_DRAGON_TREASURE, AUTO_USE_REPUTATION, AUTO_USE_INGOTS,
-                                   AUTO_USE_A_SHARDS, AUTO_USE_ARTIFACT_SHARDS, AUTO_USE_RANK_ONE,
-                                   AUTO_USE_TALISMAN_SHARDS, AUTO_USE_MANUAL_PAGES,
-                                   global_study_bag.CATEGORY}):
+    if (
+        len(fields) != len(categories) + len(options)
+        or options.get(1) != BACKPACK
+        or options.get(2) != 1
+        or options.get(4) not in (0, 1, 2**64 - 1)
+        or not categories
+        <= {
+            AUTO_USE_SILVER,
+            AUTO_USE_SPIRIT,
+            AUTO_USE_CONTRIBUTION,
+            AUTO_USE_HONOR,
+            AUTO_USE_PAPERCLIP,
+            AUTO_USE_LOW_GRADE_SHARDS,
+            AUTO_USE_EXP_RUNES,
+            AUTO_USE_BOUNTY,
+            AUTO_USE_DRAGON_TREASURE,
+            AUTO_USE_REPUTATION,
+            AUTO_USE_INGOTS,
+            AUTO_USE_A_SHARDS,
+            AUTO_USE_ARTIFACT_SHARDS,
+            AUTO_USE_RANK_ONE,
+            AUTO_USE_TALISMAN_SHARDS,
+            AUTO_USE_MANUAL_PAGES,
+            global_study_bag.CATEGORY,
+        }
+    ):
         return None
     return categories, options[4] == 1
 
@@ -603,16 +698,16 @@ def sort_bag(database, role_id):
     before = load_bag(database, role_id)
     ordered = sorted(before.values(), key=lambda stack: stack.item_id)
     after = dict(enumerate(ordered))
-    changes = {slot: after.get(slot) for slot in before.keys() | after.keys()
-               if before.get(slot) != after.get(slot)}
+    changes = {slot: after.get(slot) for slot in before.keys() | after.keys() if before.get(slot) != after.get(slot)}
     if not changes:
         return changes
 
     moves = [(slot, stack.guid) for slot, stack in changes.items() if stack is not None]
     temporary_slot = max(before) + 1
     update = "UPDATE global_bag SET slot = ? WHERE character_id = ? AND guid = ?"
-    staged = database.executemany(update, ((temporary_slot + index, role_id, guid)
-                                          for index, (_, guid) in enumerate(moves)))
+    staged = database.executemany(
+        update, ((temporary_slot + index, role_id, guid) for index, (_, guid) in enumerate(moves))
+    )
     if staged.rowcount != len(moves):
         raise IntegrityError("Could not stage all backpack stacks for sorting")
     placed = database.executemany(update, ((slot, role_id, guid) for slot, guid in moves))
@@ -660,15 +755,19 @@ def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
         IntegrityError: A validated slot write did not affect exactly one row.
     """
     occupied = load_bag(database, role_id)
-    selected_slot, selected = next(((slot, stack) for slot, stack in occupied.items() if stack.guid == guid),
-                                   (None, None))
+    selected_slot, selected = next(
+        ((slot, stack) for slot, stack in occupied.items() if stack.guid == guid), (None, None)
+    )
     if selected is None or (item := profile.items.get(selected.item_id)) is None:
         return None
     if selected.quantity >= item.max_stack:
         return None
     if destination_guid is None:
-        partial = [(slot, stack) for slot, stack in occupied.items()
-                   if stack.item_id == selected.item_id and stack.quantity < item.max_stack]
+        partial = [
+            (slot, stack)
+            for slot, stack in occupied.items()
+            if stack.item_id == selected.item_id and stack.quantity < item.max_stack
+        ]
         if len(partial) != 2:
             return None
         first, second = partial
@@ -676,18 +775,25 @@ def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
             return None
         (recipient_slot, recipient), (donor_slot, donor) = (first, second) if first[1].bound else (second, first)
     else:
-        recipient_slot, recipient = next(((slot, stack) for slot, stack in occupied.items()
-                                          if stack.guid == destination_guid), (None, None))
-        if (recipient is None or not 0 <= recipient_slot < profile.slots or recipient_slot == selected_slot
-                or recipient.item_id != selected.item_id or recipient.bound != selected.bound):
+        recipient_slot, recipient = next(
+            ((slot, stack) for slot, stack in occupied.items() if stack.guid == destination_guid), (None, None)
+        )
+        if (
+            recipient is None
+            or not 0 <= recipient_slot < profile.slots
+            or recipient_slot == selected_slot
+            or recipient.item_id != selected.item_id
+            or recipient.bound != selected.bound
+        ):
             return None
         donor_slot, donor = selected_slot, selected
     quantity = recipient.quantity + donor.quantity
     if quantity > item.max_stack:
         return None
 
-    updated = database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
-                               (quantity, role_id, recipient.guid))
+    updated = database.execute(
+        "UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?", (quantity, role_id, recipient.guid)
+    )
     if updated.rowcount != 1:
         raise IntegrityError("Could not update the merge recipient stack")
     removed = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, donor.guid))
@@ -729,8 +835,13 @@ def item_use_arguments(payload):
     values = dict(fields)
     guid = values.get(2, 0)
     count = values.get(3)
-    if (len(values) == len(fields) and values.get(1) == BACKPACK and 0 < guid < 2**63
-            and positive_item_integer(count) and values.get(4, 0) == 0):
+    if (
+        len(values) == len(fields)
+        and values.get(1) == BACKPACK
+        and 0 < guid < 2**63
+        and positive_item_integer(count)
+        and values.get(4, 0) == 0
+    ):
         return guid, count
     return None
 
@@ -759,10 +870,13 @@ def cooldown_message(cooldown_id, milliseconds):
 
 
 def load_cooldowns(database, role_id, now_ms):
-    return database.execute("""
+    return database.execute(
+        """
         SELECT cooldown_id, expires_at - ? FROM global_bag_cooldowns
         WHERE character_id = ? AND expires_at > ? ORDER BY cooldown_id
-    """, (now_ms, role_id, now_ms)).fetchall()
+    """,
+        (now_ms, role_id, now_ms),
+    ).fetchall()
 
 
 def owned_bag_stack(database, role_id, guid):
@@ -776,9 +890,12 @@ def owned_bag_stack(database, role_id, guid):
     Returns:
         The slot and stack, or None if the request does not address this bag.
     """
-    entry = database.execute("""
+    entry = database.execute(
+        """
         SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
-    """, (role_id, guid)).fetchone()
+    """,
+        (role_id, guid),
+    ).fetchone()
     if entry is not None:
         slot, item_id, bound, quantity = entry
         return slot, Stack(item_id, guid, bool(bound), quantity)
@@ -810,8 +927,13 @@ def item_for_use(database, role, profile, guid, count, *, additional_item_ids=()
         return slot, stack, item
     if (profile.chat_frame and stack.item_id == CHAT_FRAME_ITEM) or stack.item_id in additional_item_ids:
         return (slot, stack, item) if count == 1 else None
-    if (item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None
-            and item.costume is None and item.exp_rune_card is None):
+    if (
+        item.restore_resource is None
+        and item.wallet_credit is None
+        and item.mount_skin is None
+        and item.costume is None
+        and item.exp_rune_card is None
+    ):
         return None
     if count != 1 and item.restore_resource != "vigor" and not item.can_batch_use:
         return None
@@ -822,8 +944,9 @@ def consume_item_stack(database, role_id, slot, stack, count):
     """Remove a validated amount from a backpack stack in the caller's write transaction."""
     remaining = stack.quantity - count
     if remaining:
-        write = database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
-                                 (remaining, role_id, stack.guid))
+        write = database.execute(
+            "UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?", (remaining, role_id, stack.guid)
+        )
     else:
         write = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, stack.guid))
     if write.rowcount != 1:
@@ -846,8 +969,7 @@ def spend_material(database, role_id, item_id, cost):
     Raises:
         IntegrityError: A validated material spend was not saved.
     """
-    stacks = [(slot, stack) for slot, stack in load_bag(database, role_id).items()
-              if stack.item_id == item_id]
+    stacks = [(slot, stack) for slot, stack in load_bag(database, role_id).items() if stack.item_id == item_id]
     if sum(stack.quantity for _, stack in stacks) < cost:
         return None
     changed = {}
@@ -871,12 +993,15 @@ def consume_restorative(database, role, slot, stack, item, count, now_ms):
     if current >= maximum or (resource in ("vigor", "contribution") and value > maximum):
         return None
     if item.cooldown_id:
-        cooldown = database.execute("""
+        cooldown = database.execute(
+            """
             INSERT INTO global_bag_cooldowns (character_id, cooldown_id, expires_at)
             VALUES (?, ?, ?)
             ON CONFLICT (character_id, cooldown_id) DO UPDATE SET expires_at = excluded.expires_at
             WHERE expires_at <= ?
-        """, (role_id, item.cooldown_id, now_ms + item.cooldown_ms, now_ms))
+        """,
+            (role_id, item.cooldown_id, now_ms + item.cooldown_ms, now_ms),
+        )
         if not cooldown.rowcount:
             return None
     return consume_item_stack(database, role_id, slot, stack, count), min(value, maximum)
@@ -884,7 +1009,7 @@ def consume_restorative(database, role, slot, stack, item, count, now_ms):
 
 def reserve_bag_guids(database, count=0):
     """Reserve unique stack IDs in a write transaction, including optional Knapsack stacks."""
-    high_water, = database.execute("""
+    (high_water,) = database.execute("""
         SELECT max(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='global_bag'), 0),
                    COALESCE((SELECT max(guid) FROM global_bag), 0))
     """).fetchone()
@@ -910,8 +1035,12 @@ def can_allocate_bag_guids(database, count):
     Returns:
         Whether all requested identifiers fit the SQLite sequence.
     """
-    return database.execute("SELECT 1 FROM sqlite_sequence WHERE name='global_bag' AND seq > ?",
-                            (MAX_BAG_GUID - count,)).fetchone() is None
+    return (
+        database.execute(
+            "SELECT 1 FROM sqlite_sequence WHERE name='global_bag' AND seq > ?", (MAX_BAG_GUID - count,)
+        ).fetchone()
+        is None
+    )
 
 
 def move_bag_stack(database, role_id, profile, guid, destination_slot):
@@ -933,13 +1062,23 @@ def move_bag_stack(database, role_id, profile, guid, destination_slot):
     if not 0 <= destination_slot < profile.slots or (origin := owned_bag_stack(database, role_id, guid)) is None:
         return None
     source_slot, stack = origin
-    if source_slot >= profile.slots or database.execute("""
+    if (
+        source_slot >= profile.slots
+        or database.execute(
+            """
         SELECT 1 FROM global_bag WHERE character_id = ? AND slot = ?
-    """, (role_id, destination_slot)).fetchone() is not None:
+    """,
+            (role_id, destination_slot),
+        ).fetchone()
+        is not None
+    ):
         return None
-    saved = database.execute("""
+    saved = database.execute(
+        """
         UPDATE global_bag SET slot = ? WHERE character_id = ? AND guid = ?
-    """, (destination_slot, role_id, guid))
+    """,
+        (destination_slot, role_id, guid),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the backpack stack position")
     return {source_slot: None, destination_slot: stack}
@@ -970,16 +1109,23 @@ def split_stack(database, role_id, profile, guid, quantity, destination_slot):
         return None
     slot, stack = origin
     item = profile.items.get(stack.item_id)
-    if (slot >= profile.slots or item is None or not 0 < quantity < stack.quantity
-            or max(quantity, stack.quantity - quantity) > item.max_stack
-            or not can_allocate_bag_guids(database, 1)):
+    if (
+        slot >= profile.slots
+        or item is None
+        or not 0 < quantity < stack.quantity
+        or max(quantity, stack.quantity - quantity) > item.max_stack
+        or not can_allocate_bag_guids(database, 1)
+    ):
         return None
 
     changes = consume_item_stack(database, role_id, slot, stack, quantity)
-    inserted = database.execute("""
+    inserted = database.execute(
+        """
         INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, ?)
-    """, (role_id, destination_slot, stack.item_id, stack.bound, quantity))
+    """,
+        (role_id, destination_slot, stack.item_id, stack.bound, quantity),
+    )
     if inserted.rowcount != 1:
         raise IntegrityError("Could not save the separated backpack stack")
     global_resale.restrict(database, inserted.lastrowid, global_resale.deadline(database, guid))
@@ -991,9 +1137,16 @@ def restore_sack(database, role_id, bag, item_id, source_guid, *, bound=False):
     """Restore a transferred empty Sack without assigning it a new identity."""
     if not 0 < source_guid <= MAX_BAG_GUID:
         return None
-    locations = {"global_bag", "global_equipment", "global_depot", "global_account_storage",
-                 "global_guild_storage", "global_kitbag", "global_equipped_container"}
-    tables = {name for name, in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    locations = {
+        "global_bag",
+        "global_equipment",
+        "global_depot",
+        "global_account_storage",
+        "global_guild_storage",
+        "global_kitbag",
+        "global_equipped_container",
+    }
+    tables = {name for (name,) in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
     for table in locations & tables:
         if database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (source_guid,)).fetchone():
             return None
@@ -1001,9 +1154,12 @@ def restore_sack(database, role_id, bag, item_id, source_guid, *, bound=False):
     slot = next((i for i in range(bag.slots) if i not in occupied), None)
     if slot is None:
         return None
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, ?, ?, 1)
-    """, (source_guid, role_id, slot, item_id, bound))
+    """,
+        (source_guid, role_id, slot, item_id, bound),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not restore the transferred Sack")
     return {slot: Stack(item_id, source_guid, bool(bound), 1)}
@@ -1040,8 +1196,11 @@ def store_items(database, role_id, profile, item_id, quantity, *, bound=None, ki
     if bound is None:
         bound = item.bound
     occupied = load_bag(database, role_id, kitbag=kitbag)
-    merges = ((slot, stack) for slot, stack in occupied.items()
-              if slot < capacity and stack.item_id == item_id and stack.bound == bound and stack.quantity < limit)
+    merges = (
+        (slot, stack)
+        for slot, stack in occupied.items()
+        if slot < capacity and stack.item_id == item_id and stack.bound == bound and stack.quantity < limit
+    )
     empty = ((slot, None) for slot in range(capacity) if slot not in occupied)
     pending = []
     for slot, stack in chain(merges, empty):
@@ -1067,10 +1226,13 @@ def store_items(database, role_id, profile, item_id, quantity, *, bound=None, ki
     updated = {}
     for slot, stack, count in pending:
         if stack is None:
-            result = database.execute(f"""
+            result = database.execute(
+                f"""
                 INSERT INTO {table} (guid, character_id, slot, item_id, bound, quantity)
                 VALUES (?, ?, ?, ?, ?, ?)
-            """, (next(guids) if guids is not None else None, role_id, slot, item_id, bound, count))
+            """,
+                (next(guids) if guids is not None else None, role_id, slot, item_id, bound, count),
+            )
             guid = result.lastrowid
         else:
             guid = stack.guid

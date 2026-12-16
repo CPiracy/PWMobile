@@ -1,21 +1,22 @@
 """Verify an authored artifact Sync step through Global TCP."""
 
+import unittest
 from contextlib import closing
 from dataclasses import replace
 from functools import partial
-import unittest
 
-from pwm.game.global_game import GlobalGameServer
-from pwm.game.global_inventory import parse_bag
-from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 import test_global_artifacts as equipment
 import test_global_practice as practice_fixture
 
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import parse_bag
+from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
+from pwm.protocol.global_wire import integer, scalar_fields
 
 UNOWNED = 871303
 PROFILE = equipment.PROFILE | {
-    "artifacts": equipment.PROFILE["artifacts"] | {
+    "artifacts": equipment.PROFILE["artifacts"]
+    | {
         str(equipment.FIRST): equipment.PROFILE["artifacts"][str(equipment.FIRST)] | {"initial_sync_level": 2},
         str(UNOWNED): equipment.PROFILE["artifacts"][str(equipment.FIRST)] | {"initial_sync_level": 2},
     },
@@ -38,18 +39,33 @@ class GlobalArtifactSyncTest(unittest.TestCase):
 
     def test_war_drum_sync_spends_scroll_and_silver_once(self):
         """Check the selected War Drum price and persist one charged Sync step."""
-        profile = {"capacity": 4, "artifacts": {"13": {
-            "minimum_level": 119, "quality": 0, "color": 3, "base_level": 2, "initial_sync_level": 2,
-            "sync_physical_attack": [8, 12], "sync_rating": [124, 132],
-            "sync_cost": {"item_id": 130021, "quantity": 1, "silver_cost": 5000, "minimum_xiu_zhen": 100},
-        }}}
+        profile = {
+            "capacity": 4,
+            "artifacts": {
+                "13": {
+                    "minimum_level": 119,
+                    "quality": 0,
+                    "color": 3,
+                    "base_level": 2,
+                    "initial_sync_level": 2,
+                    "sync_physical_attack": [8, 12],
+                    "sync_rating": [124, 132],
+                    "sync_cost": {"item_id": 130021, "quantity": 1, "silver_cost": 5000, "minimum_xiu_zhen": 100},
+                }
+            },
+        }
         practice = {"xiu_zhen": {"role_id": 1, "level": 100}, "nodes": None}
         bag = {"slots": 4, "items": {"130021": {"max_stack": 99, "bound": True}}}
         bag = replace(parse_bag(bag), physical_attack_base=(30, 30))
         factory = partial(GlobalGameServer, artifacts=profile, practice=practice)
         request = integer(1, 13) + integer(2, 3)
-        with (self.serve(bag=bag, starting_stats=equipment.fixture.LAB_STARTING_STATS,
-                         game_factory=factory) as (web, game), closing(web.connect()) as database):
+        with (
+            self.serve(bag=bag, starting_stats=equipment.fixture.LAB_STARTING_STATS, game_factory=factory) as (
+                web,
+                game,
+            ),
+            closing(web.connect()) as database,
+        ):
             role = game.create_role("local", "WarDrumSync", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.assertEqual(game.physical_attack_report(role)["effective"], (30, 30))
             self.assertTrue(game.prepare_artifact("local", role, 0, 13))
@@ -117,8 +133,11 @@ class GlobalArtifactSyncTest(unittest.TestCase):
 
     def test_artifact_sync_refuses_invalid_requests_and_persists_upgrade(self):
         """Check Sync data by BaseId on entry, refusal, upgrade and re-entry."""
-        serve = partial(self.serve, starting_stats=equipment.fixture.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, artifacts=PROFILE))
+        serve = partial(
+            self.serve,
+            starting_stats=equipment.fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, artifacts=PROFILE),
+        )
         request = integer(1, equipment.FIRST) + integer(2, 3)
         with serve() as (web, game):
             _, ticket = self.ticket(web, equipment.fixture.TEST_KEY)
@@ -138,10 +157,13 @@ class GlobalArtifactSyncTest(unittest.TestCase):
                 self.take(client, 12432)
 
                 initial_state = tuple(database.iterdump())
-                for invalid in (b"", request + integer(1, equipment.FIRST),
-                                integer(1, equipment.SECOND) + integer(2, 3),
-                                integer(1, UNOWNED) + integer(2, 3),
-                                integer(1, equipment.FIRST) + integer(2, 4)):
+                for invalid in (
+                    b"",
+                    request + integer(1, equipment.FIRST),
+                    integer(1, equipment.SECOND) + integer(2, 3),
+                    integer(1, UNOWNED) + integer(2, 3),
+                    integer(1, equipment.FIRST) + integer(2, 4),
+                ):
                     with self.subTest(payload=invalid.hex()):
                         client.send(11520, invalid)
                         self.flush_commands(client)

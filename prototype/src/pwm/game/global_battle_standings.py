@@ -4,7 +4,6 @@ from sqlite3 import IntegrityError
 
 from pwm.game.local_round import active_season
 
-
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_battle_standings (
         scene_class INTEGER NOT NULL,
@@ -59,31 +58,50 @@ def record(database, scene, battle, winner, *, guild_ids=None):
         guilds = tuple(guild_ids)
         if battle.armies[0].id != first:
             guilds = guilds[::-1]
-    existing = database.execute("""
+    existing = database.execute(
+        """
         SELECT first_army, second_army, winner FROM global_battle_standings
         WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-    """, key).fetchone()
+    """,
+        key,
+    ).fetchone()
     if existing is not None:
         if tuple(existing) != result:
             raise IntegrityError("Conflicting final army result")
         if guilds is not None:
-            saved = database.execute("""
+            saved = database.execute(
+                """
                 SELECT first_guild, second_guild FROM global_battle_guilds
                 WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-            """, key).fetchone()
+            """,
+                key,
+            ).fetchone()
             if saved is None or tuple(saved) != guilds:
                 raise IntegrityError("Conflicting final guild assignment")
         return False
-    if database.execute("""
+    if (
+        database.execute(
+            """
         INSERT INTO global_battle_standings
             (scene_class, scene_instance, start_at, first_army, second_army, winner)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (*key, *result)).rowcount != 1:
+    """,
+            (*key, *result),
+        ).rowcount
+        != 1
+    ):
         raise IntegrityError("Missing army result")
-    if guilds is not None and database.execute("""
+    if (
+        guilds is not None
+        and database.execute(
+            """
         INSERT INTO global_battle_guilds (scene_class, scene_instance, start_at, first_guild, second_guild)
         VALUES (?, ?, ?, ?, ?)
-    """, (*key, *guilds)).rowcount != 1:
+    """,
+            (*key, *guilds),
+        ).rowcount
+        != 1
+    ):
         raise IntegrityError("Missing guild assignment")
     return True
 
@@ -98,7 +116,10 @@ def leaders(database, *, scene_class, seasons=None, at=None):
         if season is None:
             return []
         start, end = season.starts_at, at
-    return [dict(row) for row in database.execute("""
+    return [
+        dict(row)
+        for row in database.execute(
+            """
         WITH matches AS (
             SELECT first_army, second_army, winner FROM global_battle_standings
             WHERE scene_class = ?1 AND (?2 IS NULL OR start_at BETWEEN ?2 AND ?3)
@@ -112,7 +133,10 @@ def leaders(database, *, scene_class, seasons=None, at=None):
                COUNT(*) FILTER (WHERE winner != army_id) AS losses,
                COUNT(*) FILTER (WHERE winner IS NULL) AS draws
         FROM sides GROUP BY army_id ORDER BY rank, army_id
-    """, (scene_class, start, end))]
+    """,
+            (scene_class, start, end),
+        )
+    ]
 
 
 def season_armies(database, seasons, at):
@@ -122,21 +146,27 @@ def season_armies(database, seasons, at):
     season = active_season(seasons, at)
     if season is None:
         return {}
-    modes = database.execute("""
+    modes = database.execute(
+        """
         SELECT DISTINCT scene_class FROM global_battle_standings
         WHERE start_at BETWEEN ? AND ? ORDER BY scene_class
-    """, (season.starts_at, at))
-    return {str(mode): leaders(database, scene_class=mode, seasons=seasons, at=at) for mode, in modes}
+    """,
+        (season.starts_at, at),
+    )
+    return {str(mode): leaders(database, scene_class=mode, seasons=seasons, at=at) for (mode,) in modes}
 
 
 def season_guilds(database, seasons, at):
     """Rank the guilds recorded at settlement, ignoring matches without a known pair."""
     season = active_season(seasons, at)
-    if season is None or not database.execute(
-            "SELECT 1 FROM sqlite_schema WHERE name = 'global_battle_guilds'").fetchone():
+    if (
+        season is None
+        or not database.execute("SELECT 1 FROM sqlite_schema WHERE name = 'global_battle_guilds'").fetchone()
+    ):
         return {}
     boards = {}
-    for row in database.execute("""
+    for row in database.execute(
+        """
         WITH matches AS (
             SELECT scene_class, first_guild, second_guild, first_army, second_army, winner
             FROM global_battle_standings JOIN global_battle_guilds USING (scene_class, scene_instance, start_at)
@@ -152,7 +182,9 @@ def season_guilds(database, seasons, at):
                COUNT(*) FILTER (WHERE winner != army) AS losses,
                COUNT(*) FILTER (WHERE winner IS NULL) AS draws
         FROM sides GROUP BY mode, guild_id ORDER BY mode, rank, guild_id
-    """, (season.starts_at, at)):
+    """,
+        (season.starts_at, at),
+    ):
         entry = dict(row)
         boards.setdefault(str(entry.pop("mode")), []).append(entry)
     return boards

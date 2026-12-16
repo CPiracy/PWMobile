@@ -1,12 +1,22 @@
 import unittest
 
+from protocol.examples import example_body
+
 from pwm.game.global_market import Lot, Market, MarketProfile
 from pwm.protocol.global_market_wire import (
-    BUY_MARKET_ITEM, CLOSE_MARKET, GET_MARKET, OPEN_MARKET, RESERVE_MARKET_ITEM, RETURN_MARKET_ITEM,
-    closed_market_message, market_arguments, market_lot_message, own_market_message, public_market_message,
+    BUY_MARKET_ITEM,
+    CLOSE_MARKET,
+    GET_MARKET,
+    OPEN_MARKET,
+    RESERVE_MARKET_ITEM,
+    RETURN_MARKET_ITEM,
+    closed_market_message,
+    market_arguments,
+    market_lot_message,
+    own_market_message,
+    public_market_message,
 )
 from pwm.protocol.global_wire import blob, integer, scalar_fields
-from protocol.examples import example_body
 
 
 class MarketWireTest(unittest.TestCase):
@@ -17,10 +27,12 @@ class MarketWireTest(unittest.TestCase):
         pos = (1.5, 0.0, -2.0)
         self.assertEqual(public_market_message(stall, "Seller", lab, 11, pos, lots), example_body(10486, "visit"))
         self.assertEqual(closed_market_message(21), example_body(10486, "closed"))
-        self.assertEqual(own_market_message(stall, 40, 60, lab, 11, pos, lots, available=True),
-                         example_body(12599, "open"))
-        self.assertEqual(own_market_message(None, 40, 60, lab, 11, pos, [], available=False),
-                         example_body(12599, "closed"))
+        self.assertEqual(
+            own_market_message(stall, 40, 60, lab, 11, pos, lots, available=True), example_body(12599, "open")
+        )
+        self.assertEqual(
+            own_market_message(None, 40, 60, lab, 11, pos, [], available=False), example_body(12599, "closed")
+        )
 
     def test_requests_keep_market_lot_and_source_guids_distinct(self):
         cases = (

@@ -1,6 +1,6 @@
-from contextlib import closing
 import sqlite3
 import unittest
+from contextlib import closing
 
 from pwm.game.global_auction import BUYOUT_SCHEMA, LOT_GUID_BASE, SCHEMA, buy_out, sale_history
 from pwm.game.global_mail import inbox, initialize_mail
@@ -20,8 +20,9 @@ class GlobalAuctionTest(unittest.TestCase):
                 database.execute(schema)
             initialize_mail(database)
             with database:
-                database.executemany("INSERT INTO characters VALUES (?, ?, ?)",
-                                     ((1, "seller", "Seller"), (2, "buyer", "Buyer")))
+                database.executemany(
+                    "INSERT INTO characters VALUES (?, ?, ?)", ((1, "seller", "Seller"), (2, "buyer", "Buyer"))
+                )
                 database.executemany("INSERT INTO global_roles VALUES (?)", ((1,), (2,)))
                 save_wallet_balance(database, 1, YUANBAO, 20)
                 save_wallet_balance(database, 2, YUANBAO, 75)

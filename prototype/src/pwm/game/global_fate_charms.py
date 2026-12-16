@@ -7,7 +7,6 @@ from pwm.game import global_missions
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.local_rules import RuleError
 
-
 DEPLOYMENT_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_fate_companions (
         character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
@@ -49,24 +48,44 @@ class CharmProfile:
             ValueError: A slot, item, bonus or cost cannot be applied.
         """
         required = {"slots", "strength", "resonance_strength", "upgrade"}
-        if (bag is None or not isinstance(config, dict)
-                or not required.issubset(config)
-                or config.keys() - required - {"slot_missions", "slot_levels", "slot_companions", "companion_rates"}
-                or not isinstance(config["slots"], dict) or not config["slots"]):
+        if (
+            bag is None
+            or not isinstance(config, dict)
+            or not required.issubset(config)
+            or config.keys() - required - {"slot_missions", "slot_levels", "slot_companions", "companion_rates"}
+            or not isinstance(config["slots"], dict)
+            or not config["slots"]
+        ):
             raise ValueError("Fate charms require a bag and a nonempty slot profile")
         cost = config["upgrade"]
-        if (not isinstance(cost, dict) or cost.keys() != {"item_id", "quantity", "strength"}
-                or not all(positive_item_integer(value) for value in cost.values())
-                or cost["item_id"] not in bag.items
-                or not positive_item_integer(config["strength"])
-                or not positive_item_integer(config["resonance_strength"])):
+        if (
+            not isinstance(cost, dict)
+            or cost.keys() != {"item_id", "quantity", "strength"}
+            or not all(positive_item_integer(value) for value in cost.values())
+            or cost["item_id"] not in bag.items
+            or not positive_item_integer(config["strength"])
+            or not positive_item_integer(config["resonance_strength"])
+        ):
             raise ValueError("Invalid Fate charm material or bonus")
         slots = {}
         for key, items in config["slots"].items():
-            if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or len(key) > 10
-                    or str(int(key)) != key or int(key) >= 2**31 or not isinstance(items, list) or not items
-                    or any(not positive_item_integer(item) or item == cost["item_id"] or item not in bag.items
-                           or bag.items[item].max_stack != 1 for item in items)):
+            if (
+                not isinstance(key, str)
+                or not key.isascii()
+                or not key.isdecimal()
+                or len(key) > 10
+                or str(int(key)) != key
+                or int(key) >= 2**31
+                or not isinstance(items, list)
+                or not items
+                or any(
+                    not positive_item_integer(item)
+                    or item == cost["item_id"]
+                    or item not in bag.items
+                    or bag.items[item].max_stack != 1
+                    for item in items
+                )
+            ):
                 raise ValueError("Invalid Fate charm slot or item")
             slots[int(key)] = frozenset(items)
 
@@ -85,23 +104,34 @@ class CharmProfile:
             """
             values = config.get(field, {})
             if not isinstance(values, dict) or any(
-                    key not in config["slots"] or type(value) is not int or not 1 <= value <= maximum
-                    for key, value in values.items()):
+                key not in config["slots"] or type(value) is not int or not 1 <= value <= maximum
+                for key, value in values.items()
+            ):
                 raise ValueError(f"Invalid Fate charm requirements for {field}")
             return {int(key): value for key, value in values.items()}
 
         positions = requirements("slot_companions", 3)
         rates = config.get("companion_rates", {})
         known = {str(guid) for guid in missions or {}}
-        if (not isinstance(rates, dict) or bool(positions) != bool(rates)
-                or any(key not in known or type(rate) is not int or not 1 <= rate <= 100
-                       for key, rate in rates.items())):
+        if (
+            not isinstance(rates, dict)
+            or bool(positions) != bool(rates)
+            or any(key not in known or type(rate) is not int or not 1 <= rate <= 100 for key, rate in rates.items())
+        ):
             raise ValueError("Expected deployment rates for quest companions")
-        return cls(slots, config["strength"], config["resonance_strength"],
-                   cost["item_id"], cost["quantity"], cost["strength"],
-                   requirements("slot_missions", global_missions.MAX_MISSION_ID),
-                   requirements("slot_levels", 2**31 - 1), positions,
-                   {int(key): rate for key, rate in rates.items()}, missions or {})
+        return cls(
+            slots,
+            config["strength"],
+            config["resonance_strength"],
+            cost["item_id"],
+            cost["quantity"],
+            cost["strength"],
+            requirements("slot_missions", global_missions.MAX_MISSION_ID),
+            requirements("slot_levels", 2**31 - 1),
+            positions,
+            {int(key): rate for key, rate in rates.items()},
+            missions or {},
+        )
 
     def _deploy(self, database, role_id, position, guid):
         """Assign an earned companion to a single position or release it.
@@ -118,20 +148,30 @@ class CharmProfile:
         if type(position) is not int or position not in self.slot_companions.values():
             raise RuleError("fate_position_unavailable", 409)
         if guid is None:
-            database.execute("DELETE FROM global_fate_companions WHERE character_id = ? AND position = ?",
-                             (role_id, position))
+            database.execute(
+                "DELETE FROM global_fate_companions WHERE character_id = ? AND position = ?", (role_id, position)
+            )
             return
-        if (type(guid) is not int or guid not in self.companion_rates
-                or not global_missions.mission_is_turned_in(database, role_id, self.companion_missions[guid])):
+        if (
+            type(guid) is not int
+            or guid not in self.companion_rates
+            or not global_missions.mission_is_turned_in(database, role_id, self.companion_missions[guid])
+        ):
             raise RuleError("fate_companion_unavailable", 409)
-        if database.execute("""
+        if database.execute(
+            """
             SELECT 1 FROM global_fate_companions WHERE character_id = ? AND guid = ? AND position != ?
-        """, (role_id, str(guid), position)).fetchone():
+        """,
+            (role_id, str(guid), position),
+        ).fetchone():
             raise RuleError("fate_companion_deployed", 409)
-        database.execute("""
+        database.execute(
+            """
             INSERT INTO global_fate_companions (character_id, position, guid) VALUES (?, ?, ?)
             ON CONFLICT(character_id, position) DO UPDATE SET guid = excluded.guid
-        """, (role_id, position, str(guid)))
+        """,
+            (role_id, position, str(guid)),
+        )
 
     def deployments(self, database, role_id):
         """Recheck saved deployments against the current profile and mission history.
@@ -145,13 +185,15 @@ class CharmProfile:
         """
         if not self.slot_companions:
             return {}
-        rows = database.execute("SELECT position, guid FROM global_fate_companions WHERE character_id = ?",
-                                (role_id,))
+        rows = database.execute("SELECT position, guid FROM global_fate_companions WHERE character_id = ?", (role_id,))
         deployed = {}
         for position, saved in rows:
             guid = int(saved)
-            if (position in self.slot_companions.values() and guid in self.companion_rates
-                    and global_missions.mission_is_turned_in(database, role_id, self.companion_missions[guid])):
+            if (
+                position in self.slot_companions.values()
+                and guid in self.companion_rates
+                and global_missions.mission_is_turned_in(database, role_id, self.companion_missions[guid])
+            ):
                 deployed[position] = guid
         return deployed
 
@@ -194,11 +236,16 @@ class CharmProfile:
         """
         if deployed is None:
             deployed = self.deployments(database, role_id)
-        return {slot_id: items for slot_id, items in self.slots.items()
-                if level >= self.slot_levels.get(slot_id, 1)
-                and (slot_id not in self.slot_companions or self.slot_companions[slot_id] in deployed)
-                and (slot_id not in self.slot_missions
-                     or global_missions.mission_is_turned_in(database, role_id, self.slot_missions[slot_id]))}
+        return {
+            slot_id: items
+            for slot_id, items in self.slots.items()
+            if level >= self.slot_levels.get(slot_id, 1)
+            and (slot_id not in self.slot_companions or self.slot_companions[slot_id] in deployed)
+            and (
+                slot_id not in self.slot_missions
+                or global_missions.mission_is_turned_in(database, role_id, self.slot_missions[slot_id])
+            )
+        }
 
     def state(self, database, role_id, change=None, *, level=1, changed_slots=None):
         """Apply one owned item action and derive the bonus from the current set.
@@ -227,26 +274,42 @@ class CharmProfile:
             action = change.get("action")
             if action == "upgrade" and change.keys() == {"action", "guid"}:
                 guid = change["guid"]
-                if type(guid) is not int or guid not in presets.slots(database, role_id, allowed_slots=allowed_slots).values():
+                if (
+                    type(guid) is not int
+                    or guid not in presets.slots(database, role_id, allowed_slots=allowed_slots).values()
+                ):
                     raise RuleError("fate_upgrade_unavailable", 409)
-                spent = presets.upgrade(database, role_id, guid, item_ids=set().union(*allowed_slots.values()),
-                                        material_id=self.material_id, quantity=self.quantity)
+                spent = presets.upgrade(
+                    database,
+                    role_id,
+                    guid,
+                    item_ids=set().union(*allowed_slots.values()),
+                    material_id=self.material_id,
+                    quantity=self.quantity,
+                )
                 if spent is None:
                     raise RuleError("fate_upgrade_unavailable", 409)
                 if changed_slots is not None:
                     changed_slots.update(spent)
-            elif ((action == "equip" and change.keys() == {"action", "slot", "preset", "guid"}
-                   and change["guid"] is not None)
-                  or (action == "remove" and change.keys() == {"action", "slot", "preset"})):
-                if not presets.update_slot(database, role_id, change["preset"], change["slot"],
-                                           change.get("guid"), allowed_slots=allowed_slots):
+            elif (
+                action == "equip"
+                and change.keys() == {"action", "slot", "preset", "guid"}
+                and change["guid"] is not None
+            ) or (action == "remove" and change.keys() == {"action", "slot", "preset"}):
+                if not presets.update_slot(
+                    database, role_id, change["preset"], change["slot"], change.get("guid"), allowed_slots=allowed_slots
+                ):
                     raise RuleError("fate_slot_unavailable", 409)
             else:
                 raise RuleError("invalid_fate_action", 400)
         equipped = presets.slots(database, role_id, allowed_slots=allowed_slots)
         upgraded = sorted(guid for guid in equipped.values() if presets.upgraded(database, guid))
-        state = {"preset": presets.active_preset(database, role_id), "slots": equipped,
-                 "upgraded": upgraded, "strength_bonus": self._contribution(equipped, upgraded, deployed)}
+        state = {
+            "preset": presets.active_preset(database, role_id),
+            "slots": equipped,
+            "upgraded": upgraded,
+            "strength_bonus": self._contribution(equipped, upgraded, deployed),
+        }
         if self.slot_companions:
             state["companions"] = deployed
         return state

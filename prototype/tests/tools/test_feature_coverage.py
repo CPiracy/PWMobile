@@ -4,7 +4,6 @@ import unittest
 
 from feature_coverage import Action, compare_actions, count_support, parse_ledger
 
-
 HEADER = """
 | Уровень | Описание |
 |---|---|
@@ -20,21 +19,27 @@ class FeatureCoverageTest(unittest.TestCase):
 
     def test_action_counts_exclude_candidates_even_when_tested(self):
         """An optional original mechanic does not inflate support totals."""
-        actions = parse_ledger(HEADER + """| `bag-sort` | `PW-BAG` | Сортировать | Учтено | Global | [Проверка](inventory.md) |
+        actions = parse_ledger(
+            HEADER
+            + """| `bag-sort` | `PW-BAG` | Сортировать | Учтено | Global | [Проверка](inventory.md) |
 | `bag-tabs` | `PW-BAG` | Фильтровать | Учтено | Стенд | [Тест](../prototype/tests/game/test_global_game.py) |
 | `bag-optional-tab` | `PW-BAG` | Открыть вкладку | Уточнить | Стенд | [Тест](../prototype/tests/game/test_global_game.py) подтверждает учебную вкладку |
 | `quest-turn-in` | `PW-QUEST` | Сдать задание | Учтено | Сверено | [Прогон](quest-runtime.md) |
-""")
+"""
+        )
         levels, candidates = count_support(actions)
         self.assertEqual(levels, {("PW-BAG", "Global"): 1, ("PW-BAG", "Стенд"): 1, ("PW-QUEST", "Сверено"): 1})
         self.assertEqual(candidates, {"PW-BAG": 1})
 
     def test_release_scope_preserves_validation_and_separates_voice_from_text(self):
         """Keep deferred voice candidates out of the text release without hiding errors."""
-        ledger = HEADER + """| chat-party | PW-CHAT | Написать | Учтено | Стенд | [Чат](chat.md) |
+        ledger = (
+            HEADER
+            + """| chat-party | PW-CHAT | Написать | Учтено | Стенд | [Чат](chat.md) |
 | chat-voice-army | PW-CHAT | Позвонить | Уточнить | Открыто | Нет комнаты |
 | chat-speech-to-text | PW-CHAT | Надиктовать | Учтено | Открыто | Нет распознавания |
 """
+        )
         current = parse_ledger(ledger, release="v0.1")
         later = parse_ledger(ledger, release="v0.2")
         self.assertEqual(set(current), {"chat-party"})
@@ -55,26 +60,35 @@ class FeatureCoverageTest(unittest.TestCase):
             "new": Action("PW-BAG", "Фильтровать", "Учтено", "Сверено"),
             "possible": candidate,
         }
-        self.assertEqual(compare_actions(before, after), [
-            "- `branch` — Открыто → Global.",
-            "- `new` добавлено в реестр (Учтено, Сверено).",
-            "- `possible` — Открыто → Стенд (применимость уточняется).",
-            "- `tab` изменение цели — Уточнить → Учтено.",
-            "- `unused` исключено из реестра (Учтено, Открыто).",
-        ])
+        self.assertEqual(
+            compare_actions(before, after),
+            [
+                "- `branch` — Открыто → Global.",
+                "- `new` добавлено в реестр (Учтено, Сверено).",
+                "- `possible` — Открыто → Стенд (применимость уточняется).",
+                "- `tab` изменение цели — Уточнить → Учтено.",
+                "- `unused` исключено из реестра (Учтено, Открыто).",
+            ],
+        )
 
     def test_scope_and_level_can_change_together(self):
         """Show both changes when an action enters or leaves the target scope."""
         candidate = {"tab": Action("PW-BAG", "Открыть вкладку", "Уточнить", "Открыто")}
         confirmed = {"tab": Action("PW-BAG", "Открыть вкладку", "Учтено", "Global")}
-        self.assertEqual(compare_actions(candidate, confirmed), [
-            "- `tab` изменение цели — Уточнить → Учтено.",
-            "- `tab` — Открыто → Global.",
-        ])
-        self.assertEqual(compare_actions(confirmed, candidate), [
-            "- `tab` изменение цели — Учтено → Уточнить.",
-            "- `tab` — Global → Открыто (применимость уточняется).",
-        ])
+        self.assertEqual(
+            compare_actions(candidate, confirmed),
+            [
+                "- `tab` изменение цели — Уточнить → Учтено.",
+                "- `tab` — Открыто → Global.",
+            ],
+        )
+        self.assertEqual(
+            compare_actions(confirmed, candidate),
+            [
+                "- `tab` изменение цели — Учтено → Уточнить.",
+                "- `tab` — Global → Открыто (применимость уточняется).",
+            ],
+        )
 
     def test_invalid_or_duplicate_entries_do_not_produce_counts(self):
         """Reject rows whose stable ID or support category cannot be counted."""

@@ -6,7 +6,6 @@ from pwm.game.global_inventory import spend_material
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.global_wire import blob, integer, real, scalar_fields
 
-
 OPEN_FAIRY = 247
 ASK_PACK = 10086
 SYNC_PACK = 10397
@@ -46,9 +45,15 @@ SCHEMA = """
 
 def is_deployed(database, role_id, mission_id):
     """Check whether the current mission reward is deployed for this role."""
-    return database.execute("""
+    return (
+        database.execute(
+            """
         SELECT 1 FROM global_mount_spirit_fight WHERE character_id=? AND mission_id=?
-    """, (role_id, mission_id)).fetchone() is not None
+    """,
+            (role_id, mission_id),
+        ).fetchone()
+        is not None
+    )
 
 
 def learn(database, role_id, mission_id, payload, *, replace=False):
@@ -74,13 +79,18 @@ def learn(database, role_id, mission_id, payload, *, replace=False):
     old, skill = (request[2], request[3]) if replace else (None, request[2])
     if skill not in SKILL_BOOKS or old == skill or (not replace and request[3] != 0):
         return None
-    if not database.execute("""
+    if not database.execute(
+        """
         SELECT 1 FROM global_role_stats WHERE character_id=? AND level BETWEEN ? AND ?
-    """, (role_id, BOOK_MIN_LEVEL, BOOK_MAX_LEVEL)).fetchone():
+    """,
+        (role_id, BOOK_MIN_LEVEL, BOOK_MAX_LEVEL),
+    ).fetchone():
         return None
-    if (not mission_is_turned_in(database, role_id, mission_id)
-            or is_deployed(database, role_id, mission_id)
-            or passive_skill(database, role_id, mission_id) != old):
+    if (
+        not mission_is_turned_in(database, role_id, mission_id)
+        or is_deployed(database, role_id, mission_id)
+        or passive_skill(database, role_id, mission_id) != old
+    ):
         return None
     slots = spend_material(database, role_id, SKILL_BOOKS[skill], 1)
     if slots is None:
@@ -90,14 +100,20 @@ def learn(database, role_id, mission_id, payload, *, replace=False):
         if materials is None:
             raise IntegrityError("Missing Skill Remover after book debit")
         slots.update(materials)
-        saved = database.execute("""
+        saved = database.execute(
+            """
             UPDATE global_mount_spirit_skills SET skill_id=?
             WHERE character_id=? AND mission_id=? AND skill_id=?
-        """, (skill, role_id, mission_id, old))
+        """,
+            (skill, role_id, mission_id, old),
+        )
     else:
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_mount_spirit_skills (character_id, mission_id, skill_id) VALUES (?, ?, ?)
-        """, (role_id, mission_id, skill))
+        """,
+            (role_id, mission_id, skill),
+        )
     if saved.rowcount != 1:
         raise IntegrityError("Mount Spirit skill was not saved")
     return slots, integer(1, 0) + blob(2, mount_spirit(skill)) + integer(3, 0)
@@ -105,9 +121,12 @@ def learn(database, role_id, mission_id, payload, *, replace=False):
 
 def passive_skill(database, role_id, mission_id):
     """Read the passive slot for this character and quest reward."""
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT skill_id FROM global_mount_spirit_skills WHERE character_id=? AND mission_id=?
-    """, (role_id, mission_id)).fetchone()
+    """,
+        (role_id, mission_id),
+    ).fetchone()
     return row[0] if row else None
 
 
@@ -123,8 +142,16 @@ def mount_spirit(skill=None):
     Returns:
         One Fairy record with Attack and the observed starting attributes.
     """
-    identity = (integer(1, GUID) + integer(2, 8) + integer(3, 8) + blob(4, b"Mount Spirit")
-                + integer(5, 0) + integer(6, 1) + integer(7, 0) + real(8, 0.871))
+    identity = (
+        integer(1, GUID)
+        + integer(2, 8)
+        + integer(3, 8)
+        + blob(4, b"Mount Spirit")
+        + integer(5, 0)
+        + integer(6, 1)
+        + integer(7, 0)
+        + real(8, 0.871)
+    )
     aptitudes = integer(9, 1479) + integer(10, 1465) + integer(11, 992) + integer(12, 1475)
     core = integer(18, 1007) + integer(18, -1) * 2 + integer(19, 1) + integer(19, 0) * 2
     level = int(skill is not None)
@@ -164,22 +191,23 @@ def packets(database, role_id, mission_id, message=None, payload=b""):
             return ()
         active = payload == integer(1, GUID)
         if active:
-            database.execute("""
+            database.execute(
+                """
                 INSERT INTO global_mount_spirit_fight (character_id, mission_id) VALUES (?, ?)
                 ON CONFLICT(character_id) DO UPDATE SET mission_id=excluded.mission_id
-            """, (role_id, mission_id))
+            """,
+                (role_id, mission_id),
+            )
         else:
             database.execute("DELETE FROM global_mount_spirit_fight WHERE character_id=?", (role_id,))
     else:
         if payload:
             return ()
         active = owned and is_deployed(database, role_id, mission_id)
-    status = (integer(1, GUID if active else -1) + real(2, float(active))
-              + integer(3, int(active)) + integer(4, 0))
+    status = integer(1, GUID if active else -1) + real(2, float(active)) + integer(3, int(active)) + integer(4, 0)
     if message == SET_BATTLE:
         return ((UPDATE_BATTLE, status),)
     roster = b""
     if owned:
         roster = integer(1, 0) + blob(2, mount_spirit(passive_skill(database, role_id, mission_id)))
-    return ((PACK_SIZE, integer(1, 4)), (SYNC_PACK, roster + integer(3, message == ASK_PACK)),
-            (UPDATE_BATTLE, status))
+    return ((PACK_SIZE, integer(1, 4)), (SYNC_PACK, roster + integer(3, message == ASK_PACK)), (UPDATE_BATTLE, status))

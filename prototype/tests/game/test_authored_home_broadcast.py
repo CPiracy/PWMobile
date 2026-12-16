@@ -1,13 +1,14 @@
 """Focused live-room tests for authored home building updates."""
 
+import unittest
 from contextlib import ExitStack, closing
 from functools import partial
-import unittest
+
+import test_authored_home as home_tests
+import test_global_game as game_tests
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.protocol.global_wire import blob, integer, real, scalar_fields
-import test_authored_home as home_tests
-import test_global_game as game_tests
 
 
 class HomeUpdateTest(unittest.TestCase):
@@ -28,16 +29,22 @@ class HomeUpdateTest(unittest.TestCase):
 
     def test_committed_move_reaches_only_active_admitted_home_guests(self):
         """Publish an owner's committed move to admitted guests in that home."""
-        factory = partial(GlobalGameServer, home_scene=home_tests.HOME, scene_players=True,
-                          home_min_level=home_tests.MIN_LEVEL)
+        factory = partial(
+            GlobalGameServer, home_scene=home_tests.HOME, scene_players=True, home_min_level=home_tests.MIN_LEVEL
+        )
         accounts = game_tests.ACCOUNTS | {"third": "home-update-third-account-key-123456789"}
         access_keys = {
             "local": game_tests.TEST_KEY,
             "second": game_tests.OTHER_KEY,
             "third": accounts["third"],
         }
-        serve = partial(self.serve, home_tests.START, game_factory=factory,
-                        starting_stats=game_tests.LAB_STARTING_STATS, accounts=accounts)
+        serve = partial(
+            self.serve,
+            home_tests.START,
+            game_factory=factory,
+            starting_stats=game_tests.LAB_STARTING_STATS,
+            accounts=accounts,
+        )
         identities = (("local", "PlanOwner"), ("second", "PlanGuest"), ("third", "OtherHomeOwner"))
 
         with serve() as (web, game):
@@ -76,20 +83,19 @@ class HomeUpdateTest(unittest.TestCase):
             home = homes["local"]
             with closing(game.world.connect()) as database, database:
                 campaign = home_tests.local_campaign.load(database, host, 0)
-                campaign.data["plot"] = {"objects": [
-                    {"kind": "waypost", "cell": [0, 0], "level": 2},
-                    {"kind": "waypost", "cell": [2, 1], "level": 1},
-                ]}
+                campaign.data["plot"] = {
+                    "objects": [
+                        {"kind": "waypost", "cell": [0, 0], "level": 2},
+                        {"kind": "waypost", "cell": [2, 1], "level": 1},
+                    ]
+                }
                 home_tests.local_campaign.save(database, host, campaign)
             self.set_guest_access(web, host_token, host, guest, allowed=True)
 
             sessions = {key: self.ticket(web, access_keys[key]) for key, _ in identities}
             tokens = {key: ticket for key, (_, ticket) in sessions.items()}
             with ExitStack() as stack:
-                clients = {
-                    key: stack.enter_context(self.connect(game, tokens[key]))
-                    for key, _ in identities
-                }
+                clients = {key: stack.enter_context(self.connect(game, tokens[key])) for key, _ in identities}
 
                 def enter(key, target_home, owner):
                     """Enter one role into its permitted home instance."""
@@ -106,7 +112,7 @@ class HomeUpdateTest(unittest.TestCase):
                 before = enter("local", home, host)
                 self.assertEqual(enter("second", home, host), before)
                 enter("third", homes["third"], roles["third"])
-                moving, = [guid for guid, point in before.items() if point == (11.0, 7.0, 81.0)]
+                (moving,) = [guid for guid, point in before.items() if point == (11.0, 7.0, 81.0)]
 
                 def move(x, z):
                     """Build one saved building move request.
@@ -118,8 +124,15 @@ class HomeUpdateTest(unittest.TestCase):
                     Returns:
                         Request body and its encoded building record.
                     """
-                    item = (integer(1, moving) + integer(2, 732403) + integer(3, 2) + integer(4, 0)
-                            + real(5, x) + real(6, 7.0) + real(7, z))
+                    item = (
+                        integer(1, moving)
+                        + integer(2, 732403)
+                        + integer(3, 2)
+                        + integer(4, 0)
+                        + real(5, x)
+                        + real(6, 7.0)
+                        + real(7, z)
+                    )
                     return integer(1, home) + integer(2, host) + integer(3, 2) + blob(4, item), item
 
                 def updates(key):

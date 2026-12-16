@@ -1,19 +1,20 @@
 """Exercise independent inventory sale preferences over local TCP."""
 
+import unittest
 from contextlib import closing
 from dataclasses import replace
 from functools import partial
 from time import time
-import unittest
 
-from pwm.game.global_game import GlobalGameServer
-from pwm.game.global_inventory import add_items, load_bag, parse_bag
-from pwm.game import global_resale
-from pwm.game.global_shop import SILVER_COIN
-from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
 import test_authored_meridians
 import test_global_game as fixture
+from protocol.examples import example_body
+
+from pwm.game import global_resale
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import add_items, load_bag, parse_bag
+from pwm.game.global_shop import SILVER_COIN
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class AutoSellSettingsTest(unittest.TestCase):
@@ -31,22 +32,34 @@ class AutoSellSettingsTest(unittest.TestCase):
         """Refuse incomplete pricing before the first player enters."""
         bag = {"slots": 2, "items": {"2417": {"max_stack": 10, "bound": False}}}
         rule = {"price": 27, "min_level": 27}
-        for config in ({"other": {"2417": rule}}, {"market": {}}, {"market": {"99": rule}},
-                       {"market": {"2417": dict(rule, price=True)}},
-                       {"pavilion": {"2417": dict(rule, min_level=0)}}):
+        for config in (
+            {"other": {"2417": rule}},
+            {"market": {}},
+            {"market": {"99": rule}},
+            {"market": {"2417": dict(rule, price=True)}},
+            {"pavilion": {"2417": dict(rule, min_level=0)}},
+        ):
             with self.subTest(config=config), self.assertRaises(ValueError):
                 parse_bag(dict(bag, auto_sell=config))
 
     def test_confirmed_sort_credits_each_destination_once_and_keeps_protected_stacks(self):
         """Apply configured net prices to eligible items only, across both packs."""
-        bag = {"slots": 40, "items": {str(k): {"max_stack": 999, "bound": False} for k in (2417, 2072, 801, 802)},
-               "auto_sell": {"market": {"2417": {"price": 27, "min_level": 27}},
-                             "pavilion": {"2072": {"price": 5, "min_level": 121}}}}
+        bag = {
+            "slots": 40,
+            "items": {str(k): {"max_stack": 999, "bound": False} for k in (2417, 2072, 801, 802)},
+            "auto_sell": {
+                "market": {"2417": {"price": 27, "min_level": 27}},
+                "pavilion": {"2072": {"price": 5, "min_level": 121}},
+            },
+        }
         bag = parse_bag(bag)
         bag.items[802] = replace(bag.items[802], wallet_credit=(SILVER_COIN, 100), auto_use_category=1)
         factory = partial(GlobalGameServer, kitbag_items={2072})
-        with (self.serve(bag=bag, game_factory=factory, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
+        with (
+            self.serve(bag=bag, game_factory=factory, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            closing(web.connect()) as db,
+        ):
             self.take(client, 10003)
             role = self.create(client, "Tagged")
             self.read_scene(client, role, config={587: 0, 1946: 1})
@@ -96,7 +109,9 @@ class AutoSellSettingsTest(unittest.TestCase):
             self.assertEqual(tuple(db.iterdump()), before)
             db.execute("DROP TRIGGER skip_payout")
             client.send(10562, example_body(10562, "sort_with_auto_use_and_auto_sell_synthetic"))
-            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[12432])), {1: role, 10: 100, 13: 81, 112: 20})
+            self.assertEqual(
+                dict(scalar_fields(dict(self.replies(client))[12432])), {1: role, 10: 100, 13: 81, 112: 20}
+            )
             self.assertEqual({(s.item_id, s.bound) for s in load_bag(db, role).values()}, {(2417, True), (801, False)})
             self.assertFalse(load_bag(db, role, kitbag=True))
             before = tuple(db.iterdump())
@@ -110,9 +125,11 @@ class AutoSellSettingsTest(unittest.TestCase):
         role = None
         before = None
         for restored in (False, True):
-            with (self.serve(bag=bag) as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-                  closing(web.connect()) as db):
+            with (
+                self.serve(bag=bag) as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                closing(web.connect()) as db,
+            ):
                 self.take(client, 10003)
                 if restored:
                     client.send(11271, integer(1, role))
@@ -149,10 +166,15 @@ class AutoSellSettingsTest(unittest.TestCase):
                 client.send(12453, integer(1, 1) + integer(2, 0))
                 self.assertEqual(self.take_body(client, 11915), integer(1, 1) + integer(2, 0))
                 for opcode, payload in (
-                    (10239, b""), (10239, integer(1, 2)), (10239, integer(1, 0) * 2),
-                    (10239, integer(1, 0) + integer(2, 0)), (10239, integer(1, 0) + integer(2, 802) * 2),
-                    (12453, integer(1, 0)), (12453, integer(1, 0) + integer(2, 2)),
-                    (12453, integer(1, 0) + integer(2, 1) * 2), (12453, b"\x08\x80"),
+                    (10239, b""),
+                    (10239, integer(1, 2)),
+                    (10239, integer(1, 0) * 2),
+                    (10239, integer(1, 0) + integer(2, 0)),
+                    (10239, integer(1, 0) + integer(2, 802) * 2),
+                    (12453, integer(1, 0)),
+                    (12453, integer(1, 0) + integer(2, 2)),
+                    (12453, integer(1, 0) + integer(2, 1) * 2),
+                    (12453, b"\x08\x80"),
                 ):
                     client.send(opcode, payload)
                 self.assertEqual(self.replies(client), [])

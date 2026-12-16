@@ -9,7 +9,6 @@ from pwm.game.global_inventory import KITBAG_SLOTS, Stack, load_bag, reserve_bag
 from pwm.game.global_item_data import read_selected_rows, require_rows
 from pwm.protocol.global_wire import integer, scalar_fields
 
-
 PUT_DEPOT_ITEM = 10404
 TAKE_DEPOT_ITEM = 12535
 QUICK_DEPOT_DEPOSIT = 11541
@@ -70,8 +69,11 @@ class DepotProfile:
             raise ValueError("Invalid Depot category metadata")
 
     def nearby(self, npcs, position):
-        return any(dist(position, npc.position) <= radius
-                   for npc in npcs if (radius := self.npc_radii.get(npc.data_id)) is not None)
+        return any(
+            dist(position, npc.position) <= radius
+            for npc in npcs
+            if (radius := self.npc_radii.get(npc.data_id)) is not None
+        )
 
 
 def depot_from_tables(directory, bag_profile, slots=DEFAULT_DEPOT_SLOTS, *, npc_data_ids):
@@ -145,9 +147,13 @@ def load_depot_flags(database, role_id):
     Returns:
         Enabled category IDs, including zero for matching existing items.
     """
-    return {group for group, in database.execute(
-        "SELECT group_id FROM global_depot_flags WHERE character_id = ?", (role_id,),
-    )}
+    return {
+        group
+        for (group,) in database.execute(
+            "SELECT group_id FROM global_depot_flags WHERE character_id = ?",
+            (role_id,),
+        )
+    }
 
 
 def depot_flags_message(database, role_id, depot_profile):
@@ -162,8 +168,10 @@ def depot_flags_message(database, role_id, depot_profile):
         Boolean for matching existing items and a list indexed by category ID.
     """
     enabled = load_depot_flags(database, role_id)
-    return integer(1, 0 in enabled) + integer(2, False) + b"".join(
-        integer(2, group in enabled) for group in range(1, len(depot_profile.group_levels) + 1)
+    return (
+        integer(1, 0 in enabled)
+        + integer(2, False)
+        + b"".join(integer(2, group in enabled) for group in range(1, len(depot_profile.group_levels) + 1))
     )
 
 
@@ -193,10 +201,13 @@ def set_depot_flag(database, role_id, depot_profile, level, payload):
         if minimum is None or enabled and level < minimum:
             return False
     if enabled:
-        database.execute("""
+        database.execute(
+            """
             INSERT INTO global_depot_flags (character_id, group_id) VALUES (?, ?)
             ON CONFLICT (character_id, group_id) DO NOTHING
-        """, (role_id, group))
+        """,
+            (role_id, group),
+        )
     else:
         database.execute("DELETE FROM global_depot_flags WHERE character_id = ? AND group_id = ?", (role_id, group))
     return True
@@ -220,8 +231,9 @@ def move_quick_depot(database, role_id, bag_profile, depot_profile, level, *, in
         IntegrityError: A validated write did not affect exactly one row.
     """
     enabled = load_depot_flags(database, role_id)
-    categories = {group for group, minimum in depot_profile.group_levels.items()
-                  if group in enabled and level >= minimum}
+    categories = {
+        group for group, minimum in depot_profile.group_levels.items() if group in enabled and level >= minimum
+    }
     existing = set()
     if 0 in enabled:
         existing = {(stack.item_id, stack.bound) for stack in load_depot(database, role_id).values()}
@@ -233,11 +245,15 @@ def move_quick_depot(database, role_id, bag_profile, depot_profile, level, *, in
             item = bag_profile.items.get(stack.item_id)
             if item is None or stack.item_id not in depot_profile.storable_items or stack.quantity > item.max_stack:
                 continue
-            same_item = (stack.item_id in depot_profile.permanent_items and item.max_stack > 1
-                         and (stack.item_id, stack.bound) in existing)
+            same_item = (
+                stack.item_id in depot_profile.permanent_items
+                and item.max_stack > 1
+                and (stack.item_id, stack.bound) in existing
+            )
             if depot_profile.item_groups.get(stack.item_id) in categories or same_item:
-                result = move_depot(database, role_id, bag_profile, depot_profile, stack.guid, deposit=True,
-                                    source_kitbag=kitbag)
+                result = move_depot(
+                    database, role_id, bag_profile, depot_profile, stack.guid, deposit=True, source_kitbag=kitbag
+                )
                 if result is not None:
                     moved.append((kitbag, *result))
     return moved
@@ -246,7 +262,7 @@ def move_quick_depot(database, role_id, bag_profile, depot_profile, level, *, in
 def depot_item_guid(payload):
     """Read the GUID of a whole-stack manual Depot request."""
     try:
-        (tag, guid), = scalar_fields(payload, wire_types={1: 0})
+        ((tag, guid),) = scalar_fields(payload, wire_types={1: 0})
     except (IndexError, ValueError):
         return None
     return guid if tag == 1 and 0 < guid < 2**63 else None
@@ -290,15 +306,21 @@ def _load_slots(database, table, owner_column, owner):
     Returns:
         Stored stacks keyed by slot.
     """
-    return {slot: Stack(item_id, guid, bool(bound), quantity)
-            for slot, item_id, guid, bound, quantity in database.execute(f"""
+    return {
+        slot: Stack(item_id, guid, bool(bound), quantity)
+        for slot, item_id, guid, bound, quantity in database.execute(
+            f"""
                 SELECT slot, item_id, guid, bound, quantity FROM {table}
                 WHERE {owner_column} = ? ORDER BY slot
-            """, (owner,))}
+            """,
+            (owner,),
+        )
+    }
 
 
-def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, source_kitbag=False,
-               destination_kitbag_items=None):
+def move_depot(
+    database, role_id, bag_profile, depot_profile, guid, *, deposit, source_kitbag=False, destination_kitbag_items=None
+):
     """Move a complete stack between a role's own bag and Depot.
 
     Args:
@@ -323,8 +345,9 @@ def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, 
     storable_items = depot_profile.storable_items
     if not deposit and kitbag:
         storable_items = storable_items.intersection(destination_kitbag_items)
-    moved = _move_stack(database, source, destination, guid, capacity,
-                        eligible=lambda stack: stack.item_id in storable_items)
+    moved = _move_stack(
+        database, source, destination, guid, capacity, eligible=lambda stack: stack.item_id in storable_items
+    )
     if moved is not None and not deposit and kitbag:
         reserve_bag_guids(database)
     return moved
@@ -333,26 +356,35 @@ def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, 
 def guild_storage_eligible(profile, item_id):
     """Check that the guild can store and withdraw an unbound item of this type."""
     item = profile.items.get(item_id)
-    return (item is not None and item_id not in profile.equipment and item.mount_skin is None
-            and item.costume is None and (profile.container is None or item_id != profile.container.item_id))
+    return (
+        item is not None
+        and item_id not in profile.equipment
+        and item.mount_skin is None
+        and item.costume is None
+        and (profile.container is None or item_id != profile.container.item_id)
+    )
 
 
 def store_guild_reward(database, guild_id, item_id, capacity):
     """Reserve a new stack in the original guild or leave the award pending."""
     if not capacity or not database.execute("SELECT 1 FROM local_guilds WHERE id = ?", (guild_id,)).fetchone():
         return False
-    occupied = {row[0] for row in database.execute(
-        "SELECT slot FROM global_guild_storage WHERE guild_id = ?", (guild_id,))}
+    occupied = {
+        row[0] for row in database.execute("SELECT slot FROM global_guild_storage WHERE guild_id = ?", (guild_id,))
+    }
     slot = next((i for i in range(capacity) if i not in occupied), None)
     if slot is None:
         return False
     guids = reserve_bag_guids(database, 1)
     if guids is None:
         return False
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_guild_storage (guid, guild_id, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, 0, 1)
-    """, (next(guids), guild_id, slot, item_id))
+    """,
+        (next(guids), guild_id, slot, item_id),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Missing guild reward stack")
     return True
@@ -417,9 +449,12 @@ def _move_stack(database, source, destination, guid, capacity, *, eligible):
     """
     source_table, source_column, source_owner = source
     target_table, target_column, target_owner = destination
-    row = database.execute(f"""
+    row = database.execute(
+        f"""
         SELECT slot, item_id, bound, quantity FROM {source_table} WHERE {source_column} = ? AND guid = ?
-    """, (source_owner, guid)).fetchone()
+    """,
+        (source_owner, guid),
+    ).fetchone()
     if row is None:
         return None
     source_slot, item_id, bound, quantity = row
@@ -427,28 +462,41 @@ def _move_stack(database, source, destination, guid, capacity, *, eligible):
     if not eligible(stack):
         return None
 
-    other_packs = database.execute("""
+    other_packs = database.execute(
+        """
         SELECT name FROM sqlite_schema WHERE type = 'table' AND name != ?
         AND name IN ('global_bag', 'global_kitbag', 'global_depot', 'global_account_storage', 'global_guild_storage')
-    """, (source_table,)).fetchall()
-    if any(database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (guid,)).fetchone() for table, in other_packs):
+    """,
+        (source_table,),
+    ).fetchall()
+    if any(database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (guid,)).fetchone() for (table,) in other_packs):
         return None
 
-    occupied = {slot for slot, in database.execute(f"""
+    occupied = {
+        slot
+        for (slot,) in database.execute(
+            f"""
         SELECT slot FROM {target_table} WHERE {target_column} = ?
-    """, (target_owner,))}
+    """,
+            (target_owner,),
+        )
+    }
     destination_slot = next((slot for slot in range(capacity) if slot not in occupied), None)
     if destination_slot is None:
         return None
 
-    inserted = database.execute(f"""
+    inserted = database.execute(
+        f"""
         INSERT INTO {target_table} (guid, {target_column}, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (guid, target_owner, destination_slot, item_id, bound, quantity))
+    """,
+        (guid, target_owner, destination_slot, item_id, bound, quantity),
+    )
     if inserted.rowcount != 1:
         raise IntegrityError("Could not store the transfer destination stack")
-    removed = database.execute(f"DELETE FROM {source_table} WHERE {source_column} = ? AND guid = ?",
-                               (source_owner, guid))
+    removed = database.execute(
+        f"DELETE FROM {source_table} WHERE {source_column} = ? AND guid = ?", (source_owner, guid)
+    )
     if removed.rowcount != 1:
         raise IntegrityError("Could not remove the storage transfer source stack")
     return source_slot, destination_slot, stack

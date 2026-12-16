@@ -1,14 +1,15 @@
 """Exercise collection of two pets through native capture and selection routes."""
 
-from functools import partial
 import unittest
+from functools import partial
 from unittest.mock import patch
 
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
-from pwm.game.local_campaign import CONTENT
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 from test_global_game import TEST_KEY, integer, scalar_fields
+
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.local_campaign import CONTENT
 
 
 class MultiPetTcpLifecycleTest(unittest.TestCase):
@@ -31,15 +32,32 @@ class MultiPetTcpLifecycleTest(unittest.TestCase):
         spawn_a, spawn_b = (0.0, 0.0, 0.0), (12.0, 0.0, 4.0)
         config = {587: 0, 682: 513, 687: 511}
         food = {"group_id": food_group, "item_id": food_id, "increase": 25, "max_hunger": 100}
-        first = Scene(first_scene, spawn_a, exit_to=second_scene,
-                      npcs=(SceneNpc(first_target, first_pet, spawn_a, 1, 0),),
-                      practice_pet={"role_id": 1, "data_id": first_pet, "name": "Copperwing",
-                                    "tame_target_id": first_target, "food": food})
-        second = Scene(second_scene, spawn_b, exit_to=first_scene,
-                       npcs=(SceneNpc(second_target, second_pet, spawn_b, 1, 0),
-                             SceneNpc(quest_npc, 931127, spawn_b, 1, 0)),
-                       practice_pet={"role_id": 1, "data_id": second_pet, "name": "Mossfin",
-                                     "tame_target_id": second_target, "food": food})
+        first = Scene(
+            first_scene,
+            spawn_a,
+            exit_to=second_scene,
+            npcs=(SceneNpc(first_target, first_pet, spawn_a, 1, 0),),
+            practice_pet={
+                "role_id": 1,
+                "data_id": first_pet,
+                "name": "Copperwing",
+                "tame_target_id": first_target,
+                "food": food,
+            },
+        )
+        second = Scene(
+            second_scene,
+            spawn_b,
+            exit_to=first_scene,
+            npcs=(SceneNpc(second_target, second_pet, spawn_b, 1, 0), SceneNpc(quest_npc, 931127, spawn_b, 1, 0)),
+            practice_pet={
+                "role_id": 1,
+                "data_id": second_pet,
+                "name": "Mossfin",
+                "tame_target_id": second_target,
+                "food": food,
+            },
+        )
         quest = {
             "scene_class": second_scene,
             "mission_id": mission_id,
@@ -47,25 +65,40 @@ class MultiPetTcpLifecycleTest(unittest.TestCase):
             "action": {"position": list(spawn_b), "radius": 0.5, "requires_interaction": True},
             "items": [{"item_id": book_id, "quantity": 1}, {"item_id": food_id, "quantity": 1}],
         }
-        bag = {"slots": 4, "items": {
-            str(book_id): {"max_stack": 1, "bound": True},
-            str(food_id): {"max_stack": 3, "bound": True},
-        }}
-        book_profile = {str(book_id): {
-            "item_id": book_id, "pet_data_id": first_pet, "skill_id": "copperwing-sense", "slot": "forage",
-        }}
-        serve = partial(self.serve, first, extra_scenes=(second,),
-                        game_factory=partial(GlobalGameServer, scene_players=True), quest=quest, bag=bag)
+        bag = {
+            "slots": 4,
+            "items": {
+                str(book_id): {"max_stack": 1, "bound": True},
+                str(food_id): {"max_stack": 3, "bound": True},
+            },
+        }
+        book_profile = {
+            str(book_id): {
+                "item_id": book_id,
+                "pet_data_id": first_pet,
+                "skill_id": "copperwing-sense",
+                "slot": "forage",
+            }
+        }
+        serve = partial(
+            self.serve,
+            first,
+            extra_scenes=(second,),
+            game_factory=partial(GlobalGameServer, scene_players=True),
+            quest=quest,
+            bag=bag,
+        )
 
         def capture(client, target_id, species, count):
             client.send(12890, integer(1, 51301) + integer(2, target_id))
             packets = self.replies(client)
-            roster, = (list(scalar_fields(body)) for message, body in packets if message == 12852)
+            (roster,) = (list(scalar_fields(body)) for message, body in packets if message == 12852)
             pets = [dict(scalar_fields(value)) for tag, value in roster if tag == 1]
             self.assertIn(species, {pet[1] for pet in pets})
             self.assertEqual((dict(roster).get(2), dict(roster).get(3)), (0, count))
-            self.assertEqual(dict(scalar_fields(next(body for message, body in packets if message == 10662))),
-                             {1: species})
+            self.assertEqual(
+                dict(scalar_fields(next(body for message, body in packets if message == 10662))), {1: species}
+            )
             return {pet[1]: pet[5] for pet in pets}
 
         def read_roster(client, expected_species, selected_guid, hunger=None):
@@ -94,9 +127,17 @@ class MultiPetTcpLifecycleTest(unittest.TestCase):
 
         def enter_world(web, token, role):
             manifest = fixture.request(web.server_port, "GET", "/bootstrap")[1]
-            status, state = fixture.request(web.server_port, "POST", "/world/enter", token, {
-                "character_id": role, "locale": "EN", "resource_revision": manifest["resource_revision"],
-            })
+            status, state = fixture.request(
+                web.server_port,
+                "POST",
+                "/world/enter",
+                token,
+                {
+                    "character_id": role,
+                    "locale": "EN",
+                    "resource_revision": manifest["resource_revision"],
+                },
+            )
             self.assertEqual(status, 200, state)
 
         with patch.dict(CONTENT, {"practice_pet_skill_books": book_profile}):
@@ -132,8 +173,12 @@ class MultiPetTcpLifecycleTest(unittest.TestCase):
                     client.send(13022, integer(1, guids[first_pet]))
                     self.assertEqual(self.take(client, 12044), {1: guids[first_pet]})
                     enter_world(web, http_token, role)
-                    skill = {"character_id": role, "request_id": "learn-copperwing",
-                             "action": "learn_companion_skill", "target": str(book_id)}
+                    skill = {
+                        "character_id": role,
+                        "request_id": "learn-copperwing",
+                        "action": "learn_companion_skill",
+                        "target": str(book_id),
+                    }
                     status, learned = fixture.request(web.server_port, "POST", "/world/action", http_token, skill)
                     self.assertEqual(status, 200, learned)
                     self.assertEqual(learned["practice_pet"]["skill"], {"id": "copperwing-sense", "slot": "forage"})
@@ -155,8 +200,7 @@ class MultiPetTcpLifecycleTest(unittest.TestCase):
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                 self.read_scene(client, role, class_id=second_scene, config=config)
-                restored = read_roster(client, (first_pet, second_pet), second_guid,
-                                       {first_pet: 25, second_pet: 0})
+                restored = read_roster(client, (first_pet, second_pet), second_guid, {first_pet: 25, second_pet: 0})
                 self.assertEqual(restored, guids)
                 client.send(10276, integer(1, 1))
                 self.assertEqual([message for message, _ in self.replies(client)].count(10870), 2)

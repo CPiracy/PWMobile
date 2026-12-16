@@ -6,11 +6,11 @@ import struct
 import unittest
 from pathlib import Path
 
-from pwm.game.global_game import Scene, load_scene
-from pwm.protocol.global_wire import integer
-from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 
+from pwm.game.global_game import Scene, load_scene
+from pwm.game.navigation import PoleGrid
+from pwm.protocol.global_wire import integer
 
 ETHERBLADE_POLE = os.environ.get("PWSERVER_ETHERBLADE_POLE")
 
@@ -57,8 +57,7 @@ class GroundedWaterTransitionTest(unittest.TestCase):
     def test_etherblade_spawn_shore_transition_survives_restart(self):
         """Walk to the shoreline from the ordinary spawn and resume swimming after restart."""
         grid = PoleGrid(Path(ETHERBLADE_POLE).read_bytes())
-        scene = Scene(11, (121.65559, 299.48, 72.69311), ground=grid,
-                      require_ground_contact=True, allow_pole_swim=True)
+        scene = Scene(11, (121.65559, 299.48, 72.69311), ground=grid, require_ground_contact=True, allow_pole_swim=True)
         shore = (126.25, 298.99, 37.75)
         water = (126.25, 298.99, 37.25)
         self.assertTrue(grid.on_surface(shore))
@@ -66,14 +65,25 @@ class GroundedWaterTransitionTest(unittest.TestCase):
         self.assertFalse(grid.on_surface(water))
         self.assertTrue(grid.in_water(water))
         self.assertFalse(grid.supports_grounded_move(shore, water, allow_swim=False))
-        path = [(126.25, y, z) for y, z in (
-            (300.07, 65.25), (301.18, 64.25), (300.31, 62.75), (299.75, 49.75),
-            (300.67, 43.25), (301.54, 42.75), (301.75, 40.25), (300.47, 39.25), (299.9, 38.25),
-        )]
+        path = [
+            (126.25, y, z)
+            for y, z in (
+                (300.07, 65.25),
+                (301.18, 64.25),
+                (300.31, 62.75),
+                (299.75, 49.75),
+                (300.67, 43.25),
+                (301.54, 42.75),
+                (301.75, 40.25),
+                (300.47, 39.25),
+                (299.9, 38.25),
+            )
+        ]
         self.cross_water(scene, [*path, shore, water], scene, [shore, water])
 
     def cross_water(self, scene, before, restored_scene, after):
         """Check every accepted position and the first scene snapshot after restart."""
+
         def check_position(actual, expected):
             for value, target in zip(actual, expected, strict=True):
                 self.assertAlmostEqual(value, target, places=4)

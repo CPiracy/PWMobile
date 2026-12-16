@@ -1,21 +1,20 @@
 """Model and persist the standalone tutorial campaign."""
 
-from datetime import UTC, datetime
 import json
-from pathlib import Path
 import re
 import secrets
+from datetime import UTC, datetime
+from pathlib import Path
 from sqlite3 import IntegrityError
 
-from pwm.game.global_inventory import Stack, consume_item_stack
 from pwm.game import local_guild as guild
-from pwm.game.local_party import members as party_members, party_for, rally_location
-from pwm.game.local_party import validate_matchmaking_profiles
-from pwm.game.local_rules import RuleError, require
 from pwm.game import local_shared_instance as shared_instance
 from pwm.game import local_skill_bar as skill_bar
 from pwm.game import local_trade as trade
-
+from pwm.game.global_inventory import Stack, consume_item_stack
+from pwm.game.local_party import members as party_members
+from pwm.game.local_party import party_for, rally_location, validate_matchmaking_profiles
+from pwm.game.local_rules import RuleError, require
 
 CONTENT = json.loads(Path(__file__).with_name("lab_campaign.json").read_text(encoding="utf-8"))
 REVISION = CONTENT["revision"]
@@ -95,31 +94,45 @@ def learn_practice_pet_skill(database, character_id, target):
         IntegrityError: The inventory or pet update could not be saved.
     """
     book = CONTENT.get("practice_pet_skill_books", {}).get(target)
-    require(isinstance(book, dict) and book.keys() == {"item_id", "pet_data_id", "skill_id", "slot"}
-            and all(type(book.get(field)) is int and 0 < book[field] < 2**31
-                    for field in ("item_id", "pet_data_id"))
-            and isinstance(book.get("skill_id"), str) and ID_PATTERN.fullmatch(book["skill_id"])
-            and isinstance(book.get("slot"), str) and ID_PATTERN.fullmatch(book["slot"]),
-            "companion_book_not_found", 404)
-    tables = {row[0] for row in database.execute(
-        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('global_practice_tames', 'global_bag')"
-    )}
+    require(
+        isinstance(book, dict)
+        and book.keys() == {"item_id", "pet_data_id", "skill_id", "slot"}
+        and all(type(book.get(field)) is int and 0 < book[field] < 2**31 for field in ("item_id", "pet_data_id"))
+        and isinstance(book.get("skill_id"), str)
+        and ID_PATTERN.fullmatch(book["skill_id"])
+        and isinstance(book.get("slot"), str)
+        and ID_PATTERN.fullmatch(book["slot"]),
+        "companion_book_not_found",
+        404,
+    )
+    tables = {
+        row[0]
+        for row in database.execute(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('global_practice_tames', 'global_bag')"
+        )
+    }
     require(tables == {"global_practice_tames", "global_bag"}, "practice_pet_not_available")
     pet = practice_pet_skill_view(database, character_id, book["pet_data_id"])
     if pet is None:
         require(practice_pet_skill_view(database, character_id) is not None, "companion_not_owned")
         raise RuleError("companion_book_incompatible")
     require(pet["skill"] is None, "companion_skill_slot_occupied")
-    item = database.execute("""
+    item = database.execute(
+        """
         SELECT slot, item_id, guid, bound, quantity FROM global_bag
         WHERE character_id = ? AND item_id = ? ORDER BY slot LIMIT 1
-    """, (character_id, book["item_id"])).fetchone()
+    """,
+        (character_id, book["item_id"]),
+    ).fetchone()
     require(item is not None, "companion_book_missing")
     bag_slots = consume_item_stack(database, character_id, item[0], Stack(*item[1:]), 1)
-    saved = database.execute("""
+    saved = database.execute(
+        """
         UPDATE global_practice_tames SET skill_id = ?, skill_slot = ?
         WHERE character_id = ? AND data_id = ? AND skill_id IS NULL AND skill_slot IS NULL
-    """, (book["skill_id"], book["slot"], character_id, book["pet_data_id"]))
+    """,
+        (book["skill_id"], book["slot"], character_id, book["pet_data_id"]),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the practice pet skill")
     return pet | {"skill": {"id": book["skill_id"], "slot": book["slot"]}}, bag_slots
@@ -143,10 +156,13 @@ def practice_pet_skill_view(database, character_id, data_id=None):
     if data_id is not None and (type(data_id) is not int or not 0 < data_id < 2**31):
         return None
     order = "ORDER BY battle_selected DESC, pet_guid" if "pet_guid" in columns else ""
-    pet = database.execute(f"""
+    pet = database.execute(
+        f"""
         SELECT data_id, name, skill_id, skill_slot FROM global_practice_tames
         WHERE character_id = ? AND (? IS NULL OR data_id = ?) {order} LIMIT 1
-    """, (character_id, data_id, data_id)).fetchone()
+    """,
+        (character_id, data_id, data_id),
+    ).fetchone()
     if pet is None:
         return None
     skill = {"id": pet["skill_id"], "slot": pet["skill_slot"]} if pet["skill_id"] is not None else None
@@ -189,9 +205,16 @@ class Campaign:
             self.data = data
             return
         self.data = {
-            "health": BASE_HEALTH, "energy": MAX_ENERGY, "xp": 0, "coins": 5,
-            "items": {"tonic": 1}, "equipment": None, "cooldowns": {}, "quests": {},
-            "instance": None, "last_instance": None,
+            "health": BASE_HEALTH,
+            "energy": MAX_ENERGY,
+            "xp": 0,
+            "coins": 5,
+            "items": {"tonic": 1},
+            "equipment": None,
+            "cooldowns": {},
+            "quests": {},
+            "instance": None,
+            "last_instance": None,
         }
         self.arrive(ENTRY_SCENE, [0, 0])
 
@@ -391,9 +414,11 @@ class Campaign:
             The visible NPC identifiers and their positions.
         """
         shared = self.scene.get("shared_talk", {})
-        return {name: position for name, position in self.scene.get("npcs", {}).items()
-                if (name not in shared or self.is_current_goal(**shared[name]))
-                and self.region_allows_npc(name)}
+        return {
+            name: position
+            for name, position in self.scene.get("npcs", {}).items()
+            if (name not in shared or self.is_current_goal(**shared[name])) and self.region_allows_npc(name)
+        }
 
     def accept(self, target):
         """Accept a personal quest from its configured NPC.
@@ -573,8 +598,7 @@ class Campaign:
         node = dialogue["nodes"].get(state["node"]) if dialogue is not None else None
         if node is None:
             return None, {}
-        choices = {choice["id"]: choice for choice in node["choices"]
-                   if not self.data["items"].get(choice.get("item"))}
+        choices = {choice["id"]: choice for choice in node["choices"] if not self.data["items"].get(choice.get("item"))}
         return node, choices
 
     def dialogue_view(self, locale):
@@ -620,8 +644,12 @@ class Campaign:
         self.reach_npc(state["npc"])
         choice = choices.get(target)
         require(choice is not None, "dialogue_choice_unavailable")
-        if (self.story_timing is not None and state == STORY_PROMPT_DIALOGUE
-                and target == STORY_PROMPT_CHOICE and not story_response):
+        if (
+            self.story_timing is not None
+            and state == STORY_PROMPT_DIALOGUE
+            and target == STORY_PROMPT_CHOICE
+            and not story_response
+        ):
             pending = self.data.get("story_prompt")
             require(pending is None or self.now >= pending["deadline"], "story_prompt_already_pending")
             self.data["story_prompt"] = {
@@ -738,8 +766,7 @@ class Campaign:
         portal = self.scene["portals"].get(target)
         require(portal is not None, "portal_not_found", 404)
         self.reach(portal["at"], 1, "portal_out_of_range")
-        require("quest" not in portal or self.quest_status(portal["quest"]) in {"active", "complete"},
-                "portal_locked")
+        require("quest" not in portal or self.quest_status(portal["quest"]) in {"active", "complete"}, "portal_locked")
         require(self.portal_phase_open(portal), "portal_locked")
         if portal.get("return_to_entry"):
             require(self.data["instance"] is not None, "not_in_instance")
@@ -895,8 +922,7 @@ class Campaign:
         recipe = CONTENT.get("recipes", {}).get(target)
         require(recipe is not None, "recipe_not_found", 404)
         items = CONTENT["items"]
-        require(recipe["item"] in items and recipe["materials"].keys() <= items.keys(),
-                "recipe_item_not_found", 404)
+        require(recipe["item"] in items and recipe["materials"].keys() <= items.keys(), "recipe_item_not_found", 404)
         return recipe
 
     def recipe_learn(self, target):
@@ -937,14 +963,12 @@ class Campaign:
             RuleError: The recipe is unknown, inaccessible, missing materials, or would exceed the bag limit.
         """
         recipe = self.configured_recipe(target)
-        require("learning_cost" not in recipe or target in self.data.get("learned_recipes", ()),
-                "recipe_not_learned")
+        require("learning_cost" not in recipe or target in self.data.get("learned_recipes", ()), "recipe_not_learned")
         craft = self.craft_view
         require(craft["rank"] >= recipe.get("min_rank", 1), "recipe_rank_required")
         materials = recipe["materials"]
         items = self.data["items"]
-        require(all(items.get(item, 0) >= amount for item, amount in materials.items()),
-                "recipe_materials_missing")
+        require(all(items.get(item, 0) >= amount for item, amount in materials.items()), "recipe_materials_missing")
         if (capacity := CRAFT_TRAINING.get("bag_item_kinds")) is not None:
             spent = {item for item, amount in materials.items() if items[item] == amount}
             remaining = items.keys() - spent
@@ -967,8 +991,10 @@ class Campaign:
         phase = instance["phase"] if instance else None
         active_party = instance and "party_id" in instance and instance["status"] == "active"
         return {
-            name: monster for name, monster in self.scene.get("monsters", {}).items()
-            if self.data["monsters"].get(name) and monster.get("phase") == phase
+            name: monster
+            for name, monster in self.scene.get("monsters", {}).items()
+            if self.data["monsters"].get(name)
+            and monster.get("phase") == phase
             and (active_party or not monster.get("party_only"))
         }
 
@@ -1189,8 +1215,14 @@ class Campaign:
 
     def wait(self):
         """Resolve an adjacent attack or recover one point of energy."""
-        attacker = next((monster for monster in self.active_monsters().values()
-                         if distance(self.data["position"], monster["at"]) <= 1), None)
+        attacker = next(
+            (
+                monster
+                for monster in self.active_monsters().values()
+                if distance(self.data["position"], monster["at"]) <= 1
+            ),
+            None,
+        )
         if attacker:
             self.hit(attacker["damage"])
         else:
@@ -1274,9 +1306,13 @@ class Campaign:
         """
         item, color = target
         rule = COSTUME_DYE
-        require(rule is not None and item == rule["item"] and self.data.get("costume") == item
-                and self.data["items"].get(item, 0) > 0,
-                "costume_not_worn")
+        require(
+            rule is not None
+            and item == rule["item"]
+            and self.data.get("costume") == item
+            and self.data["items"].get(item, 0) > 0,
+            "costume_not_worn",
+        )
         require(color in rule["colors"], "dye_color_unavailable")
         colorant = rule["consumable"]
         require(self.data["items"].get(colorant), "dye_item_required")
@@ -1333,8 +1369,12 @@ class Campaign:
             RuleError: The role has no eligible, unequipped copy to leave.
         """
         count = self.data["items"].get(item, 0)
-        require(CONTENT["items"].get(item, {}).get("sell") and item not in QUEST_DELIVERY_ITEMS
-                and count > (self.data["equipment"] == item), "item_not_droppable")
+        require(
+            CONTENT["items"].get(item, {}).get("sell")
+            and item not in QUEST_DELIVERY_ITEMS
+            and count > (self.data["equipment"] == item),
+            "item_not_droppable",
+        )
         self.change_item(item, -1)
         self.place_ground_item(item, self.data["position"])
 
@@ -1398,7 +1438,9 @@ class Campaign:
         return {
             **{name: offer[name] for name in ("id", "npc", "item", "price")},
             "regular_price": CONTENT["items"][offer["item"]]["buy"],
-            "open": opened, "starts_at": start, "ends_at": end,
+            "open": opened,
+            "starts_at": start,
+            "ends_at": end,
             "remaining": int(purchased is None or purchased < start),
         }
 
@@ -1430,9 +1472,13 @@ class Campaign:
         item, quantity = (target, 1) if isinstance(target, str) else target
         self.reach_npc("field-merchant")
         price = CONTENT["items"].get(item, {}).get("sell")
-        require(type(price) is int and price > 0 and self.data["items"].get(item, 0) >= quantity
-                and not self.is_equipped(item),
-                "item_not_sellable")
+        require(
+            type(price) is int
+            and price > 0
+            and self.data["items"].get(item, 0) >= quantity
+            and not self.is_equipped(item),
+            "item_not_sellable",
+        )
         self.change_item(item, -quantity)
         self.data["coins"] += price * quantity
 
@@ -1477,8 +1523,7 @@ class Campaign:
         return {
             "day": day,
             "claimed_on": claimed_on,
-            "available": (self.guided and self.data["health"] > 0
-                          and (claimed_on is None or claimed_on < day)),
+            "available": (self.guided and self.data["health"] > 0 and (claimed_on is None or claimed_on < day)),
         }
 
     def claim_daily_reward(self, target):
@@ -1514,8 +1559,9 @@ class Campaign:
             rewards[reward_id] = {
                 "required_points": required_points,
                 "claimed_on": claimed_on,
-                "available": (self.data["health"] > 0 and points >= required_points
-                              and (claimed_on is None or claimed_on < day)),
+                "available": (
+                    self.data["health"] > 0 and points >= required_points and (claimed_on is None or claimed_on < day)
+                ),
             }
         return {"day": day, "points": points, "rewards": rewards}
 
@@ -1697,8 +1743,11 @@ class Campaign:
             return None
         if "companion_type" in learned:
             return learned if learned["companion_type"] == COMPANION["id"] else None
-        types = {book["companion_type"] for item in CONTENT["items"].values()
-                 if (book := item.get("companion_skill")) is not None and book["id"] == learned["id"]}
+        types = {
+            book["companion_type"]
+            for item in CONTENT["items"].values()
+            if (book := item.get("companion_skill")) is not None and book["id"] == learned["id"]
+        }
         return learned if types == {COMPANION["id"]} else None
 
     def train_companion(self, target):
@@ -1753,8 +1802,9 @@ class Campaign:
         """
         active = self.saved_companion_activation
         return COMPANION | {
-            "claimable": (active is None and self.data["health"] > 0
-                          and self.quest_status(COMPANION["requires"]) == "complete"),
+            "claimable": (
+                active is None and self.data["health"] > 0 and self.quest_status(COMPANION["requires"]) == "complete"
+            ),
             "owned": active is not None,
             "active": self.companion_active,
         }
@@ -1820,7 +1870,8 @@ class Campaign:
         self.require_plot_access(owner_id, viewer_id)
         objects = self.data.get("plot", {}).get("objects", [])
         return {
-            "owner_id": owner_id, "size": CONTENT["plot"]["size"],
+            "owner_id": owner_id,
+            "size": CONTENT["plot"]["size"],
             "objects": [{key: value for key, value in item.items() if key != "guid"} for item in objects],
         }
 
@@ -2137,9 +2188,13 @@ class Campaign:
                 quests[quest] = state | {"remaining": remaining}
             definition = CONTENT["quests"].get(quest, {})
             choices = definition.get("reward", {}).get("choices")
-            if (choices and self.data["health"] > 0 and (position := visible_npcs.get(definition["npc"])) is not None
-                    and distance(self.data["position"], position) <= NPC_REACH
-                    and self.quest_turn_in_error(quest, definition) is None):
+            if (
+                choices
+                and self.data["health"] > 0
+                and (position := visible_npcs.get(definition["npc"])) is not None
+                and distance(self.data["position"], position) <= NPC_REACH
+                and self.quest_turn_in_error(quest, definition) is None
+            ):
                 quests[quest] = quests[quest] | {"reward_choices": choices}
         show_dialogue = self.region_allows_npc(self.data.get("dialogue", {}).get("npc"))
         dialogue = self.dialogue_view(locale) if show_dialogue else None
@@ -2150,8 +2205,12 @@ class Campaign:
         shared_objectives = []
         if instance and "party_id" in instance and instance["status"] == "active" and self.data["health"]:
             shared_objectives = [
-                {"quest": objective["quest"], "action": "talk", "target": name,
-                 "position": world_position(visible_npcs[name])}
+                {
+                    "quest": objective["quest"],
+                    "action": "talk",
+                    "target": name,
+                    "position": world_position(visible_npcs[name]),
+                }
                 for name, objective in scene.get("shared_talk", {}).items()
                 if name in visible_npcs
             ]
@@ -2163,9 +2222,19 @@ class Campaign:
             for drop_id, drop in self.ground_items().items()
         ]
         return {
-            **{name: self.data[name] for name in (
-                "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
-            )},
+            **{
+                name: self.data[name]
+                for name in (
+                    "scene",
+                    "health",
+                    "energy",
+                    "coins",
+                    "xp",
+                    "items",
+                    "equipment",
+                    "last_instance",
+                )
+            },
             **{name: self.data[name] for name in ("costume", "costume_colors") if name in self.data},
             "station_credits": self.station_credits,
             "craft": self.craft_view,
@@ -2173,10 +2242,16 @@ class Campaign:
             **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
             **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),
             **({"dialogue": dialogue} if dialogue is not None else {}),
-            **({"story_prompt": story_prompt}
-               if show_dialogue and self.story_timing is not None and story_prompt is not None
-               and self.now < story_prompt["deadline"]
-               and self.data.get("dialogue") == STORY_PROMPT_DIALOGUE and self.data["health"] > 0 else {}),
+            **(
+                {"story_prompt": story_prompt}
+                if show_dialogue
+                and self.story_timing is not None
+                and story_prompt is not None
+                and self.now < story_prompt["deadline"]
+                and self.data.get("dialogue") == STORY_PROMPT_DIALOGUE
+                and self.data["health"] > 0
+                else {}
+            ),
             **({"pending_cast": pending} if (pending := self.pending_cast) is not None else {}),
             **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),
             **({"plot_unlocked": self.plot_unlocked} if "requires" in CONTENT.get("plot", {}) else {}),
@@ -2192,12 +2267,21 @@ class Campaign:
             "max_health": self.max_health,
             "max_energy": self.max_energy,
             "guild_training_rank": self.guild_training_rank,
-            **({"guild_training_direction": direction}
-               if (direction := self.guild_training_direction) is not None else {}),
-            "temporary_effects": [{
-                "id": "brace", "expires_at": brace_deadline, "remaining": brace_deadline - self.now,
-                "damage_reduction": BRACE_DAMAGE_REDUCTION,
-            }] if brace_deadline else [],
+            **(
+                {"guild_training_direction": direction}
+                if (direction := self.guild_training_direction) is not None
+                else {}
+            ),
+            "temporary_effects": [
+                {
+                    "id": "brace",
+                    "expires_at": brace_deadline,
+                    "remaining": brace_deadline - self.now,
+                    "damage_reduction": BRACE_DAMAGE_REDUCTION,
+                }
+            ]
+            if brace_deadline
+            else [],
             "bounds": {"size": scene["size"], "entry_limit_x": self.entry_limit(), "walls": scene["walls"]},
             "npcs": [{"id": name, "position": world_position(at)} for name, at in visible_npcs.items()],
             **({"shared_objectives": shared_objectives} if shared_objectives else {}),
@@ -2212,9 +2296,15 @@ class Campaign:
                 for name, node in scene.get("nodes", {}).items()
             ],
             "portals": [
-                {"id": name, "position": world_position(portal["at"]),
-                 **({"phase_open": self.portal_phase_open(portal)}
-                    if "instance_phase" in portal or "requires_clear" in portal else {})}
+                {
+                    "id": name,
+                    "position": world_position(portal["at"]),
+                    **(
+                        {"phase_open": self.portal_phase_open(portal)}
+                        if "instance_phase" in portal or "requires_clear" in portal
+                        else {}
+                    ),
+                }
                 for name, portal in scene["portals"].items()
             ],
             "instance": self.instance_view(),
@@ -2225,20 +2315,53 @@ class Campaign:
 
 
 TARGET_ACTIONS = {
-    "move", "talk", "dialogue_choose", "accept", "abandon", "turn_in", "travel", "party_travel", "gather", "use_skill",
-    "skill_upgrade", "skill_reset",
-    "recipe_learn", "recipe_make",
+    "move",
+    "talk",
+    "dialogue_choose",
+    "accept",
+    "abandon",
+    "turn_in",
+    "travel",
+    "party_travel",
+    "gather",
+    "use_skill",
+    "skill_upgrade",
+    "skill_reset",
+    "recipe_learn",
+    "recipe_make",
     "exchange_station_credits",
     "buy_merchant_offer",
-    "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
+    "skill_learn",
+    "equip",
+    "use_item",
+    "buy",
+    "sell",
+    "claim_daily_reward",
+    "claim_event_reward",
+    "claim_achievement",
     "claim_activeness_reward",
-    *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
-    "train_companion", "learn_companion_skill", "guild_select_training",
-    "pick_party_loot", "drop_item", "pick_item",
+    *COMPANION_ACTIONS,
+    *guild.STORAGE_ACTIONS,
+    "train_companion",
+    "learn_companion_skill",
+    "guild_select_training",
+    "pick_party_loot",
+    "drop_item",
+    "pick_item",
 }
 NO_TARGET_ACTIONS = {
-    "wait", "respawn", "brace", "plot_leave", "plot_claim", "skill_interrupt", "dialogue_close", "unequip_costume",
-    "takeoff", "land", "cancel_landing", "claim_trial_progress",
+    "wait",
+    "respawn",
+    "brace",
+    "plot_leave",
+    "plot_claim",
+    "skill_interrupt",
+    "dialogue_close",
+    "unequip_costume",
+    "takeoff",
+    "land",
+    "cancel_landing",
+    "claim_trial_progress",
 }
 FOLLOW_ACTIONS = {"follow_start", "follow_step", "follow_stop"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
@@ -2268,19 +2391,38 @@ def parse_plot_target(action, target):
     require(isinstance(target, dict), "invalid_target", 400)
     if action in PLOT_BUILD_ACTIONS or action == "plot_remove":
         kind, cell = target.get("kind"), target.get("cell")
-        require(target.keys() == {"kind", "cell"} and isinstance(kind, str) and ID_PATTERN.fullmatch(kind)
-                and isinstance(cell, list) and len(cell) == 2 and all(type(value) is int for value in cell),
-                "invalid_target", 400)
+        require(
+            target.keys() == {"kind", "cell"}
+            and isinstance(kind, str)
+            and ID_PATTERN.fullmatch(kind)
+            and isinstance(cell, list)
+            and len(cell) == 2
+            and all(type(value) is int for value in cell),
+            "invalid_target",
+            400,
+        )
         return kind, cell
     if action == "plot_move":
         source, destination = target.get("from"), target.get("to")
-        require(target.keys() == {"from", "to"}
-                and all(isinstance(cell, list) and len(cell) == 2 and all(type(value) is int for value in cell)
-                        for cell in (source, destination)), "invalid_target", 400)
+        require(
+            target.keys() == {"from", "to"}
+            and all(
+                isinstance(cell, list) and len(cell) == 2 and all(type(value) is int for value in cell)
+                for cell in (source, destination)
+            ),
+            "invalid_target",
+            400,
+        )
         return source, destination
     role_id, allowed = target.get("role_id"), target.get("allowed")
-    require(target.keys() == {"role_id", "allowed"} and type(role_id) is int and 0 < role_id < 2**63
-            and type(allowed) is bool, "invalid_target", 400)
+    require(
+        target.keys() == {"role_id", "allowed"}
+        and type(role_id) is int
+        and 0 < role_id < 2**63
+        and type(allowed) is bool,
+        "invalid_target",
+        400,
+    )
     return role_id, allowed
 
 
@@ -2304,7 +2446,11 @@ def parse_command(body, *, party_follow=False):
     if "state_version" in body:
         require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
     supported_actions = (
-        TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS
+        TARGET_ACTIONS
+        | NO_TARGET_ACTIONS
+        | PLOT_ACTIONS
+        | skill_bar.ACTIONS
+        | trade.ACTIONS
         | {"guild_train", "dye_costume", "story_respond", "heal_party_member"}
     )
     if party_follow:
@@ -2317,42 +2463,77 @@ def parse_command(body, *, party_follow=False):
     elif action in trade.ACTIONS:
         target = trade.parse_target(action, target, CONTENT["items"])
     elif action == "move":
-        require(isinstance(target, list) and len(target) == 3 and all(type(value) is int for value in target)
-                and target[1] == 0, "invalid_position", 400)
+        require(
+            isinstance(target, list)
+            and len(target) == 3
+            and all(type(value) is int for value in target)
+            and target[1] == 0,
+            "invalid_position",
+            400,
+        )
     elif action == "follow_start":
         require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
     elif action == "heal_party_member":
-        require(isinstance(target, dict) and target.keys() == {"role_id", "item"}
-                and type(target["role_id"]) is int and 0 < target["role_id"] < 2**63
-                and isinstance(target["item"], str) and ID_PATTERN.fullmatch(target["item"]), "invalid_target", 400)
+        require(
+            isinstance(target, dict)
+            and target.keys() == {"role_id", "item"}
+            and type(target["role_id"]) is int
+            and 0 < target["role_id"] < 2**63
+            and isinstance(target["item"], str)
+            and ID_PATTERN.fullmatch(target["item"]),
+            "invalid_target",
+            400,
+        )
         target = target["role_id"], target["item"]
     elif action == "exchange_station_credits":
-        require(type(target) is int and 1 <= target <= STATION_EXCHANGE["max_credits"],
-                "invalid_station_credit_amount", 400)
+        require(
+            type(target) is int and 1 <= target <= STATION_EXCHANGE["max_credits"], "invalid_station_credit_amount", 400
+        )
     elif action == "dye_costume":
-        require(isinstance(target, dict) and target.keys() == {"item", "color"}
-                and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
-                "invalid_target", 400)
+        require(
+            isinstance(target, dict)
+            and target.keys() == {"item", "color"}
+            and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
+            "invalid_target",
+            400,
+        )
         target = target["item"], target["color"]
     elif action == "story_respond":
-        require(isinstance(target, dict) and target.keys() == {"attempt_id", "command"}
-                and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
-                "invalid_target", 400)
+        require(
+            isinstance(target, dict)
+            and target.keys() == {"attempt_id", "command"}
+            and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
+            "invalid_target",
+            400,
+        )
         target = target["attempt_id"], target["command"]
     elif action == "claim_event_reward" and isinstance(target, dict):
-        require(target.keys() == {"event", "choice"} and all(
-            isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()
-        ), "invalid_target", 400)
+        require(
+            target.keys() == {"event", "choice"}
+            and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
+            "invalid_target",
+            400,
+        )
         target = (target["event"], target["choice"])
     elif action == "turn_in" and isinstance(target, dict):
-        require(target.keys() == {"quest", "reward"} and all(
-            isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()
-        ), "invalid_target", 400)
+        require(
+            target.keys() == {"quest", "reward"}
+            and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
+            "invalid_target",
+            400,
+        )
         target = (target["quest"], target["reward"])
     elif action == "sell" and isinstance(target, dict):
         item, quantity = target.get("item"), target.get("quantity")
-        require(target.keys() == {"item", "quantity"} and isinstance(item, str) and ID_PATTERN.fullmatch(item)
-                and type(quantity) is int and quantity > 0, "invalid_target", 400)
+        require(
+            target.keys() == {"item", "quantity"}
+            and isinstance(item, str)
+            and ID_PATTERN.fullmatch(item)
+            and type(quantity) is int
+            and quantity > 0,
+            "invalid_target",
+            400,
+        )
         target = item if quantity == 1 else (item, quantity)
     elif action in TARGET_ACTIONS:
         require(isinstance(target, str) and ID_PATTERN.fullmatch(target), "invalid_target", 400)
@@ -2377,28 +2558,39 @@ def initialize(database):
     validate_matchmaking_profiles(CONTENT["scenes"])
     if "chat_emotes" in CONTENT:
         emotes = CONTENT["chat_emotes"]
-        if (not isinstance(emotes, list)
-                or not all(isinstance(emote, str) and ID_PATTERN.fullmatch(emote) for emote in emotes)
-                or len(set(emotes)) != len(emotes)):
+        if (
+            not isinstance(emotes, list)
+            or not all(isinstance(emote, str) and ID_PATTERN.fullmatch(emote) for emote in emotes)
+            or len(set(emotes)) != len(emotes)
+        ):
             raise ValueError("Scene chat emotes require distinct authored identifiers")
     if "trial_progress" in CONTENT:
         trial = CONTENT["trial_progress"]
         if not isinstance(trial, dict) or trial.keys() != {"requires", "reward"}:
             raise ValueError("Trial progress requires one authored quest and reward")
         quest, reward = trial["requires"], trial["reward"]
-        if (not isinstance(quest, str) or (quest != INTRO_QUEST_ID and quest not in CONTENT["quests"])
-                or not isinstance(reward, dict) or reward.keys() != {"item", "quantity"}
-                or not isinstance(reward["item"], str) or reward["item"] not in CONTENT["items"]
-                or type(reward["quantity"]) is not int or reward["quantity"] < 1):
+        if (
+            not isinstance(quest, str)
+            or (quest != INTRO_QUEST_ID and quest not in CONTENT["quests"])
+            or not isinstance(reward, dict)
+            or reward.keys() != {"item", "quantity"}
+            or not isinstance(reward["item"], str)
+            or reward["item"] not in CONTENT["items"]
+            or type(reward["quantity"]) is not int
+            or reward["quantity"] < 1
+        ):
             raise ValueError("Trial progress requires one authored quest and positive catalog reward")
         if COSTUME_DYE is not None and reward["item"] == COSTUME_DYE["item"] and reward["quantity"] != 1:
             raise ValueError("Trial progress requires quantity 1 for a unique costume")
     if "guild_training_directions" in CONTENT:
         directions = CONTENT["guild_training_directions"]
-        if (not isinstance(directions, dict) or len(directions) != 2
-                or any(not isinstance(name, str) or not ID_PATTERN.fullmatch(name) for name in directions)
-                or list(directions.values()).count("max_energy") != 1
-                or list(directions.values()).count("max_health") != 1):
+        if (
+            not isinstance(directions, dict)
+            or len(directions) != 2
+            or any(not isinstance(name, str) or not ID_PATTERN.fullmatch(name) for name in directions)
+            or list(directions.values()).count("max_energy") != 1
+            or list(directions.values()).count("max_health") != 1
+        ):
             raise ValueError("Guild training requires one max_energy direction and one max_health direction")
     if "bag_item_kinds" in CRAFT_TRAINING:
         capacity = CRAFT_TRAINING["bag_item_kinds"]
@@ -2411,11 +2603,17 @@ def initialize(database):
             raise ValueError(f"Scene {scene}: allow_flight must be a boolean")
         if "region_boundary" in profile:
             boundary = profile["region_boundary"]
-            if (not isinstance(boundary, dict) or not {"x", "west", "east"} <= boundary.keys()
-                    <= {"x", "west", "east", "landmarks"} or type(boundary["x"]) is not int
-                    or not 0 < boundary["x"] < profile["size"][0]
-                    or not all(isinstance(boundary[side], str) and ID_PATTERN.fullmatch(boundary[side])
-                               for side in ("west", "east")) or boundary["west"] == boundary["east"]):
+            if (
+                not isinstance(boundary, dict)
+                or not {"x", "west", "east"} <= boundary.keys() <= {"x", "west", "east", "landmarks"}
+                or type(boundary["x"]) is not int
+                or not 0 < boundary["x"] < profile["size"][0]
+                or not all(
+                    isinstance(boundary[side], str) and ID_PATTERN.fullmatch(boundary[side])
+                    for side in ("west", "east")
+                )
+                or boundary["west"] == boundary["east"]
+            ):
                 raise ValueError(f"Scene {scene}: region_boundary requires two distinct regions within the grid")
             landmarks = boundary.get("landmarks", {})
             if not isinstance(landmarks, dict) or any(
@@ -2434,11 +2632,18 @@ def initialize(database):
             if "requires_clear" in portal:
                 destination = portal.get("scene")
                 arrival = portal.get("arrival")
-                if (portal["requires_clear"] is not True or scene not in INSTANCES
-                        or "instance_phase" in portal or portal.get("return_to_entry")
-                        or not isinstance(destination, str) or destination not in CONTENT["scenes"]
-                        or (destination != scene and destination in INSTANCES)
-                        or not isinstance(arrival, list) or len(arrival) != 2 or any(type(cell) is not int for cell in arrival)):
+                if (
+                    portal["requires_clear"] is not True
+                    or scene not in INSTANCES
+                    or "instance_phase" in portal
+                    or portal.get("return_to_entry")
+                    or not isinstance(destination, str)
+                    or destination not in CONTENT["scenes"]
+                    or (destination != scene and destination in INSTANCES)
+                    or not isinstance(arrival, list)
+                    or len(arrival) != 2
+                    or any(type(cell) is not int for cell in arrival)
+                ):
                     raise ValueError(f"Scene {scene}: requires_clear needs an instance and a valid portal route")
                 try:
                     require_position(CONTENT["scenes"][destination], arrival)
@@ -2446,7 +2651,9 @@ def initialize(database):
                     raise ValueError(f"Scene {scene}: requires_clear portal arrival is blocked") from error
     reset = CONTENT.get("skill_reset")
     if reset is not None and (
-        not isinstance(reset, dict) or reset.keys() != {"requires"} or not isinstance(reset["requires"], str)
+        not isinstance(reset, dict)
+        or reset.keys() != {"requires"}
+        or not isinstance(reset["requires"], str)
         or (reset["requires"] != INTRO_QUEST_ID and reset["requires"] not in CONTENT["quests"])
     ):
         raise ValueError("Skill reset requires an authored quest")
@@ -2468,14 +2675,21 @@ def initialize(database):
         raise ValueError("Additional event rewards require a mapping by scheduled quest ID")
     legacy_reward = CONTENT.get("event_reward")
     if legacy_reward is not None and (
-        not isinstance(legacy_reward, dict) or legacy_reward.keys() != {"quest", "choices"}
-        or not isinstance(legacy_reward["quest"], str) or legacy_reward["quest"] in additional_rewards
+        not isinstance(legacy_reward, dict)
+        or legacy_reward.keys() != {"quest", "choices"}
+        or not isinstance(legacy_reward["quest"], str)
+        or legacy_reward["quest"] in additional_rewards
     ):
         raise ValueError("The singular event reward requires a distinct scheduled quest ID and choices")
     for event_id, choices in event_rewards().items():
-        if ("window" not in CONTENT["quests"].get(event_id, {}) or not isinstance(choices, dict) or not choices
-                or any(item not in CONTENT["items"] or type(count) is not int or count < 1
-                       for item, count in choices.items())):
+        if (
+            "window" not in CONTENT["quests"].get(event_id, {})
+            or not isinstance(choices, dict)
+            or not choices
+            or any(
+                item not in CONTENT["items"] or type(count) is not int or count < 1 for item, count in choices.items()
+            )
+        ):
             raise ValueError(f"Event {event_id}: rewards require a scheduled quest and positive catalog quantities")
     for quest_id, quest in CONTENT["quests"].items():
         companion_reward = quest["reward"].get("companion")
@@ -2483,9 +2697,15 @@ def initialize(database):
             raise ValueError(f"Quest {quest_id}: companion reward must match the configured companion")
         if "choices" in quest["reward"]:
             choices = quest["reward"]["choices"]
-            if ("window" in quest or not isinstance(choices, dict) or not choices
-                    or any(item not in CONTENT["items"] or type(count) is not int or count < 1
-                           for item, count in choices.items())):
+            if (
+                "window" in quest
+                or not isinstance(choices, dict)
+                or not choices
+                or any(
+                    item not in CONTENT["items"] or type(count) is not int or count < 1
+                    for item, count in choices.items()
+                )
+            ):
                 raise ValueError(f"Quest {quest_id}: choices require configured items and positive quantities")
     database.executescript("""
         CREATE TABLE IF NOT EXISTS campaign_state (
@@ -2535,10 +2755,13 @@ def save(database, character_id, campaign):
         IntegrityError: The state row was not written.
     """
     campaign.data["state_version"] = campaign.state_version + 1
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO campaign_state (character_id, state) VALUES (?, ?)
         ON CONFLICT (character_id) DO UPDATE SET state = excluded.state
-    """, (character_id, json.dumps(campaign.data)))
+    """,
+        (character_id, json.dumps(campaign.data)),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save campaign state")
     if campaign.guided:
@@ -2559,18 +2782,21 @@ def clear_party_follow(database, role_ids, removed_role_id):
     role_ids = tuple(role_ids)
     placeholders = ", ".join("?" for _ in role_ids)
     rows = database.execute(
-        f"SELECT character_id, state FROM campaign_state WHERE character_id IN ({placeholders})", role_ids,
+        f"SELECT character_id, state FROM campaign_state WHERE character_id IN ({placeholders})",
+        role_ids,
     ).fetchall()
     for row in rows:
         state = json.loads(row["state"])
         selection = state.get("party_follow")
-        if ("party_follow" not in state or (row["character_id"] != removed_role_id
-                                           and (not isinstance(selection, dict)
-                                                or selection.get("target_id") != removed_role_id))):
+        if "party_follow" not in state or (
+            row["character_id"] != removed_role_id
+            and (not isinstance(selection, dict) or selection.get("target_id") != removed_role_id)
+        ):
             continue
         state.pop("party_follow")
-        saved = database.execute("UPDATE campaign_state SET state = ? WHERE character_id = ?",
-                                 (json.dumps(state), row["character_id"]))
+        saved = database.execute(
+            "UPDATE campaign_state SET state = ? WHERE character_id = ?", (json.dumps(state), row["character_id"])
+        )
         if saved.rowcount != 1:
             raise IntegrityError("Could not clear the removed party member's follow selection")
 
@@ -2615,8 +2841,13 @@ def party_companions(database, character_id, game):
         Public companion identities before filtering out offline roles.
     """
     instance = game.data["instance"]
-    if (not instance or "party_id" not in instance or instance["status"] != "active"
-            or game.now >= instance["deadline"] or not game.data["health"]):
+    if (
+        not instance
+        or "party_id" not in instance
+        or instance["status"] != "active"
+        or game.now >= instance["deadline"]
+        or not game.data["health"]
+    ):
         return []
     visible = []
     for member in party_members(database, instance["party_id"]):
@@ -2625,9 +2856,15 @@ def party_companions(database, character_id, game):
             continue
         peer = load(database, owner_id, game.now)
         location = peer.data["instance"]
-        if (peer.companion_active and peer.data["health"] > 0
-                and peer.data["scene"] == game.data["scene"] and location and location["status"] == "active"
-                and location["id"] == instance["id"] and location.get("party_id") == instance["party_id"]):
+        if (
+            peer.companion_active
+            and peer.data["health"] > 0
+            and peer.data["scene"] == game.data["scene"]
+            and location
+            and location["status"] == "active"
+            and location["id"] == instance["id"]
+            and location.get("party_id") == instance["party_id"]
+        ):
             visible.append({"owner_id": owner_id, "companion_id": COMPANION["id"], "active": True})
     return visible
 
@@ -2655,9 +2892,14 @@ def share_talk(database, character_id, game, target):
             continue
         peer = load(database, peer_id, game.now)
         peer_instance = peer.data["instance"]
-        if (peer_instance is None or peer_instance["id"] != instance["id"] or peer_instance["status"] != "active"
-                or not peer.data["health"] or distance(peer.data["position"], position) > NPC_REACH
-                or not peer.is_current_goal(**objective)):
+        if (
+            peer_instance is None
+            or peer_instance["id"] != instance["id"]
+            or peer_instance["status"] != "active"
+            or not peer.data["health"]
+            or distance(peer.data["position"], position) > NPC_REACH
+            or not peer.is_current_goal(**objective)
+        ):
             continue
         peer.data["quests"][objective["quest"]]["progress"][objective["goal"]] += 1
         save(database, peer_id, peer)
@@ -2776,17 +3018,30 @@ def update_follow(database, character_id, game, action, target, online_roles):
     require(target != character_id and target in online_roles, "follow_target_unavailable")
     membership = party_for(database, character_id)
     peer_membership = party_for(database, target)
-    require(membership is not None and peer_membership is not None
-            and membership["id"] == peer_membership["id"], "follow_target_unavailable")
-    current = {"target_id": target, "membership_id": membership["membership_id"],
-               "target_membership_id": peer_membership["membership_id"]}
+    require(
+        membership is not None and peer_membership is not None and membership["id"] == peer_membership["id"],
+        "follow_target_unavailable",
+    )
+    current = {
+        "target_id": target,
+        "membership_id": membership["membership_id"],
+        "target_membership_id": peer_membership["membership_id"],
+    }
     require(action == "follow_start" or selection == current, "follow_target_unavailable")
 
     peer = load(database, target, game.now)
-    require(game.data["scene"] == peer.data["scene"] and game.data["scene"] not in INSTANCES
-            and all(role.data["instance"] is None and role.data.get("plot_visit_owner") is None
-                    and role.data["health"] > 0 and not role.flying for role in (game, peer)),
-            "follow_location_unavailable")
+    require(
+        game.data["scene"] == peer.data["scene"]
+        and game.data["scene"] not in INSTANCES
+        and all(
+            role.data["instance"] is None
+            and role.data.get("plot_visit_owner") is None
+            and role.data["health"] > 0
+            and not role.flying
+            for role in (game, peer)
+        ),
+        "follow_location_unavailable",
+    )
 
     if action == "follow_start":
         game.data["party_follow"] = current
@@ -2819,14 +3074,24 @@ def heal_party_member(database, character_id, game, target):
     target_id, item = target
     unavailable = "party_heal_target_unavailable"
     member, teammate = party_for(database, character_id), party_for(database, target_id)
-    require(target_id != character_id and member is not None and teammate is not None
-            and member["id"] == teammate["id"], unavailable)
+    require(
+        target_id != character_id and member is not None and teammate is not None and member["id"] == teammate["id"],
+        unavailable,
+    )
     peer = load(database, target_id, game.now)
     scope = rally_location(database, game)
-    require(scope is not None and scope[1] is not None and scope == rally_location(database, peer)
-            and all(role.data["instance"].get("party_id") == member["id"]
-                    and role.data["health"] > 0 and role.data.get("plot_visit_owner") is None
-                    for role in (game, peer)), unavailable)
+    require(
+        scope is not None
+        and scope[1] is not None
+        and scope == rally_location(database, peer)
+        and all(
+            role.data["instance"].get("party_id") == member["id"]
+            and role.data["health"] > 0
+            and role.data.get("plot_visit_owner") is None
+            for role in (game, peer)
+        ),
+        unavailable,
+    )
     require(distance(game.data["position"], peer.data["position"]) <= PARTY_HEAL_REACH, "party_heal_out_of_range")
     game.use_item(item, recipient=peer)
     save(database, target_id, peer)
@@ -2874,16 +3139,20 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     if action == "plot_enter":
         owner = load(database, target, now)
         owner.plot_view(target, character_id)
-    receipt = database.execute("""
+    receipt = database.execute(
+        """
         SELECT command, response FROM campaign_requests WHERE character_id = ? AND request_id = ?
-    """, (character_id, key)).fetchone()
+    """,
+        (character_id, key),
+    ).fetchone()
     if receipt is not None:
         require(receipt["command"] == command, "request_id_reused")
         response = json.loads(receipt["response"])
         if action == "plot_enter":
             granted_at = owner.data.get("plot", {}).get("guest_state_at_grant", {}).get(str(character_id))
-            require(granted_at is None or response["campaign"].get("state_version", 0) > granted_at,
-                    "stale_plot_access")
+            require(
+                granted_at is None or response["campaign"].get("state_version", 0) > granted_at, "stale_plot_access"
+            )
     elif action == "plot_claim":
         require("requires" in CONTENT.get("plot", {}), "unknown_action", 400)
     elif action == "plot_remove":
@@ -2903,8 +3172,10 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     if receipt is not None:
         if action == "party_travel" and response["event"] == "party_travel":
             current = campaign.data["instance"]
-            require(current is not None and current["id"] == response["campaign"]["instance"]["id"],
-                    "stale_party_instance_entry")
+            require(
+                current is not None and current["id"] == response["campaign"]["instance"]["id"],
+                "stale_party_instance_entry",
+            )
         if changed or expired:
             save(database, character_id, campaign)
         return response, {}
@@ -2922,8 +3193,11 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         if action == "plot_guest":
             guest_id, allowed = target
             require(guest_id != character_id, "plot_guest_is_owner")
-            require(database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone() is not None,
-                    "character_not_found", 404)
+            require(
+                database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone() is not None,
+                "character_not_found",
+                404,
+            )
             plot = campaign.data.setdefault("plot", {})
             if allowed and guest_id not in plot.get("guests", ()):
                 guest = load(database, guest_id, now)
@@ -2938,8 +3212,11 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
             shared_instance.pick_loot(database, campaign, target)
         elif action == "heal_party_member":
             heal_party_member(database, character_id, campaign, target)
-        elif (action == "learn_companion_skill" and isinstance(target, str)
-              and target in CONTENT.get("practice_pet_skill_books", {})):
+        elif (
+            action == "learn_companion_skill"
+            and isinstance(target, str)
+            and target in CONTENT.get("practice_pet_skill_books", {})
+        ):
             practice_pet, bag_slots = learn_practice_pet_skill(database, character_id, target)
         elif action in trade.ACTIONS:
             trade_result = apply_trade(database, character_id, campaign, action, target)
@@ -2973,9 +3250,12 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         response["trade"] = trade_result
     if stock is not None and event == action:
         response["guild_storage"] = stock
-    recorded = database.execute("""
+    recorded = database.execute(
+        """
         INSERT INTO campaign_requests (character_id, request_id, command, response) VALUES (?, ?, ?, ?)
-    """, (character_id, key, command, json.dumps(response)))
+    """,
+        (character_id, key, command, json.dumps(response)),
+    )
     if recorded.rowcount != 1:
         raise IntegrityError("Could not save campaign action receipt")
     return response, bag_slots
@@ -2992,9 +3272,15 @@ def _owns_public_parcel(database, account_id, parcel_id):
     Returns:
         True when the player's claim exists.
     """
-    return database.execute("""
+    return (
+        database.execute(
+            """
         SELECT 1 FROM campaign_public_parcel_claims WHERE parcel_id = ? AND account_id = ?
-    """, (parcel_id, account_id)).fetchone() is not None
+    """,
+            (parcel_id, account_id),
+        ).fetchone()
+        is not None
+    )
 
 
 def claim_public_parcel(database, account_id, parcel_id):
@@ -3016,10 +3302,13 @@ def claim_public_parcel(database, account_id, parcel_id):
         RuleError: The parcel is unavailable or the player already has a claim.
     """
     require(parcel_id in CONTENT.get("public_parcels", ()), "public_parcel_not_found", 404)
-    database.execute("""
+    database.execute(
+        """
         INSERT INTO campaign_public_parcel_claims (parcel_id, account_id) VALUES (?, ?)
         ON CONFLICT DO NOTHING
-    """, (parcel_id, account_id))
+    """,
+        (parcel_id, account_id),
+    )
     require(_owns_public_parcel(database, account_id, parcel_id), "public_parcel_unavailable")
     return {"parcel_id": parcel_id}
 
@@ -3038,6 +3327,9 @@ def enter_public_parcel(database, account_id, parcel_id):
     Raises:
         RuleError: The parcel is unavailable to this player.
     """
-    require(parcel_id in CONTENT.get("public_parcels", ()) and _owns_public_parcel(database, account_id, parcel_id),
-            "public_parcel_not_found", 404)
+    require(
+        parcel_id in CONTENT.get("public_parcels", ()) and _owns_public_parcel(database, account_id, parcel_id),
+        "public_parcel_not_found",
+        404,
+    )
     return {"parcel_id": parcel_id}

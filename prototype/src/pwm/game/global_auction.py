@@ -4,15 +4,13 @@ from dataclasses import dataclass
 from heapq import merge
 from sqlite3 import IntegrityError
 
-from pwm.game import global_resale
+from pwm.game import global_resale, local_auction_bid
 from pwm.game.global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item_stack, positive_item_integer
 from pwm.game.global_item_data import read_selected_rows, require_rows
 from pwm.game.global_mail import AUCTION_MAIL_BASE, Mail, deliver
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import HEADER, MAX_FRAME, blob, integer, scalar_fields
-from pwm.game import local_auction_bid
 from pwm.game.local_rules import require
-
+from pwm.protocol.global_wire import HEADER, MAX_FRAME, blob, integer, scalar_fields
 
 SELL_INFO = 11352
 SELL_QUOTE = 12799
@@ -107,11 +105,19 @@ class AuctionProfile:
 
     def quote(self, item_id):
         """Return the World Auction price limits and sale preview."""
-        return (integer(1, item_id) + integer(2, self.fee_rate) + integer(4, self.step_percent)
-                + integer(5, self.base_min) + integer(6, self.base_max)
-                + integer(7, self.buyout_min) + integer(8, self.buyout_max) + integer(9, self.max_fee)
-                + integer(10, DAILY_SETTLEMENT[0]) + integer(11, DAILY_SETTLEMENT[1])
-                + integer(12, self.presentation_seconds))
+        return (
+            integer(1, item_id)
+            + integer(2, self.fee_rate)
+            + integer(4, self.step_percent)
+            + integer(5, self.base_min)
+            + integer(6, self.base_max)
+            + integer(7, self.buyout_min)
+            + integer(8, self.buyout_max)
+            + integer(9, self.max_fee)
+            + integer(10, DAILY_SETTLEMENT[0])
+            + integer(11, DAILY_SETTLEMENT[1])
+            + integer(12, self.presentation_seconds)
+        )
 
 
 def parse_auction(config, bag, *, tables=None):
@@ -130,8 +136,17 @@ def parse_auction(config, bag, *, tables=None):
     """
     if config is None:
         return None
-    numeric = {"max_lots", "base_min", "base_max", "buyout_min", "buyout_max", "fee_rate", "max_fee",
-               "step_percent", "presentation_seconds"}
+    numeric = {
+        "max_lots",
+        "base_min",
+        "base_max",
+        "buyout_min",
+        "buyout_max",
+        "fee_rate",
+        "max_fee",
+        "step_percent",
+        "presentation_seconds",
+    }
     required = numeric | {"items", "starting_silver"}
     if not isinstance(config, dict) or config.keys() - {"buyout_starting_balance"} != required:
         raise ValueError("Invalid World Auction profile fields")
@@ -143,18 +158,29 @@ def parse_auction(config, bag, *, tables=None):
     silver = config["starting_silver"]
     sack = bag.container if bag else None
     tradable_sack = sack.item_id if sack and sack.native_sack_slot and not bag.items[sack.item_id].bound else None
-    if (bag is None or not isinstance(items, list) or not items or not all(positive_item_integer(i) for i in items)
-            or len(set(items)) != len(items) or not set(items) <= bag.items.keys()
-            or any(item_id in bag.equipment and item_id != tradable_sack for item_id in items)):
+    if (
+        bag is None
+        or not isinstance(items, list)
+        or not items
+        or not all(positive_item_integer(i) for i in items)
+        or len(set(items)) != len(items)
+        or not set(items) <= bag.items.keys()
+        or any(item_id in bag.equipment and item_id != tradable_sack for item_id in items)
+    ):
         raise ValueError("World Auction requires distinct eligible backpack item IDs")
     fees = {"fee_rate", "max_fee"}
-    if (not all(positive_item_integer(config[key]) for key in numeric - fees)
-            or any(type(config[key]) is not int or not 0 <= config[key] <= MAX_ITEM_INTEGER for key in fees)
-            or type(silver) is not int
-            or not 0 <= silver <= MAX_BALANCE or config["max_lots"] > OWN_LIST_SIZE
-            or config["base_min"] > config["base_max"]
-            or config["buyout_min"] > config["buyout_max"] or config["base_min"] > config["buyout_max"]
-            or config["base_max"] * config["fee_rate"] > MAX_ITEM_INTEGER or config["step_percent"] > 100):
+    if (
+        not all(positive_item_integer(config[key]) for key in numeric - fees)
+        or any(type(config[key]) is not int or not 0 <= config[key] <= MAX_ITEM_INTEGER for key in fees)
+        or type(silver) is not int
+        or not 0 <= silver <= MAX_BALANCE
+        or config["max_lots"] > OWN_LIST_SIZE
+        or config["base_min"] > config["base_max"]
+        or config["buyout_min"] > config["buyout_max"]
+        or config["base_min"] > config["buyout_max"]
+        or config["base_max"] * config["fee_rate"] > MAX_ITEM_INTEGER
+        or config["step_percent"] > 100
+    ):
         raise ValueError("Invalid World Auction price limits, fees, or duration")
     if tables is not None:
         selected = {str(item_id) for item_id in items}
@@ -183,14 +209,23 @@ def arguments(message, payload):
     if message == ASK_HISTORY:
         return values
     if message == BUY:
-        return values if (values.get(1) == WORLD_TYPE and LOT_GUID_BASE < values.get(2, 0) <= MAX_BAG_GUID
-                          and positive_item_integer(values.get(3)) and values.get(4, 0) == 0
-                          and positive_item_integer(values.get(5))) else None
+        return (
+            values
+            if (
+                values.get(1) == WORLD_TYPE
+                and LOT_GUID_BASE < values.get(2, 0) <= MAX_BAG_GUID
+                and positive_item_integer(values.get(3))
+                and values.get(4, 0) == 0
+                and positive_item_integer(values.get(5))
+            )
+            else None
+        )
     guid = values.get(1, 0)
     if not 0 < guid <= MAX_BAG_GUID:
         return None
-    if message == SELL and (not positive_item_integer(values.get(2)) or not positive_item_integer(values.get(3))
-                            or values.get(4, 0) != 0):
+    if message == SELL and (
+        not positive_item_integer(values.get(2)) or not positive_item_integer(values.get(3)) or values.get(4, 0) != 0
+    ):
         return None
     return values
 
@@ -198,8 +233,7 @@ def arguments(message, payload):
 def world_bid_arguments(payload):
     """Select a type-1 request addressed to the isolated synthetic bid range."""
     values = arguments(BUY, payload)
-    if (values is None or values.get(2, 0) < local_auction_bid.WORLD_BID_GUID_BASE
-            or values.get(4, 0) != 0):
+    if values is None or values.get(2, 0) < local_auction_bid.WORLD_BID_GUID_BASE or values.get(4, 0) != 0:
         return None
     return values
 
@@ -218,8 +252,7 @@ def guild_auction_request(payload):
     except (IndexError, ValueError):
         return False
     values = dict(fields)
-    return (len(values) == len(fields) and values.get(1) == GUILD_WAR_ACTIVITY
-            and values.get(2, 0) in (0, 1))
+    return len(values) == len(fields) and values.get(1) == GUILD_WAR_ACTIVITY and values.get(2, 0) in (0, 1)
 
 
 def guild_auction_message(lots, now):
@@ -259,9 +292,16 @@ def guild_bid_arguments(payload):
         return None
     values = dict(fields)
     guid = values.get(2, 0)
-    return (values if len(fields) == len(values) == 5 and values.get(1) == 0
-            and values.get(4) == GUILD_WAR_ACTIVITY and MAX_BAG_GUID < guid < 2**64
-            and positive_item_integer(values.get(3)) and positive_item_integer(values.get(5)) else None)
+    return (
+        values
+        if len(fields) == len(values) == 5
+        and values.get(1) == 0
+        and values.get(4) == GUILD_WAR_ACTIVITY
+        and MAX_BAG_GUID < guid < 2**64
+        and positive_item_integer(values.get(3))
+        and positive_item_integer(values.get(5))
+        else None
+    )
 
 
 def lot_refresh(payload):
@@ -303,11 +343,16 @@ def guild_auction_item(lot, now, *, state=BIDDING_STATE):
     guid = MAX_BAG_GUID + lot["id"]
     item = Stack(lot["item_id"], guid, False, 1)
     remaining = max(0, min(lot["expires_at"] - now, MAX_ITEM_INTEGER))
-    entry = (integer(1, guid) + integer(2, state) + integer(3, lot["owner_id"])
-             + blob(4, item.packet()) + integer(5, remaining) + integer(6, 1))
+    entry = (
+        integer(1, guid)
+        + integer(2, state)
+        + integer(3, lot["owner_id"])
+        + blob(4, item.packet())
+        + integer(5, remaining)
+        + integer(6, 1)
+    )
     if lot["bidder_id"] is not None:
-        entry += (blob(8, lot["bidder_name"].encode("utf-8")) + integer(9, lot["amount"])
-                  + integer(11, lot["bidder_id"]))
+        entry += blob(8, lot["bidder_name"].encode("utf-8")) + integer(9, lot["amount"]) + integer(11, lot["bidder_id"])
     return entry + integer(14, GUILD_WAR_ACTIVITY)
 
 
@@ -317,11 +362,18 @@ def guild_lot_update(lot, now, *, state=BIDDING_STATE):
 
 
 def eligible_stack(database, profile, role_id, guid, now):
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
-    """, (role_id, guid)).fetchone()
-    if (row is None or row["item_id"] not in profile.items or row["bound"]
-            or global_resale.deadline(database, guid) > now):
+    """,
+        (role_id, guid),
+    ).fetchone()
+    if (
+        row is None
+        or row["item_id"] not in profile.items
+        or row["bound"]
+        or global_resale.deadline(database, guid) > now
+    ):
         return None
     return row["slot"], Stack(row["item_id"], guid, False, row["quantity"])
 
@@ -336,11 +388,14 @@ def owned_lots(database, role_id):
     Returns:
         The seller's unclosed lots in listing order.
     """
-    return database.execute("""
+    return database.execute(
+        """
         SELECT * FROM global_auction_lots WHERE owner_id = ? AND cancelled_at IS NULL
           AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
         ORDER BY id
-    """, (role_id,)).fetchall()
+    """,
+        (role_id,),
+    ).fetchall()
 
 
 def list_stack(database, profile, role_id, guid, base, buyout, now):
@@ -362,9 +417,12 @@ def list_stack(database, profile, role_id, guid, base, buyout, now):
         IntegrityError: A listing write was skipped.
     """
     location = eligible_stack(database, profile, role_id, guid, now)
-    if (location is None or len(owned_lots(database, role_id)) >= profile.max_lots
-            or not profile.base_min <= base <= profile.base_max
-            or not max(base, profile.buyout_min) <= buyout <= profile.buyout_max):
+    if (
+        location is None
+        or len(owned_lots(database, role_id)) >= profile.max_lots
+        or not profile.base_min <= base <= profile.base_max
+        or not max(base, profile.buyout_min) <= buyout <= profile.buyout_max
+    ):
         return None
     current_id = database.execute("SELECT COALESCE(MAX(id), 0) FROM global_auction_lots").fetchone()[0]
     sequence = database.execute("""
@@ -377,11 +435,14 @@ def list_stack(database, profile, role_id, guid, base, buyout, now):
     if silver < fee:
         return None
     slot, stack = location
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_auction_lots
           (owner_id, source_guid, item_id, quantity, base_price, buyout_price, listed_at, presented_until)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (role_id, guid, stack.item_id, stack.quantity, base, buyout, now, now + profile.presentation_seconds))
+    """,
+        (role_id, guid, stack.item_id, stack.quantity, base, buyout, now, now + profile.presentation_seconds),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the auction listing")
     changed = consume_item_stack(database, role_id, slot, stack, stack.quantity)
@@ -407,11 +468,14 @@ def cancel_listing(database, role_id, lot_guid, now):
     Raises:
         IntegrityError: A return letter or cancellation write failed.
     """
-    lot = database.execute("""
+    lot = database.execute(
+        """
         SELECT * FROM global_auction_lots
         WHERE id = ? AND owner_id = ? AND cancelled_at IS NULL AND listed_at <= ?
           AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
-    """, (lot_guid - LOT_GUID_BASE, role_id, now)).fetchone()
+    """,
+        (lot_guid - LOT_GUID_BASE, role_id, now),
+    ).fetchone()
     if lot is None:
         return None
     return return_listing(database, lot, now, "Your cancelled listing has been returned.")
@@ -434,8 +498,12 @@ def expire_local_listings(database, role_id, now):
     Raises:
         IntegrityError: A return letter or listing closure could not be saved.
     """
-    return [mail for lot in owned_lots(database, role_id) if lot["presented_until"] <= now
-            if (mail := return_listing(database, lot, now, "Your expired listing has been returned.")) is not None]
+    return [
+        mail
+        for lot in owned_lots(database, role_id)
+        if lot["presented_until"] <= now
+        if (mail := return_listing(database, lot, now, "Your expired listing has been returned.")) is not None
+    ]
 
 
 def return_listing(database, lot, now, message):
@@ -456,8 +524,15 @@ def return_listing(database, lot, now, message):
     Raises:
         IntegrityError: A return letter or listing closure could not be saved.
     """
-    mail = Mail(RETURN_MAIL_GUID_BASE + lot["id"], lot["owner_id"], "World Auction", message, now,
-                item_id=lot["item_id"], quantity=lot["quantity"])
+    mail = Mail(
+        RETURN_MAIL_GUID_BASE + lot["id"],
+        lot["owner_id"],
+        "World Auction",
+        message,
+        now,
+        item_id=lot["item_id"],
+        quantity=lot["quantity"],
+    )
     if not deliver(database, mail, source_guid=lot["source_guid"]):
         return None
     updated = database.execute("UPDATE global_auction_lots SET cancelled_at = ? WHERE id = ?", (now, lot["id"]))
@@ -490,21 +565,30 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         RuleError: The role, lot, quote or balance prevents the purchase.
         IntegrityError: A required sale or mail write was skipped.
     """
-    require(type(lot_guid) is int and LOT_GUID_BASE < lot_guid <= MAX_BAG_GUID and positive_item_integer(price),
-            "invalid_auction_quote", 400)
-    owned = database.execute("""
+    require(
+        type(lot_guid) is int and LOT_GUID_BASE < lot_guid <= MAX_BAG_GUID and positive_item_integer(price),
+        "invalid_auction_quote",
+        400,
+    )
+    owned = database.execute(
+        """
         SELECT 1 FROM characters JOIN global_roles ON global_roles.character_id = characters.id
         WHERE characters.id = ? AND account_id = ?
-    """, (role_id, account_id)).fetchone()
+    """,
+        (role_id, account_id),
+    ).fetchone()
     require(owned is not None, "character_not_found", 404)
 
     lot_id = lot_guid - LOT_GUID_BASE
     if item_id is not None:
         listing = database.execute("SELECT item_id FROM global_auction_lots WHERE id = ?", (lot_id,)).fetchone()
         require(listing is not None and listing["item_id"] == item_id, "auction_lot_unavailable", 404)
-    previous = database.execute("""
+    previous = database.execute(
+        """
         SELECT buyer_id, price, balance_after FROM lab_auction_sales WHERE lot_id = ?
-    """, (lot_id,)).fetchone()
+    """,
+        (lot_id,),
+    ).fetchone()
     mail_guid = RETURN_MAIL_GUID_BASE + lot_id
     mail = None
     payout = None
@@ -513,11 +597,14 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         require(previous["price"] == price, "auction_price_changed")
         balance = previous["balance_after"]
     else:
-        lot = database.execute("""
+        lot = database.execute(
+            """
             SELECT lots.*, characters.account_id FROM global_auction_lots AS lots
             JOIN characters ON characters.id = lots.owner_id
             WHERE lots.id = ? AND cancelled_at IS NULL AND listed_at <= ? AND presented_until > ?
-        """, (lot_id, now, now)).fetchone()
+        """,
+            (lot_id, now, now),
+        ).fetchone()
         require(lot is not None, "auction_lot_unavailable", 404)
         require(lot["account_id"] != account_id, "own_auction_lot")
         require(lot["buyout_price"] == price, "auction_price_changed")
@@ -528,19 +615,39 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         require(proceeds <= MAX_BALANCE, "wallet_balance_limit")
         save_wallet_balance(database, role_id, YUANBAO, balance)
         save_wallet_balance(database, seller, YUANBAO, proceeds)
-        mail = Mail(mail_guid, role_id, "Local auction", "Your purchase is ready to claim.", now,
-                    item_id=lot["item_id"], quantity=lot["quantity"])
+        mail = Mail(
+            mail_guid,
+            role_id,
+            "Local auction",
+            "Your purchase is ready to claim.",
+            now,
+            item_id=lot["item_id"],
+            quantity=lot["quantity"],
+        )
         if not deliver(database, mail, source_guid=lot["source_guid"]):
             raise IntegrityError("Could not save auction purchase letter")
-        sale = database.execute("""
+        sale = database.execute(
+            """
             INSERT INTO lab_auction_sales (lot_id, buyer_id, price, balance_after, purchased_at)
             VALUES (?, ?, ?, ?, ?)
-        """, (lot_id, role_id, price, balance, now))
+        """,
+            (lot_id, role_id, price, balance, now),
+        )
         if sale.rowcount != 1:
             raise IntegrityError("Could not save auction purchase receipt")
         payout = lot["account_id"], seller, proceeds
-    return {"lot_id": lot_guid, "character_id": role_id, "price": price, "currency": "yuanbao",
-            "balance_after": balance, "mail_guid": mail_guid}, mail, payout
+    return (
+        {
+            "lot_id": lot_guid,
+            "character_id": role_id,
+            "price": price,
+            "currency": "yuanbao",
+            "balance_after": balance,
+            "mail_guid": mail_guid,
+        },
+        mail,
+        payout,
+    )
 
 
 def sale_history(database, role_id):
@@ -558,7 +665,8 @@ def sale_history(database, role_id):
 
 
 def _sale_rows(database, role_id):
-    return database.execute("""
+    return database.execute(
+        """
         SELECT :lot_guid_base + lots.id AS lot_id, lots.item_id, lots.quantity,
                sales.price, 'yuanbao' AS currency, sales.purchased_at,
                CASE WHEN lots.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side,
@@ -569,7 +677,9 @@ def _sale_rows(database, role_id):
             ON counterpart.id = CASE WHEN lots.owner_id = :role_id THEN sales.buyer_id ELSE lots.owner_id END
         WHERE sales.buyer_id = :role_id OR lots.owner_id = :role_id
         ORDER BY sales.purchased_at DESC, lots.id DESC
-    """, {"lot_guid_base": LOT_GUID_BASE, "role_id": role_id})
+    """,
+        {"lot_guid_base": LOT_GUID_BASE, "role_id": role_id},
+    )
 
 
 def sale_history_message(database, role_id, *, buyouts, bids):
@@ -589,13 +699,20 @@ def sale_history_message(database, role_id, *, buyouts, bids):
     """
     entries = []
     remaining = MAX_FRAME - HEADER.size
-    streams = (_sale_rows(database, role_id) if buyouts else (),
-               local_auction_bid.sale_rows(database, role_id) if bids else ())
+    streams = (
+        _sale_rows(database, role_id) if buyouts else (),
+        local_auction_bid.sale_rows(database, role_id) if bids else (),
+    )
     for row in merge(*streams, key=lambda row: (row["purchased_at"], row["lot_id"]), reverse=True):
         kind = SOLD_RECORD if row["side"] == "seller" else BOUGHT_RECORD
-        entry = (integer(1, kind) + integer(2, row["counterpart_id"])
-                 + blob(3, row["counterpart_name"].encode("utf-8"))
-                 + integer(4, row["price"]) + integer(5, row["item_id"]) + integer(7, row["purchased_at"]))
+        entry = (
+            integer(1, kind)
+            + integer(2, row["counterpart_id"])
+            + blob(3, row["counterpart_name"].encode("utf-8"))
+            + integer(4, row["price"])
+            + integer(5, row["item_id"])
+            + integer(7, row["purchased_at"])
+        )
         if len(entry) > remaining:
             break
         remaining -= len(entry)
@@ -615,9 +732,16 @@ def lot_message(lot, now, *, state=PRESENTED_STATE):
         A wire record for the lot.
     """
     item = Stack(lot["item_id"], lot["source_guid"], False, lot["quantity"])
-    return (integer(1, LOT_GUID_BASE + lot["id"]) + integer(2, state) + integer(3, lot["owner_id"])
-            + blob(4, item.packet()) + integer(5, max(0, lot["presented_until"] - now)) + integer(6, lot["base_price"])
-            + integer(7, lot["buyout_price"]) + integer(13, YUANBAO))
+    return (
+        integer(1, LOT_GUID_BASE + lot["id"])
+        + integer(2, state)
+        + integer(3, lot["owner_id"])
+        + blob(4, item.packet())
+        + integer(5, max(0, lot["presented_until"] - now))
+        + integer(6, lot["base_price"])
+        + integer(7, lot["buyout_price"])
+        + integer(13, YUANBAO)
+    )
 
 
 def world_bid_lot_message(lot, now, *, state=BIDDING_STATE):
@@ -633,12 +757,21 @@ def world_bid_lot_message(lot, now, *, state=BIDDING_STATE):
     """
     guid = local_auction_bid.WORLD_BID_GUID_BASE + lot["id"]
     item = Stack(lot["item_id"], guid, False, 1)
-    body = (integer(1, guid) + integer(2, state) + integer(3, lot["owner_id"])
-            + blob(4, item.packet()) + integer(5, max(0, lot["expires_at"] - now))
-            + integer(6, 1) + integer(7, 0))
+    body = (
+        integer(1, guid)
+        + integer(2, state)
+        + integer(3, lot["owner_id"])
+        + blob(4, item.packet())
+        + integer(5, max(0, lot["expires_at"] - now))
+        + integer(6, 1)
+        + integer(7, 0)
+    )
     if lot["bidder_id"] is not None:
-        body += (blob(8, (lot["bidder_name"] or "").encode("utf-8")) + integer(9, lot["amount"])
-                 + integer(11, lot["bidder_id"]))
+        body += (
+            blob(8, (lot["bidder_name"] or "").encode("utf-8"))
+            + integer(9, lot["amount"])
+            + integer(11, lot["bidder_id"])
+        )
     return body + integer(13, YUANBAO) + integer(14, 0)
 
 
@@ -668,10 +801,15 @@ def look_message(database, filters, now, *, fixed_price=False, world_bids=None):
     view = filters[2]
     buyout_view = fixed_price and view == BIDDING_VIEW
     bidding_view = view == BIDDING_VIEW and (fixed_price or world_bids is not None)
-    query_valid = ((view == PRESENTED_VIEW or bidding_view) and filters.get(4, 100) in (0, 100, MISSING_INT)
-                   and item <= MAX_ITEM_INTEGER and page <= MAX_ITEM_INTEGER)
-    synthetic = tuple(lot for lot in world_bids or ()
-                      if query_valid and bidding_view and item in (0, MISSING_INT, lot["item_id"]))
+    query_valid = (
+        (view == PRESENTED_VIEW or bidding_view)
+        and filters.get(4, 100) in (0, 100, MISSING_INT)
+        and item <= MAX_ITEM_INTEGER
+        and page <= MAX_ITEM_INTEGER
+    )
+    synthetic = tuple(
+        lot for lot in world_bids or () if query_valid and bidding_view and item in (0, MISSING_INT, lot["item_id"])
+    )
     page_synthetic = ()
     if query_valid:
         regular_lots = view == PRESENTED_VIEW or buyout_view
@@ -681,21 +819,24 @@ def look_message(database, filters, now, *, fixed_price=False, world_bids=None):
               AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
         """
         if regular_lots:
-            total, = database.execute("SELECT COUNT(*) " + matching, (now, item, item)).fetchone()
+            (total,) = database.execute("SELECT COUNT(*) " + matching, (now, item, item)).fetchone()
         total += len(synthetic)
         page_offset = min(page * LOOK_PAGE_SIZE, MAX_ITEM_INTEGER)
-        page_synthetic = synthetic[page_offset:page_offset + LOOK_PAGE_SIZE]
+        page_synthetic = synthetic[page_offset : page_offset + LOOK_PAGE_SIZE]
         normal_offset = max(0, page_offset - len(synthetic))
         page_limit = LOOK_PAGE_SIZE - len(page_synthetic)
         if regular_lots:
-            lots = database.execute("SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?",
-                                    (now, item, item, page_limit, normal_offset)).fetchall()
+            lots = database.execute(
+                "SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?", (now, item, item, page_limit, normal_offset)
+            ).fetchall()
     body = b"".join(integer(field, value) for field, value in filters.items() if field <= 17)
     state = BIDDING_STATE if buyout_view else PRESENTED_STATE
     if bidding_view:
         body += b"".join(blob(18, world_bid_lot_message(lot, now)) for lot in page_synthetic)
     body += b"".join(blob(18, lot_message(lot, now, state=state)) for lot in lots)
     body += integer(19, total) + integer(20, YUANBAO)
-    return body + b"".join(integer(field, filters[request_field])
-                           for field, request_field in ((21, 20), (22, 21), (23, 23), (24, 24))
-                           if request_field in filters)
+    return body + b"".join(
+        integer(field, filters[request_field])
+        for field, request_field in ((21, 20), (22, 21), (23, 23), (24, 24))
+        if request_field in filters
+    )

@@ -1,14 +1,15 @@
 """Exercise authored cultivation trials and their rewards over TCP."""
 
-from contextlib import closing
-from functools import partial
 import struct
 import unittest
+from contextlib import closing
+from functools import partial
+
+import test_global_game as fixture
 
 from pwm.game.global_game import GlobalGameServer, Scene
-from pwm.protocol.global_wire import blob, integer
 from pwm.game.navigation import PoleGrid
-import test_global_game as fixture
+from pwm.protocol.global_wire import blob, integer
 
 
 class AuthoredCultivationTest(unittest.TestCase):
@@ -29,20 +30,42 @@ class AuthoredCultivationTest(unittest.TestCase):
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
         source = Scene(9011, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
-        trial = Scene(9012, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True,
-                      exit_to=source.class_id, environment_id=-1)
+        trial = Scene(
+            9012,
+            (0.75, 2.5, 0.25),
+            ground=ground,
+            require_ground_contact=True,
+            exit_to=source.class_id,
+            environment_id=-1,
+        )
         mission = 7623
         request = integer(1, mission)
         event = integer(1, 1) + integer(2, 763)
         profile = {"target_level": 2, "mission_id": mission}
-        quest = {"mission_id": mission, "scene_class": source.class_id, "silver": 2000,
-                 "npc": {"data_id": 96091, "position": list(source.spawn), "radius": 3},
-                 "action": {"copy_scene": {"scene_class": trial.class_id, "min_level": 1,
-                                          "profession": 1, "excluded_missions": [],
-                                          "return_position": list(source.spawn), "events": [{"trigger": [1, 763]}]}}}
-        serve = partial(self.serve, source, extra_scenes=(trial,), quest=quest,
-                        starting_stats=fixture.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, cultivation=profile))
+        quest = {
+            "mission_id": mission,
+            "scene_class": source.class_id,
+            "silver": 2000,
+            "npc": {"data_id": 96091, "position": list(source.spawn), "radius": 3},
+            "action": {
+                "copy_scene": {
+                    "scene_class": trial.class_id,
+                    "min_level": 1,
+                    "profession": 1,
+                    "excluded_missions": [],
+                    "return_position": list(source.spawn),
+                    "events": [{"trigger": [1, 763]}],
+                }
+            },
+        }
+        serve = partial(
+            self.serve,
+            source,
+            extra_scenes=(trial,),
+            quest=quest,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, cultivation=profile),
+        )
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)
             role = self.create(client, "StageReward")
@@ -91,8 +114,12 @@ class AuthoredCultivationTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12550), {1: mission, 2: 0})
             with closing(web.connect()) as database:
                 self.assertEqual(game.cultivation_level(role, database=database), 2)
-                self.assertEqual(database.execute("SELECT balance FROM global_wallet WHERE character_id = ? "
-                                                  "AND currency_type = 0", (role,)).fetchone()[0], 2000)
+                self.assertEqual(
+                    database.execute(
+                        "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,)
+                    ).fetchone()[0],
+                    2000,
+                )
 
     def test_trial_entry_uses_the_configured_accepted_mission_and_checked_copy(self):
         """Check refusals, normal scene assignment, and the saved return."""
@@ -103,16 +130,27 @@ class AuthoredCultivationTest(unittest.TestCase):
         mission = 7622
         target = 762
         profile = {"target_level": target, "mission_id": mission}
-        quest = {"mission_id": mission, "scene_class": source.class_id,
-                 "npc": {"data_id": 96091, "position": list(source.spawn), "radius": 3},
-                 "action": {"copy_scene": {"scene_class": trial.class_id, "min_level": 3,
-                                          "profession": 1, "excluded_missions": []}}}
+        quest = {
+            "mission_id": mission,
+            "scene_class": source.class_id,
+            "npc": {"data_id": 96091, "position": list(source.spawn), "radius": 3},
+            "action": {
+                "copy_scene": {"scene_class": trial.class_id, "min_level": 3, "profession": 1, "excluded_missions": []}
+            },
+        }
         request = integer(1, target)
         factory = partial(GlobalGameServer, cultivation=profile)
 
-        with (self.serve(source, extra_scenes=(trial,), quest=quest, starting_stats=fixture.LAB_STARTING_STATS,
-                         game_factory=factory) as (web, game),
-              closing(web.connect()) as database):
+        with (
+            self.serve(
+                source,
+                extra_scenes=(trial,),
+                quest=quest,
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=factory,
+            ) as (web, game),
+            closing(web.connect()) as database,
+        ):
             with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "CultivationTrial")
@@ -146,8 +184,9 @@ class AuthoredCultivationTest(unittest.TestCase):
                 client.send(12692, request)
                 client.send(1)
                 self.assertEqual(self.take(client, 11827), {1: mission, 2: 0, 3: 1})
-                self.assertEqual(self.read_scene(client, role, level=3, class_id=trial.class_id,
-                                                 include_config=False), trial.spawn)
+                self.assertEqual(
+                    self.read_scene(client, role, level=3, class_id=trial.class_id, include_config=False), trial.spawn
+                )
                 self.take(client, 2)
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
@@ -162,8 +201,9 @@ class AuthoredCultivationTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11827), waiting)
                 self.assertEqual(self.take(client, 11827), waiting)
                 self.assertEqual(self.take(client, 10167), {})
-                self.assertEqual(self.read_scene(client, role, level=3, class_id=source.class_id,
-                                                 include_config=False), source.spawn)
+                self.assertEqual(
+                    self.read_scene(client, role, level=3, class_id=source.class_id, include_config=False), source.spawn
+                )
 
             with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 self.take(client, 10003)

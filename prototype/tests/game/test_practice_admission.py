@@ -1,14 +1,15 @@
 """Exercise authored match entry, return to the lobby and saved results over TCP."""
 
-from contextlib import ExitStack, closing
-from functools import partial
 import sqlite3
 import unittest
+from contextlib import ExitStack, closing
+from functools import partial
+
+import test_global_game as fixture
+import test_global_practice as practice_fixture
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-import test_global_practice as practice_fixture
 
 
 class PracticeAdmissionTest(unittest.TestCase):
@@ -25,19 +26,23 @@ class PracticeAdmissionTest(unittest.TestCase):
     def test_completed_match_refuses_new_entries_and_preserves_a_saved_assignment(self):
         lobby_id, match_id, target, skill, army, rival = range(9460, 9466)
         start = 1000
-        match = Scene(match_id, (0, 0, 0), instance=46, exit_to=lobby_id,
-                      npcs=(SceneNpc(target, target + 10, (1, 0, 0), 1, 2),))
+        match = Scene(
+            match_id, (0, 0, 0), instance=46, exit_to=lobby_id, npcs=(SceneNpc(target, target + 10, (1, 0, 0), 1, 2),)
+        )
         combat = {
-            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                         "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
             "targets": [{"scene_class": match_id, "server_id": target, "hp": 1}],
         }
         accounts = fixture.ACCOUNTS | {"visitor": "synthetic-practice-match-visitor-key"}
 
         def verify_room(packets, scene_class, role):
-            assigned, = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 10954]
-            self.assertEqual((assigned[1], assigned[2], assigned[5]),
-                             (scene_class, match.instance if scene_class == match_id else 1, role))
+            (assigned,) = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 10954]
+            self.assertEqual(
+                (assigned[1], assigned[2], assigned[5]),
+                (scene_class, match.instance if scene_class == match_id else 1, role),
+            )
 
         def verify_denied(client):
             client.send(11449)
@@ -62,15 +67,32 @@ class PracticeAdmissionTest(unittest.TestCase):
         for finish_on_target in (False, True):
             with self.subTest(finish_on_target=finish_on_target):
                 self.database = self.directory / f"practice-admission-{finish_on_target}.sqlite3"
-                lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
-                    "scene_class": match_id, "role_ids": [1, 2],
-                    "battle": {"start_at": start, "finish_on_target": finish_on_target, "score_target": target,
-                               "armies": [{"id": army, "name": "Cedar", "home": (0, 0, 0)},
-                                          {"id": rival, "name": "Birch", "home": (1, 0, 0)}]},
-                })
-                serve = partial(self.serve, lobby, accounts=accounts, extra_scenes=(match,), combat=combat,
-                                starting_stats=fixture.LAB_STARTING_STATS,
-                                game_factory=partial(GlobalGameServer, scene_players=True))
+                lobby = Scene(
+                    lobby_id,
+                    (3, 0, 0),
+                    practice_admission={
+                        "scene_class": match_id,
+                        "role_ids": [1, 2],
+                        "battle": {
+                            "start_at": start,
+                            "finish_on_target": finish_on_target,
+                            "score_target": target,
+                            "armies": [
+                                {"id": army, "name": "Cedar", "home": (0, 0, 0)},
+                                {"id": rival, "name": "Birch", "home": (1, 0, 0)},
+                            ],
+                        },
+                    },
+                )
+                serve = partial(
+                    self.serve,
+                    lobby,
+                    accounts=accounts,
+                    extra_scenes=(match,),
+                    combat=combat,
+                    starting_stats=fixture.LAB_STARTING_STATS,
+                    game_factory=partial(GlobalGameServer, scene_players=True),
+                )
                 now = start
                 with serve() as (web, game), ExitStack() as stack:
                     web.clock = lambda: now
@@ -124,15 +146,19 @@ class PracticeAdmissionTest(unittest.TestCase):
         arena = Scene(arena_id, (0, 0, 0), instance=46, exit_to=lobby_id)
         accounts = fixture.ACCOUNTS | {"visitor": "synthetic-guild-league-rematch-key"}
         factory = partial(GlobalGameServer, scene_players=True)
-        armies = [{"id": 9461, "name": "Cedar", "home": (0, 0, 0)},
-                  {"id": 9462, "name": "Birch", "home": (1, 0, 0)}]
+        armies = [{"id": 9461, "name": "Cedar", "home": (0, 0, 0)}, {"id": 9462, "name": "Birch", "home": (1, 0, 0)}]
 
         def serve(match_start, participants):
             """Start a server for the selected match using the same physical arena."""
-            lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
-                "scene_class": arena_id, "role_ids": participants,
-                "battle": {"start_at": match_start, "armies": armies},
-            })
+            lobby = Scene(
+                lobby_id,
+                (3, 0, 0),
+                practice_admission={
+                    "scene_class": arena_id,
+                    "role_ids": participants,
+                    "battle": {"start_at": match_start, "armies": armies},
+                },
+            )
             return self.serve(lobby, accounts=accounts, extra_scenes=(arena,), game_factory=factory)
 
         def acknowledge(client):
@@ -206,15 +232,29 @@ class PracticeAdmissionTest(unittest.TestCase):
         homes = ((12, 0, 14), (28, 0, 31))
         arena = Scene(arena_id, (4, 0, 6), instance=47, exit_to=lobby_id)
         accounts = fixture.ACCOUNTS
-        lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
-            "scene_class": arena_id, "role_ids": [1, 2],
-            "battle": {"start_at": start, "spawn_at_home": True, "armies": [
-                {"id": 9471, "name": "Cedar", "home": homes[0]},
-                {"id": 9472, "name": "Birch", "home": homes[1]},
-            ]},
-        })
-        serve = partial(self.serve, lobby, accounts=accounts, extra_scenes=(arena,),
-                        game_factory=partial(GlobalGameServer, scene_players=True))
+        lobby = Scene(
+            lobby_id,
+            (3, 0, 0),
+            practice_admission={
+                "scene_class": arena_id,
+                "role_ids": [1, 2],
+                "battle": {
+                    "start_at": start,
+                    "spawn_at_home": True,
+                    "armies": [
+                        {"id": 9471, "name": "Cedar", "home": homes[0]},
+                        {"id": 9472, "name": "Birch", "home": homes[1]},
+                    ],
+                },
+            },
+        )
+        serve = partial(
+            self.serve,
+            lobby,
+            accounts=accounts,
+            extra_scenes=(arena,),
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        )
 
         with serve() as (web, game):
             web.clock = lambda: start

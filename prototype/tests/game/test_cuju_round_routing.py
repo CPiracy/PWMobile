@@ -1,20 +1,19 @@
 """Route native Cuju signups through a role's single active local round."""
 
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from functools import partial
 from threading import Barrier
-import unittest
 from unittest.mock import patch
 
-from pwm.game import local_party
-
-from pwm.game.global_game import GlobalGameServer, Scene
-from pwm.protocol.global_wire import integer, real, scalar_fields
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 from test_local_world import request
 
+from pwm.game import local_party
+from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.protocol.global_wire import integer, real, scalar_fields
 
 LOBBY = 9630
 ARENA = 464
@@ -38,17 +37,21 @@ class CujuRoundRoutingTest(unittest.TestCase):
 
     def scenes(self):
         """Build the opt-in lobby and the shared Cuju arena."""
-        lobby = Scene(LOBBY, (0, 0, 0), practice_admission={
-            "scene_class": ARENA, "use_active_round": True,
-        })
+        lobby = Scene(
+            LOBBY,
+            (0, 0, 0),
+            practice_admission={
+                "scene_class": ARENA,
+                "use_active_round": True,
+            },
+        )
         arena = Scene(ARENA, SPAWN, exit_to=LOBBY, shoot_at_opposing_goal=True)
         return lobby, arena
 
     def create_roles(self, game, accounts=ACCOUNTS):
         """Create one local role for each synthetic account."""
         return {
-            account: game.create_role(account, f"CujuRoute{index}",
-                                      {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            account: game.create_role(account, f"CujuRoute{index}", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             for index, account in enumerate(accounts, 1)
         }
 
@@ -67,20 +70,30 @@ class CujuRoundRoutingTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             self.replies(client)
             if enter_world:
-                self.assertEqual(request(web.server_port, "POST", "/world/enter", token,
-                                         {"character_id": role_id, "locale": "EN"})[0], 200)
+                self.assertEqual(
+                    request(web.server_port, "POST", "/world/enter", token, {"character_id": role_id, "locale": "EN"})[
+                        0
+                    ],
+                    200,
+                )
             connected[account] = {"token": token, "client": client}
         return connected
 
     def accept_ball_round(self, web, connected, first, second, roles):
         """Accept one synthetic round for the indicated roles."""
         status, pending = request(
-            web.server_port, "POST", "/world/round", connected[first]["token"],
+            web.server_port,
+            "POST",
+            "/world/round",
+            connected[first]["token"],
             {"action": "invite", "target": roles[second], "mode": "ball"},
         )
         self.assertEqual(status, 201, pending)
         status, accepted = request(
-            web.server_port, "POST", "/world/round", connected[second]["token"],
+            web.server_port,
+            "POST",
+            "/world/round",
+            connected[second]["token"],
             {"action": "accept", "round_id": pending["round"]["id"]},
         )
         self.assertEqual(status, 200, accepted)
@@ -90,26 +103,38 @@ class CujuRoundRoutingTest(unittest.TestCase):
         """Check the native assignment and initial board for one accepted round."""
         client.send(10120)
         packets = self.replies(client)
-        assigned, = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 10954]
+        (assigned,) = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 10954]
         self.assertEqual((assigned[1], assigned[2], assigned[5]), (ARENA, round_id, role_id))
         client.send(10276, integer(1, 1))
         packets = self.replies(client)
         board = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 13041]
-        self.assertEqual([(fields[1], fields[5], fields[4], fields[6], fields[7]) for fields in board], [
-            (players[0], 1, 0, 0, 0), (players[1], 2, 0, 0, 0),
-        ])
+        self.assertEqual(
+            [(fields[1], fields[5], fields[4], fields[6], fields[7]) for fields in board],
+            [
+                (players[0], 1, 0, 0, 0),
+                (players[1], 2, 0, 0, 0),
+            ],
+        )
         self.assertNotIn(10068, dict(packets))
 
     def trios(self):
         """Connect two local parties, leaving the round table empty."""
         accounts = ACCOUNTS | {"sixth": "sixth-cuju-match-local-test-account-key"}
-        lobby = Scene(LOBBY, (0, 0, 0), practice_admission={
-            "scene_class": ARENA, "use_active_round": True, "match_parties": True,
-        })
+        lobby = Scene(
+            LOBBY,
+            (0, 0, 0),
+            practice_admission={
+                "scene_class": ARENA,
+                "use_active_round": True,
+                "match_parties": True,
+            },
+        )
         _, arena = self.scenes()
         factory = partial(GlobalGameServer, scene_players=True)
         stack = self.enterContext(ExitStack())
-        web, game = stack.enter_context(self.serve(lobby, accounts=accounts, extra_scenes=(arena,), game_factory=factory))
+        web, game = stack.enter_context(
+            self.serve(lobby, accounts=accounts, extra_scenes=(arena,), game_factory=factory)
+        )
         web.clock = lambda: 1_000
         roles = self.create_roles(game, accounts)
         connected = self.connect_roles(web, game, roles, stack, accounts, enter_world=False)
@@ -125,8 +150,9 @@ class CujuRoundRoutingTest(unittest.TestCase):
                 invite = dict(scalar_fields(dict(self.replies(member))[11422]))
                 member.send(12720, integer(1, 1) + integer(3, ids[start]) + integer(5, invite[3]))
                 roster = dict(self.replies(member))[11665]
-                self.assertEqual([value for field, value in scalar_fields(roster) if field == 5],
-                                 ids[start:index + 1])
+                self.assertEqual(
+                    [value for field, value in scalar_fields(roster) if field == 5], ids[start : index + 1]
+                )
                 for peer in players[start:index]:
                     self.assertIn(11665, dict(self.replies(peer)))
         return web, game, ids, players
@@ -155,8 +181,10 @@ class CujuRoundRoutingTest(unittest.TestCase):
             slots = [-1, 911901, 912001, 912101] + [-1] * 24
             self.assertEqual(panel, [b"".join(integer(1, skill) for skill in slots)])
             board = [dict(scalar_fields(body)) for opcode, body in replies if opcode == 13041]
-            self.assertEqual([(entry[1], entry[5], entry[4]) for entry in board],
-                             [(role, 1, 0) for role in ids[3:]] + [(role, 2, 0) for role in ids[:3]])
+            self.assertEqual(
+                [(entry[1], entry[5], entry[4]) for entry in board],
+                [(role, 1, 0) for role in ids[3:]] + [(role, 2, 0) for role in ids[:3]],
+            )
         for role in ids:
             self.assertEqual(game.restore_match_scene(role, arena).instance, assignments[role])
 
@@ -178,8 +206,9 @@ class CujuRoundRoutingTest(unittest.TestCase):
         players[0].send(10120)
         self.replies(players[0])
         with closing(web.connect()) as database, database:
-            database.execute("INSERT INTO local_rounds(first_id, second_id, deadline) VALUES (?, ?, ?)",
-                             (ids[1], ids[2], 1005))
+            database.execute(
+                "INSERT INTO local_rounds(first_id, second_id, deadline) VALUES (?, ?, ?)", (ids[1], ids[2], 1005)
+            )
         players[3].send(10120)
         self.assertNotIn(10954, dict(self.replies(players[3])))
         web.clock = lambda: 1006
@@ -225,16 +254,22 @@ class CujuRoundRoutingTest(unittest.TestCase):
         entry = dict(scalar_fields(dict(self.replies(client))[10954]))
         client.send(10276, integer(1, 1))
         self.replies(client)
-        self.assertEqual(request(web.server_port, "POST", "/world/enter", self.listener_token,
-                                 {"character_id": ids[1], "locale": "EN"})[0], 200)
-        status, response = request(web.server_port, "POST", "/world/round", self.listener_token,
-                                   {"action": "leave", "round_id": entry[2]})
+        self.assertEqual(
+            request(
+                web.server_port, "POST", "/world/enter", self.listener_token, {"character_id": ids[1], "locale": "EN"}
+            )[0],
+            200,
+        )
+        status, response = request(
+            web.server_port, "POST", "/world/round", self.listener_token, {"action": "leave", "round_id": entry[2]}
+        )
         self.assertEqual(status, 200, response)
         client.send(10449)
         self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], LOBBY)
         with closing(web.connect()) as database:
-            self.assertIsNone(database.execute("SELECT 1 FROM global_cuju_entries WHERE character_id = ?",
-                                               (ids[1],)).fetchone())
+            self.assertIsNone(
+                database.execute("SELECT 1 FROM global_cuju_entries WHERE character_id = ?", (ids[1],)).fetchone()
+            )
             self.assertEqual(database.execute("SELECT finished FROM local_rounds").fetchone()[0], 0)
 
     def test_simultaneous_leaders_create_one_match_and_timeout_once(self):
@@ -258,7 +293,7 @@ class CujuRoundRoutingTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             self.assertEqual(sum(opcode == 13041 for opcode, _ in self.replies(client)), 6)
         with closing(web.connect()) as database:
-            match, = database.execute("SELECT id, deadline FROM local_rounds").fetchall()
+            (match,) = database.execute("SELECT id, deadline FROM local_rounds").fetchall()
             self.assertEqual(database.execute("SELECT COUNT(*) FROM global_cuju_entries").fetchone()[0], len(ids))
         web.clock = lambda: match["deadline"]
         game.publish_cuju_score(match["id"])
@@ -279,9 +314,12 @@ class CujuRoundRoutingTest(unittest.TestCase):
 
         def effects(client):
             """Read the visible role, buff ID and stable effect handle."""
-            return [(code, fields[1], fields.get(2), fields[3])
-                    for code, body in self.replies(client) if code in (11412, 11858)
-                    for fields in [dict(scalar_fields(body))]]
+            return [
+                (code, fields[1], fields.get(2), fields[3])
+                for code, body in self.replies(client)
+                if code in (11412, 11858)
+                for fields in [dict(scalar_fields(body))]
+            ]
 
         def cast(index, skill):
             """Use the target-free request observed from the skill panel."""
@@ -344,8 +382,10 @@ class CujuRoundRoutingTest(unittest.TestCase):
         for client in players:
             updates = received if client is scorer else self.replies(client)
             board = [dict(scalar_fields(body)) for opcode, body in updates if opcode == 13041]
-            self.assertEqual([(entry[1], entry[4], entry[6], entry[7]) for entry in board],
-                             [(role, int(role == ids[4]), 0, 1) for role in ids[3:]])
+            self.assertEqual(
+                [(entry[1], entry[4], entry[6], entry[7]) for entry in board],
+                [(role, int(role == ids[4]), 0, 1) for role in ids[3:]],
+            )
         for i in range(3):
             players[i].send(10449)
             self.assertEqual(dict(scalar_fields(dict(self.replies(players[i]))[10954]))[1], LOBBY)
@@ -375,8 +415,9 @@ class CujuRoundRoutingTest(unittest.TestCase):
         with closing(web.connect()) as database, database:
             for table in ("local_rounds", "local_round_members", "global_cuju_entries"):
                 self.assertEqual(database.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
-            self.assertEqual(database.execute("SELECT count(*) FROM global_roles WHERE scene_class = ?",
-                                              (LOBBY,)).fetchone()[0], 6)
+            self.assertEqual(
+                database.execute("SELECT count(*) FROM global_roles WHERE scene_class = ?", (LOBBY,)).fetchone()[0], 6
+            )
             database.execute("DROP TRIGGER reject_last")
         players[0].send(10120)
         for client in players:
@@ -395,14 +436,10 @@ class CujuRoundRoutingTest(unittest.TestCase):
             second_round = self.accept_ball_round(web, connected, "third", "fourth", roles)
             self.assertNotEqual(first_round, second_round)
 
-            self.signup(connected["local"]["client"], roles["local"], first_round,
-                        (roles["local"], roles["second"]))
-            self.signup(connected["second"]["client"], roles["second"], first_round,
-                        (roles["local"], roles["second"]))
-            self.signup(connected["third"]["client"], roles["third"], second_round,
-                        (roles["third"], roles["fourth"]))
-            self.signup(connected["fourth"]["client"], roles["fourth"], second_round,
-                        (roles["third"], roles["fourth"]))
+            self.signup(connected["local"]["client"], roles["local"], first_round, (roles["local"], roles["second"]))
+            self.signup(connected["second"]["client"], roles["second"], first_round, (roles["local"], roles["second"]))
+            self.signup(connected["third"]["client"], roles["third"], second_round, (roles["third"], roles["fourth"]))
+            self.signup(connected["fourth"]["client"], roles["fourth"], second_round, (roles["third"], roles["fourth"]))
 
             first = connected["local"]["client"]
             first.send(12890, integer(1, 911901) + b"".join(real(tag, 0.0) for tag in range(3, 13)))
@@ -410,7 +447,7 @@ class CujuRoundRoutingTest(unittest.TestCase):
             for account, position in (("second", 1), ("fourth", 0)):
                 status, state = request(web.server_port, "GET", "/world/round", connected[account]["token"])
                 self.assertEqual(status, 200)
-                match, = state["rounds"]
+                (match,) = state["rounds"]
                 self.assertEqual(match["ball"]["position"], position)
 
             outsider = connected["outsider"]["client"]
@@ -451,12 +488,20 @@ class CujuRoundRoutingTest(unittest.TestCase):
             self.assertTrue({10954, 13041, 10068}.isdisjoint(dict(self.replies(client))))
             self.assertEqual(game.role("local", roles["local"])["scene_class"], LOBBY)
             with closing(game.world.connect()) as database:
-                self.assertIsNone(database.execute(
-                    "SELECT round_id FROM global_cuju_entries WHERE character_id = ?", (roles["local"],),
-                ).fetchone())
+                self.assertIsNone(
+                    database.execute(
+                        "SELECT round_id FROM global_cuju_entries WHERE character_id = ?",
+                        (roles["local"],),
+                    ).fetchone()
+                )
 
-            status, state = request(web.server_port, "POST", "/world/round", connected["third"]["token"],
-                                    {"action": "leave", "round_id": second})
+            status, state = request(
+                web.server_port,
+                "POST",
+                "/world/round",
+                connected["third"]["token"],
+                {"action": "leave", "round_id": second},
+            )
             self.assertEqual(status, 200, state)
             players = (roles["local"], roles["second"])
             self.signup(client, roles["local"], first, players)

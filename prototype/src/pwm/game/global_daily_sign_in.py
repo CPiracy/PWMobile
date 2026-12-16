@@ -1,13 +1,12 @@
 """Authored Daily Sign-In calendars for the Global lab."""
 
-from dataclasses import dataclass
 import sqlite3
+from dataclasses import dataclass
 
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer
 from pwm.game.global_world_time import DAY_SECONDS, world_day
-
+from pwm.protocol.global_wire import integer
 
 OPEN_DAILY_SIGN_IN = 49
 CLAIM_DAILY_SIGN_IN = 11934
@@ -100,10 +99,13 @@ class DailySignIn:
         if self.starts_at is None:
             rows = database.execute("SELECT 1, 1 FROM global_first_daily_sign_in WHERE character_id = ?", (role_id,))
         else:
-            rows = database.execute("""
+            rows = database.execute(
+                """
                 SELECT day, COALESCE(claimed_on_day, day) FROM global_daily_sign_in_claims
                 WHERE character_id = ? AND starts_at = ?
-            """, (role_id, self.starts_at))
+            """,
+                (role_id, self.starts_at),
+            )
         return dict(rows)
 
     def can_claim(self, day, selected, claims, activity_points):
@@ -142,18 +144,40 @@ class DailySignIn:
         late = self.late_sign_in
         fields = []
         for index, reward in enumerate(self.rewards, FIRST_DAY):
-            fields.extend(((2, index), (3, SIGNED if index in claims else NOT_SIGNED),
-                           (5, 0), (6, 0), (7, reward.silver), (9, 0),
-                           (10, reward.item_id), (11, reward.quantity),
-                           (12, 0), (13, 0), (14, late.activity_points if late else 100)))
+            fields.extend(
+                (
+                    (2, index),
+                    (3, SIGNED if index in claims else NOT_SIGNED),
+                    (5, 0),
+                    (6, 0),
+                    (7, reward.silver),
+                    (9, 0),
+                    (10, reward.item_id),
+                    (11, reward.quantity),
+                    (12, 0),
+                    (13, 0),
+                    (14, late.activity_points if late else 100),
+                )
+            )
         display_day = min(max(day, FIRST_DAY), len(self.rewards))
         late_days = {claimed_on for reward_day, claimed_on in claims.items() if reward_day < claimed_on}
         selected = display_day
         if late and day == display_day and day in claims and day not in late_days and len(late_days) < late.limit:
             selected = next((index for index in range(FIRST_DAY, day) if index not in claims), display_day)
-        fields.extend(((15, display_day), (16, 1), (17, selected), (18, len(claims)), (19, int(day in claims)),
-                       (20, len(late_days)), (21, int(day in late_days)), (22, 1),
-                       (23, int(day == display_day)), (24, late.limit if late else 0)))
+        fields.extend(
+            (
+                (15, display_day),
+                (16, 1),
+                (17, selected),
+                (18, len(claims)),
+                (19, int(day in claims)),
+                (20, len(late_days)),
+                (21, int(day in late_days)),
+                (22, 1),
+                (23, int(day == display_day)),
+                (24, late.limit if late else 0),
+            )
+        )
         return b"".join(integer(tag, value) for tag, value in fields)
 
     def grant(self, database, role_id, bag, day, *, claimed_on, starting_silver):
@@ -187,10 +211,13 @@ class DailySignIn:
         if self.starts_at is None:
             mark = database.execute("INSERT INTO global_first_daily_sign_in (character_id) VALUES (?)", (role_id,))
         else:
-            mark = database.execute("""
+            mark = database.execute(
+                """
                 INSERT INTO global_daily_sign_in_claims (character_id, starts_at, day, claimed_on_day)
                 VALUES (?, ?, ?, ?)
-            """, (role_id, self.starts_at, day, claimed_on))
+            """,
+                (role_id, self.starts_at, day, claimed_on),
+            )
         if mark.rowcount != 1:
             raise sqlite3.IntegrityError("Daily sign-in claim marker was not inserted")
         return slots, balance
@@ -215,8 +242,11 @@ def parse_daily_sign_in(config, bag):
         if bag is None or FIRST_REWARD not in bag.items:
             raise ValueError("Daily sign-in requires item 807 in the authored Bag")
         return DailySignIn(None, (DailySignInReward(item_id=FIRST_REWARD, quantity=1),))
-    if (not isinstance(config, dict) or not {"starts_at", "rewards"} <= config.keys()
-            or config.keys() - {"starts_at", "rewards", "late_sign_in", "reset_with_world"}):
+    if (
+        not isinstance(config, dict)
+        or not {"starts_at", "rewards"} <= config.keys()
+        or config.keys() - {"starts_at", "rewards", "late_sign_in", "reset_with_world"}
+    ):
         raise ValueError("A daily sign-in calendar requires an explicit start and rewards")
     reset_with_world = config.get("reset_with_world", False)
     if type(reset_with_world) is not bool:
@@ -237,8 +267,11 @@ def parse_daily_sign_in(config, bag):
     late_sign_in = None
     if "late_sign_in" in config:
         settings = config["late_sign_in"]
-        if (not isinstance(settings, dict) or settings.keys() != {"activity_points", "limit"}
-                or not all(positive_item_integer(value) for value in settings.values())):
+        if (
+            not isinstance(settings, dict)
+            or settings.keys() != {"activity_points", "limit"}
+            or not all(positive_item_integer(value) for value in settings.values())
+        ):
             raise ValueError("Invalid Late Sign-in thresholds")
         late_sign_in = LateSignIn(**settings)
     return DailySignIn(start, tuple(entries), late_sign_in, reset_with_world)

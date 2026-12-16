@@ -1,15 +1,16 @@
 """Keep an authored Fate upgrade through a native shop repurchase."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as fixture
+import test_global_practice as practice_fixture
+from test_local_world import request
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_shop import BUYBACK_CAPACITY
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-import test_global_practice as practice_fixture
-from test_local_world import request
 
 
 class FateBuybackTest(unittest.TestCase):
@@ -28,15 +29,29 @@ class FateBuybackTest(unittest.TestCase):
         charm, dust = 70101, 70102
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
         bag = {"slots": 2, "items": {str(item): {"max_stack": 1, "bound": True} for item in (charm, dust)}}
-        shop = {"shop_id": 4, "scene_class": 11, "npc_data_id": 612, "radius": 2, "buyback": True,
-                "starting_balances": {"0": 100}, "offers": {
-                    str(index): {"item_id": item, "buy_currency": 0, "buy_price": 2, "sell_currency": 0, "sell_price": 1}
-                    for index, item in enumerate((charm, dust))}}
-        profile = {"slots": {"1": [charm], "2": [charm]}, "strength": 3, "resonance_strength": 5,
-                   "upgrade": {"item_id": dust, "quantity": 1, "strength": 7}}
+        shop = {
+            "shop_id": 4,
+            "scene_class": 11,
+            "npc_data_id": 612,
+            "radius": 2,
+            "buyback": True,
+            "starting_balances": {"0": 100},
+            "offers": {
+                str(index): {"item_id": item, "buy_currency": 0, "buy_price": 2, "sell_currency": 0, "sell_price": 1}
+                for index, item in enumerate((charm, dust))
+            },
+        }
+        profile = {
+            "slots": {"1": [charm], "2": [charm]},
+            "strength": 3,
+            "resonance_strength": 5,
+            "upgrade": {"item_id": dust, "quantity": 1, "strength": 7},
+        }
         factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile)
-        with self.serve(scene, bag=bag, shop=shop, game_factory=factory,
-                        starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        with self.serve(scene, bag=bag, shop=shop, game_factory=factory, starting_stats=fixture.LAB_STARTING_STATS) as (
+            web,
+            game,
+        ):
             token, ticket = self.ticket(web, fixture.TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -55,7 +70,7 @@ class FateBuybackTest(unittest.TestCase):
                 def backpack_item(packets):
                     """Read the backpack stack among the shop and wallet updates."""
                     updates = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 10408]
-                    stack, = [dict(scalar_fields(update[3])) for update in updates if update[1] == 0]
+                    (stack,) = [dict(scalar_fields(update[3])) for update in updates if update[1] == 0]
                     return stack
 
                 def purchase(offer):
@@ -80,13 +95,18 @@ class FateBuybackTest(unittest.TestCase):
 
                 def transfer_state(database, guid):
                     """Read the item locations, upgrade and silver affected by a transfer."""
-                    return tuple(database.execute("""
+                    return tuple(
+                        database.execute(
+                            """
                         SELECT
                             (SELECT slot FROM global_bag WHERE guid = :guid),
                             (SELECT slot FROM global_shop_buyback WHERE guid = :guid),
                             (SELECT rank FROM global_fate_item_upgrades WHERE guid = :guid),
                             (SELECT balance FROM global_wallet WHERE character_id = :role AND currency_type = 0)
-                    """, {"guid": guid, "role": role}).fetchone())
+                    """,
+                            {"guid": guid, "role": role},
+                        ).fetchone()
+                    )
 
                 def reject_transfer(opcode, payload, destination, guid):
                     """Skip the destination insert and require a silent rollback on the active socket."""
@@ -125,17 +145,24 @@ class FateBuybackTest(unittest.TestCase):
                 client.send(12393, repurchase)
                 self.assertNotIn(10408, dict(self.replies(client)))
                 with closing(web.connect()) as database:
-                    self.assertIsNone(database.execute(
-                        "SELECT rank FROM global_fate_item_upgrades WHERE guid = ?", (guid,),
-                    ).fetchone())
+                    self.assertIsNone(
+                        database.execute(
+                            "SELECT rank FROM global_fate_item_upgrades WHERE guid = ?",
+                            (guid,),
+                        ).fetchone()
+                    )
 
                 login_guid = buy_upgraded()["guid"]
                 sell(login_guid)
                 backpack_guid = buy_upgraded()["guid"]
                 with closing(web.connect()) as database:
-                    self.assertEqual(database.execute(
-                        "SELECT rank FROM global_fate_item_upgrades WHERE guid = ?", (login_guid,),
-                    ).fetchone()[0], 1)
+                    self.assertEqual(
+                        database.execute(
+                            "SELECT rank FROM global_fate_item_upgrades WHERE guid = ?",
+                            (login_guid,),
+                        ).fetchone()[0],
+                        1,
+                    )
 
             token, ticket = self.ticket(web, fixture.TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -150,9 +177,19 @@ class FateBuybackTest(unittest.TestCase):
                 equipped = fate()
                 self.assertEqual((equipped["upgraded"], equipped["strength_bonus"]), ([backpack_guid], 10))
                 with closing(web.connect()) as database:
-                    self.assertEqual(database.execute(
-                        "SELECT COUNT(*) FROM global_shop_buyback WHERE character_id = ?", (role,),
-                    ).fetchone()[0], 0)
-                    self.assertEqual([tuple(row) for row in database.execute(
-                        "SELECT guid, rank FROM global_fate_item_upgrades",
-                    )], [(backpack_guid, 1)])
+                    self.assertEqual(
+                        database.execute(
+                            "SELECT COUNT(*) FROM global_shop_buyback WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()[0],
+                        0,
+                    )
+                    self.assertEqual(
+                        [
+                            tuple(row)
+                            for row in database.execute(
+                                "SELECT guid, rank FROM global_fate_item_upgrades",
+                            )
+                        ],
+                        [(backpack_guid, 1)],
+                    )

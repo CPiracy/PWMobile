@@ -2,7 +2,6 @@
 
 from pwm.protocol.global_wire import integer, scalar_fields
 
-
 SET_CHAT_FRAME = 11124
 SYNC_CHAT_FRAME = 10767
 OPEN_CHAT_FRAME = 396
@@ -71,8 +70,9 @@ def load_chat_frame(database, role_id, now):
     Returns:
         The effective style and the expiry, 0 for locked or -2 for expired.
     """
-    row = database.execute("SELECT style, expires_at FROM global_chat_frames WHERE character_id = ?",
-                           (role_id,)).fetchone()
+    row = database.execute(
+        "SELECT style, expires_at FROM global_chat_frames WHERE character_id = ?", (role_id,)
+    ).fetchone()
     if row is None:
         return DEFAULT_STYLE, 0
     style, expires = row
@@ -91,11 +91,14 @@ def grant_chat_frame(database, role_id, now):
         The expiry in Unix seconds or None if no entitlement changed.
     """
     expires = now + FRAME_SECONDS
-    grant = database.execute("""
+    grant = database.execute(
+        """
         INSERT INTO global_chat_frames (character_id, expires_at, style) VALUES (?, ?, ?)
         ON CONFLICT (character_id) DO UPDATE SET expires_at = excluded.expires_at, style = excluded.style
         WHERE global_chat_frames.expires_at <= ?
-    """, (role_id, expires, DEFAULT_STYLE, now))
+    """,
+        (role_id, expires, DEFAULT_STYLE, now),
+    )
     return expires if grant.rowcount == 1 else None
 
 
@@ -116,5 +119,7 @@ def select_chat_frame(database, role_id, style, now):
         return False
     if expires == 0:
         return True
-    return database.execute("UPDATE global_chat_frames SET style = ? WHERE character_id = ?",
-                            (style, role_id)).rowcount == 1
+    return (
+        database.execute("UPDATE global_chat_frames SET style = ? WHERE character_id = ?", (style, role_id)).rowcount
+        == 1
+    )

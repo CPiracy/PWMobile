@@ -1,15 +1,16 @@
 """Verify Quick Deposit categories and inventory moves over the local TCP protocol."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as fixture
+from protocol.examples import example_body
 
 from pwm.game.global_depot import DepotProfile, load_depot
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import item_message, load_bag
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_global_game as fixture
 
 
 class QuickDepotTcpTest(unittest.TestCase):
@@ -28,10 +29,18 @@ class QuickDepotTcpTest(unittest.TestCase):
         selected_item, other_item = 11002, 6000
         banker = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         scene = Scene(6, (186.93, 300.01, 182.04), npcs=(banker,))
-        bag = {"slots": 2, "items": {str(item): {"max_stack": 99, "bound": True}
-                                    for item in (selected_item, other_item)}}
-        depot = DepotProfile(2, frozenset({selected_item, other_item}), {3419: 2},
-                             {1: 1, 2: 1}, {selected_item: 2}, frozenset({selected_item}))
+        bag = {
+            "slots": 2,
+            "items": {str(item): {"max_stack": 99, "bound": True} for item in (selected_item, other_item)},
+        }
+        depot = DepotProfile(
+            2,
+            frozenset({selected_item, other_item}),
+            {3419: 2},
+            {1: 1, 2: 1},
+            {selected_item: 2},
+            frozenset({selected_item}),
+        )
         factory = partial(GlobalGameServer, depot=depot)
 
         def acknowledge(client, backpack):

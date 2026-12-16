@@ -8,7 +8,6 @@ from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, 
 from pwm.game.global_star_shift import StarShift
 from pwm.protocol.global_wire import blob, integer, scalar_fields
 
-
 UPGRADE_SLOT = 12411
 UPGRADE_RESULT = 10444
 PLANET_INFO = 11138
@@ -33,8 +32,9 @@ def initialize_slots(database):
     database.execute(SLOT_SCHEMA)
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_constellation_slots)")}
     if "rank" not in columns:
-        database.execute("ALTER TABLE global_constellation_slots "
-                         "ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank > 0)")
+        database.execute(
+            "ALTER TABLE global_constellation_slots ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank > 0)"
+        )
 
 
 @dataclass(frozen=True)
@@ -72,18 +72,25 @@ class Constellation:
         """
         if config is None:
             return None
-        if (bag is None or not isinstance(config, dict)
-                or config.keys() - {"star_shift"} != {"planet_id", "minimum_level", "slots"}
-                or not all(positive_item_integer(config[field]) for field in ("planet_id", "minimum_level"))
-                or not isinstance(config["slots"], list) or not config["slots"]):
+        if (
+            bag is None
+            or not isinstance(config, dict)
+            or config.keys() - {"star_shift"} != {"planet_id", "minimum_level", "slots"}
+            or not all(positive_item_integer(config[field]) for field in ("planet_id", "minimum_level"))
+            or not isinstance(config["slots"], list)
+            or not config["slots"]
+        ):
             raise ValueError("Constellation requires a backpack, a planet, a minimum level and an ordered slot list")
         slots = {}
         previous_slot = None
         for row in config["slots"]:
-            if (not isinstance(row, dict)
-                    or row.keys() - {"max_rank", "previous_min_rank", "silver_cost"} != {"slot_id", "item_id", "quantity"}
-                    or not all(positive_item_integer(value) for key, value in row.items() if key != "silver_cost")
-                    or row["item_id"] not in bag.items or row["slot_id"] in slots):
+            if (
+                not isinstance(row, dict)
+                or row.keys() - {"max_rank", "previous_min_rank", "silver_cost"} != {"slot_id", "item_id", "quantity"}
+                or not all(positive_item_integer(value) for key, value in row.items() if key != "silver_cost")
+                or row["item_id"] not in bag.items
+                or row["slot_id"] in slots
+            ):
                 raise ValueError("Constellation slots need distinct IDs and quantities of configured Bag items")
             maximum = row.get("max_rank", 1)
             if maximum not in (1, 2) or (previous_slot is None and "previous_min_rank" in row):
@@ -91,11 +98,13 @@ class Constellation:
             silver_cost = row.get("silver_cost", 0)
             if type(silver_cost) is not int or not 0 <= silver_cost <= MAX_BALANCE:
                 raise ValueError("Constellation silver cost must be a nonnegative wallet amount")
-            slots[row["slot_id"]] = Slot(row["item_id"], row["quantity"], previous_slot,
-                                         maximum, row.get("previous_min_rank", 1), silver_cost)
+            slots[row["slot_id"]] = Slot(
+                row["item_id"], row["quantity"], previous_slot, maximum, row.get("previous_min_rank", 1), silver_cost
+            )
             previous_slot = row["slot_id"]
-        return cls(config["planet_id"], config["minimum_level"], slots,
-                   StarShift.parse(config.get("star_shift"), slots, bag))
+        return cls(
+            config["planet_id"], config["minimum_level"], slots, StarShift.parse(config.get("star_shift"), slots, bag)
+        )
 
     def slot_ranks(self, database, role_id):
         """Read the selected role's committed ranks for this planet.
@@ -106,9 +115,14 @@ class Constellation:
         Returns:
             A mapping from upgraded slot IDs to their stored ranks.
         """
-        return dict(database.execute("""
+        return dict(
+            database.execute(
+                """
             SELECT slot_id, rank FROM global_constellation_slots WHERE character_id = ? AND planet_id = ?
-        """, (role_id, self.planet_id)))
+        """,
+                (role_id, self.planet_id),
+            )
+        )
 
     def unlocked(self, level, slot_id, ranks):
         """Check the minimum role level and the preceding slot's required rank.
@@ -177,10 +191,13 @@ class Constellation:
         if silver is not None:
             save_wallet_balance(database, role_id, SILVER_COIN, silver)
 
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_constellation_slots (character_id, planet_id, slot_id, rank) VALUES (?, ?, ?, ?)
             ON CONFLICT(character_id, planet_id, slot_id) DO UPDATE SET rank = excluded.rank
-        """, (role_id, self.planet_id, slot_id, rank))
+        """,
+            (role_id, self.planet_id, slot_id, rank),
+        )
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the validated Constellation upgrade")
         ranks[slot_id] = rank

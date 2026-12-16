@@ -2,9 +2,8 @@
 
 from sqlite3 import IntegrityError
 
-from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.local_rules import require
-
+from pwm.protocol.global_wire import integer, scalar_fields
 
 SYNC_TITLE_INFO = 11489
 UPDATE_TITLE = 12951
@@ -48,18 +47,31 @@ def parse_title_luck_bonuses(profile, maximum):
         raise ValueError("Title luck bonuses require a JSON object")
     bonuses = {}
     for key, bonus in profile.items():
-        if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or key.startswith("0")
-                or len(key) > 10 or int(key) > maximum or type(bonus) is not int or not 1 <= bonus <= maximum):
+        if (
+            not isinstance(key, str)
+            or not key.isascii()
+            or not key.isdecimal()
+            or key.startswith("0")
+            or len(key) > 10
+            or int(key) > maximum
+            or type(bonus) is not int
+            or not 1 <= bonus <= maximum
+        ):
             raise ValueError("Invalid title ID or luck bonus")
         bonuses[int(key)] = bonus
     return bonuses
 
 
 def award_title(database, role_id, title_id, acquired_at):
-    return bool(database.execute("""
+    return bool(
+        database.execute(
+            """
         INSERT INTO global_role_titles (character_id, title_id, acquired_at) VALUES (?, ?, ?)
         ON CONFLICT (character_id, title_id) DO NOTHING
-    """, (role_id, title_id, acquired_at)).rowcount)
+    """,
+            (role_id, title_id, acquired_at),
+        ).rowcount
+    )
 
 
 def title_update(title_id, acquired_at):
@@ -71,10 +83,13 @@ def current_title(role_id, title_id):
 
 
 def load_titles(database, role_id):
-    return database.execute("""
+    return database.execute(
+        """
         SELECT title_id, acquired_at FROM global_role_titles
         WHERE character_id = ? ORDER BY acquisition_id
-    """, (role_id,)).fetchall()
+    """,
+        (role_id,),
+    ).fetchall()
 
 
 def selected_title(database, role_id, titles=()):
@@ -137,23 +152,32 @@ def title_state(database, account_id, role_id, body):
         RuleError: The role, selection or title cannot be used.
         IntegrityError: The display choice could not be saved.
     """
-    owned = database.execute("""
+    owned = database.execute(
+        """
         SELECT 1 FROM characters JOIN global_roles ON global_roles.character_id = characters.id
         WHERE characters.id = ? AND account_id = ?
-    """, (role_id, account_id)).fetchone()
+    """,
+        (role_id, account_id),
+    ).fetchone()
     require(owned is not None, "character_not_found", 404)
     titles = load_titles(database, role_id)
     old_title = selected_title(database, role_id, titles)
     if body is None:
         return {"active_title": old_title or None, "titles": [dict(row) for row in titles]}, False
     title_id = body.get("title_id")
-    require(body.keys() == {"title_id"} and (title_id is None or (type(title_id) is int and title_id > 0)),
-            "invalid_title_selection", 400)
+    require(
+        body.keys() == {"title_id"} and (title_id is None or (type(title_id) is int and title_id > 0)),
+        "invalid_title_selection",
+        400,
+    )
     require(title_id is None or any(row["title_id"] == title_id for row in titles), "title_not_owned")
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO lab_title_selection (character_id, title_id) VALUES (?, ?)
         ON CONFLICT (character_id) DO UPDATE SET title_id = excluded.title_id
-    """, (role_id, title_id or 0))
+    """,
+        (role_id, title_id or 0),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save title selection")
     return {"active_title": title_id, "titles": [dict(row) for row in titles]}, (old_title or None) != title_id

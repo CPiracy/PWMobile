@@ -21,8 +21,12 @@ class LootReachabilityTest(unittest.TestCase):
 
         self.assertEqual(
             [(row["item_id"], row["name"], row["status"]) for row in report],
-            [(10, "Copper ore", "reachable"), (20, "Copper ingot", "reachable"),
-             (30, "Guild seal", "reachable"), (40, "Etched blade", "reachable")],
+            [
+                (10, "Copper ore", "reachable"),
+                (20, "Copper ingot", "reachable"),
+                (30, "Guild seal", "reachable"),
+                (40, "Etched blade", "reachable"),
+            ],
         )
         for name in ("Mine contract", "Smelter", "Market vendor", "Guild quartermaster"):
             self.assertIn(name, report[-1]["reason"])

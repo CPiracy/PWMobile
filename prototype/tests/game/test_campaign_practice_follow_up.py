@@ -3,12 +3,13 @@
 import struct
 import unittest
 
-from pwm.game.global_game import Scene, SceneNpc
-from pwm.game.global_missions import ACCEPTED, COMPLETED, WAIT_ENTER_COPY_SCENE
-from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game.navigation import PoleGrid
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+
+from pwm.game.global_game import Scene, SceneNpc
+from pwm.game.global_missions import ACCEPTED, COMPLETED, WAIT_ENTER_COPY_SCENE
+from pwm.game.navigation import PoleGrid
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class CampaignPracticeFollowUpTest(unittest.TestCase):
@@ -30,34 +31,58 @@ class CampaignPracticeFollowUpTest(unittest.TestCase):
         practice, introduction, follow_up = 713, 916, 257
         floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + floor * 2)
-        source = Scene(fixture.LAB_QUEST["scene_class"], (0.25, 2.5, 0.25),
-                       ground=ground, require_ground_contact=True)
+        source = Scene(fixture.LAB_QUEST["scene_class"], (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
         copy_id, target, skill = 9015, 9016, 9017
         spawn = (0.75, 2.5, 0.25)
-        trial = Scene(copy_id, spawn, exit_to=source.class_id, ground=ground,
-                      require_ground_contact=True, npcs=(SceneNpc(target, 9018, spawn, 1, 1),))
+        trial = Scene(
+            copy_id,
+            spawn,
+            exit_to=source.class_id,
+            ground=ground,
+            require_ground_contact=True,
+            npcs=(SceneNpc(target, 9018, spawn, 1, 1),),
+        )
         ready = {"complete_on_accept": True}
         guide = dict(fixture.LAB_QUEST["npc"], position=list(source.spawn))
         missions = [
-            dict(fixture.LAB_QUEST, mission_id=practice, npc=guide, action={"copy_scene": {
-                "scene_class": copy_id, "min_level": 1, "profession": 4,
-                "excluded_missions": [], "defeat_targets": [target],
-            }}),
-            dict(fixture.LAB_QUEST, mission_id=introduction, prerequisite_id=None,
-                 npc=guide, action=ready, auto_accept_next=follow_up),
+            dict(
+                fixture.LAB_QUEST,
+                mission_id=practice,
+                npc=guide,
+                action={
+                    "copy_scene": {
+                        "scene_class": copy_id,
+                        "min_level": 1,
+                        "profession": 4,
+                        "excluded_missions": [],
+                        "defeat_targets": [target],
+                    }
+                },
+            ),
+            dict(
+                fixture.LAB_QUEST,
+                mission_id=introduction,
+                prerequisite_id=None,
+                npc=guide,
+                action=ready,
+                auto_accept_next=follow_up,
+            ),
             dict(fixture.LAB_QUEST, mission_id=follow_up, npc=None, turn_in_npc=guide, action=ready),
         ]
         combat = {
-            "attacks": [{"profession": 4, "skill_id": skill, "min_level": 1,
-                         "damage": 10, "radius": 2.5, "cooldown_ms": 1000}],
-            "targets": [{"scene_class": copy_id, "server_id": target, "hp": 10,
-                         "requires_mission": practice}],
+            "attacks": [
+                {"profession": 4, "skill_id": skill, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": copy_id, "server_id": target, "hp": 10, "requires_mission": practice}],
         }
-        options = dict(extra_scenes=(trial,), quest=missions, combat=combat,
-                       starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS)
+        options = dict(
+            extra_scenes=(trial,), quest=missions, combat=combat, starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS
+        )
 
-        with (self.serve(source, **options) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(source, **options) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             role = self.create(client, "PracticeFollowUp", profession=4)
             self.read_scene(client, role, class_id=source.class_id)
@@ -93,19 +118,27 @@ class CampaignPracticeFollowUpTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11827), {1: introduction, 2: 0, 3: stage})
 
             client.send(12895, integer(1, introduction))
-            outcome = [(opcode, dict(scalar_fields(body))) for opcode, body in self.replies(client)
-                       if opcode in (10482, 11827, 12550)]
+            outcome = [
+                (opcode, dict(scalar_fields(body)))
+                for opcode, body in self.replies(client)
+                if opcode in (10482, 11827, 12550)
+            ]
             self.assertEqual([opcode for opcode, _ in outcome], [10482, 11827, 11827, 12550])
             self.assert_mission_entry(outcome[0][1][1], follow_up, ACCEPTED)
             self.assertEqual(outcome[0][1][2], 1)
-            self.assertEqual([fields for _, fields in outcome[1:]], [
-                {1: follow_up, 2: 0, 3: ACCEPTED},
-                {1: follow_up, 2: 0, 3: COMPLETED},
-                {1: introduction, 2: 1},
-            ])
+            self.assertEqual(
+                [fields for _, fields in outcome[1:]],
+                [
+                    {1: follow_up, 2: 0, 3: ACCEPTED},
+                    {1: follow_up, 2: 0, 3: COMPLETED},
+                    {1: introduction, 2: 1},
+                ],
+            )
 
-        with (self.serve(source, **options) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(source, **options) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.take(client, 12354)

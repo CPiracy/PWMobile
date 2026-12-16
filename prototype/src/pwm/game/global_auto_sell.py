@@ -5,7 +5,6 @@ import sqlite3
 
 from pwm.protocol.global_wire import integer, scalar_fields
 
-
 SELECT = 12453
 SAVE = 10239
 SELECTED = 11915
@@ -23,16 +22,21 @@ SCHEMA = """
 
 def selections(database, role_id):
     """Load each configured destination with its own switch and ordered item IDs."""
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT shop, enabled, item_ids FROM global_auto_sell WHERE character_id=? ORDER BY shop
-    """, (role_id,))
+    """,
+        (role_id,),
+    )
     return {shop: (enabled, json.loads(ids)) for shop, enabled, ids in rows}
 
 
 def settings(database, role_id):
     """Return one complete settings update for each store configured by the role."""
-    return {shop: integer(1, shop) + b"".join(integer(2, key) for key in ids) + integer(3, enabled)
-            for shop, (enabled, ids) in selections(database, role_id).items()}
+    return {
+        shop: integer(1, shop) + b"".join(integer(2, key) for key in ids) + integer(3, enabled)
+        for shop, (enabled, ids) in selections(database, role_id).items()
+    }
 
 
 def update(database, role_id, message, payload):
@@ -49,10 +53,13 @@ def update(database, role_id, message, payload):
     if message == SELECT:
         if len(values) != 1 or values[0] not in (0, 1):
             return None
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_auto_sell (character_id, shop, enabled) VALUES (?, ?, ?)
             ON CONFLICT (character_id, shop) DO UPDATE SET enabled = excluded.enabled
-        """, (role_id, shop, values[0]))
+        """,
+            (role_id, shop, values[0]),
+        )
     elif message == SAVE:
         if len(set(values)) != len(values) or any(not 0 < key < 2**31 for key in values):
             return None
@@ -61,15 +68,21 @@ def update(database, role_id, message, payload):
         moved = set(previous).intersection(values)
         if moved:
             remaining = [key for key in previous if key not in moved]
-            changed = database.execute("""
+            changed = database.execute(
+                """
                 UPDATE global_auto_sell SET item_ids=? WHERE character_id=? AND shop=?
-            """, (json.dumps(remaining), role_id, other))
+            """,
+                (json.dumps(remaining), role_id, other),
+            )
             if changed.rowcount != 1:
                 raise sqlite3.IntegrityError("Previous auto-sale destination was not cleared")
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_auto_sell (character_id, shop, item_ids) VALUES (?, ?, ?)
             ON CONFLICT (character_id, shop) DO UPDATE SET item_ids = excluded.item_ids
-        """, (role_id, shop, json.dumps(values)))
+        """,
+            (role_id, shop, json.dumps(values)),
+        )
     else:
         return None
     if saved.rowcount != 1:

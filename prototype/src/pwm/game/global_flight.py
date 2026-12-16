@@ -1,13 +1,12 @@
 """Author-owned flight rules for the local TCP practice scene."""
 
+import struct
 from dataclasses import dataclass
 from math import ceil, dist, isfinite
 from sqlite3 import IntegrityError
-import struct
 
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.protocol.global_wire import integer, real, scalar_fields
-
 
 TAKEOFF = 10285
 LAND = 10944
@@ -69,10 +68,13 @@ class PracticeFlight:
             ValueError: The profile contains invalid or unsupported values.
         """
         required = {"aircraft_id", "profession"}
-        if (not isinstance(profile, dict)
-                or not required <= profile.keys() <= required | {"fast_step_limit", "tutorial_reward"}
-                or not positive_item_integer(profile["aircraft_id"])
-                or type(profile["profession"]) is not int or profile["profession"] < 0):
+        if (
+            not isinstance(profile, dict)
+            or not required <= profile.keys() <= required | {"fast_step_limit", "tutorial_reward"}
+            or not positive_item_integer(profile["aircraft_id"])
+            or type(profile["profession"]) is not int
+            or profile["profession"] < 0
+        ):
             raise ValueError("Practice flight requires an aircraft ID and eligible profession")
         if "fast_step_limit" in profile:
             step = profile["fast_step_limit"]
@@ -81,10 +83,14 @@ class PracticeFlight:
         if "tutorial_reward" in profile:
             reward = profile["tutorial_reward"]
             required_reward = {"mission_id", "item_id"}
-            if (not isinstance(reward, dict)
-                    or not required_reward <= reward.keys() <= required_reward | {"fashion_base_id"}
-                    or not all(map(positive_item_integer, reward.values()))):
-                raise ValueError("Flight tutorial requires a completed mission, reward item and optional FashionBase ID")
+            if (
+                not isinstance(reward, dict)
+                or not required_reward <= reward.keys() <= required_reward | {"fashion_base_id"}
+                or not all(map(positive_item_integer, reward.values()))
+            ):
+                raise ValueError(
+                    "Flight tutorial requires a completed mission, reward item and optional FashionBase ID"
+                )
             profile = profile | {"tutorial_reward": FlightTutorialReward(**reward)}
         return cls(**profile)
 
@@ -99,9 +105,13 @@ def flight_tutorial_claimed(database, role_id):
     Returns:
         Whether the claim committed.
     """
-    return database.execute(
-        "SELECT 1 FROM global_flight_tutorial_claims WHERE character_id = ?", (role_id,),
-    ).fetchone() is not None
+    return (
+        database.execute(
+            "SELECT 1 FROM global_flight_tutorial_claims WHERE character_id = ?",
+            (role_id,),
+        ).fetchone()
+        is not None
+    )
 
 
 def flight_reward_allows_aircraft(database, role_id, reward):
@@ -117,9 +127,15 @@ def flight_reward_allows_aircraft(database, role_id, reward):
     """
     if reward.fashion_base_id is None:
         return flight_tutorial_claimed(database, role_id)
-    return database.execute("""
+    return (
+        database.execute(
+            """
         SELECT 1 FROM global_flight_wardrobe WHERE character_id = ? AND fashion_base_id = ?
-    """, (role_id, reward.fashion_base_id)).fetchone() is not None
+    """,
+            (role_id, reward.fashion_base_id),
+        ).fetchone()
+        is not None
+    )
 
 
 def register_flight_fashion(database, role_id, fashion_base_id):
@@ -133,10 +149,16 @@ def register_flight_fashion(database, role_id, fashion_base_id):
     Returns:
         Whether a new appearance was registered.
     """
-    return database.execute("""
+    return (
+        database.execute(
+            """
         INSERT INTO global_flight_wardrobe (character_id, fashion_base_id) VALUES (?, ?)
         ON CONFLICT (character_id, fashion_base_id) DO NOTHING
-    """, (role_id, fashion_base_id)).rowcount == 1
+    """,
+            (role_id, fashion_base_id),
+        ).rowcount
+        == 1
+    )
 
 
 def load_flight_fashions(database, role_id):
@@ -149,9 +171,15 @@ def load_flight_fashions(database, role_id):
     Returns:
         Owned FashionBase IDs in stable order.
     """
-    return tuple(row[0] for row in database.execute("""
+    return tuple(
+        row[0]
+        for row in database.execute(
+            """
         SELECT fashion_base_id FROM global_flight_wardrobe WHERE character_id = ? ORDER BY fashion_base_id
-    """, (role_id,)))
+    """,
+            (role_id,),
+        )
+    )
 
 
 def save_flight_tutorial_reward(database, role_id, bag, reward):
@@ -174,9 +202,13 @@ def save_flight_tutorial_reward(database, role_id, bag, reward):
     slots = add_items(database, role_id, bag, reward.item_id, 1)
     if slots is None:
         return None
-    if database.execute(
-        "INSERT INTO global_flight_tutorial_claims (character_id) VALUES (?)", (role_id,),
-    ).rowcount != 1:
+    if (
+        database.execute(
+            "INSERT INTO global_flight_tutorial_claims (character_id) VALUES (?)",
+            (role_id,),
+        ).rowcount
+        != 1
+    ):
         raise IntegrityError("Could not save the flight tutorial claim")
     return slots
 
@@ -229,9 +261,12 @@ def flight_data(role_id, flying, position, aircraft):
     Returns:
         The serialized 10721 flight state payload.
     """
-    return (integer(1, role_id) + integer(2, flying)
-            + b"".join(real(tag, value) for tag, value in enumerate(position, 3))
-            + integer(6, aircraft if flying else -1))
+    return (
+        integer(1, role_id)
+        + integer(2, flying)
+        + b"".join(real(tag, value) for tag, value in enumerate(position, 3))
+        + integer(6, aircraft if flying else -1)
+    )
 
 
 def fast_flight_request(payload):
@@ -254,9 +289,12 @@ def fast_flight_request(payload):
 
 
 def flight_state(database, role_id):
-    return database.execute("""
+    return database.execute(
+        """
         SELECT scene_class, aircraft_id FROM global_practice_flights WHERE character_id = ?
-    """, (role_id,)).fetchone()
+    """,
+        (role_id,),
+    ).fetchone()
 
 
 def practice_surface(ground, position):
@@ -265,7 +303,7 @@ def practice_surface(ground, position):
     heights = set(ground.surfaces_at(x, z))
     if len(heights) != 1:
         return None
-    height, = heights
+    (height,) = heights
     try:
         return ground.resolve_entry((x, height, z))
     except ValueError:
@@ -304,5 +342,7 @@ def practice_air_move(ground, start, end, *, step_limit=AIR_STEP_LIMIT):
     if distance > step_limit:
         return False
     steps = max(8, ceil(distance * 4))
-    return all(practice_air_position(ground, tuple(a + (b - a) * step / steps for a, b in zip(start, end)))
-               for step in range(1, steps + 1))
+    return all(
+        practice_air_position(ground, tuple(a + (b - a) * step / steps for a, b in zip(start, end)))
+        for step in range(1, steps + 1)
+    )

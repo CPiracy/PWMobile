@@ -1,13 +1,14 @@
 """Exercise multiple independently owned practice pets across storage upgrades."""
 
-from contextlib import closing
-from functools import partial
 import sqlite3
 import unittest
+from contextlib import closing
+from functools import partial
 
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 import test_global_game as fixture
 from test_global_game import TEST_KEY, integer, position, scalar_fields
+
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 
 
 class PracticeRosterTest(unittest.TestCase):
@@ -24,12 +25,17 @@ class PracticeRosterTest(unittest.TestCase):
         spawn = (6.0, 3.0, 15.0)
 
         def habitat(species, name):
-            return Scene(9000 + species, spawn, npcs=(SceneNpc(88, species, spawn, 1, 0),),
-                         practice_pet={"role_id": 1, "data_id": species, "name": name, "tame_target_id": 88})
+            return Scene(
+                9000 + species,
+                spawn,
+                npcs=(SceneNpc(88, species, spawn, 1, 0),),
+                practice_pet={"role_id": 1, "data_id": species, "name": name, "tame_target_id": 88},
+            )
 
         first, second = habitat(73, "Basil"), habitat(51, "Moss")
-        serve = partial(self.serve, first, extra_scenes=(second,),
-                        game_factory=partial(GlobalGameServer, scene_players=True))
+        serve = partial(
+            self.serve, first, extra_scenes=(second,), game_factory=partial(GlobalGameServer, scene_players=True)
+        )
 
         def enter(client, active):
             self.take(client, 10003)
@@ -71,8 +77,10 @@ class PracticeRosterTest(unittest.TestCase):
             self.assertTrue(game.grant_practice_tame("local", second.practice_pet))
             self.assertFalse(game.grant_practice_tame("local", first.practice_pet))
             game.create_role("second", "Watcher", {2: 0, 3: 1}, ())
-            with (self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
-                  self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as watcher):
+            with (
+                self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+                self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as watcher,
+            ):
                 guid = enter(client, 1)
                 self.take(watcher, 10003)
                 watcher.send(11271, integer(1, 2))
@@ -97,9 +105,15 @@ class PracticeRosterTest(unittest.TestCase):
                     client.send(13022, integer(1, guid))
                     self.flush_commands(client)
                     self.flush_commands(watcher)
-                    self.assertEqual([row[0] for row in database.execute(
-                        "SELECT pet_guid FROM global_practice_tames WHERE battle_selected = 1"
-                    )], [1])
+                    self.assertEqual(
+                        [
+                            row[0]
+                            for row in database.execute(
+                                "SELECT pet_guid FROM global_practice_tames WHERE battle_selected = 1"
+                            )
+                        ],
+                        [1],
+                    )
                     database.execute("DROP TRIGGER reject_selection")
                 client.send(13022, integer(1, guid))
                 self.assertEqual(self.take(client, 12044), {1: guid})

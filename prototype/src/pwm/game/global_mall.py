@@ -8,7 +8,6 @@ from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, YUANBAO, Trade, configured_id, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import scalar_fields
 
-
 MALL_BUY = 10148
 SERVER_UTC_OFFSET = 8 * 60 * 60
 DATE_FORMAT = "%Y%m%d%H%M%S"
@@ -75,8 +74,10 @@ def parse_mall(config, bag):
         if not isinstance(entry, dict) or entry.keys() != MallOffer.__dataclass_fields__.keys():
             raise ValueError("Each Mall offer requires an item, stack size, prices and sale dates")
         offer = MallOffer(**entry)
-        if (not all(positive_item_integer(n) for n in (offer.item_id, offer.stack, offer.price, offer.discount))
-                or offer.item_id not in bag.items):
+        if (
+            not all(positive_item_integer(n) for n in (offer.item_id, offer.stack, offer.price, offer.discount))
+            or offer.item_id not in bag.items
+        ):
             raise ValueError("Invalid Mall item, stack size or price")
         for start, end in ((offer.sell_start, offer.sell_end), (offer.sale_start, offer.sale_end)):
             for date in (start, end):

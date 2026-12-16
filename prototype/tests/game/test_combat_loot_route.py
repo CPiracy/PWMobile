@@ -1,18 +1,19 @@
 """Exercise one contested outdoor encounter and its ground loot over TCP."""
 
+import struct
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from functools import partial
-import struct
 from threading import Barrier
-import unittest
 from unittest.mock import patch
+
+import test_global_game as fixture
+import test_global_practice as practice_fixture
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-import test_global_practice as practice_fixture
 
 
 class CombatLootRouteTest(unittest.TestCase):
@@ -29,18 +30,36 @@ class CombatLootRouteTest(unittest.TestCase):
     def test_contested_final_hit_creates_one_loot_object_and_restores_both_awards(self):
         scene_id, actor, template, skill, item = range(9300, 9305)
         position = (1, 0, 0)
-        scene = Scene(scene_id, (0, 0, 0), npcs=(SceneNpc(actor, template, position, 1, 2),),
-                      party_ground_loot=True, share_experience=True)
+        scene = Scene(
+            scene_id,
+            (0, 0, 0),
+            npcs=(SceneNpc(actor, template, position, 1, 2),),
+            party_ground_loot=True,
+            share_experience=True,
+        )
         combat = {
-            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
-            "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 7,
-                         "experience": 7, "shared_respawn_ms": 60_000,
-                         "victory_drop": {"item_id": item, "quantity": 2}}],
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 3, "radius": 2.5, "cooldown_ms": 1000}
+            ],
+            "targets": [
+                {
+                    "scene_class": scene_id,
+                    "server_id": actor,
+                    "hp": 7,
+                    "experience": 7,
+                    "shared_respawn_ms": 60_000,
+                    "victory_drop": {"item_id": item, "quantity": 2},
+                }
+            ],
         }
-        serve = partial(self.serve, scene, combat=combat, starting_stats=fixture.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, scene_players=True),
-                        bag=BagProfile(2, {item: BagItem(10, False, pickup_bound=True)}))
+        serve = partial(
+            self.serve,
+            scene,
+            combat=combat,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+            bag=BagProfile(2, {item: BagItem(10, False, pickup_bound=True)}),
+        )
         keys = (fixture.TEST_KEY, fixture.OTHER_KEY)
         attack = integer(1, skill) + integer(2, actor)
         now = 100
@@ -82,8 +101,12 @@ class CombatLootRouteTest(unittest.TestCase):
             attributes = responses(packets, 12432)
             self.assertEqual([fields[9] for fields in attributes if fields.get(1) == role and 9 in fields], [expected])
 
-        with (patch("pwm.api.local_world.time", lambda: now), patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
-              serve() as (web, game), ExitStack() as stack):
+        with (
+            patch("pwm.api.local_world.time", lambda: now),
+            patch("pwm.game.global_game.time_ns", lambda: now * 1_000_000_000),
+            serve() as (web, game),
+            ExitStack() as stack,
+        ):
             players = enter(stack, keys)
             roles, clients = zip(*players, strict=True)
             for client in clients:
@@ -120,12 +143,12 @@ class CombatLootRouteTest(unittest.TestCase):
                 packets[index] = through(client, markers, packets[index]) + self.replies(client)
                 self.assertEqual(responses(packets[index], 11468), [{1: experience[role]}])
             self.assertNotIn(11292, dict(packets[1]))
-            drop, = responses(packets[0], 11292)
+            (drop,) = responses(packets[0], 11292)
             drop_id = drop[1]
             self.assertEqual((drop[2], drop[3], drop[7], drop[8]), (owner, item, 1, 2))
             self.assertEqual(tuple(struct.unpack("<f", drop[field])[0] for field in (4, 5, 6)), position)
 
-        with (patch("pwm.api.local_world.time", lambda: now), serve() as (web, game), ExitStack() as stack):
+        with patch("pwm.api.local_world.time", lambda: now), serve() as (web, game), ExitStack() as stack:
             now += 1
             players = enter(stack, keys, roles)
             for role, client in players:
@@ -142,12 +165,12 @@ class CombatLootRouteTest(unittest.TestCase):
             self.assertNotIn(10408, dict(denied))
             picked = self.replies(client_by_role[owner])
             self.assertEqual(responses(picked, 12749), [{1: drop_id, 2: 0}])
-            update, = responses(picked, 10408)
+            (update,) = responses(picked, 10408)
             stack_item = dict(scalar_fields(update[3]))
             self.assertGreater(stack_item.pop(2), 0)
             self.assertEqual(stack_item, {1: item, 3: 1, 4: 2})
 
-        with (patch("pwm.api.local_world.time", lambda: now), serve() as (web, game), ExitStack() as stack):
+        with patch("pwm.api.local_world.time", lambda: now), serve() as (web, game), ExitStack() as stack:
             for role, client in enter(stack, keys, roles):
                 restored = self.replies(client)
                 verify_experience(restored, role, experience[role])

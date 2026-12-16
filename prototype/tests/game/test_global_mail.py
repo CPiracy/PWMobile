@@ -16,8 +16,9 @@ class MailStateTest(unittest.TestCase):
         self.database.executemany("INSERT INTO global_roles VALUES (?)", [(7,), (8,)])
         for table in (BAG_SCHEMA, WALLET_SCHEMA, global_mail.MAIL_SCHEMA):
             self.database.execute(table)
-        self.bag = parse_bag({"slots": 1, "items": {"6000": {"max_stack": 10, "bound": True},
-                                                   "6100": {"max_stack": 10, "bound": False}}})
+        self.bag = parse_bag(
+            {"slots": 1, "items": {"6000": {"max_stack": 10, "bound": True}, "6100": {"max_stack": 10, "bound": False}}}
+        )
 
     def test_attachment_ownership_capacity_and_retry(self):
         m, db = global_mail, self.database
@@ -84,8 +85,10 @@ class MailStateTest(unittest.TestCase):
     def test_each_ingot_uses_its_own_wallet_field_and_long_retention(self):
         """Keep both kinds of ingot letters for the same extended period."""
         m, db = global_mail, self.database
-        for role, currency, attachment, tag in ((7, BOUND_INGOTS, "bound_ingots", 12),
-                                                (8, YUANBAO, "unbound_ingots", 11)):
+        for role, currency, attachment, tag in (
+            (7, BOUND_INGOTS, "bound_ingots", 12),
+            (8, YUANBAO, "unbound_ingots", 11),
+        ):
             with self.subTest(attachment=attachment):
                 first_guid = 100 * role
                 for guid in range(first_guid, first_guid + 50):
@@ -128,9 +131,18 @@ class MailStateTest(unittest.TestCase):
         m.initialize_mail(db)
         m.initialize_mail(db)
         previous = m.inbox(db, 7, 120)[0]
-        self.assertEqual((previous.guid, previous.read_at, previous.claimed, previous.silver,
-                          previous.bound_ingots, previous.favorite, previous.unbound_ingots),
-                         (100, 110, True, 5, 0, False, 0))
+        self.assertEqual(
+            (
+                previous.guid,
+                previous.read_at,
+                previous.claimed,
+                previous.silver,
+                previous.bound_ingots,
+                previous.favorite,
+                previous.unbound_ingots,
+            ),
+            (100, 110, True, 5, 0, False, 0),
+        )
         self.assertTrue(m.toggle_favorite(db, 7, 100, 121).favorite)
         m.initialize_mail(db)
         self.assertTrue(m.inbox(db, 7, 122)[0].favorite)
@@ -139,7 +151,6 @@ class MailStateTest(unittest.TestCase):
         parse = global_mail.mail_arguments
         self.assertEqual(parse(b"\x08\x01\x10\xac\x02\x10\x02"), (global_mail.CLAIM, (300, 2)))
         self.assertEqual(parse(b"\x08\x02\x10\x03\x10\x03"), (global_mail.READ, (3,)))
-        for malformed in (b"\x10\x01", b"\x08\x01\x12\x01\x01",
-                          b"\x08\x02\x08\x01\x10\x03", b"\x08\x01\x10\x00"):
+        for malformed in (b"\x10\x01", b"\x08\x01\x12\x01\x01", b"\x08\x02\x08\x01\x10\x03", b"\x08\x01\x10\x00"):
             with self.subTest(payload=malformed):
                 self.assertIsNone(parse(malformed))

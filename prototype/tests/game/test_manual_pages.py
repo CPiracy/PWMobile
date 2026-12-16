@@ -1,22 +1,21 @@
 """Verify collection points and explicit manual progression over TCP."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_authored_meridians as meridians
+import test_global_game as fixture
+from protocol.examples import example_body
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import load_bag, parse_bag
 from pwm.game.global_meridians import parse_profile
 from pwm.protocol.global_wire import blob, integer
-from protocol.examples import example_body
-import test_authored_meridians as meridians
-import test_global_game as fixture
-
 
 PAGE = 9551
 PROFILE = meridians.PROFILE | {"manual_level": 1, "min_role_level": 99, "page_item_id": PAGE}
-BAG = {"slots": 4, "items": {"9531": {"max_stack": 99, "bound": True},
-                             "9551": {"max_stack": 999, "bound": True}}}
+BAG = {"slots": 4, "items": {"9531": {"max_stack": 99, "bound": True}, "9551": {"max_stack": 999, "bound": True}}}
 
 
 def snapshot(level, points, mode=2):
@@ -36,21 +35,33 @@ class ManualPagesTest(unittest.TestCase):
     replies = meridians.AuthoredMeridianTest.replies
 
     def test_conflicting_costs_and_unknown_pages_are_rejected(self):
-        for extra in ({"upgrade_cost": 2}, {"learn_material_id": 9551}, {"page_item_id": 9531},
-                      {"page_item_id": 9561}, {"manual_level": 2}):
+        for extra in (
+            {"upgrade_cost": 2},
+            {"learn_material_id": 9551},
+            {"page_item_id": 9531},
+            {"page_item_id": 9561},
+            {"manual_level": 2},
+        ):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 parse_profile(PROFILE | extra, parse_bag(BAG))
 
     def test_collect_then_archive_and_upgrade_with_excess_retained(self):
-        serve = partial(self.serve, bag=BAG, starting_stats=fixture.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, meridians=PROFILE))
+        serve = partial(
+            self.serve,
+            bag=BAG,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, meridians=PROFILE),
+        )
         learn = integer(1, 1) + integer(2, 1)
         upgrade = integer(1, 2) + integer(2, 1)
         role = None
         overflow = None
         for restored in (False, True):
-            with (serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
-                  closing(web.connect()) as db):
+            with (
+                serve() as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                closing(web.connect()) as db,
+            ):
                 self.take(client, 10003)
                 if restored:
                     client.send(11271, integer(1, role))
@@ -111,14 +122,21 @@ class ManualPagesTest(unittest.TestCase):
                 self.assertEqual(self.replies(client), [])
 
     def test_only_completed_manual_recycles_pages_and_full_bag_preserves_input(self):
-        profile = PROFILE | {"manual_id": 3, "page_item_id": 9571,
-                             "page_salvage": {"item_id": 9523, "quantity": 2}}
-        bag = {"slots": 2, "items": {"9531": {"max_stack": 10, "bound": True},
-                                    "9571": {"max_stack": 999, "bound": True},
-                                    "9523": {"max_stack": 3, "bound": True}}}
+        profile = PROFILE | {"manual_id": 3, "page_item_id": 9571, "page_salvage": {"item_id": 9523, "quantity": 2}}
+        bag = {
+            "slots": 2,
+            "items": {
+                "9531": {"max_stack": 10, "bound": True},
+                "9571": {"max_stack": 999, "bound": True},
+                "9523": {"max_stack": 3, "bound": True},
+            },
+        }
         factory = partial(GlobalGameServer, meridians=profile)
-        with (self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
+        with (
+            self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            closing(web.connect()) as db,
+        ):
             self.take(client, 10003)
             role = self.create(client, "GhastsBook")
             self.read_scene(client, role, config=meridians.MERIDIAN_CONFIG)
@@ -152,12 +170,21 @@ class ManualPagesTest(unittest.TestCase):
 
     def test_sort_only_recycles_surplus_bound_rank_one_books_for_learned_manual(self):
         profile = PROFILE | {"rank_one_salvage": {"book_id": 9552, "reserve": 3, "reward_id": 9523}}
-        bag = {"slots": 10, "items": BAG["items"] | {
-            "9552": {"max_stack": 1, "bound": True}, "9572": {"max_stack": 1, "bound": True},
-            "9523": {"max_stack": 99, "bound": True}}}
+        bag = {
+            "slots": 10,
+            "items": BAG["items"]
+            | {
+                "9552": {"max_stack": 1, "bound": True},
+                "9572": {"max_stack": 1, "bound": True},
+                "9523": {"max_stack": 99, "bound": True},
+            },
+        }
         factory = partial(GlobalGameServer, meridians=profile)
-        with (self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
+        with (
+            self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            closing(web.connect()) as db,
+        ):
             self.take(client, 10003)
             role = self.create(client, "RankOne")
             self.read_scene(client, role, config=meridians.MERIDIAN_CONFIG)
@@ -203,10 +230,23 @@ class ManualPagesTest(unittest.TestCase):
             self.assertEqual(books(), expected)
 
     def test_reject_inconsistent_rank_one_salvage(self):
-        bag = parse_bag(BAG | {"items": BAG["items"] | {"9552": {"max_stack": 1, "bound": True},
-                                                         "9523": {"max_stack": 99, "bound": True}}})
+        bag = parse_bag(
+            BAG
+            | {
+                "items": BAG["items"]
+                | {"9552": {"max_stack": 1, "bound": True}, "9523": {"max_stack": 99, "bound": True}}
+            }
+        )
         rule = {"book_id": 9552, "reserve": 3, "reward_id": 9523}
-        for change in ({"reserve": 0}, {"reserve": True}, {"reward_id": 9552}, {"book_id": 9551},
-                       {"reward_id": 9551}, {"book_id": 777}, {"reward_id": 888}, {"book_id": 9523}):
+        for change in (
+            {"reserve": 0},
+            {"reserve": True},
+            {"reward_id": 9552},
+            {"book_id": 9551},
+            {"reward_id": 9551},
+            {"book_id": 777},
+            {"reward_id": 888},
+            {"book_id": 9523},
+        ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 parse_profile(PROFILE | {"rank_one_salvage": rule | change}, bag)

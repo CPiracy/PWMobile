@@ -5,12 +5,18 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import (
-    CURRENCY_BALANCE_LIMITS, MAX_BALANCE, MAX_PURCHASE_QUANTITY, SILVER_COIN, Trade, ZHENBAO_COIN,
-    configured_id, save_wallet_balance, wallet_balance,
+    CURRENCY_BALANCE_LIMITS,
+    MAX_BALANCE,
+    MAX_PURCHASE_QUANTITY,
+    SILVER_COIN,
+    ZHENBAO_COIN,
+    Trade,
+    configured_id,
+    save_wallet_balance,
+    wallet_balance,
 )
-from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.global_world_time import DAY_SECONDS, world_day
-
+from pwm.protocol.global_wire import integer, scalar_fields
 
 REQUEST_COMMON_LIMIT_SHOP = 12846
 SYNC_COMMON_LIMIT_SHOP = 11547
@@ -91,21 +97,36 @@ class CommonLimitShop:
             A snapshot with parallel fields in the same offer order.
         """
         if self.weekly_quota:
-            counts = dict(database.execute(
-                "SELECT goods_index, quantity FROM global_common_limit_weekly_purchases "
-                "WHERE character_id = ? AND week_start = ?", (role["id"], monday_utc_start(now)),
-            ))
+            counts = dict(
+                database.execute(
+                    "SELECT goods_index, quantity FROM global_common_limit_weekly_purchases "
+                    "WHERE character_id = ? AND week_start = ?",
+                    (role["id"], monday_utc_start(now)),
+                )
+            )
         else:
-            counts = dict(database.execute(
-                "SELECT goods_index, quantity FROM global_common_limit_purchases WHERE character_id = ?",
-                (role["id"],),
-            ))
+            counts = dict(
+                database.execute(
+                    "SELECT goods_index, quantity FROM global_common_limit_purchases WHERE character_id = ?",
+                    (role["id"],),
+                )
+            )
         fields = []
         for index, offer in sorted(self.offers.items()):
             if offer.shop_type == shop_type and offer.available(role["level"], now):
                 remaining = NO_EXPIRY if offer.expires_at == NO_EXPIRY else int(offer.expires_at - now)
-                values = (offer.shop_type, offer.item_id, offer.tab_type, offer.currency, offer.price,
-                          max(0, offer.limit - counts.get(index, 0)), index, index, remaining, 0)
+                values = (
+                    offer.shop_type,
+                    offer.item_id,
+                    offer.tab_type,
+                    offer.currency,
+                    offer.price,
+                    max(0, offer.limit - counts.get(index, 0)),
+                    index,
+                    index,
+                    remaining,
+                    0,
+                )
                 fields.extend(integer(tag, value) for tag, value in enumerate(values, 1))
         return b"".join(fields) + integer(11, bought)
 
@@ -126,21 +147,31 @@ class CommonLimitShop:
             IntegrityError: A wallet, inventory, or quota write was skipped.
         """
         offer = self.offers.get(index)
-        if (offer is None or not offer.available(role["level"], now)
-                or not 1 <= count <= MAX_PURCHASE_QUANTITY or count * offer.price != quote
-                or not positive_item_integer(quote)):
+        if (
+            offer is None
+            or not offer.available(role["level"], now)
+            or not 1 <= count <= MAX_PURCHASE_QUANTITY
+            or count * offer.price != quote
+            or not positive_item_integer(quote)
+        ):
             return None
         role_id = role["id"]
         week_start = monday_utc_start(now) if self.weekly_quota else None
         if self.weekly_quota:
-            row = database.execute("""
+            row = database.execute(
+                """
                 SELECT quantity FROM global_common_limit_weekly_purchases
                 WHERE character_id = ? AND goods_index = ? AND week_start = ?
-            """, (role_id, index, week_start)).fetchone()
+            """,
+                (role_id, index, week_start),
+            ).fetchone()
         else:
-            row = database.execute("""
+            row = database.execute(
+                """
                 SELECT quantity FROM global_common_limit_purchases WHERE character_id = ? AND goods_index = ?
-            """, (role_id, index)).fetchone()
+            """,
+                (role_id, index),
+            ).fetchone()
         purchased = (row[0] if row else 0) + count
         initial = self.starting_zhenbao_coin if offer.currency == ZHENBAO_COIN else self.starting_silver
         balance = wallet_balance(database, role_id, offer.currency, initial) - quote
@@ -151,17 +182,23 @@ class CommonLimitShop:
             return None
         save_wallet_balance(database, role_id, offer.currency, balance)
         if self.weekly_quota:
-            saved = database.execute("""
+            saved = database.execute(
+                """
                 INSERT INTO global_common_limit_weekly_purchases
                     (character_id, goods_index, week_start, quantity) VALUES (?, ?, ?, ?)
                 ON CONFLICT (character_id, goods_index, week_start)
                 DO UPDATE SET quantity = excluded.quantity
-            """, (role_id, index, week_start, purchased))
+            """,
+                (role_id, index, week_start, purchased),
+            )
         else:
-            saved = database.execute("""
+            saved = database.execute(
+                """
                 INSERT INTO global_common_limit_purchases (character_id, goods_index, quantity) VALUES (?, ?, ?)
                 ON CONFLICT (character_id, goods_index) DO UPDATE SET quantity = excluded.quantity
-            """, (role_id, index, purchased))
+            """,
+                (role_id, index, purchased),
+            )
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the limited shop quota")
         return Trade(slots, offer.currency, balance), self.snapshot(database, role, offer.shop_type, now, bought=True)
@@ -185,10 +222,13 @@ def parse_common_limit_shop(config, bag):
     """
     if config is None:
         return None
-    if (bag is None or not isinstance(config, dict)
-            or config.keys() - {"starting_silver", "starting_zhenbao_coin", "offers", "weekly_quota"}
-            or not {"starting_silver", "offers"} <= config.keys()
-            or type(config.get("weekly_quota", False)) is not bool):
+    if (
+        bag is None
+        or not isinstance(config, dict)
+        or config.keys() - {"starting_silver", "starting_zhenbao_coin", "offers", "weekly_quota"}
+        or not {"starting_silver", "offers"} <= config.keys()
+        or type(config.get("weekly_quota", False)) is not bool
+    ):
         raise ValueError("Common Limit Shop requires a backpack, starting silver and offers")
     silver, entries = config["starting_silver"], config["offers"]
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE or not isinstance(entries, dict) or not entries:
@@ -200,12 +240,18 @@ def parse_common_limit_shop(config, bag):
             raise ValueError("Invalid Common Limit Shop offer")
         currency = entry.get("currency", SILVER_COIN)
         expires_at = entry["expires_at"]
-        if (type(currency) is not int or currency not in (SILVER_COIN, ZHENBAO_COIN)
-                or not all(positive_item_integer(entry[key])
-                           for key in ("shop_type", "item_id", "price", "limit", "min_level"))
-                or type(entry["tab_type"]) is not int or not 0 <= entry["tab_type"] < 2**31
-                or type(expires_at) is not int or not (expires_at == NO_EXPIRY or 0 < expires_at < 2**53)
-                or entry["item_id"] not in bag.items):
+        if (
+            type(currency) is not int
+            or currency not in (SILVER_COIN, ZHENBAO_COIN)
+            or not all(
+                positive_item_integer(entry[key]) for key in ("shop_type", "item_id", "price", "limit", "min_level")
+            )
+            or type(entry["tab_type"]) is not int
+            or not 0 <= entry["tab_type"] < 2**31
+            or type(expires_at) is not int
+            or not (expires_at == NO_EXPIRY or 0 < expires_at < 2**53)
+            or entry["item_id"] not in bag.items
+        ):
             raise ValueError("Invalid Common Limit Shop offer")
         offers[configured_id(key)] = LimitOffer(**entry)
     starting_zhenbao = config.get("starting_zhenbao_coin")

@@ -1,13 +1,12 @@
 """Configure public text chat and optional delivery between local worlds."""
 
+import os
+import socket
 from contextlib import suppress
 from dataclasses import dataclass
-import os
 from pathlib import Path
-import socket
 
 from pwm.protocol.global_wire import HEADER, MAX_FRAME, blob, integer
-
 
 CHANNEL = 22
 SYNC_WORLD_INFO = 12508
@@ -106,18 +105,26 @@ class BigWorldChat:
         if config is None:
             return None
         level_fields = {"server_level", "minimum_server_level", "minimum_role_level", "cooldown_seconds"}
-        if (not isinstance(config, dict) or config.keys() - {"worlds", "relay_directory"} != level_fields
-                or any(type(config[name]) is not int or not 0 <= config[name] < 2**31 for name in level_fields)):
-            raise ValueError("BigWorld chat requires server_level, minimum_server_level, minimum_role_level, "
-                             "and cooldown_seconds as nonnegative integers")
+        if (
+            not isinstance(config, dict)
+            or config.keys() - {"worlds", "relay_directory"} != level_fields
+            or any(type(config[name]) is not int or not 0 <= config[name] < 2**31 for name in level_fields)
+        ):
+            raise ValueError(
+                "BigWorld chat requires server_level, minimum_server_level, minimum_role_level, "
+                "and cooldown_seconds as nonnegative integers"
+            )
         names = {}
         world_info = b""
         if "worlds" in config:
             entries = config["worlds"]
             if not isinstance(entries, list) or not all(
-                isinstance(entry, dict) and entry.keys() == {"id", "name"}
-                and type(entry["id"]) is int and 0 < entry["id"] < 2**31
-                and isinstance(entry["name"], str) and entry["name"].strip()
+                isinstance(entry, dict)
+                and entry.keys() == {"id", "name"}
+                and type(entry["id"]) is int
+                and 0 < entry["id"] < 2**31
+                and isinstance(entry["name"], str)
+                and entry["name"].strip()
                 for entry in entries
             ):
                 raise ValueError("BigWorld worlds must be a list of positive IDs and nonempty names")
@@ -125,17 +132,24 @@ class BigWorldChat:
             if len(names) != len(entries) or world_id not in names:
                 raise ValueError("BigWorld worlds must include the local world and use distinct IDs")
             local = names[world_id]
-            world_info = (b"".join(blob(1, name) for name in names.values())
-                          + blob(2, local) + blob(3, local)
-                          + b"".join(integer(4, ident) for ident in names))
+            world_info = (
+                b"".join(blob(1, name) for name in names.values())
+                + blob(2, local)
+                + blob(3, local)
+                + b"".join(integer(4, ident) for ident in names)
+            )
             if len(world_info) + HEADER.size > MAX_FRAME:
                 raise ValueError("BigWorld world list exceeds the packet size limit")
         directory = config.get("relay_directory")
         peers = tuple(peer for peer in names if peer != world_id)
         if directory is not None and (not isinstance(directory, str) or not directory.strip() or not peers):
             raise ValueError("BigWorld relay requires a directory and at least one other world")
-        return cls(**{name: config[name] for name in level_fields}, world_info=world_info,
-                   relay_directory=directory, peers=peers)
+        return cls(
+            **{name: config[name] for name in level_fields},
+            world_info=world_info,
+            relay_directory=directory,
+            peers=peers,
+        )
 
     def config_packet(self):
         """Encode the channel switch and the two minimum levels for the client.
@@ -143,5 +157,8 @@ class BigWorldChat:
         Returns:
             Fields to append to the current game configuration message.
         """
-        return (integer(OPEN_CHANNEL, 1) + integer(MINIMUM_SERVER_LEVEL, self.minimum_server_level)
-                + integer(MINIMUM_ROLE_LEVEL, self.minimum_role_level))
+        return (
+            integer(OPEN_CHANNEL, 1)
+            + integer(MINIMUM_SERVER_LEVEL, self.minimum_server_level)
+            + integer(MINIMUM_ROLE_LEVEL, self.minimum_role_level)
+        )

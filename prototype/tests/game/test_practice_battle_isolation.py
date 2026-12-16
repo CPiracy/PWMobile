@@ -1,20 +1,25 @@
 """Exercise Guild League state isolation when the arena is reused."""
 
-from contextlib import closing, ExitStack
-from functools import partial
 import sqlite3
 import unittest
+from contextlib import ExitStack, closing
+from functools import partial
 
-from pwm.game import global_battle_standings
+import test_global_game as fixture
+import test_practice_admission as practice_fixture
+
+from pwm.game import global_battle_standings, global_practice_battle
 from pwm.game.global_combat import COMBAT_TARGET_SCHEMA
 from pwm.game.global_game import (
-    GlobalGameServer, PRACTICE_BATTLE_RESULT_SCHEMA, PRACTICE_BATTLE_REWARD_SCHEMA, PRACTICE_MATCH_ENTRY_SCHEMA,
-    PracticeAdmission, Scene, SceneNpc,
+    PRACTICE_BATTLE_RESULT_SCHEMA,
+    PRACTICE_BATTLE_REWARD_SCHEMA,
+    PRACTICE_MATCH_ENTRY_SCHEMA,
+    GlobalGameServer,
+    PracticeAdmission,
+    Scene,
+    SceneNpc,
 )
-from pwm.game import global_practice_battle
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_practice_admission as practice_fixture
-import test_global_game as fixture
 
 
 class PracticeBattleIsolationTest(unittest.TestCase):
@@ -32,31 +37,52 @@ class PracticeBattleIsolationTest(unittest.TestCase):
         """Use a real attack and reenter the same arena under two changed profiles."""
         lobby_id, arena_id, target, skill, reward = 9460, 147, 9462, 9463, 9464
         old_start, next_start = 1000, 2000
-        arena = Scene(arena_id, (0, 0, 0), instance=46, exit_to=lobby_id,
-                      npcs=(SceneNpc(target, 9470, (1, 0, 0), 1, 2),))
+        arena = Scene(
+            arena_id, (0, 0, 0), instance=46, exit_to=lobby_id, npcs=(SceneNpc(target, 9470, (1, 0, 0), 1, 2),)
+        )
         accounts = fixture.ACCOUNTS | {"visitor": "synthetic-guild-league-result-revision"}
-        armies = [{"id": 9471, "name": "Cedar", "home": (0, 0, 0)},
-                  {"id": 9472, "name": "Birch", "home": (1, 0, 0)}]
-        combat = {"attacks": [{"profession": 1, "skill_id": skill, "min_level": 1, "damage": 1,
-                               "radius": 3, "cooldown_ms": 1000}],
-                  "targets": [{"scene_class": arena_id, "server_id": target, "hp": 1}]}
+        armies = [{"id": 9471, "name": "Cedar", "home": (0, 0, 0)}, {"id": 9472, "name": "Birch", "home": (1, 0, 0)}]
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": arena_id, "server_id": target, "hp": 1}],
+        }
 
         def serve(start, roles):
-            lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
-                "scene_class": arena_id, "role_ids": roles,
-                "battle": {"start_at": start, "armies": armies, "score_target": target,
-                           "finish_on_target": True, "reward": {"item_id": reward, "quantity": 1}},
-            })
-            return self.serve(lobby, accounts=accounts, extra_scenes=(arena,), combat=combat,
-                              bag={"slots": 2, "items": {str(reward): {"max_stack": 10, "bound": True}}},
-                              starting_stats=fixture.LAB_STARTING_STATS,
-                              game_factory=partial(GlobalGameServer, scene_players=True))
+            lobby = Scene(
+                lobby_id,
+                (3, 0, 0),
+                practice_admission={
+                    "scene_class": arena_id,
+                    "role_ids": roles,
+                    "battle": {
+                        "start_at": start,
+                        "armies": armies,
+                        "score_target": target,
+                        "finish_on_target": True,
+                        "reward": {"item_id": reward, "quantity": 1},
+                    },
+                },
+            )
+            return self.serve(
+                lobby,
+                accounts=accounts,
+                extra_scenes=(arena,),
+                combat=combat,
+                bag={"slots": 2, "items": {str(reward): {"max_stack": 10, "bound": True}}},
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            )
 
         def acknowledge(client):
             client.send(10276, integer(1, 1))
             packets = dict(self.replies(client))
-            return {opcode: dict(scalar_fields(packets[opcode])) for opcode in (10870, 11155, 13057, 10943)
-                    if opcode in packets}
+            return {
+                opcode: dict(scalar_fields(packets[opcode]))
+                for opcode in (10870, 11155, 13057, 10943)
+                if opcode in packets
+            }
 
         def signup(client):
             client.send(11449)
@@ -64,7 +90,7 @@ class PracticeBattleIsolationTest(unittest.TestCase):
             return dict(scalar_fields(reply[10954]))[1] if 10954 in reply else None
 
         def connect(web, game, stack, role, *, fresh=False, expected=lobby_id):
-            token = list(accounts.values())[role-1]
+            token = list(accounts.values())[role - 1]
             client = stack.enter_context(self.connect(game, self.ticket(web, token)[1]))
             self.take(client, 10003)
             if fresh:
@@ -77,13 +103,26 @@ class PracticeBattleIsolationTest(unittest.TestCase):
 
         def rows(web):
             with closing(web.connect()) as database:
-                result = [tuple(row) for row in database.execute(
-                    "SELECT start_at, winner_id FROM global_practice_battle_results ORDER BY start_at")]
-                grants = [tuple(row) for row in database.execute(
-                    "SELECT start_at, character_id, quantity FROM global_practice_battle_reward_receipts ORDER BY start_at")]
+                result = [
+                    tuple(row)
+                    for row in database.execute(
+                        "SELECT start_at, winner_id FROM global_practice_battle_results ORDER BY start_at"
+                    )
+                ]
+                grants = [
+                    tuple(row)
+                    for row in database.execute(
+                        "SELECT start_at, character_id, quantity FROM global_practice_battle_reward_receipts ORDER BY start_at"
+                    )
+                ]
 
-                items = [tuple(row) for row in database.execute(
-                    "SELECT character_id, quantity FROM global_bag WHERE item_id = ? ORDER BY character_id", (reward,))]
+                items = [
+                    tuple(row)
+                    for row in database.execute(
+                        "SELECT character_id, quantity FROM global_bag WHERE item_id = ? ORDER BY character_id",
+                        (reward,),
+                    )
+                ]
             return result, grants, items
 
         with serve(old_start, [1, 2]) as (web, game), ExitStack() as stack:
@@ -124,37 +163,57 @@ class PracticeBattleIsolationTest(unittest.TestCase):
         """Keep known active and finished legacy matches with their original sides."""
         arena = Scene(147, (0, 0, 0), instance=46)
         target, reward = 9462, 9464
-        armies = [{"id": 9471, "name": "Cedar", "home": (0, 0, 0)},
-                  {"id": 9472, "name": "Birch", "home": (1, 0, 0)}]
+        armies = [{"id": 9471, "name": "Cedar", "home": (0, 0, 0)}, {"id": 9472, "name": "Birch", "home": (1, 0, 0)}]
 
         def admission(start, roles):
             """Construct the authored battle identity used by legacy entries."""
-            return PracticeAdmission(arena.class_id, roles, battle={
-                "start_at": start, "armies": armies, "score_target": target,
-            })
+            return PracticeAdmission(
+                arena.class_id,
+                roles,
+                battle={
+                    "start_at": start,
+                    "armies": armies,
+                    "score_target": target,
+                },
+            )
 
         for finished in (False, True):
             with self.subTest(finished=finished), closing(sqlite3.connect(":memory:")) as database:
                 database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
                 database.execute("INSERT INTO global_roles VALUES (1), (2), (3)")
-                for schema in (COMBAT_TARGET_SCHEMA, PRACTICE_MATCH_ENTRY_SCHEMA, PRACTICE_BATTLE_RESULT_SCHEMA,
-                               PRACTICE_BATTLE_REWARD_SCHEMA, global_battle_standings.SCHEMA,
-                               global_practice_battle.MATCH_SCHEMA, global_practice_battle.TARGET_SCHEMA,
-                               global_practice_battle.UPGRADE_SCHEMA):
+                for schema in (
+                    COMBAT_TARGET_SCHEMA,
+                    PRACTICE_MATCH_ENTRY_SCHEMA,
+                    PRACTICE_BATTLE_RESULT_SCHEMA,
+                    PRACTICE_BATTLE_REWARD_SCHEMA,
+                    global_battle_standings.SCHEMA,
+                    global_practice_battle.MATCH_SCHEMA,
+                    global_practice_battle.TARGET_SCHEMA,
+                    global_practice_battle.UPGRADE_SCHEMA,
+                ):
                     database.execute(schema)
                 old = admission(1000, [1, 2])
-                database.execute("""
+                database.execute(
+                    """
                     INSERT INTO global_practice_match_entries (character_id, scene_class, match_key, lobby_class)
                     VALUES (?, ?, ?, ?)
-                """, (1, arena.class_id, old.battle_entry_key(arena), 9460))
+                """,
+                    (1, arena.class_id, old.battle_entry_key(arena), 9460),
+                )
                 old_hp = 0 if finished else 4
-                database.execute("INSERT INTO global_combat_targets VALUES (?, ?, ?, ?, ?)",
-                                 (1, arena.class_id, arena.instance, target, old_hp))
+                database.execute(
+                    "INSERT INTO global_combat_targets VALUES (?, ?, ?, ?, ?)",
+                    (1, arena.class_id, arena.instance, target, old_hp),
+                )
                 if finished:
-                    database.execute("INSERT INTO global_practice_battle_results VALUES (?, ?, ?, ?)",
-                                     (arena.class_id, arena.instance, 1000, 1))
-                    database.execute("INSERT INTO global_practice_battle_reward_receipts VALUES (?, ?, ?, ?, ?, ?)",
-                                     (arena.class_id, arena.instance, 1000, 1, reward, 1))
+                    database.execute(
+                        "INSERT INTO global_practice_battle_results VALUES (?, ?, ?, ?)",
+                        (arena.class_id, arena.instance, 1000, 1),
+                    )
+                    database.execute(
+                        "INSERT INTO global_practice_battle_reward_receipts VALUES (?, ?, ?, ?, ?, ?)",
+                        (arena.class_id, arena.instance, 1000, 1, reward, 1),
+                    )
 
                 self.assertFalse(global_practice_battle.prepare(database, arena, admission(1000, [1, 3])))
                 self.assertTrue(global_practice_battle.prepare(database, arena, old))
@@ -162,12 +221,16 @@ class PracticeBattleIsolationTest(unittest.TestCase):
 
                 newer = admission(2000, [1, 2])
                 self.assertTrue(global_practice_battle.prepare(database, arena, newer))
-                database.execute("UPDATE global_practice_match_entries SET match_key = ? WHERE character_id = 1",
-                                 (newer.battle_entry_key(arena),))
+                database.execute(
+                    "UPDATE global_practice_match_entries SET match_key = ? WHERE character_id = 1",
+                    (newer.battle_entry_key(arena),),
+                )
                 self.assertTrue(global_practice_battle.prepare(database, arena, newer))
                 self.assertIsNone(global_practice_battle.health(database, (147, 46, 2000), 1, target))
                 self.assertEqual(database.execute("SELECT hp FROM global_combat_targets").fetchone(), (old_hp,))
                 self.assertEqual(
-                    database.execute("SELECT start_at, character_id FROM global_practice_battle_reward_receipts").fetchall(),
+                    database.execute(
+                        "SELECT start_at, character_id FROM global_practice_battle_reward_receipts"
+                    ).fetchall(),
                     [(1000, 1)] if finished else [],
                 )

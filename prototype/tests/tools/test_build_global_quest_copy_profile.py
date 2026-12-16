@@ -1,17 +1,17 @@
 import hashlib
 import json
-from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 import build_global_quest_reward_profile as builder
-from pwm.game.global_game import load_scene
-from pwm.game.global_missions import parse_missions
 from verify_cdn_cache import CATALOGS
 
+from pwm.game.global_game import load_scene
+from pwm.game.global_missions import parse_missions
 
 SOURCE_NPC = (0.25, 2.43, 0.25)
 ARRIVAL = (0.75, 2.47, 0.25)
@@ -23,53 +23,116 @@ def xyz(prefix, position):
 
 def quest_tables():
     return {
-        "MisBase": {945: {}, 713: {
-            "m_LogicType": 7, "m_LogicID": [133, -1, -1], "m_LimitID": 713,
-            "m_IsClientMis": 0, "m_AutoAccept": 0, "m_EventTriggerID": 1982,
-        }},
-        "CDN MisBase": {713: {
-            "LogicType": "7", "LogicID0": "133", "LogicID1": "-1", "LogicID2": "-1",
-            "LimitID": "713", "ScriptID": "-1", "EventTriggerID": "1982", "IsClientMis": "0", "AutoAccept": "0",
-            "IsFriendMis": "0",
-            "AutoComit": "0", "AutoSendMailWriterName": "", "AutoSendMailContent": "", "AddSpeedBuff": "0",
-        }},
-        "MisCopyScene": {133: {
-            "m_SceneID": 185, "m_EnterSceneID": 11, "m_EnterNpcDataID": 5657,
-            "m_EnterNpcIsFly": 0, **xyz("EnterPos", SOURCE_NPC),
-        }},
-        "MisLimit": {713: {
-            "m_LowLevel": 1, "m_ProfessionID": 4, "m_RaceID": 0,
-            "m_PreMisIDOr": [945, -1], "m_PreMisIDAnd": [-1], "m_PreMisIDNot": [1982, 705, 137, -1],
-            "m_LowXiuZhenLevel": -1, "m_ServerStartTime": -1, "m_SeasonLimit": -1,
-            "m_UnlockNewFunId": -1, "m_Camp": -1, "m_RechargeCase": -1, "m_IsLoop": 0,
-        }},
+        "MisBase": {
+            945: {},
+            713: {
+                "m_LogicType": 7,
+                "m_LogicID": [133, -1, -1],
+                "m_LimitID": 713,
+                "m_IsClientMis": 0,
+                "m_AutoAccept": 0,
+                "m_EventTriggerID": 1982,
+            },
+        },
+        "CDN MisBase": {
+            713: {
+                "LogicType": "7",
+                "LogicID0": "133",
+                "LogicID1": "-1",
+                "LogicID2": "-1",
+                "LimitID": "713",
+                "ScriptID": "-1",
+                "EventTriggerID": "1982",
+                "IsClientMis": "0",
+                "AutoAccept": "0",
+                "IsFriendMis": "0",
+                "AutoComit": "0",
+                "AutoSendMailWriterName": "",
+                "AutoSendMailContent": "",
+                "AddSpeedBuff": "0",
+            }
+        },
+        "MisCopyScene": {
+            133: {
+                "m_SceneID": 185,
+                "m_EnterSceneID": 11,
+                "m_EnterNpcDataID": 5657,
+                "m_EnterNpcIsFly": 0,
+                **xyz("EnterPos", SOURCE_NPC),
+            }
+        },
+        "MisLimit": {
+            713: {
+                "m_LowLevel": 1,
+                "m_ProfessionID": 4,
+                "m_RaceID": 0,
+                "m_PreMisIDOr": [945, -1],
+                "m_PreMisIDAnd": [-1],
+                "m_PreMisIDNot": [1982, 705, 137, -1],
+                "m_LowXiuZhenLevel": -1,
+                "m_ServerStartTime": -1,
+                "m_SeasonLimit": -1,
+                "m_UnlockNewFunId": -1,
+                "m_Camp": -1,
+                "m_RechargeCase": -1,
+                "m_IsLoop": 0,
+            }
+        },
         "ProfessionConfigCom": {4: {"m_Race": 0}},
-        "MisDictionary": {713: {
-            "AceptNpcSceneID": 11, "AceptNpcDataID": 5657,
-            "ComitNpcSceneID": 11, "ComitNpcDataID": 5657,
-        }},
+        "MisDictionary": {
+            713: {
+                "AceptNpcSceneID": 11,
+                "AceptNpcDataID": 5657,
+                "ComitNpcSceneID": 11,
+                "ComitNpcDataID": 5657,
+            }
+        },
         "SceneNpc": {1309: {"m_SceneID": 11, "m_DataID": 5657, **xyz("Pos", SOURCE_NPC)}},
         "NpcAttr": {5657: {"m_DialogID": 292, "m_DialogRadius": 2.0, "m_Level": 10, "m_ForceId": 1}},
         "NpcDialog": {292: {"m_MisID": [945, 713, -1]}},
         "MisEventTrigger": {},
         "SceneClass": {
             11: {"m_SceneResource": 23, "m_SourceSceneClass": 11, "m_BlockID": 0},
-            185: {"m_SceneResource": 23, "m_SourceSceneClass": 11, "m_BlockID": 0,
-                  "m_CopySceneID": 113, **xyz("Entry", ARRIVAL)},
+            185: {
+                "m_SceneResource": 23,
+                "m_SourceSceneClass": 11,
+                "m_BlockID": 0,
+                "m_CopySceneID": 113,
+                **xyz("Entry", ARRIVAL),
+            },
         },
         "SceneResource": {23: {"m_ScenePolesInfo": ""}},
-        "SceneBlockInfo": {0: {
-            "m_SceneClassId": [-1, 11], "m_ScenePolesInfo": ["", "Zc_jianxiancheng.poles"],
-            "m_LengthX": [0, 1], "m_LengthZ": [0, 1], "m_OffsetX": [0, 0], "m_OffsetZ": [0, 0],
-        }},
-        "CopyScene": {113: {
-            "m_IsOpen": 1, "m_EnterMode": 1, "m_RuleID": 94, "m_OpenID": -1, "m_ResetID": -1,
-            "m_EnterSubMod": -1, "m_UnlockFunctionID": -1, "m_CopySceneEnterCountId": -1,
-            "m_IsMarryAutoConfirmEnter": -1, "m_DifficultySelect": -1,
-        }},
-        "CopySceneRule": {94: {
-            "m_MinLv": 1, "m_MythActivityId": -1, "m_MythSeasonStageGroupID": -1,
-        }},
+        "SceneBlockInfo": {
+            0: {
+                "m_SceneClassId": [-1, 11],
+                "m_ScenePolesInfo": ["", "Zc_jianxiancheng.poles"],
+                "m_LengthX": [0, 1],
+                "m_LengthZ": [0, 1],
+                "m_OffsetX": [0, 0],
+                "m_OffsetZ": [0, 0],
+            }
+        },
+        "CopyScene": {
+            113: {
+                "m_IsOpen": 1,
+                "m_EnterMode": 1,
+                "m_RuleID": 94,
+                "m_OpenID": -1,
+                "m_ResetID": -1,
+                "m_EnterSubMod": -1,
+                "m_UnlockFunctionID": -1,
+                "m_CopySceneEnterCountId": -1,
+                "m_IsMarryAutoConfirmEnter": -1,
+                "m_DifficultySelect": -1,
+            }
+        },
+        "CopySceneRule": {
+            94: {
+                "m_MinLv": 1,
+                "m_MythActivityId": -1,
+                "m_MythSeasonStageGroupID": -1,
+            }
+        },
     }
 
 
@@ -94,17 +157,35 @@ class GlobalQuestCopyProfileTests(unittest.TestCase):
     def test_derives_runtime_entry_and_scene_from_the_jd_links(self):
         profile = builder.copy_scene_profile(713, quest_tables(), self.resources)
         mission = profile["mission"]
-        prior = {"scene_class": 11, "mission_id": 945, "npc": mission["npc"],
-                 "action": {"position": list(SOURCE_NPC), "radius": 2}}
+        prior = {
+            "scene_class": 11,
+            "mission_id": 945,
+            "npc": mission["npc"],
+            "action": {"position": list(SOURCE_NPC), "radius": 2},
+        }
         parsed = parse_missions([prior, mission])[713]
         self.assertEqual((parsed.prerequisite_id, parsed.npc.scene_class, parsed.npc.data_id), (945, 11, 5657))
         self.assertEqual((parsed.npc.area.position, parsed.npc.area.radius), (SOURCE_NPC, 2.0))
-        self.assertEqual((parsed.copy_scene.scene_class, parsed.copy_scene.min_level, parsed.copy_scene.profession,
-                          parsed.copy_scene.excluded_missions), (185, 1, 4, (1982, 705, 137)))
+        self.assertEqual(
+            (
+                parsed.copy_scene.scene_class,
+                parsed.copy_scene.min_level,
+                parsed.copy_scene.profession,
+                parsed.copy_scene.excluded_missions,
+            ),
+            (185, 1, 4, (1982, 705, 137)),
+        )
         self.assertEqual((parsed.experience, parsed.silver, parsed.items), (0, 0, ()))
-        self.assertEqual(profile["source_npc"], {
-            "scene_npc_id": 1309, "data_id": 5657, "position": list(SOURCE_NPC), "level": 10, "force": 1,
-        })
+        self.assertEqual(
+            profile["source_npc"],
+            {
+                "scene_npc_id": 1309,
+                "data_id": 5657,
+                "position": list(SOURCE_NPC),
+                "level": 10,
+                "force": 1,
+            },
+        )
         self.assertEqual(profile["source_scene"]["ground_poles"], self.pole_path.resolve().as_posix())
         scene_path = self.resources / "destination.json"
         scene_path.write_text(json.dumps(profile["destination_scene"]), encoding="utf-8")
@@ -149,7 +230,10 @@ class GlobalQuestCopyProfileTests(unittest.TestCase):
 
     def test_cli_lists_the_new_mode_and_retains_the_existing_one(self):
         result = subprocess.run(
-            [sys.executable, "-B", builder.__file__, "--help"], check=True, capture_output=True, text=True,
+            [sys.executable, "-B", builder.__file__, "--help"],
+            check=True,
+            capture_output=True,
+            text=True,
         )
         self.assertIn("--quest-profile", result.stdout)
         self.assertIn("--copy-scene-mission", result.stdout)

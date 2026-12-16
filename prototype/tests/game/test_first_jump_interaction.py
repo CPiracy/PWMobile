@@ -1,12 +1,12 @@
 """Verify native interaction turn-in and follow-up for First Jump."""
 
-from contextlib import closing
 import unittest
+from contextlib import closing
+
+import test_global_game as fixture
 
 from pwm.game.global_game import Scene
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-
 
 MISSION = 311
 FOLLOW_UP = 312
@@ -80,9 +80,15 @@ class FirstJumpInteractionTest(unittest.TestCase):
         """Keep the original quest retryable until its returnable scene assignment commits."""
         source = Scene(734, fixture.SPAWN)
         target = Scene(735, (202.26, 265.78, 216.96), instance=37, exit_to=734)
-        quest = {"mission_id": 2174, "scene_class": 734, "start_professions": [1], "npc": None,
-                 "action": {"position": list(fixture.SPAWN), "radius": 2, "requires_interaction": True},
-                 "turn_in_on_interaction": True, "enter_scene_on_turn_in": 735}
+        quest = {
+            "mission_id": 2174,
+            "scene_class": 734,
+            "start_professions": [1],
+            "npc": None,
+            "action": {"position": list(fixture.SPAWN), "radius": 2, "requires_interaction": True},
+            "turn_in_on_interaction": True,
+            "enter_scene_on_turn_in": 735,
+        }
         interaction = integer(1, 2174) + integer(2, 0) + integer(3, 2)
         for destination in (734, True, 736, None):
             with self.subTest(destination=destination), self.assertRaisesRegex(ValueError, "scene"):
@@ -126,8 +132,10 @@ class FirstJumpInteractionTest(unittest.TestCase):
         """Apply 311 at the box, restore 312, and prevent duplicate rewards."""
         scene = Scene(11, fixture.SPAWN)
         bag = {"slots": 2, "items": {"2080": {"max_stack": 12, "bound": True}}}
-        with self.serve(scene, starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS, bag=bag,
-                        quest=QUESTS) as (web, game):
+        with self.serve(scene, starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS, bag=bag, quest=QUESTS) as (
+            web,
+            game,
+        ):
             _, ticket = self.ticket(web, fixture.TEST_KEY)
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
                 self.take(client, 10003)
@@ -136,8 +144,10 @@ class FirstJumpInteractionTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.replies(client)
 
-                database.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, 3)",
-                                 (role, PREDECESSOR))
+                database.execute(
+                    "INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, 3)",
+                    (role, PREDECESSOR),
+                )
                 client.send(11257, integer(1, MISSION))
                 accepted = dict(scalar_fields(self.take_body(client, 10482)))
                 self.assertEqual(accepted[2], 1)
@@ -146,9 +156,13 @@ class FirstJumpInteractionTest(unittest.TestCase):
 
                 client.send(12040, INTERACTION)
                 self.assertEqual(self.replies(client), [])
-                self.assertEqual(database.execute(
-                    "SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?", (role, MISSION),
-                ).fetchone()[0], 1)
+                self.assertEqual(
+                    database.execute(
+                        "SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?",
+                        (role, MISSION),
+                    ).fetchone()[0],
+                    1,
+                )
 
                 client.send(13032, fixture.position(BOX))
                 self.replies(client)
@@ -158,21 +172,40 @@ class FirstJumpInteractionTest(unittest.TestCase):
                 """)
                 client.send(12040, INTERACTION)
                 self.assertEqual(self.replies(client), [])
-                self.assertEqual(database.execute(
-                    "SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?", (role, MISSION),
-                ).fetchone()[0], 1)
-                self.assertIsNone(database.execute(
-                    "SELECT 1 FROM global_missions WHERE character_id = ? AND mission_id = ?", (role, FOLLOW_UP),
-                ).fetchone())
-                self.assertEqual(database.execute(
-                    "SELECT COALESCE((SELECT balance FROM global_wallet WHERE character_id = ?), 0)", (role,),
-                ).fetchone()[0], 0)
-                self.assertEqual(database.execute(
-                    "SELECT COALESCE(skill_soul, 0) FROM global_roles WHERE character_id = ?", (role,),
-                ).fetchone()[0], 0)
-                self.assertEqual(database.execute(
-                    "SELECT experience FROM global_role_stats WHERE character_id = ?", (role,),
-                ).fetchone()[0], 0)
+                self.assertEqual(
+                    database.execute(
+                        "SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?",
+                        (role, MISSION),
+                    ).fetchone()[0],
+                    1,
+                )
+                self.assertIsNone(
+                    database.execute(
+                        "SELECT 1 FROM global_missions WHERE character_id = ? AND mission_id = ?",
+                        (role, FOLLOW_UP),
+                    ).fetchone()
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT COALESCE((SELECT balance FROM global_wallet WHERE character_id = ?), 0)",
+                        (role,),
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT COALESCE(skill_soul, 0) FROM global_roles WHERE character_id = ?",
+                        (role,),
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT experience FROM global_role_stats WHERE character_id = ?",
+                        (role,),
+                    ).fetchone()[0],
+                    0,
+                )
                 database.execute("DROP TRIGGER reject_first_jump_follow_up")
 
                 client.send(12040, INTERACTION)
@@ -186,42 +219,83 @@ class FirstJumpInteractionTest(unittest.TestCase):
                 self.assertEqual(dict(scalar_fields(milestones[2][1])), {1: FOLLOW_UP, 2: 0, 3: 1})
                 self.assertEqual(dict(scalar_fields(milestones[3][1])), {1: FOLLOW_UP, 2: 0, 3: 2})
                 self.assertEqual(dict(scalar_fields(milestones[4][1])), {1: MISSION, 2: 1})
-                self.assertEqual(database.execute(
-                    "SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?", (role, MISSION),
-                ).fetchone()[0], 3)
-                self.assertEqual(database.execute(
-                    "SELECT balance FROM global_wallet WHERE character_id = ?", (role,),
-                ).fetchone()[0], 122)
+                self.assertEqual(
+                    database.execute(
+                        "SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?",
+                        (role, MISSION),
+                    ).fetchone()[0],
+                    3,
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT balance FROM global_wallet WHERE character_id = ?",
+                        (role,),
+                    ).fetchone()[0],
+                    122,
+                )
 
                 client.send(12040, INTERACTION)
                 self.assertEqual(self.replies(client), [])
-                self.assertEqual(database.execute(
-                    "SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?", (role, MISSION),
-                ).fetchone()[0], 3)
-                self.assertEqual(database.execute(
-                    "SELECT balance FROM global_wallet WHERE character_id = ?", (role,),
-                ).fetchone()[0], 122)
+                self.assertEqual(
+                    database.execute(
+                        "SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?",
+                        (role, MISSION),
+                    ).fetchone()[0],
+                    3,
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT balance FROM global_wallet WHERE character_id = ?",
+                        (role,),
+                    ).fetchone()[0],
+                    122,
+                )
 
                 client.send(13032, fixture.position(DORIAN["position"]))
                 self.replies(client)
                 client.send(12895, integer(1, FOLLOW_UP))
                 self.assertEqual(self.take(client, 12550), {1: FOLLOW_UP, 2: 1})
                 self.replies(client)
-                self.assertEqual(tuple(database.execute(
-                    "SELECT item_id, quantity FROM global_bag WHERE character_id = ?", (role,),
-                ).fetchone()), (2080, 1))
+                self.assertEqual(
+                    tuple(
+                        database.execute(
+                            "SELECT item_id, quantity FROM global_bag WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()
+                    ),
+                    (2080, 1),
+                )
                 before_repeat = tuple(database.iterdump())
                 client.send(12895, integer(1, FOLLOW_UP))
                 self.assertEqual(self.take(client, 12550), {1: FOLLOW_UP, 2: 0})
                 self.assertEqual(tuple(database.iterdump()), before_repeat)
-                current = tuple(database.execute(
-                    "SELECT balance FROM global_wallet WHERE character_id = ?", (role,),
-                ).fetchone()) + (database.execute(
-                    "SELECT COALESCE(skill_soul, 0) FROM global_roles WHERE character_id = ?", (role,),
-                ).fetchone()[0],) + (database.execute(
-                    "SELECT experience FROM global_role_stats WHERE character_id = ?", (role,),
-                ).fetchone()[0],)
+                current = (
+                    tuple(
+                        database.execute(
+                            "SELECT balance FROM global_wallet WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()
+                    )
+                    + (
+                        database.execute(
+                            "SELECT COALESCE(skill_soul, 0) FROM global_roles WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()[0],
+                    )
+                    + (
+                        database.execute(
+                            "SELECT experience FROM global_role_stats WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()[0],
+                    )
+                )
                 self.assertEqual(current, (244, 20, 188))
-                self.assertEqual(tuple(database.execute(
-                    "SELECT item_id, quantity FROM global_bag WHERE character_id = ?", (role,),
-                ).fetchone()), (2080, 1))
+                self.assertEqual(
+                    tuple(
+                        database.execute(
+                            "SELECT item_id, quantity FROM global_bag WHERE character_id = ?",
+                            (role,),
+                        ).fetchone()
+                    ),
+                    (2080, 1),
+                )

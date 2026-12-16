@@ -1,14 +1,15 @@
 """Exercise storage of Path of Enlightenment materials through Sort."""
 
-from contextlib import closing
 import unittest
+from contextlib import closing
+
+import test_authored_meridians
+import test_global_game as fixture
+from protocol.examples import example_body
 
 from pwm.game.global_inventory import add_items, load_bag
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_authored_meridians
-import test_global_game as fixture
 
 
 class StudyBagTest(unittest.TestCase):
@@ -26,9 +27,9 @@ class StudyBagTest(unittest.TestCase):
         """Refuse the same item if its script no longer identifies a study material."""
         tables = {
             "CommonItem": "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
-                          "IsSeasonLimit\tProfessionRequire\tSexReq\n9500\t999\t1\t99\t999\t-1\t0\t-1\t-1\n",
+            "IsSeasonLimit\tProfessionRequire\tSexReq\n9500\t999\t1\t99\t999\t-1\t0\t-1\t-1\n",
             "UsableItem": "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\t"
-                          "NeatenAutoUseType\n9500\t999\t0\t1\t-1\t-1\t-1\t9\n",
+            "NeatenAutoUseType\n9500\t999\t0\t1\t-1\t-1\t-1\t9\n",
         }
         for table, content in tables.items():
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
@@ -38,11 +39,14 @@ class StudyBagTest(unittest.TestCase):
     def test_sort_study_materials_respects_level_capacity_and_atomicity(self):
         """Keep unknown templates and overflow in the bag and restore paired counts on login."""
         ids = (9500, 9513, 9533)
-        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
-                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
-                  + "".join(f"{key}\t999\t1\t{121 if key == 9533 else 99}\t999\t-1\t0\t-1\t-1\t1\n" for key in ids))
-        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
-                + "".join(f"{key}\t-1\t-1\t1\t-1\t-1\t-1\t9\n" for key in ids))
+        common = (
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+            "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+            + "".join(f"{key}\t999\t1\t{121 if key == 9533 else 99}\t999\t-1\t0\t-1\t-1\t1\n" for key in ids)
+        )
+        uses = "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n" + "".join(
+            f"{key}\t-1\t-1\t1\t-1\t-1\t-1\t9\n" for key in ids
+        )
         for table, content in (("CommonItem", common), ("UsableItem", uses)):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         bag = backpack_from_tables(self.directory, {"slots": 5, "items": {str(k): {"bound": True} for k in ids}})
@@ -50,8 +54,11 @@ class StudyBagTest(unittest.TestCase):
         role = None
         remaining = None
         for restored in (False, True):
-            with (self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):
+            with (
+                self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                closing(web.connect()) as db,
+            ):
                 self.take(client, 10003)
                 if restored:
                     client.send(11271, integer(1, role))

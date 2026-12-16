@@ -4,7 +4,6 @@ from pwm.game.global_inventory import Stack, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.protocol.global_wire import blob, integer, real, scalar_fields
 
-
 OPEN_MARKET = 10974
 CLOSE_MARKET = 11426
 GET_MARKET = 11634
@@ -47,8 +46,9 @@ def market_arguments(opcode, payload):
             return None
         if any(not 0 < field <= MAX_BALANCE for field in arguments):
             return None
-        if opcode == VISIT_MARKET and (arguments[1] != MARKET_OBJECT_DATA_ID
-                                       or not MARKET_OBJECT_GROUP < arguments[0] < 2**31):
+        if opcode == VISIT_MARKET and (
+            arguments[1] != MARKET_OBJECT_DATA_ID or not MARKET_OBJECT_GROUP < arguments[0] < 2**31
+        ):
             return None
         if opcode == RESERVE_MARKET_ITEM and not all(map(positive_item_integer, arguments[1:])):
             return None

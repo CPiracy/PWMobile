@@ -1,15 +1,16 @@
 """Distinguish operator observation from native Guild League admission."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
 
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
-from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game import local_guild
-from pwm.game.local_round import configure_seasons
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
+
+from pwm.game import local_guild
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.local_round import configure_seasons
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class PracticeGuildAdmissionTest(unittest.TestCase):
@@ -41,22 +42,50 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
             with self.subTest(case=name):
                 self.database = self.directory / f"league-season-{name}.sqlite3"
                 lobby_id, target = 9750, 9751
-                arena = Scene(arena_id, (0, 0, 0), instance=46, exit_to=lobby_id,
-                              npcs=(SceneNpc(target, 9752, (1, 0, 0), 1, 2),))
-                lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
-                    "scene_class": arena_id, "role_ids": [1, 2],
-                    "battle": {"start_at": start, "score_target": target,
-                               "armies": [{"id": 9753, "name": "Cedar", "home": (0, 0, 0)},
-                                          {"id": 9754, "name": "Birch", "home": (1, 0, 0)}]},
-                })
-                combat = {"attacks": [{"profession": 1, "skill_id": 9755, "min_level": 1,
-                                       "damage": 1, "radius": 3, "cooldown_ms": 1000}],
-                          "targets": [{"scene_class": arena_id, "server_id": target, "hp": 1}]}
+                arena = Scene(
+                    arena_id, (0, 0, 0), instance=46, exit_to=lobby_id, npcs=(SceneNpc(target, 9752, (1, 0, 0), 1, 2),)
+                )
+                lobby = Scene(
+                    lobby_id,
+                    (3, 0, 0),
+                    practice_admission={
+                        "scene_class": arena_id,
+                        "role_ids": [1, 2],
+                        "battle": {
+                            "start_at": start,
+                            "score_target": target,
+                            "armies": [
+                                {"id": 9753, "name": "Cedar", "home": (0, 0, 0)},
+                                {"id": 9754, "name": "Birch", "home": (1, 0, 0)},
+                            ],
+                        },
+                    },
+                )
+                combat = {
+                    "attacks": [
+                        {
+                            "profession": 1,
+                            "skill_id": 9755,
+                            "min_level": 1,
+                            "damage": 1,
+                            "radius": 3,
+                            "cooldown_ms": 1000,
+                        }
+                    ],
+                    "targets": [{"scene_class": arena_id, "server_id": target, "hp": 1}],
+                }
                 factory = partial(GlobalGameServer, scene_players=True)
-                with (self.serve(lobby, extra_scenes=(arena,), combat=combat, game_factory=factory,
-                                 starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-                      self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as first,
-                      self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as second):
+                with (
+                    self.serve(
+                        lobby,
+                        extra_scenes=(arena,),
+                        combat=combat,
+                        game_factory=factory,
+                        starting_stats=fixture.LAB_STARTING_STATS,
+                    ) as (web, game),
+                    self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as first,
+                    self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as second,
+                ):
                     web.round_seasons = configure_seasons(calendar)
                     web.clock = lambda: now
                     for client, role, role_name in ((first, 1, "SeasonCedar"), (second, 2, "SeasonBirch")):
@@ -95,26 +124,45 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
     def test_operator_observation_does_not_make_an_invited_role_a_player(self):
         """Keep observing separate from accepted membership and native entry."""
         lobby_id, target, skill, reward = range(9760, 9764)
-        arena = Scene(147, (0, 0, 0), instance=46, exit_to=lobby_id,
-                      npcs=(SceneNpc(target, 9764, (1, 0, 0), 1, 2),))
+        arena = Scene(147, (0, 0, 0), instance=46, exit_to=lobby_id, npcs=(SceneNpc(target, 9764, (1, 0, 0), 1, 2),))
         accounts = fixture.ACCOUNTS | {"founder": "synthetic-guild-league-founder-key"}
-        combat = {"attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                               "damage": 1, "radius": 3, "cooldown_ms": 1000}],
-                  "targets": [{"scene_class": arena.class_id, "server_id": target, "hp": 1}]}
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": arena.class_id, "server_id": target, "hp": 1}],
+        }
 
         def serve(start):
             """Start a new match with the same arena, roles and assigned guilds."""
-            lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
-                "scene_class": arena.class_id, "role_ids": [1, 2], "guild_ids": [1, 2],
-                "battle": {"start_at": start, "score_target": target, "finish_on_target": True,
-                           "reward": {"item_id": reward, "quantity": 1},
-                           "armies": [{"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
-                                      {"id": 9766, "name": "Birch", "home": (1, 0, 0)}]},
-            })
-            return self.serve(lobby, accounts=accounts, extra_scenes=(arena,), combat=combat,
-                              bag={"slots": 2, "items": {str(reward): {"max_stack": 10, "bound": True}}},
-                              starting_stats=fixture.LAB_STARTING_STATS,
-                              game_factory=partial(GlobalGameServer, scene_players=True))
+            lobby = Scene(
+                lobby_id,
+                (3, 0, 0),
+                practice_admission={
+                    "scene_class": arena.class_id,
+                    "role_ids": [1, 2],
+                    "guild_ids": [1, 2],
+                    "battle": {
+                        "start_at": start,
+                        "score_target": target,
+                        "finish_on_target": True,
+                        "reward": {"item_id": reward, "quantity": 1},
+                        "armies": [
+                            {"id": 9765, "name": "Cedar", "home": (0, 0, 0)},
+                            {"id": 9766, "name": "Birch", "home": (1, 0, 0)},
+                        ],
+                    },
+                },
+            )
+            return self.serve(
+                lobby,
+                accounts=accounts,
+                extra_scenes=(arena,),
+                combat=combat,
+                bag={"slots": 2, "items": {str(reward): {"max_stack": 10, "bound": True}}},
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            )
 
         def acknowledge(client):
             """Return the ordinary replies to scene acknowledgment."""
@@ -176,7 +224,7 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 observer(client, select(client, arena.class_id))
                 with closing(web.connect()) as database:
-                    observer_flag, = database.execute("""
+                    (observer_flag,) = database.execute("""
                         SELECT is_observer FROM global_practice_match_entries WHERE character_id = 1
                     """).fetchone()
                     self.assertEqual(observer_flag, 1)
@@ -197,17 +245,16 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
                     local_guild.leave(database, local_guild.membership(database, 1), 1)
                 self.assertNotIn(10954, dict(self.replies(client)))
 
-        with (serve(1000) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with serve(1000) as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             web.clock = lambda: 1000
             self.assertTrue({11155, 13057}.issubset(select(client, arena.class_id)))
 
-        with (serve(2000) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with serve(2000) as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             web.clock = lambda: 2000
             select(client, lobby_id)
             client.send(11449)
             self.assertNotIn(10954, dict(self.replies(client)))
             with closing(web.connect()) as database:
-                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_practice_battle_reward_receipts")
-                                 .fetchone()[0], 0)
+                self.assertEqual(
+                    database.execute("SELECT COUNT(*) FROM global_practice_battle_reward_receipts").fetchone()[0], 0
+                )

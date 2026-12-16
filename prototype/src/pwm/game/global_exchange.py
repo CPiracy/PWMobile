@@ -4,11 +4,17 @@ from dataclasses import dataclass
 from sqlite3 import Error, IntegrityError
 
 from pwm.game.global_inventory import add_items, positive_item_integer
-from pwm.game.global_shop import (BOUNTY_ORDERS, CURRENCY_BALANCE_LIMITS, GLORY_COIN, HONOR_COIN, Trade,
-                         save_wallet_balance, wallet_balance)
-from pwm.protocol.global_wire import integer
+from pwm.game.global_shop import (
+    BOUNTY_ORDERS,
+    CURRENCY_BALANCE_LIMITS,
+    GLORY_COIN,
+    HONOR_COIN,
+    Trade,
+    save_wallet_balance,
+    wallet_balance,
+)
 from pwm.game.global_world_time import reset_hour_override, world_day
-
+from pwm.protocol.global_wire import integer
 
 EXCHANGE_BUY = 10668
 EXCHANGE_COUNT = 12204
@@ -34,10 +40,13 @@ def create_exchange_schema(database):
     try:
         database.execute("ALTER TABLE global_exchange_counts RENAME TO global_hero_counts")
         database.execute(EXCHANGE_SCHEMA)
-        database.execute("""
+        database.execute(
+            """
             INSERT INTO global_exchange_counts (character_id, day, offer_id, purchased)
             SELECT character_id, day, ?, purchased FROM global_hero_counts
-        """, (HERO_OFFER,))
+        """,
+            (HERO_OFFER,),
+        )
         database.execute("DROP TABLE global_hero_counts")
     except Error:
         database.execute("ROLLBACK TO migrate_exchange")
@@ -67,9 +76,12 @@ class DailyExchange:
         return world_day(now, hour_utc=self.day_start_hour_utc)
 
     def purchased(self, database, role_id, day, offer_id):
-        saved = database.execute("""
+        saved = database.execute(
+            """
             SELECT purchased FROM global_exchange_counts WHERE character_id = ? AND day = ? AND offer_id = ?
-        """, (role_id, day, offer_id)).fetchone()
+        """,
+            (role_id, day, offer_id),
+        ).fetchone()
         return saved[0] if saved else 0
 
     def buy(self, database, role, bag, offer_id, count, day):
@@ -102,10 +114,13 @@ class DailyExchange:
         if slots is None:
             return None
         save_wallet_balance(database, role_id, offer.currency, balance)
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_exchange_counts (character_id, day, offer_id, purchased) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, day, offer_id) DO UPDATE SET purchased = excluded.purchased
-        """, (role_id, day, offer_id, purchased))
+        """,
+            (role_id, day, offer_id, purchased),
+        )
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the daily exchange count")
         return Trade(slots, offer.currency, balance), purchased
@@ -114,8 +129,11 @@ class DailyExchange:
 def parse_exchange(config, bag):
     if config is None:
         return None
-    if (not isinstance(config, dict) or bag is None
-            or config.keys() - {"day_start_hour_utc"} != {"starting_glory_coins", "offers"}):
+    if (
+        not isinstance(config, dict)
+        or bag is None
+        or config.keys() - {"day_start_hour_utc"} != {"starting_glory_coins", "offers"}
+    ):
         raise ValueError("Hero's Order exchange requires a backpack, GloryCoins and daily offers")
     balance, hour, offers = config["starting_glory_coins"], reset_hour_override(config), config["offers"]
     if type(balance) is not int or not 0 <= balance <= CURRENCY_BALANCE_LIMITS[GLORY_COIN]:
@@ -126,9 +144,14 @@ def parse_exchange(config, bag):
     required = {"item_id", "price", "daily_limit", "max_purchase", "min_level", "bound"}
     parsed = {}
     for key, offer in offers.items():
-        if (not isinstance(offer, dict) or offer.keys() != required or type(offer["bound"]) is not bool
-                or not all(positive_item_integer(offer[field]) for field in required - {"bound"})
-                or offer["item_id"] not in bag.items or offer["max_purchase"] > offer["daily_limit"]):
+        if (
+            not isinstance(offer, dict)
+            or offer.keys() != required
+            or type(offer["bound"]) is not bool
+            or not all(positive_item_integer(offer[field]) for field in required - {"bound"})
+            or offer["item_id"] not in bag.items
+            or offer["max_purchase"] > offer["daily_limit"]
+        ):
             raise ValueError("Invalid daily exchange item, price or eligibility")
         offer_id = int(key)
         currency = GLORY_COIN

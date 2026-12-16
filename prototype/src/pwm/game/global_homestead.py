@@ -5,10 +5,9 @@ from math import floor, isfinite
 from struct import unpack
 
 from pwm.game.global_inventory import positive_item_integer
-from pwm.protocol.global_wire import blob, integer, real, scalar_fields
 from pwm.game.local_campaign import CONTENT, load
 from pwm.game.local_rules import RuleError
-
+from pwm.protocol.global_wire import blob, integer, real, scalar_fields
 
 REGION_HOME_COUNTS_REQUEST = 11795
 REGION_HOME_COUNTS = 12766
@@ -77,8 +76,10 @@ class HomeStats:
         Raises:
             ValueError: A value is not a nonnegative signed int32.
         """
-        if not all(type(value) is int and 0 <= value <= MAX_HOME_STAT
-                   for value in (self.level, self.plant, self.tame, self.mining)):
+        if not all(
+            type(value) is int and 0 <= value <= MAX_HOME_STAT
+            for value in (self.level, self.plant, self.tame, self.mining)
+        ):
             raise ValueError("Home snapshot stats must be nonnegative int32 values")
 
     @classmethod
@@ -104,8 +105,7 @@ class HomeStats:
         Returns:
             Protobuf fields 8 through 11 for the home scene snapshot.
         """
-        return (integer(8, self.level) + integer(9, self.plant) + integer(10, self.tame)
-                + integer(11, self.mining))
+        return integer(8, self.level) + integer(9, self.plant) + integer(10, self.tame) + integer(11, self.mining)
 
 
 @dataclass(frozen=True)
@@ -125,11 +125,15 @@ class HomeFunctionUpgrade:
         Raises:
             ValueError: Entry identifiers are invalid or repeated, or the material cost is invalid.
         """
-        if (not all(type(guid) is int and 0 < guid < NO_HOME_GUID for guid in (self.old_guid, self.new_guid))
-                or self.old_guid == self.new_guid or self.old_config_id == self.new_config_id
-                or not all(positive_item_integer(value) for value in (
-                    self.old_config_id, self.new_config_id, self.material_id, self.quantity
-                ))):
+        if (
+            not all(type(guid) is int and 0 < guid < NO_HOME_GUID for guid in (self.old_guid, self.new_guid))
+            or self.old_guid == self.new_guid
+            or self.old_config_id == self.new_config_id
+            or not all(
+                positive_item_integer(value)
+                for value in (self.old_config_id, self.new_config_id, self.material_id, self.quantity)
+            )
+        ):
             raise ValueError("A home function upgrade requires distinct entries and positive IDs and quantity")
 
     @classmethod
@@ -147,7 +151,12 @@ class HomeFunctionUpgrade:
             ValueError: Required fields are missing or outside their supported range.
         """
         if not isinstance(config, dict) or config.keys() != {
-            "old_guid", "old_config_id", "new_guid", "new_config_id", "material_id", "quantity"
+            "old_guid",
+            "old_config_id",
+            "new_guid",
+            "new_config_id",
+            "material_id",
+            "quantity",
         }:
             raise ValueError("A home function upgrade requires two function entries and a material cost")
         return cls(**config)
@@ -198,7 +207,9 @@ def personal_home_owner(database, home_guid):
     """
     if home_guid > 2**63 - 1:
         return None
-    row = database.execute("SELECT character_id FROM global_personal_homes WHERE home_guid = ?", (home_guid,)).fetchone()
+    row = database.execute(
+        "SELECT character_id FROM global_personal_homes WHERE home_guid = ?", (home_guid,)
+    ).fetchone()
     return row[0] if row is not None else None
 
 
@@ -239,9 +250,12 @@ def prepare_personal_home(database, role_id, *, eligible):
     """
     guid = personal_home(database, role_id)
     if guid is None and eligible:
-        database.execute("""
+        database.execute(
+            """
             INSERT INTO global_personal_homes (character_id) VALUES (?) ON CONFLICT (character_id) DO NOTHING
-        """, (role_id,))
+        """,
+            (role_id,),
+        )
         guid = personal_home(database, role_id)
     return guid
 
@@ -269,14 +283,15 @@ def requested_home(payload):
         Requested GUID or None if the request is malformed.
     """
     try:
-        (_, guid), = scalar_fields(payload, wire_types={1: 0})
+        ((_, guid),) = scalar_fields(payload, wire_types={1: 0})
     except (IndexError, ValueError):
         return None
     return guid if 0 < guid < NO_HOME_GUID else None
 
 
-def home_layout_message(home_guid, owner_id, campaign, grid_origin, function_upgrade=None, home_stats=None,
-                        master_name=None):
+def home_layout_message(
+    home_guid, owner_id, campaign, grid_origin, function_upgrade=None, home_stats=None, master_name=None
+):
     """Encode the current placement and configured function for the home scene.
 
     Args:
@@ -301,8 +316,14 @@ def home_layout_message(home_guid, owner_id, campaign, grid_origin, function_upg
         wire_id = item.get("furniture_id") or catalog.get(item["kind"], {}).get("wire_id")
         if wire_id is not None:
             x, z = item["cell"]
-            element = (integer(1, item["guid"]) + integer(2, wire_id) + integer(3, 0)
-                       + real(4, base_x + x) + real(5, base_y) + real(6, base_z + z))
+            element = (
+                integer(1, item["guid"])
+                + integer(2, wire_id)
+                + integer(3, 0)
+                + real(4, base_x + x)
+                + real(5, base_y)
+                + real(6, base_z + z)
+            )
             payload += blob(20, element)
     payload += integer(48, 1)
     if function_upgrade is not None:
@@ -356,9 +377,14 @@ def apply_home_workshop(payload, home_guid, campaign, starting):
         return False
 
     request = dict(fields)
-    if (len(fields) != 3 or len(request) != 3
-            or request[1] != home_guid or request[2] != REDWOOD_STOOL
-            or not 1 <= request[3] <= MAX_WORKSHOP_QUANTITY or starting.level < 1):
+    if (
+        len(fields) != 3
+        or len(request) != 3
+        or request[1] != home_guid
+        or request[2] != REDWOOD_STOOL
+        or not 1 <= request[3] <= MAX_WORKSHOP_QUANTITY
+        or starting.level < 1
+    ):
         return False
 
     quantity = request[3]
@@ -438,8 +464,13 @@ def requested_home_building(payload, home_guid, owner_id):
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 2}))
         request = dict(fields)
-        if (len(fields) != 4 or request.get(1) != home_guid or request.get(2) != owner_id
-                or request.get(3) != MOVE_BUILDING or 4 not in request):
+        if (
+            len(fields) != 4
+            or request.get(1) != home_guid
+            or request.get(2) != owner_id
+            or request.get(3) != MOVE_BUILDING
+            or 4 not in request
+        ):
             return None
         fields = list(scalar_fields(request[4], wire_types={1: 0, 2: 0, 3: 0, 4: 0, 5: 5, 6: 5, 7: 5}))
         item = dict(fields)
@@ -466,8 +497,7 @@ def _snap_furniture_position(position):
     if not all(isfinite(value) for value in position):
         return None
     snapped = tuple(map(round, position))
-    if any(abs(value - cell) > FURNITURE_POSITION_TOLERANCE
-           for value, cell in zip(position, snapped, strict=True)):
+    if any(abs(value - cell) > FURNITURE_POSITION_TOLERANCE for value, cell in zip(position, snapped, strict=True)):
         return None
     return snapped
 
@@ -531,8 +561,7 @@ def move_home_building(payload, home_guid, owner_id, campaign, grid_origin):
     if current is None:
         return None
     furniture_id = current.get("furniture_id")
-    current_wire_id = (furniture_id or
-                       CONTENT["plot"]["objects"].get(current["kind"], {}).get("wire_id"))
+    current_wire_id = furniture_id or CONTENT["plot"]["objects"].get(current["kind"], {}).get("wire_id")
     if current_wire_id != item[2]:
         return None
     if furniture_id is None:
@@ -588,11 +617,14 @@ def settle_home(database, role_id, payload):
     region, channel, plot, cost = (values[tag] for tag in range(1, 5))
     if not (region in range(REGION_COUNT) and channel == 0 and plot in range(PLOTS_PER_REGION) and cost == 0):
         return False
-    inserted = database.execute("""
+    inserted = database.execute(
+        """
         INSERT INTO global_home_settlements (home_guid, region, plot)
         SELECT home_guid, ?, ? FROM global_personal_homes WHERE character_id = ?
         ON CONFLICT DO NOTHING
-    """, (region, plot, role_id))
+    """,
+        (region, plot, role_id),
+    )
     return inserted.rowcount == 1
 
 
@@ -623,19 +655,30 @@ def map_reply(message, payload, database=None):
     if region not in range(REGION_COUNT):
         return None
     if message == REGION_CHANNELS_REQUEST and len(fields) == 1:
-        return REGION_CHANNELS, (integer(1, region) + integer(2, 0) + blob(3, b"")
-                                 + integer(4, 0) + integer(5, 0) + blob(6, b""))
+        return REGION_CHANNELS, (
+            integer(1, region) + integer(2, 0) + blob(3, b"") + integer(4, 0) + integer(5, 0) + blob(6, b"")
+        )
     if message == CHANNEL_MAP_REQUEST and len(fields) == 2 and values.get(2) == 0:
         snapshot = integer(1, region) + integer(2, 0) + integer(6, NO_HOME_GUID)
         if database is not None:
-            for plot, home_guid, profession, sex in database.execute("""
+            for plot, home_guid, profession, sex in database.execute(
+                """
                 SELECT s.plot, s.home_guid, r.profession, r.sex
                 FROM global_home_settlements AS s
                 JOIN global_personal_homes AS h USING (home_guid)
                 JOIN global_roles AS r USING (character_id)
                 WHERE s.region = ? ORDER BY s.plot
-            """, (region,)):
-                snapshot += (integer(3, plot) + integer(4, home_guid) + integer(5, 1)
-                             + integer(7, 0) + integer(8, profession) + integer(9, sex) + blob(10, b""))
+            """,
+                (region,),
+            ):
+                snapshot += (
+                    integer(3, plot)
+                    + integer(4, home_guid)
+                    + integer(5, 1)
+                    + integer(7, 0)
+                    + integer(8, profession)
+                    + integer(9, sex)
+                    + blob(10, b"")
+                )
         return CHANNEL_MAP, snapshot
     return None

@@ -6,9 +6,8 @@ from sqlite3 import IntegrityError
 from pwm.game.global_craft import contribution_balance, save_craft_contribution
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.local_guild import membership
-
+from pwm.protocol.global_wire import integer, scalar_fields
 
 REQUEST_GUILD_INFO = 11369
 SET_GUILD_ADDITION = 11291
@@ -56,37 +55,64 @@ def parse_training(raw):
     """
     if raw is None:
         return None
-    if (not isinstance(raw, dict)
-            or raw.keys() - {"basic_damage_per_rank", "guild_hall_levels"}
-            != {"attribute_index", "guild_limits", "rank_costs"}):
+    if not isinstance(raw, dict) or raw.keys() - {"basic_damage_per_rank", "guild_hall_levels"} != {
+        "attribute_index",
+        "guild_limits",
+        "rank_costs",
+    }:
         raise ValueError("Guild training requires an attribute index, guild limits, and rank costs")
     damage_bonus = raw.get("basic_damage_per_rank", 0)
     if "basic_damage_per_rank" in raw and not positive_item_integer(damage_bonus):
         raise ValueError("Guild training basic damage per rank must be a positive damage integer")
     index, limits, entries = raw["attribute_index"], raw["guild_limits"], raw["rank_costs"]
-    if (type(index) is not int or not 0 <= index < ATTRIBUTE_COUNT or not isinstance(limits, dict) or not limits
-            or not isinstance(entries, list) or not entries):
+    if (
+        type(index) is not int
+        or not 0 <= index < ATTRIBUTE_COUNT
+        or not isinstance(limits, dict)
+        or not limits
+        or not isinstance(entries, list)
+        or not entries
+    ):
         raise ValueError("Invalid guild training attribute, limits, or costs")
     costs = []
     for entry in entries:
-        if (not isinstance(entry, dict) or entry.keys() != {"contribution", "silver"}
-                or not positive_item_integer(entry["contribution"]) or type(entry["silver"]) is not int
-                or not 0 < entry["silver"] <= MAX_BALANCE):
+        if (
+            not isinstance(entry, dict)
+            or entry.keys() != {"contribution", "silver"}
+            or not positive_item_integer(entry["contribution"])
+            or type(entry["silver"]) is not int
+            or not 0 < entry["silver"] <= MAX_BALANCE
+        ):
             raise ValueError("Guild training needs positive Contribution and silver costs")
         costs.append((entry["contribution"], entry["silver"]))
     guild_limits = {}
     for guild, cap in limits.items():
-        if (not isinstance(guild, str) or not guild.isascii() or not guild.isdecimal()
-                or guild.startswith("0") or len(guild) > 19 or not 0 < int(guild) <= MAX_BALANCE
-                or type(cap) is not int or not 1 <= cap <= len(costs)):
+        if (
+            not isinstance(guild, str)
+            or not guild.isascii()
+            or not guild.isdecimal()
+            or guild.startswith("0")
+            or len(guild) > 19
+            or not 0 < int(guild) <= MAX_BALANCE
+            or type(cap) is not int
+            or not 1 <= cap <= len(costs)
+        ):
             raise ValueError("Invalid guild ID or training rank cap")
         guild_limits[int(guild)] = cap
     levels = raw.get("guild_hall_levels", {})
-    if (not isinstance(levels, dict) or not levels.keys() <= limits.keys()
-            or not all(positive_item_integer(level) for level in levels.values())):
+    if (
+        not isinstance(levels, dict)
+        or not levels.keys() <= limits.keys()
+        or not all(positive_item_integer(level) for level in levels.values())
+    ):
         raise ValueError("Guild training hall levels require configured guild IDs and positive levels")
-    return TrainingProfile(index, guild_limits, tuple(costs), basic_damage_per_rank=damage_bonus,
-                           guild_hall_levels={int(guild): level for guild, level in levels.items()})
+    return TrainingProfile(
+        index,
+        guild_limits,
+        tuple(costs),
+        basic_damage_per_rank=damage_bonus,
+        guild_hall_levels={int(guild): level for guild, level in levels.items()},
+    )
 
 
 def training_request(payload, index):
@@ -125,8 +151,12 @@ def guild_addition_request(payload, index):
         return None
     guild_ids = [value for field, value in fields if field == 1]
     indices = [value for field, value in fields if field == 2]
-    if (len(guild_ids) != 1 or len(indices) > 1 or not 0 < guild_ids[0] <= MAX_BALANCE
-            or (indices and indices[0] != index)):
+    if (
+        len(guild_ids) != 1
+        or len(indices) > 1
+        or not 0 < guild_ids[0] <= MAX_BALANCE
+        or (indices and indices[0] != index)
+    ):
         return None
     return guild_ids[0], bool(indices)
 
@@ -141,9 +171,12 @@ def guild_addition_is_open(database, guild_id):
     Returns:
         Whether the configured direction is open for this guild.
     """
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT is_open FROM global_guild_training_additions WHERE guild_id = ?
-    """, (guild_id,)).fetchone()
+    """,
+        (guild_id,),
+    ).fetchone()
     return row is None or bool(row[0])
 
 
@@ -161,13 +194,20 @@ def save_guild_addition(database, role_id, guild_id, opened, profile):
         True when the leader's guild-scoped state was saved, otherwise False.
     """
     guild = membership(database, role_id)
-    if (guild is None or guild["id"] != guild_id or guild["leader_id"] != role_id
-            or guild_id not in profile.guild_limits):
+    if (
+        guild is None
+        or guild["id"] != guild_id
+        or guild["leader_id"] != role_id
+        or guild_id not in profile.guild_limits
+    ):
         return False
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_guild_training_additions (guild_id, is_open) VALUES (?, ?)
         ON CONFLICT (guild_id) DO UPDATE SET is_open = excluded.is_open
-    """, (guild_id, int(opened)))
+    """,
+        (guild_id, int(opened)),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the validated guild training direction")
     return True
@@ -184,9 +224,12 @@ def personal_rank(database, role_id, index):
     Returns:
         The saved rank or zero before the first purchase.
     """
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT rank FROM global_guild_training WHERE role_id = ? AND attribute_index = ?
-    """, (role_id, index)).fetchone()
+    """,
+        (role_id, index),
+    ).fetchone()
     return row[0] if row is not None else 0
 
 
@@ -244,10 +287,13 @@ def advance_rank(database, role_id, guild_id, profile, *, starting_contribution,
 
     save_craft_contribution(database, role_id, contribution)
     save_wallet_balance(database, role_id, SILVER_COIN, silver)
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_guild_training (role_id, attribute_index, rank) VALUES (?, ?, ?)
         ON CONFLICT (role_id, attribute_index) DO UPDATE SET rank = excluded.rank
-    """, (role_id, index, rank + 1))
+    """,
+        (role_id, index, rank + 1),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the validated guild training rank")
     return b"".join(integer(field, value) for field, value in enumerate((index, rank + 1, 0, contribution, silver), 1))

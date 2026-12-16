@@ -1,22 +1,28 @@
 """Exercise Snowfox ownership through the mission reward and backpack."""
 
-from contextlib import closing
-from functools import partial
 import sqlite3
 import unittest
+from contextlib import closing
+from functools import partial
+
+import test_global_game as fixture
+from protocol.examples import example_body
 
 from pwm.game import global_pneuma
-
 from pwm.game.global_game import Scene
 from pwm.game.global_inventory import USE_ITEM
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.protocol.global_wire import integer, scalar_fields
-from protocol.examples import example_body
-import test_global_game as fixture
 
-
-QUEST = dict(fixture.LAB_QUEST, mission_id=1938, unlock_function=108, unlock_function_min_level=40,
-             experience=0, items=[{"item_id": 13000, "quantity": 1}], action={"complete_on_accept": True})
+QUEST = dict(
+    fixture.LAB_QUEST,
+    mission_id=1938,
+    unlock_function=108,
+    unlock_function_min_level=40,
+    experience=0,
+    items=[{"item_id": 13000, "quantity": 1}],
+    action={"complete_on_accept": True},
+)
 BAG = {"slots": 2, "items": {"13000": {"max_stack": 999, "bound": True}}}
 
 
@@ -35,20 +41,26 @@ class SnowfoxTest(unittest.TestCase):
     def low_grade_bag(self):
         """Prepare two ordinary cards, a higher grade and a shard without a specific card."""
         keys = (13000, 13012, 13020, 13032, 13060, 13066, 13072, 14954, 14955)
-        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
-                  "ProfessionRequire\tSexReq\tIsCanBatchUse\tColor\n"
-                  + "".join(f"{key}\t999\t1\t40\t999\t-1\t0\t-1\t-1\t{int(key != 13000)}\t{4 if key >= 13060 else 2}\n"
-                            for key in keys))
-        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\tUseParamC\n"
-                "13000\t291\t0\t1\t1\t1\t-1\t-1\t0\n"
-                "13012\t292\t0\t1\t1\t1\t-1\t6\t0\n"
-                "13020\t291\t0\t1\t2\t1\t-1\t-1\t0\n"
-                "13032\t292\t0\t1\t2\t1\t-1\t6\t0\n"
-                "14954\t292\t0\t1\t-1\t3\t-1\t6\t0\n"
-                "14955\t292\t0\t1\t-1\t2\t-1\t6\t0\n"
-                "13060\t291\t0\t1\t4\t1\t-1\t-1\t0\n"
-                "13066\t291\t0\t1\t4\t1\t-1\t-1\t1\n"
-                "13072\t292\t0\t1\t4\t1\t-1\t14\t0\n")
+        common = (
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+            "ProfessionRequire\tSexReq\tIsCanBatchUse\tColor\n"
+            + "".join(
+                f"{key}\t999\t1\t40\t999\t-1\t0\t-1\t-1\t{int(key != 13000)}\t{4 if key >= 13060 else 2}\n"
+                for key in keys
+            )
+        )
+        uses = (
+            "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\tUseParamC\n"
+            "13000\t291\t0\t1\t1\t1\t-1\t-1\t0\n"
+            "13012\t292\t0\t1\t1\t1\t-1\t6\t0\n"
+            "13020\t291\t0\t1\t2\t1\t-1\t-1\t0\n"
+            "13032\t292\t0\t1\t2\t1\t-1\t6\t0\n"
+            "14954\t292\t0\t1\t-1\t3\t-1\t6\t0\n"
+            "14955\t292\t0\t1\t-1\t2\t-1\t6\t0\n"
+            "13060\t291\t0\t1\t4\t1\t-1\t-1\t0\n"
+            "13066\t291\t0\t1\t4\t1\t-1\t-1\t1\n"
+            "13072\t292\t0\t1\t4\t1\t-1\t14\t0\n"
+        )
         for table, content in (("CommonItem", common), ("UsableItem", uses)):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         items = {str(k): {"bound": True} for k in keys}
@@ -66,9 +78,14 @@ class SnowfoxTest(unittest.TestCase):
     def test_firephoenix_shards_require_the_ordinary_card_and_selected_grade(self):
         """Keep SP scrolls and unowned shards intact when sorting ordinary A cards."""
         bag = self.low_grade_bag()
-        with (self.serve(Scene(41, (0, 0, 0)), bag=bag, quest=QUEST, starting_stats=fixture.LAB_STARTING_STATS)
-              as (web, game), closing(web.connect()) as db,
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(Scene(41, (0, 0, 0)), bag=bag, quest=QUEST, starting_stats=fixture.LAB_STARTING_STATS) as (
+                web,
+                game,
+            ),
+            closing(web.connect()) as db,
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             role = self.create(client, "PhoenixSort")
             self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
@@ -98,10 +115,18 @@ class SnowfoxTest(unittest.TestCase):
 
     def test_universal_shards_are_stored_by_grade_without_assigning_a_card(self):
         """Keep separate A and S balances on manual use, sort and reconnect."""
-        serve = partial(self.serve, Scene(41, (0, 0, 0)), bag=self.low_grade_bag(), quest=QUEST,
-                        starting_stats=fixture.LAB_STARTING_STATS)
-        with (serve() as (web, game), closing(web.connect()) as db,
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        serve = partial(
+            self.serve,
+            Scene(41, (0, 0, 0)),
+            bag=self.low_grade_bag(),
+            quest=QUEST,
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
+        with (
+            serve() as (web, game),
+            closing(web.connect()) as db,
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             role = self.create(client, "Universal")
             self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
@@ -121,8 +146,9 @@ class SnowfoxTest(unittest.TestCase):
             client.send(10562, example_body(10562, "sort_low_grade_shards"))
             self.assertEqual(self.updates(client), [])
             self.assertEqual(dict(db.execute("SELECT grade, shards FROM global_pneuma_universal")), {3: 1})
-            self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")),
-                             {13000: 1, 14954: 2, 14955: 5})
+            self.assertEqual(
+                dict(db.execute("SELECT item_id, quantity FROM global_bag")), {13000: 1, 14954: 2, 14955: 5}
+            )
             db.execute("DROP TRIGGER skip_grade")
             client.send(10562, example_body(10562, "sort_low_grade_shards"))
             self.assertEqual(self.updates(client), [example_body(11109, "both_grades")])
@@ -141,8 +167,9 @@ class SnowfoxTest(unittest.TestCase):
     def test_sort_updates_only_owned_low_grade_cards_and_restores_both(self):
         """Apply selected shards once, retaining the bag on a failed card write."""
         bag = self.low_grade_bag()
-        serve = partial(self.serve, Scene(41, (0, 0, 0)), bag=bag, quest=QUEST,
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve, Scene(41, (0, 0, 0)), bag=bag, quest=QUEST, starting_stats=fixture.LAB_STARTING_STATS
+        )
         request = example_body(10562, "sort_low_grade_shards")
 
         with serve() as (web, game), closing(web.connect()) as db:
@@ -177,8 +204,9 @@ class SnowfoxTest(unittest.TestCase):
                 self.assertEqual(self.updates(client), [example_body(11109, "four_shards")])
                 client.send(10562, request)
                 self.assertEqual(self.updates(client), [])
-                self.assertEqual([tuple(r) for r in db.execute("SELECT item_id, quantity FROM global_bag")],
-                                 [(13072, 2)])
+                self.assertEqual(
+                    [tuple(r) for r in db.execute("SELECT item_id, quantity FROM global_bag")], [(13072, 2)]
+                )
                 for key, quantity in ((13012, 3), (13020, 2)):
                     self.assertTrue(game.grant_item("local", role, key, quantity))
                 scroll = db.execute("SELECT guid FROM global_bag WHERE item_id=13020").fetchone()[0]
@@ -208,7 +236,7 @@ class SnowfoxTest(unittest.TestCase):
             self.take(client, 12354)
             self.read_scene(client, role, 40, class_id=41, config={587: 0, 1445: 1})
             client.send(10276, integer(1, 1))
-            snapshot, = self.updates(client)
+            (snapshot,) = self.updates(client)
             self.assertEqual(snapshot, example_body(11109, "two_cards_restored"))
             cards = [dict(scalar_fields(body)) for tag, body in scalar_fields(snapshot) if tag == 1]
             self.assertEqual([(card[1], card[4]) for card in cards], [(1, 7), (2, 56)])
@@ -226,9 +254,13 @@ class SnowfoxTest(unittest.TestCase):
 
     def test_firephoenix_uses_ordinary_shards_through_six_stars(self):
         """Spend each next rank's cost once and preserve unused universal shards."""
-        with (self.serve(Scene(41, (0, 0, 0)), bag=self.low_grade_bag(), quest=QUEST,
-                         starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-              closing(web.connect()) as db, self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(
+                Scene(41, (0, 0, 0)), bag=self.low_grade_bag(), quest=QUEST, starting_stats=fixture.LAB_STARTING_STATS
+            ) as (web, game),
+            closing(web.connect()) as db,
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             role = self.create(client, "PhoenixStar")
             self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
@@ -250,7 +282,7 @@ class SnowfoxTest(unittest.TestCase):
             request = integer(1, 3) + integer(2, 4) + integer(3, 0) + integer(4, -1) + integer(5, 0)
             for stars, remaining in enumerate((130, 105, 75, 40, 0), 2):
                 client.send(12445, request)
-                packet, = self.updates(client)
+                (packet,) = self.updates(client)
                 fields = dict(scalar_fields(packet))
                 card = dict(scalar_fields(fields[1]))
                 self.assertEqual((fields[3], card[1], card[2], card[4]), (2, 4, stars, remaining))
@@ -274,9 +306,12 @@ class SnowfoxTest(unittest.TestCase):
             self.assertEqual(tuple(db.execute("SELECT stars, shards FROM global_pneuma").fetchone()), (6, 0))
             self.assertIsNone(db.execute("SELECT 1 FROM global_bag WHERE item_id=13072").fetchone())
 
-        with (self.serve(Scene(41, (0, 0, 0)), bag=self.low_grade_bag(), quest=QUEST,
-                         starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            self.serve(
+                Scene(41, (0, 0, 0)), bag=self.low_grade_bag(), quest=QUEST, starting_stats=fixture.LAB_STARTING_STATS
+            ) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.take(client, 12354)
@@ -298,11 +333,15 @@ class SnowfoxTest(unittest.TestCase):
 
     def test_star_up_spends_only_owned_shards_and_restores_the_capped_card(self):
         """Keep the saved star and shard count together on rejection, failure and reentry."""
-        serve = partial(self.serve, Scene(41, (0, 0, 0)), bag=BAG, quest=QUEST,
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve, Scene(41, (0, 0, 0)), bag=BAG, quest=QUEST, starting_stats=fixture.LAB_STARTING_STATS
+        )
         request = example_body(12445, "snowfox_star_up")
-        with (serve() as (web, game), closing(web.connect()) as db,
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with (
+            serve() as (web, game),
+            closing(web.connect()) as db,
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
             self.take(client, 10003)
             role = self.create(client, "WinterStars")
             self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
@@ -321,8 +360,14 @@ class SnowfoxTest(unittest.TestCase):
             guid = db.execute("SELECT guid FROM global_bag WHERE item_id=13000").fetchone()[0]
             client.send(USE_ITEM, integer(1, 0) + integer(2, guid) + integer(3, 1))
             self.assertEqual(self.updates(client), [example_body(11109, "duplicate_scroll")])
-            for invalid in (b"", request[:-1], request + integer(2, 1), request + integer(6, 3),
-                            integer(1, 0) + request[2:], request[:-1] + bytes([1])):
+            for invalid in (
+                b"",
+                request[:-1],
+                request + integer(2, 1),
+                request + integer(6, 3),
+                integer(1, 0) + request[2:],
+                request[:-1] + bytes([1]),
+            ):
                 client.send(12445, invalid)
                 self.assertEqual(self.updates(client), [])
             db.execute("""CREATE TRIGGER skip_change BEFORE UPDATE ON global_pneuma
@@ -360,8 +405,9 @@ class SnowfoxTest(unittest.TestCase):
                     updates.append((data[3], card[1], card[2], card[4], card[7]))
             return updates
 
-        serve = partial(self.serve, Scene(41, (0, 0, 0)), bag=BAG, quest=QUEST,
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        serve = partial(
+            self.serve, Scene(41, (0, 0, 0)), bag=BAG, quest=QUEST, starting_stats=fixture.LAB_STARTING_STATS
+        )
         with serve() as (web, game), closing(web.connect()) as db:
             _, ticket = self.ticket(web, fixture.TEST_KEY)
             with self.connect(game, ticket) as client:

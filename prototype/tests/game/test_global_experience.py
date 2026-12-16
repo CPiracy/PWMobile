@@ -8,7 +8,8 @@ from pwm.game.global_experience import shares
 class ExperienceSharesTest(unittest.TestCase):
     def test_mixed_solo_and_party_damage_uses_hit_time_groups_and_levels(self):
         awarded = shares(
-            100, 100,
+            100,
+            100,
             [(1, 10, 30), (2, 10, 20), (3, None, 50)],
             {1: (10, 20), 2: (10, 40), 4: (10, 20), 3: (None, 30)},
         )
@@ -41,8 +42,9 @@ class ExperienceSharesTest(unittest.TestCase):
         self.assertEqual(awarded, {1: 2, 2: 2, 3: 4})
 
     def test_independent_half_up_rounding_can_differ_from_full_pool(self):
-        awarded = shares(5, 6, [(1, None, 2), (2, None, 2), (3, None, 2)],
-                         {1: (None, 20), 2: (None, 20), 3: (None, 20)})
+        awarded = shares(
+            5, 6, [(1, None, 2), (2, None, 2), (3, None, 2)], {1: (None, 20), 2: (None, 20), 3: (None, 20)}
+        )
 
         self.assertEqual(awarded, {1: 2, 2: 2, 3: 2})
         self.assertNotEqual(sum(awarded.values()), 5)
@@ -51,8 +53,10 @@ class ExperienceSharesTest(unittest.TestCase):
         contributions = [(1, 10, 5), (2, 10, 3), (3, None, 2)]
         members = {1: (10, 25), 2: (10, 35), 3: (None, 20), 4: (10, 20)}
 
-        self.assertEqual(shares(37, 10, contributions, members),
-                         shares(37, 10, reversed(contributions), dict(reversed(list(members.items())))))
+        self.assertEqual(
+            shares(37, 10, contributions, members),
+            shares(37, 10, reversed(contributions), dict(reversed(list(members.items())))),
+        )
 
     def test_invalid_values_are_rejected(self):
         for args in (

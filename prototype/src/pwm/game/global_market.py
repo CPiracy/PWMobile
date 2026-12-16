@@ -8,7 +8,6 @@ from pwm.game.global_inventory import Stack, positive_item_integer
 from pwm.game.global_mail import MARKET_MAIL_BASE, Mail, deliver
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 
-
 GOLD_INGOTS = 2
 LOT_GUID_BASE = 2**32
 MAIL_GUID_BASE = MARKET_MAIL_BASE
@@ -38,9 +37,14 @@ class MarketProfile:
         for seconds in (self.approval_delay_seconds, self.resale_cooldown_seconds):
             if type(seconds) is not int or not 0 <= seconds <= 2**31 - 1:
                 raise ValueError("Invalid Riverside Market interval")
-        if not (positive_item_integer(self.slots) and positive_item_integer(self.silver_per_ingot)
-                and type(self.listing_tax) is int and 0 <= self.listing_tax <= 100
-                and type(self.deal_tax) is int and 0 <= self.deal_tax < 100):
+        if not (
+            positive_item_integer(self.slots)
+            and positive_item_integer(self.silver_per_ingot)
+            and type(self.listing_tax) is int
+            and 0 <= self.listing_tax <= 100
+            and type(self.deal_tax) is int
+            and 0 <= self.deal_tax < 100
+        ):
             raise ValueError("Invalid Riverside Market profile")
 
 
@@ -170,10 +174,16 @@ def initialize_market(database):
 
 def due_deals(database, now):
     """Return pending sales eligible for automatic settlement."""
-    return [row[0] for row in database.execute("""
+    return [
+        row[0]
+        for row in database.execute(
+            """
         SELECT id FROM global_market_deals WHERE approved_at IS NULL AND approval_due <= ? AND bought_at <= ?
         ORDER BY approval_due, id
-    """, (now, now))]
+    """,
+            (now, now),
+        )
+    ]
 
 
 def open_markets(database):
@@ -186,10 +196,13 @@ def market_for_owner(database, owner_id):
 
 
 def market_quota(database, owner_id, initial):
-    previous = database.execute("""
+    previous = database.execute(
+        """
         SELECT quota, quota_max FROM global_markets WHERE owner_id = ?
         ORDER BY id DESC LIMIT 1
-    """, (owner_id,)).fetchone()
+    """,
+        (owner_id,),
+    ).fetchone()
     return tuple(previous) if previous is not None else (initial, initial)
 
 
@@ -208,38 +221,57 @@ def open_market(database, owner_id, name, *, quota):
     remaining, maximum = market_quota(database, owner_id, quota)
     if remaining <= 0 or market_for_owner(database, owner_id) is not None:
         return None
-    result = _write_one(database, """
+    result = _write_one(
+        database,
+        """
         INSERT INTO global_markets (owner_id, name, quota, quota_max) VALUES (?, ?, ?, ?)
-    """, (owner_id, name, remaining, maximum))
+    """,
+        (owner_id, name, remaining, maximum),
+    )
     return Market(result.lastrowid, owner_id, name, remaining, maximum)
 
 
 def load_lots(database, market_id):
-    return [Lot(*row) for row in database.execute(
-        LOT_COLUMNS + " WHERE market_id = ? AND listed = 1 ORDER BY id", (market_id,))]
+    return [
+        Lot(*row)
+        for row in database.execute(LOT_COLUMNS + " WHERE market_id = ? AND listed = 1 ORDER BY id", (market_id,))
+    ]
 
 
 def load_deals(database, market_id):
-    return [Deal(*row) for row in database.execute(
-        DEAL_COLUMNS + " WHERE l.market_id = ? ORDER BY d.id DESC", (market_id,))]
+    return [
+        Deal(*row) for row in database.execute(DEAL_COLUMNS + " WHERE l.market_id = ? ORDER BY d.id DESC", (market_id,))
+    ]
 
 
 def reserve(database, profile, owner_id, source_guid, unit_price, quantity, now):
     """Reserve a whole owned stack and charge the listing fee in one write transaction."""
     market = market_for_owner(database, owner_id)
-    if (market is None or not 0 < source_guid <= MAX_BALANCE
-            or not positive_item_integer(unit_price) or not positive_item_integer(quantity)):
+    if (
+        market is None
+        or not 0 < source_guid <= MAX_BALANCE
+        or not positive_item_integer(unit_price)
+        or not positive_item_integer(quantity)
+    ):
         return None
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT slot, item_id, quantity, bound FROM global_bag WHERE character_id = ? AND guid = ?
-    """, (owner_id, source_guid)).fetchone()
+    """,
+        (owner_id, source_guid),
+    ).fetchone()
     if row is None:
         return None
     slot, item_id, in_bag, bound = row
     rules = profile.items.get(item_id)
-    if (rules is None or rules.currency != GOLD_INGOTS or bound or quantity != in_bag
-            or global_resale.deadline(database, source_guid) > now
-            or not rules.price_min <= unit_price <= rules.price_max):
+    if (
+        rules is None
+        or rules.currency != GOLD_INGOTS
+        or bound
+        or quantity != in_bag
+        or global_resale.deadline(database, source_guid) > now
+        or not rules.price_min <= unit_price <= rules.price_max
+    ):
         return None
     if rules.price_step > 0 and (unit_price - rules.price_min) % rules.price_step:
         return None
@@ -253,12 +285,16 @@ def reserve(database, profile, owner_id, source_guid, unit_price, quantity, now)
         return None
     _write_one(database, "DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (owner_id, source_guid))
     save_wallet_balance(database, owner_id, SILVER_COIN, silver - fee)
-    result = _write_one(database, """
+    result = _write_one(
+        database,
+        """
         INSERT INTO global_market_lots (
             market_id, source_guid, item_id, quantity, unit_price, currency, quota, listed_at
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (market.id, source_guid, item_id, quantity, unit_price, rules.currency, quota, now))
+    """,
+        (market.id, source_guid, item_id, quantity, unit_price, rules.currency, quota, now),
+    )
     lot = Lot(result.lastrowid, market.id, source_guid, item_id, quantity, unit_price, rules.currency, quota, now)
     return Reservation(lot, {slot: None}, silver - fee)
 
@@ -297,12 +333,25 @@ def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
     _write_one(database, "UPDATE global_market_lots SET listed = 0 WHERE id = ? AND listed = 1", (lot.id,))
     _write_one(database, "UPDATE global_markets SET quota = quota - ? WHERE id = ?", (lot.quota, market.id))
     save_wallet_balance(database, buyer_id, lot.currency, balance - total)
-    result = _write_one(database, """
+    result = _write_one(
+        database,
+        """
         INSERT INTO global_market_deals (lot_id, buyer_id, total, proceeds, bought_at, approval_due)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (lot.id, buyer_id, total, proceeds, now, now + profile.approval_delay_seconds))
-    mail = deliver_market_mail(database, lot.id, 0, buyer_id, "Please claim your purchase.", now,
-                               item_id=lot.item_id, quantity=quantity, source_guid=lot.source_guid)
+    """,
+        (lot.id, buyer_id, total, proceeds, now, now + profile.approval_delay_seconds),
+    )
+    mail = deliver_market_mail(
+        database,
+        lot.id,
+        0,
+        buyer_id,
+        "Please claim your purchase.",
+        now,
+        item_id=lot.item_id,
+        quantity=quantity,
+        source_guid=lot.source_guid,
+    )
     if profile.resale_cooldown_seconds:
         global_resale.restrict(database, mail.guid, now + profile.resale_cooldown_seconds, kind="mail")
     payout = None
@@ -310,37 +359,69 @@ def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
         payout = approve(database, result.lastrowid, now)
         if payout is None:
             raise IntegrityError("Immediate Riverside payout was not saved")
-    deal = Deal(result.lastrowid, lot.id, buyer_id, total, proceeds, now, now if payout else None,
-                lot.item_id, lot.unit_price, lot.currency, lot.quantity)
+    deal = Deal(
+        result.lastrowid,
+        lot.id,
+        buyer_id,
+        total,
+        proceeds,
+        now,
+        now if payout else None,
+        lot.item_id,
+        lot.unit_price,
+        lot.currency,
+        lot.quantity,
+    )
     return Purchase(deal, lot.currency, balance - total, mail, payout)
 
 
 def approve(database, deal_id, now):
     """Post the seller's bound ingots once the original sale deadline has passed."""
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT d.lot_id, d.proceeds, m.owner_id
         FROM global_market_deals d
         JOIN global_market_lots l ON l.id = d.lot_id
         JOIN global_markets m ON m.id = l.market_id
         WHERE d.id = ? AND d.approved_at IS NULL AND d.bought_at <= ? AND d.approval_due <= ?
-    """, (deal_id, now, now)).fetchone()
+    """,
+        (deal_id, now, now),
+    ).fetchone()
     if row is None:
         return None
     lot_id, proceeds, owner_id = row
-    saved = database.execute("""
+    saved = database.execute(
+        """
         UPDATE global_market_deals SET approved_at = ? WHERE id = ? AND approved_at IS NULL
-    """, (now, deal_id))
+    """,
+        (now, deal_id),
+    )
     if saved.rowcount != 1:
         return None
-    return deliver_market_mail(database, lot_id, 1, owner_id,
-                               "Your sale has passed review. Please claim your earnings.", now,
-                               bound_ingots=proceeds)
+    return deliver_market_mail(
+        database,
+        lot_id,
+        1,
+        owner_id,
+        "Your sale has passed review. Please claim your earnings.",
+        now,
+        bound_ingots=proceeds,
+    )
 
 
 def return_lot(database, owner_id, lot, now):
     _write_one(database, "UPDATE global_market_lots SET listed = 0 WHERE id = ? AND listed = 1", (lot.id,))
-    return deliver_market_mail(database, lot.id, 2, owner_id, "Please claim your unsold item.", now,
-                               item_id=lot.item_id, quantity=lot.quantity, source_guid=lot.source_guid)
+    return deliver_market_mail(
+        database,
+        lot.id,
+        2,
+        owner_id,
+        "Please claim your unsold item.",
+        now,
+        item_id=lot.item_id,
+        quantity=lot.quantity,
+        source_guid=lot.source_guid,
+    )
 
 
 def cancel(database, owner_id, lot_guid, now):

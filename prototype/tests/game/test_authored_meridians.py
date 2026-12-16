@@ -1,13 +1,13 @@
 """Verify linked meridian activation in an authored local profile."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as game_tests
 
 from pwm.game.global_game import GlobalGameServer, Scene
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as game_tests
-
 
 MANUAL = 1
 MATERIAL = 9531
@@ -69,7 +69,7 @@ class AuthoredMeridianTest(unittest.TestCase):
             sync_type: Expected initialization or update mode.
             manual_level: Expected saved level of the prepared manual.
         """
-        payload, = [payload for message, payload in messages if message == 10236]
+        (payload,) = [payload for message, payload in messages if message == 10236]
         actual_type, energy, manual = list(scalar_fields(payload))
         self.assertEqual((actual_type, energy, manual[0]), ((1, sync_type), (2, 0), 3))
         fields = list(scalar_fields(manual[1]))
@@ -99,16 +99,21 @@ class AuthoredMeridianTest(unittest.TestCase):
             Total material quantity in the regular backpack.
         """
         with closing(game.world.connect()) as database:
-            return database.execute("""
+            return database.execute(
+                """
                 SELECT COALESCE(SUM(quantity), 0) FROM global_bag WHERE character_id = ? AND item_id = ?
-            """, (role, item)).fetchone()[0]
+            """,
+                (role, item),
+            ).fetchone()[0]
 
     def test_native_meridian_config_is_scoped_to_the_authored_profile(self):
         for profile in (None, PROFILE | {"min_role_level": 179}):
             with self.subTest(enabled=profile is not None):
                 factory = partial(GlobalGameServer, meridians=profile)
-                with (self.serve(SCENE, bag=BAG, game_factory=factory) as (web, game),
-                      self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client):
+                with (
+                    self.serve(SCENE, bag=BAG, game_factory=factory) as (web, game),
+                    self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client,
+                ):
                     self.take(client, 10003)
                     role = self.create(client, "MeridianGateOn" if profile is not None else "MeridianGateOff")
                     config = MERIDIAN_CONFIG if profile is not None else {587: 0}
@@ -116,16 +121,22 @@ class AuthoredMeridianTest(unittest.TestCase):
 
     def test_crimson_book_node_five_accepts_one_connected_node(self):
         """Activate Crimson Book node 5 through its level-one JD connections."""
-        profile = PROFILE | {"manual_level": 1, "min_role_level": 179, "nodes": [
-            {"slot_id": 1, "cost": 6},
-            {"slot_id": 2, "cost": 6, "requires": 1},
-            {"slot_id": 3, "cost": 7, "requires": 1},
-            {"slot_id": 5, "cost": 12, "requires_any": [1, 2, 3]},
-        ]}
+        profile = PROFILE | {
+            "manual_level": 1,
+            "min_role_level": 179,
+            "nodes": [
+                {"slot_id": 1, "cost": 6},
+                {"slot_id": 2, "cost": 6, "requires": 1},
+                {"slot_id": 3, "cost": 7, "requires": 1},
+                {"slot_id": 5, "cost": 12, "requires_any": [1, 2, 3]},
+            ],
+        }
         bag = {"slots": 4, "items": {str(MATERIAL): {"max_stack": 99, "bound": True}}}
         factory = partial(GlobalGameServer, meridians=profile)
-        with self.serve(SCENE, bag=bag, starting_stats=game_tests.LAB_STARTING_STATS,
-                        game_factory=factory) as (web, game):
+        with self.serve(SCENE, bag=bag, starting_stats=game_tests.LAB_STARTING_STATS, game_factory=factory) as (
+            web,
+            game,
+        ):
             role = game.create_role("local", "CrimsonLink", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.set_level(game, role, 179)
             self.assertTrue(game.grant_item("local", role, MATERIAL, 18))
@@ -152,33 +163,52 @@ class AuthoredMeridianTest(unittest.TestCase):
 
     def test_crimson_book_node_five_publishes_saved_critical_rating(self):
         """Earn the manual, learn it and keep the critical rating after restart."""
-        profile = PROFILE | {"manual_level": 1, "min_role_level": 179, "learn_material_id": LEARN_MATERIAL, "nodes": [
-            {"slot_id": 1, "cost": 6},
-            {"slot_id": 5, "cost": 12, "requires": 1, "critical_bonus": 59},
-        ]}
-        bag = {"slots": 4, "items": {str(item): {"max_stack": 99, "bound": True}
-                                     for item in (MATERIAL, LEARN_MATERIAL)}}
-        quest = {"mission_id": 7501, "scene_class": SCENE.class_id,
-                 "npc": {"data_id": 8501, "position": list(SCENE.spawn), "radius": 1},
-                 "action": {"complete_on_accept": True},
-                 "items": [{"item_id": LEARN_MATERIAL, "quantity": 1}, {"item_id": MATERIAL, "quantity": 18}]}
+        profile = PROFILE | {
+            "manual_level": 1,
+            "min_role_level": 179,
+            "learn_material_id": LEARN_MATERIAL,
+            "nodes": [
+                {"slot_id": 1, "cost": 6},
+                {"slot_id": 5, "cost": 12, "requires": 1, "critical_bonus": 59},
+            ],
+        }
+        bag = {
+            "slots": 4,
+            "items": {str(item): {"max_stack": 99, "bound": True} for item in (MATERIAL, LEARN_MATERIAL)},
+        }
+        quest = {
+            "mission_id": 7501,
+            "scene_class": SCENE.class_id,
+            "npc": {"data_id": 8501, "position": list(SCENE.spawn), "radius": 1},
+            "action": {"complete_on_accept": True},
+            "items": [{"item_id": LEARN_MATERIAL, "quantity": 1}, {"item_id": MATERIAL, "quantity": 18}],
+        }
         mission = integer(1, quest["mission_id"])
         learn = integer(1, 1) + integer(2, MANUAL)
         factory = partial(GlobalGameServer, meridians=profile)
-        serve = partial(self.serve, SCENE, bag=bag, quest=quest, starting_stats=game_tests.EARLY_CONQUEST_STARTING_STATS,
-                        game_factory=factory)
+        serve = partial(
+            self.serve,
+            SCENE,
+            bag=bag,
+            quest=quest,
+            starting_stats=game_tests.EARLY_CONQUEST_STARTING_STATS,
+            game_factory=factory,
+        )
 
         def verify_critical(client, tag, expected):
             client.send(12356)
             attributes = dict(scalar_fields(self.take(client, 10333)[1]))
-            self.assertEqual({key: value for key, value in attributes.items() if key in (21, 23, 41, 71, 73)},
-                             {tag: expected} if expected else {})
+            self.assertEqual(
+                {key: value for key, value in attributes.items() if key in (21, 23, 41, 71, 73)},
+                {tag: expected} if expected else {},
+            )
 
         with serve() as (web, game):
             roles = {}
             for profession, tag in ((4, 21), (1, 71)):
-                role = game.create_role("local", f"CrimsonCrit{profession}",
-                                        {2: 0, 3: profession, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                role = game.create_role(
+                    "local", f"CrimsonCrit{profession}", {2: 0, 3: profession, 4: 17, 5: 23, 6: 31}, [42, 131]
+                )["id"]
                 roles[tag] = role
                 self.set_level(game, role, 179)
                 with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
@@ -227,12 +257,13 @@ class AuthoredMeridianTest(unittest.TestCase):
                     self.assertEqual(self.balance(game, role), 0)
                     verify_critical(client, tag, 59)
 
-
     def test_material_spend_dependency_and_reentry(self):
         """Reject early and unaffordable requests, then restore both saved nodes."""
         factory = partial(GlobalGameServer, meridians=PROFILE)
-        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS,
-                        game_factory=factory) as (web, game):
+        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS, game_factory=factory) as (
+            web,
+            game,
+        ):
             _, ticket = self.ticket(web, game_tests.TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -253,10 +284,16 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assertEqual(self.replies(client), [])
                 client.send(10276, integer(1, 1))
                 self.assert_snapshot(self.replies(client))
-                for payload in (self.request(CHILD), self.request(13), self.request(ROOT, manual=MANUAL + 1),
-                                self.request(ROOT, paid=1), self.request(ROOT, batch=1),
-                                self.request(ROOT, recommended=2), self.request(ROOT) + integer(2, ROOT),
-                                self.request(ROOT)[:-1]):
+                for payload in (
+                    self.request(CHILD),
+                    self.request(13),
+                    self.request(ROOT, manual=MANUAL + 1),
+                    self.request(ROOT, paid=1),
+                    self.request(ROOT, batch=1),
+                    self.request(ROOT, recommended=2),
+                    self.request(ROOT) + integer(2, ROOT),
+                    self.request(ROOT)[:-1],
+                ):
                     with self.subTest(payload=payload.hex()):
                         client.send(12272, payload)
                         self.assertEqual(self.replies(client), [])
@@ -283,8 +320,10 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assertEqual(self.replies(client), [])
                 self.assertEqual(self.balance(game, role), 1)
 
-        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS,
-                        game_factory=factory) as (web, game):
+        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS, game_factory=factory) as (
+            web,
+            game,
+        ):
             _, ticket = self.ticket(web, game_tests.TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.enter_role(client, role)
@@ -335,8 +374,11 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assertEqual(self.replies(client), [])
                 client.send(10276, integer(1, 1))
                 self.assert_snapshot(self.replies(client), ROOT)
-                for invalid in (integer(1, 1) + integer(2, MANUAL), integer(1, 2) + integer(2, MANUAL + 1),
-                                upgrade + integer(3, 1)):
+                for invalid in (
+                    integer(1, 1) + integer(2, MANUAL),
+                    integer(1, 2) + integer(2, MANUAL + 1),
+                    upgrade + integer(3, 1),
+                ):
                     client.send(12836, invalid)
                     self.assertEqual(self.replies(client), [])
                 self.assertEqual(self.balance(game, role), 5)
@@ -365,8 +407,13 @@ class AuthoredMeridianTest(unittest.TestCase):
         """Spend the distinct teaching material and resume the learned manual after restart."""
         bag = BAG | {"items": BAG["items"] | {str(LEARN_MATERIAL): {"max_stack": 4, "bound": True}}}
         profile = PROFILE | {"manual_level": 1, "learn_material_id": LEARN_MATERIAL, "upgrade_cost": 2}
-        serve = partial(self.serve, SCENE, bag=bag, starting_stats=game_tests.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, meridians=profile))
+        serve = partial(
+            self.serve,
+            SCENE,
+            bag=bag,
+            starting_stats=game_tests.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, meridians=profile),
+        )
         learn = integer(1, 1) + integer(2, MANUAL)
         upgrade = integer(1, 2) + integer(2, MANUAL)
         with serve() as (web, game):
@@ -385,8 +432,12 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 0)
                 self.assertTrue(game.grant_item("local", role, LEARN_MATERIAL, 2))
                 self.replies(client)
-                for invalid in (learn[:-1], learn + integer(1, 1), learn + integer(3, 1),
-                                integer(1, 1) + integer(2, MANUAL + 1)):
+                for invalid in (
+                    learn[:-1],
+                    learn + integer(1, 1),
+                    learn + integer(3, 1),
+                    integer(1, 1) + integer(2, MANUAL + 1),
+                ):
                     client.send(12836, invalid)
                     self.assertEqual(self.replies(client), [])
                 with closing(game.world.connect()) as database:
@@ -397,8 +448,9 @@ class AuthoredMeridianTest(unittest.TestCase):
                     client.send(12836, learn)
                     self.assertIsNone(client.receive_before_disconnect())
                     self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 2)
-                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_meridian_manual_learned")
-                                     .fetchone()[0], 0)
+                    self.assertEqual(
+                        database.execute("SELECT COUNT(*) FROM global_meridian_manual_learned").fetchone()[0], 0
+                    )
                     database.execute("DROP TRIGGER reject_manual_learning")
 
             with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
@@ -459,8 +511,10 @@ class AuthoredMeridianTest(unittest.TestCase):
     def test_failed_activation_write_restores_spent_material(self):
         """Keep material and the node unchanged when its insert aborts."""
         factory = partial(GlobalGameServer, meridians=PROFILE)
-        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS,
-                        game_factory=factory) as (web, game):
+        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS, game_factory=factory) as (
+            web,
+            game,
+        ):
             _, ticket = self.ticket(web, game_tests.TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -489,10 +543,12 @@ class AuthoredMeridianTest(unittest.TestCase):
 
     def test_active_node_luck_bonus_is_role_scoped_and_restored_after_restart(self):
         """Apply an opted-in node bonus only to its activated role."""
-        profile = PROFILE | {"nodes": [
-            {"slot_id": ROOT, "cost": 3, "luck_bonus": 13},
-            {"slot_id": CHILD, "cost": 7, "requires": ROOT},
-        ]}
+        profile = PROFILE | {
+            "nodes": [
+                {"slot_id": ROOT, "cost": 3, "luck_bonus": 13},
+                {"slot_id": CHILD, "cost": 7, "requires": ROOT},
+            ]
+        }
         factory = partial(GlobalGameServer, meridians=profile)
 
         def verify_luck(client, expected):
@@ -506,8 +562,10 @@ class AuthoredMeridianTest(unittest.TestCase):
             attributes = dict(scalar_fields(self.take(client, 10333)[1]))
             self.assertEqual(attributes.get(104), expected)
 
-        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS,
-                        game_factory=factory) as (web, game):
+        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS, game_factory=factory) as (
+            web,
+            game,
+        ):
             with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "MeridianLuck")
@@ -532,8 +590,10 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assert_snapshot(self.replies(client))
                 verify_luck(client, 4)
 
-        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS,
-                        game_factory=factory) as (web, game):
+        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS, game_factory=factory) as (
+            web,
+            game,
+        ):
             with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
                 self.enter_role(client, role)
                 client.send(10276, integer(1, 1))
@@ -574,5 +634,6 @@ class AuthoredMeridianTest(unittest.TestCase):
         Returns:
             Authored TCP client's activation request body.
         """
-        return b"".join(integer(field, value) for field, value in
-                        enumerate((manual, slot, paid, batch, recommended), 1))
+        return b"".join(
+            integer(field, value) for field, value in enumerate((manual, slot, paid, batch, recommended), 1)
+        )

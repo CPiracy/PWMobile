@@ -2,9 +2,16 @@
 
 from dataclasses import dataclass
 
-from pwm.game.global_shop import GOLD_COIN, MAX_BALANCE, SILVER_COIN, SILVER_INGOTS, YUANBAO, save_wallet_balance, wallet_balance
+from pwm.game.global_shop import (
+    GOLD_COIN,
+    MAX_BALANCE,
+    SILVER_COIN,
+    SILVER_INGOTS,
+    YUANBAO,
+    save_wallet_balance,
+    wallet_balance,
+)
 from pwm.protocol.global_wire import scalar_fields
-
 
 REQUEST = 12878
 RESULT = 11952

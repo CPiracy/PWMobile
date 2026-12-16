@@ -1,13 +1,13 @@
 """Verify authored artifact equipment selection through Global loopback TCP."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as fixture
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-
 
 FIRST, SECOND = 871301, 871302
 PACK_CONFIG = {587: 0, 942: 1}
@@ -19,8 +19,7 @@ PROFILE = {
         str(SECOND): {"minimum_level": 5, "quality": 3, "color": 4, "base_level": 6},
     },
 }
-PACK = [{1: FIRST, 2: 1, 3: 2, 6: 0, 7: 2, 8: 2**64 - 1},
-        {1: SECOND, 2: 3, 3: 4, 6: 2, 7: 6, 8: 2**64 - 1}]
+PACK = [{1: FIRST, 2: 1, 3: 2, 6: 0, 7: 2, 8: 2**64 - 1}, {1: SECOND, 2: 3, 3: 4, 6: 2, 7: 6, 8: 2**64 - 1}]
 
 
 class GlobalArtifactTest(unittest.TestCase):
@@ -47,9 +46,9 @@ class GlobalArtifactTest(unittest.TestCase):
         client.send(10276, integer(1, 1))
         snapshot = self.take(client, 11127, repeated=True)
         expected_position = 2**64 - 1 if equipped == -1 else equipped
-        self.assertEqual(snapshot[len(pack):], [(2, 0), (3, expected_position), (4, 4)])
-        self.assertEqual([tag for tag, _ in snapshot[:len(pack)]], [1] * len(pack))
-        self.assertEqual([dict(scalar_fields(entry)) for _, entry in snapshot[:len(pack)]], pack)
+        self.assertEqual(snapshot[len(pack) :], [(2, 0), (3, expected_position), (4, 4)])
+        self.assertEqual([tag for tag, _ in snapshot[: len(pack)]], [1] * len(pack))
+        self.assertEqual([dict(scalar_fields(entry)) for _, entry in snapshot[: len(pack)]], pack)
         self.take(client, 12432)
 
     def test_artifact_selection_requires_owned_position_and_restores_replacement(self):
@@ -73,8 +72,16 @@ class GlobalArtifactTest(unittest.TestCase):
                 self.acknowledge(client, PACK, -1)
 
                 before = tuple(database.iterdump())
-                for payload in (b"", b"\x08\x80", integer(2, 0), integer(1, 0) * 2, integer(1, -1),
-                                integer(1, 1), integer(1, 2), integer(1, 4)):
+                for payload in (
+                    b"",
+                    b"\x08\x80",
+                    integer(2, 0),
+                    integer(1, 0) * 2,
+                    integer(1, -1),
+                    integer(1, 1),
+                    integer(1, 2),
+                    integer(1, 4),
+                ):
                     with self.subTest(payload=payload.hex()):
                         client.send(12688, payload)
                         self.flush_commands(client)

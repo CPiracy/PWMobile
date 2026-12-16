@@ -1,21 +1,31 @@
+import sqlite3
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Barrier
-import unittest
 
 from pwm.game.global_auction import eligible_stack
 from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, add_items, load_bag, merge_stacks, split_stack
 from pwm.game.global_mail import claim, inbox, initialize_mail, send_player_attachment
 from pwm.game.global_market import (
-    GOLD_INGOTS, MarketItem, MarketProfile, approve, cancel, close_market, initialize_market,
-    load_deals, load_lots, market_for_owner, open_market, purchase, reserve,
+    GOLD_INGOTS,
+    MarketItem,
+    MarketProfile,
+    approve,
+    cancel,
+    close_market,
+    initialize_market,
+    load_deals,
+    load_lots,
+    market_for_owner,
+    open_market,
+    purchase,
+    reserve,
 )
 from pwm.game.global_shop import BOUND_INGOTS, SILVER_COIN, WALLET_SCHEMA, save_wallet_balance, wallet_balance
-
 
 SELLER = 1
 BUYER = 2
@@ -37,7 +47,9 @@ class GlobalMarketTest(unittest.TestCase):
         self.bag = BagProfile(4, {WRAITH_BLOOD: BagItem(9999, False)})
         self.profile = MarketProfile(
             items={WRAITH_BLOOD: MarketItem(10, GOLD_INGOTS, 100, 800, -1)},
-            slots=2, listing_tax=10, deal_tax=10,
+            slots=2,
+            listing_tax=10,
+            deal_tax=10,
             starting_balances={SILVER_COIN: 130_000, GOLD_INGOTS: 600},
         )
         with self.database:
@@ -125,8 +137,9 @@ class GlobalMarketTest(unittest.TestCase):
     def test_resale_deadline_follows_forwarded_purchase_to_auction(self):
         self.database.row_factory = sqlite3.Row
         self.database.execute("CREATE TABLE characters (id INTEGER PRIMARY KEY, account_id TEXT, name TEXT)")
-        self.database.executemany("INSERT INTO characters VALUES (?, ?, ?)",
-                                  [(BUYER, "buyer", "Buyer"), (OTHER, "other", "Other")])
+        self.database.executemany(
+            "INSERT INTO characters VALUES (?, ?, ?)", [(BUYER, "buyer", "Buyer"), (OTHER, "other", "Other")]
+        )
         self.database.commit()
         self.profile = replace(self.profile, resale_cooldown_seconds=90)
         bought = self.purchase(self.reserve().lot)
@@ -134,13 +147,15 @@ class GlobalMarketTest(unittest.TestCase):
             claim(self.database, BUYER, bought.mail.guid, NOW + 10, self.bag, {})
             stack = load_bag(self.database, BUYER)[0]
             request = {"recipient_id": OTHER, "stack_guid": stack.guid, "message": "Gift", "request_id": "gift"}
-            receipt, *_ = send_player_attachment(self.database, "buyer", BUYER, self.bag, request, NOW + 20,
-                                                 starting_silver=0)
+            receipt, *_ = send_player_attachment(
+                self.database, "buyer", BUYER, self.bag, request, NOW + 20, starting_silver=0
+            )
             claim(self.database, OTHER, receipt["mail_guid"], NOW + 30, self.bag, {})
             forwarded = load_bag(self.database, OTHER)[0]
             self.assertIsNone(eligible_stack(self.database, self.profile, OTHER, forwarded.guid, NOW + 89))
-            self.assertEqual(eligible_stack(self.database, self.profile, OTHER, forwarded.guid, NOW + 90),
-                             (0, forwarded))
+            self.assertEqual(
+                eligible_stack(self.database, self.profile, OTHER, forwarded.guid, NOW + 90), (0, forwarded)
+            )
 
     def test_missing_cooldown_write_rolls_back_purchase_or_claim(self):
         self.profile = replace(self.profile, resale_cooldown_seconds=120)
@@ -221,10 +236,11 @@ class GlobalMarketTest(unittest.TestCase):
         self.assertEqual(payout.bound_ingots, 180)
         self.assertEqual(inbox(self.database, SELLER, NOW + 2), [payout])
         self.assertEqual(self.balance(SELLER, BOUND_INGOTS), 0)
-        review, = load_deals(self.database, self.market.id)
+        (review,) = load_deals(self.database, self.market.id)
         self.assertEqual(review.approved_at, NOW + 1)
-        self.assertEqual((review.item_id, review.unit_price, review.currency, review.quantity),
-                         (WRAITH_BLOOD, 100, GOLD_INGOTS, 2))
+        self.assertEqual(
+            (review.item_id, review.unit_price, review.currency, review.quantity), (WRAITH_BLOOD, 100, GOLD_INGOTS, 2)
+        )
         with self.database:
             self.database.execute("BEGIN IMMEDIATE")
             self.assertIsNotNone(claim(self.database, BUYER, bought.mail.guid, NOW + 2, self.bag, {}))
@@ -268,7 +284,7 @@ class GlobalMarketTest(unittest.TestCase):
             self.assertIsNone(reserve(self.database, self.profile, SELLER, new_stack.guid, 100, 2, NOW))
             save_wallet_balance(self.database, SELLER, SILVER_COIN, 130_000)
             remaining = reserve(self.database, self.profile, SELLER, new_stack.guid, 100, 2, NOW).lot
-            returned, = close_market(self.database, SELLER, NOW)
+            (returned,) = close_market(self.database, SELLER, NOW)
             self.assertIsNone(close_market(self.database, SELLER, NOW))
         self.assertNotEqual(returned.guid, withdrawn.guid)
         self.assertEqual((returned.item_id, returned.quantity), (WRAITH_BLOOD, 2))
@@ -291,8 +307,11 @@ class GlobalMarketTest(unittest.TestCase):
         self.assertEqual(load_lots(self.database, self.market.id), [])
 
         lot = self.reserve().lot
-        for operation in ("UPDATE OF listed ON global_market_lots", "UPDATE OF quota ON global_markets",
-                          "INSERT ON global_market_deals"):
+        for operation in (
+            "UPDATE OF listed ON global_market_lots",
+            "UPDATE OF quota ON global_markets",
+            "INSERT ON global_market_deals",
+        ):
             with self.subTest(operation=operation), self.skipped_write(operation):
                 self.purchase(lot)
         self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 600)
@@ -398,13 +417,13 @@ class GlobalMarketTest(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as workers:
             buyers = (BUYER, OTHER)
             outcome = dict(zip(buyers, workers.map(buy, buyers)))
-        won, = (buyer for buyer, result in outcome.items() if result is not None)
+        (won,) = (buyer for buyer, result in outcome.items() if result is not None)
         database = sqlite3.connect(path)
         try:
             self.assertEqual(load_lots(database, self.market.id), [])
             self.assertEqual(wallet_balance(database, won, GOLD_INGOTS, 600), 400)
             self.assertEqual(len(inbox(database, won, NOW)), 1)
-            lost, = (buyer for buyer in buyers if buyer != won)
+            (lost,) = (buyer for buyer in buyers if buyer != won)
             self.assertEqual(wallet_balance(database, lost, GOLD_INGOTS, 600), 600)
             self.assertEqual(inbox(database, lost, NOW), [])
         finally:

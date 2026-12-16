@@ -7,11 +7,16 @@ from sqlite3 import IntegrityError
 from pwm.game.global_common_limit_shop import common_limit_arguments
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import (
-    BOUND_INGOTS, MAX_BALANCE, MAX_PURCHASE_QUANTITY, Trade, configured_id, save_wallet_balance, wallet_balance,
+    BOUND_INGOTS,
+    MAX_BALANCE,
+    MAX_PURCHASE_QUANTITY,
+    Trade,
+    configured_id,
+    save_wallet_balance,
+    wallet_balance,
 )
-from pwm.protocol.global_wire import integer
 from pwm.game.global_world_time import world_day
-
+from pwm.protocol.global_wire import integer
 
 REQUEST = 12396
 SYNC = 10158
@@ -67,21 +72,34 @@ class LimitShop:
         Returns:
             Encoded 10158 body containing only currently available offers.
         """
-        counts = dict(database.execute(
-            "SELECT goods_index, quantity FROM global_limit_shop_purchases WHERE character_id = ? AND day = ?",
-            (role_id, world_day(now)),
-        ))
+        counts = dict(
+            database.execute(
+                "SELECT goods_index, quantity FROM global_limit_shop_purchases WHERE character_id = ? AND day = ?",
+                (role_id, world_day(now)),
+            )
+        )
         fields = [integer(1, self.version)]
         for index, offer in sorted(self.offers.items()):
             if now >= offer.expires_at:
                 continue
             timer = ceil(offer.expires_at - now) if offer.shop_type in TIMED_SHOP_TYPES else int(now)
-            row = (offer.item_id, offer.stack, BOUND_INGOTS, offer.price, offer.discount,
-                   max(0, offer.limit - counts.get(index, 0)), -1, index, offer.show_sort,
-                   timer, DAILY)
+            row = (
+                offer.item_id,
+                offer.stack,
+                BOUND_INGOTS,
+                offer.price,
+                offer.discount,
+                max(0, offer.limit - counts.get(index, 0)),
+                -1,
+                index,
+                offer.show_sort,
+                timer,
+                DAILY,
+            )
             fields.extend(integer(tag, value) for tag, value in enumerate(row, start=2))
-            fields.extend(integer(tag, value)
-                          for tag, value in enumerate((0, offer.shop_type, offer.max_level, -1), start=14))
+            fields.extend(
+                integer(tag, value) for tag, value in enumerate((0, offer.shop_type, offer.max_level, -1), start=14)
+            )
         return b"".join(fields) + integer(13, bought)
 
     def buy(self, database, role, bag, payload, *, now):
@@ -104,15 +122,24 @@ class LimitShop:
             return None
         version, index, count, buy_type = order
         offer = self.offers.get(index)
-        if (version != self.version or offer is None or now >= offer.expires_at or buy_type != ONLY_BOUND
-                or role["level"] > offer.max_level or not 1 <= count <= MAX_PURCHASE_QUANTITY):
+        if (
+            version != self.version
+            or offer is None
+            or now >= offer.expires_at
+            or buy_type != ONLY_BOUND
+            or role["level"] > offer.max_level
+            or not 1 <= count <= MAX_PURCHASE_QUANTITY
+        ):
             return None
         role_id = role["id"]
         day = world_day(now)
-        previous = database.execute("""
+        previous = database.execute(
+            """
             SELECT quantity FROM global_limit_shop_purchases
             WHERE character_id = ? AND goods_index = ? AND day = ?
-        """, (role_id, index, day)).fetchone()
+        """,
+            (role_id, index, day),
+        ).fetchone()
         quantity = (previous[0] if previous is not None else 0) + count
         balance = wallet_balance(database, role_id, BOUND_INGOTS, self.starting_bound_ingots) - count * offer.discount
         if quantity > offer.limit or balance < 0:
@@ -121,11 +148,17 @@ class LimitShop:
         if slots is None:
             return None
         save_wallet_balance(database, role_id, BOUND_INGOTS, balance)
-        if database.execute("""
+        if (
+            database.execute(
+                """
             INSERT INTO global_limit_shop_purchases(character_id, goods_index, day, quantity)
             VALUES (?, ?, ?, ?)
             ON CONFLICT(character_id, goods_index) DO UPDATE SET day = excluded.day, quantity = excluded.quantity
-        """, (role_id, index, day, quantity)).rowcount != 1:
+        """,
+                (role_id, index, day, quantity),
+            ).rowcount
+            != 1
+        ):
             raise IntegrityError("Could not save the ordinary limited shop quota")
         return Trade(slots, BOUND_INGOTS, balance), self.snapshot(database, role_id, now, bought=True)
 
@@ -145,12 +178,16 @@ def parse_limit_shop(config, bag):
     """
     if config is None:
         return None
-    if (bag is None or not isinstance(config, dict)
-            or config.keys() != {"version", "starting_bound_ingots", "offers"}):
+    if bag is None or not isinstance(config, dict) or config.keys() != {"version", "starting_bound_ingots", "offers"}:
         raise ValueError("A Limit Shop requires a backpack, catalogue version, balance and offers")
     version, balance, entries = config["version"], config["starting_bound_ingots"], config["offers"]
-    if (not positive_item_integer(version) or type(balance) is not int or not 0 <= balance <= MAX_BALANCE
-            or not isinstance(entries, dict) or not entries):
+    if (
+        not positive_item_integer(version)
+        or type(balance) is not int
+        or not 0 <= balance <= MAX_BALANCE
+        or not isinstance(entries, dict)
+        or not entries
+    ):
         raise ValueError("Invalid Limit Shop version, starting balance or offers")
     offers = {}
     required_fields = DailyLimitOffer.__dataclass_fields__.keys() - {"max_level"}
@@ -158,13 +195,20 @@ def parse_limit_shop(config, bag):
         if not isinstance(entry, dict) or entry.keys() - {"max_level"} != required_fields:
             raise ValueError("Invalid daily Limit Shop offer fields")
         max_level = entry.get("max_level", MAX_ROLE_LEVEL)
-        if (type(max_level) is not int or not 1 <= max_level <= MAX_ROLE_LEVEL
-                or not all(positive_item_integer(entry[field])
-                           for field in ("item_id", "stack", "price", "discount", "limit", "show_sort"))
-                or not 0 < entry["discount"] <= entry["price"]
-                or type(entry["shop_type"]) is not int or not 0 <= entry["shop_type"] <= 3
-                or type(entry["expires_at"]) is not int or not 0 < entry["expires_at"] < 2**53
-                or entry["item_id"] not in bag.items):
+        if (
+            type(max_level) is not int
+            or not 1 <= max_level <= MAX_ROLE_LEVEL
+            or not all(
+                positive_item_integer(entry[field])
+                for field in ("item_id", "stack", "price", "discount", "limit", "show_sort")
+            )
+            or not 0 < entry["discount"] <= entry["price"]
+            or type(entry["shop_type"]) is not int
+            or not 0 <= entry["shop_type"] <= 3
+            or type(entry["expires_at"]) is not int
+            or not 0 < entry["expires_at"] < 2**53
+            or entry["item_id"] not in bag.items
+        ):
             raise ValueError("Invalid daily Limit Shop offer")
         index = 0 if key == "0" else configured_id(key)
         offers[index] = DailyLimitOffer(**entry)

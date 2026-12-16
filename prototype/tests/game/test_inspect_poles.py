@@ -3,14 +3,14 @@ import unittest
 
 from pwm.game.navigation import PoleGrid, read_poles
 
-
 HEADER = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 18.0, 2, 1)
-GRID = (struct.pack("<IBBHHHH", 17, 1, 1, 243, 181, 198, 155)
-        + struct.pack("<IBB", 0, 0, 0))
-REGIONS = (struct.pack("<ii", 3, 2)
-           + struct.pack("<IhhBBHH", 4, 0, 0, 1, 0, 203, 191)
-           + struct.pack("<IhhBB", 4, 1, 0, 0, 0)
-           + struct.pack("<ii", 7, 0))
+GRID = struct.pack("<IBBHHHH", 17, 1, 1, 243, 181, 198, 155) + struct.pack("<IBB", 0, 0, 0)
+REGIONS = (
+    struct.pack("<ii", 3, 2)
+    + struct.pack("<IhhBBHH", 4, 0, 0, 1, 0, 203, 191)
+    + struct.pack("<IhhBB", 4, 1, 0, 0, 0)
+    + struct.pack("<ii", 7, 0)
+)
 
 
 class ReadPolesTest(unittest.TestCase):
@@ -36,8 +36,7 @@ class ReadPolesTest(unittest.TestCase):
             "grid cells": HEADER + GRID[:-1],
             "region header": HEADER + GRID + REGIONS[:5],
             "region cell count": HEADER + GRID + struct.pack("<ii", 3, -1),
-            "region intervals": HEADER + GRID + struct.pack("<ii", 3, 1)
-            + struct.pack("<IhhBB", 4, 0, 0, 1, 0),
+            "region intervals": HEADER + GRID + struct.pack("<ii", 3, 1) + struct.pack("<IhhBB", 4, 0, 0, 1, 0),
         }
         for description, payload in cases.items():
             with self.subTest(description=description):
@@ -73,8 +72,9 @@ class ReadPolesTest(unittest.TestCase):
                 for a, b in ((start, end), (end, start)):
                     with self.subTest(start=a, end=b, water=sector == water):
                         self.assertEqual(grid.supports_grounded_move(a, b), touches_corner)
-                        self.assertEqual(grid.supports_grounded_move(a, b, allow_swim=True),
-                                         touches_corner or sector == water)
+                        self.assertEqual(
+                            grid.supports_grounded_move(a, b, allow_swim=True), touches_corner or sector == water
+                        )
 
     def test_diagonal_skips_the_cell_touched_only_by_a_corner(self):
         """Neither direction of a descending diagonal visits the side cell."""
@@ -94,9 +94,9 @@ class ReadPolesTest(unittest.TestCase):
         for surface, direction in ((31467, 1), (28577, -1)):
             grid = PoleGrid(header + struct.pack("<IBBHH", 0, 1, 0, surface, 100) * 2)
             limit = surface / 100 + direction * grid.step
-            bits, = struct.unpack("<I", struct.pack("<f", limit))
-            edge, = struct.unpack("<f", struct.pack("<I", bits))
-            outside, = struct.unpack("<f", struct.pack("<I", bits + direction))
+            (bits,) = struct.unpack("<I", struct.pack("<f", limit))
+            (edge,) = struct.unpack("<f", struct.pack("<I", bits))
+            (outside,) = struct.unpack("<f", struct.pack("<I", bits + direction))
             with self.subTest(limit=limit):
                 self.assertGreater((edge - limit) * direction, 0)
                 self.assertTrue(grid.on_surface((0.25, limit, 0.25)))
@@ -108,8 +108,9 @@ class ReadPolesTest(unittest.TestCase):
                 self.assertTrue(grid.allows_walk((0.25, edge, 0.25)))
                 self.assertEqual(grid.allows_walk((0.25, outside, 0.25)), direction > 0)
                 for swim in (True, False):
-                    self.assertTrue(grid.supports_grounded_move((0.25, edge, 0.25), (0.75, edge, 0.25),
-                                                                allow_swim=swim))
+                    self.assertTrue(
+                        grid.supports_grounded_move((0.25, edge, 0.25), (0.75, edge, 0.25), allow_swim=swim)
+                    )
 
     def test_downhill_crossing_checks_the_interpolated_height_at_wire_precision(self):
         """Keep a supported slope traversable after the destination is encoded for TCP."""
@@ -117,9 +118,9 @@ class ReadPolesTest(unittest.TestCase):
         cells = b"".join(struct.pack("<IBBHH", 0, 1, 0, y, y - 50) for y in (30175, 30093, 30047))
         grid = PoleGrid(header + cells)
         start = (0.25, 301.75, 0.25)
-        bits, = struct.unpack("<I", struct.pack("<f", 300.47))
+        (bits,) = struct.unpack("<I", struct.pack("<f", 300.47))
         for offset, accepted in ((0, True), (2, False)):
-            height, = struct.unpack("<f", struct.pack("<I", bits + offset))
+            (height,) = struct.unpack("<f", struct.pack("<I", bits + offset))
             end = (1.25, height, 0.25)
             for origin, target in ((start, end), (end, start)):
                 with self.subTest(offset=offset, origin=origin):
@@ -131,23 +132,21 @@ class ReadPolesTest(unittest.TestCase):
         water = struct.pack("<IBBHH", 0, 0, 1, 31467, 31356)
         grid = PoleGrid(header + water * 2)
         for height, direction in ((314.67, 1), (313.56, -1)):
-            bits, = struct.unpack("<I", struct.pack("<f", height))
-            edge, = struct.unpack("<f", struct.pack("<I", bits))
-            outside, = struct.unpack("<f", struct.pack("<I", bits + direction))
+            (bits,) = struct.unpack("<I", struct.pack("<f", height))
+            (edge,) = struct.unpack("<f", struct.pack("<I", bits))
+            (outside,) = struct.unpack("<f", struct.pack("<I", bits + direction))
             with self.subTest(height=height):
                 self.assertTrue(grid.in_water((0.25, height, 0.25)))
                 self.assertTrue(grid.in_water((0.25, edge, 0.25)))
                 self.assertFalse(grid.in_water((0.25, outside, 0.25)))
-                self.assertTrue(grid.supports_grounded_move((0.25, edge, 0.25), (0.75, edge, 0.25),
-                                                           allow_swim=True))
+                self.assertTrue(grid.supports_grounded_move((0.25, edge, 0.25), (0.75, edge, 0.25), allow_swim=True))
 
     def test_vertical_swimming_requires_continuous_support_across_layers(self):
         """A narrow dry gap between layers blocks both ascent and descent."""
         start, end = (0.25, 2.0, 0.25), (0.25, 3.0, 0.25)
         for bed, allowed in ((249, True), (250, True), (251, False)):
             upper = struct.pack("<HH", 310, bed)
-            for lower in (struct.pack("<IBBHH", 0, 1, 1, 200, 150),
-                          struct.pack("<IBBHH", 0, 0, 2, 250, 150)):
+            for lower in (struct.pack("<IBBHH", 0, 1, 1, 200, 150), struct.pack("<IBBHH", 0, 0, 2, 250, 150)):
                 cell = lower + upper
                 grid = PoleGrid(HEADER + cell * 2)
                 for a, b in ((start, end), (end, start)):
@@ -190,7 +189,7 @@ class ReadPolesTest(unittest.TestCase):
         layer_grid = PoleGrid(HEADER + layered + empty)
         for expected in (2.43, 4.17):
             with self.subTest(expected=expected):
-                entry_y, = struct.unpack("<f", struct.pack("<f", expected))
+                (entry_y,) = struct.unpack("<f", struct.pack("<f", expected))
                 self.assertEqual(layer_grid.resolve_entry((0.25, entry_y, 0.25)), (0.25, expected, 0.25))
         cases = (
             (single + empty, (1.0, 2.5, 0.25), "outside"),

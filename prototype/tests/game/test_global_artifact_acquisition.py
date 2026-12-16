@@ -1,33 +1,40 @@
 """Verify authored artifact acquisition through a configured backpack item."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_artifacts as fixture
 
 from pwm.game.global_artifacts import ARTIFACT_PACK, ARTIFACT_SYNC_DATA, EQUIP_ARTIFACT, UPGRADE_ARTIFACT_SYNC
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import BACKPACK, USE_ITEM
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_artifacts as fixture
-
 
 MATERIAL, OCCUPIED_MATERIAL = 871411, 871412
 PROFILE = fixture.PROFILE | {
-    "artifacts": fixture.PROFILE["artifacts"] | {
-        str(fixture.SECOND): fixture.PROFILE["artifacts"][str(fixture.SECOND)] | {
+    "artifacts": fixture.PROFILE["artifacts"]
+    | {
+        str(fixture.SECOND): fixture.PROFILE["artifacts"][str(fixture.SECOND)]
+        | {
             "minimum_level": 1,
             "acquisition_material": {"item_id": MATERIAL, "position": 1},
-            "initial_sync_level": 1, "sync_rating": [12, 16],
+            "initial_sync_level": 1,
+            "sync_rating": [12, 16],
         },
-        "871303": fixture.PROFILE["artifacts"][str(fixture.FIRST)] | {
+        "871303": fixture.PROFILE["artifacts"][str(fixture.FIRST)]
+        | {
             "acquisition_material": {"item_id": OCCUPIED_MATERIAL, "position": 0},
         },
     },
 }
-BAG = {"slots": 3, "items": {
-    str(MATERIAL): {"max_stack": 3, "bound": True},
-    str(OCCUPIED_MATERIAL): {"max_stack": 3, "bound": True},
-}}
+BAG = {
+    "slots": 3,
+    "items": {
+        str(MATERIAL): {"max_stack": 3, "bound": True},
+        str(OCCUPIED_MATERIAL): {"max_stack": 3, "bound": True},
+    },
+}
 
 
 class GlobalArtifactAcquisitionTest(unittest.TestCase):
@@ -46,8 +53,7 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
     def test_acquisition_consumes_only_after_owned_pack_insert_and_restores_for_equip_and_sync(self):
         """Preserve material on denial, then acquire once and use the pack after restart."""
         factory = partial(GlobalGameServer, artifacts=PROFILE)
-        serve = partial(self.serve, bag=BAG, starting_stats=fixture.fixture.LAB_STARTING_STATS,
-                        game_factory=factory)
+        serve = partial(self.serve, bag=BAG, starting_stats=fixture.fixture.LAB_STARTING_STATS, game_factory=factory)
         with serve() as (web, game):
             _, ticket = self.ticket(web, fixture.fixture.TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -70,19 +76,28 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
                 self.assertTrue(game.grant_item("local", role, MATERIAL, 2))
                 self.take(client, 10408)
                 self.take(client, 10408)
-                guids = {item_id: guid for item_id, guid in database.execute(
-                    "SELECT item_id, guid FROM global_bag WHERE character_id = ?", (role,),
-                )}
+                guids = {
+                    item_id: guid
+                    for item_id, guid in database.execute(
+                        "SELECT item_id, guid FROM global_bag WHERE character_id = ?",
+                        (role,),
+                    )
+                }
 
                 def use(item_id):
-                    client.send(USE_ITEM, integer(1, BACKPACK) + integer(2, guids[item_id])
-                                + integer(3, 1) + integer(4, 0))
+                    client.send(
+                        USE_ITEM, integer(1, BACKPACK) + integer(2, guids[item_id]) + integer(3, 1) + integer(4, 0)
+                    )
 
                 use(OCCUPIED_MATERIAL)
                 self.flush_commands(client)
-                self.assertEqual(database.execute(
-                    "SELECT quantity FROM global_bag WHERE guid = ?", (guids[OCCUPIED_MATERIAL],),
-                ).fetchone()[0], 2)
+                self.assertEqual(
+                    database.execute(
+                        "SELECT quantity FROM global_bag WHERE guid = ?",
+                        (guids[OCCUPIED_MATERIAL],),
+                    ).fetchone()[0],
+                    2,
+                )
 
                 for event, table in (("INSERT", "global_artifact_pack"), ("UPDATE", "global_bag")):
                     with self.subTest(table=table):
@@ -93,13 +108,19 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
                             """)
                         use(MATERIAL)
                         self.flush_commands(client)
-                        self.assertEqual(database.execute(
-                            "SELECT quantity FROM global_bag WHERE guid = ?", (guids[MATERIAL],),
-                        ).fetchone()[0], 2)
-                        self.assertIsNone(database.execute(
-                            "SELECT 1 FROM global_artifact_pack WHERE character_id = ? AND data_id = ?",
-                            (role, fixture.SECOND),
-                        ).fetchone())
+                        self.assertEqual(
+                            database.execute(
+                                "SELECT quantity FROM global_bag WHERE guid = ?",
+                                (guids[MATERIAL],),
+                            ).fetchone()[0],
+                            2,
+                        )
+                        self.assertIsNone(
+                            database.execute(
+                                "SELECT 1 FROM global_artifact_pack WHERE character_id = ? AND data_id = ?",
+                                (role, fixture.SECOND),
+                            ).fetchone()
+                        )
                         with database:
                             database.execute("DROP TRIGGER reject_artifact_acquisition")
 
@@ -109,14 +130,22 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[14], 12)
                 entries = [dict(scalar_fields(entry)) for tag, entry in pack if tag == 1]
                 self.assertEqual([(entry[1], entry[6]) for entry in entries], [(fixture.FIRST, 0), (fixture.SECOND, 1)])
-                self.assertEqual(database.execute(
-                    "SELECT quantity FROM global_bag WHERE guid = ?", (guids[MATERIAL],),
-                ).fetchone()[0], 1)
+                self.assertEqual(
+                    database.execute(
+                        "SELECT quantity FROM global_bag WHERE guid = ?",
+                        (guids[MATERIAL],),
+                    ).fetchone()[0],
+                    1,
+                )
                 use(MATERIAL)
                 self.flush_commands(client)
-                self.assertEqual(database.execute(
-                    "SELECT quantity FROM global_bag WHERE guid = ?", (guids[MATERIAL],),
-                ).fetchone()[0], 1)
+                self.assertEqual(
+                    database.execute(
+                        "SELECT quantity FROM global_bag WHERE guid = ?",
+                        (guids[MATERIAL],),
+                    ).fetchone()[0],
+                    1,
+                )
 
         def check_restored(client, position, level):
             """Verify that equipping and syncing leave the acquired item's properties intact.

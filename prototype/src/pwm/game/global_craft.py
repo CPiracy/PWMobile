@@ -1,13 +1,12 @@
 """One ordinary gather and recipe profile for the Global lab client."""
 
-from dataclasses import dataclass, field, replace
 import random
 import sqlite3
+from dataclasses import dataclass, field, replace
 
 from pwm.game.global_inventory import add_items, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-
 
 GATHER = 12377
 MAKE = 12125
@@ -43,8 +42,13 @@ class GatherSource:
     respawn_seconds: int | None = None
 
     def spawn_packet(self):
-        return (integer(1, self.pos_id) + integer(2, 0) * self.index + integer(2, self.rich)
-                + integer(3, 0) * self.index + integer(3, 1))
+        return (
+            integer(1, self.pos_id)
+            + integer(2, 0) * self.index
+            + integer(2, self.rich)
+            + integer(3, 0) * self.index
+            + integer(3, 1)
+        )
 
     def point_packet(self):
         return integer(1, self.pos_id) + integer(2, self.index)
@@ -57,8 +61,12 @@ class Byproduct:
     chance: float
 
     def __post_init__(self):
-        if (not positive_item_integer(self.item_id) or not positive_item_integer(self.quantity)
-                or type(self.chance) not in (int, float) or not 0 <= self.chance <= 1):
+        if (
+            not positive_item_integer(self.item_id)
+            or not positive_item_integer(self.quantity)
+            or type(self.chance) not in (int, float)
+            or not 0 <= self.chance <= 1
+        ):
             raise ValueError("Invalid recipe byproduct item, quantity or chance")
 
 
@@ -127,7 +135,9 @@ def parse_rank_up(config):
             cost = RankCost(**row)
         except TypeError as error:
             raise ValueError("Invalid LifeSkillLevelUp row fields") from error
-        if not positive_item_integer(cost.player_level) or not all(map(nonnegative_amount, (cost.contribution, cost.silver))):
+        if not positive_item_integer(cost.player_level) or not all(
+            map(nonnegative_amount, (cost.contribution, cost.silver))
+        ):
             raise ValueError("Invalid life skill rank-up requirements")
         costs[row_id] = cost
     return RankProfile(starting_contribution, costs)
@@ -137,9 +147,15 @@ def parse_ap_caps(caps):
     if not isinstance(caps, dict):
         raise ValueError("AP caps require LevelUp rows keyed by level")
     for level, cap in caps.items():
-        if (not isinstance(level, str) or not level.isascii() or not level.isdecimal()
-                or len(level) > 10 or level.startswith("0") or not positive_item_integer(int(level))
-                or not positive_item_integer(cap)):
+        if (
+            not isinstance(level, str)
+            or not level.isascii()
+            or not level.isdecimal()
+            or len(level) > 10
+            or level.startswith("0")
+            or not positive_item_integer(int(level))
+            or not positive_item_integer(cap)
+        ):
             raise ValueError("Invalid LevelUp Stamina entry")
     return {int(level): cap for level, cap in caps.items()}
 
@@ -153,29 +169,60 @@ def parse_craft(config, bag):
         recipe = Recipe(**profile.recipe)
     except TypeError as error:
         raise ValueError("Invalid gathering and recipe profile") from error
-    if not all(map(positive_item_integer, (
-        profile.min_role_level,
-        source.scene_class, source.pos_id, source.item_id, source.quantity, source.vigor, source.skill_level,
-        recipe.item_id, recipe.quantity, recipe.material_id, recipe.material_quantity, recipe.vigor, recipe.skill_level,
-    ))) or not nonnegative_amount(profile.starting_vigor) or not all(
-        type(level) is int and 0 <= level < 1000
-        for level in (profile.gather_level, profile.cooking_level, profile.potion_level)
+    if (
+        not all(
+            map(
+                positive_item_integer,
+                (
+                    profile.min_role_level,
+                    source.scene_class,
+                    source.pos_id,
+                    source.item_id,
+                    source.quantity,
+                    source.vigor,
+                    source.skill_level,
+                    recipe.item_id,
+                    recipe.quantity,
+                    recipe.material_id,
+                    recipe.material_quantity,
+                    recipe.vigor,
+                    recipe.skill_level,
+                ),
+            )
+        )
+        or not nonnegative_amount(profile.starting_vigor)
+        or not all(
+            type(level) is int and 0 <= level < 1000
+            for level in (profile.gather_level, profile.cooking_level, profile.potion_level)
+        )
     ):
         raise ValueError("Invalid gathering and recipe amounts or requirements")
     if type(recipe.skill_type) is not int or recipe.skill_type not in (COOKING, PRODUCT_DRUG):
         raise ValueError("The recipe requires Cooking or Potion Alchemy")
-    if any(limit is not None and not positive_item_integer(limit)
-           for limit in (profile.gather_limit, profile.make_limit)):
+    if any(
+        limit is not None and not positive_item_integer(limit) for limit in (profile.gather_limit, profile.make_limit)
+    ):
         raise ValueError("Craft limits must be positive integers")
     if source.respawn_seconds is not None and not positive_item_integer(source.respawn_seconds):
         raise ValueError("Gather respawn seconds must be a positive integer")
-    if (type(source.index) is not int or not 0 <= source.index < 4 or type(source.rich) is not bool
-            or not isinstance(source.position, (list, tuple)) or len(source.position) != 3
-            or not all(type(value) in (float, int) and -1e6 <= value <= 1e6 for value in source.position)
-            or type(source.radius) not in (float, int) or not 0 < source.radius <= 1e6):
+    if (
+        type(source.index) is not int
+        or not 0 <= source.index < 4
+        or type(source.rich) is not bool
+        or not isinstance(source.position, (list, tuple))
+        or len(source.position) != 3
+        or not all(type(value) in (float, int) and -1e6 <= value <= 1e6 for value in source.position)
+        or type(source.radius) not in (float, int)
+        or not 0 < source.radius <= 1e6
+    ):
         raise ValueError("Invalid gather point")
-    if (bag is None or source.item_id != recipe.material_id or recipe.item_id == recipe.material_id
-            or not {source.item_id, recipe.item_id} <= bag.items.keys() or bag.items[source.item_id].bound):
+    if (
+        bag is None
+        or source.item_id != recipe.material_id
+        or recipe.item_id == recipe.material_id
+        or not {source.item_id, recipe.item_id} <= bag.items.keys()
+        or bag.items[source.item_id].bound
+    ):
         raise ValueError("Crafting requires a backpack with ordinary material and a different product")
     if recipe.byproduct is not None:
         try:
@@ -185,8 +232,13 @@ def parse_craft(config, bag):
         if byproduct.item_id not in bag.items:
             raise ValueError("The recipe byproduct must be present in the backpack profile")
         recipe = replace(recipe, byproduct=byproduct)
-    return replace(profile, source=source, recipe=recipe, rank_up=parse_rank_up(profile.rank_up),
-                   ap_caps=parse_ap_caps(profile.ap_caps))
+    return replace(
+        profile,
+        source=source,
+        recipe=recipe,
+        rank_up=parse_rank_up(profile.rank_up),
+        ap_caps=parse_ap_caps(profile.ap_caps),
+    )
 
 
 def craft_request(payload, fields):
@@ -238,8 +290,9 @@ def initialize_craft_ranks(database):
     """)
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_craft_ranks)")}
     if "product_drug" not in columns:
-        database.execute("ALTER TABLE global_craft_ranks ADD COLUMN "
-                         "product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)")
+        database.execute(
+            "ALTER TABLE global_craft_ranks ADD COLUMN product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)"
+        )
     database.execute("""
         CREATE TABLE IF NOT EXISTS global_craft_contribution (
             role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -259,12 +312,15 @@ def contribution_balance(database, role_id, default):
     Returns:
         Current Contribution amount.
     """
-    return database.execute("""
+    return database.execute(
+        """
         SELECT COALESCE(
             (SELECT contribution FROM global_craft_ranks WHERE role_id = :role_id),
             (SELECT contribution FROM global_craft_contribution WHERE role_id = :role_id), :default
         )
-    """, {"role_id": role_id, "default": default}).fetchone()[0]
+    """,
+        {"role_id": role_id, "default": default},
+    ).fetchone()[0]
 
 
 def craft_ranks(database, role_id, profile):
@@ -281,8 +337,9 @@ def craft_ranks(database, role_id, profile):
     levels = {HERB_GATHERING: profile.gather_level, COOKING: profile.cooking_level, PRODUCT_DRUG: profile.potion_level}
     if profile.rank_up is None:
         return levels, 0
-    state = database.execute("SELECT gathering,cooking,product_drug,contribution FROM global_craft_ranks "
-                             "WHERE role_id=?", (role_id,)).fetchone()
+    state = database.execute(
+        "SELECT gathering,cooking,product_drug,contribution FROM global_craft_ranks WHERE role_id=?", (role_id,)
+    ).fetchone()
     if state is None:
         return levels, contribution_balance(database, role_id, profile.rank_up.starting_contribution)
     gathering, cooking, potion, contribution = state
@@ -304,23 +361,30 @@ def save_craft_contribution(database, role_id, contribution):
         sqlite3.IntegrityError: The balance could not be saved.
     """
     if database.execute("SELECT 1 FROM global_craft_ranks WHERE role_id=?", (role_id,)).fetchone() is not None:
-        saved = database.execute("UPDATE global_craft_ranks SET contribution=? WHERE role_id=?",
-                                 (contribution, role_id))
+        saved = database.execute(
+            "UPDATE global_craft_ranks SET contribution=? WHERE role_id=?", (contribution, role_id)
+        )
     else:
-        saved = database.execute("""
+        saved = database.execute(
+            """
             INSERT INTO global_craft_contribution (role_id, contribution) VALUES (?,?)
             ON CONFLICT(role_id) DO UPDATE SET contribution=excluded.contribution
-        """, (role_id, contribution))
+        """,
+            (role_id, contribution),
+        )
     if saved.rowcount != 1:
         raise sqlite3.IntegrityError("Could not save Contribution balance")
 
 
 def save_craft_ranks(database, role_id, levels, contribution):
-    database.execute("""
+    database.execute(
+        """
         INSERT INTO global_craft_ranks (role_id,gathering,cooking,contribution,product_drug) VALUES (?,?,?,?,?)
         ON CONFLICT(role_id) DO UPDATE SET gathering=excluded.gathering,cooking=excluded.cooking,
             contribution=excluded.contribution,product_drug=excluded.product_drug
-    """, (role_id, levels[HERB_GATHERING], levels[COOKING], contribution, levels[PRODUCT_DRUG]))
+    """,
+        (role_id, levels[HERB_GATHERING], levels[COOKING], contribution, levels[PRODUCT_DRUG]),
+    )
     database.execute("DELETE FROM global_craft_contribution WHERE role_id=?", (role_id,))
 
 
@@ -345,24 +409,35 @@ def advance_craft_rank(database, role, profile, skill, starting_silver):
 
 
 def craft_state(database, role_id, starting_vigor):
-    state = database.execute("SELECT vigor,gathered,made FROM global_craft_roles WHERE role_id=?", (role_id,)).fetchone()
+    state = database.execute(
+        "SELECT vigor,gathered,made FROM global_craft_roles WHERE role_id=?", (role_id,)
+    ).fetchone()
     return tuple(state) if state is not None else (starting_vigor, 0, 0)
 
 
 def save_craft_state(database, role_id, state):
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_craft_roles (role_id,vigor,gathered,made) VALUES (?,?,?,?)
         ON CONFLICT(role_id) DO UPDATE SET vigor=excluded.vigor,gathered=excluded.gathered,made=excluded.made
-    """, (role_id, *state))
+    """,
+        (role_id, *state),
+    )
     if saved.rowcount != 1:
         raise sqlite3.IntegrityError("Could not save craft state")
 
 
 def source_available(database, source, instance, now):
-    return database.execute("""
+    return (
+        database.execute(
+            """
         SELECT 1 FROM global_gather_depleted WHERE scene_class=? AND instance=? AND pos_id=? AND point_index=?
         AND (ready_at IS NULL OR ready_at > ?)
-    """, (source.scene_class, instance, source.pos_id, source.index, now)).fetchone() is None
+    """,
+            (source.scene_class, instance, source.pos_id, source.index, now),
+        ).fetchone()
+        is None
+    )
 
 
 def gather_once(database, role_id, bag, source, instance, now):
@@ -372,10 +447,13 @@ def gather_once(database, role_id, bag, source, instance, now):
     if slots is None:
         return None
     ready_at = None if source.respawn_seconds is None else now + source.respawn_seconds
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_gather_depleted (scene_class,instance,pos_id,point_index,ready_at) VALUES (?,?,?,?,?)
         ON CONFLICT(scene_class,instance,pos_id,point_index) DO UPDATE SET ready_at=excluded.ready_at
-    """, (source.scene_class, instance, source.pos_id, source.index, ready_at))
+    """,
+        (source.scene_class, instance, source.pos_id, source.index, ready_at),
+    )
     if saved.rowcount != 1:
         raise sqlite3.IntegrityError("Could not save gather depletion")
     return slots
@@ -396,8 +474,11 @@ def make_recipe(database, role_id, bag, recipe):
     Raises:
         sqlite3.IntegrityError: An expected backpack write did not take effect.
     """
-    materials = {slot: stack for slot, stack in load_bag(database, role_id).items()
-                 if stack.item_id == recipe.material_id and not stack.bound}
+    materials = {
+        slot: stack
+        for slot, stack in load_bag(database, role_id).items()
+        if stack.item_id == recipe.material_id and not stack.bound
+    }
     needed = recipe.material_quantity
     if sum(stack.quantity for stack in materials.values()) < needed:
         return None

@@ -1,6 +1,7 @@
 import unittest
 
 from build_global_quest_reward_profile import quest_profile_with_rewards
+
 from pwm.game.global_missions import parse_missions
 
 
@@ -15,9 +16,16 @@ def quest(mission_id):
 
 def bonus(experience=0, silver=0, tool_ids=(-1, -1), tool_counts=(-1, -1)):
     return {
-        "m_Exp": experience, "m_Money": silver, "m_GoldIssueRandomId": 0, "m_ChoosedID": -1,
-        "m_ProItemID": [-1], "m_ProNum": [-1], "m_ItemID": [-1], "m_ItemNum": [-1],
-        "m_ToolID": list(tool_ids), "m_ToolNum": list(tool_counts),
+        "m_Exp": experience,
+        "m_Money": silver,
+        "m_GoldIssueRandomId": 0,
+        "m_ChoosedID": -1,
+        "m_ProItemID": [-1],
+        "m_ProNum": [-1],
+        "m_ItemID": [-1],
+        "m_ItemNum": [-1],
+        "m_ToolID": list(tool_ids),
+        "m_ToolNum": list(tool_counts),
     }
 
 
@@ -35,13 +43,17 @@ class GlobalQuestRewardProfileTests(unittest.TestCase):
         parsed = parse_missions(generated)
 
         self.assertEqual(list(parsed), [262, 327, 2449])
-        self.assertEqual([(entry.experience, entry.silver, entry.items) for entry in parsed.values()], [
-            (115, 97, ((6200, 10), (6300, 10))),
-            (155, 162, ((6200, 100), (6300, 100))),
-            (0, 0, ((2000, 1),)),
-        ])
-        self.assertEqual([{key: entry[key] for key in original} for entry, original in zip(generated, profile)],
-                         profile)
+        self.assertEqual(
+            [(entry.experience, entry.silver, entry.items) for entry in parsed.values()],
+            [
+                (115, 97, ((6200, 10), (6300, 10))),
+                (155, 162, ((6200, 100), (6300, 100))),
+                (0, 0, ((2000, 1),)),
+            ],
+        )
+        self.assertEqual(
+            [{key: entry[key] for key in original} for entry, original in zip(generated, profile)], profile
+        )
 
     def test_profile_keeps_both_recovery_items_and_empty_slots_in_leaf_lamp_branch(self):
         profile = [quest(472), quest(473)]
@@ -53,10 +65,13 @@ class GlobalQuestRewardProfileTests(unittest.TestCase):
 
         parsed = parse_missions(quest_profile_with_rewards(profile, missions, bonuses))
 
-        self.assertEqual([(entry.experience, entry.silver, entry.items) for entry in parsed.values()], [
-            (1167, 430, ((6100, 20),)),
-            (6500, 2472, ((6000, 20), (6100, 20))),
-        ])
+        self.assertEqual(
+            [(entry.experience, entry.silver, entry.items) for entry in parsed.values()],
+            [
+                (1167, 430, ((6100, 20),)),
+                (6500, 2472, ((6000, 20), (6100, 20))),
+            ],
+        )
 
     def test_profile_uses_bonus_reference_and_accepts_empty_item_slots(self):
         profile = quest(105)
@@ -73,8 +88,10 @@ class GlobalQuestRewardProfileTests(unittest.TestCase):
         generated = quest_profile_with_rewards(profile, missions, bonuses, system_titles=titles)
         self.assertEqual([entry["title_id"] for entry in generated], [114, 150])
         parsed = parse_missions(generated)
-        self.assertEqual([(mission.title_id, mission.experience, mission.silver) for mission in parsed.values()],
-                         [(114, 73, 117), (150, 0, 100)])
+        self.assertEqual(
+            [(mission.title_id, mission.experience, mission.silver) for mission in parsed.values()],
+            [(114, 73, 117), (150, 0, 100)],
+        )
         self.assertNotIn("title_id", quest_profile_with_rewards(profile, missions, bonuses)[0])
 
         unsupported = ({}, {"m_Class": 1, "m_OwnerTime": -1}, {"m_Class": 0, "m_OwnerTime": 60})

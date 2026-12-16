@@ -1,17 +1,15 @@
 """Check the Voice Settings acceptance sequence independently of an AVD."""
 
-from io import BytesIO
 import json
+import unittest
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw
-
 import verify_voice_settings as probe
+from PIL import Image, ImageDraw
 from verify_voice_settings import read_switches, verify_voice_settings
-
 
 SCREENSHOTS = Path(__file__).resolve().parents[3] / "research/screenshots"
 CAPTURES = SCREENSHOTS / "windows-android-pilot"
@@ -29,8 +27,10 @@ class VoiceSettingsEvidenceTest(unittest.TestCase):
 
     def test_reads_each_setting_when_only_that_control_changes(self):
         """Recognize either setting changing alone using the saved endpoint screens."""
-        with (Image.open(CAPTURES / "chat-settings.png") as enabled,
-              Image.open(CAPTURES / "chat-settings-reopened.png") as disabled):
+        with (
+            Image.open(CAPTURES / "chat-settings.png") as enabled,
+            Image.open(CAPTURES / "chat-settings-reopened.png") as disabled,
+        ):
             party_off = enabled.copy()
             party_off.paste(disabled.crop((474, 253, 490, 267)), (474, 253))
             realtime_off = enabled.copy()
@@ -70,9 +70,11 @@ class VoiceSettingsEvidenceTest(unittest.TestCase):
 
     def test_missing_party_reference_fails_before_switching(self):
         actions = []
-        with (TemporaryDirectory() as temporary,
-              Image.open(CAPTURES / "chat-settings.png") as frame,
-              patch.object(probe, "PARTY_FRAME", Path(temporary) / "missing.png")):
+        with (
+            TemporaryDirectory() as temporary,
+            Image.open(CAPTURES / "chat-settings.png") as frame,
+            patch.object(probe, "PARTY_FRAME", Path(temporary) / "missing.png"),
+        ):
             with self.assertRaises(FileNotFoundError):
                 verify_voice_settings(actions.append, lambda _: read_switches(frame))
         self.assertEqual(actions, [])
@@ -94,8 +96,10 @@ class VoiceSettingsEvidenceTest(unittest.TestCase):
         self.assertIn("unknown", str(cleanup))
 
     def test_write_failure_at_first_switch_still_records_verified_restore(self):
-        with (Image.open(CAPTURES / "chat-settings.png") as on,
-              Image.open(CAPTURES / "chat-settings-reopened.png") as off):
+        with (
+            Image.open(CAPTURES / "chat-settings.png") as on,
+            Image.open(CAPTURES / "chat-settings-reopened.png") as off,
+        ):
             original, changed = on.convert("RGB"), off.convert("RGB")
         with Image.open(PARTY_CAPTURE) as frame:
             closed = frame.crop((0, 0, 960, 540))
@@ -127,13 +131,15 @@ class VoiceSettingsEvidenceTest(unittest.TestCase):
                 raise OSError("injected evidence write failure")
             path.write_bytes(png)
 
-        with (TemporaryDirectory() as temporary,
-              patch.object(probe, "adb", adb),
-              patch.object(probe, "read_device", return_value="emulator-1234"),
-              patch.object(probe, "read_gles", return_value=None),
-              patch.object(probe, "require_free_space"),
-              patch.object(probe, "sleep"),
-              patch.object(probe, "save_image", save)):
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(probe, "adb", adb),
+            patch.object(probe, "read_device", return_value="emulator-1234"),
+            patch.object(probe, "read_gles", return_value=None),
+            patch.object(probe, "require_free_space"),
+            patch.object(probe, "sleep"),
+            patch.object(probe, "save_image", save),
+        ):
             output = Path(temporary) / "probe"
             with self.assertRaises(ExceptionGroup) as caught:
                 probe.main(["--adb-port", "5000", "--serial", "emulator-1234", "--out", str(output)])

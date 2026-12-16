@@ -1,28 +1,31 @@
 """Verify an authored Sacred Book rank increase through the Global listener."""
 
+import unittest
 from contextlib import closing
 from dataclasses import replace
 from functools import partial
-import unittest
+
+import test_global_game as fixture
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-
 
 FIRST, SECOND = 872002, 872001
 FIRST_ITEM, SECOND_ITEM, MATERIAL = 872101, 872102, 872201
 BOOKS = {
     str(FIRST): {
-        "item_id": FIRST_ITEM, "luck_bonus": 11,
+        "item_id": FIRST_ITEM,
+        "luck_bonus": 11,
         "upgrade": {"item_id": MATERIAL, "quantity": 3, "luck_bonus": 29},
     },
     str(SECOND): {"item_id": SECOND_ITEM, "luck_bonus": 14},
 }
-BAG = {"slots": 4, "items": {str(item): {"max_stack": 2, "bound": True}
-                             for item in (FIRST_ITEM, SECOND_ITEM, MATERIAL)}}
+BAG = {
+    "slots": 4,
+    "items": {str(item): {"max_stack": 2, "bound": True} for item in (FIRST_ITEM, SECOND_ITEM, MATERIAL)},
+}
 
 
 class GlobalSacredBookUpgradeTest(unittest.TestCase):
@@ -44,21 +47,29 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
             with self.subTest(threshold=threshold):
                 options = {"sacred_book_first_slot_level": threshold} if threshold is not None else {}
                 factory = partial(GlobalGameServer, sacred_books=BOOKS, **options)
-                with (self.serve(bag=BAG, game_factory=factory) as (web, game),
-                      self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                with (
+                    self.serve(bag=BAG, game_factory=factory) as (web, game),
+                    self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+                ):
                     self.take(client, 10003)
                     role = self.create(client, f"SacredSlot{threshold or 0}")
                     self.read_scene(client, role, config=config)
 
     def test_resolve_upgrade_spends_the_configured_silver_and_material_together(self):
         """Keep both costs on refusal and restore the successful upgrade on re-entry."""
-        books = {"1": {"item_id": 8000, "luck_bonus": 1,
-                       "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 2, "silver_cost": 1000}}}
-        bag = {"slots": 2, "items": {"8000": {"max_stack": 1, "bound": True},
-                                    "8108": {"max_stack": 99, "bound": True}}}
+        books = {
+            "1": {
+                "item_id": 8000,
+                "luck_bonus": 1,
+                "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 2, "silver_cost": 1000},
+            }
+        }
+        bag = {"slots": 2, "items": {"8000": {"max_stack": 1, "bound": True}, "8108": {"max_stack": 99, "bound": True}}}
         factory = partial(GlobalGameServer, sacred_books=books)
-        with self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS,
-                        game_factory=factory) as (web, game), closing(web.connect()) as database:
+        with (
+            self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
+            closing(web.connect()) as database,
+        ):
             role = game.create_role("local", "ResolveKeeper", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.assertTrue(game.grant_item("local", role, 8000, 1))
             self.assertTrue(game.grant_item("local", role, 8108, 2))
@@ -137,14 +148,21 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 stacks = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(3)]
-                self.assertEqual([(stack[1], stack[4]) for stack in stacks],
-                                 [(FIRST_ITEM, 1), (SECOND_ITEM, 1), (MATERIAL, 2)])
+                self.assertEqual(
+                    [(stack[1], stack[4]) for stack in stacks], [(FIRST_ITEM, 1), (SECOND_ITEM, 1), (MATERIAL, 2)]
+                )
                 self.assertEqual(self.take_body(client, 12638), b"")
                 self.take(client, 12432)
 
                 before = tuple(database.iterdump())
-                for payload in (first_request, integer(1, FIRST_ITEM), integer(1, stacks[0][2]),
-                                first_request * 2, b"\x08\x80", integer(2, FIRST)):
+                for payload in (
+                    first_request,
+                    integer(1, FIRST_ITEM),
+                    integer(1, stacks[0][2]),
+                    first_request * 2,
+                    b"\x08\x80",
+                    integer(2, FIRST),
+                ):
                     with self.subTest(payload=payload.hex()):
                         client.send(12604, payload)
                         self.flush_commands(client)
@@ -205,13 +223,24 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[55], 43)
 
     def test_resolve_first_slot_projects_rank_stats_without_mutating_base(self):
-        bag = replace(parse_bag({"slots": 4,
-               "items": {"8000": {"max_stack": 1, "bound": True},
-                         "8108": {"max_stack": 99, "bound": True}}}), physical_attack_base=(100, 100))
-        profile = {"1": {"item_id": 8000, "luck_bonus": 13, "max_hp_bonus": 37,
-                         "equip_physical_bonus": True,
-                         "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 13,
-                                     "max_hp_bonus": 75, "silver_cost": 1000}}}
+        bag = replace(
+            parse_bag(
+                {
+                    "slots": 4,
+                    "items": {"8000": {"max_stack": 1, "bound": True}, "8108": {"max_stack": 99, "bound": True}},
+                }
+            ),
+            physical_attack_base=(100, 100),
+        )
+        profile = {
+            "1": {
+                "item_id": 8000,
+                "luck_bonus": 13,
+                "max_hp_bonus": 37,
+                "equip_physical_bonus": True,
+                "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 13, "max_hp_bonus": 75, "silver_cost": 1000},
+            }
+        }
         factory = partial(GlobalGameServer, sacred_books=profile, sacred_book_first_slot_level=55)
         serve = partial(self.serve, bag=bag, starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS, game_factory=factory)
         install = bytes.fromhex("08 00 10 01 18 00 20 01")
@@ -229,8 +258,7 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
 
         installed = [(1, 0), (2, 1), (3, 0), (4, 0)]
         with serve() as (web, game):
-            role = game.create_role("local", "ResolveGear", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31},
-                                    (42, 131))["id"]
+            role = game.create_role("local", "ResolveGear", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
             with closing(web.connect()) as database, database:
                 database.execute("UPDATE global_role_stats SET level = 55 WHERE character_id = ?", (role,))
                 save_wallet_balance(database, role, SILVER_COIN, 1000)

@@ -2,7 +2,6 @@
 
 from pwm.protocol.global_wire import blob, integer, scalar_fields
 
-
 SEND_PERSONAL_CHAT = 10371
 RECEIVE_PERSONAL_CHAT = 10557
 PERSONAL_CHAT_REQUEST_FIELDS = {1: 2, 2: 0, 5: 0}
@@ -41,22 +40,37 @@ def tell_chat_request(payload):
     except (IndexError, ValueError):
         return None
     recipient = values.get(5)
-    if (len(fields) != len(values) or values.get(2) != TELL_CHANNEL or not recipient or not content or not name
-            or any(INT32_LIMIT <= values.get(tag, 0) < UINT64_LIMIT - INT32_LIMIT for tag in (7, 9))):
+    if (
+        len(fields) != len(values)
+        or values.get(2) != TELL_CHANNEL
+        or not recipient
+        or not content
+        or not name
+        or any(INT32_LIMIT <= values.get(tag, 0) < UINT64_LIMIT - INT32_LIMIT for tag in (7, 9))
+    ):
         return None
     return recipient, content
 
 
 def chat_actor(role):
     """Encode a server-owned actor for GC_CHAT."""
-    return (integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")) + integer(3, role["profession"])
-            + integer(4, role["sex"]) + integer(5, role["level"]))
+    return (
+        integer(1, role["id"])
+        + blob(2, role["name"].encode("utf-8"))
+        + integer(3, role["profession"])
+        + integer(4, role["sex"])
+        + integer(5, role["level"])
+    )
 
 
 def tell_chat_delivery(sender, recipient, content):
     """Encode a Tell payload with both server-owned actor records."""
-    return (blob(1, content.encode("utf-8")) + integer(2, TELL_CHANNEL)
-            + blob(5, chat_actor(sender)) + blob(6, chat_actor(recipient)))
+    return (
+        blob(1, content.encode("utf-8"))
+        + integer(2, TELL_CHANNEL)
+        + blob(5, chat_actor(sender))
+        + blob(6, chat_actor(recipient))
+    )
 
 
 def personal_chat_delivery(sender, recipient, content, *, world_name=None, frame_style=None):

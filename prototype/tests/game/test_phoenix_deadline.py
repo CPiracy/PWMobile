@@ -1,18 +1,27 @@
 """Exercise the deadline of an authored Phoenix instance through native ready checks."""
 
+import unittest
 from contextlib import ExitStack, closing
 from functools import partial
 from threading import Event, local
-import unittest
 from unittest.mock import patch
 
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
-from pwm.game.global_party import CHANGE_LEADER
-from pwm.game.global_phoenix import ANSWER, DESTINATION, OPEN, OPEN_PAYLOAD, RETRY_BUFFER_SECONDS, SOURCE, WINDOW_SECONDS
-from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game import local_party
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+
+from pwm.game import local_party
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_party import CHANGE_LEADER
+from pwm.game.global_phoenix import (
+    ANSWER,
+    DESTINATION,
+    OPEN,
+    OPEN_PAYLOAD,
+    RETRY_BUFFER_SECONDS,
+    SOURCE,
+    WINDOW_SECONDS,
+)
+from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class PhoenixDeadlineTest(unittest.TestCase):
@@ -30,16 +39,30 @@ class PhoenixDeadlineTest(unittest.TestCase):
         roster = (1, 2, 3)
         source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster)
         deadline, target, skill = 1100, 9200, 9201
-        copy = Scene(DESTINATION, (0, 0, 0), instance=37, exit_to=SOURCE, exit_position=(1, 0, 0),
-                     copy_progress=True, copy_deadline=deadline, npcs=(SceneNpc(target, 9202, (1, 0, 0), 1, 2),))
+        copy = Scene(
+            DESTINATION,
+            (0, 0, 0),
+            instance=37,
+            exit_to=SOURCE,
+            exit_position=(1, 0, 0),
+            copy_progress=True,
+            copy_deadline=deadline,
+            npcs=(SceneNpc(target, 9202, (1, 0, 0), 1, 2),),
+        )
         combat = {
-            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
-                         "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
             "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}],
         }
         accounts = fixture.ACCOUNTS | {"third": "third-synthetic-phoenix-deadline-key"}
-        options = dict(accounts=accounts, extra_scenes=(copy,), combat=combat, starting_stats=fixture.LAB_STARTING_STATS,
-                       game_factory=partial(GlobalGameServer, scene_players=True))
+        options = dict(
+            accounts=accounts,
+            extra_scenes=(copy,),
+            combat=combat,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        )
 
         def verify_ready(packets, states):
             ready = [list(scalar_fields(body)) for message, body in packets if message == 11354]
@@ -125,15 +148,31 @@ class PhoenixDeadlineTest(unittest.TestCase):
         roster = (1, 2, 3)
         source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster)
         target = 9210
-        copy = Scene(DESTINATION, (0, 0, 0), instance=37, exit_to=SOURCE,
-                     copy_progress=True, copy_deadline=1100, npcs=(SceneNpc(target, 9211, (1, 0, 0), 1, 2),))
-        combat = {"attacks": [{"profession": 1, "skill_id": 9212, "min_level": 1, "damage": 1,
-                               "radius": 3, "cooldown_ms": 1000}],
-                  "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}]}
+        copy = Scene(
+            DESTINATION,
+            (0, 0, 0),
+            instance=37,
+            exit_to=SOURCE,
+            copy_progress=True,
+            copy_deadline=1100,
+            npcs=(SceneNpc(target, 9211, (1, 0, 0), 1, 2),),
+        )
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": 9212, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}],
+        }
         accounts = fixture.ACCOUNTS | {"third": "third-synthetic-phoenix-ready-writer-key"}
-        run = partial(self.serve, source, accounts=accounts, extra_scenes=(copy,), combat=combat,
-                      starting_stats=fixture.LAB_STARTING_STATS,
-                      game_factory=partial(GlobalGameServer, scene_players=True))
+        run = partial(
+            self.serve,
+            source,
+            accounts=accounts,
+            extra_scenes=(copy,),
+            combat=combat,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        )
 
         with run() as (web, game), ExitStack() as stack:
             now = 1000
@@ -207,8 +246,10 @@ class PhoenixDeadlineTest(unittest.TestCase):
 
             with closing(connect()) as writer:
                 writer.execute("BEGIN IMMEDIATE")
-                with (patch.object(web, "connect", side_effect=traced_connect),
-                      patch.object(game, "persist_phoenix_admission", side_effect=traced_persist)):
+                with (
+                    patch.object(web, "connect", side_effect=traced_connect),
+                    patch.object(game, "persist_phoenix_admission", side_effect=traced_persist),
+                ):
                     try:
                         last.send(ANSWER, OPEN_PAYLOAD)
                         self.assertTrue(waiting.wait(3))

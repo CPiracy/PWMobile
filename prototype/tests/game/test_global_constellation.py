@@ -1,16 +1,16 @@
 """Verify Constellation upgrades over the loopback Global listener."""
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
+
+import test_global_game as fixture
 
 from pwm.game.global_constellation import Constellation
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
-import test_global_game as fixture
-
 
 PLANET_ID = 870899
 FIRST, SECOND = 870801, 870802
@@ -90,8 +90,14 @@ class GlobalConstellationTest(unittest.TestCase):
                 funded = tuple(database.iterdump())
                 client.send(12411, second_request)
                 self.assertEqual(self.take(client, 10444), {1: 0, 2: SECOND})
-                for payload in (b"", integer(1, FIRST), first_request + integer(2, 0),
-                                integer(1, FIRST) + integer(2, 1), b"\x08\x80", integer(1, 111) + integer(2, 0)):
+                for payload in (
+                    b"",
+                    integer(1, FIRST),
+                    first_request + integer(2, 0),
+                    integer(1, FIRST) + integer(2, 1),
+                    b"\x08\x80",
+                    integer(1, 111) + integer(2, 0),
+                ):
                     with self.subTest(payload=payload.hex()):
                         client.send(12411, payload)
                         self.flush_commands(client)
@@ -161,12 +167,14 @@ class GlobalConstellationTest(unittest.TestCase):
     def test_second_rank_unlocks_its_successor_and_survives_legacy_database_upgrade(self):
         """Restore a legacy first rank and charge each newly earned rank once."""
         third, fourth = 870803, 870804
-        profile = PROFILE | {"slots": [
-            PROFILE["slots"][0],
-            {"slot_id": SECOND, "item_id": DUST, "quantity": 1, "max_rank": 2},
-            {"slot_id": third, "item_id": DUST, "quantity": 1, "previous_min_rank": 2},
-            {"slot_id": fourth, "item_id": DUST, "quantity": 1, "previous_min_rank": 6},
-        ]}
+        profile = PROFILE | {
+            "slots": [
+                PROFILE["slots"][0],
+                {"slot_id": SECOND, "item_id": DUST, "quantity": 1, "max_rank": 2},
+                {"slot_id": third, "item_id": DUST, "quantity": 1, "previous_min_rank": 2},
+                {"slot_id": fourth, "item_id": DUST, "quantity": 1, "previous_min_rank": 6},
+            ]
+        }
         with self.serve(bag=BAG, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
             role = game.create_role("local", "RankedOrbit", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.assertTrue(game.grant_item("local", role, DUST, 4))
@@ -182,12 +190,14 @@ class GlobalConstellationTest(unittest.TestCase):
                 """)
                 database.execute("INSERT INTO global_constellation_slots VALUES (?, ?, ?)", (role, PLANET_ID, FIRST))
 
-        serve = partial(self.serve, bag=BAG, starting_stats=fixture.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, constellation=profile))
-        expected = [{1: FIRST, 2: 1, 3: 1}, {1: SECOND, 2: 0, 3: 1}, {1: third, 2: 0, 3: 0},
-                    {1: fourth, 2: 0, 3: 0}]
-        steps = [(SECOND, 1, 1), (third, 0, 0), (SECOND, 2, 1), (SECOND, 2, 0),
-                 (third, 1, 1), (fourth, 0, 0)]
+        serve = partial(
+            self.serve,
+            bag=BAG,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, constellation=profile),
+        )
+        expected = [{1: FIRST, 2: 1, 3: 1}, {1: SECOND, 2: 0, 3: 1}, {1: third, 2: 0, 3: 0}, {1: fourth, 2: 0, 3: 0}]
+        steps = [(SECOND, 1, 1), (third, 0, 0), (SECOND, 2, 1), (SECOND, 2, 0), (third, 1, 1), (fourth, 0, 0)]
         remaining = 4
         for restart in (False, True):
             with serve() as (web, game):
@@ -200,8 +210,7 @@ class GlobalConstellationTest(unittest.TestCase):
                     client.send(10276, integer(1, 1))
                     self.take(client, 11606)
                     initial_stacks = 1 if restart else 2
-                    observed = sum(dict(scalar_fields(self.take(client, 10408)[3]))[4]
-                                   for _ in range(initial_stacks))
+                    observed = sum(dict(scalar_fields(self.take(client, 10408)[3]))[4] for _ in range(initial_stacks))
                     self.assertEqual(observed, remaining)
                     self.assertEqual(self.slots(client), expected)
                     self.take(client, 12432)
@@ -227,14 +236,20 @@ class GlobalConstellationTest(unittest.TestCase):
                                 client.send(12411, payload)
                             self.flush_commands(client)
                             if replay:
-                                self.assertEqual(database.execute(
-                                    "SELECT rank FROM global_constellation_slots WHERE character_id = ? AND slot_id = ?",
-                                    (role, slot),
-                                ).fetchone()[0], 1)
-                            self.assertEqual(database.execute(
-                                "SELECT SUM(quantity) FROM global_bag WHERE character_id = ? AND item_id = ?",
-                                (role, DUST),
-                            ).fetchone()[0], remaining)
+                                self.assertEqual(
+                                    database.execute(
+                                        "SELECT rank FROM global_constellation_slots WHERE character_id = ? AND slot_id = ?",
+                                        (role, slot),
+                                    ).fetchone()[0],
+                                    1,
+                                )
+                            self.assertEqual(
+                                database.execute(
+                                    "SELECT SUM(quantity) FROM global_bag WHERE character_id = ? AND item_id = ?",
+                                    (role, DUST),
+                                ).fetchone()[0],
+                                remaining,
+                            )
 
     def test_invalid_rank_settings_are_rejected(self):
         """Reject ranks outside the profile contract without starting a server."""
@@ -242,8 +257,9 @@ class GlobalConstellationTest(unittest.TestCase):
         cases += [("previous_min_rank", value) for value in (0, -1, True)]
         for key, value in cases:
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
-                Constellation.parse(PROFILE | {"slots": [PROFILE["slots"][0], PROFILE["slots"][1] | {key: value}]},
-                                    parse_bag(BAG))
+                Constellation.parse(
+                    PROFILE | {"slots": [PROFILE["slots"][0], PROFILE["slots"][1] | {key: value}]}, parse_bag(BAG)
+                )
 
     def test_paid_shimmer_spends_silver_and_material_with_the_rank(self):
         """Reject insufficient silver and roll back all writes on a rank failure."""
@@ -306,12 +322,18 @@ class GlobalConstellationTest(unittest.TestCase):
 
     def test_paid_hn2_requires_saved_hn1_rank_six(self):
         """Keep HN2 closed at HN1 +5 and persist its paid first rank at +6."""
-        profile = PROFILE | {"slots": [
-            PROFILE["slots"][0],
-            {"slot_id": SECOND, "item_id": CHIP, "quantity": 1, "previous_min_rank": 6, "silver_cost": 2000},
-        ]}
-        serve = partial(self.serve, bag=BAG, starting_stats=fixture.LAB_STARTING_STATS,
-                        game_factory=partial(GlobalGameServer, constellation=profile))
+        profile = PROFILE | {
+            "slots": [
+                PROFILE["slots"][0],
+                {"slot_id": SECOND, "item_id": CHIP, "quantity": 1, "previous_min_rank": 6, "silver_cost": 2000},
+            ]
+        }
+        serve = partial(
+            self.serve,
+            bag=BAG,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, constellation=profile),
+        )
         cases = {}
         for reentry in (False, True):
             with serve() as (web, game):
@@ -322,8 +344,10 @@ class GlobalConstellationTest(unittest.TestCase):
                         self.assertTrue(game.grant_item("local", role, CHIP, 1))
                         with closing(web.connect()) as database, database:
                             database.execute("UPDATE global_role_stats SET level = 5 WHERE character_id = ?", (role,))
-                            database.execute("INSERT INTO global_constellation_slots VALUES (?, ?, ?, ?)",
-                                             (role, PLANET_ID, FIRST, previous_rank))
+                            database.execute(
+                                "INSERT INTO global_constellation_slots VALUES (?, ?, ?, ?)",
+                                (role, PLANET_ID, FIRST, previous_rank),
+                            )
                             save_wallet_balance(database, role, SILVER_COIN, 2000)
 
                 for previous_rank, role in cases.items():

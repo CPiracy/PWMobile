@@ -4,15 +4,16 @@ This test uses synthetic IDs and an authored mission reward. It verifies the
 storage bridge only; it does not identify a real game's book source.
 """
 
+import unittest
 from contextlib import closing
 from functools import partial
-import unittest
 from unittest.mock import patch
+
+import test_global_game as fixture
+from test_global_game import TEST_KEY, integer, position, request, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.local_campaign import CONTENT
-import test_global_game as fixture
-from test_global_game import TEST_KEY, integer, position, request, scalar_fields
 
 
 class TcpPetHttpSkillBridgeTest(unittest.TestCase):
@@ -28,6 +29,7 @@ class TcpPetHttpSkillBridgeTest(unittest.TestCase):
 
     def test_tcp_tame_and_mission_book_are_shared_with_http_learning(self):
         """Teach the captured pet once with the book earned by its owner."""
+
         def read_until(client, expected):
             for _ in range(24):
                 packet = client.receive()
@@ -44,12 +46,20 @@ class TcpPetHttpSkillBridgeTest(unittest.TestCase):
         tame_npc, quest_npc, pet_data, book_id = 930102, 930103, 930104, 930105
         skill_key = str(book_id)
         spawn = (0.0, 0.0, 0.0)
-        scene = Scene(scene_id, spawn, npcs=(
-            SceneNpc(tame_npc, 930106, spawn, 1, 0),
-            SceneNpc(quest_npc, 930107, spawn, 1, 0),
-        ), practice_pet={
-            "role_id": 1, "data_id": pet_data, "name": "Test Sproutfin", "tame_target_id": tame_npc,
-        })
+        scene = Scene(
+            scene_id,
+            spawn,
+            npcs=(
+                SceneNpc(tame_npc, 930106, spawn, 1, 0),
+                SceneNpc(quest_npc, 930107, spawn, 1, 0),
+            ),
+            practice_pet={
+                "role_id": 1,
+                "data_id": pet_data,
+                "name": "Test Sproutfin",
+                "tame_target_id": tame_npc,
+            },
+        )
         quest = {
             "scene_class": scene_id,
             "mission_id": mission_id,
@@ -58,15 +68,21 @@ class TcpPetHttpSkillBridgeTest(unittest.TestCase):
             "items": [{"item_id": book_id, "quantity": 1}],
         }
         bag = {"slots": 2, "items": {str(book_id): {"max_stack": 5, "bound": True}}}
-        book_profile = {skill_key: {
-            "item_id": book_id, "pet_data_id": pet_data, "skill_id": "test-sprout-sense", "slot": "forage",
-        }}
+        book_profile = {
+            skill_key: {
+                "item_id": book_id,
+                "pet_data_id": pet_data,
+                "skill_id": "test-sprout-sense",
+                "slot": "forage",
+            }
+        }
         tame = integer(1, 51301) + integer(2, tame_npc)
         scene_config = {587: 0, 682: 513, 687: 511}
 
         with patch.dict(CONTENT, {"practice_pet_skill_books": book_profile}):
-            with self.serve(scene, quest=quest, bag=bag,
-                            game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
+            with self.serve(
+                scene, quest=quest, bag=bag, game_factory=partial(GlobalGameServer, scene_players=True)
+            ) as (web, game):
                 status, session = request(web.server_port, "POST", "/session", TEST_KEY)
                 self.assertEqual(status, 201)
                 http_token = session["token"]
@@ -101,33 +117,62 @@ class TcpPetHttpSkillBridgeTest(unittest.TestCase):
                     self.flush_commands(client)
 
                 with closing(web.connect()) as database:
-                    self.assertEqual(tuple(database.execute(
-                        "SELECT item_id, quantity FROM global_bag WHERE character_id = ?", (role_id,),
-                    ).fetchone()), (book_id, 1))
+                    self.assertEqual(
+                        tuple(
+                            database.execute(
+                                "SELECT item_id, quantity FROM global_bag WHERE character_id = ?",
+                                (role_id,),
+                            ).fetchone()
+                        ),
+                        (book_id, 1),
+                    )
 
                 status, manifest = request(web.server_port, "GET", "/bootstrap")
                 self.assertEqual(status, 200)
-                status, response = request(web.server_port, "POST", "/world/enter", http_token, {
-                    "character_id": role_id, "locale": "EN", "resource_revision": manifest["resource_revision"],
-                })
+                status, response = request(
+                    web.server_port,
+                    "POST",
+                    "/world/enter",
+                    http_token,
+                    {
+                        "character_id": role_id,
+                        "locale": "EN",
+                        "resource_revision": manifest["resource_revision"],
+                    },
+                )
                 self.assertEqual(status, 200, response)
-                body = {"character_id": role_id, "request_id": "bridge-learn-book",
-                        "action": "learn_companion_skill", "target": skill_key}
+                body = {
+                    "character_id": role_id,
+                    "request_id": "bridge-learn-book",
+                    "action": "learn_companion_skill",
+                    "target": skill_key,
+                }
                 status, learned = request(web.server_port, "POST", "/world/action", http_token, body)
                 self.assertEqual(status, 200, learned)
                 self.assertEqual(learned["practice_pet"]["skill"], {"id": "test-sprout-sense", "slot": "forage"})
                 self.assertEqual(request(web.server_port, "POST", "/world/action", http_token, body), (200, learned))
 
                 body["request_id"] = "bridge-relearn-second-request"
-                self.assertEqual(request(web.server_port, "POST", "/world/action", http_token, body),
-                                 (409, {"error": "companion_skill_slot_occupied"}))
+                self.assertEqual(
+                    request(web.server_port, "POST", "/world/action", http_token, body),
+                    (409, {"error": "companion_skill_slot_occupied"}),
+                )
                 with closing(web.connect()) as database:
-                    self.assertIsNone(database.execute(
-                        "SELECT 1 FROM global_bag WHERE character_id = ? AND item_id = ?", (role_id, book_id),
-                    ).fetchone())
-                    self.assertEqual(tuple(database.execute(
-                        "SELECT skill_id, skill_slot FROM global_practice_tames WHERE character_id = ?", (role_id,),
-                    ).fetchone()), ("test-sprout-sense", "forage"))
+                    self.assertIsNone(
+                        database.execute(
+                            "SELECT 1 FROM global_bag WHERE character_id = ? AND item_id = ?",
+                            (role_id, book_id),
+                        ).fetchone()
+                    )
+                    self.assertEqual(
+                        tuple(
+                            database.execute(
+                                "SELECT skill_id, skill_slot FROM global_practice_tames WHERE character_id = ?",
+                                (role_id,),
+                            ).fetchone()
+                        ),
+                        ("test-sprout-sense", "forage"),
+                    )
 
                 status, ticket_response = request(web.server_port, "POST", "/game/tickets", http_token, {})
                 self.assertEqual(status, 201)
@@ -141,9 +186,17 @@ class TcpPetHttpSkillBridgeTest(unittest.TestCase):
                     self.assertEqual({field: roster[field] for field in (2, 3)}, {2: 0, 3: 1})
                     pet = dict(scalar_fields(roster[1]))
                     self.assertEqual((pet[1], pet[4]), (pet_data, b"Test Sproutfin"))
-                status, response = request(web.server_port, "POST", "/world/enter", http_token, {
-                    "character_id": role_id, "locale": "EN", "resource_revision": manifest["resource_revision"],
-                })
+                status, response = request(
+                    web.server_port,
+                    "POST",
+                    "/world/enter",
+                    http_token,
+                    {
+                        "character_id": role_id,
+                        "locale": "EN",
+                        "resource_revision": manifest["resource_revision"],
+                    },
+                )
                 self.assertEqual(status, 200, response)
                 state = request(web.server_port, "GET", "/world/state", http_token)[1]
                 self.assertEqual(state["practice_pet"]["skill"], {"id": "test-sprout-sense", "slot": "forage"})

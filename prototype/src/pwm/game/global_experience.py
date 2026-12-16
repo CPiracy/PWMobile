@@ -1,6 +1,5 @@
 """Allocate authored combat experience from damage and current party membership."""
 
-
 MIN_SPLIT_LEVEL = 20
 
 
@@ -86,11 +85,13 @@ def shares(pool, max_hp, contributions, members):
 
     for party_id, contributors in party_damage.items():
         active_damage = sum(
-            damage for role_id, damage in contributors.items()
+            damage
+            for role_id, damage in contributors.items()
             if (member := eligible.get(role_id)) is not None and member[0] == party_id
         )
-        recipients = [(role_id, level) for role_id, (current_party, level) in eligible.items()
-                      if current_party == party_id]
+        recipients = [
+            (role_id, level) for role_id, (current_party, level) in eligible.items() if current_party == party_id
+        ]
         if not active_damage or not recipients:
             continue
         party_amount = _round_half_up(pool * active_damage, denominator)

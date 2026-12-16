@@ -9,7 +9,6 @@ from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load
 from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
 from pwm.protocol.global_wire import integer, real, scalar_fields
 
-
 USE_SKILL = 12890
 BREAK_CURRENT_SKILL = 10177
 ASSIGN_SKILL_BAR = 10579
@@ -181,8 +180,12 @@ class VictoryDropPool:
         Raises:
             ValueError: The pool definition, weights or roll count are invalid.
         """
-        if (not isinstance(profile, dict) or profile.keys() - {"no_drop_weight", "rolls", "count_weights"} != {"entries"}
-                or not isinstance(profile["entries"], list) or not profile["entries"]):
+        if (
+            not isinstance(profile, dict)
+            or profile.keys() - {"no_drop_weight", "rolls", "count_weights"} != {"entries"}
+            or not isinstance(profile["entries"], list)
+            or not profile["entries"]
+        ):
             raise ValueError("A victory drop pool requires item entries")
         no_drop_weight = profile.get("no_drop_weight", 0)
         if type(no_drop_weight) is not int or not 0 <= no_drop_weight <= MAX_ITEM_INTEGER:
@@ -192,19 +195,25 @@ class VictoryDropPool:
             raise ValueError("A victory drop pool requires an integer roll count from 1 to 100")
         weights = profile.get("count_weights", [])
         if "count_weights" in profile and (
-            "no_drop_weight" in profile or not isinstance(weights, list) or len(weights) != 4
+            "no_drop_weight" in profile
+            or not isinstance(weights, list)
+            or len(weights) != 4
             or any(type(w) is not int or not 0 <= w <= MAX_ITEM_INTEGER for w in weights)
             or not any(weights[1:])
         ):
             raise ValueError("Provide four stack count weights instead of no_drop_weight")
         entries = []
         for entry in profile["entries"]:
-            if (not isinstance(entry, dict) or entry.keys() - {"first_roll_only"} != {"item_id", "quantity", "weight"}
-                    or type(entry.get("first_roll_only", False)) is not bool
-                    or not all(positive_item_integer(entry[k]) for k in ("item_id", "quantity", "weight"))):
+            if (
+                not isinstance(entry, dict)
+                or entry.keys() - {"first_roll_only"} != {"item_id", "quantity", "weight"}
+                or type(entry.get("first_roll_only", False)) is not bool
+                or not all(positive_item_integer(entry[k]) for k in ("item_id", "quantity", "weight"))
+            ):
                 raise ValueError("A victory drop pool entry requires a positive item, quantity and weight")
-            entries.append((entry["weight"], VictoryDrop(entry["item_id"], entry["quantity"],
-                                                        entry.get("first_roll_only", False))))
+            entries.append(
+                (entry["weight"], VictoryDrop(entry["item_id"], entry["quantity"], entry.get("first_roll_only", False)))
+            )
         return cls(tuple(entries), no_drop_weight, rolls, tuple(weights))
 
     def draw(self):
@@ -321,15 +330,17 @@ class SkillBar:
         Returns:
             The outward-to-canonical mapping in the configured skill order.
         """
-        return {self.skill_id_at_rank(skill, rank): skill for skill in self.known_skills
-                if (rank := ranks.get(skill, 1)) != 0}
+        return {
+            self.skill_id_at_rank(skill, rank): skill
+            for skill in self.known_skills
+            if (rank := ranks.get(skill, 1)) != 0
+        }
 
     def allows(self, slot, skill_id):
         return slot in self.editable_slots and skill_id in self.known_skills
 
     def unlocked(self, database, role_id):
-        return (self.unlock_mission is None
-                or (mission_stage(database, role_id, self.unlock_mission) or 0) >= COMPLETED)
+        return self.unlock_mission is None or (mission_stage(database, role_id, self.unlock_mission) or 0) >= COMPLETED
 
 
 def parse_attack_effect(row):
@@ -349,16 +360,22 @@ def parse_attack_effect(row):
     """
     required = {"damage", "radius", "cooldown_ms"}
     optional = {"area_radius", "hits", "mana_cost", "cooldown_id", "cooldown_by_id", "cast_ms"}
-    if (not isinstance(row, dict) or row.keys() - optional != required
-            or not all(positive_item_integer(row[key]) for key in ("damage", "cooldown_ms"))
-            or ("cooldown_id" in row and not positive_item_integer(row["cooldown_id"]))
-            or ("cast_ms" in row and not positive_item_integer(row["cast_ms"]))
-            or type(row.get("cooldown_by_id", False)) is not bool
-            or (row.get("cooldown_by_id") and "cooldown_id" not in row)
-            or type(row["radius"]) not in (int, float) or not 0 < row["radius"] <= 1e7
-            or type(row.get("area_radius", 0)) not in (int, float) or not 0 <= row.get("area_radius", 0) <= 1e7
-            or not positive_item_integer(row.get("hits", 1))
-            or type(row.get("mana_cost", 0)) is not int or not 0 <= row.get("mana_cost", 0) <= MAX_ITEM_INTEGER):
+    if (
+        not isinstance(row, dict)
+        or row.keys() - optional != required
+        or not all(positive_item_integer(row[key]) for key in ("damage", "cooldown_ms"))
+        or ("cooldown_id" in row and not positive_item_integer(row["cooldown_id"]))
+        or ("cast_ms" in row and not positive_item_integer(row["cast_ms"]))
+        or type(row.get("cooldown_by_id", False)) is not bool
+        or (row.get("cooldown_by_id") and "cooldown_id" not in row)
+        or type(row["radius"]) not in (int, float)
+        or not 0 < row["radius"] <= 1e7
+        or type(row.get("area_radius", 0)) not in (int, float)
+        or not 0 <= row.get("area_radius", 0) <= 1e7
+        or not positive_item_integer(row.get("hits", 1))
+        or type(row.get("mana_cost", 0)) is not int
+        or not 0 <= row.get("mana_cost", 0) <= MAX_ITEM_INTEGER
+    ):
         raise ValueError("Invalid combat skill effect")
     return AttackEffect(**row)
 
@@ -386,31 +403,48 @@ def parse_combat(profile, scenes, missions):
     if profile is None:
         return {}, {}, {}
     required = {"attacks", "targets"}
-    if (not isinstance(profile, dict) or profile.keys() - {"skill_bar", "victory_drop_pools"} != required
-            or not all(isinstance(profile[key], list) and profile[key] for key in required)):
+    if (
+        not isinstance(profile, dict)
+        or profile.keys() - {"skill_bar", "victory_drop_pools"} != required
+        or not all(isinstance(profile[key], list) and profile[key] for key in required)
+    ):
         raise ValueError("A combat profile requires attack and target lists")
     pool_catalog = profile.get("victory_drop_pools", {})
     if not isinstance(pool_catalog, dict):
         raise ValueError("Combat victory drop pools must be an ID map")
     victory_drop_pools = {}
     for key, definition in pool_catalog.items():
-        if (not isinstance(key, str) or not key.isascii() or not key.isdecimal()
-                or str(int(key)) != key or not positive_item_integer(int(key))):
+        if (
+            not isinstance(key, str)
+            or not key.isascii()
+            or not key.isdecimal()
+            or str(int(key)) != key
+            or not positive_item_integer(int(key))
+        ):
             raise ValueError("Invalid combat victory drop pool ID")
         victory_drop_pools[int(key)] = VictoryDropPool.parse(definition)
     attacks = {}
     for entry in profile["attacks"]:
         integer_fields = {"skill_id", "min_level", "damage", "cooldown_ms"}
-        if (not isinstance(entry, dict)
-                or entry.keys() - {"followup_skill_ids"} != integer_fields | {"profession", "radius"}
-                or not all(positive_item_integer(entry[field]) for field in integer_fields)
-                or not (entry["profession"] == 0 and type(entry["profession"]) is int
-                        or positive_item_integer(entry["profession"]))
-                or type(entry["radius"]) not in (int, float) or not 0 < entry["radius"] <= 1e7):
+        if (
+            not isinstance(entry, dict)
+            or entry.keys() - {"followup_skill_ids"} != integer_fields | {"profession", "radius"}
+            or not all(positive_item_integer(entry[field]) for field in integer_fields)
+            or not (
+                entry["profession"] == 0
+                and type(entry["profession"]) is int
+                or positive_item_integer(entry["profession"])
+            )
+            or type(entry["radius"]) not in (int, float)
+            or not 0 < entry["radius"] <= 1e7
+        ):
             raise ValueError("Invalid basic attack profile")
         followups = entry.get("followup_skill_ids", [])
-        if (not isinstance(followups, list) or not all(map(positive_item_integer, followups))
-                or len({entry["skill_id"], *followups}) != len(followups) + 1):
+        if (
+            not isinstance(followups, list)
+            or not all(map(positive_item_integer, followups))
+            or len({entry["skill_id"], *followups}) != len(followups) + 1
+        ):
             raise ValueError("Invalid basic attack follow-up skills")
         profession = entry["profession"]
         if profession in attacks:
@@ -420,13 +454,26 @@ def parse_combat(profile, scenes, missions):
 
     targets = {}
     respawn_ranges = {}
-    optional = {"requires_mission", "requires_defeated", "experience", "practice_counter_damage",
-                "practice_counter_buff", "shared_respawn_ms", "shared_corpse_ms", "victory_drop",
-                "shared_respawn_ids", "victory_drop_pool", "victory_drop_pool_id", "min_solo_drop_level"}
+    optional = {
+        "requires_mission",
+        "requires_defeated",
+        "experience",
+        "practice_counter_damage",
+        "practice_counter_buff",
+        "shared_respawn_ms",
+        "shared_corpse_ms",
+        "victory_drop",
+        "shared_respawn_ids",
+        "victory_drop_pool",
+        "victory_drop_pool_id",
+        "min_solo_drop_level",
+    }
     for entry in profile["targets"]:
-        if (not isinstance(entry, dict)
-                or entry.keys() - optional != {"scene_class", "server_id", "hp"}
-                or not all(positive_item_integer(entry[key]) for key in ("scene_class", "server_id", "hp"))):
+        if (
+            not isinstance(entry, dict)
+            or entry.keys() - optional != {"scene_class", "server_id", "hp"}
+            or not all(positive_item_integer(entry[key]) for key in ("scene_class", "server_id", "hp"))
+        ):
             raise ValueError("Invalid combat target profile")
         experience = entry.get("experience", 0)
         if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
@@ -437,8 +484,12 @@ def parse_combat(profile, scenes, missions):
         buff = None
         if "practice_counter_buff" in entry:
             fields = entry["practice_counter_buff"]
-            if (not counter or not isinstance(fields, dict) or fields.keys() != {"id", "duration_ms"}
-                    or not all(map(positive_item_integer, fields.values()))):
+            if (
+                not counter
+                or not isinstance(fields, dict)
+                or fields.keys() != {"id", "duration_ms"}
+                or not all(map(positive_item_integer, fields.values()))
+            ):
                 raise ValueError("A practice counter buff requires damage, an effect ID, and positive duration")
             buff = PracticeCounterBuff(**fields)
         scene_class, server_id = entry["scene_class"], entry["server_id"]
@@ -453,8 +504,11 @@ def parse_combat(profile, scenes, missions):
         if key in targets:
             raise ValueError("Duplicate combat target")
         predecessors = entry.get("requires_defeated", [])
-        if (not isinstance(predecessors, list) or not all(map(positive_item_integer, predecessors))
-                or len(predecessors) != len(set(predecessors))):
+        if (
+            not isinstance(predecessors, list)
+            or not all(map(positive_item_integer, predecessors))
+            or len(predecessors) != len(set(predecessors))
+        ):
             raise ValueError("Invalid combat target prerequisites")
         respawn_ms = entry.get("shared_respawn_ms")
         if "shared_respawn_ms" in entry and (
@@ -467,15 +521,20 @@ def parse_combat(profile, scenes, missions):
         respawn_ids = None
         if "shared_respawn_ids" in entry:
             bounds = entry["shared_respawn_ids"]
-            if (respawn_ms is None or not isinstance(bounds, list) or len(bounds) != 2
-                    or not all(type(bound) is int for bound in bounds)
-                    or not (1 << 29) <= bounds[0] <= bounds[1] < (1 << 30)):
+            if (
+                respawn_ms is None
+                or not isinstance(bounds, list)
+                or len(bounds) != 2
+                or not all(type(bound) is int for bound in bounds)
+                or not (1 << 29) <= bounds[0] <= bounds[1] < (1 << 30)
+            ):
                 raise ValueError("Shared respawn IDs require a shared respawn and a range from 2**29 to 2**30 - 1")
             start, end = bounds
             respawn_ids = range(start, end + 1)
             ranges = respawn_ranges.setdefault(scene_class, [])
-            if (any(actor.server_id in respawn_ids for actor in scene.npcs)
-                    or any(start < reserved.stop and reserved.start <= end for reserved in ranges)):
+            if any(actor.server_id in respawn_ids for actor in scene.npcs) or any(
+                start < reserved.stop and reserved.start <= end for reserved in ranges
+            ):
                 raise ValueError("Shared respawn IDs overlap another scene actor or range")
             ranges.append(respawn_ids)
         victory_drop = None
@@ -483,7 +542,8 @@ def parse_combat(profile, scenes, missions):
         drop_sources = entry.keys() & {"victory_drop", "victory_drop_pool", "victory_drop_pool_id"}
         minimum = entry.get("min_solo_drop_level", 0)
         if "min_solo_drop_level" in entry and (
-                not positive_item_integer(minimum) or not drop_sources or scene.party_ground_loot):
+            not positive_item_integer(minimum) or not drop_sources or scene.party_ground_loot
+        ):
             raise ValueError("A solo reward level requires an individual drop and a positive threshold")
         if len(drop_sources) > 1:
             raise ValueError("A target can configure only one victory drop source")
@@ -493,8 +553,11 @@ def parse_combat(profile, scenes, missions):
             raise ValueError("A victory drop requires a shared target and a ground position")
         if "victory_drop" in entry:
             fields = entry["victory_drop"]
-            if (not isinstance(fields, dict) or fields.keys() != {"item_id", "quantity"}
-                    or not all(map(positive_item_integer, fields.values()))):
+            if (
+                not isinstance(fields, dict)
+                or fields.keys() != {"item_id", "quantity"}
+                or not all(map(positive_item_integer, fields.values()))
+            ):
                 raise ValueError("A victory drop requires a valid item and quantity")
             victory_drop = VictoryDrop(**fields)
         if "victory_drop_pool" in entry:
@@ -504,14 +567,29 @@ def parse_combat(profile, scenes, missions):
             if not positive_item_integer(pool_id) or pool_id not in victory_drop_pools:
                 raise ValueError("Combat target requires an unknown victory drop pool")
             victory_drop_pool = victory_drop_pools[pool_id]
-        targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter,
-                                    respawn_ms, buff, corpse_ms, victory_drop, respawn_ids, victory_drop_pool, minimum)
+        targets[key] = CombatTarget(
+            entry["hp"],
+            mission_id,
+            tuple(predecessors),
+            experience,
+            counter,
+            respawn_ms,
+            buff,
+            corpse_ms,
+            victory_drop,
+            respawn_ids,
+            victory_drop_pool,
+            minimum,
+        )
     phases = {}
     for (scene_class, server_id), target in targets.items():
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]
-        if any(key not in targets or targets[key].requires_mission != target.requires_mission
-               or targets[key].shared_respawn_ms is not None
-               for key in predecessors):
+        if any(
+            key not in targets
+            or targets[key].requires_mission != target.requires_mission
+            or targets[key].shared_respawn_ms is not None
+            for key in predecessors
+        ):
             raise ValueError("Combat target prerequisites must reference targets in its scene and mission")
         phases[(scene_class, server_id)] = predecessors
     TopologicalSorter(phases).prepare()
@@ -541,33 +619,51 @@ def parse_skill_bars(entries, attacks, missions):
         raise ValueError("Skill bar profiles must be a list")
     bars = {}
     for entry in entries:
-        if (not isinstance(entry, dict) or entry.keys() - {
-                "default_slots", "unlock_mission", "attack_skills", "allow_slot_moves", "practice_upgrades",
-                "allow_quick_config", "reset_item_id"}
-                != {"profession", "known_skills", "editable_slots"}):
+        if not isinstance(entry, dict) or entry.keys() - {
+            "default_slots",
+            "unlock_mission",
+            "attack_skills",
+            "allow_slot_moves",
+            "practice_upgrades",
+            "allow_quick_config",
+            "reset_item_id",
+        } != {"profession", "known_skills", "editable_slots"}:
             raise ValueError("A skill bar profile requires a profession, known_skills and editable_slots")
         profession, skills, slots = (entry[key] for key in ("profession", "known_skills", "editable_slots"))
         allow_slot_moves = entry.get("allow_slot_moves", False)
         allow_quick_config = entry.get("allow_quick_config", False)
-        if (type(profession) is not int or profession not in attacks or profession in bars
-                or not isinstance(skills, list) or not skills or not all(map(positive_item_integer, skills))
-                or len(set(skills)) != len(skills) or not isinstance(slots, list) or not slots
-                or not all(type(slot) is int and slot in NORMAL_SKILL_BAR_SLOTS for slot in slots)
-                or len(set(slots)) != len(slots) or type(allow_slot_moves) is not bool
-                or type(allow_quick_config) is not bool):
+        if (
+            type(profession) is not int
+            or profession not in attacks
+            or profession in bars
+            or not isinstance(skills, list)
+            or not skills
+            or not all(map(positive_item_integer, skills))
+            or len(set(skills)) != len(skills)
+            or not isinstance(slots, list)
+            or not slots
+            or not all(type(slot) is int and slot in NORMAL_SKILL_BAR_SLOTS for slot in slots)
+            or len(set(slots)) != len(slots)
+            or type(allow_slot_moves) is not bool
+            or type(allow_quick_config) is not bool
+        ):
             raise ValueError("Invalid normal skill bar profile")
         attack = attacks[profession]
         if {attack.skill_id, *attack.followup_skill_ids}.intersection(skills):
             raise ValueError("Normal skill bar profiles require distinct non-basic skills")
         levels = {skill: skill % NORMAL_SKILL_ID_RADIX for skill in skills}
-        if any(not NORMAL_SKILL_ID_RADIX <= skill < EXTENDED_SKILL_ID_START or not level
-               for skill, level in levels.items()):
+        if any(
+            not NORMAL_SKILL_ID_RADIX <= skill < EXTENDED_SKILL_ID_START or not level for skill, level in levels.items()
+        ):
             raise ValueError("Known skills must use the normal SkillExId encoding")
         defaults = entry.get("default_slots", {})
         valid_slots = {str(slot) for slot in range(1, SKILL_BAR_SIZE)}
-        if (not isinstance(defaults, dict) or not defaults.keys() <= valid_slots
-                or any(not positive_item_integer(skill) or skill not in levels for skill in defaults.values())
-                or len(defaults.values()) != len(set(defaults.values()))):
+        if (
+            not isinstance(defaults, dict)
+            or not defaults.keys() <= valid_slots
+            or any(not positive_item_integer(skill) or skill not in levels for skill in defaults.values())
+            or len(defaults.values()) != len(set(defaults.values()))
+        ):
             raise ValueError("Invalid default skill bar slots")
         unlock = entry.get("unlock_mission")
         if unlock is not None and (not positive_item_integer(unlock) or unlock not in missions):
@@ -582,10 +678,13 @@ def parse_skill_bars(entries, attacks, missions):
         reserved_skill_ids = {attack.skill_id, *attack.followup_skill_ids, *levels}
         for skill, upgrade in upgrades.items():
             skill_id = int(skill)
-            if (levels[skill_id] != 1 or not isinstance(upgrade, dict)
-                    or upgrade.keys() - {"spirit_cost", "rank_two_skill_id", "requires_learning"}
-                    != {"silver_cost", "effect"}
-                    or not positive_item_integer(upgrade["silver_cost"])):
+            if (
+                levels[skill_id] != 1
+                or not isinstance(upgrade, dict)
+                or upgrade.keys() - {"spirit_cost", "rank_two_skill_id", "requires_learning"}
+                != {"silver_cost", "effect"}
+                or not positive_item_integer(upgrade["silver_cost"])
+            ):
                 raise ValueError("A practice upgrade requires a rank-one skill and a positive silver cost")
             spirit_cost = upgrade.get("spirit_cost", 0)
             if type(spirit_cost) is not int or not 0 <= spirit_cost <= MAX_ITEM_INTEGER:
@@ -597,21 +696,37 @@ def parse_skill_bars(entries, attacks, missions):
                 raise ValueError("An unlearned practice skill ID must be distinct")
             rank_two_id = upgrade.get("rank_two_skill_id")
             if "rank_two_skill_id" in upgrade:
-                if (not positive_item_integer(rank_two_id)
-                        or not NORMAL_SKILL_ID_RADIX <= rank_two_id < EXTENDED_SKILL_ID_START
-                        or rank_two_id % NORMAL_SKILL_ID_RADIX != 2 or rank_two_id in reserved_skill_ids):
-                    raise ValueError("A practice rank-two skill ID must be distinct and use the normal rank-two encoding")
+                if (
+                    not positive_item_integer(rank_two_id)
+                    or not NORMAL_SKILL_ID_RADIX <= rank_two_id < EXTENDED_SKILL_ID_START
+                    or rank_two_id % NORMAL_SKILL_ID_RADIX != 2
+                    or rank_two_id in reserved_skill_ids
+                ):
+                    raise ValueError(
+                        "A practice rank-two skill ID must be distinct and use the normal rank-two encoding"
+                    )
                 reserved_skill_ids.add(rank_two_id)
             practice_upgrades[skill_id] = PracticeSkillUpgrade(
-                upgrade["silver_cost"], parse_attack_effect(upgrade["effect"]), spirit_cost, rank_two_id,
+                upgrade["silver_cost"],
+                parse_attack_effect(upgrade["effect"]),
+                spirit_cost,
+                rank_two_id,
                 requires_learning,
             )
         reset_item_id = entry.get("reset_item_id")
         if "reset_item_id" in entry and (not positive_item_integer(reset_item_id) or not practice_upgrades):
             raise ValueError("Skill reset requires an authored item and practice upgrades")
-        bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
-                                    unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},
-                                    practice_upgrades, allow_slot_moves, allow_quick_config, reset_item_id)
+        bars[profession] = SkillBar(
+            levels,
+            frozenset(slots),
+            {int(slot): skill for slot, skill in defaults.items()},
+            unlock,
+            {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},
+            practice_upgrades,
+            allow_slot_moves,
+            allow_quick_config,
+            reset_item_id,
+        )
     return bars
 
 
@@ -687,12 +802,26 @@ def load_practice_skill_ranks(database, role_id, profile):
     learning = profile.learning_skills
     ranks = dict.fromkeys(learning, 0)
     if learning:
-        ranks.update((skill, 1) for (skill,) in database.execute("""
+        ranks.update(
+            (skill, 1)
+            for (skill,) in database.execute(
+                """
             SELECT skill_id FROM global_practice_skill_learns WHERE character_id = ?
-        """, (role_id,)) if skill in learning)
-    ranks.update((skill, rank) for skill, rank in database.execute("""
+        """,
+                (role_id,),
+            )
+            if skill in learning
+        )
+    ranks.update(
+        (skill, rank)
+        for skill, rank in database.execute(
+            """
         SELECT skill_id, rank FROM global_practice_skill_ranks WHERE character_id = ?
-    """, (role_id,)) if skill in profile.practice_upgrades)
+    """,
+            (role_id,),
+        )
+        if skill in profile.practice_upgrades
+    )
     return ranks
 
 
@@ -713,9 +842,12 @@ def save_practice_skill_learn(database, role_id, skill_id):
 
 
 def save_practice_skill_rank(database, role_id, skill_id):
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_practice_skill_ranks (character_id, skill_id, rank) VALUES (?, ?, 2)
-    """, (role_id, skill_id))
+    """,
+        (role_id, skill_id),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save practice skill rank")
 
@@ -748,14 +880,23 @@ def reset_practice_skill_ranks(database, role_id, profile):
         return None
     slots = consume_item_stack(database, role_id, slot, stack, 1)
     if learning := profile.learning_skills & upgraded:
-        learned = {skill for skill, in database.execute("""
+        learned = {
+            skill
+            for (skill,) in database.execute(
+                """
             SELECT skill_id FROM global_practice_skill_learns WHERE character_id = ?
-        """, (role_id,))}
+        """,
+                (role_id,),
+            )
+        }
         for skill in sorted(learning - learned):
             save_practice_skill_learn(database, role_id, skill)
-    deleted = database.executemany("""
+    deleted = database.executemany(
+        """
         DELETE FROM global_practice_skill_ranks WHERE character_id = ? AND skill_id = ?
-    """, ((role_id, skill) for skill in sorted(upgraded)))
+    """,
+        ((role_id, skill) for skill in sorted(upgraded)),
+    )
     if deleted.rowcount != len(upgraded):
         raise IntegrityError("Could not reset the validated practice skill ranks")
     return slots
@@ -781,7 +922,8 @@ def skill_bar_slots(database, role_id, profile, basic_skill, available_skills):
         if skill_id in available:
             slots[slot] = skill_id
     for slot, skill_id in database.execute(
-        "SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ?", (role_id,),
+        "SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ?",
+        (role_id,),
     ):
         if skill_id in available and profile.allows(slot, skill_id):
             if skill_id in slots:
@@ -859,21 +1001,37 @@ def ball_skill_action(payload):
 
 
 def known_skill_message(skill_id, index, level=1):
-    return (integer(1, skill_id) + integer(2, index) + integer(7, level) + integer(8, 0)
-            + integer(11, level) + integer(12, 1) + integer(13, 1))
+    return (
+        integer(1, skill_id)
+        + integer(2, index)
+        + integer(7, level)
+        + integer(8, 0)
+        + integer(11, level)
+        + integer(12, 1)
+        + integer(13, 1)
+    )
 
 
 def skill_result_message(skill_id, role_id, target_id, direction, position):
-    return (integer(1, skill_id) + integer(2, role_id) + integer(3, target_id)
-            + b"".join(real(field, value) for field, value in enumerate((*direction, *position), 4))
-            + integer(10, 0))
+    return (
+        integer(1, skill_id)
+        + integer(2, role_id)
+        + integer(3, target_id)
+        + b"".join(real(field, value) for field, value in enumerate((*direction, *position), 4))
+        + integer(10, 0)
+    )
 
 
 def load_target_health(database, role_id, scene):
-    return dict(database.execute("""
+    return dict(
+        database.execute(
+            """
         SELECT server_id, hp FROM global_combat_targets
         WHERE character_id = ? AND scene_class = ? AND scene_instance = ?
-    """, (role_id, scene.class_id, scene.instance)).fetchall())
+    """,
+            (role_id, scene.class_id, scene.instance),
+        ).fetchall()
+    )
 
 
 def attack_is_ready(database, role_id, effect, now):
@@ -891,16 +1049,21 @@ def attack_is_ready(database, role_id, effect, now):
         Whether the active deadlines allow the attack.
     """
     group = effect.cooldown_id if effect.cooldown_by_id else None
-    return database.execute("""
+    return (
+        database.execute(
+            """
         SELECT 1 FROM global_combat_cooldowns WHERE character_id = ? AND ready_at > ?
         UNION ALL
         SELECT 1 FROM global_combat_group_cooldowns WHERE character_id = ? AND cooldown_id = ? AND ready_at > ?
         LIMIT 1
-    """, (role_id, now, role_id, group, now)).fetchone() is None
+    """,
+            (role_id, now, role_id, group, now),
+        ).fetchone()
+        is None
+    )
 
 
-def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None, shared_now=None,
-                 practice_target=None):
+def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None, shared_now=None, practice_target=None):
     """Spend a cooldown and persist attacks as one transaction.
 
     Group hits to a shared actor before saving its generation. Private hits
@@ -925,20 +1088,26 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
     """
     ready_at = now + effect.cooldown_ms
     if effect.cooldown_by_id:
-        cooldown = database.execute("""
+        cooldown = database.execute(
+            """
             INSERT INTO global_combat_group_cooldowns (character_id, cooldown_id, ready_at)
             SELECT ?, ?, ? WHERE NOT EXISTS (
                 SELECT 1 FROM global_combat_cooldowns WHERE character_id = ? AND ready_at > ?
             )
             ON CONFLICT (character_id, cooldown_id) DO UPDATE SET ready_at = excluded.ready_at
             WHERE global_combat_group_cooldowns.ready_at <= ?
-        """, (role_id, effect.cooldown_id, ready_at, role_id, now, now))
+        """,
+            (role_id, effect.cooldown_id, ready_at, role_id, now, now),
+        )
     else:
-        cooldown = database.execute("""
+        cooldown = database.execute(
+            """
             INSERT INTO global_combat_cooldowns (character_id, ready_at) VALUES (?, ?)
             ON CONFLICT (character_id) DO UPDATE SET ready_at = excluded.ready_at
             WHERE global_combat_cooldowns.ready_at <= ?
-        """, (role_id, ready_at, now))
+        """,
+            (role_id, ready_at, now),
+        )
     if not cooldown.rowcount:
         return ()
     impacts = []
@@ -955,11 +1124,14 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
         targets = survivors
     shared = shared or {}
     private = [(npc, hp) for npc, hp, _ in impacts if npc.server_id not in shared and npc.server_id != practice_target]
-    saved = database.executemany("""
+    saved = database.executemany(
+        """
         INSERT INTO global_combat_targets (character_id, scene_class, scene_instance, server_id, hp)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (character_id, scene_class, scene_instance, server_id) DO UPDATE SET hp = excluded.hp
-    """, ((role_id, scene.class_id, scene.instance, npc.server_id, hp) for npc, hp in private))
+    """,
+        ((role_id, scene.class_id, scene.instance, npc.server_id, hp) for npc, hp in private),
+    )
     if saved.rowcount != len(private):
         raise IntegrityError("Could not save all combat impacts")
     shared_impacts = {}
@@ -970,12 +1142,19 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
     for actor_id, (damage, remaining) in shared_impacts.items():
         max_hp, generation, corpse_ms, delay = shared[actor_id]
         state = damage_shared_spawn(
-            database, (scene.class_id, scene.instance, actor_id), max_hp=max_hp,
-            expected_generation=generation, damage=damage, now_ms=shared_now, respawn_ms=delay, corpse_ms=corpse_ms,
+            database,
+            (scene.class_id, scene.instance, actor_id),
+            max_hp=max_hp,
+            expected_generation=generation,
+            damage=damage,
+            now_ms=shared_now,
+            respawn_ms=delay,
+            corpse_ms=corpse_ms,
         )
         if state is None or state.hp != remaining:
             raise IntegrityError("Could not save shared combat impact")
     return impacts
+
 
 @dataclass(frozen=True)
 class SharedSpawn:
@@ -1016,9 +1195,9 @@ def initialize_shared_spawns(database):
         database: SQLite connection in the server's startup transaction.
     """
     database.execute(SHARED_SPAWN_SCHEMA)
-    if "corpse_until_ms" not in {column[1] for column in database.execute(
-        "PRAGMA table_info(global_shared_combat_spawns)"
-    )}:
+    if "corpse_until_ms" not in {
+        column[1] for column in database.execute("PRAGMA table_info(global_shared_combat_spawns)")
+    }:
         database.execute("ALTER TABLE global_shared_combat_spawns ADD COLUMN corpse_until_ms INTEGER")
 
 
@@ -1034,11 +1213,14 @@ def load_shared_spawns(database, scene_class, scene_instance):
         Current shared spawn state keyed by actor ID.
     """
     _validate_shared_ids(scene_class, scene_instance)
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT actor_id, hp, generation, respawn_at_ms, max_hp, corpse_until_ms
         FROM global_shared_combat_spawns
         WHERE scene_class = ? AND scene_instance = ?
-    """, (scene_class, scene_instance))
+    """,
+        (scene_class, scene_instance),
+    )
     return {actor: SharedSpawn(*state) for actor, *state in rows}
 
 
@@ -1087,26 +1269,37 @@ def damage_shared_spawn(database, key, *, max_hp, expected_generation, damage, n
         raise ValueError("Shared spawn health and damage must be positive integers")
     if type(expected_generation) is not int or not 0 < expected_generation < 2**63:
         raise ValueError("Shared spawn generation must be a positive integer")
-    if (type(respawn_ms) is not int or respawn_ms <= 0 or type(corpse_ms) is not int or corpse_ms < 0
-            or now_ms + corpse_ms + respawn_ms >= 2**63):
+    if (
+        type(respawn_ms) is not int
+        or respawn_ms <= 0
+        or type(corpse_ms) is not int
+        or corpse_ms < 0
+        or now_ms + corpse_ms + respawn_ms >= 2**63
+    ):
         raise ValueError("Shared spawn delay must be positive and its deadline must fit in SQLite")
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT hp, generation, max_hp FROM global_shared_combat_spawns
         WHERE scene_class = ? AND scene_instance = ? AND actor_id = ?
-    """, key).fetchone()
+    """,
+        key,
+    ).fetchone()
     hp, generation, max_hp = row if row is not None else (max_hp, 1, max_hp)
     if hp == 0 or generation != expected_generation:
         return None
     remaining = max(0, hp - damage)
     deadline = None if remaining else now_ms + corpse_ms + respawn_ms
     corpse_until = now_ms + corpse_ms if not remaining and corpse_ms else None
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_shared_combat_spawns
             (scene_class, scene_instance, actor_id, hp, max_hp, generation, respawn_at_ms, corpse_until_ms)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (scene_class, scene_instance, actor_id) DO UPDATE SET
             hp = excluded.hp, respawn_at_ms = excluded.respawn_at_ms, corpse_until_ms = excluded.corpse_until_ms
-    """, (*key, remaining, max_hp, generation, deadline, corpse_until))
+    """,
+        (*key, remaining, max_hp, generation, deadline, corpse_until),
+    )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the shared spawn impact")
     return SharedSpawn(remaining, generation, deadline, max_hp, corpse_until)
@@ -1123,10 +1316,13 @@ def shared_spawn_rooms_due(database, now_ms):
         Scene class and instance pairs with a due transition.
     """
     _validate_shared_time(now_ms)
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT DISTINCT scene_class, scene_instance FROM global_shared_combat_spawns
         WHERE corpse_until_ms <= ? OR respawn_at_ms <= ? ORDER BY scene_class, scene_instance
-    """, (now_ms, now_ms))
+    """,
+        (now_ms, now_ms),
+    )
     return tuple((scene_class, scene_instance) for scene_class, scene_instance in rows)
 
 
@@ -1145,10 +1341,13 @@ def remove_due_shared_corpses(database, scene_class, scene_instance, now_ms):
     _require_shared_transaction(database)
     _validate_shared_ids(scene_class, scene_instance)
     _validate_shared_time(now_ms)
-    return database.execute("""
+    return database.execute(
+        """
         UPDATE global_shared_combat_spawns SET corpse_until_ms = NULL
         WHERE scene_class = ? AND scene_instance = ? AND corpse_until_ms <= ?
-    """, (scene_class, scene_instance, now_ms)).rowcount
+    """,
+        (scene_class, scene_instance, now_ms),
+    ).rowcount
 
 
 def restore_due_shared_spawns(database, scene_class, scene_instance, now_ms):
@@ -1170,18 +1369,24 @@ def restore_due_shared_spawns(database, scene_class, scene_instance, now_ms):
     _validate_shared_ids(scene_class, scene_instance)
     _validate_shared_time(now_ms)
     scope = (scene_class, scene_instance, now_ms)
-    count = database.execute("""
+    count = database.execute(
+        """
         SELECT COUNT(*) FROM global_shared_combat_spawns
         WHERE scene_class = ? AND scene_instance = ? AND respawn_at_ms <= ?
-    """, scope).fetchone()[0]
+    """,
+        scope,
+    ).fetchone()[0]
     if not count:
         return {}
-    rows = database.execute("""
+    rows = database.execute(
+        """
         UPDATE global_shared_combat_spawns
         SET hp = max_hp, generation = generation + 1, respawn_at_ms = NULL, corpse_until_ms = NULL
         WHERE scene_class = ? AND scene_instance = ? AND respawn_at_ms <= ?
         RETURNING actor_id, hp, generation, max_hp
-    """, scope).fetchall()
+    """,
+        scope,
+    ).fetchall()
     if len(rows) != count:
         raise IntegrityError("Could not restore all due shared spawns in the room")
     return {actor: SharedSpawn(hp, generation, None, max_hp) for actor, hp, generation, max_hp in rows}

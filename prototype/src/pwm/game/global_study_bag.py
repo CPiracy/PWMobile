@@ -4,7 +4,6 @@ import sqlite3
 
 from pwm.protocol.global_wire import integer
 
-
 CATEGORY = 9
 SYNC = 12092
 CAPACITY = 99999
@@ -23,17 +22,23 @@ def store(database, role, item, stack):
     """Credit up to the available capacity and return how many units to debit from the bag."""
     if stack.item_id not in MATERIALS or not item.min_level <= role["level"] <= item.max_level:
         return 0
-    row = database.execute("""
+    row = database.execute(
+        """
         SELECT quantity FROM global_study_materials WHERE character_id=? AND item_id=?
-    """, (role["id"], stack.item_id)).fetchone()
+    """,
+        (role["id"], stack.item_id),
+    ).fetchone()
     available = CAPACITY - (row[0] if row else 0)
     count = min(available, stack.quantity)
     if count == 0:
         return 0
-    saved = database.execute("""
+    saved = database.execute(
+        """
         INSERT INTO global_study_materials (character_id, item_id, quantity) VALUES (?, ?, ?)
         ON CONFLICT (character_id, item_id) DO UPDATE SET quantity = quantity + excluded.quantity
-    """, (role["id"], stack.item_id, count))
+    """,
+        (role["id"], stack.item_id, count),
+    )
     if saved.rowcount != 1:
         raise sqlite3.IntegrityError("Study material credit was skipped")
     return count
@@ -41,7 +46,10 @@ def store(database, role, item, stack):
 
 def snapshot(database, role_id):
     """Encode the two parallel lists in the same item order."""
-    rows = database.execute("""
+    rows = database.execute(
+        """
         SELECT item_id, quantity FROM global_study_materials WHERE character_id=? ORDER BY item_id
-    """, (role_id,)).fetchall()
+    """,
+        (role_id,),
+    ).fetchall()
     return b"".join(integer(field, row[field - 1]) for field in (1, 2) for row in rows)

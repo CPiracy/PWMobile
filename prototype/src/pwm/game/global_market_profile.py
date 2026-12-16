@@ -26,8 +26,17 @@ def parse_market_lab(config, bag):
     if config is None:
         return None
     required = {
-        "scene_class", "npc_data_id", "radius", "seller_quotas", "open_windows", "offset_minutes",
-        "items", "slots", "listing_tax", "deal_tax", "starting_balances",
+        "scene_class",
+        "npc_data_id",
+        "radius",
+        "seller_quotas",
+        "open_windows",
+        "offset_minutes",
+        "items",
+        "slots",
+        "listing_tax",
+        "deal_tax",
+        "starting_balances",
     }
     intervals = {"approval_delay_seconds", "resale_cooldown_seconds"}
     if not isinstance(config, dict) or config.keys() - intervals != required or bag is None:
@@ -38,23 +47,36 @@ def parse_market_lab(config, bag):
     if type(radius) not in (int, float) or not 0 < radius <= 1e7 or type(offset) is not int or abs(offset) > 840:
         raise ValueError("Invalid market radius or time zone offset")
     windows = config["open_windows"]
-    if not isinstance(windows, list) or not windows or any(
-        not isinstance(pair, list) or len(pair) != 2 or not all(type(value) is int for value in pair)
-        or not 0 <= pair[0] < pair[1] <= 24 * 60
-        for pair in windows
+    if (
+        not isinstance(windows, list)
+        or not windows
+        or any(
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not all(type(value) is int for value in pair)
+            or not 0 <= pair[0] < pair[1] <= 24 * 60
+            for pair in windows
+        )
     ):
         raise ValueError("Market hours need [start, end] minute pairs")
     quotas = config["seller_quotas"]
-    if not isinstance(quotas, dict) or not quotas or any(
-        type(quota) is not int or not 0 < quota <= MAX_BALANCE for quota in quotas.values()
+    if (
+        not isinstance(quotas, dict)
+        or not quotas
+        or any(type(quota) is not int or not 0 < quota <= MAX_BALANCE for quota in quotas.values())
     ):
         raise ValueError("A market profile must specify positive quotas for admitted test sellers")
     quotas = {configured_id(role): quota for role, quota in quotas.items()}
     balances = config["starting_balances"]
-    if not isinstance(balances, dict) or not balances or any(
-        currency not in (str(SILVER_COIN), str(GOLD_INGOTS))
-        or type(amount) is not int or not 0 <= amount <= MAX_BALANCE
-        for currency, amount in balances.items()
+    if (
+        not isinstance(balances, dict)
+        or not balances
+        or any(
+            currency not in (str(SILVER_COIN), str(GOLD_INGOTS))
+            or type(amount) is not int
+            or not 0 <= amount <= MAX_BALANCE
+            for currency, amount in balances.items()
+        )
     ):
         raise ValueError("Market starting balances must be silver or Gold Ingots")
     items = config["items"]
@@ -63,17 +85,39 @@ def parse_market_lab(config, bag):
     catalog = {}
     for key, entry in items.items():
         item_id = configured_id(key)
-        if (item_id not in bag.items or not isinstance(entry, dict)
-                or entry.keys() != {"quota", "currency", "price_min", "price_max", "price_step"}):
+        if (
+            item_id not in bag.items
+            or not isinstance(entry, dict)
+            or entry.keys() != {"quota", "currency", "price_min", "price_max", "price_step"}
+        ):
             raise ValueError("Invalid market item or item missing from backpack catalogue")
         item = MarketItem(**entry)
-        if (not positive_item_integer(item.quota) or type(item.currency) is not int or item.currency != GOLD_INGOTS
-                or not positive_item_integer(item.price_min) or not positive_item_integer(item.price_max)
-                or item.price_min > item.price_max or type(item.price_step) is not int or item.price_step < -1):
+        if (
+            not positive_item_integer(item.quota)
+            or type(item.currency) is not int
+            or item.currency != GOLD_INGOTS
+            or not positive_item_integer(item.price_min)
+            or not positive_item_integer(item.price_max)
+            or item.price_min > item.price_max
+            or type(item.price_step) is not int
+            or item.price_step < -1
+        ):
             raise ValueError("Invalid market item limits")
         catalog[item_id] = item
-    profile = MarketProfile(catalog, config["slots"], config["listing_tax"], config["deal_tax"],
-                            {int(currency): amount for currency, amount in balances.items()},
-                            **{field: config[field] for field in intervals if field in config})
-    return MarketLab(profile, config["scene_class"], config["npc_data_id"], radius,
-                     quotas, tuple(tuple(window) for window in windows), offset)
+    profile = MarketProfile(
+        catalog,
+        config["slots"],
+        config["listing_tax"],
+        config["deal_tax"],
+        {int(currency): amount for currency, amount in balances.items()},
+        **{field: config[field] for field in intervals if field in config},
+    )
+    return MarketLab(
+        profile,
+        config["scene_class"],
+        config["npc_data_id"],
+        radius,
+        quotas,
+        tuple(tuple(window) for window in windows),
+        offset,
+    )

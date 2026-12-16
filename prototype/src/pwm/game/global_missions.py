@@ -179,6 +179,7 @@ class MissionCopyEvent:
     start: tuple[int, bytes] | None
     npc_ids: tuple[int, ...]
     closed_passage: MissionArea | None = None
+    interaction: MissionArea | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +208,7 @@ class MissionCopyScene:
     block_while_counter_buff_active: bool = False
     victory_exit_seconds: int | None = None
     time_limit_seconds: int | None = None
+    enter_on_accept: bool = True
 
     def admits(self, database, role):
         return (
@@ -524,11 +526,12 @@ def parse_missions(profile):
     return missions
 
 
-def parse_copy_events(config):
-    """Parse ordered copy events and their optional passage blockers.
+def parse_copy_events(config, mission_id):
+    """Parse ordered copy events, interactions and optional passage blockers.
 
     Args:
         config: Authored event list in progression order.
+        mission_id: Mission identified by the interaction request.
 
     Returns:
         Parsed events with exact client message bodies and optional blockers.
@@ -539,42 +542,52 @@ def parse_copy_events(config):
     if not isinstance(config, list) or not config:
         raise ValueError("A scripted mission copy requires ordered events")
     events = []
+    requests = set()
+    interactions = []
     for event in config:
         if not isinstance(event, dict) or len(keys := event.keys() - {"npcs", "closed_passage"}) != 1:
-            raise ValueError("A mission copy event requires one story, cutscene or trigger")
+            raise ValueError("A mission copy event requires one story, cutscene, trigger or interaction")
         (kind,) = keys
-        if kind not in COPY_SCENE_EVENTS:
+        if kind != "interaction" and kind not in COPY_SCENE_EVENTS:
             raise ValueError("Unknown mission copy event")
-        values = event[kind] if kind == "trigger" else [event[kind]]
-        count = 2 if kind == "trigger" else 1
         npc_ids = event.get("npcs", [])
         if (
-            not isinstance(values, list)
-            or len(values) != count
-            or not all(map(positive_item_integer, values))
-            or not isinstance(npc_ids, list)
+            not isinstance(npc_ids, list)
             or not all(map(positive_item_integer, npc_ids))
             or len(set(npc_ids)) != len(npc_ids)
         ):
-            raise ValueError("Invalid mission copy event values or NPC IDs")
-        body = b"".join(integer(field, value) for field, value in enumerate(values, 1))
-        request, start = COPY_SCENE_EVENTS[kind]
+            raise ValueError("Invalid mission copy event NPC IDs")
         passage = None
         if "closed_passage" in event:
             blocker = event["closed_passage"]
             if not isinstance(blocker, dict) or blocker.keys() != {"position", "radius"}:
                 raise ValueError("A closed copy passage requires a position and radius")
             passage = parse_area(blocker["position"], blocker["radius"])
-        events.append(
-            MissionCopyEvent(
-                (request, body),
-                (start, body) if start is not None else None,
-                tuple(npc_ids),
-                passage,
-            )
-        )
-    if len({event.request for event in events}) != len(events):
-        raise ValueError("Duplicate mission copy event request")
+        interaction = None
+        if kind == "interaction":
+            area = event[kind]
+            if not isinstance(area, dict) or area.keys() != {"position", "radius"}:
+                raise ValueError("A copy interaction requires a position and radius")
+            interaction = parse_area(area["position"], area["radius"])
+            if any(
+                dist(interaction.position, other.position) < interaction.radius + other.radius for other in interactions
+            ):
+                raise ValueError("Mission copy interactions must have separate areas")
+            interactions.append(interaction)
+            request, start = (MISSION_STATE_REQUEST, integer(1, mission_id)), None
+        else:
+            values = event[kind] if kind == "trigger" else [event[kind]]
+            count = 2 if kind == "trigger" else 1
+            if not isinstance(values, list) or len(values) != count or not all(map(positive_item_integer, values)):
+                raise ValueError("Invalid mission copy event values")
+            body = b"".join(integer(field, value) for field, value in enumerate(values, 1))
+            request_id, start_id = COPY_SCENE_EVENTS[kind]
+            request = request_id, body
+            start = (start_id, body) if start_id is not None else None
+            if request in requests:
+                raise ValueError("Duplicate mission copy event request")
+            requests.add(request)
+        events.append(MissionCopyEvent(request, start, tuple(npc_ids), passage, interaction))
     return tuple(events)
 
 
@@ -733,6 +746,7 @@ def parse_mission(profile, previous_mission_id):
             "block_while_counter_buff_active",
             "victory_exit_seconds",
             "time_limit_seconds",
+            "enter_on_accept",
         }
         if not isinstance(values, dict) or values.keys() - optional_copy_fields != {
             "scene_class",
@@ -760,7 +774,10 @@ def parse_mission(profile, previous_mission_id):
             or len(defeat_targets) != len(set(defeat_targets))
         ):
             raise ValueError("Invalid mission copy scene defeat targets")
-        events = parse_copy_events(values["events"]) if "events" in values else ()
+        events = parse_copy_events(values["events"], mission_id) if "events" in values else ()
+        enter_on_accept = values.get("enter_on_accept", bool(events))
+        if type(enter_on_accept) is not bool or (enter_on_accept and not events):
+            raise ValueError("Immediate mission copy entry requires scripted events")
         if events and "return_position" not in values:
             raise ValueError("Scripted mission copies require a return position")
         if set(defeat_targets).intersection(npc_id for event in events for npc_id in event.npc_ids):
@@ -798,6 +815,7 @@ def parse_mission(profile, previous_mission_id):
             block_while_counter_buff_active=block_while_counter_buff_active,
             victory_exit_seconds=victory_exit,
             time_limit_seconds=limit,
+            enter_on_accept=enter_on_accept,
         )
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True

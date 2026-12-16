@@ -1,0 +1,9 @@
+{
+  "class_id": 600,
+  "spawn": [322.45001220703125, 309.41, 71.7699966430664],
+  "exit_to": 592,
+  "environment_id": -1,
+  "move_speed": 3.6,
+  "require_ground_contact": true,
+  "ground_poles": "Zc_lingxicheng_x.poles"
+}

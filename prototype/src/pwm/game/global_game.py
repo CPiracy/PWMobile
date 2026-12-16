@@ -9752,7 +9752,7 @@ class GameHandler(BaseRequestHandler):
         self.reply(BUFF_CLEAR, b"")
 
     def complete_mission_interaction(self, payload):
-        """Complete an active objective at its configured interaction point.
+        """Advance a copy event or complete an active objective at its interaction point.
 
         Some objectives also turn in the mission. Commit their rewards and
         follow-up in the same transaction before notifying the client.
@@ -9760,7 +9760,12 @@ class GameHandler(BaseRequestHandler):
         Args:
             payload: Protobuf state request identifying the completed objective.
         """
-        quest = self.server.missions.get(interaction_mission_id(payload))
+        mission_id = interaction_mission_id(payload)
+        copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
+        if copy_quest is not None and copy_quest.mission_id == mission_id:
+            self.advance_copy_event(MISSION_STATE_REQUEST, integer(1, mission_id))
+            return
+        quest = self.server.missions.get(mission_id)
         if (
             quest is None
             or not quest.requires_interaction
@@ -13028,6 +13033,14 @@ class GlobalGameServer(ThreadingTCPServer):
                         copy.transient_mount.position, destination.ground_profile
                     ):
                         raise ValueError("A transient copy mount requires a checked position in the destination")
+                    if any(
+                        event.interaction is not None
+                        and not destination.accepts_saved_position(
+                            event.interaction.position, destination.ground_profile
+                        )
+                        for event in copy.events
+                    ):
+                        raise ValueError("A copy interaction requires a checked position in the destination")
                     self.copy_event_quests[copy.scene_class] = quest
                 elif copy.return_position is not None:
                     if destination.exit_to != source.class_id or not source.accepts_saved_position(
@@ -17396,7 +17409,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                 if not quest.accept(database, role_id, now=self.world.clock()):
                     return None
-                if copy is not None and copy.events and quest.mission_id != self.cultivation_mission:
+                if copy is not None and copy.enter_on_accept and quest.mission_id != self.cultivation_mission:
                     return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
                 return True
             if quest.experience and (
@@ -17719,7 +17732,7 @@ class GlobalGameServer(ThreadingTCPServer):
             account_id: Account expected to own the role.
             role_id: Selected character ID from the game session.
             quest: Scripted copy mission assigned to the role's scene.
-            request: Pair of message ID and exact event acknowledgement payload.
+            request: Message ID and the normalized action or exact event acknowledgement.
 
         Returns:
             The acknowledged event index and the updated role on completion,
@@ -17736,6 +17749,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or role["scene_class"] != copy.scene_class:
+                return None
+            interaction = copy.events[phase].interaction
+            if interaction is not None and not interaction.contains(
+                tuple(role[axis] for axis in "xyz"), inclusive=False
+            ):
                 return None
             if copy.time_limit_seconds is not None:
                 deadline = database.execute(

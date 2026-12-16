@@ -1,0 +1,23 @@
+{
+  "scene_class": 592,
+  "mission_id": 5606,
+  "prerequisite_id": 5605,
+  "npc": {"data_id": 22503, "position": [145.5500030517578, 301.09, 146.8800048828125], "radius": 2},
+  "action": {
+    "copy_scene": {
+      "scene_class": 600,
+      "min_level": 1,
+      "profession": 9,
+      "excluded_missions": [],
+      "enter_on_accept": false,
+      "return_position": [145.5500030517578, 301.09, 146.8800048828125],
+      "time_limit_seconds": 1200,
+      "events": [
+        {"interaction": {"position": [320.45001220703125, 309.61, 71.7699966430664], "radius": 0.75}},
+        {"interaction": {"position": [322.45001220703125, 309.41, 71.7699966430664], "radius": 0.75}}
+      ]
+    }
+  },
+  "experience": 141,
+  "silver": 183
+}

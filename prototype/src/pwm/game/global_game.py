@@ -626,13 +626,13 @@ def item_link_chat_request(payload, channel):
         fields = list(scalar_fields(payload, wire_types=WORLD_CHAT_WIRE_TYPES | {CHATLINK_INFO_FIELD: 2}))
         values = {}
         infos = []
-        for field, value in fields:
-            if field == CHATLINK_INFO_FIELD:
+        for field_id, value in fields:
+            if field_id == CHATLINK_INFO_FIELD:
                 infos.append(value)
-            elif field in values:
+            elif field_id in values:
                 return None
             else:
-                values[field] = value
+                values[field_id] = value
         content = values.get(1, b"")
         decoded = content.decode("utf-8")
         if (len(infos) != 1 or values.get(2) != channel
@@ -641,8 +641,8 @@ def item_link_chat_request(payload, channel):
             return None
         info = list(scalar_fields(infos[0], wire_types={1: 0, 2: 0, 3: 0, 4: 0, 5: 0}))
         by_field = {}
-        for field, value in info:
-            by_field.setdefault(field, []).append(value)
+        for field_id, value in info:
+            by_field.setdefault(field_id, []).append(value)
         if (by_field.get(1) != [CHATLINK_ITEM] or len(by_field.get(3, ())) != 1
                 or len(by_field.get(4, ())) != 1):
             return None
@@ -1546,11 +1546,11 @@ def login_roles(roles, *, weapon_visuals=None):
     for role in roles:
         hair, face, outfit = visual_ids(role)
         body.extend(integer(6, role["id"]) + blob(7, role["name"].encode("utf-8")))
-        for field, value in (
+        for field_id, value in (
             (8, role["profession"]), (9, role["level"]), (10, role["sex"]), (11, hair),
             (12, face), (13, weapon_visuals.get(role["id"], NO_WEAPON_VISUAL)), (14, outfit), (15, 0),
         ):
-            body.extend(integer(field, value))
+            body.extend(integer(field_id, value))
         body.extend(blob(21, b"".join(integer(1, value) for value in appearance_values(role))) + blob(22, b""))
     body.extend(integer(38, 1))
     return body
@@ -4370,9 +4370,9 @@ class GameHandler(BaseRequestHandler):
             if hp == 0 and npc.server_id not in shared:
                 self.reply(BROADCAST_ATTRIBUTES, integer(1, npc.server_id) + integer(6, 1))
                 self.reply(DELETE_OBJECT, integer(1, npc.server_id))
-        for mission_id, count, stage in progress:
-            if count is not None:
-                self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, count))
+        for mission_id, mission_count, stage in progress:
+            if mission_count is not None:
+                self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, mission_count))
             if stage == COMPLETED:
                 self.publish_completed_mission(mission_id)
 

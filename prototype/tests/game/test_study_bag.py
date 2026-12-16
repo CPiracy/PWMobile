@@ -47,6 +47,8 @@ class StudyBagTest(unittest.TestCase):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         bag = backpack_from_tables(self.directory, {"slots": 5, "items": {str(k): {"bound": True} for k in ids}})
         sort = example_body(10562, "sort_study_materials")
+        role = None
+        remaining = None
         for restored in (False, True):
             with (self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
                   self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):

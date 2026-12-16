@@ -102,6 +102,7 @@ class StoneExchangeTest(unittest.TestCase):
 
     def test_posters_and_honor_pay_for_different_offers_and_reset_independently(self):
         with patch("pwm.game.global_game.time", return_value=1796572800 - 1) as clock:
+            role = None
             for restored in (False, True):
                 with (self.serve(bag=BAG, quest=MISSION, exchange=PROFILE, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
                       self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db):

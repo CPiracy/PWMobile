@@ -55,6 +55,7 @@ class PaperclipTest(unittest.TestCase):
     def test_manual_use_then_sort_then_relogin(self):
         serve = partial(self.serve, bag=self.profile(paperclip_book_silver=7),
                         starting_stats=fixture.LAB_STARTING_STATS)
+        role = None
         for restored in (False, True):
             with (serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
                   closing(web.connect()) as db):

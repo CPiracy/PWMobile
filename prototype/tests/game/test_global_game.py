@@ -1165,6 +1165,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_homestead_map_exposes_an_empty_channel_after_scene_ack_and_relogin(self):
         factory = partial(GlobalGameServer, homestead_map=True)
+        role = None
         for reconnect in (False, True):
             with self.serve(game_factory=factory) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
@@ -1410,8 +1411,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(enter(visitor, visitor_id), {2: 0, 3: 1})
                 visitor.send(10276, integer(1, 1))
                 self.take(visitor, 10870)
-                for request in (selection, integer(1, visitor_id), clear):
-                    visitor.send(13022, request)
+                for payload in (selection, integer(1, visitor_id), clear):
+                    visitor.send(13022, payload)
                     self.flush_commands(visitor)
                 visitor.send(12890, cast)
                 self.flush_commands(visitor)
@@ -1425,9 +1426,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(owner)
                 owner.send(10276, integer(1, 1))
                 self.take(owner, 10870)
-                for request in (integer(1, visitor_id), selection * 2, clear * 2, b"\x08"):
-                    with self.subTest(payload=request.hex()):
-                        owner.send(13022, request)
+                for payload in (integer(1, visitor_id), selection * 2, clear * 2, b"\x08"):
+                    with self.subTest(payload=payload.hex()):
+                        owner.send(13022, payload)
                         self.flush_commands(owner)
 
                 owner.send(12890, cast)
@@ -2680,8 +2681,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12331), {2: 1, 4: 1, 8: 0, 9: 0})
                 self.assertEqual(self.take(client, 12143), {1: 7, 2: 0, 3: 1})
                 self.take(client, 12432)
-                for message, request in ((12125, make_one), (12377, integer(1, 7) + integer(2, 1))):
-                    client.send(message, request)
+                for message, payload in ((12125, make_one), (12377, integer(1, 7) + integer(2, 1))):
+                    client.send(message, payload)
                     self.flush_commands(client)
                 client.send(13032, position((122, 273, 303)))
                 client.send(12377, gather)
@@ -19595,14 +19596,14 @@ class GlobalGameTest(unittest.TestCase):
             self.flush_commands(client)
             client.send(10579, restore)
             verify_bar(client, chosen, empty)
-            for request in (restore_without_forms, restore):
+            for payload in (restore_without_forms, restore):
                 client.send(10579, integer(1, 2) + integer(2, chosen))
                 verify_bar(client, empty, chosen)
                 client.send(10579, integer(1, 1) + integer(2, optional))
                 verify_bar(client, optional, chosen)
-                client.send(10579, request)
+                client.send(10579, payload)
                 verify_bar(client, chosen, empty)
-                client.send(10579, request)
+                client.send(10579, payload)
                 verify_bar(client, chosen, empty)
 
         with enter(enabled, role) as (client, _):
@@ -31797,10 +31798,10 @@ class GlobalGameTest(unittest.TestCase):
             third, outsider = [select(index) for index in (2, 3)]
             group = (leader, member, third)
 
-            for client, request in ((member, open_request), (outsider, open_request),
+            for client, payload in ((member, open_request), (outsider, open_request),
                                     (leader, example_body(10426, "grade_zero")),
                                     (leader, open_request + integer(2, 1))):
-                client.send(10426, request)
+                client.send(10426, payload)
                 unchanged((client,))
             leader.send(10426, example_body(10426, "reverse"))
             get_view(group, (1, 0, 0), initial=True)
@@ -32782,7 +32783,6 @@ class GlobalGameTest(unittest.TestCase):
         """Charge one configured Horn, ignore blocked recipients, and reject replays."""
         third_key = "third-account-key-for-loudspeaker"
         accounts = ACCOUNTS | {"third": third_key}
-        account_ids = ("local", "second", "third")
         bag = {"slots": 4, "items": {"35004": {"max_stack": 5, "bound": True}}}
         factory = partial(GlobalGameServer, scene_players=True, loudspeaker_item_id=35004)
         chat_config = {223: 1, 587: 0, 592: 0, 733: 10}

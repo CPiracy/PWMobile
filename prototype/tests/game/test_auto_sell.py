@@ -107,6 +107,8 @@ class AutoSellSettingsTest(unittest.TestCase):
     def test_independent_shop_switches_and_lists_survive_restart_without_selling(self):
         """Keep list replacement, clearing, and activation separate for both stores."""
         bag = {"slots": 4, "items": {str(key): {"max_stack": 10, "bound": False} for key in (801, 802)}}
+        role = None
+        before = None
         for restored in (False, True):
             with (self.serve(bag=bag) as (web, game),
                   self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,

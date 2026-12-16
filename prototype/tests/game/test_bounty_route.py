@@ -106,6 +106,7 @@ class BountyRouteTest(unittest.TestCase):
         factory = partial(GlobalGameServer, item_combine=recipes, scene_players=True)
         with (patch("pwm.game.global_game.time", return_value=1796572800) as clock,
               patch("pwm.game.global_game.time_ns", lambda: clock.return_value * 1_000_000_000)):
+            role = None
             for start, stop in ((0, 5), (5, 10), (10, 10)):
                 with (self.serve(SCENE, bag=bag, combat=profile(), exchange=exchange.PROFILE, game_factory=factory,
                                  starting_stats=fixture.LAB_STARTING_STATS) as (web, game),

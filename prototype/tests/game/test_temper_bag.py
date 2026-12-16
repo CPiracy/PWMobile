@@ -80,6 +80,7 @@ class TemperBagTest(unittest.TestCase):
         bag = {"slots": 4, "items": {str(item): {"max_stack": 999, "bound": True} for item in (shard, other)}}
         factory = partial(GlobalGameServer, artifacts=profile)
         expected = blob(1, integer(1, 17) + integer(2, 1) + integer(3, 2) + integer(6, 100)) + integer(2, 0)
+        remaining = None
         for restored in (False, True):
             with (self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
                   closing(web.connect()) as db):

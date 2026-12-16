@@ -46,6 +46,8 @@ class ManualPagesTest(unittest.TestCase):
                         game_factory=partial(GlobalGameServer, meridians=PROFILE))
         learn = integer(1, 1) + integer(2, 1)
         upgrade = integer(1, 2) + integer(2, 1)
+        role = None
+        overflow = None
         for restored in (False, True):
             with (serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
                   closing(web.connect()) as db):

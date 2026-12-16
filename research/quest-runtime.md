@@ -1365,3 +1365,23 @@ TCP-тест проверяет допуск после сдачи 5604, под�
 Кнопка **Continue** в диалоге Chief отправила `12895` и получила успешный `12550`. SQLite сохранила стадию 3 у 5605, опыт 82→175 и серебро 288→422. Уровень остался 3. Маршрут использовал сохранённое положение у Forger и штатные действия APK.
 
 [Принятие](screenshots/quest-runtime/aura-of-artifact/accepted.png) · [Display зачтён у Chief](screenshots/quest-runtime/aura-of-artifact/display-completed.png) · [Диалог сдачи](screenshots/quest-runtime/aura-of-artifact/chief.png) · [Журнал пакетов](screenshots/quest-runtime/aura-of-artifact/packets.ndjson) · [SQLite до и после](screenshots/quest-runtime/aura-of-artifact/state.json)
+
+## HazelGrove от создания до сдачи 321
+
+16 декабря 2026 года, RTX, Android 14, лабораторная Global 17990 / ASTC 3715.
+Аккаунт создан через API локального мира. В новой базе ноль персонажей.
+В APK выбрали Human → Blademaster, сохранили предложенное имя HazelGrove.
+Сервер зарегистрировал одну роль 4:0 и подтверждение Etherblade.
+После начальной сцены появился [Report In](screenshots/yellow-1216/qa19-fresh-quest.png).
+
+| Этап | Что проверили | Состояние сервера |
+| --- | --- | --- |
+| 105 | Из 112,60 / 299,31 / 67,38 трекер [остановился](screenshots/yellow-1216/qa19-fresh-guide.png) у 115,12 / 299,48 / 69,00. Дошли джойстиком до [Speak](screenshots/yellow-1216/qa19-fresh-speak.png) | 105 перешло на стадию 2, после сдачи появились 16 опыта и 29 серебра |
+| 254 | После [Aid the Needy](screenshots/yellow-1216/qa19-fresh-254.png) прервали клиент и сервер в [диалоге](screenshots/yellow-1216/qa19-fresh-254talk.png). Выбрали [ту же роль](screenshots/yellow-1216/qa19-fresh-role.png) | [При возврате](screenshots/yellow-1216/qa19-fresh-restore.png) 105 сдано, 254 на стадии 1, точка 120,70 / 299,48 / 71,26, баланс прежний. После движения и сдачи 254 стало 43 опыта и 76 серебра |
+| 321 | [Трекер](screenshots/yellow-1216/qa19-fresh-321.png) включил [автопуть](screenshots/yellow-1216/qa19-fresh-path321.png). После [2/4](screenshots/yellow-1216/qa19-fresh-321c.png) повторили перезапуск | Вернулись в 79,37 / 300,16 / 51,19 с двумя листьями. [Вторая цель](screenshots/yellow-1216/qa19-fresh-halfnext.png) дала [4/4](screenshots/yellow-1216/qa19-fresh-4.png). До сдачи остались 43 и 76 |
+| Сдача 321 | Трекер довёл до [Guide](screenshots/yellow-1216/qa19-fresh-321dialog.png), появился [Found Wanting](screenshots/yellow-1216/qa19-fresh-945.png) | 105, 254 и 321 на стадии 3. После рестарта остались 116 опыта и 193 серебра |
+
+В профиле 105 и 254 условие зачёта задаёт позиция, для 321 выбраны
+два листа за цель. Порог 41 в первом профиле задан без автоматического
+повышения, поэтому на момент сдачи 321 у роли уровень 1. Реальная
+регистрация из интерфейса и физический Android здесь не проверялись.

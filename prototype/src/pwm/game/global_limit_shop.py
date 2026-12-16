@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass
 from math import ceil
-from sqlite3 import IntegrityError
 
+from pwm.db import limit_shop
+from pwm.db.limit_shop import PURCHASE_SCHEMA as PURCHASE_SCHEMA
 from pwm.game.global_common_limit_shop import common_limit_arguments
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import (
@@ -28,15 +29,6 @@ DAILY = 1
 ORDINARY_SHOP_TYPE = 0
 TIMED_SHOP_TYPES = (1, 3)
 MAX_ROLE_LEVEL = 200
-PURCHASE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_limit_shop_purchases (
-        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        goods_index INTEGER NOT NULL,
-        day INTEGER NOT NULL,
-        quantity INTEGER NOT NULL CHECK(quantity > 0),
-        PRIMARY KEY(character_id, goods_index)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -74,12 +66,7 @@ class LimitShop:
         Returns:
             Encoded 10158 body containing only currently available offers.
         """
-        counts = dict(
-            database.execute(
-                "SELECT goods_index, quantity FROM global_limit_shop_purchases WHERE character_id = ? AND day = ?",
-                (role_id, world_day(now)),
-            )
-        )
+        counts = limit_shop.daily_counts(database, role_id, world_day(now))
         fields = [integer(1, self.version)]
         for index, offer in sorted(self.offers.items()):
             if now >= offer.expires_at:
@@ -104,7 +91,7 @@ class LimitShop:
             )
         return b"".join(fields) + integer(13, bought)
 
-    def buy(self, database, role, bag, payload, *, now):
+    def buy(self, database, role, bag, payload, *, now, grant=add_items):
         """Write item, wallet and daily quota as one local purchase.
 
         Args:
@@ -112,6 +99,7 @@ class LimitShop:
             role: Authenticated character, including its level in this transaction.
             bag: Backpack profile for the configured items.
             payload: Proposed catalogue version, offer, quantity and payment mode.
+            grant: Deliver the complete order inside the purchase transaction.
             now: World clock time in Unix seconds.
 
         Returns:
@@ -135,33 +123,15 @@ class LimitShop:
             return None
         role_id = role["id"]
         day = world_day(now)
-        previous = database.execute(
-            """
-            SELECT quantity FROM global_limit_shop_purchases
-            WHERE character_id = ? AND goods_index = ? AND day = ?
-        """,
-            (role_id, index, day),
-        ).fetchone()
-        quantity = (previous[0] if previous is not None else 0) + count
+        quantity = limit_shop.daily_counts(database, role_id, day, index=index).get(index, 0) + count
         balance = wallet_balance(database, role_id, BOUND_INGOTS, self.starting_bound_ingots) - count * offer.discount
         if quantity > offer.limit or balance < 0:
             return None
-        slots = add_items(database, role_id, bag, offer.item_id, offer.stack * count)
+        slots = grant(database, role_id, bag, offer.item_id, offer.stack * count)
         if slots is None:
             return None
         save_wallet_balance(database, role_id, BOUND_INGOTS, balance)
-        if (
-            database.execute(
-                """
-            INSERT INTO global_limit_shop_purchases(character_id, goods_index, day, quantity)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(character_id, goods_index) DO UPDATE SET day = excluded.day, quantity = excluded.quantity
-        """,
-                (role_id, index, day, quantity),
-            ).rowcount
-            != 1
-        ):
-            raise IntegrityError("Could not save the ordinary limited shop quota")
+        limit_shop.save_daily_count(database, role_id, index, day, quantity)
         return Trade(slots, BOUND_INGOTS, balance), self.snapshot(database, role_id, now, bought=True)
 
 

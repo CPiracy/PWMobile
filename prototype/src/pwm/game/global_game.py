@@ -6241,12 +6241,14 @@ class GameHandler(BaseRequestHandler):
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None:
                     return
+                grant = self.item_delivery("purchase", "Limit Shop")
                 result = self.server.limit_shop.buy(
                     database,
                     role,
                     self.server.bag,
                     payload,
                     now=self.server.world.clock(),
+                    grant=grant,
                 )
         except sqlite3.Error as error:
             record("game_limit_shop_write_rejected", role_id=self.role_id, reason=type(error).__name__)
@@ -6256,6 +6258,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(trade.bag_slots)
             self.publish_wallet({trade.currency: trade.balance})
             self.reply(global_limit_shop.SYNC, body)
+            if grant.letters:
+                self.sync_deliveries(grant.letters, grant.now)
 
     def buy_at_mall(self, payload):
         arguments = mall_arguments(payload)
@@ -12770,7 +12774,7 @@ class GlobalGameServer(ThreadingTCPServer):
         grants = {
             "event": self.festivals,
             "craft": self.craft or self.item_combine or self.decomposition,
-            "purchase": self.shop,
+            "purchase": self.shop or self.limit_shop,
         }
         item_mail = any(
             enabled and world.settings.economy.delivery.get(key, "bag") != "bag" for key, enabled in grants.items()

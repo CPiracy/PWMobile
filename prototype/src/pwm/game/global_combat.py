@@ -7,8 +7,17 @@ from sqlite3 import IntegrityError, ProgrammingError
 
 from pwm.config.models import Loot
 from pwm.db import combat
+from pwm.db.combat import COMBAT_COOLDOWN_SCHEMA as COMBAT_COOLDOWN_SCHEMA
+from pwm.db.combat import COMBAT_TARGET_SCHEMA as COMBAT_TARGET_SCHEMA
+from pwm.db.combat import GROUPED_COMBAT_COOLDOWN_SCHEMA as GROUPED_COMBAT_COOLDOWN_SCHEMA
+from pwm.db.combat import PRACTICE_SKILL_LEARN_SCHEMA as PRACTICE_SKILL_LEARN_SCHEMA
+from pwm.db.combat import PRACTICE_SKILL_RANK_SCHEMA as PRACTICE_SKILL_RANK_SCHEMA
 from pwm.db.combat import SHARED_SPAWN_SCHEMA as SHARED_SPAWN_SCHEMA
+from pwm.db.combat import SKILL_BAR_SCHEMA as SKILL_BAR_SCHEMA
 from pwm.db.combat import initialize_shared_spawns as initialize_shared_spawns
+from pwm.db.combat import load_target_health as load_target_health
+from pwm.db.combat import save_practice_skill_learn as save_practice_skill_learn
+from pwm.db.combat import save_practice_skill_rank as save_practice_skill_rank
 from pwm.db.transaction import has_transaction
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
@@ -35,60 +44,6 @@ NORMAL_SKILL_BAR_SLOTS = range(1, 14)
 SKILL_BAR_SIZE = 28
 NORMAL_SKILL_ID_RADIX = 100
 EXTENDED_SKILL_ID_START = 1_000_000_000
-
-COMBAT_TARGET_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_combat_targets (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        scene_class INTEGER NOT NULL,
-        scene_instance INTEGER NOT NULL,
-        server_id INTEGER NOT NULL,
-        hp INTEGER NOT NULL CHECK (hp BETWEEN 0 AND 2147483647),
-        PRIMARY KEY (character_id, scene_class, scene_instance, server_id)
-    )
-"""
-
-COMBAT_COOLDOWN_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_combat_cooldowns (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        ready_at INTEGER NOT NULL
-    )
-"""
-
-GROUPED_COMBAT_COOLDOWN_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_combat_group_cooldowns (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        cooldown_id INTEGER NOT NULL CHECK (cooldown_id BETWEEN 1 AND 2147483647),
-        ready_at INTEGER NOT NULL,
-        PRIMARY KEY (character_id, cooldown_id)
-    )
-"""
-
-SKILL_BAR_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_skill_bar (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 13),
-        skill_id INTEGER NOT NULL CHECK (skill_id BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, slot),
-        UNIQUE (character_id, skill_id)
-    )
-"""
-
-PRACTICE_SKILL_RANK_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_skill_ranks (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        skill_id INTEGER NOT NULL CHECK (skill_id BETWEEN 1 AND 2147483647),
-        rank INTEGER NOT NULL CHECK (rank = 2),
-        PRIMARY KEY (character_id, skill_id)
-    )
-"""
-
-PRACTICE_SKILL_LEARN_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_skill_learns (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        skill_id INTEGER NOT NULL CHECK (skill_id BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, skill_id)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -812,54 +767,11 @@ def load_practice_skill_ranks(database, role_id, profile):
     learning = profile.learning_skills
     ranks = dict.fromkeys(learning, 0)
     if learning:
-        ranks.update(
-            (skill, 1)
-            for (skill,) in database.execute(
-                """
-            SELECT skill_id FROM global_practice_skill_learns WHERE character_id = ?
-        """,
-                (role_id,),
-            )
-            if skill in learning
-        )
+        ranks.update((skill, 1) for skill in combat.learned_skills(database, role_id) if skill in learning)
     ranks.update(
-        (skill, rank)
-        for skill, rank in database.execute(
-            """
-        SELECT skill_id, rank FROM global_practice_skill_ranks WHERE character_id = ?
-    """,
-            (role_id,),
-        )
-        if skill in profile.practice_upgrades
+        (skill, rank) for skill, rank in combat.skill_ranks(database, role_id) if skill in profile.practice_upgrades
     )
     return ranks
-
-
-def save_practice_skill_learn(database, role_id, skill_id):
-    """Save the first rank of a skill inside the training transaction.
-
-    Args:
-        database: Open game database transaction.
-        role_id: Character receiving the first rank.
-        skill_id: Canonical skill ID.
-
-    Raises:
-        IntegrityError: The first rank could not be saved.
-    """
-    saved = database.execute("INSERT INTO global_practice_skill_learns VALUES (?, ?)", (role_id, skill_id))
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save practice skill first rank")
-
-
-def save_practice_skill_rank(database, role_id, skill_id):
-    saved = database.execute(
-        """
-        INSERT INTO global_practice_skill_ranks (character_id, skill_id, rank) VALUES (?, ?, 2)
-    """,
-        (role_id, skill_id),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save practice skill rank")
 
 
 def reset_practice_skill_ranks(database, role_id, profile):
@@ -890,25 +802,10 @@ def reset_practice_skill_ranks(database, role_id, profile):
         return None
     slots = consume_item_stack(database, role_id, slot, stack, 1)
     if learning := profile.learning_skills & upgraded:
-        learned = {
-            skill
-            for (skill,) in database.execute(
-                """
-            SELECT skill_id FROM global_practice_skill_learns WHERE character_id = ?
-        """,
-                (role_id,),
-            )
-        }
+        learned = combat.learned_skills(database, role_id)
         for skill in sorted(learning - learned):
             save_practice_skill_learn(database, role_id, skill)
-    deleted = database.executemany(
-        """
-        DELETE FROM global_practice_skill_ranks WHERE character_id = ? AND skill_id = ?
-    """,
-        ((role_id, skill) for skill in sorted(upgraded)),
-    )
-    if deleted.rowcount != len(upgraded):
-        raise IntegrityError("Could not reset the validated practice skill ranks")
+    combat.reset_skill_ranks(database, role_id, upgraded)
     return slots
 
 
@@ -931,10 +828,7 @@ def skill_bar_slots(database, role_id, profile, basic_skill, available_skills):
     for slot, skill_id in profile.default_slots.items():
         if skill_id in available:
             slots[slot] = skill_id
-    for slot, skill_id in database.execute(
-        "SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ?",
-        (role_id,),
-    ):
+    for slot, skill_id in combat.skill_slots(database, role_id):
         if skill_id in available and profile.allows(slot, skill_id):
             if skill_id in slots:
                 slots[slots.index(skill_id)] = -1
@@ -1018,18 +912,6 @@ def skill_result_message(skill_id, role_id, target_id, direction, position):
     ).SerializeToString()
 
 
-def load_target_health(database, role_id, scene):
-    return dict(
-        database.execute(
-            """
-        SELECT server_id, hp FROM global_combat_targets
-        WHERE character_id = ? AND scene_class = ? AND scene_instance = ?
-    """,
-            (role_id, scene.class_id, scene.instance),
-        ).fetchall()
-    )
-
-
 def attack_is_ready(database, role_id, effect, now):
     """Read the cooldown deadlines that would gate the attack.
 
@@ -1045,18 +927,7 @@ def attack_is_ready(database, role_id, effect, now):
         Whether the active deadlines allow the attack.
     """
     group = effect.cooldown_id if effect.cooldown_by_id else None
-    return (
-        database.execute(
-            """
-        SELECT 1 FROM global_combat_cooldowns WHERE character_id = ? AND ready_at > ?
-        UNION ALL
-        SELECT 1 FROM global_combat_group_cooldowns WHERE character_id = ? AND cooldown_id = ? AND ready_at > ?
-        LIMIT 1
-    """,
-            (role_id, now, role_id, group, now),
-        ).fetchone()
-        is None
-    )
+    return not combat.cooling_down(database, role_id, group, now)
 
 
 def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None, shared_now=None, practice_target=None):
@@ -1083,28 +954,8 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
         IntegrityError: A private or shared hit could not save its expected result.
     """
     ready_at = now + effect.cooldown_ms
-    if effect.cooldown_by_id:
-        cooldown = database.execute(
-            """
-            INSERT INTO global_combat_group_cooldowns (character_id, cooldown_id, ready_at)
-            SELECT ?, ?, ? WHERE NOT EXISTS (
-                SELECT 1 FROM global_combat_cooldowns WHERE character_id = ? AND ready_at > ?
-            )
-            ON CONFLICT (character_id, cooldown_id) DO UPDATE SET ready_at = excluded.ready_at
-            WHERE global_combat_group_cooldowns.ready_at <= ?
-        """,
-            (role_id, effect.cooldown_id, ready_at, role_id, now, now),
-        )
-    else:
-        cooldown = database.execute(
-            """
-            INSERT INTO global_combat_cooldowns (character_id, ready_at) VALUES (?, ?)
-            ON CONFLICT (character_id) DO UPDATE SET ready_at = excluded.ready_at
-            WHERE global_combat_cooldowns.ready_at <= ?
-        """,
-            (role_id, ready_at, now),
-        )
-    if not cooldown.rowcount:
+    group = effect.cooldown_id if effect.cooldown_by_id else None
+    if not combat.reserve_cooldown(database, role_id, group, now, ready_at):
         return ()
     impacts = []
     for _ in range(effect.hits):
@@ -1120,16 +971,7 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
         targets = survivors
     shared = shared or {}
     private = [(npc, hp) for npc, hp, _ in impacts if npc.server_id not in shared and npc.server_id != practice_target]
-    saved = database.executemany(
-        """
-        INSERT INTO global_combat_targets (character_id, scene_class, scene_instance, server_id, hp)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (character_id, scene_class, scene_instance, server_id) DO UPDATE SET hp = excluded.hp
-    """,
-        ((role_id, scene.class_id, scene.instance, npc.server_id, hp) for npc, hp in private),
-    )
-    if saved.rowcount != len(private):
-        raise IntegrityError("Could not save all combat impacts")
+    combat.save_private_impacts(database, role_id, scene, private)
     shared_impacts = {}
     for npc, remaining, damage in impacts:
         if npc.server_id in shared:

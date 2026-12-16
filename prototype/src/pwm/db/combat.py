@@ -1,13 +1,14 @@
-"""Store the authoritative life and respawn state of each shared actor."""
+"""Persist combat impacts, attack timers and character skills."""
 
 from sqlite3 import IntegrityError
 
-from sqlalchemy import CheckConstraint, func, or_, select, update
+from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, execute_many, run_ddl, table_columns
+from pwm.db.roles import Role
 
 
 class SharedSpawn(Base):
@@ -30,11 +31,9 @@ SHARED_SPAWN_SCHEMA = create_table(SharedSpawn)
 
 def initialize_shared_spawns(database):
     """Keep pending respawns in old worlds without adding a corpse duration."""
-    database.execute(SHARED_SPAWN_SCHEMA)
-    if "corpse_until_ms" not in {
-        column[1] for column in database.execute("PRAGMA table_info(global_shared_combat_spawns)")
-    }:
-        database.execute("ALTER TABLE global_shared_combat_spawns ADD COLUMN corpse_until_ms INTEGER")
+    run_ddl(database, SHARED_SPAWN_SCHEMA)
+    if "corpse_until_ms" not in table_columns(database, SharedSpawn.__tablename__):
+        run_ddl(database, "ALTER TABLE global_shared_combat_spawns ADD COLUMN corpse_until_ms INTEGER")
 
 
 def room_spawns(database, scene_class, scene_instance):
@@ -106,3 +105,190 @@ def restore_spawns(database, scene_class, scene_instance, now_ms):
     if len(rows) != count:
         raise IntegrityError("Could not restore all due shared spawns in the room")
     return rows
+
+
+class PrivateTarget(Base):
+    """Remaining health of a private scene actor for a role."""
+
+    __tablename__ = "global_combat_targets"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    scene_class: Mapped[int] = mapped_column(primary_key=True)
+    scene_instance: Mapped[int] = mapped_column(primary_key=True)
+    server_id: Mapped[int] = mapped_column(primary_key=True)
+    hp: Mapped[int] = mapped_column(CheckConstraint("hp BETWEEN 0 AND 2147483647"))
+
+
+class Cooldown(Base):
+    """Legacy deadline shared by all of one role's attacks."""
+
+    __tablename__ = "global_combat_cooldowns"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    ready_at: Mapped[int]
+
+
+class GroupCooldown(Base):
+    """Deadline shared by attacks assigned to the same group."""
+
+    __tablename__ = "global_combat_group_cooldowns"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    cooldown_id: Mapped[int] = mapped_column(CheckConstraint("cooldown_id BETWEEN 1 AND 2147483647"), primary_key=True)
+    ready_at: Mapped[int]
+
+
+class SkillSlot(Base):
+    """One skill at one editable position in the role's skill bar."""
+
+    __tablename__ = "global_skill_bar"
+    __table_args__ = (UniqueConstraint("character_id", "skill_id"),)
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    slot: Mapped[int] = mapped_column(CheckConstraint("slot BETWEEN 1 AND 13"), primary_key=True)
+    skill_id: Mapped[int] = mapped_column(CheckConstraint("skill_id BETWEEN 1 AND 2147483647"))
+
+
+class SkillRank(Base):
+    """Second rank purchased by a character."""
+
+    __tablename__ = "global_practice_skill_ranks"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    skill_id: Mapped[int] = mapped_column(CheckConstraint("skill_id BETWEEN 1 AND 2147483647"), primary_key=True)
+    rank: Mapped[int] = mapped_column(CheckConstraint("rank = 2"))
+
+
+class LearnedSkill(Base):
+    """First rank retained after a reset."""
+
+    __tablename__ = "global_practice_skill_learns"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    skill_id: Mapped[int] = mapped_column(CheckConstraint("skill_id BETWEEN 1 AND 2147483647"), primary_key=True)
+
+
+COMBAT_TARGET_SCHEMA = create_table(PrivateTarget)
+COMBAT_COOLDOWN_SCHEMA = create_table(Cooldown)
+GROUPED_COMBAT_COOLDOWN_SCHEMA = create_table(GroupCooldown)
+SKILL_BAR_SCHEMA = create_table(SkillSlot)
+PRACTICE_SKILL_RANK_SCHEMA = create_table(SkillRank)
+PRACTICE_SKILL_LEARN_SCHEMA = create_table(LearnedSkill)
+
+
+def learned_skills(database, role_id):
+    """Read the skill IDs that survive rank resets."""
+    return {
+        skill
+        for (skill,) in execute(database, select(LearnedSkill.skill_id).where(LearnedSkill.character_id == role_id))
+    }
+
+
+def skill_ranks(database, role_id):
+    """Return all purchased ranks for a role."""
+    return execute(database, select(SkillRank.skill_id, SkillRank.rank).where(SkillRank.character_id == role_id))
+
+
+def save_practice_skill_learn(database, role_id, skill_id):
+    """Save a required first-rank row in the training transaction."""
+    row = insert(LearnedSkill.__table__).values(character_id=role_id, skill_id=skill_id)
+    change_one(database, row, "Could not save practice skill first rank")
+
+
+def save_practice_skill_rank(database, role_id, skill_id):
+    """Save a required second-rank row in the training transaction."""
+    row = insert(SkillRank.__table__).values(character_id=role_id, skill_id=skill_id, rank=2)
+    change_one(database, row, "Could not save practice skill rank")
+
+
+def reset_skill_ranks(database, role_id, upgraded):
+    """Remove only validated ranks, rejecting any incomplete deletion."""
+    removal = delete(SkillRank.__table__).where(SkillRank.character_id == role_id, SkillRank.skill_id.in_(upgraded))
+    if execute(database, removal).rowcount != len(upgraded):
+        raise IntegrityError("Could not reset the validated practice skill ranks")
+
+
+def skill_slots(database, role_id):
+    """Return skill overrides in slot order."""
+    return execute(
+        database,
+        select(SkillSlot.slot, SkillSlot.skill_id).where(SkillSlot.character_id == role_id).order_by(SkillSlot.slot),
+    )
+
+
+def reset_bar(database, role_id):
+    """Remove all custom assignments for one role."""
+    execute(database, delete(SkillSlot.__table__).where(SkillSlot.character_id == role_id))
+
+
+def assign_skill(database, role_id, slot, skill_id):
+    """Move a skill and clear its previous slot in the caller's transaction."""
+    removal = delete(SkillSlot.__table__).where(
+        SkillSlot.character_id == role_id, or_(SkillSlot.slot == slot, SkillSlot.skill_id == skill_id)
+    )
+    execute(database, removal)
+    row = insert(SkillSlot.__table__).values(character_id=role_id, slot=slot, skill_id=skill_id)
+    change_one(database, row, "Could not save the skill bar assignment")
+
+
+def load_target_health(database, role_id, scene):
+    """Read private health at one exact scene and instance."""
+    actor = PrivateTarget
+    rows = select(actor.server_id, actor.hp).where(
+        actor.character_id == role_id, actor.scene_class == scene.class_id, actor.scene_instance == scene.instance
+    )
+    return dict(execute(database, rows).fetchall())
+
+
+def _legacy_deadline(role_id, now):
+    return select(Cooldown.character_id).where(Cooldown.character_id == role_id, Cooldown.ready_at > now)
+
+
+def cooling_down(database, role_id, group, now):
+    """Include the legacy global timer when checking an opted-in skill group."""
+    query = _legacy_deadline(role_id, now)
+    if group is not None:
+        query = query.union_all(
+            select(GroupCooldown.character_id).where(
+                GroupCooldown.character_id == role_id, GroupCooldown.cooldown_id == group, GroupCooldown.ready_at > now
+            )
+        )
+    return execute(database, query.limit(1)).fetchone() is not None
+
+
+def reserve_cooldown(database, role_id, group, now, ready_at):
+    """Reserve a deadline only if the previous timer has expired."""
+    if group is None:
+        model = Cooldown
+        row = insert(model.__table__).values(character_id=role_id, ready_at=ready_at)
+    else:
+        model = GroupCooldown
+        gates = select(literal(role_id), literal(group), literal(ready_at)).where(
+            ~_legacy_deadline(role_id, now).exists()
+        )
+        row = insert(model.__table__).from_select(["character_id", "cooldown_id", "ready_at"], gates)
+    statement = row.on_conflict_do_update(
+        index_elements=list(model.__table__.primary_key),
+        set_={"ready_at": row.excluded.ready_at},
+        where=model.ready_at <= now,
+    )
+    return execute(database, statement).rowcount == 1
+
+
+def save_private_impacts(database, role_id, scene, private):
+    """Write all consecutive impacts and reject a partial batch."""
+    actor = PrivateTarget.__table__
+    row = insert(actor)
+    statement = row.on_conflict_do_update(index_elements=list(actor.primary_key), set_={"hp": row.excluded.hp})
+    values = [
+        dict(
+            character_id=role_id,
+            scene_class=scene.class_id,
+            scene_instance=scene.instance,
+            server_id=npc.server_id,
+            hp=hp,
+        )
+        for npc, hp in private
+    ]
+    if execute_many(database, statement, values) != len(values):
+        raise IntegrityError("Could not save all combat impacts")

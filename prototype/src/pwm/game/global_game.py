@@ -21,6 +21,7 @@ from time import monotonic, time, time_ns
 from google.protobuf.message import Message
 
 from pwm.config.craft import complete_craft
+from pwm.db import combat as combat_store
 from pwm.db import copy_rewards
 from pwm.db import friends as friend_store
 from pwm.db import ground_items as ground_store
@@ -5280,7 +5281,7 @@ class GameHandler(BaseRequestHandler):
                 return
             active_ids = profile.active_skill_ids(load_practice_skill_ranks(database, self.role_id, profile))
             if restore_defaults:
-                database.execute("DELETE FROM global_skill_bar WHERE character_id = ?", (self.role_id,))
+                combat_store.reset_bar(database, self.role_id)
             else:
                 skill_id = active_ids.get(skill_id)
                 if not profile.allows(slot, skill_id):
@@ -5294,16 +5295,7 @@ class GameHandler(BaseRequestHandler):
                     if not profile.allow_slot_moves or previous not in profile.editable_slots:
                         return
                     bar[previous] = -1
-                database.execute(
-                    "DELETE FROM global_skill_bar WHERE character_id = ? AND (slot = ? OR skill_id = ?)",
-                    (self.role_id, slot, skill_id),
-                )
-                saved = database.execute(
-                    "INSERT INTO global_skill_bar (character_id, slot, skill_id) VALUES (?, ?, ?)",
-                    (self.role_id, slot, skill_id),
-                )
-                if saved.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not save the skill bar assignment")
+                combat_store.assign_skill(database, self.role_id, slot, skill_id)
                 bar[slot] = skill_id
         self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
 

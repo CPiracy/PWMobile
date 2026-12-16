@@ -2136,16 +2136,40 @@ class Scene:
 
 
 def load_scene(path):
-    profile = json.loads(path.read_text(encoding="utf-8"))
+    """Read an existing scene file with terrain relative to that file.
+
+    Args:
+        path: Local JSON profile.
+
+    Returns:
+        Validated scene.
+    """
+    return parse_scene(json.loads(path.read_text(encoding="utf-8")), directory=path.parent)
+
+
+def parse_scene(profile, *, directory=Path(".")):
+    """Build a scene without consuming fields from the caller's profile.
+
+    Args:
+        profile: Decoded local scene settings.
+        directory: Base directory for a relative terrain path.
+
+    Returns:
+        Validated scene.
+
+    Raises:
+        ValueError: Invalid profile or incompatible scene settings.
+    """
     if not isinstance(profile, dict):
         raise ValueError("Expected a scene profile object")
+    profile = profile.copy()
     poles = profile.pop("ground_poles", None)
     npcs = profile.pop("npcs", [])
     if poles is not None and (not isinstance(poles, str) or not poles):
         raise ValueError("Expected a path for ground_poles")
     if not isinstance(npcs, list):
         raise ValueError("Expected an NPC list")
-    ground = PoleGrid((path.parent / poles).read_bytes()) if poles is not None else None
+    ground = PoleGrid((directory / poles).read_bytes()) if poles is not None else None
     derive_spawn = profile.pop("derive_spawn_height", False)
     if type(derive_spawn) is not bool:
         raise ValueError("Invalid derive_spawn_height setting")

@@ -52,3 +52,11 @@ def test_full_catalog_exit_status_keeps_report(tmp_path, monkeypatch, state, exp
     assert result["items"][-1]["availability"]["status"] == state
     assert result["items"][-1]["reserve"][0]["reason"] == "Pavilion"
     assert result["summary"]["reserve_only"] == int(state in ("missing", "unreviewed"))
+
+    args.append("--allow-reserve")
+    output.unlink()
+    assert catalog.main() == 0
+    assert json.loads(output.read_bytes())["items"][-1]["availability"]["status"] == state
+    output.unlink()
+    reserve.write_text("[]", encoding="utf-8")
+    assert catalog.main() == expected

@@ -489,7 +489,11 @@ def main():
     parser.add_argument("--quest-checkpoint", type=Path, help="Observed profession, race, level and mission states")
     parser.add_argument("--require-coverage", action="store_true",
                         help="Return 1 after writing the report if any catalog item is missing or unreviewed")
+    parser.add_argument("--allow-reserve", action="store_true",
+                        help="Accept verified reserve purchases for coverage without changing ordinary counts")
     args = parser.parse_args()
+    if args.allow_reserve and not args.require_coverage:
+        parser.error("--allow-reserve requires --require-coverage")
     if args.require_coverage and not args.audit_report:
         parser.error("--require-coverage requires at least one --audit-report")
     with ZipFile(args.apk) as apk:
@@ -529,7 +533,11 @@ def main():
         counts = report["summary"]["availability_counts"]
         print(" ".join(f"{key}={counts[key]}" for key in AUDIT_STATUSES))
         print("reserve_only=", report["summary"]["reserve_only"], sep="")
-        return int(bool(counts["missing"] or counts["unreviewed"]))
+        gaps = counts["missing"] + counts["unreviewed"]
+        if args.allow_reserve:
+            gaps -= report["summary"]["reserve_only"]
+        print(f"uncovered={gaps}")
+        return int(gaps > 0)
     return 0
 
 

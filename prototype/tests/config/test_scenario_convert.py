@@ -179,3 +179,44 @@ def test_real_authored_exercises(tmp_path):
     _, old = parse_options(args, database=None, **options)
     _, new = parse_options([], database=":memory:", scenario=resolve_scenario(files), **options)
     assert game_options(old) == game_options(new)
+
+
+@pytest.mark.parametrize(
+    "key,relative",
+    [
+        ("scene", "scene_profiles/global-archosaur-city.json"),
+        ("scene", "scene_profiles/lab-global-17990-tellus-600.json"),
+        ("practice", "progression_profiles/global-17990-inspired-blademaster.json"),
+        ("progression", "progression_profiles/global-17990-jd-conquest-early.json"),
+        ("quest", "mission_profiles/global-17990-tellus-5605.json"),
+        ("quest", "mission_profiles/interaction.json"),
+        ("quest", "mission_profiles/lab-global-17990-lost-sword.json"),
+        ("quest", "mission_profiles/lab-global-17990-tellus-5606.json"),
+        ("quest", "mission_profiles/lab-global-17990-tellus-starters.json"),
+    ],
+)
+def test_authored_profile_content(tmp_path, key, relative):
+    """Preserve every value and terrain reference before opening any client resource.
+
+    Args:
+        tmp_path: Destination for the isolated migration.
+        key: Scenario profile option.
+        relative: Fixture path within experiments.
+    """
+    from pwm.config.convert import convert_legacy
+
+    original = Path(__file__).parents[3] / "experiments" / relative
+    expected = json.loads(original.read_text(encoding="utf-8-sig"))
+    if key == "scene" and "ground_poles" in expected:
+        expected["ground_poles"] = str((original.parent / expected["ground_poles"]).resolve())
+    flags = ["--state", "test.db", "--game-port", "0", "--game-send-mask-file", "mask.bin"]
+    if key != "scene":
+        flags.extend(["--game-scene", "reference.json"])
+    flags.extend(["--game-" + key, str(original)])
+    output = tmp_path / "example.toml"
+    convert_legacy(output, flags, inline=[key])
+    generated = output.read_bytes()
+    files = ConfigFiles.load([output])
+    assert resolve_scenario(files)[argument_name(key)] == expected
+    files.save()
+    assert output.read_bytes() == generated

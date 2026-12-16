@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from pwm.config.craft import complete_craft
 from pwm.config.documents import ConfigFiles
 from pwm.config.models import Reward, RewardItem, Settings
 
@@ -295,6 +296,14 @@ def test_documented_configuration(tmp_path):
     assert fresh.model == settings
     assert fresh.model.server.api_port == 8060
     assert fresh.model.economy.shop[1].quantity == 3
+    craft, formulas = complete_craft(
+        fresh.model.craft,
+        {"source": {"pos_id": 5}, "recipe": {"item_id": 102}},
+        {"7": {"material": 101}},
+    )
+    assert craft["source"]["item_id"] == 101
+    assert craft["recipe"]["quantity"] == 1
+    assert formulas["7"]["product"] == 103
     assert fresh.model.craft.decompose[8].items[0].quantity == 2
     assert fresh.model.loot[7].draw(lambda: 0.1) == {101: 1, 102: 2}
     assert fresh.model.events[9].limit == 1

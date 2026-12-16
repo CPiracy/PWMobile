@@ -14697,7 +14697,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if role_id not in peers or peers[role_id][0] is not handler:
                 return
             if message == global_party.AUTO_TEAM_REQUEST:
-                if not handler.role_selection_pending and payload == integer(1, global_party.NO_TARGET):
+                if not handler.role_selection_pending and payload in global_party.CANCEL_AUTO_TEAM_REQUESTS:
                     queue = self.world.matchmaking_queue
                     if (entry := queue.get(role_id)) is not None and entry.proposal_id is None:
                         local_party.cancel_matchmaking(queue, role_id)

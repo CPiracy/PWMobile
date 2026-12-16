@@ -34,7 +34,9 @@ NO_TEAM = -1
 UINT64_MAX = 2**64 - 1
 INT32_MAX = 2**31 - 1
 PHOENIX_VALE_TARGET = 1
-PHOENIX_CREEK_TARGET = 33
+PHOENIX_CREEK_TARGETS = (13, 33)
+CANCEL_AUTO_TEAM = integer(1, NO_TARGET)
+CANCEL_AUTO_TEAM_REQUESTS = (CANCEL_AUTO_TEAM, CANCEL_AUTO_TEAM + integer(9, 0))
 TARGET_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_party_targets (
         party_id INTEGER PRIMARY KEY REFERENCES parties (id) ON DELETE CASCADE,
@@ -88,7 +90,7 @@ def change_target(database, role_id, payload):
     target, low, high = (values[tag] for tag in (1, 2, 3))
     if target in (0, UINT64_MAX):
         target = NO_TARGET
-    if target not in (NO_TARGET, PHOENIX_VALE_TARGET, PHOENIX_CREEK_TARGET) or not 1 <= low <= high <= INT32_MAX:
+    if target not in (NO_TARGET, PHOENIX_VALE_TARGET, *PHOENIX_CREEK_TARGETS) or not 1 <= low <= high <= INT32_MAX:
         return []
     party = local_party.party_for(database, role_id)
     if party is None or party["leader_id"] != role_id or party["is_group"]:

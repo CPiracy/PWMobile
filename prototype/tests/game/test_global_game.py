@@ -34697,6 +34697,8 @@ class GlobalGameTest(unittest.TestCase):
                     (owner, b""),
                     (owner, integer(1, 7)),
                     (owner, stop + integer(2, 1)),
+                    (owner, stop + integer(9, 1)),
+                    (owner, stop + integer(9, 0) * 2),
                     (owner, stop + stop),
                 ):
                     with self.subTest(payload=payload, owner=client is owner):
@@ -34731,6 +34733,10 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(old_handler.role_id, owner_id)
                         old_handler.dispatch(10628, transform(stop, old_handler.nonce))
                     self.assertEqual(request(web.server_port, "GET", route, owner_token), waiting)
+                    replacement.send(10628, stop + integer(9, 0))
+                    self.assertEqual(self.take(replacement, 11938), {1: 0, 2: 2**64 - 1})
+                    self.assertEqual(request(web.server_port, "GET", route, owner_token), idle)
+                    self.assertEqual(request(web.server_port, "POST", route, owner_token, join), waiting)
                     for first_cancel in (True, False):
                         replacement.send(10628, stop)
                         if first_cancel:
@@ -34840,6 +34846,10 @@ class GlobalGameTest(unittest.TestCase):
                     (1, 15, 80),
                 )
                 database.execute("DROP TRIGGER skip_party_target")
+            leader.send(12199, target(33, 19, 40))
+            expect_change(33, 19, 40)
+            leader.send(12199, target(13, 15, 259))
+            expect_change(13, 15, 259)
             leader.send(12199, target(33, 19, 40))
             expect_change(33, 19, 40)
             self.assertEqual(web.matchmaking_queue, {})

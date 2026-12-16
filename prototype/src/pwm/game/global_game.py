@@ -15322,16 +15322,21 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.connections_lock:
             connections = tuple(self.connections)
         for handler in connections:
-            if self.has_group_copy_results and handler.group_copy_timeout_due(wall_time):
-                handler.queue_scene_update(refresh=True)
-            if not heartbeat_due and not (
-                handler.mission_timer_due(wall_time)
-                or handler.story_timeout_due(wall_time)
-                or handler.practice_counter_buff_due(wall_time)
-                or handler.practice_result_due(wall_time)
-                or handler.copy_victory_due(wall_time)
-                or (self.has_cuju_round and handler.cuju_deadline_due(wall_time))
-            ):
+            try:
+                if self.has_group_copy_results and handler.group_copy_timeout_due(wall_time):
+                    handler.queue_scene_update(refresh=True)
+                if not heartbeat_due and not (
+                    handler.mission_timer_due(wall_time)
+                    or handler.story_timeout_due(wall_time)
+                    or handler.practice_counter_buff_due(wall_time)
+                    or handler.practice_result_due(wall_time)
+                    or handler.copy_victory_due(wall_time)
+                    or (self.has_cuju_round and handler.cuju_deadline_due(wall_time))
+                ):
+                    continue
+            except sqlite3.OperationalError as error:
+                if getattr(error, "sqlite_errorcode", 0) & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise
                 continue
             if self.scene_players:
                 handler.queue_scene_update(tick=True)

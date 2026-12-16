@@ -1,0 +1,46 @@
+[
+  {
+    "scene_class": 592,
+    "mission_id": 110,
+    "prerequisite_id": null,
+    "npc": null,
+    "start_professions": [9],
+    "turn_in_npc": {"data_id": 22501, "position": [92.44, 298.19, 92.89], "radius": 2},
+    "action": {"position": [92, 298.36, 96.16], "radius": 0.5},
+    "silver": 50,
+    "experience": 28
+  },
+  {
+    "scene_class": 592,
+    "mission_id": 111,
+    "prerequisite_id": null,
+    "npc": null,
+    "start_professions": [10],
+    "turn_in_npc": {"data_id": 22501, "position": [92.44, 298.19, 92.89], "radius": 2},
+    "action": {"position": [92, 298.36, 96.16], "radius": 0.5},
+    "silver": 50,
+    "experience": 28
+  },
+  {
+    "scene_class": 592,
+    "mission_id": 112,
+    "prerequisite_id": null,
+    "npc": null,
+    "start_professions": [11],
+    "turn_in_npc": {"data_id": 22501, "position": [92.44, 298.19, 92.89], "radius": 2},
+    "action": {"position": [92, 298.36, 96.16], "radius": 0.5},
+    "silver": 50,
+    "experience": 28
+  },
+  {
+    "scene_class": 592,
+    "mission_id": 114,
+    "prerequisite_id": null,
+    "npc": null,
+    "start_professions": [13],
+    "turn_in_npc": {"data_id": 22501, "position": [92.44, 298.19, 92.89], "radius": 2},
+    "action": {"position": [92, 298.36, 96.16], "radius": 0.5},
+    "silver": 50,
+    "experience": 28
+  }
+]

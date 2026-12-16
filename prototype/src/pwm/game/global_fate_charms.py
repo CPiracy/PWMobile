@@ -58,9 +58,15 @@ def native_action(message, payload):
     except (IndexError, ValueError):
         return None
     target, materials, quantities = (values[key] for key in range(1, 4))
-    if (len(target) != 1 or not 0 < target[0] < 2**63 or not materials or len(materials) != len(quantities)
-            or len(set(materials)) != len(materials) or not all(0 < guid < 2**63 for guid in materials)
-            or not all(map(positive_item_integer, quantities))):
+    if (
+        len(target) != 1
+        or not 0 < target[0] < 2**63
+        or not materials
+        or len(materials) != len(quantities)
+        or len(set(materials)) != len(materials)
+        or not all(0 < guid < 2**63 for guid in materials)
+        or not all(map(positive_item_integer, quantities))
+    ):
         return None
     return NativeAction("upgrade", target[0], materials=tuple(zip(materials, quantities, strict=True)))
 
@@ -111,9 +117,9 @@ class CharmProfile:
             bag is None
             or not isinstance(config, dict)
             or not required.issubset(config)
-            or config.keys() - required - {
-                "slot_missions", "slot_levels", "slot_companions", "companion_rates", "native_wire"
-            }
+            or config.keys()
+            - required
+            - {"slot_missions", "slot_levels", "slot_companions", "companion_rates", "native_wire"}
             or not isinstance(config["slots"], dict)
             or not config["slots"]
         ):
@@ -173,9 +179,7 @@ class CharmProfile:
 
         positions = requirements("slot_companions", 3)
         native_wire = config.get("native_wire", False)
-        if type(native_wire) is not bool or native_wire and any(
-            slot // 8 != positions.get(slot, 0) for slot in slots
-        ):
+        if type(native_wire) is not bool or native_wire and any(slot // 8 != positions.get(slot, 0) for slot in slots):
             raise ValueError("Native Fate positions require eight slots per group, numbered from zero")
         levels = requirements("slot_levels", 2**31 - 1)
         if native_wire:
@@ -368,10 +372,12 @@ class CharmProfile:
         if action.action == "upgrade":
             return {"action": "upgrade", "guid": action.guid}
         preset = presets.active_preset(database, role_id)
-        occupied = dict(database.execute(
-            "SELECT slot_id, guid FROM global_fate_preset_slots WHERE character_id = ? AND preset_id = ?",
-            (role_id, preset),
-        ))
+        occupied = dict(
+            database.execute(
+                "SELECT slot_id, guid FROM global_fate_preset_slots WHERE character_id = ? AND preset_id = ?",
+                (role_id, preset),
+            )
+        )
         slot = 8 * action.group + action.slot
         if action.action == "remove":
             if occupied.get(slot) != action.guid:
@@ -380,11 +386,17 @@ class CharmProfile:
         if action.slot == -1:
             selected = owned_bag_stack(database, role_id, action.guid)
             allowed = self.available_slots(database, role_id, level=level)
-            slot = next((
-                key for key in sorted(allowed)
-                if selected is not None and key // 8 == action.group and key not in occupied
-                and selected[1].item_id in allowed[key]
-            ), None)
+            slot = next(
+                (
+                    key
+                    for key in sorted(allowed)
+                    if selected is not None
+                    and key // 8 == action.group
+                    and key not in occupied
+                    and selected[1].item_id in allowed[key]
+                ),
+                None,
+            )
             if slot is None:
                 raise RuleError("fate_slot_unavailable", 409)
         return {"action": "equip", "slot": slot, "preset": preset, "guid": action.guid}

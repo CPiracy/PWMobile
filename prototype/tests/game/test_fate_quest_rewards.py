@@ -196,11 +196,15 @@ class FateQuestRewardTest(unittest.TestCase):
             "items": [{"item_id": charm, "quantity": 1}, {"item_id": dust, "quantity": 6}],
         }
         factory = partial(
-            GlobalGameServer, fate_presets=True, fate_min_level=239, fate_charms=profile,
+            GlobalGameServer,
+            fate_presets=True,
+            fate_min_level=239,
+            fate_charms=profile,
             eidolon_missions={str(companion): mission},
         )
         with self.serve(game_factory=factory, quest=quest, bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (
-            web, game
+            web,
+            game,
         ):
             token, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -225,8 +229,11 @@ class FateQuestRewardTest(unittest.TestCase):
 
                 def changed():
                     """Read ordinary bag updates keyed by bag slot."""
-                    return {dict(scalar_fields(body))[2]: dict(scalar_fields(dict(scalar_fields(body))[3]))
-                            for opcode, body in self.replies(client) if opcode == 10408}
+                    return {
+                        dict(scalar_fields(body))[2]: dict(scalar_fields(dict(scalar_fields(body))[3]))
+                        for opcode, body in self.replies(client)
+                        if opcode == 10408
+                    }
 
                 client.send(10134, operation(0, guid, -1))
                 self.assertEqual(changed(), {})

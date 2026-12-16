@@ -17708,14 +17708,22 @@ class GlobalGameServer(ThreadingTCPServer):
                 stacks = load_bag(database, role_id)
                 before = self.fate_charms.wire_items(database, role_id, stacks.values(), level=role["level"])
             state = self.fate_charms.state(
-                database, role_id, change, level=role["level"], changed_slots=changed_slots,
+                database,
+                role_id,
+                change,
+                level=role["level"],
+                changed_slots=changed_slots,
                 upgrade_material=native.materials if native is not None and native.action == "upgrade" else None,
             )
             if change is not None and self.fate_charms.native_wire:
                 fate_items = self.fate_charms.wire_items(database, role_id, stacks.values(), level=role["level"])
-                changed_slots.update({
-                    slot: stack for slot, stack in stacks.items() if before.get(stack.guid) != fate_items.get(stack.guid)
-                })
+                changed_slots.update(
+                    {
+                        slot: stack
+                        for slot, stack in stacks.items()
+                        if before.get(stack.guid) != fate_items.get(stack.guid)
+                    }
+                )
         if changed_slots and (handler := self.active_handler(account, role_id)):
             with suppress(OSError):
                 handler.publish_bag_slots(changed_slots, recipient_id=role_id, fate_items=fate_items)

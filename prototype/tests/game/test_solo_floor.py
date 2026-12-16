@@ -7,6 +7,7 @@ from functools import partial
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.examples import example_body
+
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import add_items, load_bag
 from pwm.game.global_solo_floor import Door, SoloFloor

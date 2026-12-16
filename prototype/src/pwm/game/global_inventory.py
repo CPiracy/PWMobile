@@ -975,8 +975,11 @@ def spend_material(database, role_id, item_id, cost, *, selected=None):
     """
     if selected is not None:
         ordered = dict(selected)
-        if (len(ordered) != len(selected) or sum(ordered.values()) != cost
-                or not all(map(positive_item_integer, ordered.values()))):
+        if (
+            len(ordered) != len(selected)
+            or sum(ordered.values()) != cost
+            or not all(map(positive_item_integer, ordered.values()))
+        ):
             return None
         sources = []
         for guid, quantity in ordered.items():

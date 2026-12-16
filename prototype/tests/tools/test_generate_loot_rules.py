@@ -114,38 +114,55 @@ class LootRulesTest(unittest.TestCase):
         """
         items = ITEMS.replace("\tMaxStackSize", "\tMaxStackSize\tClassID\tSubClassID")
         items = "\n".join(line if i == 0 else line + "\t4\t9" for i, line in enumerate(items.splitlines()))
-        self.policy["estimated_materials"] = [{
-            "item_class": [4, 9], "items": [8401], "target_profile": "boss",
-            "target_level": 25, "weight": 4,
-        }]
+        self.policy["estimated_materials"] = [
+            {
+                "item_class": [4, 9],
+                "items": [8401],
+                "target_profile": "boss",
+                "target_level": 25,
+                "weight": 4,
+            }
+        ]
         rows = self.rows + ["30001\t25\t2\t73\t1\n", "30002\t24\t2\t70\t1\n"]
 
         def rules(records):
-            return build_rules(io.StringIO(NPC + "".join(records)),
-                               io.StringIO(items + "\n8401\t159\t999\t4\t9\n"), self.policy)
+            return build_rules(
+                io.StringIO(NPC + "".join(records)), io.StringIO(items + "\n8401\t159\t999\t4\t9\n"), self.policy
+            )
 
         generated = rules(rows)
         self.assertEqual(render(generated), render(rules(reversed(rows))))
         pools = shared_pools(generated)
-        self.assertEqual([key for key, pool in pools.items()
-                          if any(e["item_id"] == 8401 for e in pool["entries"])], ["72"])
+        self.assertEqual(
+            [key for key, pool in pools.items() if any(e["item_id"] == 8401 for e in pool["entries"])], ["72"]
+        )
         self.assertEqual([e["item_id"] for e in pools["22000"]["entries"]], [6000, 6100])
         scene = Scene(592, (0, 0, 0), npcs=(SceneNpc(30000, 30000, (5, 0, 0), 1, 2),))
-        combat = generate({
-            "attacks": [{"profession": 1, "skill_id": 41, "min_level": 1,
-                         "damage": 1, "radius": 2, "cooldown_ms": 1000}],
-            "targets": [{"scene_class": 592, "server_id": 30000, "hp": 1, "shared_respawn_ms": 100}],
-        }, {592: scene}, read_models(io.StringIO(NPC + "".join(rows))), generated)
-        manifest = {"catalog": {str(item): str(item) for item in (6001, 6101, 2000, 8401, 8402)},
-                    "profession": 1, "level": 25}
+        combat = generate(
+            {
+                "attacks": [
+                    {"profession": 1, "skill_id": 41, "min_level": 1, "damage": 1, "radius": 2, "cooldown_ms": 1000}
+                ],
+                "targets": [{"scene_class": 592, "server_id": 30000, "hp": 1, "shared_respawn_ms": 100}],
+            },
+            {592: scene},
+            read_models(io.StringIO(NPC + "".join(rows))),
+            generated,
+        )
+        manifest = {
+            "catalog": {str(item): str(item) for item in (6001, 6101, 2000, 8401, 8402)},
+            "profession": 1,
+            "level": 25,
+        }
         bag = BagProfile(2, {int(key): BagItem(10, False, pickup_bound=False) for key in manifest["catalog"]})
         combine = {"80": {"material": 8401, "quantity": 2, "product": 8402}}
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "sources.json"
             for routes, expected in (([], 1), ([[[4, 0, 0]]], 0)):
                 manifest["walk_routes"] = routes
-                self.assertEqual(report(combat, manifest, output, start_scene=scene, bag=bag,
-                                        item_combine=combine), expected)
+                self.assertEqual(
+                    report(combat, manifest, output, start_scene=scene, bag=bag, item_combine=combine), expected
+                )
             reachable = {row["item_id"]: row for row in json.loads(output.read_text(encoding="utf-8"))}
             self.assertIn("pool 72", reachable[8401]["reason"])
             self.assertIn("Combine 80", reachable[8402]["reason"])

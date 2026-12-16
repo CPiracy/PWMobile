@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_global_game as fixture
+
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import BagItem, BagProfile, load_bag
 from pwm.game.global_practice import Breakthrough, ensure_practice_schema, node_rank, parse_nodes

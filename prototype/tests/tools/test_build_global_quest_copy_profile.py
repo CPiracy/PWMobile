@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 
 import build_global_quest_reward_profile as builder
+from verify_cdn_cache import CATALOGS
+
 from pwm.game.global_game import load_scene
 from pwm.game.global_missions import parse_missions
-from verify_cdn_cache import CATALOGS
 
 SOURCE_NPC = (0.25, 2.43, 0.25)
 ARRIVAL = (0.75, 2.47, 0.25)

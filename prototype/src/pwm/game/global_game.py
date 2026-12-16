@@ -2638,6 +2638,8 @@ class GameHandler(BaseRequestHandler):
         self.account = None
         self.role_id = None
         self.scene_acknowledged = False
+        self.supreme_calendar_config = None
+        self.supreme_calendar_active = False
         self.home_decoration_guid = None
         self.role_selection_pending = False
         self.entry_friend_list = None
@@ -3230,11 +3232,26 @@ class GameHandler(BaseRequestHandler):
                 if self.server.new_server_gift and self.server.new_server_gift.day(effect_time) != self.gift_day:
                     self.new_server_gift_status()
                 self.sync_weekly_recharge(effect_time)
+                self.sync_supreme_calendar(effect_time)
                 if self.server.scene_players:
                     self.server.refresh_team_invite(self)
                 if self.scene.party_ground_loot:
                     self.queue_scene_update(refresh=True)
             self.reply(HEARTBEAT, integer(1, wall_time))
+
+    def sync_supreme_calendar(self, now):
+        """Publish the new calendar state when crossing its outer bounds.
+
+        Args:
+            now: Current game time in UTC seconds.
+        """
+        if self.supreme_calendar_config is None:
+            return
+        config, (start, end, fields) = self.supreme_calendar_config
+        active = start <= now < end
+        if self.supreme_calendar_active != active:
+            self.supreme_calendar_active = active
+            self.reply(GAME_CONFIG, config + (fields if active else global_league_ranking.clear_supreme_calendar()))
 
     def publish_scene_movement(self):
         player = self.scene_player
@@ -11818,6 +11835,15 @@ class GameHandler(BaseRequestHandler):
                     )
                 if home.home_workshop:
                     config += integer(WORKSHOP_OPEN_FIELD, 1)
+            self.supreme_calendar_config = None
+            if self.server.league_ranking_ui:
+                world = self.server.world
+                calendar = global_league_ranking.supreme_calendar(world.round_seasons, self.server.world_id)
+                if calendar is not None:
+                    self.supreme_calendar_config = config, calendar
+                    start, end, fields = calendar
+                    self.supreme_calendar_active = start <= world.clock() < end
+                    config += fields if self.supreme_calendar_active else global_league_ranking.clear_supreme_calendar()
             self.reply(GAME_CONFIG, config)
             if bigworld is not None and bigworld.world_info:
                 self.reply(global_bigworld_chat.SYNC_WORLD_INFO, bigworld.world_info)

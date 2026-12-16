@@ -1,6 +1,7 @@
 """Publish the authored competition standings to Global's ranking windows."""
 
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from zlib import crc32
 
 from pwm.game import global_battle_standings as standings
@@ -23,7 +24,46 @@ NORMAL_GUILD_WAR = 1
 GUILD_RANK = 16
 SUPREME_WEEK = 120
 SUPREME_SEASON = 121
+SUPREME_REFERENCE_FIELDS = (1095, 1097)
+SUPREME_CYCLE_FIELDS = (1096, 1098)
+SUPREME_SEASON_DAYS = 56
+LOCAL_CLIENT_WORLD_ID = 9999
+LOCAL_CLIENT_UTC_OFFSET = 8 * 3600
 PAGE_SIZE = 10
+
+
+def supreme_calendar(seasons, world_id):
+    """Encode the contiguous calendar supported by the Global Supreme League panel.
+
+    Args:
+        seasons: Authored UTC windows, already ordered and validated.
+        world_id: Selected game's client world ID.
+
+    Returns:
+        Start, exclusive end and 12035 fields, or None for an unsupported calendar.
+    """
+    if world_id != LOCAL_CLIENT_WORLD_ID or not seasons:
+        return None
+    start = seasons[0].starts_at
+    cycle_seconds = SUPREME_SEASON_DAYS * 86_400
+    if (start + LOCAL_CLIENT_UTC_OFFSET) % 86_400 or any(
+        window.starts_at != start + index * cycle_seconds or window.ends_at != window.starts_at + cycle_seconds
+        for index, window in enumerate(seasons)
+    ):
+        return None
+    try:
+        reference = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=start + LOCAL_CLIENT_UTC_OFFSET)
+    except OverflowError:
+        return None
+    date = int(reference.strftime("%Y%m%d000000"))
+    date_fields = b"".join(integer(field, date) for field in SUPREME_REFERENCE_FIELDS)
+    cycle_fields = b"".join(integer(field, SUPREME_SEASON_DAYS) for field in SUPREME_CYCLE_FIELDS)
+    return start, seasons[-1].ends_at, date_fields + cycle_fields
+
+
+def clear_supreme_calendar():
+    """Disable the client's season and round calculations after the last window."""
+    return b"".join(integer(field, 0) for field in SUPREME_CYCLE_FIELDS)
 
 
 def publish(handler, message, body):

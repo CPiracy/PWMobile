@@ -2,6 +2,7 @@
 
 import unittest
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import test_global_game as fixture
@@ -25,6 +26,50 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
     create = practice_fixture.PracticeAdmissionTest.create
     read_scene = practice_fixture.PracticeAdmissionTest.read_scene
     replies = practice_fixture.PracticeAdmissionTest.replies
+
+    def test_native_supreme_season_config_spans_the_server_boundary(self):
+        """Publish the same client calendar on both sides of an authored boundary."""
+        origin = datetime(2026, 12, 1, tzinfo=UTC) - timedelta(hours=8)
+        start = int(origin.timestamp())
+        span = int(timedelta(days=56).total_seconds())
+        boundary = start + span
+        city = Scene(9750, (0, 0, 0))
+        game_factory = partial(GlobalGameServer, league_ranking_ui=True)
+        with self.serve(city, game_factory=game_factory) as (web, game):
+            web.round_seasons = configure_seasons([
+                {"starts_at": start, "ends_at": boundary},
+                {"starts_at": boundary, "ends_at": boundary + span},
+            ])
+            fields = {1095: 20261201000000, 1096: 56, 1097: 20261201000000, 1098: 56}
+            cleared = {1096: 0, 1098: 0}
+            for now, expected in (
+                (start - 1, cleared), (boundary - 1, fields), (boundary, fields), (boundary + span, cleared)
+            ):
+                with self.subTest(now=now), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    web.clock = lambda: now
+                    self.take(client, 10003)
+                    if now == start - 1:
+                        role = self.create(client, "SeasonPilot")
+                    else:
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                    self.read_scene(client, role, class_id=city.class_id, config={
+                        8: 1, 40: 1, 215: 17, 300: 1, 587: 0, **expected,
+                    })
+                    if expected is fields:
+                        days = (now - start) // 86_400
+                        labels = 1 + days // 56, 1 + days % 56 // 14
+                        self.assertEqual(labels, (1, 4) if now < boundary else (2, 1))
+                    if now == boundary:
+                        client.send(10276, integer(1, 1))
+                        self.replies(client)
+                        with game.connections_lock:
+                            handler = next(connection for connection in game.connections if connection.scene_acknowledged)
+                        now = boundary + span
+                        handler.periodic_update()
+                        self.assertEqual(self.take(client, 12035), {
+                            8: 1, 40: 1, 215: 17, 300: 1, 587: 0, **cleared,
+                        })
 
     def test_native_league_tables_and_weekly_history_follow_the_server_calendar(self):
         boundary = 605_000

@@ -1074,7 +1074,16 @@ def split_stack(database, role_id, profile, guid, quantity, destination_slot):
 
 def restore_sack(database, role_id, bag, item_id, source_guid, *, bound=False):
     """Restore a transferred empty Sack without assigning it a new identity."""
-    if not 0 < source_guid <= MAX_BAG_GUID:
+    return restore_stack(database, role_id, bag, item_id, source_guid, 1, bound=bound)
+
+
+def restore_stack(database, role_id, bag, item_id, source_guid, quantity, *, bound=False):
+    """Restore a transferred stack in one empty slot, without merging or changing its identity."""
+    if (
+        not 0 < source_guid <= MAX_BAG_GUID
+        or item_id not in bag.items
+        or not 1 <= quantity <= bag.items[item_id].max_stack
+    ):
         return None
     if inventory.stored_elsewhere(database, source_guid):
         return None
@@ -1082,8 +1091,8 @@ def restore_sack(database, role_id, bag, item_id, source_guid, *, bound=False):
     slot = next((i for i in range(bag.slots) if i not in occupied), None)
     if slot is None:
         return None
-    inventory.insert_stack(database, role_id, slot, item_id, bound, 1, guid=source_guid)
-    return {slot: Stack(item_id, source_guid, bool(bound), 1)}
+    inventory.insert_stack(database, role_id, slot, item_id, bound, quantity, guid=source_guid)
+    return {slot: Stack(item_id, source_guid, bool(bound), quantity)}
 
 
 def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitbag=False):

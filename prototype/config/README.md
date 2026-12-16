@@ -150,7 +150,13 @@ daily exchanges, Mall and Token Shop items. The default is `bag`.
 With mail the server sends all bundles of one purchase as a single
 attachment. The charge, limit and attachment commit together. Buying
 event coins, resale, buyback and player trades keep their own rules.
-The `auction` and `reward` delivery keys remain editor-only.
+
+`delivery.auction` controls purchases at a fixed buyout price. They use
+`mail` by default. Direct `bag` delivery requires one empty slot so that
+the whole stack keeps its GUID. Use `bag_or_mail` to fall back to a
+letter when there is no empty slot. The original delivery receipt survives
+policy changes. Cancellations, expired listings and bid settlements keep
+their existing rules. The `reward` delivery key remains editor-only.
 
 ### loot.toml
 

@@ -43,6 +43,7 @@ class Sale(Base):
     price: Mapped[int] = mapped_column(CheckConstraint("price > 0"))
     balance_after: Mapped[int] = mapped_column(CheckConstraint("balance_after >= 0"))
     purchased_at: Mapped[int]
+    delivered_to_bag: Mapped[bool] = mapped_column(server_default="0")
 
 
 SCHEMA = create_table(Listing)
@@ -54,6 +55,9 @@ def initialize_auction(database):
     """Prepare listings and their purchase history for repeated transfers."""
     database.execute(SCHEMA)
     database.execute(BUYOUT_SCHEMA)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_auction_sales)")}
+    if "delivered_to_bag" not in columns:
+        database.execute("ALTER TABLE lab_auction_sales ADD COLUMN delivered_to_bag BOOLEAN NOT NULL DEFAULT 0")
     resale.allow_relisting(database, Listing.__tablename__, Sale.__tablename__)
 
 
@@ -106,7 +110,7 @@ def matches_item(database, lot_id, item_id):
 
 def receipt(database, lot_id):
     """Return the original response fields for a repeated buyout."""
-    query = select(Sale.buyer_id, Sale.price, Sale.balance_after).where(Sale.lot_id == lot_id)
+    query = select(Sale.buyer_id, Sale.price, Sale.balance_after, Sale.delivered_to_bag).where(Sale.lot_id == lot_id)
     return named(database, query).fetchone()
 
 
@@ -120,9 +124,16 @@ def offered_lot(database, lot_id, now):
     return named(database, query).fetchone()
 
 
-def record_sale(database, lot_id, buyer, price, balance, now):
+def record_sale(database, lot_id, buyer, price, balance, now, *, delivered_to_bag=False):
     """Pair the immutable receipt with the currency transfer and item delivery."""
-    query = insert(Sale).values(lot_id=lot_id, buyer_id=buyer, price=price, balance_after=balance, purchased_at=now)
+    query = insert(Sale).values(
+        lot_id=lot_id,
+        buyer_id=buyer,
+        price=price,
+        balance_after=balance,
+        purchased_at=now,
+        delivered_to_bag=delivered_to_bag,
+    )
     change_one(database, query, "Could not save auction purchase receipt")
 
 

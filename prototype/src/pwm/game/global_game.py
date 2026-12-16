@@ -17399,7 +17399,7 @@ class GlobalGameServer(ThreadingTCPServer):
             sqlite3.Error: The purchase could not be saved.
         """
         with self.world.transaction(write=True) as database:
-            receipt, mail, payout = global_auction.buy_out(
+            receipt, delivery, payout = global_auction.buy_out(
                 database,
                 account.id,
                 role_id,
@@ -17408,11 +17408,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 int(self.world.clock()),
                 self.wallet_defaults[YUANBAO],
                 item_id=item_id,
+                bag=self.bag,
+                delivery=self.world.settings.economy.delivery.get("auction", "mail"),
             )
-        if mail is not None and (handler := self.active_handler(account, role_id)) is not None:
+        if delivery is not None and (handler := self.active_handler(account, role_id)) is not None:
             try:
                 handler.publish_wallet({YUANBAO: receipt["balance_after"]})
-                handler.publish_mail(mail)
+                if isinstance(delivery, Mail):
+                    handler.publish_mail(delivery)
+                else:
+                    handler.publish_bag_slots(delivery)
             except OSError:
                 pass
         if payout is not None:

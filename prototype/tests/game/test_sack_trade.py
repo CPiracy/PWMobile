@@ -146,7 +146,10 @@ class SackTradeTest(unittest.TestCase):
                 db.execute(f"DROP TABLE {table}")
                 db.execute(sql.replace("source_guid INTEGER NOT NULL,", "source_guid INTEGER NOT NULL UNIQUE,"))
             db.execute("INSERT INTO global_auction_lots VALUES (1, 1, 97, 36224, 1, 100, 200, 1, 100, NULL)")
-            db.execute("INSERT INTO lab_auction_sales VALUES (1, 2, 200, 400, 10)")
+            db.execute(
+                "INSERT INTO lab_auction_sales (lot_id, buyer_id, price, balance_after, purchased_at) "
+                "VALUES (1, 2, 200, 400, 10)"
+            )
             db.execute("INSERT INTO global_market_lots VALUES (1, ?, 98, 36224, 1, 200, 2, 10, 1, 0)", (self.shop.id,))
             db.execute("INSERT INTO global_market_deals VALUES (1, 1, 2, 200, 180, 10, 20, NULL)")
             db.execute("UPDATE sqlite_sequence SET seq = 99 WHERE name IN (?, ?, ?)", (tables[0], tables[2], tables[3]))

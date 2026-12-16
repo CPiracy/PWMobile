@@ -5,14 +5,21 @@ from heapq import merge
 from sqlite3 import IntegrityError
 
 from pwm.db import listings
-from pwm.db.inventory import owned_stack
+from pwm.db.inventory import owned_stack, stored_elsewhere
 from pwm.db.listings import BUYOUT_SCHEMA as BUYOUT_SCHEMA
 from pwm.db.listings import SCHEMA as SCHEMA
 from pwm.db.listings import initialize_auction as initialize_auction
 from pwm.db.listings import owned_lots as owned_lots
 from pwm.db.roles import owns_role
 from pwm.game import global_resale, local_auction_bid
-from pwm.game.global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item_stack, positive_item_integer
+from pwm.game.global_inventory import (
+    MAX_BAG_GUID,
+    MAX_ITEM_INTEGER,
+    Stack,
+    consume_item_stack,
+    positive_item_integer,
+    restore_stack,
+)
 from pwm.game.global_item_data import read_selected_rows, require_rows
 from pwm.game.global_mail import AUCTION_MAIL_BASE, Mail, deliver
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
@@ -455,10 +462,37 @@ def return_listing(database, lot, now, message):
     return mail
 
 
-def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, item_id=None):
+def _deliver_sale(database, buyer_id, lot, now, mail_guid, bag, delivery):
+    """Transfer the original stack or retain the existing deferred-mail route."""
+    if delivery != "mail":
+        item_id, guid, count = lot["item_id"], lot["source_guid"], lot["quantity"]
+        require(
+            bag is not None and item_id in bag.items and count <= bag.items[item_id].max_stack,
+            "auction_item_unavailable",
+        )
+        slots = restore_stack(database, buyer_id, bag, item_id, guid, count)
+        if slots is not None:
+            return slots
+        require(not stored_elsewhere(database, guid), "auction_item_unavailable")
+        require(delivery == "bag_or_mail", "auction_bag_full")
+    mail = Mail(
+        mail_guid,
+        buyer_id,
+        "Local auction",
+        "Your purchase is ready to claim.",
+        now,
+        item_id=lot["item_id"],
+        quantity=lot["quantity"],
+    )
+    if not deliver(database, mail, source_guid=lot["source_guid"]):
+        raise IntegrityError("Could not save auction purchase letter")
+    return mail
+
+
+def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, item_id=None, bag=None, delivery="mail"):
     """Settle an authored fixed-price purchase or replay the buyer's receipt.
 
-    The caller wraps the sale, both balances and the buyer's letter in a
+    The caller wraps the sale, both balances and the buyer's delivery in a
     single write transaction so only one buyer receives the lot.
 
     Args:
@@ -470,9 +504,11 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         now: Current time in Unix seconds.
         initial: Default balance for wallets with no recorded credit or debit.
         item_id: Item shown in the native client quote, if supplied.
+        bag: Buyer backpack profile when direct delivery is enabled.
+        delivery: Mail, direct bag or overflow mail policy.
 
     Returns:
-        The receipt, new item letter, and seller account, role and final
+        The receipt, item letter or changed slots, and seller account, role and final
         balance. The last two values are absent when replaying a receipt.
 
     Raises:
@@ -491,12 +527,14 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         require(listings.matches_item(database, lot_id, item_id), "auction_lot_unavailable", 404)
     previous = listings.receipt(database, lot_id)
     mail_guid = RETURN_MAIL_GUID_BASE + lot_id
-    mail = None
+    delivered = None
     payout = None
     if previous is not None:
         require(previous["buyer_id"] == role_id, "auction_lot_unavailable", 404)
         require(previous["price"] == price, "auction_price_changed")
         balance = previous["balance_after"]
+        if previous["delivered_to_bag"]:
+            mail_guid = None
     else:
         lot = listings.offered_lot(database, lot_id, now)
         require(lot is not None, "auction_lot_unavailable", 404)
@@ -507,20 +545,12 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         seller = lot["owner_id"]
         proceeds = wallet_balance(database, seller, YUANBAO, initial) + price
         require(proceeds <= MAX_BALANCE, "wallet_balance_limit")
+        delivered = _deliver_sale(database, role_id, lot, now, mail_guid, bag, delivery)
+        if not isinstance(delivered, Mail):
+            mail_guid = None
         save_wallet_balance(database, role_id, YUANBAO, balance)
         save_wallet_balance(database, seller, YUANBAO, proceeds)
-        mail = Mail(
-            mail_guid,
-            role_id,
-            "Local auction",
-            "Your purchase is ready to claim.",
-            now,
-            item_id=lot["item_id"],
-            quantity=lot["quantity"],
-        )
-        if not deliver(database, mail, source_guid=lot["source_guid"]):
-            raise IntegrityError("Could not save auction purchase letter")
-        listings.record_sale(database, lot_id, role_id, price, balance, now)
+        listings.record_sale(database, lot_id, role_id, price, balance, now, delivered_to_bag=mail_guid is None)
         payout = lot["account_id"], seller, proceeds
     return (
         {
@@ -531,7 +561,7 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
             "balance_after": balance,
             "mail_guid": mail_guid,
         },
-        mail,
+        delivered,
         payout,
     )
 

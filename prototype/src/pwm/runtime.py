@@ -1,52 +1,79 @@
 """Coordinate the local HTTP, game and resource listeners."""
 
+import os
+import sqlite3
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Thread
 
-import typer
-
-from pwm.api import local_world
+from pwm.api.local_world import LocalWorldServer
 from pwm.cdn.server import ResourceServer
+from pwm.config.world import game_options, parse_options, world_options
+from pwm.game.global_game import GlobalGameServer
 
 
 def start_world(
-    arguments: list[str],
+    arguments: list[str] | None = None,
     *,
-    database: Path,
-    api_port: int,
-    game_port: int | None,
-    allow_registration: bool,
-    cdn_root: Path | None,
-    cdn_port: int | None,
+    database: Path | None = None,
+    api_port: int = 8060,
+    game_port: int | None = None,
+    allow_registration: bool = False,
+    cdn_root: Path | None = None,
+    cdn_port: int | None = None,
+    game_factory=None,
 ) -> None:
-    """Run the world and stop the optional resource listener when it exits.
+    """Start the configured listeners together and close them in reverse order.
 
     Args:
-        arguments: Extra scenario settings passed after the command separator.
-        database: SQLite file for persistent world state.
+        arguments: Scenario settings or the original standalone command arguments.
+        database: SQLite file. The standalone command reads this from its own arguments.
         api_port: World API port.
         game_port: Optional game TCP listener port.
         allow_registration: Enable local account creation for this run.
         cdn_root: Public resource directory, or None to disable file serving.
         cdn_port: Resource listener port, or zero to allocate a free port.
+        game_factory: Alternate game server constructor for laboratory scenarios.
     """
+    parser, args = parse_options(
+        arguments,
+        database=database,
+        api_port=api_port,
+        game_port=game_port,
+        allow_registration=allow_registration,
+        require_game=game_factory is not None,
+    )
     with ExitStack() as stack:
-        if cdn_root is not None:
-            try:
+        try:
+            world_settings = world_options(args)
+            game_settings = game_options(args) if args.game_port is not None else None
+            cdn = None
+            if cdn_root is not None:
                 cdn = stack.enter_context(ResourceServer(("127.0.0.1", cdn_port), "localhost", [("/", cdn_root)]))
-            except (OSError, ValueError) as error:
-                raise typer.BadParameter(f"Cannot start CDN: {error}") from error
-            worker = Thread(target=cdn.serve_forever)
-            worker.start()
-            stack.callback(worker.join)
-            stack.callback(cdn.shutdown)
-            print(f"http://localhost:{cdn.server_port}", flush=True)
+            world = stack.enter_context(
+                LocalWorldServer(args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, **world_settings)
+            )
+            if game_settings is not None:
+                scene, settings = game_settings
+                factory = game_factory or GlobalGameServer
+                world.game = stack.enter_context(factory(world, args.game_port, scene, **settings))
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.error(str(error))
 
-        local_world.main(
-            arguments,
-            database=database,
-            api_port=api_port,
-            game_port=game_port,
-            allow_registration=allow_registration,
-        )
+        for listener in (cdn, world.game):
+            if listener is not None:
+                worker = Thread(target=listener.serve_forever)
+                worker.start()
+                stack.callback(worker.join)
+                stack.callback(listener.shutdown)
+
+        if cdn is not None:
+            print(f"http://localhost:{cdn.server_port}", flush=True)
+        scheme = "https" if world.tls else "http"
+        print(f"{scheme}://localhost:{world.server_port}", flush=True)
+        if world.game is not None:
+            print(f"tcp://127.0.0.1:{world.game.server_address[1]}", flush=True)
+        try:
+            world.serve_forever()
+        except KeyboardInterrupt:
+            pass

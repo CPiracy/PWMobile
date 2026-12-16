@@ -1,0 +1,86 @@
+"""Verify startup ordering with local files and loopback listeners."""
+
+import socket
+from contextlib import closing
+from unittest.mock import patch
+
+import pytest
+from typer.testing import CliRunner
+
+from pwm.api.local_world import LocalWorldServer
+from pwm.cli import app
+from pwm.game.global_game import GlobalGameServer, Scene
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--game-port", "0"],
+        ["--", "--game-world-id", "9999"],
+        ["--", "--game-eidolon-missions", "absent.json"],
+        ["--", "--game-sacred-book-first-slot-level", "15"],
+        ["--game-port", "0", "--", "--game-scene", "missing.json", "--game-send-mask-file", "mask.bin"],
+    ],
+)
+def test_incomplete_game_start_does_not_open_a_world_or_announce_cdn(tmp_path, extra):
+    """Reject partial game configuration before opening SQLite or advertising listeners."""
+    database = tmp_path / "world.db"
+    cdn = tmp_path / "public"
+    cdn.mkdir()
+    args = ["--database", str(database), "--api-port", "0", "--cdn-port", "0", "--cdn-root", str(cdn)]
+    with patch.object(LocalWorldServer, "serve_forever") as serve:
+        result = CliRunner().invoke(app, [*args, "--allow-registration", *extra])
+    assert result.exit_code == 2, result.output
+    assert "http://localhost:" not in result.output
+    assert not database.exists()
+    serve.assert_not_called()
+
+
+def test_failed_game_bind_never_delivers_startup_mail(tmp_path):
+    """Check that the delivery is committed only on successful startup."""
+    scene = Scene(11, (1, 2, 3))
+    with LocalWorldServer(tmp_path / "world.db", port=0, allow_registration=True) as world:
+        with GlobalGameServer(world, 0, scene, send_mask=b"x", mail=[]) as game:
+            role = game.create_role("local", "TestOwner", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])
+        letter = {"guid": 11, "role_id": role["id"], "writer": "Test", "content": "Test", "sent_at": 1, "silver": 17}
+        with patch.object(GlobalGameServer, "server_bind", side_effect=OSError("port unavailable")):
+            with pytest.raises(OSError, match="port unavailable"):
+                GlobalGameServer(world, 0, scene, send_mask=b"x", mail=[letter])
+        with closing(world.connect()) as db:
+            assert db.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0] == 0
+        with GlobalGameServer(world, 0, scene, send_mask=b"x", mail=[letter]), closing(world.connect()) as db:
+            assert tuple(db.execute("SELECT guid, silver FROM global_mail").fetchone()) == (11, 17)
+
+
+def test_failed_game_initialization_releases_port(tmp_path):
+    """Allow a new listener on the same address after a database validation error."""
+    with socket.socket() as available:
+        available.bind(("127.0.0.1", 0))
+        port = available.getsockname()[1]
+    scene = Scene(11, (1, 2, 3))
+    missing = {"guid": 1, "role_id": 404, "writer": "Test", "content": "Test", "sent_at": 1}
+    with LocalWorldServer(tmp_path / "world.db", port=0, allow_registration=True) as world:
+        with pytest.raises(ValueError, match="recipient"):
+            GlobalGameServer(world, port, scene, send_mask=b"x", mail=[missing])
+        with GlobalGameServer(world, port, scene, send_mask=b"x") as game:
+            assert game.server_address[1] == port
+
+
+def test_sqlite_memory_mode_cannot_persist_between_world_connections():
+    """Reject the private SQLite memory database before starting any listeners."""
+    with patch.object(LocalWorldServer, "serve_forever") as serve:
+        result = CliRunner().invoke(app, ["--database", ":memory:", "--api-port", "0", "--allow-registration"])
+    assert result.exit_code == 2, result.output
+    assert ":memory:" in result.output
+    serve.assert_not_called()
+
+
+def test_extra_help_does_not_announce_a_listener(tmp_path):
+    """Show scenario help without starting the CDN or creating a database."""
+    args = ["--database", str(tmp_path / "data.db"), "--cdn-root", str(tmp_path / "cdn"), "--cdn-port", "0"]
+    (tmp_path / "cdn").mkdir()
+    result = CliRunner().invoke(app, [*args, "--", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "--game-scene" in result.output
+    assert "http://localhost:" not in result.output
+    assert not (tmp_path / "data.db").exists()

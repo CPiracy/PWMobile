@@ -25,6 +25,7 @@ import os
 import sys
 
 from pwm.api import local_world
+from pwm.runtime import start_world
 
 phase = sys.argv.pop(1)
 if phase == "before-write":
@@ -48,7 +49,7 @@ elif phase == "before-reply":
 
     local_world.WorldHandler.reply = reply
 
-local_world.main()
+start_world()
 '''
 
 

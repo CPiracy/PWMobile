@@ -10583,6 +10583,19 @@ class GlobalGameServer(ThreadingTCPServer):
         self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
         self.tickets = {}
         self.tickets_lock = Lock()
+        self.chat_relay = None
+        super().__init__(("127.0.0.1", port), GameHandler)
+        try:
+            profile = self.bigworld_chat
+            if profile and profile.relay_directory and profile.server_level >= profile.minimum_server_level:
+                self.chat_relay = global_bigworld_chat.LocalRelay(profile.relay_directory, world_id, profile.peers)
+            self._initialize_storage()
+        except BaseException:
+            self.server_close()
+            raise
+
+    def _initialize_storage(self):
+        """Apply schema and startup deliveries in one transaction after binding the game port."""
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             database.execute("""
@@ -10843,7 +10856,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.daily_sign_in.create_schema(database)
             if self.new_server_gift:
                 database.execute(gifts.SCHEMA)
-            if achievement_level_records:
+            if self.automatic_progression is not None and self.automatic_progression.achievement_level_records:
                 database.execute(global_achievements.CLAIMS_SCHEMA)
             if self.achievement_point_rewards:
                 database.execute(global_achievements.POINT_CLAIMS_SCHEMA)
@@ -10896,15 +10909,6 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (self.card_formation.upgrade_material_id is not None
                         or self.card_formation.rank_material_guid is not None):
                     database.execute(global_card_formation.RANK_SCHEMA)
-        self.chat_relay = None
-        super().__init__(("127.0.0.1", port), GameHandler)
-        profile = self.bigworld_chat
-        if profile and profile.relay_directory and profile.server_level >= profile.minimum_server_level:
-            try:
-                self.chat_relay = global_bigworld_chat.LocalRelay(profile.relay_directory, world_id, profile.peers)
-            except (OSError, ValueError):
-                self.server_close()
-                raise
 
     def publish_cuju_score(self, round_id):
         """Refresh authorized scene entries after the local ball action commits."""

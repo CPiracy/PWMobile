@@ -852,13 +852,14 @@ def kick_member(database, leader_id, target_id):
     return party["id"]
 
 
-def apply(database, character_id, body, now):
+def apply(database, character_id, body, now, *, invite_seconds=None):
     """Apply a party action submitted through the local HTTP API.
 
     Args:
         database: SQLite connection in the caller's immediate transaction.
         character_id: Active character taking the action.
         body: JSON request containing the action and its target.
+        invite_seconds: Optional lifetime for a new invitation.
         now: Current Unix time in seconds.
 
     Raises:
@@ -884,7 +885,7 @@ def apply(database, character_id, body, now):
     )
     require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
     if action == "invite":
-        invite(database, character_id, target, now)
+        invite(database, character_id, target, now, lifetime=invite_seconds or INVITE_SECONDS)
     elif action == "cancel_invite":
         cancel_invite(database, character_id, target, now)
     elif action == "leave":

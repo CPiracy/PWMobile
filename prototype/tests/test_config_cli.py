@@ -39,3 +39,12 @@ def test_bad_file_reports_path_before_opening_database(tmp_path, line):
     assert result.exit_code == 2
     assert "bad.toml" in result.output
     assert not path.exists()
+
+
+def test_reject_unsupported_pickup_policy(tmp_path):
+    """Report unsupported pickup policies before opening the world."""
+    config = tmp_path / "policy.toml"
+    config.write_text("[game]\npickup_protection_seconds=30")
+    result = CliRunner().invoke(cli.app, ["--config", str(config)])
+    assert result.exit_code == 2
+    assert "pickup_protection_seconds" in result.output

@@ -42,6 +42,8 @@ def serve(
         files = ConfigFiles.load(config or [])
     except (OSError, ValueError) as error:
         raise typer.BadParameter(str(error), param_hint="--config") from error
+    if files.model.game.pickup_protection_seconds is not None:
+        raise typer.BadParameter("game.pickup_protection_seconds is not supported yet.", param_hint="--config")
     server = files.model.server
     if database is None and server.database:
         database = files.owners["server", "database"].parent / server.database

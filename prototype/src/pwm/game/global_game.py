@@ -276,6 +276,7 @@ from pwm.game.global_ground_items import (
     PICKUP_ITEM,
     PICKUP_RESULT,
     claim_ground_drop,
+    expire_ground_drops,
     initialize_contributions,
     initialize_ground_drops,
     load_ground_drops,
@@ -5042,7 +5043,7 @@ class GameHandler(BaseRequestHandler):
         """Reconcile shared ground objects for the current entry and membership."""
         player = self.scene_player
         with closing(self.server.world.connect()) as database:
-            drops = load_ground_drops(database, self.role_id, self.scene, party=True)
+            drops = load_ground_drops(database, self.role_id, self.scene, party=True, now=self.server.world.clock())
         current = {drop.obj_id for drop in drops}
         for obj_id in sorted(self.visible_party_drops - current):
             self.write_reply(DELETE_OBJECT, integer(1, obj_id), expected_player=player)
@@ -7001,7 +7002,7 @@ class GameHandler(BaseRequestHandler):
             refinement_levels = self.refinement_levels(chain(slots.values(), equipment.values()), database=database)
             fate_items = self.fate_bag_items(slots.values(), database=database)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
-            drops = load_ground_drops(database, self.role_id, self.scene)
+            drops = load_ground_drops(database, self.role_id, self.scene, now=self.server.world.clock())
             if self.server.shop is not None and self.server.shop.buyback:
                 buyback = load_buyback(database, self.role_id)
             if self.server.depot is not None:
@@ -8746,7 +8747,7 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.IntegrityError: The validated stack could not be removed.
         """
-        if (guid := stack_request_guid(payload)) is None:
+        if self.server.world.settings.game.discard == "deny" or (guid := stack_request_guid(payload)) is None:
             return
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
@@ -8939,6 +8940,7 @@ class GameHandler(BaseRequestHandler):
                     obj_id,
                     kitbag_items=self.server.kitbag_items,
                     positions=positions,
+                    now=self.server.world.clock(),
                 )
         if pickup is None:
             self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, 1))
@@ -12734,6 +12736,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.test_guild_auction_membership_24h = test_guild_auction_membership_24h
         self.market = parse_market_lab(market, self.bag, silver_per_ingot=ingot_rate)
         self.last_market_review = None
+        self.last_ground_review = None
+        self.timed_ground_items = False
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         if mail is None and (self.market is not None or self.auction is not None):
             mail = []
@@ -12791,7 +12795,9 @@ class GlobalGameServer(ThreadingTCPServer):
             or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))
         ):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
-        self.practice, self.practice_xiu_zhen = global_practice.parse_profile(practice)
+        self.practice, self.practice_xiu_zhen = global_practice.parse_profile(
+            practice, breakthrough_bonus=world.settings.game.breakthrough_bonus
+        )
         self.practice_cleared_scenes = {}
         if self.practice_xiu_zhen is not None and (scenes := practice["xiu_zhen"].get("cleared_scenes")):
             self.practice_cleared_scenes[self.practice_xiu_zhen[0]] = global_practice.cleared_scene_snapshot(scenes)
@@ -13472,6 +13478,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
                 initialize_ground_drops(database)
+                self.timed_ground_items = self.world.settings.game.ground_seconds is not None or bool(
+                    database.execute(
+                        "SELECT 1 FROM global_ground_drops WHERE expires_at IS NOT NULL LIMIT 1"
+                    ).fetchone()
+                )
                 database.execute(EQUIPMENT_SCHEMA)
                 database.execute(EQUIPPED_CONTAINER_SCHEMA)
                 if self.bag.refinement is not None:
@@ -14412,7 +14423,7 @@ class GlobalGameServer(ThreadingTCPServer):
             now = self.world.clock()
             if offer.wait_until <= now:
                 return False
-            offer.shown_until = now + global_party.INVITE_SECONDS
+            offer.shown_until = now + (self.world.settings.game.invite_seconds or global_party.INVITE_SECONDS)
             return True
 
     def invite_to_team(self, inviter_id, invitee_id, peers):
@@ -15238,6 +15249,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     self.settle_market_deals(current_second)
                 except sqlite3.Error as error:
                     record("market_review_failed", error=str(error))
+        if self.timed_ground_items:
+            ground_now = self.world.clock()
+            if int(ground_now) != self.last_ground_review:
+                self.last_ground_review = int(ground_now)
+                try:
+                    self.advance_ground_drops(ground_now)
+                except sqlite3.Error as error:
+                    record("ground_review_failed", error=str(error))
         global_guild_signup.expire(self)
         if self.phoenix_readiness is not None:
             self.phoenix_readiness.advance(self)
@@ -15305,6 +15324,44 @@ class GlobalGameServer(ThreadingTCPServer):
                     handler.stop_scene_updates()
                 except OSError:
                     pass
+
+    def ground_deadline(self):
+        """Determine the lifetime of a newly created ground object.
+
+        Returns:
+            Absolute world time or None for persistent drops.
+        """
+        lifetime = self.world.settings.game.ground_seconds
+        return None if lifetime is None else self.world.clock() + lifetime
+
+    def advance_ground_drops(self, now):
+        """Remove expired drops and notify current observers after commit.
+
+        Args:
+            now: World clock in seconds.
+        """
+        with closing(self.world.connect()) as database, database:
+            expired = expire_ground_drops(database, now)
+        if not expired:
+            return
+        rooms = set()
+        with self.connections_lock:
+            peers = {peer.role_id: peer for peer in self.connections if peer.scene_acknowledged}
+        for obj_id, owner, party_id, scene_class, instance in expired:
+            if party_id is not None:
+                rooms.add((scene_class, instance))
+            elif (peer := peers.get(owner)) is not None:
+                try:
+                    with peer.send_lock:
+                        if (
+                            peer.role_id == owner
+                            and peer.scene_acknowledged
+                            and (peer.scene.class_id, peer.scene.instance) == (scene_class, instance)
+                        ):
+                            peer.write_reply(DELETE_OBJECT, integer(1, obj_id), expected_player=peer.scene_player)
+                except OSError:
+                    pass
+        self.refresh_shared_rooms(rooms)
 
     def advance_shared_respawns(self):
         """Advance shared corpse removals and respawns before notifying observers."""
@@ -16020,6 +16077,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             reward.quantity,
                             actor.position,
                             party_id=party_id,
+                            expires_at=self.ground_deadline(),
                         )
                         if drop is None:
                             raise sqlite3.IntegrityError("Could not allocate a victory drop object ID")
@@ -17931,7 +17989,15 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                     party_id = membership["id"]
                 drop = place_ground_drop(
-                    database, role_id, scene, item_id, item.pickup_bound, quantity, drop_position, party_id=party_id
+                    database,
+                    role_id,
+                    scene,
+                    item_id,
+                    item.pickup_bound,
+                    quantity,
+                    drop_position,
+                    party_id=party_id,
+                    expires_at=self.ground_deadline(),
                 )
                 if drop is None:
                     return None

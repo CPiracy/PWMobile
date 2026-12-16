@@ -46,8 +46,19 @@ allow_registration = false
 ### game.toml
 
 World time determines the day boundary. Weekdays use 1 for Monday through
-7 for Sunday. Chat costs are energy units. The breakthrough bonus is a
-fraction. Discard policies are `deny`, `drop` and `destroy`.
+7 for Sunday. Chat costs are energy units. An explicit `invite_seconds` sets
+the HTTP invitation lifetime and the response window for a displayed team
+invitation. Without it, each protocol keeps its original timing.
+
+`breakthrough_bonus` adds a fraction of success per pill in steps of 0.01
+from 0.01 to 1.0. `discard = "deny"` prevents disposal. `"destroy"` removes
+only stacks marked as discardable. Placing existing stacks on the ground
+is unsupported.
+
+`ground_seconds` sets the lifetime for newly spawned personal and party
+drops. A partial pickup keeps the original deadline. Existing drops keep
+their saved deadlines across restarts. The CLI rejects
+`pickup_protection_seconds` until public pickup is supported.
 
 ```toml
 [game]
@@ -59,7 +70,6 @@ invite_seconds = 60
 breakthrough_bonus = 1.0
 discard = "deny"
 ground_seconds = 300
-pickup_protection_seconds = 30
 ```
 
 ### economy.toml

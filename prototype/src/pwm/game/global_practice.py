@@ -659,7 +659,7 @@ def pill_rules(rules, items, reserved):
     return pills
 
 
-def parse_nodes(config):
+def parse_nodes(config, *, breakthrough_bonus=None):
     """Index the Practice nodes and validate their prerequisite graph.
 
     A single object keeps the existing one-node configuration working.
@@ -667,6 +667,7 @@ def parse_nodes(config):
 
     Args:
         config: Single node object, nonempty list of nodes, or None.
+        breakthrough_bonus: Optional fraction of success added by one pill.
     Returns:
         Configured nodes keyed by their unique wire IDs.
     Raises:
@@ -707,6 +708,8 @@ def parse_nodes(config):
         rules = []
         for rule in node.breakthroughs:
             required = tuple((key, nodes[key].max_rank) for key in sorted(rule.required_nodes))
+            if rule.pill_id is not None and breakthrough_bonus is not None:
+                rule = replace(rule, chance_per_pill=round(100 * breakthrough_bonus))
             previous = replace(rule, required_ranks=required, previous=previous)
             rules.append(previous)
         nodes[node_id] = replace(node, breakthroughs=tuple(rules))
@@ -715,19 +718,20 @@ def parse_nodes(config):
     return nodes
 
 
-def parse_profile(config):
+def parse_profile(config, *, breakthrough_bonus=None):
     """Parse Practice nodes and validate their role-scoped XiuZhen display settings.
 
     Args:
         config: Legacy node object/list, or an object with ``xiu_zhen`` and
             ``nodes`` keys. The role ID is required for the latter format.
+        breakthrough_bonus: Optional fraction of success added by one pill.
     Returns:
         A pair of the indexed nodes and an optional ``(role_id, level)``.
     Raises:
         ValueError: The profile envelope or its role-scoped level is invalid.
     """
     if not isinstance(config, dict) or "xiu_zhen" not in config:
-        return parse_nodes(config), None
+        return parse_nodes(config, breakthrough_bonus=breakthrough_bonus), None
     if config.keys() != {"xiu_zhen", "nodes"}:
         raise ValueError("Invalid Practice profile envelope")
     xiu_zhen = config["xiu_zhen"]
@@ -741,7 +745,8 @@ def parse_profile(config):
     scenes = xiu_zhen.get("cleared_scenes", [])
     if not isinstance(scenes, list) or not all(map(positive_item_integer, scenes)) or len(set(scenes)) != len(scenes):
         raise ValueError("Expected distinct positive scene IDs in XiuZhen cleared_scenes")
-    return parse_nodes(config["nodes"]), (xiu_zhen["role_id"], xiu_zhen["level"])
+    nodes = parse_nodes(config["nodes"], breakthrough_bonus=breakthrough_bonus)
+    return nodes, (xiu_zhen["role_id"], xiu_zhen["level"])
 
 
 def cleared_scene_snapshot(scene_ids):

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import dist
 from random import choice
 from sqlite3 import IntegrityError
+from time import time
 
 from pwm.game.global_inventory import add_items, load_bag, positive_item_integer, store_items
 from pwm.protocol.global_wire import integer, real, scalar_fields
@@ -26,7 +27,8 @@ GROUND_DROP_SCHEMA = """
         quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
         x REAL NOT NULL,
         y REAL NOT NULL,
-        z REAL NOT NULL
+        z REAL NOT NULL,
+        expires_at REAL
     )
 """
 
@@ -40,6 +42,7 @@ class GroundDrop:
     quantity: int
     position: tuple[float, float, float]
     party_id: int | None = None
+    expires_at: float | None = None
 
     def packet(self):
         return (
@@ -65,12 +68,43 @@ def pickup_object_id(payload):
 
 
 def initialize_ground_drops(database):
-    """Keep old ground items personal when enabling the party scope column."""
+    """Preserve old objects without changing their scope or assigning deadlines.
+
+    Args:
+        database: World database during schema initialization.
+    """
     database.execute(GROUND_DROP_SCHEMA)
-    if not any(row[1] == "party_id" for row in database.execute("PRAGMA table_info(global_ground_drops)")):
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_ground_drops)")}
+    if "party_id" not in columns:
         database.execute(
             "ALTER TABLE global_ground_drops ADD COLUMN party_id INTEGER REFERENCES parties (id) ON DELETE CASCADE"
         )
+    if "expires_at" not in columns:
+        database.execute("ALTER TABLE global_ground_drops ADD COLUMN expires_at REAL")
+    database.execute(
+        "CREATE INDEX IF NOT EXISTS global_ground_deadlines ON global_ground_drops (expires_at) WHERE expires_at IS NOT NULL"
+    )
+
+
+def expire_ground_drops(database, now):
+    """Remove expired objects and report their visible recipients.
+
+    Args:
+        database: World connection.
+        now: Current time in the world.
+
+    Returns:
+        Object, owner, party and room identifiers for each removed drop.
+    """
+    if not database.execute("SELECT 1 FROM global_ground_drops WHERE expires_at <= ? LIMIT 1", (now,)).fetchone():
+        return []
+    return database.execute(
+        """
+        DELETE FROM global_ground_drops WHERE expires_at <= ?
+        RETURNING obj_id, character_id, party_id, scene_class, scene_instance
+        """,
+        (now,),
+    ).fetchall()
 
 
 def initialize_contributions(database):
@@ -165,14 +199,27 @@ def record_contribution(
     return tuple(winner)
 
 
-def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False):
-    """Read private drops or the current party's drops for this recipient."""
+def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False, now=None):
+    """Read unexpired objects available to this recipient.
+
+    Args:
+        database: World connection.
+        role_id: Current role.
+        scene: Active scene.
+        obj_id: Optional object filter.
+        party: Select party drops instead of personal drops.
+        now: World clock, defaulting to Unix time.
+
+    Returns:
+        Visible objects ordered by object ID.
+    """
     rows = database.execute(
         """
-        SELECT obj_id, item_id, bound, quantity, x, y, z, party_id
+        SELECT obj_id, item_id, bound, quantity, x, y, z, party_id, expires_at
         FROM global_ground_drops
         WHERE scene_class = :scene_class AND scene_instance = :scene_instance
             AND (:obj_id IS NULL OR obj_id = :obj_id)
+            AND (expires_at IS NULL OR expires_at > :now)
             AND ((NOT :party AND party_id IS NULL AND character_id = :role_id)
                  OR (:party AND party_id = (SELECT party_id FROM party_members WHERE character_id = :role_id)))
         ORDER BY obj_id
@@ -182,13 +229,14 @@ def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False):
             "scene_instance": scene.instance,
             "obj_id": obj_id,
             "party": party,
+            "now": time() if now is None else now,
             "role_id": role_id,
         },
     )
-    return [GroundDrop(row[0], role_id, row[1], bool(row[2]), row[3], tuple(row[4:7]), row[7]) for row in rows]
+    return [GroundDrop(row[0], role_id, row[1], bool(row[2]), row[3], tuple(row[4:7]), row[7], row[8]) for row in rows]
 
 
-def place_ground_drop(database, role_id, scene, item_id, bound, quantity, position, *, party_id=None):
+def place_ground_drop(database, role_id, scene, item_id, bound, quantity, position, *, party_id=None, expires_at=None):
     """Persist one personal or party drop in the caller's transaction.
 
     Args:
@@ -200,6 +248,7 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
         quantity: Number of items in the drop.
         position: Drop coordinates in the scene.
         party_id: Party whose current members can claim the shared drop.
+        expires_at: Optional absolute deadline in world time.
 
     Returns:
         The saved drop, or None if no positive object ID is available.
@@ -219,14 +268,14 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
     saved = database.execute(
         """
         INSERT INTO global_ground_drops (obj_id, character_id, party_id, scene_class, scene_instance,
-                                         item_id, bound, quantity, x, y, z)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                         item_id, bound, quantity, x, y, z, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
-        (obj_id, role_id, party_id, scene.class_id, scene.instance, item_id, bound, quantity, *position),
+        (obj_id, role_id, party_id, scene.class_id, scene.instance, item_id, bound, quantity, *position, expires_at),
     )
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the ground drop")
-    return GroundDrop(obj_id, role_id, item_id, bound, quantity, position, party_id)
+    return GroundDrop(obj_id, role_id, item_id, bound, quantity, position, party_id, expires_at)
 
 
 def select_recipient(database, drop, positions):
@@ -252,7 +301,9 @@ def select_recipient(database, drop, positions):
     return choice(eligible) if eligible else None
 
 
-def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, kitbag_items=None, positions=None):
+def claim_ground_drop(
+    database, role_id, scene, position, profile, obj_id, *, kitbag_items=None, positions=None, now=None
+):
     """Move a nearby eligible drop into the selected recipient's inventory.
 
     Assign a complete drop to Knapsack when it fits, then try the Bag.
@@ -268,6 +319,7 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
         obj_id: Scene object identifier of the drop.
         kitbag_items: Optional set of item IDs eligible for Knapsack.
         positions: Current room positions for a party draw, or None for free pickup.
+        now: World clock at pickup, defaulting to Unix time.
 
     Returns:
         The recipient, changed slots, whether they belong to Knapsack and whether the
@@ -277,9 +329,9 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
     Raises:
         IntegrityError: A stack, remainder or source change failed.
     """
-    drops = load_ground_drops(database, role_id, scene, obj_id=obj_id)
+    drops = load_ground_drops(database, role_id, scene, obj_id=obj_id, now=now)
     if not drops and scene.party_ground_loot:
-        drops = load_ground_drops(database, role_id, scene, obj_id=obj_id, party=True)
+        drops = load_ground_drops(database, role_id, scene, obj_id=obj_id, party=True, now=now)
     if not drops:
         return None
     drop = drops[0]
@@ -314,7 +366,9 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
             return None
         slots, excess = result if result is not None else ({}, drop.quantity)
         if excess:
-            remainder = place_ground_drop(database, role_id, scene, drop.item_id, drop.bound, excess, position)
+            remainder = place_ground_drop(
+                database, role_id, scene, drop.item_id, drop.bound, excess, position, expires_at=drop.expires_at
+            )
             if remainder is None:
                 raise IntegrityError("Could not reserve the undelivered quantity")
     removed = database.execute("DELETE FROM global_ground_drops WHERE obj_id = ?", (obj_id,))

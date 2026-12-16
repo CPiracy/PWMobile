@@ -53,10 +53,10 @@ class Game(Model):
     week_start: Annotated[int, Field(ge=1, le=7)] | None = None
     world_energy: NonNegativeInt | None = None
     private_energy: NonNegativeInt | None = None
-    invite_seconds: PositiveInt | None = None
-    breakthrough_bonus: Probability | None = None
-    discard: Literal["deny", "destroy", "drop"] | None = None
-    ground_seconds: PositiveInt | None = None
+    invite_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
+    breakthrough_bonus: Annotated[float, Field(gt=0, le=1, multiple_of=0.01)] | None = None
+    discard: Literal["deny", "destroy"] | None = None
+    ground_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
     pickup_protection_seconds: NonNegativeInt | None = None
 
 

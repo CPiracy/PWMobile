@@ -1687,7 +1687,9 @@ class WorldHandler(BaseHTTPRequestHandler):
                 elif body is not None:
                     if action == "leave":
                         campaign.refresh(database, character_id, now)
-                    party.apply(database, character_id, body, now)
+                    party.apply(
+                        database, character_id, body, now, invite_seconds=self.server.settings.game.invite_seconds
+                    )
                     if action == "leave":
                         campaign.refresh(database, character_id, now)
                 state = party.snapshot(database, character_id, now)

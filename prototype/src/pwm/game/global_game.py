@@ -22,6 +22,7 @@ from google.protobuf.message import Message
 
 from pwm.config.craft import complete_craft
 from pwm.db import friends as friend_store
+from pwm.db import ground_items as ground_store
 from pwm.db import partners as partner_store
 from pwm.db import roles as role_store
 from pwm.db.inventory import load_receipt, save_receipt
@@ -13341,10 +13342,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
                 initialize_ground_drops(database)
-                self.timed_ground_items = self.world.settings.game.ground_seconds is not None or bool(
-                    database.execute(
-                        "SELECT 1 FROM global_ground_drops WHERE expires_at IS NOT NULL LIMIT 1"
-                    ).fetchone()
+                self.timed_ground_items = (
+                    self.world.settings.game.ground_seconds is not None or ground_store.has_expiration(database)
                 )
                 database.execute(EQUIPMENT_SCHEMA)
                 database.execute(EQUIPPED_CONTAINER_SCHEMA)

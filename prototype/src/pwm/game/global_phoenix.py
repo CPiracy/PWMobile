@@ -43,11 +43,19 @@ def solo_range(payload):
 
 
 def _solo_candidates(database, peers, role_id, queue, bounds, now):
-    """Select eligible peers in arrival order, with at most one role per account."""
+    """Select distinct accounts in arrival order for the configured roster.
+
+    Returns:
+        The other members of a complete group, an empty list while waiting,
+        or None if the requesting player cannot join this queue.
+    """
     handler, player = peers[role_id]
     low, high = bounds
+    required = player.scene.phoenix_admission_roles
 
     def eligible(role):
+        if required and role not in required:
+            return False
         if role not in peers or peers[role][0].role_selection_pending or peers[role][1].room != player.room:
             return False
         row = database.execute("SELECT level FROM global_role_stats WHERE character_id = ?", (role,)).fetchone()
@@ -67,9 +75,9 @@ def _solo_candidates(database, peers, role_id, queue, bounds, now):
         ):
             roster.append(role)
             accounts.add(candidate.account_id)
-            if len(roster) == MIN_MEMBERS - 1:
-                break
-    return roster
+            if len(roster) + 1 == (len(required) or MIN_MEMBERS):
+                return roster
+    return []
 
 
 def match_solo(server, peers, role_id, payload):
@@ -96,7 +104,7 @@ def match_solo(server, peers, role_id, payload):
         if prior is None or prior.expires_at <= now or prior.level_range != bounds:
             queue.pop(role_id, None)
             queue[role_id] = entry
-        if len(roster) < MIN_MEMBERS - 1:
+        if not roster:
             body = integer(1, 1) + integer(2, global_party.PHOENIX_VALE_TARGET) + integer(3, DESTINATION)
             updates = [(role_id, global_party.AUTO_TEAM_RESULT, body)]
         else:

@@ -36486,11 +36486,24 @@ class GlobalGameTest(unittest.TestCase):
         """Use the native solo queue before the shared readiness and admission checks."""
         self.check_phoenix_admission(3, automatch=True)
 
-    def check_phoenix_admission(self, size, *, automatch=False):
+    def test_phoenix_automatch_waits_for_six_when_admission_requires_six(self):
+        """Keep five eligible players waiting until the full party can enter."""
+        self.check_phoenix_admission(6, automatch=True)
+
+    def test_phoenix_universal_slot_accepts_an_invited_player_of_another_profession(self):
+        """Change only the last profession in the invited group."""
+        self.check_phoenix_admission(3, last_profession=4)
+
+    def test_phoenix_universal_slot_matches_a_player_of_another_profession(self):
+        """Change only the last profession in the automatic group."""
+        self.check_phoenix_admission(3, automatch=True, last_profession=4)
+
+    def check_phoenix_admission(self, size, *, automatch=False, last_profession=1):
         """Check the last invited role before readiness and again before committing the roster.
 
         Args:
             size: Number of participants, excluding the independent observer.
+            last_profession: Profession of the final participant in a universal slot.
             automatch: Form the party through solo matchmaking instead of invitations.
         """
         outsider = size + 1
@@ -36534,8 +36547,8 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(1)
                 self.assertEqual(until(client, 2), [])
 
-        def verify_unsupported_copy(scene_class, members):
-            """Keep requests for other copy classes out of the Phoenix admission path."""
+        def verify_rejected_entry(scene_class, members):
+            """Reject incomplete rosters and unrelated destinations without moving anyone."""
             leader.send(10426, integer(1, scene_class) + integer(2, 1))
             barrier()
             self.assertFalse(game.phoenix_readiness.attempts)
@@ -36565,7 +36578,7 @@ class GlobalGameTest(unittest.TestCase):
                 extra_scenes=(copy,),
                 game_factory=factory,
                 accounts=accounts,
-                starting_stats=LAB_STARTING_STATS,
+                starting_stats=EARLY_CONQUEST_STARTING_STATS,
                 combat=combat,
                 bag=bag,
             ) as (web, game),
@@ -36576,7 +36589,8 @@ class GlobalGameTest(unittest.TestCase):
             clients = []
             tokens = {}
             for index, (account_id, key) in enumerate(accounts.items(), start=1):
-                role = game.create_role(account_id, "Valley" + chr(64 + index), {2: 0, 3: 1}, ())["id"]
+                profession = last_profession if index == size else 1
+                role = game.create_role(account_id, "Valley" + chr(64 + index), {2: 0, 3: profession}, ())["id"]
                 self.assertEqual(role, index)
                 tokens[role], ticket = self.ticket(web, key)
                 client = stack.enter_context(self.connect(game, ticket))
@@ -36603,27 +36617,31 @@ class GlobalGameTest(unittest.TestCase):
                     + integer(9, 0)
                 )
                 set_level(14)
-                clients[2].send(10628, search)
+                clients[size - 1].send(10628, search)
                 leader.send(10628, search + integer(9, 0))
                 barrier()
                 self.assertEqual(web.matchmaking_queue, {})
                 set_level(59)
-                for client in (leader, leader, clients[1]):
+                clients[-1].send(10628, search)
+                barrier()
+                self.assertEqual(web.matchmaking_queue, {})
+                for client in (leader, *clients[: size - 1]):
                     client.send(10628, search)
                     self.assertEqual(dict(until(client, 11938)), {1: 1, 2: 1, 3: 43})
                     now += 1
+                self.assertEqual(list(web.matchmaking_queue), list(roster[:-1]))
                 self.assertEqual(web.matchmaking_queue[1].expires_at, 1060)
                 with closing(web.connect()) as database:
                     database.execute("""
                         CREATE TRIGGER skip_vale_target BEFORE INSERT ON global_party_targets
                         BEGIN SELECT RAISE(IGNORE); END
                     """)
-                    clients[2].send(10628, search)
+                    clients[size - 1].send(10628, search)
                     barrier()
-                    self.assertEqual(list(web.matchmaking_queue), [1, 2])
+                    self.assertEqual(list(web.matchmaking_queue), list(roster[:-1]))
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 0)
                     database.execute("DROP TRIGGER skip_vale_target")
-                clients[2].send(10628, search)
+                clients[size - 1].send(10628, search)
                 for peer in clients[:size]:
                     members = [value for field, value in until(peer, 11665) if field == 5]
                     self.assertEqual(members, list(roster))
@@ -36637,13 +36655,15 @@ class GlobalGameTest(unittest.TestCase):
                     for peer in clients[:role]:
                         members = [value for field, value in until(peer, 11665) if field == 5]
                         self.assertEqual(members, list(roster[:role]))
+                    if role == size - 1:
+                        verify_rejected_entry(43, list(roster[:role]))
                     if role in (2, 3):
-                        verify_unsupported_copy(5, list(roster[:role]))
+                        verify_rejected_entry(5, list(roster[:role]))
                     if role == 5:
-                        verify_unsupported_copy(170, list(roster[:role]))
+                        verify_rejected_entry(170, list(roster[:role]))
             if size == 6:
                 leader.send(11649, integer(1, outsider))
-                verify_unsupported_copy(170, list(roster))
+                verify_rejected_entry(170, list(roster))
             with closing(web.connect()) as database, database:
                 database.execute("UPDATE global_role_stats SET level = 15")
             set_level(14)

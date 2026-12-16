@@ -2,8 +2,12 @@
 
 from dataclasses import dataclass
 from math import dist
-from sqlite3 import IntegrityError
 
+from pwm.db import inventory, shop
+from pwm.db.shop import ACCOUNT_DAILY_PURCHASE_SCHEMA as ACCOUNT_DAILY_PURCHASE_SCHEMA
+from pwm.db.shop import BUYBACK_CAPACITY
+from pwm.db.shop import BUYBACK_SCHEMA as BUYBACK_SCHEMA
+from pwm.db.shop import DAILY_PURCHASE_SCHEMA as DAILY_PURCHASE_SCHEMA
 from pwm.db.wallet import WALLET_SCHEMA, exceeds_limit, save_wallet_balance, wallet_balance
 from pwm.game.global_inventory import BACKPACK, Stack, add_items, load_bag, positive_item_integer
 from pwm.game.global_world_time import DAY_SECONDS, world_day, world_week_start
@@ -20,7 +24,6 @@ _REQUESTS = {
     EXCHANGE_BUY: message_type("ExchangeBuy"),
 }
 BUYBACK_PACK = 2
-BUYBACK_CAPACITY = 8
 MAX_BALANCE = 2**63 - 1
 MAX_PURCHASE_QUANTITY = 999
 SILVER_COIN = 0
@@ -52,38 +55,6 @@ CURRENCY_BALANCE_LIMITS = dict.fromkeys(
 )
 CURRENCY_IDS = {str(currency) for currency in range(GLORY_COIN + 1)}
 OFFER_INDICES = {str(index) for index in range(80)}
-BUYBACK_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_shop_buyback (
-        sale_id INTEGER PRIMARY KEY,
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 7),
-        guid INTEGER NOT NULL UNIQUE,
-        item_id INTEGER NOT NULL,
-        bound INTEGER NOT NULL,
-        quantity INTEGER NOT NULL,
-        UNIQUE (character_id, slot)
-    )
-"""
-DAILY_PURCHASE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_shop_daily_purchases (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        shop_id INTEGER NOT NULL,
-        offer_index INTEGER NOT NULL,
-        utc_day INTEGER NOT NULL,
-        purchased INTEGER NOT NULL CHECK (purchased > 0),
-        PRIMARY KEY (character_id, shop_id, offer_index, utc_day)
-    )
-"""
-ACCOUNT_DAILY_PURCHASE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_shop_account_daily_purchases (
-        account_id TEXT NOT NULL,
-        shop_id INTEGER NOT NULL,
-        offer_index INTEGER NOT NULL,
-        utc_day INTEGER NOT NULL,
-        purchased INTEGER NOT NULL CHECK (purchased > 0),
-        PRIMARY KEY (account_id, shop_id, offer_index, utc_day)
-    )
-"""
 
 
 def initialize_wallet(database, starting_balances):
@@ -105,13 +76,7 @@ def initialize_wallet(database, starting_balances):
 def load_buyback(database, role_id):
     return {
         slot: Stack(item_id, guid, bool(bound), quantity)
-        for slot, item_id, guid, bound, quantity in database.execute(
-            """
-                SELECT slot, item_id, guid, bound, quantity FROM global_shop_buyback
-                WHERE character_id = ? ORDER BY sale_id
-            """,
-            (role_id,),
-        )
+        for slot, item_id, guid, bound, quantity in shop.history(database, role_id)
     }
 
 
@@ -204,21 +169,11 @@ class Shop:
         if balance < 0:
             return None
         if offer.daily_limit is not None:
-            if offer.daily_limit_scope == "account":
-                table, owner_column, owner_id = "global_shop_account_daily_purchases", "account_id", account_id
-            else:
-                table, owner_column, owner_id = "global_shop_daily_purchases", "character_id", role_id
+            shared = offer.daily_limit_scope == "account"
             now = clock()
             day = world_week_start(now, date_key=True) // DAY_SECONDS if offer.period == "week" else world_day(now)
-            purchase_key = owner_id, shop_id, offer_index, day
-            row = database.execute(
-                f"""
-                SELECT purchased FROM {table}
-                WHERE {owner_column} = ? AND shop_id = ? AND offer_index = ? AND utc_day = ?
-            """,
-                purchase_key,
-            ).fetchone()
-            purchased = (row[0] if row is not None else 0) + count
+            counter = shop.Counter(account_id if shared else role_id, shop_id, offer_index, day, account=shared)
+            purchased = counter.current(database) + count
             if purchased > offer.daily_limit:
                 return None
         slots = add_items(database, role_id, bag, offer.item_id, count * offer.quantity)
@@ -226,29 +181,14 @@ class Shop:
             return None
         save_wallet_balance(database, role_id, currency, balance)
         if offer.daily_limit is not None:
-            saved = database.execute(
-                f"""
-                INSERT INTO {table} ({owner_column}, shop_id, offer_index, utc_day, purchased)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT ({owner_column}, shop_id, offer_index, utc_day)
-                DO UPDATE SET purchased = excluded.purchased
-            """,
-                (*purchase_key, purchased),
-            )
-            if saved.rowcount != 1:
-                raise IntegrityError("Could not save the shop purchase count")
+            counter.save(database, purchased)
         return Trade(slots, currency, balance)
 
     def sell(self, database, role_id, pack, guid):
         """Sell a whole owned backpack stack within the caller's transaction."""
         if pack != BACKPACK or not 0 < guid <= MAX_BALANCE:
             return None
-        row = database.execute(
-            """
-            SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
-        """,
-            (role_id, guid),
-        ).fetchone()
+        row = inventory.owned_stack(database, role_id, guid)
         if row is None:
             return None
         slot, item_id, bound, quantity = row
@@ -263,9 +203,7 @@ class Shop:
         updates = None
         if self.buyback and positive_item_integer(payment):
             updates = self.record_sale(database, role_id, Stack(item_id, guid, bool(bound), quantity))
-        removed = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, guid))
-        if removed.rowcount != 1:
-            raise IntegrityError("Could not remove the sold item")
+        inventory.set_quantity(database, role_id, guid, 0)
         save_wallet_balance(database, role_id, currency, balance)
         return Trade({slot: None}, currency, balance, updates)
 
@@ -279,27 +217,12 @@ class Shop:
         history = load_buyback(database, role_id)
         if len(history) == BUYBACK_CAPACITY:
             oldest = history.pop(next(iter(history)))
-            if database.execute("DELETE FROM global_shop_buyback WHERE guid = ?", (oldest.guid,)).rowcount != 1:
-                raise IntegrityError("Could not evict the oldest sale")
+            shop.remove_sale(database, role_id, oldest.guid)
         last = BUYBACK_CAPACITY - 1
         moves = list(zip(history, range(last - len(history), last), strict=True))
-        shifts = [(dst, role_id, src) for src, dst in moves if dst < src]
-        shifts.extend((dst, role_id, src) for src, dst in reversed(moves) if dst > src)
-        moved = database.executemany(
-            "UPDATE global_shop_buyback SET slot = ? WHERE character_id = ? AND slot = ?",
-            shifts,
-        )
-        if moved.rowcount != len(shifts):
-            raise IntegrityError("Could not compact the buyback history")
-        inserted = database.execute(
-            """
-            INSERT INTO global_shop_buyback (character_id, slot, guid, item_id, bound, quantity)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """,
-            (role_id, last, stack.guid, stack.item_id, stack.bound, stack.quantity),
-        )
-        if inserted.rowcount != 1:
-            raise IntegrityError("Could not record the sold item")
+        shifts = [(src, dst) for src, dst in moves if dst < src]
+        shifts.extend((src, dst) for src, dst in reversed(moves) if dst > src)
+        shop.record_sale(database, role_id, shifts, stack)
         updates = dict.fromkeys(range(BUYBACK_CAPACITY))
         updates.update(enumerate(history.values(), last - len(history)))
         updates[last] = stack
@@ -309,12 +232,7 @@ class Shop:
         """Restore the sold stack and debit its resale value within the caller's transaction."""
         if not self.buyback or shop_id not in self.catalogs or not 0 < guid <= MAX_BALANCE:
             return None
-        row = database.execute(
-            """
-            SELECT slot, item_id, bound, quantity FROM global_shop_buyback WHERE character_id = ? AND guid = ?
-        """,
-            (role_id, guid),
-        ).fetchone()
+        row = shop.sold_stack(database, role_id, guid)
         if row is None:
             return None
         buyback_slot, item_id, bound, quantity = row
@@ -328,17 +246,8 @@ class Shop:
         slot = next((index for index in range(bag.slots) if index not in occupied), None)
         if balance < 0 or slot is None:
             return None
-        inserted = database.execute(
-            """
-            INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, ?, ?, ?)
-        """,
-            (guid, role_id, slot, item_id, bound, quantity),
-        )
-        removed = database.execute(
-            "DELETE FROM global_shop_buyback WHERE character_id = ? AND guid = ?", (role_id, guid)
-        )
-        if inserted.rowcount != 1 or removed.rowcount != 1:
-            raise IntegrityError("Could not return the repurchased item")
+        inventory.insert_stack(database, role_id, slot, item_id, bound, quantity, guid=guid)
+        shop.remove_sale(database, role_id, guid)
         save_wallet_balance(database, role_id, currency, balance)
         return Trade({slot: Stack(item_id, guid, bool(bound), quantity)}, currency, balance, {buyback_slot: None})
 

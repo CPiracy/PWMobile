@@ -24,6 +24,7 @@ from pwm.config.craft import complete_craft
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
+from pwm.db.shop import clear_buyback
 from pwm.events import record
 from pwm.game import (
     global_abyssal,
@@ -10639,8 +10640,8 @@ class GameHandler(BaseRequestHandler):
         if self.role_id is not None and self.role_id != role_id:
             self.server.clear_world_chat_links_for_handler(self)
         if self.server.shop is not None and self.server.shop.buyback:
-            with closing(self.server.world.connect()) as database, database:
-                database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
+            with self.server.world.transaction(write=True) as database:
+                clear_buyback(database, role_id)
         with self.send_lock:
             self.role_selection_pending = True
         if self.friend_presence_role != role_id:

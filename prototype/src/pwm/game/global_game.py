@@ -2468,10 +2468,13 @@ def attribute_values(role, fields):
     return {field: role[name] for field, name in fields if role[name] is not None}
 
 
-def encode_attributes(values):
-    return b"".join(
-        real(field, value) if isinstance(value, float) else integer(field, value) for field, value in values.items()
-    )
+def encode_attributes(values, *, message=SYNC_ATTRIBUTES):
+    """Encode the attribute projection using the client field types."""
+    fields = {f"f{tag}": value for tag, value in values.items()}
+    packet = command_type(message)
+    if message == SELF_ROLE_VIEW:
+        return packet(f1=fields).SerializeToString()
+    return packet(**fields).SerializeToString()
 
 
 def npc_message(npc, *, hp=None, max_hp=None, name=None, owner_id=None):
@@ -3226,7 +3229,10 @@ class GameHandler(BaseRequestHandler):
                                 continue
                             if duel_health.before is None:
                                 field = 2 if message == SYNC_ATTRIBUTES else global_duels.VISIBLE_HP_FIELD
-                                frame = message, integer(1, duel_health.role_id) + integer(field, role["hp"])
+                                frame = (
+                                    message,
+                                    encode_attributes({1: duel_health.role_id, field: role["hp"]}, message=message),
+                                )
                             elif role["hp"] != duel_health.before:
                                 continue
                         self.write_wire_frame(*frame)
@@ -5789,7 +5795,7 @@ class GameHandler(BaseRequestHandler):
             self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
         for npc, hp, _, _ in impacts:
             if hp == 0 and npc.server_id not in shared:
-                self.reply(BROADCAST_ATTRIBUTES, integer(1, npc.server_id) + integer(6, 1))
+                self.reply(BROADCAST_ATTRIBUTES, command_type(BROADCAST_ATTRIBUTES)(f1=npc.server_id, f6=1))
                 self.reply(DELETE_OBJECT, integer(1, npc.server_id))
         for mission_id, mission_count, stage in progress:
             if mission_count is not None:
@@ -5820,9 +5826,9 @@ class GameHandler(BaseRequestHandler):
             if attributes:
                 peer.write_reply(SYNC_ATTRIBUTES, encode_attributes(attributes), expected_player=player)
             if advanced:
-                level = integer(1, updated["id"]) + integer(20, updated["level"])
+                level = command_type(BROADCAST_ATTRIBUTES)(f1=updated["id"], f20=updated["level"]).SerializeToString()
                 peer.write_reply(BROADCAST_ATTRIBUTES, level, expected_player=player)
-            peer.write_reply(GET_EXPERIENCE, integer(1, gained), expected_player=player)
+            peer.write_reply(GET_EXPERIENCE, command_type(GET_EXPERIENCE)(f1=gained), expected_player=player)
         if buff_start_ms is not None:
             self.sync_practice_counter_buff(buff_start_ms)
         if (admission := self.server.practice_scoring.get(self.scene.class_id)) is not None and any(
@@ -6025,7 +6031,7 @@ class GameHandler(BaseRequestHandler):
                 fields = {2: levels[HERB_GATHERING], 4: levels[COOKING], 8: gathered, 9: made}
                 if levels[PRODUCT_DRUG] or profile.recipe.skill_type == PRODUCT_DRUG:
                     fields[3] = levels[PRODUCT_DRUG]
-                self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields))
+                self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields, message=LIFE_SKILL_LEVELS))
             if self.scene.class_id == source.scene_class and source_available(
                 database, source, self.scene.instance, self.server.world.clock()
             ):
@@ -6136,7 +6142,10 @@ class GameHandler(BaseRequestHandler):
                 silver=silver,
             )
             self.publish_wallet({SILVER_COIN: silver})
-            self.reply(LIFE_SKILL_LEVEL_UP_RESULT, encode_attributes({1: skill, 2: level, 3: contribution}))
+            self.reply(
+                LIFE_SKILL_LEVEL_UP_RESULT,
+                command_type(LIFE_SKILL_LEVEL_UP_RESULT)(f1=skill, f2=level, f3=contribution),
+            )
 
     def sync_common_limit_shop(self, payload):
         """Publish the configured offers for the selected shop and role.
@@ -7423,12 +7432,7 @@ class GameHandler(BaseRequestHandler):
                 active_visual = visual if equip and visual is not None else NO_WEAPON_VISUAL
                 self.reply(
                     BROADCAST_ATTRIBUTES,
-                    encode_attributes(
-                        {
-                            1: self.role_id,
-                            BROADCAST_WEAPON_VISUAL: active_visual,
-                        }
-                    ),
+                    command_type(BROADCAST_ATTRIBUTES)(f1=self.role_id, f9=active_visual).SerializeToString(),
                 )
         if replaced is not None:
             self.publish_equipment_slot(destination, stack, refinement_level=level)
@@ -7626,7 +7630,7 @@ class GameHandler(BaseRequestHandler):
             self.sync_attributes(role)
 
     def send_role_view(self, role):
-        self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
+        self.reply(SELF_ROLE_VIEW, encode_attributes(self.server.role_view_attributes(role), message=SELF_ROLE_VIEW))
 
     def rank_up_rune(self):
         """Commit and publish one prepared native Rune rank step."""
@@ -8355,7 +8359,7 @@ class GameHandler(BaseRequestHandler):
             role: Stored character attributes including the current HP.
         """
         if self.scene.practice_recovery:
-            self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(6, int(role["hp"] == 0)))
+            self.reply(BROADCAST_ATTRIBUTES, command_type(BROADCAST_ATTRIBUTES)(f1=role["id"], f6=int(role["hp"] == 0)))
 
     def upgrade_constellation(self, payload, sequence):
         """Commit a slot upgrade and publish the resulting Bag and planet.
@@ -9996,7 +10000,7 @@ class GameHandler(BaseRequestHandler):
         if self.server.mount_spirit_mission:
             self.offer_mount_spirit(role)
         record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
-        announcement = integer(1, role["id"]) + integer(20, role["level"])
+        announcement = command_type(BROADCAST_ATTRIBUTES)(f1=role["id"], f20=role["level"]).SerializeToString()
         self.reply(BROADCAST_ATTRIBUTES, announcement)
         self.sync_heavenfall(role)
         with self.server.connections_lock:
@@ -10596,17 +10600,8 @@ class GameHandler(BaseRequestHandler):
                 continue
             self.reply(
                 CHAT_PLAYER_INFO,
-                encode_attributes(
-                    {
-                        1: target,
-                        2: team_id,
-                        3: -1,
-                        4: author[1],
-                        13: -1,
-                        16: 1,
-                        17: 1,
-                        18: 1,
-                    }
+                command_type(CHAT_PLAYER_INFO)(
+                    f1=target, f2=team_id, f3=-1, f4=author[1], f13=2**64 - 1, f16=True, f17=True, f18=1
                 ),
             )
             return
@@ -13918,14 +13913,14 @@ class GlobalGameServer(ThreadingTCPServer):
             health = global_duels.DuelHealth(peer.account.id, target_id, before)
             handler.write_reply(
                 BROADCAST_ATTRIBUTES,
-                integer(1, target_id) + integer(global_duels.VISIBLE_HP_FIELD, hp),
+                command_type(BROADCAST_ATTRIBUTES)(f1=target_id, f38=hp).SerializeToString(),
                 expected_player=player,
                 visible_player=target,
                 duel_health=health,
             )
             peer.write_reply(
                 SYNC_ATTRIBUTES,
-                integer(1, target_id) + integer(2, hp),
+                command_type(SYNC_ATTRIBUTES)(f1=target_id, f2=hp).SerializeToString(),
                 expected_player=target,
                 visible_player=player,
                 duel_health=health,

@@ -4547,7 +4547,7 @@ class GameHandler(BaseRequestHandler):
         if message in MAP_REQUESTS and self.server.homestead_map and self.scene_acknowledged:
             connection = closing(self.server.world.connect()) if self.server.home_scene is not None else nullcontext()
             with connection as database:
-                response = map_reply(message, payload, database)
+                response = map_reply(message, payload, database, decoded=decoded)
             if response is not None:
                 self.reply(*response)
             return
@@ -4560,7 +4560,7 @@ class GameHandler(BaseRequestHandler):
             ):
                 with closing(self.server.world.connect()) as database, database:
                     database.execute("BEGIN IMMEDIATE")
-                    claimed = settle_home(database, self.role_id, payload)
+                    claimed = settle_home(database, self.role_id, payload, decoded=decoded)
                 if claimed:
                     self.reply(FREE_SETTLEMENT, command_type(FREE_SETTLEMENT)(f1=False))
             return
@@ -4576,14 +4576,14 @@ class GameHandler(BaseRequestHandler):
                 profile = self.server.home_scene
                 if message == OPEN_DECORATION:
                     if profile.home_furniture_id is not None or profile.home_workshop:
-                        self.change_home_decoration(payload)
+                        self.change_home_decoration(payload, decoded=decoded)
                 elif message == WORKSHOP_BUILD:
                     if profile.home_workshop:
-                        self.sync_home_layout(craft=payload)
+                        self.sync_home_layout(craft=payload, decoded=decoded)
                 elif message == OPERATE_SCENE_BUILDING:
-                    self.sync_home_layout(payload)
+                    self.sync_home_layout(payload, decoded=decoded)
                 elif self.server.home_scene.home_function_upgrade is not None:
-                    self.upgrade_home_function(payload)
+                    self.upgrade_home_function(payload, decoded=decoded)
             return
         if message == ENTER_HOME and self.server.home_scene is not None:
             if (
@@ -4593,13 +4593,12 @@ class GameHandler(BaseRequestHandler):
                 and self.practice_aircraft is None
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.enter_home(payload)
+                self.enter_home(payload, decoded=decoded)
             return
         if message == global_jump.REPORT:
             self.handle_jump_report(payload)
             return
         if message not in (
-            CREATE_ROLE,
             SELECT_ROLE,
             QUIT_GAME,
             ENTER_SCENE_OK,
@@ -10786,13 +10785,14 @@ class GameHandler(BaseRequestHandler):
             self.server.refresh_team(role_id)
         record("game_role_returned_to_list", role_id=role_id)
 
-    def enter_home(self, payload):
+    def enter_home(self, payload, *, decoded=None):
         """Transfer the active role to its own or an authorized authored home.
 
         Args:
             payload: Protobuf body of an authorized session's entry request.
+            decoded: Optional request model from the dispatcher.
         """
-        guid = requested_home(payload)
+        guid = requested_home(payload, decoded=decoded)
         if guid is None:
             return
         with closing(self.server.world.connect()) as database:
@@ -10803,13 +10803,14 @@ class GameHandler(BaseRequestHandler):
         if role is not None:
             self.enter_scene(role, destination=replace(self.server.home_scene, instance=owner))
 
-    def change_home_decoration(self, payload):
+    def change_home_decoration(self, payload, *, decoded=None):
         """Open or close Decoration for the selected owner's active session.
 
         Args:
             payload: Encoded native request to open or leave Decoration.
+            decoded: Optional request model from the dispatcher.
         """
-        request = requested_decoration_home(payload, self.role_id)
+        request = requested_decoration_home(payload, self.role_id, decoded=decoded)
         if request is None:
             return
         guid, begin = request
@@ -10826,9 +10827,9 @@ class GameHandler(BaseRequestHandler):
             return
         self.home_decoration_guid = guid if begin else None
         if begin:
-            self.reply(DECORATION_OPENED, integer(1, guid) + integer(2, 1) + integer(3, 1))
+            self.reply(DECORATION_OPENED, command_type(DECORATION_OPENED)(f1=guid, f2=1, f3=1))
 
-    def sync_home_layout(self, edit=None, *, craft=None):
+    def sync_home_layout(self, edit=None, *, craft=None, decoded=None):
         """Publish a scene-home snapshot or its committed object update.
 
         A full snapshot includes configured functions and supplied furniture.
@@ -10837,6 +10838,7 @@ class GameHandler(BaseRequestHandler):
         Args:
             edit: Optional editor operation from the confirmed master.
             craft: Optional Workshop request from the confirmed master.
+            decoded: Optional request model from the dispatcher.
         """
         owner = self.scene.instance
         profile = self.server.home_scene
@@ -10849,7 +10851,9 @@ class GameHandler(BaseRequestHandler):
                     return
                 layout = local_campaign.load(database, owner, int(self.server.world.clock()))
                 layout.require_plot_access(owner, self.role_id)
-                if craft is not None and not apply_home_workshop(craft, guid, layout, profile.home_stats):
+                if craft is not None and not apply_home_workshop(
+                    craft, guid, layout, profile.home_stats, decoded=decoded
+                ):
                     return
                 owned = home_furniture_counts(layout, profile.home_furniture_id, profile.home_workshop)
                 grid_origin = profile.home_layout_origin
@@ -10857,7 +10861,7 @@ class GameHandler(BaseRequestHandler):
                     edit is not None
                     and owned
                     and self.home_decoration_guid == guid
-                    and place_home_furniture(edit, guid, owner, layout, grid_origin, owned)
+                    and place_home_furniture(edit, guid, owner, layout, grid_origin, owned, decoded=decoded)
                 )
                 if edit is None or placed:
                     owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner,)).fetchone()
@@ -10876,7 +10880,7 @@ class GameHandler(BaseRequestHandler):
                     )
                 else:
                     message = SCENE_BUILDING_UPDATE
-                    payload = move_home_building(edit, guid, owner, layout, grid_origin)
+                    payload = move_home_building(edit, guid, owner, layout, grid_origin, decoded=decoded)
                     if payload is None:
                         return
                 if changed:
@@ -10893,7 +10897,7 @@ class GameHandler(BaseRequestHandler):
         if changed:
             self.server.broadcast_home_update(self, owner, message, payload)
 
-    def upgrade_home_function(self, payload):
+    def upgrade_home_function(self, payload, *, decoded=None):
         """Commit the selected function upgrade and its configured material cost.
 
         A stale function GUID cannot spend materials again. Publish the
@@ -10901,8 +10905,9 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded request from the active owner in their home scene.
+            decoded: Optional request model from the dispatcher.
         """
-        request = requested_home_function(payload)
+        request = requested_home_function(payload, decoded=decoded)
         upgrade = self.server.home_scene.home_function_upgrade
         if request is None or request[1] != upgrade.old_guid:
             return
@@ -10946,7 +10951,7 @@ class GameHandler(BaseRequestHandler):
             self.reply(SYNC_HOME_DATA, snapshot + ownership)
             self.reply(
                 HOME_FUNCTION_UPGRADED,
-                integer(1, 0) + integer(2, home_guid) + integer(3, old_guid) + integer(4, upgrade.new_guid),
+                command_type(HOME_FUNCTION_UPGRADED)(f1=0, f2=home_guid, f3=old_guid, f4=upgrade.new_guid),
             )
             self.publish_bag_slots(slots)
         finally:

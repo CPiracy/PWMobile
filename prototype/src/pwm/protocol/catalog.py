@@ -67,24 +67,45 @@ def request(number, payload, *, registry=None, strict=False):
         return None
 
 
-def single_values(number, payload, *, decoded=None):
-    """Read flat requests that allow at most one value per field, in any order.
+def _matches_fields(decoded, payload):
+    canonical = decoded.SerializeToString()
+    if canonical == payload:
+        return True
+    try:
+        actual = list(scalar_fields(payload))
+        received = dict(actual)
+        expected = dict(scalar_fields(canonical))
+        if len(received) != len(actual) or received.keys() != expected.keys():
+            return False
+        for field, value in decoded.ListFields():
+            tag = field.number
+            if received[tag] != expected[tag]:
+                if field.message_type is None or field.is_repeated or not _matches_fields(value, received[tag]):
+                    return False
+        return True
+    except (IndexError, TypeError, ValueError):
+        return False
+
+
+def single_values(number, payload, *, decoded=None, nested=False):
+    """Read requests that allow at most one value per field, in any order.
 
     Args:
         number: Client command, used when the caller supplied only bytes.
         payload: Original request for checking duplicate or narrowed values.
         decoded: Model from the dispatcher, when available.
+        nested: Allow embedded messages with one value per child field.
 
     Returns:
-        Present scalar values keyed by tag, or None for a lossy or ambiguous input.
+        Present values keyed by tag, or None for a lossy or ambiguous input.
     """
     if decoded is None:
         decoded = request(number, payload)
-    if decoded is None or UnknownFieldSet(decoded):
+    if decoded is None or not _known_fields(decoded):
         return None
     values = {}
     for field, value in decoded.ListFields():
-        if field.message_type is not None:
+        if field.message_type is not None and (not nested or field.is_repeated):
             return None
         if field.is_repeated:
             if len(value) != 1:
@@ -93,14 +114,7 @@ def single_values(number, payload, *, decoded=None):
         if field.type == field.TYPE_STRING and not isinstance(value, str):
             return None
         values[field.number] = value
-    canonical = decoded.SerializeToString()
-    if canonical != payload:
-        try:
-            if sorted(scalar_fields(canonical)) != sorted(scalar_fields(payload)):
-                return None
-        except (IndexError, TypeError, ValueError):
-            return None
-    return values
+    return values if _matches_fields(decoded, payload) else None
 
 
 def exact_arguments(message, payload, *values):

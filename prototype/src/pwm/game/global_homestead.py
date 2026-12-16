@@ -2,12 +2,11 @@
 
 from dataclasses import dataclass
 from math import floor, isfinite
-from struct import unpack
 
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.local_campaign import CONTENT, load
 from pwm.game.local_rules import RuleError
-from pwm.protocol.global_wire import blob, integer, real, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 REGION_HOME_COUNTS_REQUEST = 11795
 REGION_HOME_COUNTS = 12766
@@ -105,7 +104,9 @@ class HomeStats:
         Returns:
             Protobuf fields 8 through 11 for the home scene snapshot.
         """
-        return integer(8, self.level) + integer(9, self.plant) + integer(10, self.tame) + integer(11, self.mining)
+        return command_type(SYNC_HOME_DATA)(
+            f8=self.level, f9=self.plant, f10=self.tame, f11=self.mining
+        ).SerializeToString()
 
 
 @dataclass(frozen=True)
@@ -162,21 +163,18 @@ class HomeFunctionUpgrade:
         return cls(**config)
 
 
-def requested_home_function(payload):
+def requested_home_function(payload, *, decoded=None):
     """Read the home and selected function GUIDs from an upgrade request.
 
     Args:
         payload: Protobuf body of the function upgrade request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The home and function GUIDs, or None for a malformed request.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == len(values) == 2:
+    values = single_values(UPGRADE_HOME_FUNCTION, payload, decoded=decoded)
+    if values and values.keys() == {1, 2}:
         return values[1], values[2]
     return None
 
@@ -270,22 +268,23 @@ def personal_home_message(home_guid, role_id):
     Returns:
         Encoded self-home synchronization payload.
     """
-    return integer(1, SELF_HOME_TYPE) + integer(2, home_guid) + integer(3, role_id)
+    return command_type(SYNC_HOME_DATA)(f1=SELF_HOME_TYPE, f2=home_guid, f3=role_id).SerializeToString()
 
 
-def requested_home(payload):
+def requested_home(payload, *, decoded=None):
     """Read the home GUID from a single-field entry request.
 
     Args:
         payload: Protobuf body of the entry request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Requested GUID or None if the request is malformed.
     """
-    try:
-        ((_, guid),) = scalar_fields(payload, wire_types={1: 0})
-    except (IndexError, ValueError):
+    values = single_values(ENTER_HOME, payload, decoded=decoded)
+    if not values or values.keys() != {1}:
         return None
+    guid = values[1]
     return guid if 0 < guid < NO_HOME_GUID else None
 
 
@@ -308,30 +307,21 @@ def home_layout_message(
         when configured, the current function list.
     """
     base_x, base_y, base_z = map(floor, grid_origin)
-    payload = integer(1, SCENE_HOME_TYPE) + integer(2, home_guid) + integer(3, owner_id)
-    if master_name is not None:
-        payload += blob(4, master_name.encode("utf-8"))
+    snapshot = command_type(SYNC_HOME_DATA)(f1=SCENE_HOME_TYPE, f2=home_guid, f3=owner_id, f4=master_name, f48=True)
     catalog = CONTENT["plot"]["objects"]
     for item in campaign.plot_objects():
         wire_id = item.get("furniture_id") or catalog.get(item["kind"], {}).get("wire_id")
         if wire_id is not None:
             x, z = item["cell"]
-            element = (
-                integer(1, item["guid"])
-                + integer(2, wire_id)
-                + integer(3, 0)
-                + real(4, base_x + x)
-                + real(5, base_y)
-                + real(6, base_z + z)
-            )
-            payload += blob(20, element)
-    payload += integer(48, 1)
+            snapshot.f20.add(f1=item["guid"], f2=wire_id, f3=0, f4=base_x + x, f5=base_y, f6=base_z + z)
     if function_upgrade is not None:
         if function_upgrade.old_guid in campaign.data.get("home_function_upgrades", ()):
             guid, config_id = function_upgrade.new_guid, function_upgrade.new_config_id
         else:
             guid, config_id = function_upgrade.old_guid, function_upgrade.old_config_id
-        payload += blob(64, integer(1, guid) + integer(2, config_id)) + integer(66, 1)
+        snapshot.f64.add(f1=guid, f2=config_id)
+        snapshot.f66 = True
+    payload = snapshot.SerializeToString()
     if home_stats is not None:
         payload += home_stats.message()
     return payload
@@ -356,7 +346,7 @@ def workshop_home_stats(campaign, starting):
     return HomeStats(starting.level, *remaining)
 
 
-def apply_home_workshop(payload, home_guid, campaign, starting):
+def apply_home_workshop(payload, home_guid, campaign, starting, *, decoded=None):
     """Spend HomeData resources and add the requested Redwood Stools to total ownership.
 
     The matched recipe has no backpack item cost. This profile uses the three
@@ -367,19 +357,15 @@ def apply_home_workshop(payload, home_guid, campaign, starting):
         home_guid: Stable ID of the caller's own home.
         campaign: Owner's plot state in a write transaction.
         starting: Configured initial HomeData values.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Whether the request could be fulfilled and changed the plot state.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return False
-
-    request = dict(fields)
+    request = single_values(WORKSHOP_BUILD, payload, decoded=decoded)
     if (
-        len(fields) != 3
-        or len(request) != 3
+        not request
+        or request.keys() != {1, 2, 3}
         or request[1] != home_guid
         or request[2] != REDWOOD_STOOL
         or not 1 <= request[3] <= MAX_WORKSHOP_QUANTITY
@@ -427,59 +413,54 @@ def home_furniture_ownership(owned):
     """
     if not owned:
         return b""
-    return b"".join(blob(65, integer(1, item) + integer(2, count)) for item, count in owned.items()) + integer(67, 1)
+    snapshot = command_type(SYNC_HOME_DATA)(f67=True)
+    for item, count in owned.items():
+        snapshot.f65.add(f1=item, f2=count)
+    return snapshot.SerializeToString()
 
 
-def requested_decoration_home(payload, owner_id):
+def requested_decoration_home(payload, owner_id, *, decoded=None):
     """Read the activation or exit requested by the current home owner.
 
     Args:
         payload: Native editor mode request body.
         owner_id: Selected role proven to own the current scene.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Home GUID and begin flag, or None for an unsupported action or master.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == len(values) == 3 and values[2] in (0, 1) and values[3] == owner_id:
+    values = single_values(OPEN_DECORATION, payload, decoded=decoded)
+    if values and values.keys() == {1, 2, 3} and values[2] in (0, 1) and values[3] == owner_id:
         return values[1], bool(values[2])
     return None
 
 
-def requested_home_building(payload, home_guid, owner_id):
+def requested_home_building(payload, home_guid, owner_id, *, decoded=None):
     """Decode one placed, unrotated object in its authorized home.
 
     Args:
         payload: Native editor save request body.
         home_guid: Home of the selected master and current scene instance.
         owner_id: Selected role proven to own the current scene.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
-        Fields, floating-point coordinates and encoded element, or None.
+        Fields and floating-point coordinates, or None.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 2}))
-        request = dict(fields)
-        if (
-            len(fields) != 4
-            or request.get(1) != home_guid
-            or request.get(2) != owner_id
-            or request.get(3) != MOVE_BUILDING
-            or 4 not in request
-        ):
-            return None
-        fields = list(scalar_fields(request[4], wire_types={1: 0, 2: 0, 3: 0, 4: 0, 5: 5, 6: 5, 7: 5}))
-        item = dict(fields)
-        if len(fields) != 7 or len(item) != 7 or item[3] != PLACED_BUILDING or item[4] != 0:
-            return None
-        position = tuple(unpack("<f", item[field])[0] for field in (5, 6, 7))
-    except (IndexError, ValueError):
+    request = single_values(OPERATE_SCENE_BUILDING, payload, decoded=decoded, nested=True)
+    if (
+        not request
+        or request.keys() != {1, 2, 3, 4}
+        or request[1] != home_guid
+        or request[2] != owner_id
+        or request[3] != MOVE_BUILDING
+    ):
         return None
-    return item, position, request[4]
+    item = {field.number: value for field, value in request[4].ListFields()}
+    if item.keys() != {1, 2, 3, 4, 5, 6, 7} or item[3] != PLACED_BUILDING or item[4] != 0:
+        return None
+    return item, (item[5], item[6], item[7])
 
 
 def _snap_furniture_position(position):
@@ -502,7 +483,7 @@ def _snap_furniture_position(position):
     return snapped
 
 
-def place_home_furniture(payload, home_guid, owner_id, campaign, grid_origin, owned):
+def place_home_furniture(payload, home_guid, owner_id, campaign, grid_origin, owned, *, decoded=None):
     """Place one available decoration on the authored home grid.
 
     Args:
@@ -512,6 +493,7 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, grid_origin, ow
         campaign: Owner's plot state in a write transaction.
         grid_origin: Home grid origin used to resolve the requested grid cell.
         owned: Total quantities available to this home profile before placement.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Whether the decoration was placed.
@@ -519,10 +501,10 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, grid_origin, ow
     Raises:
         RuleError: The destination is outside the authorized plot or occupied.
     """
-    decoded = requested_home_building(payload, home_guid, owner_id)
-    if decoded is None:
+    building = requested_home_building(payload, home_guid, owner_id, decoded=decoded)
+    if building is None:
         return False
-    item, position, _ = decoded
+    item, position = building
     furniture_id = item[2]
     if item[1] != 0 or furniture_id not in owned:
         return False
@@ -536,7 +518,7 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, grid_origin, ow
     return campaign.place_plot_furniture(furniture_id, [x - base_x, z - base_z], owned[furniture_id])
 
 
-def move_home_building(payload, home_guid, owner_id, campaign, grid_origin):
+def move_home_building(payload, home_guid, owner_id, campaign, grid_origin, *, decoded=None):
     """Apply a single placed object's position change to the authored grid.
 
     Args:
@@ -545,6 +527,7 @@ def move_home_building(payload, home_guid, owner_id, campaign, grid_origin):
         owner_id: Selected role proven to own the current scene.
         campaign: Owner's plot state in a write transaction.
         grid_origin: Home grid origin used to resolve the requested grid cell.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Native update payload if the object moved, or None for an unsupported or repeated edit.
@@ -552,10 +535,10 @@ def move_home_building(payload, home_guid, owner_id, campaign, grid_origin):
     Raises:
         RuleError: The destination is outside the authorized plot or occupied.
     """
-    decoded = requested_home_building(payload, home_guid, owner_id)
-    if decoded is None:
+    building = requested_home_building(payload, home_guid, owner_id, decoded=decoded)
+    if building is None:
         return None
-    item, (x, y, z), element = decoded
+    item, (x, y, z) = building
     base_x, base_y, base_z = map(floor, grid_origin)
     current = next((entry for entry in campaign.plot_objects() if entry["guid"] == item[1]), None)
     if current is None:
@@ -576,7 +559,9 @@ def move_home_building(payload, home_guid, owner_id, campaign, grid_origin):
     if destination == current["cell"]:
         return None
     campaign.plot_move((current["cell"], destination))
-    return integer(2, home_guid) + integer(3, MOVE_BUILDING) + blob(4, element)
+    return command_type(SCENE_BUILDING_UPDATE)(
+        f2=home_guid, f3=MOVE_BUILDING, f4={f"f{tag}": value for tag, value in item.items()}
+    ).SerializeToString()
 
 
 def free_home_settlement(database, home_guid):
@@ -593,7 +578,7 @@ def free_home_settlement(database, home_guid):
     return occupied is None
 
 
-def settle_home(database, role_id, payload):
+def settle_home(database, role_id, payload, *, decoded=None):
     """Assign a free plot to the current role's already issued home.
 
     The world exposes one channel per region. Its uniqueness constraints
@@ -603,16 +588,13 @@ def settle_home(database, role_id, payload):
         database: SQLite connection in the caller's write transaction.
         role_id: Selected character requesting the plot.
         payload: Encoded region, channel, plot and client cost.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         True when the home successfully settles at a previously free plot.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-    except (IndexError, ValueError):
-        return False
-    values = dict(fields)
-    if len(fields) != 4 or values.keys() != {1, 2, 3, 4}:
+    values = single_values(SETTLE_HOME, payload, decoded=decoded)
+    if not values or values.keys() != {1, 2, 3, 4}:
         return False
     region, channel, plot, cost = (values[tag] for tag in range(1, 5))
     if not (region in range(REGION_COUNT) and channel == 0 and plot in range(PLOTS_PER_REGION) and cost == 0):
@@ -628,13 +610,14 @@ def settle_home(database, role_id, payload):
     return inserted.rowcount == 1
 
 
-def map_reply(message, payload, database=None):
+def map_reply(message, payload, database=None, *, decoded=None):
     """Read one region, channel, or occupancy snapshot from the authored map.
 
     Args:
         message: Opcode identifying the requested part of the map.
         payload: Encoded region and channel when the request uses them.
         database: SQLite connection with personal homes, or None for an empty map.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Response opcode and body, or None for an invalid request.
@@ -645,21 +628,18 @@ def map_reply(message, payload, database=None):
         counts = {}
         if database is not None:
             counts = dict(database.execute("SELECT region, COUNT(*) FROM global_home_settlements GROUP BY region"))
-        return REGION_HOME_COUNTS, b"".join(integer(1, counts.get(region, 0)) for region in range(REGION_COUNT))
-    try:
-        fields = tuple(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
+        regions = command_type(REGION_HOME_COUNTS)(f1=[counts.get(region, 0) for region in range(REGION_COUNT)])
+        return REGION_HOME_COUNTS, regions.SerializeToString()
+    values = single_values(message, payload, decoded=decoded)
+    if not values or values.get(1) not in range(REGION_COUNT):
         return None
-    values = dict(fields)
-    region = values.get(1)
-    if region not in range(REGION_COUNT):
-        return None
-    if message == REGION_CHANNELS_REQUEST and len(fields) == 1:
-        return REGION_CHANNELS, (
-            integer(1, region) + integer(2, 0) + blob(3, b"") + integer(4, 0) + integer(5, 0) + blob(6, b"")
-        )
-    if message == CHANNEL_MAP_REQUEST and len(fields) == 2 and values.get(2) == 0:
-        snapshot = integer(1, region) + integer(2, 0) + integer(6, NO_HOME_GUID)
+    region = values[1]
+    if message == REGION_CHANNELS_REQUEST and len(values) == 1:
+        channels = command_type(REGION_CHANNELS)(f1=region, f2=[0], f3=[""], f4=[0], f5=[0], f6=[""])
+        return REGION_CHANNELS, channels.SerializeToString()
+    if message == CHANNEL_MAP_REQUEST and len(values) == 2 and values.get(2) == 0:
+        channel = command_type(CHANNEL_MAP)
+        snapshot = channel(f1=region, f2=0, f6=NO_HOME_GUID).SerializeToString()
         if database is not None:
             for plot, home_guid, profession, sex in database.execute(
                 """
@@ -671,14 +651,8 @@ def map_reply(message, payload, database=None):
             """,
                 (region,),
             ):
-                snapshot += (
-                    integer(3, plot)
-                    + integer(4, home_guid)
-                    + integer(5, 1)
-                    + integer(7, 0)
-                    + integer(8, profession)
-                    + integer(9, sex)
-                    + blob(10, b"")
-                )
+                snapshot += channel(
+                    f3=[plot], f4=[home_guid], f5=[1], f7=[0], f8=[profession], f9=[sex], f10=[{}]
+                ).SerializeToString()
         return CHANNEL_MAP, snapshot
     return None

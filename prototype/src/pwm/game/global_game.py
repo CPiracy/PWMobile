@@ -9099,14 +9099,7 @@ class GameHandler(BaseRequestHandler):
             return
         try:
             with self.server.world.transaction(write=True) as database:
-                selected = database.execute(
-                    """
-                    SELECT 1 FROM global_costume_selection JOIN global_roles USING (character_id)
-                    WHERE character_id = ? AND fashion_id = ? AND sex = 0 AND profession = 4
-                """,
-                    (self.role_id, fashion),
-                ).fetchone()
-                if selected is None or global_costumes.costume_color(database, self.role_id, fashion) is not None:
+                if not global_costumes.can_dye(database, self.role_id, fashion):
                     return
                 slots = {}
                 for reagent in reagents:
@@ -9115,11 +9108,7 @@ class GameHandler(BaseRequestHandler):
                         database.rollback()
                         return
                     slots.update(spent)
-                write = database.execute(
-                    "INSERT INTO global_costume_dye VALUES (?, ?, ?)", (self.role_id, fashion, color)
-                )
-                if write.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not save the selected costume color")
+                global_costumes.save_dye(database, self.role_id, fashion, color)
                 shown = global_costumes.costume_shown(database, self.role_id)
         except sqlite3.Error as error:
             record("game_costume_dye_failed", role_id=self.role_id, reason=type(error).__name__)

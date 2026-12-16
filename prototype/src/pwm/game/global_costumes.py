@@ -1,5 +1,17 @@
 """Authored body costumes for the local Global wardrobe."""
 
+from pwm.db import costumes
+from pwm.db.costumes import COSTUME_DYE_SCHEMA as COSTUME_DYE_SCHEMA
+from pwm.db.costumes import COSTUME_HIDDEN_SCHEMA as COSTUME_HIDDEN_SCHEMA
+from pwm.db.costumes import COSTUME_SCHEMA as COSTUME_SCHEMA
+from pwm.db.costumes import COSTUME_SELECTION_SCHEMA as COSTUME_SELECTION_SCHEMA
+from pwm.db.costumes import costume_color as costume_color
+from pwm.db.costumes import costume_shown as costume_shown
+from pwm.db.costumes import equip_costume as equip_costume
+from pwm.db.costumes import load_costumes as load_costumes
+from pwm.db.costumes import save_dye as save_dye
+from pwm.db.costumes import toggle_costume as toggle_costume
+from pwm.db.costumes import unlock_costume as unlock_costume
 from pwm.protocol.catalog import single_values
 
 EQUIP_COSTUME = 10631
@@ -26,34 +38,6 @@ CHARMING_YOUTH_CHARM = 80
 BLACK_DYE_CHARM = 4
 WHITE_DYE_CHARM = 8
 FASHION_COLOR_COUNT = 50
-COSTUME_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_costumes (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        fashion_id INTEGER NOT NULL,
-        PRIMARY KEY (character_id, fashion_id)
-    )
-"""
-COSTUME_SELECTION_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_costume_selection (
-        character_id INTEGER PRIMARY KEY,
-        fashion_id INTEGER NOT NULL,
-        FOREIGN KEY (character_id, fashion_id) REFERENCES global_costumes (character_id, fashion_id) ON DELETE CASCADE
-    )
-"""
-COSTUME_HIDDEN_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_costume_hidden (
-        character_id INTEGER PRIMARY KEY REFERENCES global_costume_selection (character_id) ON DELETE CASCADE
-    )
-"""
-COSTUME_DYE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_costume_dye (
-        character_id INTEGER NOT NULL,
-        fashion_id INTEGER NOT NULL,
-        color_index INTEGER NOT NULL,
-        PRIMARY KEY (character_id, fashion_id),
-        FOREIGN KEY (character_id, fashion_id) REFERENCES global_costumes (character_id, fashion_id) ON DELETE CASCADE
-    )
-"""
 
 
 def costume_argument(payload, *, command=EQUIP_COSTUME, decoded=None):
@@ -113,148 +97,17 @@ def costume_entry(fashion_id, color=None):
     return body
 
 
-def unlock_costume(database, role_id, fashion_id):
-    """Add durable ownership in the caller's item use transaction.
-
-    Args:
-        database: Connection holding the inventory write transaction.
-        role_id: Role using the costume item.
-        fashion_id: Wardrobe ID granted by the catalog item.
-
-    Returns:
-        True when ownership was added, or False when the role already owns it.
-    """
-    return (
-        database.execute(
-            """
-        INSERT INTO global_costumes (character_id, fashion_id) VALUES (?, ?)
-        ON CONFLICT (character_id, fashion_id) DO NOTHING
-    """,
-            (role_id, fashion_id),
-        ).rowcount
-        == 1
-    )
-
-
-def equip_costume(database, role_id, fashion_id):
-    """Select an owned costume for the current role.
-
-    Args:
-        database: Connection that commits the selection change.
-        role_id: Authenticated role changing costumes.
-        fashion_id: Requested wardrobe ID.
-
-    Returns:
-        The visibility of the selected costume, or None if the role lacks it.
-    """
-    equipped = (
-        database.execute(
-            """
-        INSERT INTO global_costume_selection (character_id, fashion_id)
-        SELECT character_id, fashion_id FROM global_costumes WHERE character_id = ? AND fashion_id = ?
-        ON CONFLICT (character_id) DO UPDATE SET fashion_id = excluded.fashion_id
-    """,
-            (role_id, fashion_id),
-        ).rowcount
-        == 1
-    )
-    return costume_shown(database, role_id) if equipped else None
-
-
-def costume_shown(database, role_id):
-    """Read whether visibility is enabled for a role with a selected costume.
-
-    The absence of an override preserves the visible selection of existing saves.
-
-    Args:
-        database: Connection holding the wardrobe transaction.
-        role_id: Role with a selected body costume.
-
-    Returns:
-        Whether to show the selected costume.
-    """
-    return database.execute("SELECT 1 FROM global_costume_hidden WHERE character_id = ?", (role_id,)).fetchone() is None
-
-
-def costume_color(database, role_id, fashion_id):
-    """Read the selected color for an owned costume.
-
-    Args:
-        database: Connection holding the wardrobe snapshot.
-        role_id: Owner of the costume.
-        fashion_id: Wardrobe ID of the costume.
-
-    Returns:
-        The saved color index, or None for the default appearance.
-    """
-    row = database.execute(
-        "SELECT color_index FROM global_costume_dye WHERE character_id = ? AND fashion_id = ?", (role_id, fashion_id)
-    ).fetchone()
-    return row[0] if row is not None else None
+def can_dye(database, role_id, fashion_id):
+    """Allow the equipped male Blademaster outfit to be dyed once."""
+    return costumes.eligible_selection(database, role_id, fashion_id, profession=4, sex=0)
 
 
 def charming_youth_charm(database, role_id):
     """Read the permanent Charming Youth and Black dye charm for male Blademasters."""
-    row = database.execute(
-        """
-        SELECT dye.color_index FROM global_costumes AS costume JOIN global_roles AS role USING (character_id)
-        LEFT JOIN global_costume_dye AS dye USING (character_id, fashion_id)
-        WHERE costume.character_id = ? AND costume.fashion_id = ? AND role.profession = 4 AND role.sex = 0
-    """,
-        (role_id, CHARMING_YOUTH),
-    ).fetchone()
+    row = costumes.owned_color(database, role_id, CHARMING_YOUTH, profession=4, sex=0)
     if row is None:
         return 0
     color = row[0]
     if color == CHARMING_YOUTH_BLACK_WHITE:
         return CHARMING_YOUTH_CHARM + BLACK_DYE_CHARM + WHITE_DYE_CHARM
     return CHARMING_YOUTH_CHARM + BLACK_DYE_CHARM * (color == CHARMING_YOUTH_BLACK_MAIN)
-
-
-def toggle_costume(database, role_id):
-    """Flip visibility while keeping the equipped costume and its ownership.
-
-    Args:
-        database: Connection holding the wardrobe write transaction.
-        role_id: Role whose selected costume visibility changes.
-
-    Returns:
-        The selected costume and its new visibility, or None without a selection.
-    """
-    selected = database.execute(
-        "SELECT fashion_id FROM global_costume_selection WHERE character_id = ?", (role_id,)
-    ).fetchone()
-    if selected is None:
-        return None
-    shown = not costume_shown(database, role_id)
-    if shown:
-        database.execute("DELETE FROM global_costume_hidden WHERE character_id = ?", (role_id,))
-    else:
-        database.execute("INSERT INTO global_costume_hidden (character_id) VALUES (?)", (role_id,))
-    return selected[0], shown
-
-
-def load_costumes(database, role_id):
-    """Read the costume collection and selection from the same snapshot.
-
-    Args:
-        database: Connection used to read the wardrobe.
-        role_id: Role whose wardrobe is being synchronized.
-
-    Returns:
-        Owned IDs with their saved colors, selected ID (-1 when unequipped), and selection visibility.
-    """
-    rows = database.execute(
-        """
-        SELECT costume.fashion_id, selection.fashion_id = costume.fashion_id,
-               hidden.character_id IS NULL, dye.color_index
-        FROM global_costumes AS costume LEFT JOIN global_costume_selection AS selection USING (character_id)
-        LEFT JOIN global_costume_hidden AS hidden USING (character_id)
-        LEFT JOIN global_costume_dye AS dye ON dye.character_id = costume.character_id
-            AND dye.fashion_id = costume.fashion_id
-        WHERE costume.character_id = ? ORDER BY costume.fashion_id
-    """,
-        (role_id,),
-    ).fetchall()
-    selected, shown = next(((fashion_id, bool(visible)) for fashion_id, worn, visible, _ in rows if worn), (-1, False))
-    return {fashion_id: color for fashion_id, _, _, color in rows}, selected, shown

@@ -8416,6 +8416,121 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12846, integer(1, 1))
                 self.assertEqual(self.take(client, 11547), {11: 0})
 
+    def test_common_limit_shop_rotation_gates_snapshot_and_purchase_by_the_same_page(self):
+        """Keep sorted pages independent of eligibility and reject stale purchases."""
+        bag = {"slots": 2, "items": {"73190": {"max_stack": 10, "bound": True}}}
+        offer = {
+            "shop_type": 1,
+            "tab_type": 0,
+            "item_id": 73190,
+            "price": 7,
+            "limit": 1,
+            "expires_at": -1,
+            "min_level": 1,
+        }
+        profile = {
+            "starting_silver": 50,
+            "rotation": {"starts_at": 100, "page_size": 2, "period_seconds": 10},
+            "offers": {
+                "50": offer,
+                "10": offer | {"min_level": 2},
+                "3": offer,
+                "32": offer | {"expires_at": 120},
+                "101": offer,
+                "200": offer | {"shop_type": 3},
+                "100": offer | {"shop_type": 3},
+            },
+        }
+        now = 99
+
+        def game_factory(world, *args, **kwargs):
+            """Serve the profile with a clock controlled by the test."""
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, common_limit_shop=profile, **kwargs)
+
+        def snapshot(client, shop_type, indices, *, bought=False, remainders=None):
+            """Check visible goods and their quota from a regular or post-purchase snapshot."""
+            if not bought:
+                client.send(12846, integer(1, shop_type))
+            fields = self.take(client, 11547, repeated=True)
+            self.assertEqual([value for tag, value in fields if tag == 7], indices)
+            self.assertEqual([value for tag, value in fields if tag == 11], [int(bought)])
+            if remainders is not None:
+                self.assertEqual([value for tag, value in fields if tag == 6], remainders)
+
+        with self.serve(bag=bag, game_factory=game_factory) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "RotatingShelf")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 50})
+                purchase = integer(2, 1) + integer(3, 7)
+                snapshot(client, 1, [])
+                client.send(11120, integer(1, 3) + purchase)
+                self.flush_commands(client)
+
+                now = 100
+                snapshot(client, 1, [3])
+                snapshot(client, 3, [100, 200])
+                client.send(11120, integer(1, 32) + purchase)
+                self.flush_commands(client)
+                now = 109.999
+                snapshot(client, 1, [3])
+                now = 110
+                snapshot(client, 1, [32, 50])
+                snapshot(client, 3, [100, 200])
+                client.send(11120, integer(1, 3) + purchase)
+                self.flush_commands(client)
+
+                client.send(11120, integer(1, 32) + purchase)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 43})
+                snapshot(client, 1, [32, 50], bought=True, remainders=[0, 1])
+
+                now = 120
+                snapshot(client, 1, [101])
+                snapshot(client, 3, [100, 200])
+                now = 140
+                snapshot(client, 1, [50])
+                client.send(11120, integer(1, 32) + purchase)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertEqual(
+                        dict(database.execute("SELECT goods_index, quantity FROM global_common_limit_purchases")),
+                        {32: 1},
+                    )
+
+    def test_common_limit_shop_rejects_invalid_rotation_settings(self):
+        """Reject missing fields, invalid types, and nonpositive page and period sizes."""
+        from pwm.game.global_common_limit_shop import parse_common_limit_shop
+        from pwm.game.global_inventory import parse_bag
+
+        bag = parse_bag({"slots": 2, "items": {"73190": {"max_stack": 10, "bound": True}}})
+        offer = {
+            "shop_type": 1,
+            "tab_type": 0,
+            "item_id": 73190,
+            "price": 7,
+            "limit": 1,
+            "expires_at": -1,
+            "min_level": 1,
+        }
+        profile = {"starting_silver": 50, "offers": {"3": offer}}
+        rotation = {"starts_at": 0, "page_size": 2, "period_seconds": 10}
+        for invalid in (
+            None,
+            {"page_size": 1},
+            rotation | {"starts_at": True},
+            rotation | {"starts_at": -1},
+            rotation | {"page_size": 0},
+            rotation | {"period_seconds": -1},
+            rotation | {"unknown": 1},
+        ):
+            with self.subTest(rotation=invalid), self.assertRaises(ValueError):
+                parse_common_limit_shop(profile | {"rotation": invalid}, bag)
+
     def test_common_limit_shop_uses_zhenbao_coin_and_persists_it_independently(self):
         """Buy the logged indefinite Pavilion offer and persist its currency and quota."""
         bag = {"slots": 2, "items": {"8109": {"max_stack": 999, "bound": True}}}

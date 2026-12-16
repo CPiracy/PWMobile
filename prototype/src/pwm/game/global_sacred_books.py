@@ -1,8 +1,11 @@
 """Sacred Book activation and rank progression for authored Global profiles."""
 
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
+from pwm.db import books as library
+from pwm.db.books import BOOK_SCHEMA as BOOK_SCHEMA
+from pwm.db.books import FIRST_SLOT_SCHEMA as FIRST_SLOT_SCHEMA
+from pwm.db.books import set_first_slot as set_first_slot
 from pwm.game.global_inventory import consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_item_combine import CombineRecipe, combine_items
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
@@ -21,23 +24,6 @@ RESOLVE_ID = 1
 RESOLVE_ITEM = 8000
 BLADEMASTER = 4
 RESOLVE_EQUIP_BONUSES = {1: (7, 53), 2: (14, 107)}
-BOOK_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_sacred_books (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        book_id INTEGER NOT NULL CHECK (book_id BETWEEN 1 AND 2147483647),
-        rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2)),
-        applied_max_hp INTEGER NOT NULL DEFAULT 0 CHECK (applied_max_hp BETWEEN 0 AND 2147483647),
-        PRIMARY KEY (character_id, book_id)
-    )
-"""
-FIRST_SLOT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_sacred_book_first_slot (
-        character_id INTEGER PRIMARY KEY,
-        book_id INTEGER NOT NULL,
-        FOREIGN KEY (character_id, book_id)
-            REFERENCES global_sacred_books (character_id, book_id) ON DELETE CASCADE
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -173,32 +159,11 @@ def initialize_books(database, books, *, first_slot=False):
         books: Configured book definitions used to apply pending Master HP.
         first_slot: Whether the authored Unformed first slot is enabled.
     """
-    database.execute(BOOK_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_sacred_books)")}
-    if "rank" not in columns:
-        database.execute("""
-            ALTER TABLE global_sacred_books ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2))
-        """)
-    if first_slot:
-        database.execute(FIRST_SLOT_SCHEMA)
-
-    if "applied_max_hp" not in columns:
-        database.execute("""
-            ALTER TABLE global_sacred_books ADD COLUMN applied_max_hp
-            INTEGER NOT NULL DEFAULT 0 CHECK (applied_max_hp BETWEEN 0 AND 2147483647)
-        """)
+    library.initialize(database, first_slot=first_slot)
     for book_id, book in books.items():
         if book.max_hp_at(1) is None and book.max_hp_at(2) is None:
             continue
-        roles = database.execute(
-            """
-            SELECT book.character_id, book.rank FROM global_sacred_books AS book
-            JOIN global_role_stats AS stats ON stats.character_id = book.character_id
-            WHERE book.book_id = ?
-        """,
-            (book_id,),
-        ).fetchall()
-        for role_id, rank in roles:
+        for role_id, rank in library.owners_with_stats(database, book_id):
             apply_master_health(database, role_id, book_id, book, rank)
 
 
@@ -221,33 +186,7 @@ def apply_master_health(database, role_id, book_id, book, rank):
     bonus = book.max_hp_at(rank)
     if bonus is None:
         return False
-    (applied,) = database.execute(
-        """
-        SELECT applied_max_hp FROM global_sacred_books WHERE character_id = ? AND book_id = ?
-    """,
-        (role_id, book_id),
-    ).fetchone()
-    delta = bonus - applied
-    if not delta:
-        return False
-    updated = database.execute(
-        """
-        UPDATE global_role_stats SET max_hp = max_hp + ?, hp = MIN(hp, max_hp + ?)
-        WHERE character_id = ? AND max_hp + ? BETWEEN 1 AND 2147483647
-    """,
-        (delta, delta, role_id, delta),
-    )
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not save Sacred Book maximum health")
-    saved = database.execute(
-        """
-        UPDATE global_sacred_books SET applied_max_hp = ? WHERE character_id = ? AND book_id = ?
-    """,
-        (bonus, role_id, book_id),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save applied Sacred Book maximum health")
-    return True
+    return library.apply_health(database, role_id, book_id, bonus)
 
 
 def book_request(payload, *, command=ACTIVATE_BOOK, decoded=None):
@@ -296,51 +235,19 @@ def first_slot_request(payload, *, decoded=None):
     return 0 if action == 0 and book_id == 0 else None
 
 
-def set_first_slot(database, role_id, book_id):
-    """Assign a mastered book or clear the first slot in the caller's write transaction."""
-    if not book_id:
-        database.execute("DELETE FROM global_sacred_book_first_slot WHERE character_id = ?", (role_id,))
-        return True
-    return (
-        database.execute(
-            """
-        INSERT INTO global_sacred_book_first_slot (character_id, book_id)
-        SELECT character_id, book_id FROM global_sacred_books WHERE character_id = ? AND book_id = ?
-        ON CONFLICT (character_id) DO UPDATE SET book_id = excluded.book_id
-    """,
-            (role_id, book_id),
-        ).rowcount
-        == 1
-    )
-
-
 def resolve_equip_bonuses(database, role_id):
     """Read the installed Resolve rank for the confirmed physical profession."""
-    saved = database.execute(
-        """
-        SELECT book.rank
-        FROM global_sacred_book_first_slot AS slot
-        JOIN global_sacred_books AS book USING (character_id, book_id)
-        JOIN global_roles AS role USING (character_id)
-        WHERE slot.character_id = ? AND slot.book_id = ? AND role.profession = ?
-    """,
-        (role_id, RESOLVE_ID, BLADEMASTER),
-    ).fetchone()
-    return RESOLVE_EQUIP_BONUSES[saved[0]] if saved is not None else (0, 0)
+    rank = library.equipped_rank(database, role_id, RESOLVE_ID, BLADEMASTER)
+    return RESOLVE_EQUIP_BONUSES[rank] if rank is not None else (0, 0)
 
 
 def first_slot_snapshot(database, role_id, books):
     """Encode the saved unbound slot and the Unformed board identity."""
-    saved = database.execute(
-        """
-        SELECT book_id FROM global_sacred_book_first_slot WHERE character_id = ?
-    """,
-        (role_id,),
-    ).fetchone()
+    saved = library.first_slot(database, role_id)
     board = command_type(BOARD_SETUP)(f4=UNFORMED_FORMATION)
-    if saved is not None and saved[0] in books:
+    if saved is not None and saved in books:
         board.f1.append(0)
-        board.f2.append(saved[0])
+        board.f2.append(saved)
         board.f3.append(False)
     return board.SerializeToString()
 
@@ -359,18 +266,7 @@ def activate_book(database, role_id, book_id, book):
     Returns:
         True when a first-rank activation was inserted.
     """
-    return (
-        database.execute(
-            """
-        INSERT INTO global_sacred_books (character_id, book_id)
-        SELECT ?, ?
-        WHERE EXISTS (SELECT 1 FROM global_bag WHERE character_id = ? AND item_id = ?)
-        ON CONFLICT (character_id, book_id) DO NOTHING
-    """,
-            (role_id, book_id, role_id, book.item_id),
-        ).rowcount
-        == 1
-    )
+    return library.activate(database, role_id, book_id, book.item_id)
 
 
 def upgrade_book(database, role_id, book_id, book, default_silver):
@@ -390,13 +286,7 @@ def upgrade_book(database, role_id, book_id, book, default_silver):
     upgrade = book.upgrade
     if upgrade is None:
         return None
-    current = database.execute(
-        """
-        SELECT rank FROM global_sacred_books WHERE character_id = ? AND book_id = ?
-    """,
-        (role_id, book_id),
-    ).fetchone()
-    if current is None or current[0] != 1:
+    if library.rank(database, role_id, book_id) != 1:
         return None
 
     materials = [
@@ -418,14 +308,7 @@ def upgrade_book(database, role_id, book_id, book, default_silver):
         remaining -= amount
         if not remaining:
             break
-    saved = database.execute(
-        """
-        UPDATE global_sacred_books SET rank = 2 WHERE character_id = ? AND book_id = ? AND rank = 1
-    """,
-        (role_id, book_id),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save the checked Sacred Book rank")
+    library.upgrade(database, role_id, book_id)
     return changes, silver
 
 
@@ -439,12 +322,7 @@ def active_books(database, role_id, books):
     Returns:
         Active book IDs and ranks ordered by book ID.
     """
-    rows = database.execute(
-        """
-        SELECT book_id, rank FROM global_sacred_books WHERE character_id = ? ORDER BY book_id
-    """,
-        (role_id,),
-    )
+    rows = library.ranks(database, role_id)
     return tuple((book_id, rank) for book_id, rank in rows if book_id in books)
 
 

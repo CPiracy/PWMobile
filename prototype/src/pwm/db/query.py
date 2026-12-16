@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from sqlalchemy import column, select, table
+from sqlalchemy import column, func, select, table
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -35,6 +35,12 @@ _TABLES = select(_SCHEMA.c.name).where(_SCHEMA.c.type == "table")
 def table_names(database):
     """List installed features from the current transaction's SQLite catalog."""
     return {name for (name,) in execute(database, _TABLES)}
+
+
+def table_columns(database, name):
+    """Inspect an optional legacy table without interpolating its name into SQL."""
+    info = func.pragma_table_info(name).table_valued("name")
+    return {field for (field,) in execute(database, select(info.c.name))}
 
 
 def table_exists(database, name):

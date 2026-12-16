@@ -713,6 +713,8 @@ QUIT_GAME = 11386
 QUIT_GAME_RESULT = 12737
 QUIT_TO_ROLE_LIST = 2
 GAME_CONFIG = 12035
+OPEN_ABYSSAL_FIELD = 1911
+ABYSSAL_TICKET_ITEM_FIELD = 1912
 UNLOCK_FUNCTION = 10433
 ENTER_MAZE = 11899
 SCENE_TRIGGER = 11637
@@ -1789,6 +1791,7 @@ class Scene:
     exit_position: tuple[float, float, float] | None = None
     solo_floor: global_solo_floor.SoloFloor | dict | None = None
     abyssal_start: bool = False
+    abyssal_ticket_item: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1941,6 +1944,10 @@ class Scene:
             )
         ):
             raise ValueError("An Abyssal start requires a private timed room with a return route")
+        if self.abyssal_ticket_item is not None and (
+            not self.abyssal_start or not positive_item_integer(self.abyssal_ticket_item)
+        ):
+            raise ValueError("An Abyssal ticket requires an Abyssal start and a positive item ID")
         if self.solo_floor is not None:
             floor = self.solo_floor
             if not isinstance(floor, global_solo_floor.SoloFloor):
@@ -10772,6 +10779,8 @@ class GameHandler(BaseRequestHandler):
     def enter_solo_floor(self, destination, min_level):
         """Enter the only timed first floor assigned to this city.
 
+        A ticketed Abyssal entry saves the item change and arrival together.
+
         Args:
             destination: Unique active first room selected by the event, if any.
             min_level: Required character level for this event.
@@ -10780,6 +10789,7 @@ class GameHandler(BaseRequestHandler):
             return
         if destination is None:
             return
+        slots = {}
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
@@ -10793,10 +10803,16 @@ class GameHandler(BaseRequestHandler):
                     or (destination.abyssal_start and self.server.world.clock() >= destination.copy_deadline)
                 ):
                     return
+                if destination.abyssal_ticket_item is not None:
+                    slots = spend_material(database, self.role_id, destination.abyssal_ticket_item, 1)
+                    if slots is None:
+                        return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
         except sqlite3.Error as error:
             record("game_floor_entry_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
+        if slots:
+            self.publish_bag_slots(slots)
         self.enter_scene(role, destination=destination)
 
     def choose_floor_door(self, payload):
@@ -11534,6 +11550,10 @@ class GameHandler(BaseRequestHandler):
             if self.server.has_duels:
                 config += integer(global_duels.OPEN_DUEL_FIELD, 1) + integer(
                     global_duels.OPEN_DUEL_LEVEL_FIELD, global_duels.OPEN_DUEL_LEVEL
+                )
+            if self.server.abyssal_ticket_item is not None:
+                config += integer(OPEN_ABYSSAL_FIELD, 1) + integer(
+                    ABYSSAL_TICKET_ITEM_FIELD, self.server.abyssal_ticket_item
                 )
             if (craft := self.server.craft) is not None:
                 config += b"".join(
@@ -12831,6 +12851,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
+        abyssal_tickets = {profile.abyssal_ticket_item for profile in profiles} - {None}
+        if len(abyssal_tickets) > 1 or (
+            abyssal_tickets and (self.bag is None or not abyssal_tickets.issubset(self.bag.items))
+        ):
+            raise ValueError("Ticketed Abyssal rooms require the same configured backpack item")
+        self.abyssal_ticket_item = next(iter(abyssal_tickets), None)
         for profile in profiles:
             if profile.abyssal_start and (
                 profile.class_id in self.shared_targets or profile.class_id in self.copy_event_quests

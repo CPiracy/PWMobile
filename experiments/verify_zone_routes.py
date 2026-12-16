@@ -1,19 +1,20 @@
 """Check independent zone assignments against locally supplied terrain and entry hints."""
 
 import argparse
-from contextlib import closing
-from functools import partial
 import json
-from pathlib import Path
 import sys
 import unittest
+from contextlib import closing
+from functools import partial
+from pathlib import Path
 from unittest.mock import patch
 
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
-from pwm.protocol.global_wire import integer, scalar_fields
-from pwm.game.navigation import PoleGrid
-from zone_route_matrix import LAYERS, REPLAY_ROUTES
 from protocol.examples import example_body
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_inventory import add_items, item_message, load_bag
+from pwm.game.navigation import PoleGrid
+from pwm.protocol.global_wire import integer, scalar_fields
+from zone_route_matrix import LAYERS, REPLAY_ROUTES
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))
 import test_global_game as fixture
@@ -157,7 +158,7 @@ class ZoneReplay(unittest.TestCase):
                 with self.subTest(scene=scene_id, layer=y):
                     zone = Scene(scene_id, (x, y, z), ground=grid, require_ground_contact=True,
                                  exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14),
-                                 abyssal_start=True, copy_deadline=1100)
+                                 abyssal_start=True, copy_deadline=1100, abyssal_ticket_item=2111)
                     self.database = self.directory / f"zone-{scene_id}-{y}.sqlite3"
                     self.replay(zone, city)
 
@@ -171,29 +172,43 @@ class ZoneReplay(unittest.TestCase):
         point = zone.spawn
         role = None
         level = 99 if zone.abyssal_start else 119
+        key = zone.abyssal_ticket_item
+        bag = {"slots": 2, "items": {str(key): {"max_stack": 10, "bound": True}}} if key else None
+        config = {587: 0, 1911: 1, 1912: key} if key else None
         for expected in (zone, zone, city):
-            with self.serve(city, extra_scenes=(zone,), starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            with self.serve(
+                city, extra_scenes=(zone,), starting_stats=fixture.LAB_STARTING_STATS, bag=bag,
+            ) as (web, game):
                 web.clock = lambda: 1000
                 with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                     self.take(client, 10003)
                     fresh = role is None
                     if fresh:
                         role = self.create(client, "ZoneVisitor")
-                        self.read_scene(client, role, class_id=city.class_id)
+                        self.read_scene(client, role, class_id=city.class_id, config=config)
                         with closing(web.connect()) as db, db:
                             db.execute("UPDATE global_role_stats SET level=? WHERE character_id=?", (level, role))
+                            if key:
+                                add_items(db, role, game.bag, key, 1)
                         client.send(10276, integer(1, 1))
                         city_packets = dict(self.replies(client))
                         if zone.abyssal_start:
                             client.send(12052, example_body(12052, "first_layer"))
+                            if key:
+                                self.assertEqual(self.take_body(client, 10408), item_message(0, None))
                         else:
                             self.assertEqual(city_packets[10044], example_body(10044, "fresh_season"))
                             client.send(12933, example_body(12933, "challenge"))
                     else:
                         client.send(11271, integer(1, role))
                         self.take(client, 12354)
-                    saved = self.read_scene(client, role, level, class_id=expected.class_id, include_config=not fresh)
+                    saved = self.read_scene(
+                        client, role, level, class_id=expected.class_id, include_config=not fresh, config=config,
+                    )
                     self.assertEqual(game.role("local", role)["scene_instance"], expected.instance)
+                    if key:
+                        with closing(web.connect()) as db:
+                            self.assertEqual(load_bag(db, role), {})
                     for value, reference in zip(saved, point, strict=True):
                         self.assertAlmostEqual(value, reference, delta=0.0001)
                     client.send(10276, integer(1, 1))

@@ -7,8 +7,8 @@ from functools import partial
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.examples import example_body
-
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_inventory import add_items, load_bag
 from pwm.game.global_solo_floor import Door, SoloFloor
 from pwm.protocol.global_wire import integer, scalar_fields
 
@@ -261,6 +261,57 @@ class SoloFloorTest(unittest.TestCase):
             now = 1100
             self.assertIsNone(enter(first))
             self.assertEqual(game.role("local", role)["scene_class"], 6)
+
+    def test_abyssal_explore_announces_and_atomically_spends_the_configured_key(self):
+        """Check the client config, denied admission, rollback and a single successful charge."""
+        key = 2111
+        city = Scene(6, fixture.SPAWN)
+        zone = Scene(
+            3503,
+            fixture.SPAWN,
+            instance=72,
+            exit_to=6,
+            abyssal_start=True,
+            copy_deadline=1100,
+            abyssal_ticket_item=key,
+        )
+        bag = {"slots": 2, "items": {str(key): {"max_stack": 10, "bound": True}}}
+        with (
+            self.serve(city, extra_scenes=(zone,), starting_stats=fixture.LAB_STARTING_STATS, bag=bag) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
+            web.clock = lambda: 1000
+            self.take(client, 10003)
+            role = self.create(client, "Explore")
+            self.read_scene(client, role, class_id=6, config={587: 0, 1911: 1, 1912: key})
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level = 99 WHERE character_id = ?", (role,))
+            request = example_body(12052, "first_layer")
+            client.send(12052, request)
+            self.assertNotIn(10954, dict(self.replies(client)))
+            with closing(web.connect()) as db, db:
+                add_items(db, role, game.bag, key, 2)
+                db.execute("""CREATE TRIGGER reject_explore BEFORE UPDATE OF scene_class ON global_roles
+                              WHEN NEW.scene_class = 3503 BEGIN SELECT RAISE(ABORT, 'busy'); END""")
+            client.send(12052, request)
+            replies = dict(self.replies(client))
+            self.assertNotIn(10954, replies)
+            self.assertNotIn(10408, replies)
+            self.assertEqual(game.role("local", role)["scene_class"], 6)
+            with closing(web.connect()) as db, db:
+                self.assertEqual(load_bag(db, role)[0].quantity, 2)
+                db.execute("DROP TRIGGER reject_explore")
+            client.send(12052, request)
+            replies = dict(self.replies(client))
+            entry = dict(scalar_fields(replies[10954]))
+            self.assertEqual((entry[1], entry[2], entry[5]), (3503, 72, role))
+            self.assertIn(10408, replies)
+            client.send(12052, request)
+            self.assertNotIn(10954, dict(self.replies(client)))
+            with closing(web.connect()) as db:
+                self.assertEqual(load_bag(db, role)[0].quantity, 1)
 
     def test_enter_from_city_checks_level_deadline_and_personal_assignment(self):
         """Start at the authored first floor and reopen only while the event is active."""

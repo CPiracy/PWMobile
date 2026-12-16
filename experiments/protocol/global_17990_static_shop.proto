@@ -9,6 +9,24 @@ message StaticShopBuy {
   optional int32 quantity = 3;
 }
 
+// CG_STATICSYSTEMSHOP_SELL (11596), client to server.
+message StaticShopSell {
+  optional int32 pack = 1;
+  optional uint64 item_guid = 2;
+}
+
+// CG_STATICSYSTEMSHOP_BUYBACK (12393), client to server.
+message StaticShopBuyback {
+  optional int32 shop_id = 1;
+  optional uint64 item_guid = 2;
+}
+
+// TokensExchangeWindow.BuyOK (10668), client to server.
+message ExchangeBuy {
+  optional int32 offer_id = 1;
+  optional int32 quantity = 2;
+}
+
 // GC_SYN_ATTR (12432), partial role attributes and wallet updates.
 message RoleSilverBalance {
   optional int32 object_id = 1;

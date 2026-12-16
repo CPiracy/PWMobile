@@ -1,0 +1,8 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Local CG_LOGIN (10002) projection. The prototype uses an opaque game ticket.
+message LocalGameLogin {
+  optional bytes ticket = 6;
+}

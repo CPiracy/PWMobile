@@ -57,3 +57,16 @@ message CommitMissionResult {
   optional int32 mission_id = 1;
   optional int32 result = 2;
 }
+
+// CG_MISSION_SPECIALOPERATE (11385).
+message MissionSpecialOperate {
+  optional int32 mission_id = 1;
+}
+
+// GC_MISSION_PARAM (11525).
+message MissionParam {
+  optional int32 mission_id = 1;
+  optional int32 target_index = 2;
+  optional int32 parameter_index = 3;
+  optional int32 value = 4;
+}

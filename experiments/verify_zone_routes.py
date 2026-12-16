@@ -184,7 +184,8 @@ class ZoneReplay(unittest.TestCase):
     def test_return_from_each_abyssal_layer(self):
         """Check each surface independently without choosing the official entry layer."""
         grid = PoleGrid((self.terrain / "fb_hongmengjing.poles").read_bytes())
-        city, entries = self.route_inputs(range(3501, 3507))
+        events = {3501: 2, 3502: 1707, 3503: 601, 3504: 606, 3505: 603, 3506: 604}
+        city, entries = self.route_inputs(events)
         for scene_id, (x, _, z) in sorted(entries.items()):
             layers = grid.surfaces_at(x, z)
             self.assertEqual(len(layers), 2 if scene_id in (3501, 3502) else 1)
@@ -192,7 +193,8 @@ class ZoneReplay(unittest.TestCase):
                 with self.subTest(scene=scene_id, layer=y):
                     zone = Scene(scene_id, (x, y, z), ground=grid, require_ground_contact=True,
                                  exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14),
-                                 abyssal_start=True, copy_deadline=1100, abyssal_ticket_item=2111)
+                                 abyssal_start=True, copy_deadline=1100, abyssal_ticket_item=2111,
+                                 abyssal_event_id=events[scene_id])
                     self.database = self.directory / f"zone-{scene_id}-{y}.sqlite3"
                     self.replay(zone, city)
 
@@ -247,8 +249,27 @@ class ZoneReplay(unittest.TestCase):
                         self.assertAlmostEqual(value, reference, delta=0.0001)
                     client.send(10276, integer(1, 1))
                     packets = dict(self.replies(client))
+                    if zone.abyssal_event_id is not None:
+                        fields = dict(scalar_fields(packets[10606]))
+                        self.assertEqual(fields[2], int(expected is zone))
+                        self.assertEqual(dict(scalar_fields(fields[4])), {1: 1, 2: zone.abyssal_event_id})
                     if expected is city:
                         self.assertNotIn(12908, packets)
+                        if zone.abyssal_event_id is not None:
+                            client.send(12052, example_body(12052, "first_layer"))
+                            repeat = dict(self.replies(client))
+                            self.assertNotIn(10408, repeat)
+                            arrival = dict(scalar_fields(repeat[10954]))
+                            self.assertEqual((arrival[1], arrival[2]), (zone.class_id, zone.instance))
+                            client.send(10276, integer(1, 1))
+                            sync = dict(scalar_fields(dict(self.replies(client))[10606]))
+                            self.assertEqual(sync[2], 1)
+                            self.assertEqual(dict(scalar_fields(sync[4])), {1: 1, 2: zone.abyssal_event_id})
+                            row = game.role("local", role)
+                            for axis, value in zip("xyz", zone.spawn, strict=True):
+                                self.assertAlmostEqual(row[axis], value, delta=0.0001)
+                            with closing(web.connect()) as db:
+                                self.assertEqual(load_bag(db, role), {})
                         continue
                     if zone.solo_floor:
                         floor = dict(scalar_fields(packets[10044]))

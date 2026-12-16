@@ -4,6 +4,7 @@ import secrets
 from sqlite3 import IntegrityError
 from time import time
 
+from pwm.db.guild import GUILD_SCHEMA, GUILD_STORAGE_SCHEMA
 from pwm.game.local_rules import RuleError, require
 
 STORAGE_ACTIONS = {"guild_deposit", "guild_withdraw"}
@@ -19,12 +20,8 @@ def initialize(database):
     Args:
         database: SQLite connection used to initialize the local world.
     """
-    database.executescript("""
-        CREATE TABLE IF NOT EXISTS local_guilds (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            leader_id INTEGER NOT NULL UNIQUE REFERENCES characters (id) ON DELETE CASCADE
-        );
+    database.executescript(f"""
+        {GUILD_SCHEMA};
         CREATE TABLE IF NOT EXISTS local_guild_relationships (
             guild_id INTEGER NOT NULL REFERENCES local_guilds (id) ON DELETE CASCADE,
             character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
@@ -44,15 +41,7 @@ def initialize(database):
             guild_id INTEGER PRIMARY KEY REFERENCES local_guilds (id) ON DELETE CASCADE,
             quantity INTEGER NOT NULL CHECK (quantity >= 0)
         );
-        CREATE TABLE IF NOT EXISTS global_guild_storage (
-            guid INTEGER PRIMARY KEY CHECK (guid > 0),
-            guild_id INTEGER NOT NULL REFERENCES local_guilds (id) ON DELETE RESTRICT,
-            slot INTEGER NOT NULL CHECK (slot >= 0),
-            item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
-            bound INTEGER NOT NULL CHECK (bound = 0),
-            quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
-            UNIQUE (guild_id, slot)
-        );
+        {GUILD_STORAGE_SCHEMA};
         CREATE TABLE IF NOT EXISTS local_guild_pacts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             first_guild_id INTEGER NOT NULL REFERENCES local_guilds (id) ON DELETE CASCADE,

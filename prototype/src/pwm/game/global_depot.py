@@ -3,8 +3,13 @@
 import csv
 from dataclasses import dataclass, field
 from math import dist, isfinite
-from sqlite3 import IntegrityError
 
+from pwm.db import depot, guild
+from pwm.db.depot import ACCOUNT_STORAGE_SCHEMA as ACCOUNT_STORAGE_SCHEMA
+from pwm.db.depot import DEPOT_FLAGS_SCHEMA as DEPOT_FLAGS_SCHEMA
+from pwm.db.depot import DEPOT_SCHEMA as DEPOT_SCHEMA
+from pwm.db.depot import load_depot_flags as load_depot_flags
+from pwm.db.inventory import BagStack, KitbagStack, stored_elsewhere
 from pwm.game.global_inventory import KITBAG_SLOTS, Stack, load_bag, reserve_bag_guids
 from pwm.game.global_item_data import read_selected_rows, require_rows
 from pwm.protocol.messages import message_type, varint_request
@@ -22,35 +27,6 @@ DEPOT_PACK = 3
 DEPOT_DIALOG_ID = "381"
 DEFAULT_DEPOT_SLOTS = 25
 MAX_DEPOT_SLOTS = 500
-DEPOT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_depot (
-        guid INTEGER PRIMARY KEY,
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        slot INTEGER NOT NULL CHECK (slot >= 0),
-        item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
-        bound INTEGER NOT NULL CHECK (bound IN (0, 1)),
-        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
-        UNIQUE (character_id, slot)
-    )
-"""
-DEPOT_FLAGS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_depot_flags (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        group_id INTEGER NOT NULL CHECK (group_id >= 0),
-        PRIMARY KEY (character_id, group_id)
-    )
-"""
-ACCOUNT_STORAGE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_account_storage (
-        guid INTEGER PRIMARY KEY CHECK (guid > 0),
-        account_id TEXT NOT NULL,
-        slot INTEGER NOT NULL CHECK (slot >= 0),
-        item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
-        bound INTEGER NOT NULL CHECK (bound = 0),
-        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
-        UNIQUE (account_id, slot)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -141,25 +117,6 @@ def depot_categories_from_tables(directory, storable):
     return groups, {int(item): int(row["GroupId"]) for item, row in rows.items()}
 
 
-def load_depot_flags(database, role_id):
-    """Load the selected categories for one role.
-
-    Args:
-        database: Connection used to read the current snapshot.
-        role_id: Owner of the category preferences.
-
-    Returns:
-        Enabled category IDs, including zero for matching existing items.
-    """
-    return {
-        group
-        for (group,) in database.execute(
-            "SELECT group_id FROM global_depot_flags WHERE character_id = ?",
-            (role_id,),
-        )
-    }
-
-
 def depot_flags_message(database, role_id, depot_profile):
     """Encode the role's complete category settings for delivery to the client.
 
@@ -197,16 +154,7 @@ def set_depot_flag(database, role_id, depot_profile, level, payload):
         minimum = depot_profile.group_levels.get(group)
         if minimum is None or enabled and level < minimum:
             return False
-    if enabled:
-        database.execute(
-            """
-            INSERT INTO global_depot_flags (character_id, group_id) VALUES (?, ?)
-            ON CONFLICT (character_id, group_id) DO NOTHING
-        """,
-            (role_id, group),
-        )
-    else:
-        database.execute("DELETE FROM global_depot_flags WHERE character_id = ? AND group_id = ?", (role_id, group))
+    depot.set_flag(database, role_id, group, enabled)
     return True
 
 
@@ -266,14 +214,14 @@ def depot_item_guid(payload):
 
 def load_depot(database, role_id):
     """Load the role's own Depot slots for the client snapshot."""
-    return _load_slots(database, "global_depot", "character_id", role_id)
+    return _load_slots(database, depot.DepotStack, role_id)
 
 
 def _shared_storage_owner(account_id, guild_id):
     """Select the internal storage table and owner from a verified membership."""
     if guild_id is not None:
-        return "global_guild_storage", "guild_id", guild_id
-    return "global_account_storage", "account_id", account_id
+        return guild.GuildStack, guild_id
+    return depot.AccountStack, account_id
 
 
 def load_shared_storage(database, account_id, *, guild_id=None):
@@ -290,13 +238,12 @@ def load_shared_storage(database, account_id, *, guild_id=None):
     return _load_slots(database, *_shared_storage_owner(account_id, guild_id))
 
 
-def _load_slots(database, table, owner_column, owner):
+def _load_slots(database, table, owner):
     """Read slot-indexed stacks from an internal storage table.
 
     Args:
         database: Connection used to read the current snapshot.
         table: Storage table from the server code.
-        owner_column: Ownership field from the server code.
         owner: Role or account key.
 
     Returns:
@@ -304,13 +251,7 @@ def _load_slots(database, table, owner_column, owner):
     """
     return {
         slot: Stack(item_id, guid, bool(bound), quantity)
-        for slot, item_id, guid, bound, quantity in database.execute(
-            f"""
-                SELECT slot, item_id, guid, bound, quantity FROM {table}
-                WHERE {owner_column} = ? ORDER BY slot
-            """,
-            (owner,),
-        )
+        for slot, item_id, guid, bound, quantity in depot.stacks(database, table, owner)
     }
 
 
@@ -333,9 +274,9 @@ def move_depot(
         Source slot, destination slot and stack, or None if the move is refused.
     """
     kitbag = source_kitbag if deposit else destination_kitbag_items is not None
-    bag = ("global_kitbag" if kitbag else "global_bag", "character_id", role_id)
-    depot = ("global_depot", "character_id", role_id)
-    source, destination = (bag, depot) if deposit else (depot, bag)
+    bag = (KitbagStack if kitbag else BagStack, role_id)
+    storage = (depot.DepotStack, role_id)
+    source, destination = (bag, storage) if deposit else (storage, bag)
     bag_capacity = KITBAG_SLOTS if kitbag else bag_profile.slots
     capacity = depot_profile.slots if deposit else bag_capacity
     storable_items = depot_profile.storable_items
@@ -363,26 +304,15 @@ def guild_storage_eligible(profile, item_id):
 
 def store_guild_reward(database, guild_id, item_id, capacity):
     """Reserve a new stack in the original guild or leave the award pending."""
-    if not capacity or not database.execute("SELECT 1 FROM local_guilds WHERE id = ?", (guild_id,)).fetchone():
+    if not capacity or not guild.guild_exists(database, guild_id):
         return False
-    occupied = {
-        row[0] for row in database.execute("SELECT slot FROM global_guild_storage WHERE guild_id = ?", (guild_id,))
-    }
-    slot = next((i for i in range(capacity) if i not in occupied), None)
+    slot = depot.free_slot(database, guild.GuildStack, guild_id, capacity)
     if slot is None:
         return False
     guids = reserve_bag_guids(database, 1)
     if guids is None:
         return False
-    saved = database.execute(
-        """
-        INSERT INTO global_guild_storage (guid, guild_id, slot, item_id, bound, quantity)
-        VALUES (?, ?, ?, ?, 0, 1)
-    """,
-        (next(guids), guild_id, slot, item_id),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Missing guild reward stack")
+    depot.store(database, guild.GuildStack, guild_id, slot, Stack(item_id, next(guids), False, 1))
     return True
 
 
@@ -402,7 +332,7 @@ def move_shared_storage(database, account_id, role_id, bag_profile, storage_slot
     Returns:
         Source slot, destination slot and stack, or None if the move is refused.
     """
-    bag = ("global_bag", "character_id", role_id)
+    bag = (BagStack, role_id)
     storage = _shared_storage_owner(account_id, guild_id)
     source, destination = (bag, storage) if deposit else (storage, bag)
     capacity = storage_slots if deposit else bag_profile.slots
@@ -431,8 +361,8 @@ def _move_stack(database, source, destination, guid, capacity, *, eligible):
 
     Args:
         database: Connection in the caller's write transaction.
-        source: Source table, ownership column and owner key.
-        destination: Destination table, ownership column and owner key.
+        source: Source model and owner key.
+        destination: Destination model and owner key.
         guid: Identifier of the stack to move.
         capacity: Number of slots in the destination.
         eligible: Predicate for moving the fetched stack.
@@ -443,14 +373,7 @@ def _move_stack(database, source, destination, guid, capacity, *, eligible):
     Raises:
         IntegrityError: A validated write did not affect exactly one row.
     """
-    source_table, source_column, source_owner = source
-    target_table, target_column, target_owner = destination
-    row = database.execute(
-        f"""
-        SELECT slot, item_id, bound, quantity FROM {source_table} WHERE {source_column} = ? AND guid = ?
-    """,
-        (source_owner, guid),
-    ).fetchone()
+    row = depot.owned_stack(database, *source, guid)
     if row is None:
         return None
     source_slot, item_id, bound, quantity = row
@@ -458,41 +381,13 @@ def _move_stack(database, source, destination, guid, capacity, *, eligible):
     if not eligible(stack):
         return None
 
-    other_packs = database.execute(
-        """
-        SELECT name FROM sqlite_schema WHERE type = 'table' AND name != ?
-        AND name IN ('global_bag', 'global_kitbag', 'global_depot', 'global_account_storage', 'global_guild_storage')
-    """,
-        (source_table,),
-    ).fetchall()
-    if any(database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (guid,)).fetchone() for (table,) in other_packs):
+    if stored_elsewhere(database, guid, excluding=source[0].__tablename__):
         return None
 
-    occupied = {
-        slot
-        for (slot,) in database.execute(
-            f"""
-        SELECT slot FROM {target_table} WHERE {target_column} = ?
-    """,
-            (target_owner,),
-        )
-    }
-    destination_slot = next((slot for slot in range(capacity) if slot not in occupied), None)
+    destination_slot = depot.free_slot(database, *destination, capacity)
     if destination_slot is None:
         return None
 
-    inserted = database.execute(
-        f"""
-        INSERT INTO {target_table} (guid, {target_column}, slot, item_id, bound, quantity)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """,
-        (guid, target_owner, destination_slot, item_id, bound, quantity),
-    )
-    if inserted.rowcount != 1:
-        raise IntegrityError("Could not store the transfer destination stack")
-    removed = database.execute(
-        f"DELETE FROM {source_table} WHERE {source_column} = ? AND guid = ?", (source_owner, guid)
-    )
-    if removed.rowcount != 1:
-        raise IntegrityError("Could not remove the storage transfer source stack")
+    depot.store(database, *destination, destination_slot, stack)
+    depot.remove(database, *source, guid)
     return source_slot, destination_slot, stack

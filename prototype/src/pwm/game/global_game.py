@@ -4320,11 +4320,11 @@ class GameHandler(BaseRequestHandler):
             return self.trade_at_market(message, market_arguments(message, payload, decoded=decoded))
         if message == global_auction.GUILD_INFO_REQUEST:
             if self.server.test_guild_auction and self.scene_acknowledged and not self.role_selection_pending:
-                self.view_guild_auction(payload)
+                self.view_guild_auction(payload, decoded=decoded)
             return
         if message == global_auction.LOT_REFRESH:
             if self.server.test_bid_credits is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.refresh_auction_lot(payload)
+                self.refresh_auction_lot(payload, decoded=decoded)
             return
         if message == global_auction.ASK_HISTORY:
             if self.scene_acknowledged and not self.role_selection_pending and not payload:
@@ -4337,7 +4337,7 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
             and not self.role_selection_pending
         ):
-            request = global_auction.guild_bid_arguments(payload)
+            request = global_auction.guild_bid_arguments(payload, decoded=decoded)
             if request is not None:
                 self.bid_on_guild_auction(request)
                 return
@@ -4347,12 +4347,12 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
             and not self.role_selection_pending
         ):
-            request = global_auction.world_bid_arguments(payload)
+            request = global_auction.world_bid_arguments(payload, decoded=decoded)
             if request is not None:
                 self.bid_on_world_auction(request)
                 return
-        if message in global_auction.REQUEST_FIELDS and self.server.auction is not None and self.scene_acknowledged:
-            self.use_world_auction(message, payload)
+        if message in global_auction.WORLD_REQUESTS and self.server.auction is not None and self.scene_acknowledged:
+            self.use_world_auction(message, payload, decoded=decoded)
             return
         if (
             message
@@ -6636,7 +6636,7 @@ class GameHandler(BaseRequestHandler):
         elif message == CLOSE_MARKET:
             self.server.broadcast_market_stall(self.scene, closing_market, opened=False)
 
-    def view_guild_auction(self, payload):
+    def view_guild_auction(self, payload, *, decoded=None):
         """Return the active authored lots of the role's current guild.
 
         Read membership and lots together. A queued reply also checks
@@ -6644,8 +6644,9 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded guild activity and World favorite request fields.
+            decoded: Optional request model from the dispatcher.
         """
-        if not global_auction.guild_auction_request(payload):
+        if not global_auction.guild_auction_request(payload, decoded=decoded):
             return
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN")
@@ -6663,7 +6664,7 @@ class GameHandler(BaseRequestHandler):
                 global_auction.GUILD_INFO_RESULT, body, expected_player=self.scene_player, guild_id=guild_id
             )
 
-    def refresh_auction_lot(self, payload):
+    def refresh_auction_lot(self, payload, *, decoded=None):
         """Return the committed state of one requested auction row.
 
         Its timer drives settlement in the authored bid ledger. Both native
@@ -6671,8 +6672,9 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded auction type and item row GUID.
+            decoded: Optional request model from the dispatcher.
         """
-        refresh = global_auction.lot_refresh(payload)
+        refresh = global_auction.lot_refresh(payload, decoded=decoded)
         expected_player = self.scene_player
         if (
             refresh is None
@@ -6722,7 +6724,9 @@ class GameHandler(BaseRequestHandler):
                 encode_row = (
                     global_auction.guild_auction_item if guild_auction else global_auction.world_bid_lot_message
                 )
-                body = integer(1, auction_type) + blob(2, encode_row(lot, now, state=state))
+                body = command_type(global_auction.LOT_UPDATE)(
+                    f1=auction_type, f2=encode_row(lot, now, state=state)
+                ).SerializeToString()
         except RuleError:
             return
         except sqlite3.Error as error:
@@ -6866,7 +6870,7 @@ class GameHandler(BaseRequestHandler):
             history = global_auction.sale_history_message(database, self.role_id, buyouts=buyouts, bids=bids)
         self.reply(global_auction.HISTORY_RESULT, history)
 
-    def use_world_auction(self, message, payload):
+    def use_world_auction(self, message, payload, *, decoded=None):
         """Update auctions and publish committed changes to the current role.
 
         A seller refreshing the local fixed-price list collects unsold
@@ -6877,8 +6881,9 @@ class GameHandler(BaseRequestHandler):
         Args:
             message: Auction command received from the active session.
             payload: Encoded arguments for the command.
+            decoded: Optional request model from the dispatcher.
         """
-        request = global_auction.arguments(message, payload)
+        request = global_auction.arguments(message, payload, decoded=decoded)
         if request is None:
             return
         profile = self.server.auction
@@ -6974,8 +6979,13 @@ class GameHandler(BaseRequestHandler):
             record("game_auction_cancelled", role_id=self.role_id, lot_guid=request[1], mail_guid=returned.guid)
         if expired:
             self.sync_deliveries(expired, now)
-        self.reply(global_auction.SYNC_QUOTA, integer(1, len(lots)) + integer(2, profile.max_lots))
-        self.reply(global_auction.SELL_LIST, b"".join(blob(1, global_auction.lot_message(lot, now)) for lot in lots))
+        self.reply(
+            global_auction.SYNC_QUOTA, command_type(global_auction.SYNC_QUOTA)(f1=len(lots), f2=profile.max_lots)
+        )
+        self.reply(
+            global_auction.SELL_LIST,
+            command_type(global_auction.SELL_LIST)(f1=[global_auction.lot_message(lot, now) for lot in lots]),
+        )
 
     def sync_deliveries(self, deliveries, now):
         with closing(self.server.world.connect()) as database:

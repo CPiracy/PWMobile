@@ -10,11 +10,10 @@ from pwm.game.global_item_data import read_selected_rows, require_rows
 from pwm.game.global_mail import AUCTION_MAIL_BASE, Mail, deliver
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from pwm.game.local_rules import require
-from pwm.protocol.global_wire import HEADER, MAX_FRAME, blob, integer, scalar_fields
-from pwm.protocol.messages import message_type, varint_request
+from pwm.protocol.catalog import command_type, single_values
+from pwm.protocol.global_wire import HEADER, MAX_FRAME
+from pwm.protocol.messages import message_type
 
-AuctionBidRequest = message_type("AuctionBidRequest")
-AuctionRecordRequest = message_type("AuctionRecordRequest")
 AuctionRecordResponse = message_type("AuctionRecordResponse")
 AuctionBuyResult = message_type("AuctionBuyResult")
 
@@ -49,19 +48,11 @@ BOUGHT_RECORD = 1
 SOLD_RECORD = 3
 LOOK_PAGE_SIZE = 24
 OWN_LIST_SIZE = 20
-MISSING_INT = 2**64 - 1
+MISSING_INT = -1
 LOT_GUID_BASE = 2**40
 RETURN_MAIL_GUID_BASE = AUCTION_MAIL_BASE
 DAILY_SETTLEMENT = (1200, 2000)
-REQUEST_FIELDS = {
-    SELL_INFO: {1: 0, 2: 0},
-    SELL: {1: 0, 2: 0, 3: 0, 4: 0},
-    ASK_SELL_LIST: {1: 0},
-    ASK_HISTORY: {},
-    LOOK: {field: 2 if field == 22 else 0 for field in range(1, 25)},
-    CANCEL: {1: 0},
-    BUY: {1: 0, 2: 0, 3: 0, 4: 0, 5: 0},
-}
+WORLD_REQUESTS = {SELL_INFO, SELL, ASK_SELL_LIST, ASK_HISTORY, LOOK, CANCEL, BUY}
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_auction_lots (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -111,19 +102,19 @@ class AuctionProfile:
 
     def quote(self, item_id):
         """Return the World Auction price limits and sale preview."""
-        return (
-            integer(1, item_id)
-            + integer(2, self.fee_rate)
-            + integer(4, self.step_percent)
-            + integer(5, self.base_min)
-            + integer(6, self.base_max)
-            + integer(7, self.buyout_min)
-            + integer(8, self.buyout_max)
-            + integer(9, self.max_fee)
-            + integer(10, DAILY_SETTLEMENT[0])
-            + integer(11, DAILY_SETTLEMENT[1])
-            + integer(12, self.presentation_seconds)
-        )
+        return command_type(SELL_QUOTE)(
+            f1=item_id,
+            f2=self.fee_rate,
+            f4=self.step_percent,
+            f5=self.base_min,
+            f6=self.base_max,
+            f7=self.buyout_min,
+            f8=self.buyout_max,
+            f9=self.max_fee,
+            f10=DAILY_SETTLEMENT[0],
+            f11=DAILY_SETTLEMENT[1],
+            f12=self.presentation_seconds,
+        ).SerializeToString()
 
 
 def parse_auction(config, bag, *, tables=None):
@@ -197,32 +188,24 @@ def parse_auction(config, bag, *, tables=None):
     return AuctionProfile(**(config | {"items": frozenset(items)}))
 
 
-def arguments(message, payload):
+def arguments(message, payload, *, decoded=None):
     """Decode World Auction requests, including the empty history request."""
+    if message not in WORLD_REQUESTS:
+        return None
+    values = single_values(message, payload, decoded=decoded)
+    if values is None:
+        return None
     if message == ASK_HISTORY:
-        return {} if varint_request(AuctionRecordRequest, payload) is not None else None
+        return {} if not values else None
     if message == BUY:
-        request = varint_request(AuctionBidRequest, payload)
-        if request is None:
-            return None
-        values = {field.number: value for field, value in request.ListFields()}
         if (
-            request.auction_type == WORLD_TYPE
-            and LOT_GUID_BASE < request.auction_guid <= MAX_BAG_GUID
-            and positive_item_integer(request.bid_price)
-            and request.activity_type == 0
-            and positive_item_integer(request.item_id)
+            values.get(1) == WORLD_TYPE
+            and LOT_GUID_BASE < values.get(2, 0) <= MAX_BAG_GUID
+            and positive_item_integer(values.get(3))
+            and values.get(4, 0) == 0
+            and positive_item_integer(values.get(5))
         ):
             return values
-        return None
-    try:
-        fields = list(scalar_fields(payload, wire_types=REQUEST_FIELDS[message]))
-        values = dict(fields)
-        if message == LOOK:
-            values.get(22, b"").decode("utf-8")
-    except (IndexError, ValueError):
-        return None
-    if len(fields) != len(values):
         return None
     if message == LOOK:
         return values if values.get(2) in (BIDDING_VIEW, PRESENTED_VIEW) else None
@@ -238,29 +221,26 @@ def arguments(message, payload):
     return values
 
 
-def world_bid_arguments(payload):
+def world_bid_arguments(payload, *, decoded=None):
     """Select a type-1 request addressed to the isolated synthetic bid range."""
-    values = arguments(BUY, payload)
+    values = arguments(BUY, payload, decoded=decoded)
     if values is None or values.get(2, 0) < local_auction_bid.WORLD_BID_GUID_BASE or values.get(4, 0) != 0:
         return None
     return values
 
 
-def guild_auction_request(payload):
+def guild_auction_request(payload, *, decoded=None):
     """Check the client request for the authored Guild War list.
 
     Args:
         payload: Protobuf fields for the activity and optional World favorite flag.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Whether the request selects the supported guild list.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return False
-    values = dict(fields)
-    return len(values) == len(fields) and values.get(1) == GUILD_WAR_ACTIVITY and values.get(2, 0) in (0, 1)
+    values = single_values(GUILD_INFO_REQUEST, payload, decoded=decoded)
+    return values is not None and values.get(1) == GUILD_WAR_ACTIVITY and values.get(2, 0) in (0, 1)
 
 
 def guild_auction_message(lots, now):
@@ -276,56 +256,55 @@ def guild_auction_message(lots, now):
     Returns:
         The activity and complete lot records that fit in one game frame.
     """
-    body = bytearray(integer(1, GUILD_WAR_ACTIVITY))
+    reply = command_type(GUILD_INFO_RESULT)
+    body = bytearray(reply(f1=GUILD_WAR_ACTIVITY).SerializeToString())
     for lot in lots:
-        field = blob(2, guild_auction_item(lot, now))
+        field = reply(f2=[guild_auction_item(lot, now)]).SerializeToString()
         if len(body) + len(field) + HEADER.size > MAX_FRAME:
             break
         body.extend(field)
     return bytes(body)
 
 
-def guild_bid_arguments(payload):
+def guild_bid_arguments(payload, *, decoded=None):
     """Decode one fully specified Guild War bid request.
 
     Args:
         payload: Protobuf fields from the native auction bid message.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The validated field mapping, or None when this is not a supported bid.
     """
-    request = varint_request(AuctionBidRequest, payload)
-    if request is None or len(request.ListFields()) != 5:
-        return None
+    values = single_values(BUY, payload, decoded=decoded)
     if (
-        request.auction_type == 0
-        and request.activity_type == GUILD_WAR_ACTIVITY
-        and MAX_BAG_GUID < request.auction_guid < 2**64
-        and positive_item_integer(request.bid_price)
-        and positive_item_integer(request.item_id)
+        values
+        and values.keys() == {1, 2, 3, 4, 5}
+        and values[1] == 0
+        and values[4] == GUILD_WAR_ACTIVITY
+        and MAX_BAG_GUID < values[2] < 2**64
+        and positive_item_integer(values[3])
+        and positive_item_integer(values[5])
     ):
-        return {field.number: value for field, value in request.ListFields()}
+        return values
     return None
 
 
-def lot_refresh(payload):
+def lot_refresh(payload, *, decoded=None):
     """Decode a native row refresh within its auction's bid range.
 
     The auction type and row GUID must identify the same authored ledger.
 
     Args:
         payload: Protobuf fields sent when the displayed countdown ends.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         An auction type and its local lot ID, or None for an unsupported row.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    auction_type, guid = values.get(1), values.get(2, 0)
-    if len(fields) == len(values) == 2:
+    values = single_values(LOT_REFRESH, payload, decoded=decoded)
+    if values and values.keys() == {1, 2}:
+        auction_type, guid = values[1], values[2]
         if auction_type == GUILD_WAR_ACTIVITY and MAX_BAG_GUID < guid <= 2 * MAX_BAG_GUID:
             return auction_type, guid - MAX_BAG_GUID
         if auction_type == WORLD_TYPE and local_auction_bid.WORLD_BID_GUID_BASE < guid <= MAX_BAG_GUID:
@@ -342,27 +321,30 @@ def guild_auction_item(lot, now, *, state=BIDDING_STATE):
         state: Native auction state shown for this row.
 
     Returns:
-        The serialized ``_AUCTIONITEM`` protobuf body.
+        Fields for a nested auction item.
     """
     guid = MAX_BAG_GUID + lot["id"]
     item = Stack(lot["item_id"], guid, False, 1)
     remaining = max(0, min(lot["expires_at"] - now, MAX_ITEM_INTEGER))
-    entry = (
-        integer(1, guid)
-        + integer(2, state)
-        + integer(3, lot["owner_id"])
-        + blob(4, item.packet())
-        + integer(5, remaining)
-        + integer(6, 1)
-    )
+    entry = {
+        "f1": guid,
+        "f2": state,
+        "f3": lot["owner_id"],
+        "f4": item.item_fields(),
+        "f5": remaining,
+        "f6": 1,
+        "f14": GUILD_WAR_ACTIVITY,
+    }
     if lot["bidder_id"] is not None:
-        entry += blob(8, lot["bidder_name"].encode("utf-8")) + integer(9, lot["amount"]) + integer(11, lot["bidder_id"])
-    return entry + integer(14, GUILD_WAR_ACTIVITY)
+        entry.update(f8=lot["bidder_name"], f9=lot["amount"], f11=lot["bidder_id"])
+    return entry
 
 
 def guild_lot_update(lot, now, *, state=BIDDING_STATE):
     """Encode one Guild War row for ``GC_RES_UPDATE_AUCTION_ONE``."""
-    return integer(1, GUILD_WAR_ACTIVITY) + blob(2, guild_auction_item(lot, now, state=state))
+    return command_type(LOT_UPDATE)(
+        f1=GUILD_WAR_ACTIVITY, f2=guild_auction_item(lot, now, state=state)
+    ).SerializeToString()
 
 
 def eligible_stack(database, profile, role_id, guid, now):
@@ -733,19 +715,19 @@ def lot_message(lot, now, *, state=PRESENTED_STATE):
         state: State shown by the selected client view.
 
     Returns:
-        A wire record for the lot.
+        Fields for a fixed-price lot.
     """
     item = Stack(lot["item_id"], lot["source_guid"], False, lot["quantity"])
-    return (
-        integer(1, LOT_GUID_BASE + lot["id"])
-        + integer(2, state)
-        + integer(3, lot["owner_id"])
-        + blob(4, item.packet())
-        + integer(5, max(0, lot["presented_until"] - now))
-        + integer(6, lot["base_price"])
-        + integer(7, lot["buyout_price"])
-        + integer(13, YUANBAO)
-    )
+    return {
+        "f1": LOT_GUID_BASE + lot["id"],
+        "f2": state,
+        "f3": lot["owner_id"],
+        "f4": item.item_fields(),
+        "f5": max(0, lot["presented_until"] - now),
+        "f6": lot["base_price"],
+        "f7": lot["buyout_price"],
+        "f13": YUANBAO,
+    }
 
 
 def world_bid_lot_message(lot, now, *, state=BIDDING_STATE):
@@ -761,22 +743,20 @@ def world_bid_lot_message(lot, now, *, state=BIDDING_STATE):
     """
     guid = local_auction_bid.WORLD_BID_GUID_BASE + lot["id"]
     item = Stack(lot["item_id"], guid, False, 1)
-    body = (
-        integer(1, guid)
-        + integer(2, state)
-        + integer(3, lot["owner_id"])
-        + blob(4, item.packet())
-        + integer(5, max(0, lot["expires_at"] - now))
-        + integer(6, 1)
-        + integer(7, 0)
-    )
+    row = {
+        "f1": guid,
+        "f2": state,
+        "f3": lot["owner_id"],
+        "f4": item.item_fields(),
+        "f5": max(0, lot["expires_at"] - now),
+        "f6": 1,
+        "f7": 0,
+        "f13": YUANBAO,
+        "f14": 0,
+    }
     if lot["bidder_id"] is not None:
-        body += (
-            blob(8, (lot["bidder_name"] or "").encode("utf-8"))
-            + integer(9, lot["amount"])
-            + integer(11, lot["bidder_id"])
-        )
-    return body + integer(13, YUANBAO) + integer(14, 0)
+        row.update(f8=lot["bidder_name"] or "", f9=lot["amount"], f11=lot["bidder_id"])
+    return row
 
 
 def look_message(database, filters, now, *, fixed_price=False, world_bids=None):
@@ -808,8 +788,8 @@ def look_message(database, filters, now, *, fixed_price=False, world_bids=None):
     query_valid = (
         (view == PRESENTED_VIEW or bidding_view)
         and filters.get(4, 100) in (0, 100, MISSING_INT)
-        and item <= MAX_ITEM_INTEGER
-        and page <= MAX_ITEM_INTEGER
+        and 0 <= item <= MAX_ITEM_INTEGER
+        and 0 <= page <= MAX_ITEM_INTEGER
     )
     synthetic = tuple(
         lot for lot in world_bids or () if query_valid and bidding_view and item in (0, MISSING_INT, lot["item_id"])
@@ -833,14 +813,15 @@ def look_message(database, filters, now, *, fixed_price=False, world_bids=None):
             lots = database.execute(
                 "SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?", (now, item, item, page_limit, normal_offset)
             ).fetchall()
-    body = b"".join(integer(field, value) for field, value in filters.items() if field <= 17)
+    parameters = {f"f{tag}": value for tag, value in filters.items() if tag <= 17}
+    for tag, source in ((21, 20), (22, 21), (23, 23), (24, 24)):
+        if source in filters:
+            parameters[f"f{tag}"] = filters[source]
+    response = command_type(LOOK_RESULT)(**parameters, f19=total, f20=YUANBAO)
     state = BIDDING_STATE if buyout_view else PRESENTED_STATE
     if bidding_view:
-        body += b"".join(blob(18, world_bid_lot_message(lot, now)) for lot in page_synthetic)
-    body += b"".join(blob(18, lot_message(lot, now, state=state)) for lot in lots)
-    body += integer(19, total) + integer(20, YUANBAO)
-    return body + b"".join(
-        integer(field, filters[request_field])
-        for field, request_field in ((21, 20), (22, 21), (23, 23), (24, 24))
-        if request_field in filters
-    )
+        for lot in page_synthetic:
+            response.f18.add(**world_bid_lot_message(lot, now))
+    for lot in lots:
+        response.f18.add(**lot_message(lot, now, state=state))
+    return response.SerializeToString()

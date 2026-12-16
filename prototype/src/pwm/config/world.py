@@ -6,13 +6,23 @@ import ssl
 from pathlib import Path
 
 from pwm.api.local_world import read_account_file
-from pwm.game.global_game import load_scene
+from pwm.game.global_game import load_scene, parse_scene
 from pwm.protocol.global_wire import load_send_mask
 from pwm.protocol.registry import load_registry
 
 
-def parse_options(argv, *, database, api_port, game_port, allow_registration, require_game):
-    """Parse scenario options while keeping the standalone launcher's original flags."""
+def option_parser(*, database=None, api_port=8060, game_port=None, allow_registration=False):
+    """Build the original command parser with optional management defaults.
+
+    Args:
+        database: External database path for the managed launcher.
+        api_port: HTTP port supplied by the management command.
+        game_port: Optional game port.
+        allow_registration: Whether to allow local registration.
+
+    Returns:
+        Parser for the standalone or managed scenario command.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     if database is None:
         parser.add_argument("--state", required=True, type=Path, help="SQLite database file")
@@ -203,7 +213,36 @@ def parse_options(argv, *, database, api_port, game_port, allow_registration, re
         type=int,
         help="charge this backpack item for authored local channel 6 (requires bag, scene players and World cooldown)",
     )
+    return parser
+
+
+def parse_options(argv, *, database, api_port, game_port, allow_registration, require_game, scenario=None):
+    """Apply explicit command values before checking cross-profile requirements.
+
+    Args:
+        argv: Original flags or arguments after the management separator.
+        database: Database path for the managed launcher.
+        api_port: HTTP port.
+        game_port: Optional TCP port.
+        allow_registration: Whether to allow local registration.
+        require_game: Whether the caller requires the game listener.
+        scenario: Optional TOML defaults with resolved paths.
+
+    Returns:
+        Parser and checked launch arguments.
+    """
+    parser = option_parser(
+        database=database, api_port=api_port, game_port=game_port, allow_registration=allow_registration
+    )
     args = parser.parse_args(argv)
+    explicit_calendar = args.game_daily_sign_in or args.game_daily_sign_in_calendar is not None
+    for name, value in (scenario or {}).items():
+        if explicit_calendar and name in ("game_daily_sign_in", "game_daily_sign_in_calendar"):
+            continue
+        if getattr(args, name) is None or getattr(args, name) is False:
+            setattr(args, name, value)
+    if args.game_daily_sign_in and args.game_daily_sign_in_calendar is not None:
+        parser.error("--game-daily-sign-in and --game-daily-sign-in-calendar cannot be combined")
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
     if args.game_constellation is not None and args.game_bag is None:
@@ -265,8 +304,36 @@ def parse_options(argv, *, database, api_port, game_port, allow_registration, re
     return parser, args
 
 
+def read_profile(source, *, encoding):
+    """Accept an inline profile or read an unchanged legacy JSON file.
+
+    Args:
+        source: Resolved JSON path or an already decoded exercise.
+        encoding: Encoding historically used for this profile.
+
+    Returns:
+        The decoded profile.
+    """
+    if not isinstance(source, Path):
+        return source
+    try:
+        return json.loads(source.read_text(encoding=encoding))
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{source}: {error}") from error
+
+
 def world_options(args):
-    """Validate HTTP, account and calendar inputs before opening the world database."""
+    """Validate HTTP, account and calendar inputs before opening the world database.
+
+    Args:
+        args: Resolved launch arguments.
+
+    Returns:
+        HTTP world constructor settings.
+
+    Raises:
+        ValueError: A provided profile is missing required data.
+    """
     context = None
     if args.tls_cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -274,12 +341,12 @@ def world_options(args):
     accounts = read_account_file(args.accounts_file) if args.accounts_file else None
     round_seasons = None
     if args.round_seasons is not None:
-        round_seasons = json.loads(args.round_seasons.read_text(encoding="utf-8-sig"))
+        round_seasons = read_profile(args.round_seasons, encoding="utf-8-sig")
         if round_seasons is None:
             raise ValueError("--round-seasons requires a nonempty JSON array")
     appointment = None
     if args.partnership_appointment is not None:
-        appointment = json.loads(args.partnership_appointment.read_text(encoding="utf-8-sig"))
+        appointment = read_profile(args.partnership_appointment, encoding="utf-8-sig")
         if appointment is None:
             raise ValueError("--partnership-appointment requires a JSON object")
     return dict(
@@ -291,73 +358,105 @@ def world_options(args):
         plot_presence=args.plot_presence,
         partnership_proposal_seconds=args.partnership_proposal_seconds,
         partnership_appointment=appointment,
-        story_timing=json.loads(args.story_timing.read_text(encoding="utf-8")) if args.story_timing else None,
+        story_timing=read_profile(args.story_timing, encoding="utf-8") if args.story_timing else None,
     )
 
 
 def load_object(path, option, *, encoding):
-    """Read an optional JSON object using the encoding specified by its profile."""
+    """Load an optional object from TOML or JSON.
+
+    Args:
+        path: Profile, source path or None.
+        option: Original CLI name used in diagnostic messages.
+        encoding: Optional JSON source encoding.
+
+    Returns:
+        Profile object or None.
+
+    Raises:
+        ValueError: The profile is not an object.
+    """
     if path is None:
         return None
-    data = json.loads(path.read_text(encoding=encoding))
+    data = read_profile(path, encoding=encoding)
     if not isinstance(data, dict):
         raise ValueError(f"{option} requires a JSON object")
     return data
 
 
+def scenario_scene(source):
+    """Load an external or inline scene.
+
+    Args:
+        source: Existing file or decoded scene with resolved terrain paths.
+
+    Returns:
+        An initialized scene.
+    """
+    return load_scene(source) if isinstance(source, Path) else parse_scene(source)
+
+
 def game_options(args):
-    """Load the entry scene and keyword arguments for the selected game profiles."""
+    """Load the entry scene and selected game profiles.
+
+    Args:
+        args: Resolved launch arguments.
+
+    Returns:
+        Initial scene and game constructor settings.
+
+    Raises:
+        ValueError: A selected profile has an invalid shape.
+    """
     talismans = load_object(args.game_talismans, "--game-talismans", encoding="utf-8-sig")
     artifacts = load_object(args.game_artifacts, "--game-artifacts", encoding="utf-8-sig")
     progression = None
     if args.game_progression is not None:
-        progression = json.loads(args.game_progression.read_text(encoding="utf-8"))
+        progression = read_profile(args.game_progression, encoding="utf-8")
         if progression is None:
             raise ValueError("--game-progression requires a JSON object")
     level_gate = None
     if args.game_level_gate is not None:
-        level_gate = json.loads(args.game_level_gate.read_text(encoding="utf-8"))
+        level_gate = read_profile(args.game_level_gate, encoding="utf-8")
         if level_gate is None:
             raise ValueError("--game-level-gate requires a JSON object")
     starting_stats = None
     if args.game_starting_stats is not None:
-        starting_stats = json.loads(args.game_starting_stats.read_text(encoding="utf-8"))
+        starting_stats = read_profile(args.game_starting_stats, encoding="utf-8")
         if starting_stats is None:
             raise ValueError("--game-starting-stats requires a JSON object")
     title_luck_bonuses = None
     if args.game_title_luck_bonuses is not None:
-        title_luck_bonuses = json.loads(args.game_title_luck_bonuses.read_text(encoding="utf-8"))
+        title_luck_bonuses = read_profile(args.game_title_luck_bonuses, encoding="utf-8")
         if title_luck_bonuses is None:
             raise ValueError("--game-title-luck-bonuses requires a JSON object")
     practice = None
     if args.game_practice is not None:
-        practice = json.loads(args.game_practice.read_text(encoding="utf-8"))
+        practice = read_profile(args.game_practice, encoding="utf-8")
         if not isinstance(practice, (dict, list)):
             raise ValueError("--game-practice requires a JSON object or list of Practice ranks")
     cultivation = load_object(args.game_cultivation, "--game-cultivation", encoding="utf-8-sig")
     quest = None
     if args.game_quest is not None:
-        quest = json.loads(args.game_quest.read_text(encoding="utf-8"))
+        quest = read_profile(args.game_quest, encoding="utf-8")
         if quest is None:
             raise ValueError("--game-quest requires a JSON mission object or array")
     combat = None
     if args.game_combat is not None:
-        combat = json.loads(args.game_combat.read_text(encoding="utf-8"))
+        combat = read_profile(args.game_combat, encoding="utf-8")
         if combat is None:
             raise ValueError("--game-combat requires a JSON object")
     constellation = load_object(args.game_constellation, "--game-constellation", encoding="utf-8-sig")
     bag = None
     if args.game_bag is not None:
-        bag = json.loads(args.game_bag.read_text(encoding="utf-8"))
+        bag = read_profile(args.game_bag, encoding="utf-8")
         if bag is None:
             raise ValueError("--game-bag requires a JSON object")
         if args.game_bag_data is not None:
             from pwm.game.global_item_data import backpack_from_tables
 
             mount_skins = (
-                None
-                if args.game_mount_skins is None
-                else json.loads(args.game_mount_skins.read_text(encoding="utf-8-sig"))
+                None if args.game_mount_skins is None else read_profile(args.game_mount_skins, encoding="utf-8-sig")
             )
             if args.game_mount_skins is not None and mount_skins is None:
                 raise ValueError("--game-mount-skins requires a JSON object")
@@ -367,7 +466,7 @@ def game_options(args):
     sacred_books = load_object(args.game_sacred_books, "--game-sacred-books", encoding="utf-8-sig")
     shop = None
     if args.game_shop is not None:
-        shop = json.loads(args.game_shop.read_text(encoding="utf-8"))
+        shop = read_profile(args.game_shop, encoding="utf-8")
         if shop is None:
             raise ValueError("--game-shop requires a JSON object")
     mall = load_object(args.game_mall, "--game-mall", encoding="utf-8")
@@ -384,24 +483,24 @@ def game_options(args):
     new_server_gift = load_object(args.game_new_server_gift, "--game-new-server-gift", encoding="utf-8")
     daily_sign_in = args.game_daily_sign_in
     if args.game_daily_sign_in_calendar is not None:
-        daily_sign_in = json.loads(args.game_daily_sign_in_calendar.read_text(encoding="utf-8"))
+        daily_sign_in = read_profile(args.game_daily_sign_in_calendar, encoding="utf-8")
         if not isinstance(daily_sign_in, dict):
             raise ValueError("--game-daily-sign-in-calendar requires a JSON object")
     airbus = None
     if args.game_airbus is not None:
-        airbus = json.loads(args.game_airbus.read_text(encoding="utf-8"))
+        airbus = read_profile(args.game_airbus, encoding="utf-8")
         if not isinstance(airbus, list):
             raise ValueError("--game-airbus requires a JSON list")
     tournament_lottery = load_object(args.game_tournament_lottery, "--game-tournament-lottery", encoding="utf-8")
     mail = None
     if args.game_mail is not None:
-        mail = json.loads(args.game_mail.read_text(encoding="utf-8"))
+        mail = read_profile(args.game_mail, encoding="utf-8")
         if not isinstance(mail, list):
             raise ValueError("--game-mail requires a JSON list")
     market = load_object(args.game_market, "--game-market", encoding="utf-8")
     auction = load_object(args.game_auction, "--game-auction", encoding="utf-8-sig")
-    scene = load_scene(args.game_scene)
-    extra_scenes = [load_scene(path) for path in (args.game_extra_scene or ())]
+    scene = scenario_scene(args.game_scene)
+    extra_scenes = [scenario_scene(path) for path in (args.game_extra_scene or ())]
     depot = None
     if args.game_depot_slots is not None:
         from pwm.game.global_depot import depot_from_tables
@@ -491,7 +590,7 @@ def game_options(args):
             else {}
         ),
         **(
-            {"eidolon_missions": json.loads(args.game_eidolon_missions.read_text(encoding="utf-8-sig"))}
+            {"eidolon_missions": read_profile(args.game_eidolon_missions, encoding="utf-8-sig")}
             if args.game_eidolon_missions is not None
             else {}
         ),
@@ -501,7 +600,7 @@ def game_options(args):
         **({"guild_alliance_propose": True} if args.game_guild_alliance_propose else {}),
         **({"league_ranking_ui": True} if args.game_league_rankings else {}),
         **(
-            {"home_scene": load_scene(args.game_home_scene), "home_min_level": args.game_home_min_level}
+            {"home_scene": scenario_scene(args.game_home_scene), "home_min_level": args.game_home_min_level}
             if args.game_home_scene is not None
             else {}
         ),

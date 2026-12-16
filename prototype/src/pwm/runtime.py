@@ -22,6 +22,7 @@ def start_world(
     cdn_root: Path | None = None,
     cdn_port: int | None = None,
     settings=None,
+    scenario=None,
     game_factory=None,
 ) -> None:
     """Start the configured listeners together and close them in reverse order.
@@ -35,6 +36,7 @@ def start_world(
         cdn_root: Public resource directory, or None to disable file serving.
         cdn_port: Resource listener port, or zero to allocate a free port.
         settings: Validated TOML settings for the running world.
+        scenario: Independent local exercise settings from TOML.
         game_factory: Alternate game server constructor for laboratory scenarios.
     """
     parser, args = parse_options(
@@ -44,7 +46,13 @@ def start_world(
         game_port=game_port,
         allow_registration=allow_registration,
         require_game=game_factory is not None,
+        scenario=scenario,
     )
+    if cdn_root is not None:
+        for option in ("accounts_file", "tls_key"):
+            path = getattr(args, option)
+            if path is not None and path.resolve().is_relative_to(cdn_root.resolve()):
+                parser.error(f"Keep --{option.replace('_', '-')} outside --cdn-root.")
     with ExitStack() as stack:
         try:
             world_settings = world_options(args)

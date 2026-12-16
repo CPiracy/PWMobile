@@ -215,3 +215,64 @@ class Scenario(Model):
     guild_horn: bool | None = None
     guild_horn_item_id: PositiveInt | None = None
     loudspeaker_item_id: PositiveInt | None = None
+
+
+_HTTP_OPTIONS = frozenset(
+    {
+        "accounts_file",
+        "tls_cert",
+        "tls_key",
+        "story_timing",
+        "partnership_appointment",
+        "round_seasons",
+        "party_follow",
+        "plot_presence",
+        "partnership_proposal_seconds",
+    }
+)
+
+
+def argument_name(key):
+    """Match one scenario field to the existing parser destination.
+
+    Args:
+        key: Field name within a scenario, input or profile table.
+
+    Returns:
+        Legacy option destination.
+    """
+    return key if key in _HTTP_OPTIONS else f"game_{key}"
+
+
+def resolve_scenario(files):
+    """Prepare a separate launch snapshot without changing editable settings.
+
+    Args:
+        files: Merged settings and source paths.
+
+    Returns:
+        Scenario values grouped by their legacy argument names.
+    """
+    values = files.model.scenario.model_dump(exclude_none=True)
+    inputs = values.pop("inputs")
+    profiles = values.pop("profiles")
+    arguments = {argument_name(key): value for key, value in values.items()}
+    for key, name in inputs.items():
+        owner = files.owners["scenario", "inputs", key]
+        arguments[argument_name(key)] = (owner.parent / name).resolve()
+    for key, profile in profiles.items():
+        source = ("scenario", "profiles", key)
+        if key == "extra_scene":
+            base = files.owners[source].parent
+            for index, scene in enumerate(profile):
+                if isinstance(scene, str):
+                    profile[index] = (base / scene).resolve()
+                elif "ground_poles" in scene:
+                    scene["ground_poles"] = str((base / scene["ground_poles"]).resolve())
+        elif isinstance(profile, str):
+            profile = (files.owners[source].parent / profile).resolve()
+        elif key in ("scene", "home_scene") and "ground_poles" in profile:
+            owner = files.owners[(*source, "ground_poles")]
+            profile["ground_poles"] = str((owner.parent / profile["ground_poles"]).resolve())
+        arguments[argument_name(key)] = profile
+    return arguments

@@ -6,6 +6,7 @@ from typing import Annotated
 import typer
 
 from pwm.config.documents import ConfigFiles
+from pwm.config.scenario import resolve_scenario
 from pwm.runtime import start_world
 
 app = typer.Typer(add_completion=False)
@@ -90,5 +91,5 @@ def serve(
         allow_registration=allow_registration,
         cdn_root=cdn_root,
         cdn_port=cdn_port,
-        **({"settings": files.model} if config else {}),
+        **({"settings": files.model, "scenario": resolve_scenario(files)} if config else {}),
     )

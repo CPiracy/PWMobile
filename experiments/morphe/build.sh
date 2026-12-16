@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 1 && $# != 2 ]]; then
+    echo "Usage: bash build.sh NEW_OUTPUT_DIR [GLOBAL_APK]" >&2
+    exit 2
+fi
+src=$(cd "$(dirname "$0")" && pwd)
+tools=${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/36.0.0
+api=$ANDROID_HOME/platforms/android-37.0/android.jar
+desktop=$(realpath "${MORPHE_DESKTOP:?Set MORPHE_DESKTOP to desktop.jar}")
+echo "7d6a28a58bd772f80646f6c4aa3bf5fae7836ded0702705750a5bd5d6144b583  $desktop" | sha256sum -c -
+if [[ $# == 2 ]]; then
+    echo "aff0d52a2b4185064058c14da4d330ff7fe9034e1fa919b012f186444b95283a  $2" | sha256sum -c -
+fi
+mkdir -- "$1"
+out=$(cd "$1" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+git clone --quiet --no-local "${MORPHE_TEMPLATE:-https://github.com/MorpheApp/morphe-patches-template.git}" "$work/lab"
+(
+    cd "$work/lab"
+    git switch --quiet --detach 14c57f5ed8013ca20bc8e39b0b5fd558a859331e
+    patches=patches/src/main/kotlin/app/template/patches
+    mv "$patches/example" "$work/example"
+    mkdir "$patches/lab"
+    cp "$src/LabLabel.kt" "$patches/lab/"
+    if [[ -n ${GRADLE_BIN:-} ]]; then
+        "$GRADLE_BIN" --offline clean buildAndroid --no-build-cache
+    else
+        bash gradlew clean buildAndroid --no-build-cache
+    fi
+    cp patches/build/libs/patches-1.0.0.mpp "$out/label.mpp"
+)
+
+mkdir "$work/classes" "$work/gen"
+"$tools/aapt2" compile --dir "$src/dialog/res" -o "$work/res.zip"
+"$tools/aapt2" link -I "$api" --manifest "$src/dialog/AndroidManifest.xml" --java "$work/gen" \
+    --version-name 1.0 --version-code 1 -o "$work/dialog.apk" "$work/res.zip"
+javac --release 17 -encoding UTF-8 -classpath "$api" -d "$work/classes" \
+    "$work/gen/lab/pwm/dialog/R.java" "$src"/dialog/*.java
+"$tools/d8" --min-api 26 --lib "$api" --output "$work" "$work/classes/lab/pwm/dialog/"*.class
+jar uf "$work/dialog.apk" -C "$work" classes.dex
+LAB_PASSWORD=$(openssl rand -hex 18)
+export LAB_PASSWORD
+keytool -genkeypair -keystore "$work/test.p12" -storepass:env LAB_PASSWORD -keyalg RSA \
+    -alias lab -dname CN=OfflineLab -validity 1
+
+apply_label() {
+    local name=$1 source=$2
+    local apk=$out/$name.apk
+    source=$(realpath "$source")
+    (
+        cd "$work"
+        java -jar "$desktop" patch --unsigned -p "$out/label.mpp" -o "$name-patched.apk" "$source"
+    ) >"$out/$name.log" 2>&1
+    grep -F 'Applied: Lab label' "$out/$name.log"
+    "$tools/zipalign" -P 16 4 "$work/$name-patched.apk" "$work/$name-aligned.apk"
+    "$tools/apksigner" sign --ks "$work/test.p12" --ks-pass env:LAB_PASSWORD --out "$apk" "$work/$name-aligned.apk"
+    "$tools/apksigner" verify "$apk"
+    "$tools/zipalign" -c -P 16 4 "$apk"
+    python3 "$src/check.py" "$tools/aapt2" "$source" "$apk"
+}
+
+apply_label dialog "$work/dialog.apk"
+if [[ $# == 2 ]]; then
+    apply_label global "$2"
+fi

@@ -58,7 +58,7 @@ def read_catalog(stream):
         items[int(key)] = {
             "name": row["Name"], "class_id": int(row["ClassID"]),
             "subclass_id": int(row["SubClassID"]), "source_id": int(row["SourceId"] or -1),
-            "annotation": row["Desc"],
+            "annotation": row["Desc"], "min_level": int(row.get("MinLevelRequire") or -1),
         }
     if not items:
         raise ValueError("Empty CommonItem catalog")
@@ -325,6 +325,8 @@ def classify(items, tables):
         by_kind.update(kinds)
         row = {key: metadata[key] for key in ("name", "class_id", "subclass_id")}
         row.update(item_id=item, status=status, references=direct, hints=leads)
+        if "min_level" in metadata:
+            row["min_level"] = metadata["min_level"]
         if group is not None:
             row["source_group"] = group
         if status == "unresolved":

@@ -49,3 +49,28 @@ def test_account_upgrade_does_not_create_game_features(tmp_path):
     Accounts(path).upgrade()
     with closing(sqlite3.connect(path)) as db:
         assert not db.execute("SELECT name FROM sqlite_schema WHERE name LIKE 'global_role%'").fetchall()
+
+
+def test_game_tables_restored_after_http_upgrade_keep_their_rows(tmp_path):
+    """Apply optional role columns even when the HTTP database is already current."""
+    path = tmp_path / "restored.db"
+    accounts = Accounts(path)
+    accounts.upgrade()
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            INSERT INTO characters(id, name, name_key, account_id) VALUES(17, 'Lark', 'lark', 'owner');
+            CREATE TABLE global_roles(
+                character_id INTEGER PRIMARY KEY, sex INTEGER NOT NULL, profession INTEGER NOT NULL,
+                hair INTEGER NOT NULL, face INTEGER NOT NULL, body INTEGER NOT NULL,
+                x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, scene_class INTEGER
+            );
+            INSERT INTO global_roles VALUES(17,0,1,7,0,5,11,7,81,732402);
+        """)
+        before = db.execute("SELECT version_num FROM alembic_version").fetchone()
+    accounts.upgrade()
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == before
+        assert db.execute(
+            "SELECT character_id, scene_class, scene_instance, appearance FROM global_roles"
+        ).fetchone() == (17, 732402, None, b"")
+        assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='global_role_stats'").fetchall()

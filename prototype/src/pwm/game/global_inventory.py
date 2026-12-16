@@ -498,9 +498,15 @@ def parse_reward_box(config, items):
     if not positive_item_integer(item_id) or (item := items.get(item_id)) is None:
         raise ValueError("A reward box needs a configured backpack item")
     plain = (
-        BagItem(item.max_stack, item.bound, min_level=item.min_level, max_level=item.max_level,
-                pickup_bound=item.pickup_bound)
-        if allow_stack else BagItem(1, item.bound)
+        BagItem(
+            item.max_stack,
+            item.bound,
+            min_level=item.min_level,
+            max_level=item.max_level,
+            pickup_bound=item.pickup_bound,
+        )
+        if allow_stack
+        else BagItem(1, item.bound)
     )
     if item != plain:
         raise ValueError("A reward box requires a plain item with an explicitly allowed stack limit")
@@ -980,8 +986,12 @@ def redeem_reward_box(database, role_id, profile, slot, stack, choice):
     changed backpack slots, including the original GUID for any remaining boxes.
     """
     box = profile.reward_box
-    if (box is None or type(choice) is not int or not 0 <= choice < len(box.choices)
-            or not box.accepts(stack, profile.items[box.item_id].max_stack)):
+    if (
+        box is None
+        or type(choice) is not int
+        or not 0 <= choice < len(box.choices)
+        or not box.accepts(stack, profile.items[box.item_id].max_stack)
+    ):
         return None
     consumed = consume_item_stack(database, role_id, slot, stack, 1)
     rewards = add_items(database, role_id, profile, box.choices[choice], box.quantities[choice])

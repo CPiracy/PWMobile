@@ -90,6 +90,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         "physical_attack_base",
         "auto_sell",
         "paperclip_book_silver",
+        "reward_box",
     }
     if not isinstance(selection, dict) or selection.keys() - optional != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
@@ -170,6 +171,27 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         and use["IsSkillUse"] == "-1"
         and use["CoolDownId"] == "-1"
     }
+    box = selection.get("reward_box")
+    box_key = None
+    if isinstance(box, dict) and box.get("allow_stack") is True:
+        box_key = str(box.get("item_id"))
+        use = uses.get(box_key, {})
+        if (
+            use.get("ScriptId") != "270"
+            or use.get("IsSkillUse") != "-1"
+            or use.get("ConsumeFlag") != "0"
+            or use.get("UseParamB") != "1"
+            or use.get("CoolDownId") != "-1"
+            or int(use["UseParamA"]) <= 0
+            or tuple(
+                common[box_key][field]
+                for field in ("CanUse", "NeedXiuZhenLv", "IsSeasonLimit", "ProfessionRequire", "SexReq")
+            )
+            != ("1", "-1", "0", "-1", "-1")
+        ):
+            raise ValueError("Expected an unrestricted selection box with one use per request")
+    elif "reward_box" in selection:
+        raise ValueError("Table-backed reward boxes require explicit stack support")
     usable = {
         key: use
         for key, use in uses.items()
@@ -285,7 +307,9 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             "discardable": entry.get("discardable", False),
         }
         result[key] = item
-        if key in restorative:
+        if key == box_key:
+            item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
+        elif key in restorative:
             use = restorative[key]
             cooldown_id = use["CoolDownId"]
             item[restore_fields[use["UseParamA"]]] = int(use["UseParamB"])

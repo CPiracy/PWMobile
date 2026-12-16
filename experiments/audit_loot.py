@@ -22,7 +22,7 @@ from pwm.game.global_exchange import HERO_OFFER, parse_exchange
 from pwm.game.global_game import load_scene, valid_position
 from pwm.game.global_ground_items import PICKUP_RADIUS
 from pwm.game.global_inventory import (BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack, exchange_festival_item,
-                              item_for_use, load_bag, parse_bag, positive_item_integer)
+                              item_for_use, load_bag, parse_bag, positive_item_integer, redeem_reward_box)
 from pwm.game.global_item_combine import combine_items, parse_item_combine
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_missions import parse_missions
@@ -275,8 +275,42 @@ def _mission_purchases(vendor, manifest, bag, balance, grants, path):
         yield from _reward_purchases(database, vendor, manifest, bag, 1, 0, f"Mission {route}", redeem=False)
 
 
+def _box_pickup_sources(bag, level, quantity, name):
+    """Try both choices from the same complete pickup, retaining unused boxes.
+
+    Args:
+        bag: Profile with a stackable reward box.
+        level: Current character level used for item eligibility.
+        quantity: Number of boxes from this pickup.
+        name: Combat source shown in the report.
+
+    Yields:
+        Independent choice results from an otherwise empty backpack.
+    """
+    box = bag.reward_box
+    item = bag.items[box.item_id]
+    role = {"id": 1, "level": level}
+    with closing(sqlite3.connect(":memory:")) as database:
+        database.execute(BAG_SCHEMA)
+        selected = None
+        if item.pickup_bound is not None and 0 < quantity <= item.max_stack:
+            grant = add_items(database, 1, bag, box.item_id, quantity, bound=item.pickup_bound)
+            if grant:
+                stack = next(iter(grant.values()))
+                selected = item_for_use(database, role, bag, stack.guid, 1, additional_item_ids=(box.item_id,))
+        database.commit()
+        for choice, reward in enumerate(box.choices):
+            available = False
+            if selected:
+                slot, stack, _ = selected
+                available = redeem_reward_box(database, 1, bag, slot, stack, choice) is not None
+            database.rollback()
+            yield {"name": f"{name} -> Box {box.item_id} (1 of {quantity})",
+                   "item_id": reward, "available": available}
+
+
 def _profile_sources(manifest, bag, missions, victories, daily, scene, positions, *, vendor=None):
-    if bag and bag.reward_box:
+    if bag and bag.reward_box and not bag.reward_box.allow_stack:
         box = bag.reward_box
         for item, amount in zip(box.choices, box.quantities, strict=True):
             yield {"name": f"Box {box.item_id}", "item_id": item, "requires": [box.item_id],
@@ -795,6 +829,8 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
         available = key in active and level >= target.get("min_solo_drop_level", 0)
         for item, quantity in rewards:
             sources.append({"item_id": item, "name": name, "available": available})
+            if available and bag and bag.reward_box and item == bag.reward_box.item_id and bag.reward_box.allow_stack:
+                sources.extend(_box_pickup_sources(bag, level, quantity, name))
             if available and positive_item_integer(target.get("shared_respawn_ms")):
                 drops.setdefault(item, {}).setdefault(quantity, name)
                 sources.extend(_exchange_sources(daily, bag, {item: None}, level))

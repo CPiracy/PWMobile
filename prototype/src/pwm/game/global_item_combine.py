@@ -13,6 +13,8 @@ class CombineRecipe:
     material: int
     quantity: int
     product: int
+    second_material: int | None = None
+    second_quantity: int | None = None
 
 
 def parse_item_combine(config, bag):
@@ -21,6 +23,8 @@ def parse_item_combine(config, bag):
     if bag is None or not isinstance(config, dict) or not config:
         raise ValueError("Item Combine requires a backpack and a recipe profile")
     recipes = {}
+    required = {"material", "quantity", "product"}
+    with_second = required | {"second_material", "second_quantity"}
     for key, row in config.items():
         if not isinstance(key, str) or not key.isascii() or not key.isdecimal() or len(key) > 10:
             raise ValueError("Invalid Item Combine recipe ID")
@@ -29,13 +33,16 @@ def parse_item_combine(config, bag):
             raise ValueError("Invalid or duplicated Item Combine recipe ID")
         if (
             not isinstance(row, dict)
-            or row.keys() != {"material", "quantity", "product"}
+            or row.keys() not in (required, with_second)
             or not all(map(positive_item_integer, row.values()))
         ):
-            raise ValueError("An Item Combine recipe requires a material, quantity and product")
+            raise ValueError("Item Combine requires a material, quantity and product, with both second fields if used")
         recipe = CombineRecipe(**row)
-        if recipe.material == recipe.product or not {recipe.material, recipe.product} <= bag.items.keys():
-            raise ValueError("Item Combine requires two different configured backpack items")
+        items = [recipe.material, recipe.product]
+        if recipe.second_material is not None:
+            items.append(recipe.second_material)
+        if len(set(items)) != len(items) or not bag.items.keys() >= set(items):
+            raise ValueError("Item Combine requires different configured backpack items")
         recipes[recipe_id] = recipe
     return recipes
 
@@ -69,7 +76,7 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound
         database: Connection in the caller's write transaction.
         role_id: Character who owns the backpack.
         bag: Profile defining the backpack capacity and its configured items.
-        recipe: Material, amount and product for one Combine cycle.
+        recipe: Required materials, their amounts and the product for one cycle.
         non_bound_only: Whether to spend only unbound stacks.
         force_bound: Whether the product is always bound.
 
@@ -80,25 +87,29 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound
     Raises:
         sqlite3.IntegrityError: A validated material or product write failed.
     """
+    remaining = {recipe.material: recipe.quantity}
+    if recipe.second_material is not None:
+        remaining[recipe.second_material] = recipe.second_quantity
     materials = sorted(
         (
             (slot, stack)
             for slot, stack in load_bag(database, role_id).items()
-            if stack.item_id == recipe.material and (not non_bound_only or not stack.bound)
+            if stack.item_id in remaining and (not non_bound_only or not stack.bound)
         ),
         key=lambda entry: not entry[1].bound,
     )
-    needed = recipe.quantity
-    if sum(stack.quantity for _, stack in materials) < needed:
+    planned = []
+    for slot, stack in materials:
+        if needed := remaining[stack.item_id]:
+            consumed = min(stack.quantity, needed)
+            planned.append((slot, stack, consumed))
+            remaining[stack.item_id] -= consumed
+    if any(remaining.values()):
         return None
     changes = {}
     bound = force_bound
-    for slot, stack in materials:
-        consumed = min(stack.quantity, needed)
+    for slot, stack, consumed in planned:
         changes.update(consume_item_stack(database, role_id, slot, stack, consumed))
         bound = bound or stack.bound
-        needed -= consumed
-        if not needed:
-            break
     products = add_items(database, role_id, bag, recipe.product, 1, bound=bound)
     return None if products is None else changes | products

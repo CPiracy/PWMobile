@@ -7,6 +7,49 @@ from pwm.game.global_item_combine import item_combine_request, parse_item_combin
 
 
 class ItemCombineTest(unittest.TestCase):
+    def test_two_material_formulas_require_opt_in_and_both_graph_inputs(self):
+        rows = {
+            1304: {"m_ProductId": 7605, "m_Stuff": [7604, 7800, -1, -1], "m_StuffCount": [3, 1, -1, -1]},
+            1305: {"m_ProductId": 7606, "m_Stuff": [7605, 7800, -1, -1], "m_StuffCount": [2, 2, -1, -1]},
+        }
+        with self.assertRaises(ValueError):
+            item_combine_profile(rows, [1304])
+        self.assertEqual(combine_chains(rows, [7604, 7800]), {})
+        for material in (7604, 7800):
+            with self.subTest(material=material):
+                self.assertEqual(combine_chains(rows, [material], include_two_materials=True), {})
+        profile = item_combine_profile(rows, [1304, 1305], include_two_materials=True)
+        self.assertEqual(profile, {
+            "1304": {"material": 7604, "quantity": 3, "product": 7605, "second_material": 7800, "second_quantity": 1},
+            "1305": {"material": 7605, "quantity": 2, "product": 7606, "second_material": 7800, "second_quantity": 2},
+        })
+        self.assertEqual(combine_chains(rows, [7604, 7800], include_two_materials=True), profile)
+        for field in ("m_Stuff", "m_StuffCount"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                item_combine_profile({1304: rows[1304] | {field: [7604]}}, [1304], include_two_materials=True)
+
+    def test_two_material_profile_requires_distinct_configured_items_and_both_fields(self):
+        bag = parse_bag(
+            {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False} for item in (7604, 7605, 7800)}}
+        )
+        first = {"material": 7604, "quantity": 3, "product": 7605}
+        second = {"second_material": 7800, "second_quantity": 1}
+        recipe = parse_item_combine({"1304": first | second}, bag)[1304]
+        self.assertEqual((recipe.second_material, recipe.second_quantity), (7800, 1))
+        recipe = parse_item_combine({"1304": first}, bag)[1304]
+        self.assertEqual((recipe.second_material, recipe.second_quantity), (None, None))
+        for extras in (
+            {"second_material": 7800},
+            {"second_quantity": 1},
+            second | {"second_material": 7604},
+            second | {"second_material": 7605},
+            second | {"second_material": 9000},
+            second | {"second_quantity": 0},
+            second | {"second_quantity": None},
+        ):
+            with self.subTest(extras=extras), self.assertRaises(ValueError):
+                parse_item_combine({"1304": first | extras}, bag)
+
     def test_selected_formula_profile_uses_positive_source_material_and_product(self):
         rows = {
             12: {"m_ProductId": 5001, "m_Stuff": [5000, -1, -1, -1], "m_StuffCount": [3, -1, -1, -1]},

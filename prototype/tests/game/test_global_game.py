@@ -11020,6 +11020,70 @@ class GlobalGameTest(unittest.TestCase):
                 take_stack(client, 5, 5000, 0, 1)
                 self.flush_commands(client)
 
+    def test_item_combine_spends_two_materials_or_leaves_the_backpack_unchanged(self):
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False} for item in (7604, 7605, 7800)}}
+        recipes = {
+            "1304": {"material": 7604, "quantity": 3, "product": 7605, "second_material": 7800, "second_quantity": 1}
+        }
+        factory = partial(GlobalGameServer, item_combine=recipes)
+        request = integer(1, 1304) + integer(2, 1)
+        cases = {
+            "missing-primary": (((7800, 0, 2),), 0, None),
+            "missing-secondary": (((7604, 0, 6),), 0, None),
+            "no-room": (((7604, 0, 6), (7800, 0, 2)), 0, None),
+            "bound-secondary": (((7604, 0, 6), (7800, 1, 1)), 1, 1),
+            "failed-secondary-write": (((7604, 0, 6), (7800, 0, 1)), 1, 0),
+        }
+
+        def contents(web, role):
+            with closing(web.connect()) as database:
+                return [tuple(row) for row in database.execute(
+                    "SELECT slot, guid, item_id, bound, quantity FROM global_bag WHERE character_id=? ORDER BY slot",
+                    (role,),
+                )]
+
+        for case, (materials, mode, product_binding) in cases.items():
+            with self.subTest(case=case):
+                self.database = self.directory / f"combine-{case}.sqlite3"
+                with self.serve(bag=bag, game_factory=factory) as (web, game):
+                    with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "TwoMaterials")
+                        self.read_scene(client, role)
+                        with closing(web.connect()) as database, database:
+                            database.executemany(
+                                "INSERT INTO global_bag (character_id, slot, item_id, bound, quantity) "
+                                "VALUES (?, ?, ?, ?, ?)",
+                                ((role, slot, *material) for slot, material in enumerate(materials)),
+                            )
+                            if case == "failed-secondary-write":
+                                database.execute("""
+                                    CREATE TRIGGER skip_secondary BEFORE DELETE ON global_bag
+                                    WHEN OLD.item_id=7800 BEGIN SELECT RAISE(IGNORE); END
+                                """)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        for _ in materials:
+                            self.take(client, 10408)
+                        original = contents(web, role)
+                        client.send(12104, request + integer(3, mode))
+                        self.flush_commands(client)
+                        self.assertEqual(contents(web, role), original)
+                        if product_binding is None:
+                            continue
+                        if case == "failed-secondary-write":
+                            with closing(web.connect()) as database, database:
+                                database.execute("DROP TRIGGER skip_secondary")
+                        client.send(12104, request + integer(3, product_binding == 0))
+                        updates = [self.take(client, 10408), self.take(client, 10408)]
+                        self.assertEqual([packet[2] for packet in updates], [0, 1])
+                        remaining, product = (dict(scalar_fields(packet[3])) for packet in updates)
+                        self.assertEqual(remaining, {1: 7604, 2: original[0][1], 3: 0, 4: 3})
+                        self.assertEqual(product, {1: 7605, 2: product[2], 3: product_binding, 4: 1})
+                        self.flush_commands(client)
+                        self.assertEqual(contents(web, role),
+                                         [(0, original[0][1], 7604, 0, 3), (1, product[2], 7605, product_binding, 1)])
+
     def test_prepared_knapsack_slots_use_the_backpack_tail_and_keep_their_guid(self):
         from gzip import open as open_gzip
 

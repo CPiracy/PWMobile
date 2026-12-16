@@ -144,10 +144,12 @@ can put the main product in the bag and send the bonus by mail. A mail
 write failure rolls back the materials and both outputs. A grant that
 cannot fit even in an empty bag is refused. Combine keeps the binding
 inherited from its ingredients. Gathering still requires bag space.
-Use `delivery.purchase` for direct NPC purchases, both limited shops and daily exchanges. The default is
-`bag`. When the server uses mail it sends all bundles of one purchase as
-a single attachment. The charge, limit and attachment commit together.
-Resale, buyback, other shop types and player trades keep their own rules.
+
+Use `delivery.purchase` for direct NPC purchases, both limited shops,
+daily exchanges, Mall and Token Shop items. The default is `bag`.
+With mail the server sends all bundles of one purchase as a single
+attachment. The charge, limit and attachment commit together. Buying
+event coins, resale, buyback and player trades keep their own rules.
 The `auction` and `reward` delivery keys remain editor-only.
 
 ### loot.toml

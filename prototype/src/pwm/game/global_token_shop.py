@@ -2,8 +2,10 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from sqlite3 import IntegrityError
 
+from pwm.db import token_shop
+from pwm.db.token_shop import TOKEN_COUNT_SCHEMA as TOKEN_COUNT_SCHEMA
+from pwm.db.token_shop import TOKEN_WALLET_SCHEMA as TOKEN_WALLET_SCHEMA
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_mall import DATE_FORMAT, shop_date
 from pwm.game.global_shop import MAX_BALANCE, YUANBAO, save_wallet_balance, wallet_balance
@@ -14,24 +16,6 @@ TOKEN_SHOP_STATE = 10443
 TOKEN_SHOP_REQUEST = 11431
 TOKEN_SHOP_BUY_COINS = 12824
 OPEN_TOKEN_SHOP = 1345
-TOKEN_WALLET_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_token_shop_wallet (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        version INTEGER NOT NULL,
-        coins INTEGER NOT NULL CHECK (coins >= 0),
-        purchased INTEGER NOT NULL CHECK (purchased >= 0),
-        PRIMARY KEY (character_id, version)
-    )
-"""
-TOKEN_COUNT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_token_shop_counts (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        version INTEGER NOT NULL,
-        save_index INTEGER NOT NULL,
-        purchased INTEGER NOT NULL CHECK (purchased > 0),
-        PRIMARY KEY (character_id, version, save_index)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -72,13 +56,8 @@ class TokenShop:
         return self.enabled and level >= self.min_level and self.start <= shop_date(now) <= self.end
 
     def wallet(self, database, role_id):
-        row = database.execute(
-            """
-            SELECT coins, purchased FROM global_token_shop_wallet WHERE character_id = ? AND version = ?
-        """,
-            (role_id, self.version),
-        ).fetchone()
-        return tuple(row) if row is not None else (0, 0)
+        """Read the available coins and the total bought this event."""
+        return token_shop.wallet(database, role_id, self.version)
 
     def save_wallet(self, database, role_id, coins, purchased):
         """Store the event balance and its coin purchase count together.
@@ -92,25 +71,12 @@ class TokenShop:
         Raises:
             IntegrityError: The event wallet row was not written.
         """
-        saved = database.execute(
-            """
-            INSERT INTO global_token_shop_wallet (character_id, version, coins, purchased) VALUES (?, ?, ?, ?)
-            ON CONFLICT (character_id, version) DO UPDATE SET coins = excluded.coins, purchased = excluded.purchased
-        """,
-            (role_id, self.version, coins, purchased),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save the token shop wallet")
+        token_shop.save_wallet(database, role_id, self.version, coins, purchased)
 
     def status(self, database, role_id):
         coins, purchased_coins = self.wallet(database, role_id)
         counts = [0] * (self.max_save_index + 2)
-        for index, count in database.execute(
-            """
-            SELECT save_index, purchased FROM global_token_shop_counts WHERE character_id = ? AND version = ?
-        """,
-            (role_id, self.version),
-        ):
+        for index, count in token_shop.counts(database, role_id, self.version).items():
             if 0 <= index <= self.max_save_index:
                 counts[index] = count
         counts[-1] = purchased_coins
@@ -128,7 +94,7 @@ class TokenShop:
         save_wallet_balance(database, role_id, YUANBAO, balance)
         return balance
 
-    def buy_offer(self, database, role, bag, goods_id, count, quoted_cost):
+    def buy_offer(self, database, role, bag, goods_id, count, quoted_cost, *, grant=add_items):
         """Debit event coins, grant the item and update its purchase count.
 
         Args:
@@ -138,6 +104,7 @@ class TokenShop:
             goods_id: Identifier of the requested offer.
             count: Number of offer units requested.
             quoted_cost: Total cost confirmed by the client.
+            grant: Deliver the order in the coin transaction.
 
         Returns:
             Changed backpack slots or None when the purchase is ineligible.
@@ -156,28 +123,15 @@ class TokenShop:
             return None
         role_id = role["id"]
         coins, bought_coins = self.wallet(database, role_id)
-        saved = database.execute(
-            """
-            SELECT purchased FROM global_token_shop_counts WHERE character_id = ? AND version = ? AND save_index = ?
-        """,
-            (role_id, self.version, offer.save_index),
-        ).fetchone()
-        bought = (saved[0] if saved else 0) + count
+        purchased = token_shop.counts(database, role_id, self.version, index=offer.save_index)
+        bought = purchased.get(offer.save_index, 0) + count
         if bought > offer.count_limit or coins < quoted_cost:
             return None
-        slots = add_items(database, role_id, bag, offer.item_id, offer.stack * count)
+        slots = grant(database, role_id, bag, offer.item_id, offer.stack * count)
         if slots is None:
             return None
         self.save_wallet(database, role_id, coins - quoted_cost, bought_coins)
-        saved = database.execute(
-            """
-            INSERT INTO global_token_shop_counts (character_id, version, save_index, purchased) VALUES (?, ?, ?, ?)
-            ON CONFLICT (character_id, version, save_index) DO UPDATE SET purchased = excluded.purchased
-        """,
-            (role_id, self.version, offer.save_index, bought),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save the token shop purchase count")
+        token_shop.save_count(database, role_id, self.version, offer.save_index, bought)
         return slots
 
 

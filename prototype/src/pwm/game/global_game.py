@@ -6234,7 +6234,8 @@ class GameHandler(BaseRequestHandler):
         if arguments is None:
             return
         with self.server.world.transaction(write=True) as database:
-            result = self.server.mall.buy(database, self.role_id, self.server.bag, *arguments, now=time())
+            grant = self.item_delivery("purchase", "Mall")
+            result = self.server.mall.buy(database, self.role_id, self.server.bag, *arguments, now=time(), grant=grant)
         if result is not None:
             record(
                 "game_mall_purchase",
@@ -6246,6 +6247,8 @@ class GameHandler(BaseRequestHandler):
             )
             self.publish_bag_slots(result.bag_slots)
             self.publish_wallet({result.currency: result.balance})
+            if grant.letters:
+                self.sync_deliveries(grant.letters, grant.now)
 
     def buy_at_exchange(self, payload):
         arguments = shop_arguments(EXCHANGE_BUY, payload)
@@ -6326,11 +6329,11 @@ class GameHandler(BaseRequestHandler):
             role = owned_role(database, self.account.id, self.role_id)
             if role is None or not shop.open(role["level"], time()):
                 return
-            result = (
-                shop.buy_coins(database, self.role_id, *arguments)
-                if coins
-                else shop.buy_offer(database, role, self.server.bag, *arguments)
-            )
+            if coins:
+                result = shop.buy_coins(database, self.role_id, *arguments)
+            else:
+                grant = self.item_delivery("purchase", "Token Shop")
+                result = shop.buy_offer(database, role, self.server.bag, *arguments, grant=grant)
             if result is None:
                 return
             state = shop.status(database, self.role_id)
@@ -6347,6 +6350,8 @@ class GameHandler(BaseRequestHandler):
                 slots=list(result),
             )
             self.publish_bag_slots(result)
+            if grant.letters:
+                self.sync_deliveries(grant.letters, grant.now)
         self.reply(TOKEN_SHOP_STATE, state)
 
     def sync_activeness(self, now, *, force=False):
@@ -12749,7 +12754,9 @@ class GlobalGameServer(ThreadingTCPServer):
         grants = {
             "event": self.festivals,
             "craft": self.craft or self.item_combine or self.decomposition,
-            "purchase": self.shop or self.limit_shop or self.common_limit_shop or self.exchange,
+            "purchase": any(
+                (self.shop, self.limit_shop, self.common_limit_shop, self.exchange, self.mall, self.token_shop)
+            ),
         }
         item_mail = any(
             enabled and world.settings.economy.delivery.get(key, "bag") != "bag" for key, enabled in grants.items()

@@ -42,7 +42,7 @@ class Mall:
     starting_yuanbao: int
     offers: dict[int, MallOffer]
 
-    def buy(self, database, role_id, bag, goods_id, count, bound_currency, quoted_cost, *, now):
+    def buy(self, database, role_id, bag, goods_id, count, bound_currency, quoted_cost, *, now, grant=add_items):
         """Debit YuanBao and grant the whole purchase within the caller's write transaction."""
         offer = self.offers.get(goods_id)
         if offer is None or bound_currency or not positive_item_integer(count):
@@ -53,7 +53,7 @@ class Mall:
         balance = wallet_balance(database, role_id, YUANBAO, self.starting_yuanbao) - cost
         if balance < 0:
             return None
-        slots = add_items(database, role_id, bag, offer.item_id, offer.stack * count)
+        slots = grant(database, role_id, bag, offer.item_id, offer.stack * count)
         if slots is None:
             return None
         save_wallet_balance(database, role_id, YUANBAO, balance)

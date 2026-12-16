@@ -5,7 +5,7 @@ from graphlib import TopologicalSorter
 from random import random, randrange
 from sqlite3 import IntegrityError, ProgrammingError
 
-from pwm.config.models import Reward
+from pwm.config.models import Loot
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
 from pwm.protocol.global_wire import integer, real, scalar_fields
@@ -252,7 +252,7 @@ class CombatTarget:
     shared_respawn_ids: range | None = None
     victory_drop_pool: VictoryDropPool | None = None
     min_solo_drop_level: int = 0
-    loot: Reward | None = None
+    loot: Loot | None = None
 
     def victory_drop_options(self):
         """List the possible item rewards for validation at startup."""
@@ -278,8 +278,9 @@ class CombatTarget:
             Each ground reward as a separate stack, including repeated items.
         """
         if self.loot is not None:
-            for item_id, quantity in self.loot.draw(random).items():
-                yield VictoryDrop(item_id, quantity)
+            for _ in range(self.loot.rolls):
+                for item_id, quantity in self.loot.draw(random).items():
+                    yield VictoryDrop(item_id, quantity)
         elif self.victory_drop_pool is not None:
             yield from self.victory_drop_pool.draw()
         elif self.victory_drop is not None:

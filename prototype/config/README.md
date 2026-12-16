@@ -125,6 +125,10 @@ Use the shared monster data ID, independent of its scene object number.
 The combat profile must have a matching shared target with no other drop
 source. Each possible total must fit a pickup-enabled backpack stack.
 
+Choose 1 to 100 rolls per defeat. Each roll starts a new draw and creates
+separate ground stacks. Repeated item rows within one draw add up only
+after their chances have been evaluated.
+
 An item without a chance is guaranteed. In an independent roll each row
 gets its own chance, including repeated rows with identical IDs. In a
 `one` roll a single draw selects at most one optional row. Use a total
@@ -133,6 +137,7 @@ leaves a chance of no optional item.
 
 ```toml
 [loot.7] # Cave guardian
+rolls = 2
 roll = "independent"
 items = [
     { id = 101, quantity = 1 },                # Ore

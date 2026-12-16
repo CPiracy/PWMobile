@@ -39,7 +39,7 @@ class VictoryDropPoolTest(unittest.TestCase):
             "targets": [target],
         }
         path = self.directory / "drops.toml"
-        path.write_text("[loot.9381]\nitems = [{id=9375,quantity=2},{id=9375,quantity=1,chance=0.25}]")
+        path.write_text("[loot.9381]\nrolls=2\nitems = [{id=9375,quantity=2},{id=9375,quantity=1,chance=0.25}]")
         settings = ConfigFiles.load([path]).model
         with self.assertRaisesRegex(ValueError, "only one victory drop"):
             conflicting = dict(target, victory_drop={"item_id": 9375, "quantity": 1})
@@ -66,11 +66,11 @@ class VictoryDropPoolTest(unittest.TestCase):
             self.read_scene(client, role, class_id=9370)
             client.send(10276, integer(1, 1))
             self.replies(client)
-            with patch("pwm.game.global_combat.random", return_value=0.2) as draw:
+            with patch("pwm.game.global_combat.random", side_effect=[0.2, 0.3]) as draw:
                 client.send(12890, integer(1, 9374) + integer(2, 9371))
                 drops = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 11292]
-                draw.assert_called_once_with()
-            self.assertEqual([(drop[2], drop[3], drop[8]) for drop in drops], [(role, 9375, 3)])
+                self.assertEqual(draw.call_count, 2)
+            self.assertCountEqual([(drop[2], drop[3], drop[8]) for drop in drops], [(role, 9375, 3), (role, 9375, 2)])
 
     def test_independent_victory_rolls_create_distinct_loot_objects_once(self):
         """Keep repeated item rolls separate and persist them across restart."""

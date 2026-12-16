@@ -399,3 +399,10 @@ def test_failed_second_replace_restores_first_file(tmp_path, monkeypatch):
     assert set(tmp_path.iterdir()) == {first, second}
     files.save()
     assert ConfigFiles.load([first, second]).model == files.model
+
+
+@pytest.mark.parametrize("rolls", [0, -1, 101, True])
+def test_invalid_loot_roll_count(rolls):
+    """Match the bounds of the existing victory drop pool."""
+    with pytest.raises(ValueError, match="rolls"):
+        Settings(loot={1: {"rolls": rolls, "items": [{"id": 4, "quantity": 1}]}})

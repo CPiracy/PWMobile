@@ -121,6 +121,18 @@ class Reward(Model):
         return dict(result)
 
 
+class Loot(Reward):
+    """Repeat the complete drop table once per configured roll."""
+
+    rolls: Annotated[PositiveInt, Field(le=100)] = 1
+
+    @model_validator(mode="before")
+    @classmethod
+    def from_reward(cls, value):
+        """Accept an existing single-draw reward from the editor."""
+        return value.model_dump() if type(value) is Reward else value
+
+
 class RewardOptions(Model):
     """Ordered options; a single option needs no player input."""
 
@@ -180,7 +192,7 @@ class Settings(Model):
     game: Game = Field(default_factory=Game)
     economy: Economy = Field(default_factory=Economy)
     craft: Craft = Field(default_factory=Craft)
-    loot: dict[Key, Reward] = Field(default_factory=dict)
+    loot: dict[Key, Loot] = Field(default_factory=dict)
     events: dict[Key, Event] = Field(default_factory=dict)
     quests: dict[Key, RewardOptions] = Field(default_factory=dict)
 

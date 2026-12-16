@@ -2,21 +2,14 @@
 
 import re
 from hashlib import sha256
-from sqlite3 import IntegrityError
 
+from pwm.db import vouchers as store
+from pwm.db.roles import owns_role
+from pwm.db.vouchers import VOUCHER_SCHEMA as VOUCHER_SCHEMA
 from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
 from pwm.game.local_rules import require
 
 VOUCHER_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-VOUCHER_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_voucher_receipts (
-        code_digest BLOB PRIMARY KEY NOT NULL,
-        account_id TEXT NOT NULL,
-        character_id INTEGER NOT NULL,
-        amount INTEGER NOT NULL CHECK (amount > 0),
-        balance_after INTEGER NOT NULL CHECK (balance_after >= amount)
-    )
-"""
 
 
 def parse_vouchers(config):
@@ -73,22 +66,9 @@ def redeem(database, account_id, role_id, code, vouchers, initial):
         IntegrityError: A required database write did not affect one row.
     """
     require(isinstance(code, str) and VOUCHER_CODE.fullmatch(code), "invalid_voucher_code", 400)
-    owned = database.execute(
-        """
-        SELECT 1 FROM characters JOIN global_roles ON global_roles.character_id = characters.id
-        WHERE characters.id = ? AND account_id = ?
-    """,
-        (role_id, account_id),
-    ).fetchone()
-    require(owned is not None, "character_not_found", 404)
-
+    require(owns_role(database, account_id, role_id), "character_not_found", 404)
     digest = sha256(code.encode("ascii")).digest()
-    previous = database.execute(
-        """
-        SELECT account_id, character_id, amount, balance_after FROM lab_voucher_receipts WHERE code_digest = ?
-    """,
-        (digest,),
-    ).fetchone()
+    previous = store.receipt(database, digest)
     if previous is not None:
         require(
             (previous["account_id"], previous["character_id"]) == (account_id, role_id), "voucher_not_available", 404
@@ -100,15 +80,7 @@ def redeem(database, account_id, role_id, code, vouchers, initial):
         balance = wallet_balance(database, role_id, BOUND_INGOTS, initial) + amount
         require(balance <= MAX_BALANCE, "wallet_balance_limit")
         save_wallet_balance(database, role_id, BOUND_INGOTS, balance)
-        saved = database.execute(
-            """
-            INSERT INTO lab_voucher_receipts (code_digest, account_id, character_id, amount, balance_after)
-            VALUES (?, ?, ?, ?, ?)
-        """,
-            (digest, account_id, role_id, amount, balance),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save voucher receipt")
+        store.record(database, digest, account_id, role_id, amount, balance)
     return {
         "character_id": role_id,
         "currency": "bound_ingots",

@@ -477,7 +477,11 @@ def main():
     parser.add_argument("--audit-report", action="append", nargs=2, metavar=("LABEL", "PATH"), default=[],
                         help="Named audit_loot report from a verified game profile")
     parser.add_argument("--quest-checkpoint", type=Path, help="Observed profession, race, level and mission states")
+    parser.add_argument("--require-coverage", action="store_true",
+                        help="Return 1 after writing the report if any catalog item is missing or unreviewed")
     args = parser.parse_args()
+    if args.require_coverage and not args.audit_report:
+        parser.error("--require-coverage requires at least one --audit-report")
     with ZipFile(args.apk) as apk:
         payload = apk.read(BUNDLE_PATH)
     archive = UnityPy.load(payload)
@@ -511,7 +515,12 @@ def main():
     with args.output.open("x", encoding="utf-8", newline="\n") as output:
         json.dump(report, output, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         output.write("\n")
+    if args.require_coverage:
+        counts = report["summary"]["availability_counts"]
+        print(" ".join(f"{key}={counts[key]}" for key in AUDIT_STATUSES))
+        return int(bool(counts["missing"] or counts["unreviewed"]))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

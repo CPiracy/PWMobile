@@ -5,7 +5,7 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import positive_item_integer, spend_material
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 REQUEST = 10290
 ACTIVATE = 12470
@@ -72,24 +72,18 @@ def owned(database, role_id):
 def snapshot(database, role_id, catalog, server_level):
     """Encode the configured roster without gems, upgrades or equipment score."""
     active = owned(database, role_id)
-    entries = []
+    roster = command_type(SYNC)(f1=0, f3=0)
     for index, rule in sorted(catalog.items()):
-        entry = (
-            integer(1, rule.data_id)
-            + integer(2, int(rule.data_id in active))
-            + integer(3, int(server_level >= rule.server_level))
-            + integer(5, index)
-        )
-        entries.append(blob(2, entry))
-    return integer(1, 0) + b"".join(entries) + integer(3, 0)
+        roster.f2.add(f1=rule.data_id, f2=rule.data_id in active, f3=server_level >= rule.server_level, f5=index)
+    return roster.SerializeToString()
 
 
-def activate(database, role_id, catalog, server_level, initial_silver, bag, payload):
+def activate(database, role_id, catalog, server_level, initial_silver, bag, payload, *, decoded=None):
     """Spend shards and silver in the caller's transaction for one inactive slot."""
-    try:
-        [(_, index)] = scalar_fields(payload, wire_types={1: 0})
-    except (ValueError, IndexError):
+    args = unsigned_arguments(ACTIVATE, payload, 1, decoded=decoded)
+    if not args:
         return None
+    index = args[0]
     rule = catalog.get(index)
     if not rule or server_level < rule.server_level or rule.data_id in owned(database, role_id):
         return None
@@ -113,4 +107,4 @@ def activate(database, role_id, catalog, server_level, initial_silver, bag, payl
     )
     if saved.rowcount != 1:
         raise IntegrityError("Talisman activation was not saved")
-    return slots, balance, integer(1, index)
+    return slots, balance, command_type(ACTIVATED)(f1=index).SerializeToString()

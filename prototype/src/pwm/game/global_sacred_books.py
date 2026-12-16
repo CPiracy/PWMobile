@@ -6,7 +6,7 @@ from sqlite3 import IntegrityError
 from pwm.game.global_inventory import consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_item_combine import CombineRecipe, combine_items
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 ACTIVATE_BOOK = 11657
 UPGRADE_BOOK = 12604
@@ -250,32 +250,24 @@ def apply_master_health(database, role_id, book_id, book, rank):
     return True
 
 
-def book_request(payload):
+def book_request(payload, *, command=ACTIVATE_BOOK, decoded=None):
     """Decode the single positive ID used by activation and upgrade requests.
 
     Args:
         payload: Protobuf bytes without frame headers or transport encoding.
+        command: Activation or upgrade opcode.
+        decoded: Optional request model from the dispatcher.
     Returns:
         The requested book ID, or None for a malformed request.
     """
-    try:
-        ((_, book_id),) = scalar_fields(payload, wire_types={1: 0})
-    except (IndexError, ValueError):
-        return None
-    return book_id if positive_item_integer(book_id) else None
+    args = unsigned_arguments(command, payload, 1, decoded=decoded)
+    return args[0] if args and positive_item_integer(args[0]) else None
 
 
-def compose_request(payload):
+def compose_request(payload, *, decoded=None):
     """Read the book ID from a native request for a bound product."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    book_id = values.get(1)
-    if len(fields) == len(values) == 2 and values.get(2) == 0 and positive_item_integer(book_id):
-        return book_id
-    return None
+    args = unsigned_arguments(COMPOSE_BOOK, payload, 2, decoded=decoded)
+    return args[0] if args and not args[1] and positive_item_integer(args[0]) else None
 
 
 def compose_book(database, role_id, bag, compose, default_silver):
@@ -291,18 +283,17 @@ def compose_book(database, role_id, bag, compose, default_silver):
     return changes, remaining
 
 
-def first_slot_request(payload):
+def first_slot_request(payload, *, decoded=None):
     """Return a requested unbound book ID, zero for removal or None for invalid input."""
-    try:
-        fields = sorted(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-        (slot, (tag, book_id), bound, action) = fields
-    except (IndexError, ValueError):
+    args = unsigned_arguments(SET_BOARD_SLOT, payload, 4, decoded=decoded)
+    if not args:
         return None
-    if slot != (1, 0) or tag != 2 or bound != (3, 0):
+    slot, book_id, bound, action = args
+    if slot or bound:
         return None
-    if action == (4, 1) and positive_item_integer(book_id):
+    if action == 1 and positive_item_integer(book_id):
         return book_id
-    return 0 if action == (4, 0) and book_id == 0 else None
+    return 0 if action == 0 and book_id == 0 else None
 
 
 def set_first_slot(database, role_id, book_id):
@@ -346,10 +337,12 @@ def first_slot_snapshot(database, role_id, books):
     """,
         (role_id,),
     ).fetchone()
-    slot = b""
+    board = command_type(BOARD_SETUP)(f4=UNFORMED_FORMATION)
     if saved is not None and saved[0] in books:
-        slot = integer(1, 0) + integer(2, saved[0]) + integer(3, 0)
-    return slot + integer(4, UNFORMED_FORMATION)
+        board.f1.append(0)
+        board.f2.append(saved[0])
+        board.f3.append(False)
+    return board.SerializeToString()
 
 
 def activate_book(database, role_id, book_id, book):
@@ -463,5 +456,8 @@ def book_master_info(entries):
     Returns:
         Encoded IDs in tag 1 and one rank per ID in tag 2.
     """
-    ids = b"".join(integer(1, book_id) for book_id, _ in entries)
-    return ids + b"".join(integer(2, rank) for _, rank in entries)
+    info = command_type(BOOK_MASTER_INFO)()
+    for book_id, rank in entries:
+        info.f1.append(book_id)
+        info.f2.append(rank)
+    return info.SerializeToString()

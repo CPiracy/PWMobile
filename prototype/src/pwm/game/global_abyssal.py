@@ -3,7 +3,7 @@
 from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import spend_material
-from pwm.protocol.global_wire import blob, integer
+from pwm.protocol.catalog import command_type
 
 SYNC = 10606
 FIRST_LAYER = 1
@@ -85,7 +85,7 @@ def snapshot(event_id, *, active):
     Returns:
         The encoded Abyssal snapshot payload.
     """
-    payload = integer(1, 0) + integer(2, FIRST_LAYER if active else 0) + integer(3, 0)
+    snapshot = command_type(SYNC)(f1=0, f2=FIRST_LAYER if active else 0, f3=0, f5=0, f6=0, f7=0, f8=False, f9=0)
     if event_id is not None:
-        payload += blob(4, integer(1, FIRST_LAYER) + integer(2, event_id))
-    return payload + b"".join(integer(field, 0) for field in range(5, 10))
+        snapshot.f4.add(f1=FIRST_LAYER, f2=event_id)
+    return snapshot.SerializeToString()

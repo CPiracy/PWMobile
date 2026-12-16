@@ -3791,7 +3791,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                action = global_fate_charms.native_action(message, payload)
+                action = global_fate_charms.native_action(message, payload, decoded=decoded)
                 if action is not None:
                     try:
                         self.server.fate_charm_state(self.account, self.role_id, native=action)
@@ -3802,7 +3802,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_fate_presets.SELECT_PRESET:
             if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
-                selected = global_fate_presets.requested_preset(payload)
+                selected = global_fate_presets.requested_preset(payload, decoded=decoded)
                 if selected is not None:
                     try:
                         self.sync_fate_preset(selected=selected)
@@ -4207,11 +4207,11 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_constellation.UPGRADE_SLOT:
             if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.upgrade_constellation(payload, sequence)
+                self.upgrade_constellation(payload, sequence, decoded=decoded)
             return
         if message in (REQUEST_STAR_SHIFT, CONFIRM_STAR_SHIFT):
             if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.shift_constellation(message, payload)
+                self.shift_constellation(message, payload, decoded=decoded)
             return
         if message in (EQUIP_TITLE, UNEQUIP_TITLE):
             if (
@@ -4228,7 +4228,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.talisman_request(message, payload)
+                self.talisman_request(message, payload, decoded=decoded)
             return
         if message in (EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC):
             if self.server.artifacts is not None and self.scene_acknowledged and not self.role_selection_pending:
@@ -4339,11 +4339,11 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_sacred_books.COMPOSE_BOOK:
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
-                self.compose_sacred_book(payload, sequence)
+                self.compose_sacred_book(payload, sequence, decoded=decoded)
             return
         if message in (global_sacred_books.ACTIVATE_BOOK, global_sacred_books.UPGRADE_BOOK):
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
-                self.change_sacred_book(message, payload)
+                self.change_sacred_book(message, payload, decoded=decoded)
             return
         if message == global_sacred_books.SET_BOARD_SLOT:
             if (
@@ -4351,7 +4351,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.change_sacred_book_first_slot(payload)
+                self.change_sacred_book_first_slot(payload, decoded=decoded)
             return
         if message == global_achievements.CLAIM_ACHIEVEMENT_RECORD_REWARD:
             if self.server.achievement_reward_requests and self.scene_acknowledged and not self.role_selection_pending:
@@ -8284,11 +8284,12 @@ class GameHandler(BaseRequestHandler):
         if self.scene.practice_recovery:
             self.reply(BROADCAST_ATTRIBUTES, command_type(BROADCAST_ATTRIBUTES)(f1=role["id"], f6=int(role["hp"] == 0)))
 
-    def upgrade_constellation(self, payload, sequence):
+    def upgrade_constellation(self, payload, sequence, *, decoded=None):
         """Commit a slot upgrade and publish the resulting Bag and planet.
 
         Args:
             payload: Encoded request containing a slot ID and blessing mode.
+            decoded: Optional request model from the dispatcher.
             sequence: Client frame sequence used to reject a replay.
         """
         if (
@@ -8298,7 +8299,7 @@ class GameHandler(BaseRequestHandler):
         ):
             return
         constellation = self.server.constellation
-        slot = global_constellation.upgrade_request(payload)
+        slot = global_constellation.upgrade_request(payload, decoded=decoded)
         if slot not in constellation.slots:
             return
         purchased = None
@@ -8320,18 +8321,22 @@ class GameHandler(BaseRequestHandler):
             if silver is not None:
                 self.publish_wallet({SILVER_COIN: silver})
             self.reply(global_constellation.PLANET_INFO, snapshot)
-        self.reply(global_constellation.UPGRADE_RESULT, integer(1, int(purchased is not None)) + integer(2, slot))
+        self.reply(
+            global_constellation.UPGRADE_RESULT,
+            command_type(global_constellation.UPGRADE_RESULT)(f1=int(purchased is not None), f2=slot),
+        )
 
-    def shift_constellation(self, message, payload):
+    def shift_constellation(self, message, payload, *, decoded=None):
         """Preview an authored Star Shift or confirm the matching session draft.
 
         Args:
             message: Preview or replacement opcode.
             payload: Encoded identifier of the slot to preview or confirm.
+            decoded: Optional request model from the dispatcher.
         """
         constellation = self.server.constellation
         shift = constellation.star_shift
-        slot = shift_request(payload)
+        slot = shift_request(payload, command=message, decoded=decoded)
         if shift is None or slot != shift.slot_id:
             return
         confirm = message == CONFIRM_STAR_SHIFT
@@ -8379,7 +8384,7 @@ class GameHandler(BaseRequestHandler):
         for code, body in result or ():
             self.reply(code, body)
 
-    def talisman_request(self, message, payload):
+    def talisman_request(self, message, payload, *, decoded=None):
         """Publish the roster and any committed activation costs to its owner."""
         catalog = self.server.talismans
         level = self.server.level_limits.server_level
@@ -8395,6 +8400,7 @@ class GameHandler(BaseRequestHandler):
                         self.server.wallet_defaults[SILVER_COIN],
                         self.server.bag,
                         payload,
+                        decoded=decoded,
                     )
                     if result is None:
                         return
@@ -8785,12 +8791,12 @@ class GameHandler(BaseRequestHandler):
         if grant.letters:
             self.sync_deliveries(grant.letters, grant.now)
 
-    def compose_sacred_book(self, payload, sequence):
+    def compose_sacred_book(self, payload, sequence, *, decoded=None):
         """Exchange configured materials and silver for one bound Sacred Book."""
         previous = self.sacred_book_compose_sequence
         if sequence is None or previous is not None and not 0 < (sequence - previous) % (2**32) < 2**31:
             return
-        book_id = global_sacred_books.compose_request(payload)
+        book_id = global_sacred_books.compose_request(payload, decoded=decoded)
         book = self.server.sacred_books.get(book_id)
         if book is None or book.compose is None:
             return
@@ -8815,16 +8821,19 @@ class GameHandler(BaseRequestHandler):
             changes, silver = result
             self.publish_bag_slots(changes)
             self.publish_wallet({SILVER_COIN: silver})
-        self.reply(global_sacred_books.COMPOSE_RESULT, integer(1, int(result is not None)))
+        self.reply(
+            global_sacred_books.COMPOSE_RESULT, command_type(global_sacred_books.COMPOSE_RESULT)(f1=result is not None)
+        )
 
-    def change_sacred_book(self, message, payload):
+    def change_sacred_book(self, message, payload, *, decoded=None):
         """Commit a Sacred Book activation or upgrade and publish its effect.
 
         Args:
             message: Activation or upgrade opcode.
             payload: Encoded request containing a configured book ID.
+            decoded: Optional request model from the dispatcher.
         """
-        book_id = global_sacred_books.book_request(payload)
+        book_id = global_sacred_books.book_request(payload, command=message, decoded=decoded)
         if (book := self.server.sacred_books.get(book_id)) is None:
             return
         activating = message == global_sacred_books.ACTIVATE_BOOK
@@ -8865,9 +8874,9 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet({SILVER_COIN: silver})
         self.sync_attributes(role)
 
-    def change_sacred_book_first_slot(self, payload):
+    def change_sacred_book_first_slot(self, payload, *, decoded=None):
         """Commit a first-slot update and return the persisted Unformed board."""
-        book_id = global_sacred_books.first_slot_request(payload)
+        book_id = global_sacred_books.first_slot_request(payload, decoded=decoded)
         if book_id is None or (book_id and book_id not in self.server.sacred_books):
             return
         try:

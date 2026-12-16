@@ -4,7 +4,7 @@ from sqlite3 import IntegrityError
 
 from pwm.db.transaction import has_transaction
 from pwm.game.global_inventory import spend_material
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 OPEN_FATE_CHART = 2135
 SELECT_PRESET = 12723
@@ -64,22 +64,18 @@ DELETE_UPGRADE_ON_ITEM_CHANGE = """
 """
 
 
-def requested_preset(payload):
+def requested_preset(payload, *, decoded=None):
     """Decode the selected preset after checking the three client slot indices.
 
     Args:
         payload: Encoded body of the preset selection request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The selected index, or None for a malformed or unknown selection.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) == 1 and fields[0][1] in range(3):
-        return fields[0][1]
-    return None
+    args = unsigned_arguments(SELECT_PRESET, payload, 1, decoded=decoded)
+    return args[0] if args and args[0] in range(3) else None
 
 
 def snapshot(database, role_id, *, selected=None):
@@ -109,7 +105,7 @@ def snapshot(database, role_id, *, selected=None):
             (role_id, selected),
         )
     row = database.execute("SELECT preset_id FROM global_fate_presets WHERE character_id = ?", (role_id,)).fetchone()
-    return integer(1, 0) + integer(2, 0) + integer(3, 0) + integer(5, 0 if row is None else row[0])
+    return command_type(SYNC_FATE)(f1=0, f2=0, f3=0, f5=0 if row is None else row[0]).SerializeToString()
 
 
 def create_slot_schema(database):

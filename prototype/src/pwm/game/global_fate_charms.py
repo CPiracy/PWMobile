@@ -6,7 +6,7 @@ from pwm.game import global_fate_presets as presets
 from pwm.game import global_missions
 from pwm.game.global_inventory import owned_bag_stack, positive_item_integer
 from pwm.game.local_rules import RuleError
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.catalog import field_values
 
 OPEN_FATE_OPERATIONS = 2136
 CHANGE_SLOT = 10134
@@ -26,41 +26,36 @@ class NativeAction:
     materials: tuple[tuple[int, int], ...] = ()
 
 
-def native_action(message, payload):
+def native_action(message, payload, *, decoded=None):
     """Decode the supported native operations without trusting their selections.
 
     Args:
         message: Global request opcode.
         payload: Protobuf fields after removing the transport transformation.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Parsed request or None for an unsupported or malformed operation.
     """
-    try:
-        if message == CHANGE_SLOT:
-            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-            values = dict(fields)
-            if len(fields) != 4 or values.keys() != {1, 2, 3, 4}:
-                return None
-            operation, guid, group, slot = (values[key] for key in range(1, 5))
-            if operation not in (0, 1) or not 0 < guid < 2**63 or group not in range(4):
-                return None
-            if operation == 0 and slot == 2**64 - 1:
-                return NativeAction("equip", guid, group)
-            if slot in range(8):
-                return NativeAction("equip" if operation == 0 else "remove", guid, group, slot)
-            return None
-        if message != UPGRADE_ITEM:
-            return None
-        values = {1: [], 2: [], 3: []}
-        for field, value in scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}):
-            values[field].append(value)
-    except (IndexError, ValueError):
+    if message not in (CHANGE_SLOT, UPGRADE_ITEM):
         return None
-    target, materials, quantities = (values[key] for key in range(1, 4))
+    values = field_values(message, payload, decoded=decoded)
+    if not values:
+        return None
+    if message == CHANGE_SLOT:
+        if values.keys() != {1, 2, 3, 4}:
+            return None
+        operation, guid, group, slot = (values[key] for key in range(1, 5))
+        if operation not in (0, 1) or not 0 < guid < 2**63 or group not in range(4):
+            return None
+        if operation == 0 and slot == -1:
+            return NativeAction("equip", guid, group)
+        if slot in range(8):
+            return NativeAction("equip" if operation == 0 else "remove", guid, group, slot)
+        return None
+    target, materials, quantities = values.get(1, 0), values.get(2, ()), values.get(3, ())
     if (
-        len(target) != 1
-        or not 0 < target[0] < 2**63
+        not 0 < target < 2**63
         or not materials
         or len(materials) != len(quantities)
         or len(set(materials)) != len(materials)
@@ -68,7 +63,7 @@ def native_action(message, payload):
         or not all(map(positive_item_integer, quantities))
     ):
         return None
-    return NativeAction("upgrade", target[0], materials=tuple(zip(materials, quantities, strict=True)))
+    return NativeAction("upgrade", target, materials=tuple(zip(materials, quantities, strict=True)))
 
 
 DEPLOYMENT_SCHEMA = """

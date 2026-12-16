@@ -4,7 +4,7 @@ from dataclasses import astuple, dataclass
 from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import positive_item_integer, spend_material
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 REQUEST_STAR_SHIFT = 12493
 CONFIRM_STAR_SHIFT = 12905
@@ -31,14 +31,6 @@ class ShiftProperties:
     element_value: int
     base_id: int
     base_value: int
-
-    def slot_fields(self):
-        """Encode current element and base property identifiers and values.
-
-        Returns:
-            The protobuf fields appended to a current slot snapshot.
-        """
-        return b"".join(integer(field, value) for field, value in enumerate(astuple(self), 4))
 
 
 @dataclass(frozen=True)
@@ -129,7 +121,9 @@ class StarShift:
         Returns:
             The scoped preview payload for this profile's replacement.
         """
-        return integer(1, self.slot_id) + integer(2, self.replacement.element_id) + integer(3, self.replacement.base_id)
+        return command_type(STAR_SHIFT_PREVIEW)(
+            f1=self.slot_id, f2=[self.replacement.element_id], f3=[self.replacement.base_id]
+        ).SerializeToString()
 
     def save(self, database, role_id, planet_id, properties):
         """Save the role's confirmed draft in the caller's write transaction.
@@ -163,16 +157,15 @@ class StarShift:
         return changes
 
 
-def shift_request(payload):
+def shift_request(payload, *, command=REQUEST_STAR_SHIFT, decoded=None):
     """Decode a single positive slot ID used by both Star Shift requests.
 
     Args:
         payload: Protobuf bytes without framing or transport encoding.
+        command: Preview or replacement opcode.
+        decoded: Optional request model from the dispatcher.
     Returns:
         The requested slot ID, or None for a malformed payload.
     """
-    try:
-        ((_, slot_id),) = scalar_fields(payload, wire_types={1: 0})
-    except (IndexError, ValueError):
-        return None
-    return slot_id if positive_item_integer(slot_id) else None
+    args = unsigned_arguments(command, payload, 1, decoded=decoded)
+    return args[0] if args and positive_item_integer(args[0]) else None

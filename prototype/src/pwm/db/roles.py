@@ -6,6 +6,7 @@ from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from pwm.db.accounts import Base, Character
+from pwm.db.query import execute
 
 
 class Role(Base):
@@ -127,3 +128,9 @@ def insert_role(database, role_id, attributes, appearance, position, ground_prof
     )
     if saved.rowcount != 1:
         raise sqlite3.OperationalError("Could not save the game role")
+
+
+def character_name(database, role_id):
+    """Read the public character name in the caller's snapshot."""
+    row = execute(database, select(Character.name).where(Character.id == role_id)).fetchone()
+    return row[0] if row is not None else None

@@ -21,7 +21,8 @@ from time import monotonic, time, time_ns
 from google.protobuf.message import Message
 
 from pwm.config.craft import complete_craft
-from pwm.db.roles import get_role, insert_role, list_roles, owned_role
+from pwm.db.market import open_owner
+from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
 from pwm.events import record
 from pwm.game import (
     global_abyssal,
@@ -6536,14 +6537,13 @@ class GameHandler(BaseRequestHandler):
 
     def market_snapshot(self, now, owner_id=None):
         lab = self.server.market
-        with closing(self.server.world.connect()) as database:
-            database.execute("BEGIN")
+        with self.server.world.transaction() as database:
             market = market_for_owner(database, self.role_id if owner_id is None else owner_id)
             lots = load_lots(database, market.id) if market else ()
             if owner_id is not None:
                 if market is None:
                     return closed_market_message(owner_id)
-                owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner_id,)).fetchone()[0]
+                owner_name = character_name(database, owner_id)
                 return public_market_message(
                     market, owner_name, lab.catalog, self.scene.class_id, self.scene.spawn, lots
                 )
@@ -6576,13 +6576,10 @@ class GameHandler(BaseRequestHandler):
             self.reply(MARKET_INFO, self.market_snapshot(now, request[0]))
             return
         if message == VISIT_MARKET:
-            with closing(self.server.world.connect()) as database:
-                owner = database.execute(
-                    "SELECT owner_id FROM global_markets WHERE id = ? AND closed = 0",
-                    (request[0] - MARKET_OBJECT_GROUP,),
-                ).fetchone()
-            if owner is not None:
-                self.reply(MARKET_INFO, self.market_snapshot(now, owner[0]))
+            with self.server.world.transaction() as database:
+                owner_id = open_owner(database, request[0] - MARKET_OBJECT_GROUP)
+            if owner_id is not None:
+                self.reply(MARKET_INFO, self.market_snapshot(now, owner_id))
             return
         quota = lab.seller_quotas.get(self.role_id, 0)
         if message != BUY_MARKET_ITEM and not quota:

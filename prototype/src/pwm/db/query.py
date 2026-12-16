@@ -3,7 +3,7 @@
 import sqlite3
 
 from sqlalchemy.dialects import sqlite
-from sqlalchemy.schema import CreateTable
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 _DIALECT = sqlite.dialect(paramstyle="named")
 
@@ -11,6 +11,19 @@ _DIALECT = sqlite.dialect(paramstyle="named")
 def create_table(model):
     """Produce the same SQLite DDL for the world and isolated profile fixtures."""
     return str(CreateTable(model.__table__, if_not_exists=True).compile(dialect=_DIALECT))
+
+
+def create_index(index):
+    """Build SQLite DDL with the mapped columns and any partial-index predicate."""
+    return str(CreateIndex(index, if_not_exists=True).compile(dialect=_DIALECT))
+
+
+def table_exists(database, name):
+    """Check optional data stores on the current connection."""
+    return (
+        database.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)).fetchone()
+        is not None
+    )
 
 
 def execute(database, statement):

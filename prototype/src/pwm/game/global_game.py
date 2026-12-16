@@ -3629,15 +3629,15 @@ class GameHandler(BaseRequestHandler):
             and self.server.guild_alliance_propose
             and self.server.guild_alliance_accept
         )
-        if request_alliance_info or (
-            message
-            in (
-                global_guild_training.SET_GUILD_ADDITION,
-                global_guild_training.LEVEL_UP,
-                global_guild_training.REQUEST_GUILD_INFO,
-            )
-            and self.server.guild_training is not None
-        ):
+        request_league_guild_info = (
+            message == global_guild_training.REQUEST_GUILD_INFO and self.server.league_ranking_ui
+        )
+        request_guild_training = self.server.guild_training is not None and message in (
+            global_guild_training.SET_GUILD_ADDITION,
+            global_guild_training.LEVEL_UP,
+            global_guild_training.REQUEST_GUILD_INFO,
+        )
+        if request_alliance_info or request_league_guild_info or request_guild_training:
             if (
                 self.scene_acknowledged
                 and not self.role_selection_pending
@@ -4755,7 +4755,7 @@ class GameHandler(BaseRequestHandler):
                     self.server.publish_practice_score(self.scene, listener=self)
                     if self.scene.ball_round_id is not None:
                         self.sync_cuju_score(self.scene.ball_round_id)
-                if self.server.scene_players or self.server.guild_training is not None:
+                if self.server.scene_players or self.server.guild_training is not None or self.server.league_ranking_ui:
                     self.publish_current_guild()
                 if self.server.guild_alliance_propose and self.server.guild_alliance_accept:
                     self.publish_pending_alliances(self.role_id)
@@ -10189,6 +10189,13 @@ class GameHandler(BaseRequestHandler):
         self.guild_chat_membership_announced = True
         body = integer(1, NO_GUILD if guild_id is None else guild_id) + alliance_fields
         expected_guild = guild_id if alliance_fields else None
+        if self.server.league_ranking_ui and guild_id is not None:
+            with closing(self.server.world.connect()) as database:
+                guild = local_guild.membership(database, self.role_id)
+                if guild is None or guild["id"] != guild_id:
+                    return
+                body += blob(2, guild["name"].encode()) + integer(3, guild["leader_id"])
+                expected_guild = guild_id
         profile = self.server.guild_training
         if profile is not None and (cap := profile.guild_limits.get(guild_id)) is not None:
             with closing(self.server.world.connect()) as database:
@@ -11683,8 +11690,16 @@ class GameHandler(BaseRequestHandler):
                 config += integer(limited_shop.OPEN_PAVILION_FIELD, 1)
             guild_training = self.server.guild_training is not None
             guild_alliance = self.server.guild_alliance_propose and self.server.guild_alliance_accept
-            if guild_training or guild_alliance:
+            if guild_training or guild_alliance or self.server.league_ranking_ui:
                 config += integer(OPEN_GUILD, 1)
+            if self.server.league_ranking_ui:
+                config += integer(global_league_ranking.OPEN_RANK_FIELD, 1)
+                config += integer(
+                    global_league_ranking.GUILD_CREATE_LEVEL_FIELD, global_league_ranking.GUILD_LEVEL_REQUIREMENT
+                )
+                config += integer(
+                    global_league_ranking.GUILD_WAR_OPEN_TYPE_FIELD, global_league_ranking.NORMAL_GUILD_WAR
+                )
             if guild_training:
                 config += integer(global_guild_training.OPEN_GUILD_TRAINING, 1)
             if guild_alliance:
@@ -12178,6 +12193,7 @@ class GlobalGameServer(ThreadingTCPServer):
         common_limit_shop=None,
         limit_shop=None,
         guild_training=None,
+        league_ranking_ui=False,
         guild_horn=False,
         guild_horn_item_id=None,
         loudspeaker_item_id=None,
@@ -12251,6 +12267,7 @@ class GlobalGameServer(ThreadingTCPServer):
             test_guild_auction: Enable the authored Guild League listings and bids.
             test_guild_auction_membership_24h: Require a full day of accepted membership for Guild League bids.
             guild_training: Optional authored rank costs and caps for personal guild training.
+            league_ranking_ui: Advertise the Guild and Ranking entry points for authored leagues.
             starplate: Optional equipment-gated trait selection profile.
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
             guild_horn_item_id: Backpack item charged for each accepted Guild Horn message.
@@ -12306,6 +12323,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.world = world
         self.scene = scene
         self.scene_players = scene_players
+        self.league_ranking_ui = league_ranking_ui
         self.guild_alliance_accept = guild_alliance_accept
         self.guild_alliance_propose = guild_alliance_propose
         self.partnership_snapshots = partnership_snapshots or partnership_share

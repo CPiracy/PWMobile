@@ -31,8 +31,9 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
         windows = [{"starts_at": 100, "ends_at": boundary}, {"starts_at": boundary, "ends_at": 700_000}]
         city = Scene(9750, (0, 0, 0))
         now = boundary - 1
+        game_factory = partial(GlobalGameServer, league_ranking_ui=True)
         with (
-            self.serve(city) as (web, game),
+            self.serve(city, game_factory=game_factory) as (web, game),
             self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as first,
             self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as second,
         ):
@@ -41,7 +42,7 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
             for client, role, name in ((first, 1, "CedarRole"), (second, 2, "RiverRole")):
                 self.take(client, 10003)
                 self.assertEqual(self.create(client, name), role)
-                self.read_scene(client, role, class_id=city.class_id)
+                self.read_scene(client, role, class_id=city.class_id, config={8: 1, 40: 1, 215: 17, 300: 1, 587: 0})
                 client.send(10276, integer(1, 1))
                 self.replies(client)
             armies = (PracticeArmy(1, "A", (0, 0, 0)), PracticeArmy(2, "B", (0, 0, 0)))
@@ -77,6 +78,8 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
                 self.assertEqual([value for field, value in fields if field == 1], [kind])
                 return [[value for field, value in fields if field == key] for key in (103, 106, 117)]
 
+            self.assertEqual(read(first, 11369, 11279, b""), [(1, 1), (2, b"Cedar"), (3, 1)])
+            self.assertEqual(read(second, 11369, 11279, b""), [(1, 2), (2, b"River"), (3, 2)])
             for instant, guild_first, supreme_first, result, score, places in (
                 (boundary - 1, b"Cedar", b"River", 0, 1, [1]),
                 (boundary, b"River", b"Cedar", 2, 0, [2, 1]),

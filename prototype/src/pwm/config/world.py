@@ -124,6 +124,11 @@ def parse_options(argv, *, database, api_port, game_port, allow_registration, re
     parser.add_argument(
         "--game-guild-alliance-propose", action="store_true", help="enable TCP submission of authored guild proposals"
     )
+    parser.add_argument(
+        "--game-league-rankings",
+        action="store_true",
+        help="open the native Guild and Ranking menus for authored leagues",
+    )
     parser.add_argument("--game-card-formations", type=Path, help="JSON profile for a prepared card and its slots")
     parser.add_argument("--game-mount-spirit-mission", type=int, help="Quest granting Mount Spirit at level 30")
     parser.add_argument("--game-eidolon-missions", type=Path, help="Quest unlocks keyed by companion GUID")
@@ -487,6 +492,7 @@ def game_options(args):
         **({"card_formations": cards} if cards is not None else {}),
         **({"guild_alliance_accept": True} if args.game_guild_alliance_accept else {}),
         **({"guild_alliance_propose": True} if args.game_guild_alliance_propose else {}),
+        **({"league_ranking_ui": True} if args.game_league_rankings else {}),
         **(
             {"home_scene": load_scene(args.game_home_scene), "home_min_level": args.game_home_min_level}
             if args.game_home_scene is not None

@@ -6,6 +6,7 @@ import zlib
 from contextlib import suppress
 
 HEADER = struct.Struct("!IH")
+GAME_CONFIG = 12035
 SESSION = 10001
 LOGIN = 10002
 LOGIN_RESULT = 10003

@@ -6,7 +6,8 @@ from zlib import crc32
 from pwm.game import global_battle_standings as standings
 from pwm.game import local_guild
 from pwm.game.local_round import active_season
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
+from pwm.protocol.global_wire import GAME_CONFIG
 
 REQUEST_RANKING = 12802
 RANKING = 11156
@@ -23,8 +24,6 @@ NORMAL_GUILD_WAR = 1
 GUILD_RANK = 16
 SUPREME_WEEK = 120
 SUPREME_SEASON = 121
-SUPREME_REFERENCE_FIELDS = (1095, 1097)
-SUPREME_CYCLE_FIELDS = (1096, 1098)
 SUPREME_SEASON_DAYS = 56
 LOCAL_CLIENT_WORLD_ID = 9999
 LOCAL_CLIENT_UTC_OFFSET = 8 * 3600
@@ -55,17 +54,18 @@ def supreme_calendar(seasons, world_id):
     except OverflowError:
         return None
     date = int(reference.strftime("%Y%m%d000000"))
-    date_fields = b"".join(integer(field, date) for field in SUPREME_REFERENCE_FIELDS)
-    cycle_fields = b"".join(integer(field, SUPREME_SEASON_DAYS) for field in SUPREME_CYCLE_FIELDS)
+    config = command_type(GAME_CONFIG)
+    date_fields = config(f1095=date, f1097=date).SerializeToString()
+    cycle_fields = config(f1096=SUPREME_SEASON_DAYS, f1098=SUPREME_SEASON_DAYS).SerializeToString()
     return start, seasons[-1].ends_at, date_fields + cycle_fields
 
 
 def clear_supreme_calendar():
     """Disable the client's season and round calculations after the last window."""
-    return b"".join(integer(field, 0) for field in SUPREME_CYCLE_FIELDS)
+    return command_type(GAME_CONFIG)(f1096=0, f1098=0).SerializeToString()
 
 
-def publish(handler, message, body):
+def publish(handler, message, body, *, decoded=None):
     """Reply with a table or history visible to the active role."""
     server, role_id = handler.server, handler.role_id
     if not handler.scene_acknowledged or handler.role_selection_pending:
@@ -73,12 +73,11 @@ def publish(handler, message, body):
     if server.active_handler(handler.account, role_id) is not handler:
         return
     ranking = message == REQUEST_RANKING
-    try:
-        fields = dict(scalar_fields(body, wire_types={1: 0, 2: 0} if ranking else {1: 0}))
-    except (ValueError, IndexError):
+    fields = single_values(message, body, decoded=decoded)
+    if fields is None:
         return
     kind, page = fields.get(1), fields.get(2, 0)
-    if ranking and (kind not in (GUILD_RANK, SUPREME_WEEK, SUPREME_SEASON) or page >= 2**31):
+    if ranking and (kind not in (GUILD_RANK, SUPREME_WEEK, SUPREME_SEASON) or page < 0):
         return
     world = server.world
     with world.transaction() as database:
@@ -106,16 +105,13 @@ def ranking_packet(database, season, now, kind, page, world_id):
     guild_names = dict(database.execute("SELECT id, name FROM local_guilds"))
     rows = [row for row in rows if row["guild_id"] in guild_names]
     pages = (len(rows) + PAGE_SIZE - 1) // PAGE_SIZE
-    body = integer(1, kind) + integer(2, page) + integer(3, pages)
+    ranking = command_type(RANKING)
+    body = ranking(f1=kind, f2=page, f3=pages).SerializeToString()
     for row in rows[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]:
         guild_id = row["guild_id"]
-        body += (
-            integer(102, guild_id)
-            + blob(103, guild_names[guild_id].encode())
-            + integer(106, row["wins"])
-            + integer(117, row["rank"])
-            + integer(118, world_id)
-        )
+        body += ranking(
+            f102=[guild_id], f103=[guild_names[guild_id]], f106=[row["wins"]], f117=[row["rank"]], f118=[world_id]
+        ).SerializeToString()
     return body
 
 
@@ -142,8 +138,11 @@ def history_packet(database, seasons, season, now, guild, message):
             rows = rank_history_fields(database, week, guild["id"])
             if past is not None and past != earliest:
                 rows.extend(rank_history_fields(database, guild_weeks(database, past, past.ends_at - 1), guild["id"]))
-    data = b"".join([integer(1, score), *rows])
-    return reply, data + integer(5 if battles else 4, crc32(data) & 0x7FFFFFFF)
+    packet = command_type(reply)
+    data = b"".join([packet(f1=score).SerializeToString(), *rows])
+    checksum = crc32(data) & 0x7FFFFFFF
+    trailer = packet(f5=checksum) if battles else packet(f4=checksum)
+    return reply, data + trailer.SerializeToString()
 
 
 def guild_weeks(database, season, at):
@@ -166,7 +165,7 @@ def rank_history_fields(database, weeks, guild_id):
             last_start = week["matches"][0]["start_at"]
             board = standings.guilds_between(database, week["starts_at"], last_start)[str(standings.GUILD_LEAGUE_SCENE)]
             row = next(row for row in board if row["guild_id"] == guild_id)
-            entries.append(integer(2, row["rank"] - 1) + integer(3, week["starts_at"]))
+            entries.append(command_type(RANK_HISTORY)(f2=[row["rank"] - 1], f3=[week["starts_at"]]).SerializeToString())
     return entries
 
 
@@ -179,9 +178,8 @@ def battle_fields(database, matches, guild_id):
         winner = match["winner_guild"]
         result = 1 if winner is None else 0 if winner == guild_id else 2
         rows.append(
-            blob(2, names.get(enemy, str(enemy)).encode())
-            + integer(3, index)
-            + integer(4, result)
-            + integer(6, int(winner == guild_id))
+            command_type(BATTLE_HISTORY)(
+                f2=[names.get(enemy, str(enemy))], f3=[index], f4=[result], f6=[int(winner == guild_id)]
+            ).SerializeToString()
         )
     return rows[::-1]

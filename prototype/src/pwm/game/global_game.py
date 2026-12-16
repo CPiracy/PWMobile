@@ -592,6 +592,7 @@ from pwm.protocol.global_market_wire import (
 from pwm.protocol.global_wire import (
     CREATE_ROLE,
     CREATE_ROLE_RESULT,
+    GAME_CONFIG,
     HEADER,
     LOGIN,
     LOGIN_RESULT,
@@ -734,7 +735,6 @@ SELECT_ROLE_RESULT = 12354
 QUIT_GAME = 11386
 QUIT_GAME_RESULT = 12737
 QUIT_TO_ROLE_LIST = 2
-GAME_CONFIG = 12035
 OPEN_ABYSSAL_FIELD = 1911
 ABYSSAL_TICKET_ITEM_FIELD = 1912
 UNLOCK_FUNCTION = 10433
@@ -3737,7 +3737,7 @@ class GameHandler(BaseRequestHandler):
         if decoded is None:
             return
         if message in global_league_ranking.COMMANDS:
-            global_league_ranking.publish(self, message, payload)
+            global_league_ranking.publish(self, message, payload, decoded=decoded)
             return
         if message == global_character_names.REQUEST_NAMES:
             if not body and self.role_id is None:

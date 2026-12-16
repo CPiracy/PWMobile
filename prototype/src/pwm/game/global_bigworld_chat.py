@@ -6,7 +6,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from pwm.protocol.global_wire import HEADER, MAX_FRAME, blob, integer
+from pwm.protocol.catalog import command_type
+from pwm.protocol.global_wire import GAME_CONFIG, HEADER, MAX_FRAME
 
 CHANNEL = 22
 SYNC_WORLD_INFO = 12508
@@ -128,16 +129,13 @@ class BigWorldChat:
                 for entry in entries
             ):
                 raise ValueError("BigWorld worlds must be a list of positive IDs and nonempty names")
-            names = {entry["id"]: entry["name"].encode("utf-8") for entry in entries}
+            names = {entry["id"]: entry["name"] for entry in entries}
             if len(names) != len(entries) or world_id not in names:
                 raise ValueError("BigWorld worlds must include the local world and use distinct IDs")
             local = names[world_id]
-            world_info = (
-                b"".join(blob(1, name) for name in names.values())
-                + blob(2, local)
-                + blob(3, local)
-                + b"".join(integer(4, ident) for ident in names)
-            )
+            world_info = command_type(SYNC_WORLD_INFO)(
+                f1=list(names.values()), f2=local, f3=local, f4=list(names)
+            ).SerializeToString()
             if len(world_info) + HEADER.size > MAX_FRAME:
                 raise ValueError("BigWorld world list exceeds the packet size limit")
         directory = config.get("relay_directory")
@@ -157,8 +155,6 @@ class BigWorldChat:
         Returns:
             Fields to append to the current game configuration message.
         """
-        return (
-            integer(OPEN_CHANNEL, 1)
-            + integer(MINIMUM_SERVER_LEVEL, self.minimum_server_level)
-            + integer(MINIMUM_ROLE_LEVEL, self.minimum_role_level)
-        )
+        return command_type(GAME_CONFIG)(
+            f2207=True, f2208=self.minimum_server_level, f2209=self.minimum_role_level
+        ).SerializeToString()

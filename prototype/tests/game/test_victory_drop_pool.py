@@ -10,6 +10,7 @@ import test_global_game as fixture
 import test_global_practice as practice_fixture
 from prepare_loot import generate
 
+from pwm.config.documents import ConfigFiles
 from pwm.game.global_combat import VictoryDropPool, parse_combat
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile
@@ -26,6 +27,50 @@ class VictoryDropPoolTest(unittest.TestCase):
     create = fixture.GlobalGameTest.create
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice_fixture.GlobalPracticeTest.replies
+
+    def test_toml_drop_uses_npc_data_id_and_combines_successful_rolls(self):
+        """Apply one rule to shared opponents without replacing an authored drop."""
+        scene = Scene(9370, (0, 0, 0), npcs=(SceneNpc(9371, 9381, (1, 0, 0), 1, 2),))
+        target = {"scene_class": 9370, "server_id": 9371, "hp": 1, "shared_respawn_ms": 60_000}
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": 9374, "min_level": 1, "damage": 1, "radius": 3, "cooldown_ms": 1000}
+            ],
+            "targets": [target],
+        }
+        path = self.directory / "drops.toml"
+        path.write_text("[loot.9381]\nitems = [{id=9375,quantity=2},{id=9375,quantity=1,chance=0.25}]")
+        settings = ConfigFiles.load([path]).model
+        with self.assertRaisesRegex(ValueError, "only one victory drop"):
+            conflicting = dict(target, victory_drop={"item_id": 9375, "quantity": 1})
+            parse_combat(dict(combat, targets=[conflicting]), {9370: scene}, {}, loot=settings.loot)
+        with self.assertRaisesRegex(ValueError, "19381"):
+            parse_combat(combat, {9370: scene}, {}, loot={9381: settings.loot[9381], 19381: settings.loot[9381]})
+
+        def factory(web, *args, **kwargs):
+            web.settings = settings
+            return GlobalGameServer(web, *args, scene_players=True, **kwargs)
+
+        with (
+            self.serve(
+                scene,
+                combat=combat,
+                bag=BagProfile(2, {9375: BagItem(10, False, pickup_bound=True)}),
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=factory,
+            ) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
+            self.take(client, 10003)
+            role = self.create(client, "TomlDrop")
+            self.read_scene(client, role, class_id=9370)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            with patch("pwm.game.global_combat.random", return_value=0.2) as draw:
+                client.send(12890, integer(1, 9374) + integer(2, 9371))
+                drops = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 11292]
+                draw.assert_called_once_with()
+            self.assertEqual([(drop[2], drop[3], drop[8]) for drop in drops], [(role, 9375, 3)])
 
     def test_independent_victory_rolls_create_distinct_loot_objects_once(self):
         """Keep repeated item rolls separate and persist them across restart."""

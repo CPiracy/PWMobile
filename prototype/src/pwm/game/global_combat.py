@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
-from random import randrange
+from random import random, randrange
 from sqlite3 import IntegrityError, ProgrammingError
 
+from pwm.config.models import Reward
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
 from pwm.protocol.global_wire import integer, real, scalar_fields
@@ -251,9 +252,21 @@ class CombatTarget:
     shared_respawn_ids: range | None = None
     victory_drop_pool: VictoryDropPool | None = None
     min_solo_drop_level: int = 0
+    loot: Reward | None = None
 
     def victory_drop_options(self):
         """List the possible item rewards for validation at startup."""
+        if self.loot is not None:
+            totals = {}
+            bonus = {}
+            for row in self.loot.items:
+                if self.loot.roll == "one" and row.chance is not None:
+                    bonus[row.id] = max(bonus.get(row.id, 0), row.quantity)
+                else:
+                    totals[row.id] = totals.get(row.id, 0) + row.quantity
+            return tuple(
+                VictoryDrop(key, totals.get(key, 0) + bonus.get(key, 0)) for key in totals.keys() | bonus.keys()
+            )
         if self.victory_drop_pool is not None:
             return tuple(drop for _, drop in self.victory_drop_pool.entries)
         return (self.victory_drop,) if self.victory_drop is not None else ()
@@ -264,7 +277,10 @@ class CombatTarget:
         Yields:
             Each ground reward as a separate stack, including repeated items.
         """
-        if self.victory_drop_pool is not None:
+        if self.loot is not None:
+            for item_id, quantity in self.loot.draw(random).items():
+                yield VictoryDrop(item_id, quantity)
+        elif self.victory_drop_pool is not None:
             yield from self.victory_drop_pool.draw()
         elif self.victory_drop is not None:
             yield self.victory_drop
@@ -380,7 +396,7 @@ def parse_attack_effect(row):
     return AttackEffect(**row)
 
 
-def parse_combat(profile, scenes, missions):
+def parse_combat(profile, scenes, missions, *, loot=None):
     """Build the attack, target, and skill bar definitions for a local profile.
 
     Check target dependencies before play so a missing scene, missing target,
@@ -391,6 +407,7 @@ def parse_combat(profile, scenes, missions):
 
     Args:
         profile: Optional JSON combat settings.
+        loot: Additional rewards keyed by NPC data ID.
         scenes: Available scenes keyed by class ID.
         missions: Available missions keyed by mission ID.
 
@@ -400,7 +417,11 @@ def parse_combat(profile, scenes, missions):
     Raises:
         ValueError: A definition or reference is invalid.
     """
+    loot = loot or {}
+    unused = set(loot)
     if profile is None:
+        if loot:
+            raise ValueError("TOML loot requires a combat profile")
         return {}, {}, {}
     required = {"attacks", "targets"}
     if (
@@ -540,6 +561,10 @@ def parse_combat(profile, scenes, missions):
         victory_drop = None
         victory_drop_pool = None
         drop_sources = entry.keys() & {"victory_drop", "victory_drop_pool", "victory_drop_pool_id"}
+        reward = loot.get(npc.data_id)
+        if reward is not None:
+            unused.discard(npc.data_id)
+            drop_sources.add("loot")
         minimum = entry.get("min_solo_drop_level", 0)
         if "min_solo_drop_level" in entry and (
             not positive_item_integer(minimum) or not drop_sources or scene.party_ground_loot
@@ -580,7 +605,10 @@ def parse_combat(profile, scenes, missions):
             respawn_ids,
             victory_drop_pool,
             minimum,
+            reward,
         )
+    if unused:
+        raise ValueError(f"No combat targets for loot IDs: {sorted(unused)}")
     phases = {}
     for (scene_class, server_id), target in targets.items():
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]

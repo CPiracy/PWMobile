@@ -13145,7 +13145,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if probe["empty_skills"]:
                 self.empty_probe_skills_role_id = self.auto_probe_role_id
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
-        self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        self.attacks, self.combat_targets, self.skill_bars = parse_combat(
+            combat, self.scenes, self.missions, loot=world.settings.loot
+        )
         if any(
             bar.reset_item_id is not None and (self.bag is None or bar.reset_item_id not in self.bag.items)
             for bar in self.skill_bars.values()
@@ -15995,7 +15997,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if target is None:
                     continue
                 track_drop = scene.party_ground_loot and (
-                    target.victory_drop is not None or target.victory_drop_pool is not None
+                    target.loot is not None or target.victory_drop is not None or target.victory_drop_pool is not None
                 )
                 track_exp = scene.share_experience and target.experience > 0
                 if track_exp or track_drop:

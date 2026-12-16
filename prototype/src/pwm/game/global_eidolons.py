@@ -8,7 +8,7 @@ from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.global_wire import blob, integer, scalar_fields
 
 REQUEST_PACK = 12770
-OPEN_SKILL_FIELD = 1965
+OPEN_SKILL_FIELD = 1963
 SYNC_PACK = 11652
 SELECT = 10365
 SYNC = 11999

@@ -6,6 +6,9 @@ from random import random, randrange
 from sqlite3 import IntegrityError, ProgrammingError
 
 from pwm.config.models import Loot
+from pwm.db import combat
+from pwm.db.combat import SHARED_SPAWN_SCHEMA as SHARED_SPAWN_SCHEMA
+from pwm.db.combat import initialize_shared_spawns as initialize_shared_spawns
 from pwm.db.transaction import has_transaction
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
@@ -41,20 +44,6 @@ COMBAT_TARGET_SCHEMA = """
         server_id INTEGER NOT NULL,
         hp INTEGER NOT NULL CHECK (hp BETWEEN 0 AND 2147483647),
         PRIMARY KEY (character_id, scene_class, scene_instance, server_id)
-    )
-"""
-
-SHARED_SPAWN_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_shared_combat_spawns (
-        scene_class INTEGER NOT NULL,
-        scene_instance INTEGER NOT NULL,
-        actor_id INTEGER NOT NULL,
-        hp INTEGER NOT NULL CHECK (hp BETWEEN 0 AND max_hp),
-        max_hp INTEGER NOT NULL CHECK (max_hp BETWEEN 1 AND 2147483647),
-        generation INTEGER NOT NULL CHECK (typeof(generation) = 'integer' AND generation > 0),
-        respawn_at_ms INTEGER CHECK ((hp = 0) = (respawn_at_ms IS NOT NULL)),
-        corpse_until_ms INTEGER,
-        PRIMARY KEY (scene_class, scene_instance, actor_id)
     )
 """
 
@@ -1192,22 +1181,6 @@ def _require_shared_transaction(database):
         raise ProgrammingError("Shared spawn writes require the caller's transaction")
 
 
-def initialize_shared_spawns(database):
-    """Create the shared spawn table or add corpse deadlines to an existing save.
-
-    Pending respawns in old saves already lost their corpse and keep their
-    original respawn deadline.
-
-    Args:
-        database: SQLite connection in the server's startup transaction.
-    """
-    database.execute(SHARED_SPAWN_SCHEMA)
-    if "corpse_until_ms" not in {
-        column[1] for column in database.execute("PRAGMA table_info(global_shared_combat_spawns)")
-    }:
-        database.execute("ALTER TABLE global_shared_combat_spawns ADD COLUMN corpse_until_ms INTEGER")
-
-
 def load_shared_spawns(database, scene_class, scene_instance):
     """Return the saved room snapshot, including defeated targets awaiting respawn.
 
@@ -1220,14 +1193,7 @@ def load_shared_spawns(database, scene_class, scene_instance):
         Current shared spawn state keyed by actor ID.
     """
     _validate_shared_ids(scene_class, scene_instance)
-    rows = database.execute(
-        """
-        SELECT actor_id, hp, generation, respawn_at_ms, max_hp, corpse_until_ms
-        FROM global_shared_combat_spawns
-        WHERE scene_class = ? AND scene_instance = ?
-    """,
-        (scene_class, scene_instance),
-    )
+    rows = combat.room_spawns(database, scene_class, scene_instance)
     return {actor: SharedSpawn(*state) for actor, *state in rows}
 
 
@@ -1284,31 +1250,14 @@ def damage_shared_spawn(database, key, *, max_hp, expected_generation, damage, n
         or now_ms + corpse_ms + respawn_ms >= 2**63
     ):
         raise ValueError("Shared spawn delay must be positive and its deadline must fit in SQLite")
-    row = database.execute(
-        """
-        SELECT hp, generation, max_hp FROM global_shared_combat_spawns
-        WHERE scene_class = ? AND scene_instance = ? AND actor_id = ?
-    """,
-        key,
-    ).fetchone()
+    row = combat.current_spawn(database, key)
     hp, generation, max_hp = row if row is not None else (max_hp, 1, max_hp)
     if hp == 0 or generation != expected_generation:
         return None
     remaining = max(0, hp - damage)
     deadline = None if remaining else now_ms + corpse_ms + respawn_ms
     corpse_until = now_ms + corpse_ms if not remaining and corpse_ms else None
-    saved = database.execute(
-        """
-        INSERT INTO global_shared_combat_spawns
-            (scene_class, scene_instance, actor_id, hp, max_hp, generation, respawn_at_ms, corpse_until_ms)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (scene_class, scene_instance, actor_id) DO UPDATE SET
-            hp = excluded.hp, respawn_at_ms = excluded.respawn_at_ms, corpse_until_ms = excluded.corpse_until_ms
-    """,
-        (*key, remaining, max_hp, generation, deadline, corpse_until),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save the shared spawn impact")
+    combat.save_impact(database, key, remaining, max_hp, generation, deadline, corpse_until)
     return SharedSpawn(remaining, generation, deadline, max_hp, corpse_until)
 
 
@@ -1323,13 +1272,7 @@ def shared_spawn_rooms_due(database, now_ms):
         Scene class and instance pairs with a due transition.
     """
     _validate_shared_time(now_ms)
-    rows = database.execute(
-        """
-        SELECT DISTINCT scene_class, scene_instance FROM global_shared_combat_spawns
-        WHERE corpse_until_ms <= ? OR respawn_at_ms <= ? ORDER BY scene_class, scene_instance
-    """,
-        (now_ms, now_ms),
-    )
+    rows = combat.rooms_due(database, now_ms)
     return tuple((scene_class, scene_instance) for scene_class, scene_instance in rows)
 
 
@@ -1348,13 +1291,7 @@ def remove_due_shared_corpses(database, scene_class, scene_instance, now_ms):
     _require_shared_transaction(database)
     _validate_shared_ids(scene_class, scene_instance)
     _validate_shared_time(now_ms)
-    return database.execute(
-        """
-        UPDATE global_shared_combat_spawns SET corpse_until_ms = NULL
-        WHERE scene_class = ? AND scene_instance = ? AND corpse_until_ms <= ?
-    """,
-        (scene_class, scene_instance, now_ms),
-    ).rowcount
+    return combat.remove_corpses(database, scene_class, scene_instance, now_ms)
 
 
 def restore_due_shared_spawns(database, scene_class, scene_instance, now_ms):
@@ -1375,25 +1312,5 @@ def restore_due_shared_spawns(database, scene_class, scene_instance, now_ms):
     _require_shared_transaction(database)
     _validate_shared_ids(scene_class, scene_instance)
     _validate_shared_time(now_ms)
-    scope = (scene_class, scene_instance, now_ms)
-    count = database.execute(
-        """
-        SELECT COUNT(*) FROM global_shared_combat_spawns
-        WHERE scene_class = ? AND scene_instance = ? AND respawn_at_ms <= ?
-    """,
-        scope,
-    ).fetchone()[0]
-    if not count:
-        return {}
-    rows = database.execute(
-        """
-        UPDATE global_shared_combat_spawns
-        SET hp = max_hp, generation = generation + 1, respawn_at_ms = NULL, corpse_until_ms = NULL
-        WHERE scene_class = ? AND scene_instance = ? AND respawn_at_ms <= ?
-        RETURNING actor_id, hp, generation, max_hp
-    """,
-        scope,
-    ).fetchall()
-    if len(rows) != count:
-        raise IntegrityError("Could not restore all due shared spawns in the room")
+    rows = combat.restore_spawns(database, scene_class, scene_instance, now_ms)
     return {actor: SharedSpawn(hp, generation, None, max_hp) for actor, hp, generation, max_hp in rows}

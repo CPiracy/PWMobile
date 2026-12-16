@@ -11,7 +11,7 @@ from pwm.game.global_inventory import (
     spend_material,
 )
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 EQUIP_ARTIFACT = 12688
 UPGRADE_ARTIFACT = 12503
@@ -114,11 +114,10 @@ class Artifact:
             position: Zero-based position in the role's artifact pack.
             base_level: Persisted level, or None to use the authored initial value.
         Returns:
-            The nested artifact entry wrapped in the pack's repeated tag 1.
+            The fields of a nested artifact pack entry.
         """
         level = self.base_level if base_level is None else base_level
-        fields = ((1, data_id), (2, self.quality), (3, self.color), (6, position), (7, level), (8, NO_ARTIFACT))
-        return blob(1, b"".join(integer(field, value) for field, value in fields))
+        return {"f1": data_id, "f2": self.quality, "f3": self.color, "f6": position, "f7": level, "f8": NO_ARTIFACT}
 
 
 @dataclass(frozen=True)
@@ -387,7 +386,7 @@ class ArtifactPack:
         Returns:
             A full artifact pack payload.
         """
-        snapshot = bytearray()
+        snapshot = command_type(ARTIFACT_PACK)(f2=SYNC_ALL, f4=self.capacity)
         active = NO_ARTIFACT
         rows = database.execute(
             """
@@ -402,10 +401,11 @@ class ArtifactPack:
         for position, data_id, selected, level in rows:
             if (artifact := self.artifacts.get(data_id)) is None:
                 continue
-            snapshot.extend(artifact.pack_entry(data_id, position, level))
+            snapshot.f1.add(**artifact.pack_entry(data_id, position, level))
             if selected:
                 active = position
-        return bytes(snapshot) + integer(2, SYNC_ALL) + integer(3, active) + integer(4, self.capacity)
+        snapshot.f3 = active
+        return snapshot.SerializeToString()
 
     def equip(self, database, role, position):
         """Select an eligible artifact from the current role's dedicated pack.
@@ -506,7 +506,9 @@ class ArtifactPack:
             (role_id, self.capacity),
         ).fetchone()
         equipped = active[0] if active is not None and active[1] in self.artifacts else NO_ARTIFACT
-        update = artifact.pack_entry(data_id, position, level) + integer(2, UPDATE_ONE) + integer(3, equipped)
+        update = command_type(ARTIFACT_PACK)(
+            f1=[artifact.pack_entry(data_id, position, level)], f2=UPDATE_ONE, f3=equipped
+        ).SerializeToString()
         return changes, balance, update
 
     def sync_snapshot(self, database, role_id):
@@ -518,10 +520,8 @@ class ArtifactPack:
         Returns:
             A full Sync payload or None when the role has no configured Sync records.
         """
-        entries = bytearray()
-        for data_id, level, shards in self.archive(database, role_id):
-            entries.extend(sync_entry(data_id, level, shards))
-        return bytes(entries) + integer(2, SYNC_ALL) if entries else None
+        entries = [sync_entry(data_id, level, shards) for data_id, level, shards in self.archive(database, role_id)]
+        return command_type(ARTIFACT_SYNC_DATA)(f1=entries, f2=SYNC_ALL).SerializeToString() if entries else None
 
     def archive(self, database, role_id):
         """Yield one configured archive entry per owned type regardless of equipment."""
@@ -646,7 +646,9 @@ class ArtifactPack:
         return (
             changes,
             balance,
-            sync_entry(data_id, target_level, stored[0] if stored else None) + integer(2, UPDATE_ONE),
+            command_type(ARTIFACT_SYNC_DATA)(
+                f1=[sync_entry(data_id, target_level, stored[0] if stored else None)], f2=UPDATE_ONE
+            ).SerializeToString(),
         )
 
 
@@ -722,38 +724,35 @@ def sync_entry(data_id, level, shards=None):
     Returns:
         The nested artifact record in the repeated tag 1 of the Sync payload.
     """
-    entry = integer(1, data_id) + integer(2, 1) + integer(3, level)
-    return blob(1, entry + (integer(6, shards) if shards is not None else b""))
+    return {"f1": data_id, "f2": True, "f3": level, "f6": shards}
 
 
-def sync_request(payload):
+def sync_request(payload, *, decoded=None):
     """Decode an explicit artifact base ID and target Sync level.
 
     Args:
         payload: Protobuf bytes without framing or transport encoding.
+        decoded: Optional request model from the dispatcher.
     Returns:
         The base ID and target level, or None for malformed requests.
     """
-    try:
-        fields = tuple(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == 2 and values.keys() == {1, 2} and all(map(positive_item_integer, values.values())):
+    values = single_values(UPGRADE_ARTIFACT_SYNC, payload, decoded=decoded)
+    if values and values.keys() == {1, 2} and all(map(positive_item_integer, values.values())):
         return values[1], values[2]
     return None
 
 
-def pack_position_request(payload):
+def pack_position_request(payload, *, command=EQUIP_ARTIFACT, decoded=None):
     """Accept an explicitly supplied nonnegative artifact pack position.
 
     Args:
+        command: Artifact equip or upgrade command.
         payload: Protobuf bytes without framing or transport encoding.
+        decoded: Optional request model from the dispatcher.
     Returns:
         The requested position, or None for malformed or unsupported requests.
     """
-    try:
-        ((_, position),) = scalar_fields(payload, wire_types={1: 0})
-    except (IndexError, ValueError):
-        return None
-    return position if position <= MAX_ITEM_INTEGER else None
+    values = single_values(command, payload, decoded=decoded)
+    if values and values.keys() == {1} and 0 <= values[1] <= MAX_ITEM_INTEGER:
+        return values[1]
+    return None

@@ -3985,6 +3985,7 @@ class GameHandler(BaseRequestHandler):
                     self.role_id,
                     message,
                     payload,
+                    decoded=decoded,
                 )
                 if result is not None:
                     slots, snapshot, operation = result
@@ -4298,11 +4299,11 @@ class GameHandler(BaseRequestHandler):
         if message in (EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC):
             if self.server.artifacts is not None and self.scene_acknowledged and not self.role_selection_pending:
                 if message == EQUIP_ARTIFACT:
-                    self.equip_artifact(payload)
+                    self.equip_artifact(payload, decoded=decoded)
                 elif message == UPGRADE_ARTIFACT:
-                    self.upgrade_artifact(payload)
+                    self.upgrade_artifact(payload, decoded=decoded)
                 else:
-                    self.upgrade_artifact_sync(payload)
+                    self.upgrade_artifact_sync(payload, decoded=decoded)
             return
         if message in (
             global_costumes.EQUIP_COSTUME,
@@ -7532,14 +7533,15 @@ class GameHandler(BaseRequestHandler):
         self.reply(lab_gem_socket.OPERATE_GEM_RESULT, integer(1, lab_gem_socket.INLAY_GEM))
         record("game_role_gem_inlaid", role_id=self.role_id, gem_guid=gem_guid, gem_slot=lab_gem_socket.WEAPON_GEM_SLOT)
 
-    def equip_artifact(self, payload):
+    def equip_artifact(self, payload, *, decoded=None):
         """Commit an owned artifact selection before publishing its active position.
 
         Args:
             payload: Encoded request containing a position in the artifact pack.
+            decoded: Optional request model from the dispatcher.
         """
         pack = self.server.artifacts
-        position = pack_position_request(payload)
+        position = pack_position_request(payload, command=EQUIP_ARTIFACT, decoded=decoded)
         if position is None or position >= pack.capacity:
             return
         try:
@@ -7554,18 +7556,19 @@ class GameHandler(BaseRequestHandler):
             record("game_artifact_equip_rejected", role_id=self.role_id, pack_pos=position)
             return
         record("game_artifact_equipped", role_id=self.role_id, pack_pos=position)
-        self.reply(ARTIFACT_EQUIPPED, integer(1, position))
+        self.reply(ARTIFACT_EQUIPPED, command_type(ARTIFACT_EQUIPPED)(f1=position))
         if health or pack.has_equipped_rating:
             self.sync_attributes(role)
 
-    def upgrade_artifact(self, payload):
+    def upgrade_artifact(self, payload, *, decoded=None):
         """Commit a base-level increase and publish its Bag and artifact updates.
 
         Args:
             payload: Encoded request containing a position in the artifact pack.
+            decoded: Optional request model from the dispatcher.
         """
         pack = self.server.artifacts
-        position = pack_position_request(payload)
+        position = pack_position_request(payload, command=UPGRADE_ARTIFACT, decoded=decoded)
         if position is None or position >= pack.capacity:
             return
         try:
@@ -7593,13 +7596,14 @@ class GameHandler(BaseRequestHandler):
         if health or pack.has_equipped_rating:
             self.sync_attributes(role)
 
-    def upgrade_artifact_sync(self, payload):
+    def upgrade_artifact_sync(self, payload, *, decoded=None):
         """Commit an artifact Sync step before publishing its new level.
 
         Args:
             payload: Encoded request containing a base ID and target Sync level.
+            decoded: Optional request model from the dispatcher.
         """
-        request = sync_request(payload)
+        request = sync_request(payload, decoded=decoded)
         if request is None:
             return
         try:
@@ -18510,7 +18514,7 @@ class GlobalGameServer(ThreadingTCPServer):
         record("game_item_granted", role_id=role_id, item_id=item_id, quantity=quantity, slots=list(slots))
         return True
 
-    def apply_meridian_request(self, account_id, role_id, message, payload):
+    def apply_meridian_request(self, account_id, role_id, message, payload, *, decoded=None):
         """Commit a node or manual change with its material cost.
 
         Args:
@@ -18518,6 +18522,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Selected character making the request.
             message: Game opcode for the submitted action.
             payload: Body of the requested node or manual action.
+            decoded: Optional request model from the dispatcher.
 
         Returns:
             Changed backpack slots, the manual update, and the optional manual operation.
@@ -18526,10 +18531,10 @@ class GlobalGameServer(ThreadingTCPServer):
         profile = self.meridians
         operation = None
         if message == global_meridians.MANUAL_OPERATION:
-            operation = global_meridians.request_manual_operation(payload, profile)
+            operation = global_meridians.request_manual_operation(payload, profile, decoded=decoded)
             if operation is None:
                 return None
-        elif (slot := global_meridians.request_slot(payload, profile)) is None:
+        elif (slot := global_meridians.request_slot(payload, profile, decoded=decoded)) is None:
             return None
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)

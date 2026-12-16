@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import AUTO_USE_RANK_ONE, positive_item_integer, spend_material
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 ACTIVATE = 12272
 MANUAL_OPERATION = 12836
@@ -195,24 +195,21 @@ def parse_profile(raw, bag):
     )
 
 
-def request_slot(payload, profile):
+def request_slot(payload, profile, *, decoded=None):
     """Read an activation request for one material-funded node in the profile.
 
     Args:
         payload: Protobuf body of the activation request.
+        decoded: Optional request model from the dispatcher.
         profile: Enabled authored meridian catalog.
 
     Returns:
         The requested slot, or None for a malformed or unsupported request.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types=dict.fromkeys(range(1, 6), 0)))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
+    values = single_values(ACTIVATE, payload, decoded=decoded)
     if (
-        len(fields) != 5
-        or len(values) != 5
+        not values
+        or values.keys() != {1, 2, 3, 4, 5}
         or values[1] != profile.manual_id
         or values[2] not in profile.nodes
         or values[3] != 0
@@ -223,22 +220,19 @@ def request_slot(payload, profile):
     return values[2]
 
 
-def request_manual_operation(payload, profile):
+def request_manual_operation(payload, profile, *, decoded=None):
     """Read an enabled operation for the configured manual.
 
     Args:
         payload: Protobuf body carrying the operation and manual identifier.
+        decoded: Optional request model from the dispatcher.
         profile: Enabled authored meridian catalog.
 
     Returns:
         The requested operation, or None when unsupported.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) != 2 or values.get(2) != profile.manual_id:
+    values = single_values(MANUAL_OPERATION, payload, decoded=decoded)
+    if not values or values.keys() != {1, 2} or values[2] != profile.manual_id:
         return None
     operation = values.get(1)
     if profile.page_item_id is not None and operation in (LEARN, UPGRADE):
@@ -384,9 +378,8 @@ def sync_payload(profile=None, slots=(), *, sync_type=INITIAL_SYNC, level=None, 
     manual_id, manual_level = (profile.manual_id, profile.manual_level) if profile is not None else (0, 0)
     if level is not None:
         manual_level = level
-    flags = b"".join(integer(5, slot in slots) for slot in range(SLOT_COUNT))
-    manual = integer(1, manual_id) + integer(2, manual_level) + integer(3, points) + flags
-    return integer(1, sync_type) + integer(2, 0) + blob(3, manual)
+    manual = {"f1": manual_id, "f2": manual_level, "f3": points, "f5": [slot in slots for slot in range(SLOT_COUNT)]}
+    return command_type(SYNC)(f1=sync_type, f2=0, f3=[manual]).SerializeToString()
 
 
 def activate_node(database, role_id, profile, slot_id):

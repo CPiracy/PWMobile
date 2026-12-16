@@ -1,0 +1,52 @@
+"""Exercise the SQLite upgrade and registration boundary against real files."""
+
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+
+import pytest
+
+from pwm.db.accounts import Accounts
+
+
+def test_upgrade_preserves_legacy_owners_and_reopens(tmp_path):
+    """Existing characters retain their local owner after repeated startup."""
+    path = tmp_path / "existing.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT, name_key TEXT UNIQUE)")
+        db.execute("INSERT INTO characters VALUES(7, 'Archer', 'archer')")
+    store = Accounts(path)
+    store.upgrade()
+    assert not store.register("local", b"salt", b"digest")
+    assert store.register("guest", b"salt", b"digest")
+    reopened = Accounts(path)
+    reopened.upgrade()
+    assert reopened.credentials("guest") == (b"salt", b"digest")
+    assert reopened.identifiers() == {"guest"}
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT id, account_id FROM characters").fetchall() == [(7, "local")]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_registration_race_keeps_one_complete_record(tmp_path):
+    """Concurrent registration must never replace a previously committed record."""
+    store = Accounts(tmp_path / "race.db")
+    store.upgrade()
+    attempts = [bytes([index]) for index in range(6)]
+    with ThreadPoolExecutor(6) as pool:
+        results = list(pool.map(lambda value: store.register("guest", value, value), attempts))
+    assert results.count(True) == 1
+    winner = attempts[results.index(True)]
+    assert store.credentials("guest") == (winner, winner)
+
+
+def test_failed_upgrade_leaves_existing_schema_unmodified(tmp_path):
+    """An interrupted migration must roll back DDL as well as inserted rows."""
+    path = tmp_path / "conflict.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE characters(name TEXT)")
+    with pytest.raises(sqlite3.OperationalError):
+        Accounts(path).upgrade()
+    with closing(sqlite3.connect(path)) as db:
+        assert [row[1] for row in db.execute("PRAGMA table_info(characters)")] == ["name"]
+        assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [("characters",)]

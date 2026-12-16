@@ -7,6 +7,8 @@ from threading import Thread
 
 import typer
 
+from pwm.cdn.server import ResourceServer
+
 
 def start_world(arguments: list[str], *, cdn_root: Path | None, cdn_port: int | None) -> None:
     """Run the world and stop the optional resource listener when it exits.
@@ -22,9 +24,8 @@ def start_world(arguments: list[str], *, cdn_root: Path | None, cdn_port: int | 
         stack.callback(sys.path.remove, experiments)
         try:
             from local_world import main
-            from serve_resources import ResourceServer
         except ModuleNotFoundError as error:
-            if error.name not in {"local_world", "serve_resources"}:
+            if error.name != "local_world":
                 raise
             typer.echo('Run "uv run pwm" in the project directory of the source checkout.', err=True)
             raise typer.Exit(1) from error

@@ -2,9 +2,7 @@
 """DNS and HTTP/TLS controls for the disconnected Android experiment."""
 
 import argparse
-import datetime
 import http.server
-import json
 from pathlib import Path
 import socket
 import socketserver
@@ -13,10 +11,7 @@ import struct
 import threading
 from urllib.parse import urlsplit
 
-
-def record(kind, **fields):
-    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    print(json.dumps({"time": now, "event": kind, **fields}, ensure_ascii=True), flush=True)
+from pwm.events import record
 
 
 class DnsHandler(socketserver.BaseRequestHandler):

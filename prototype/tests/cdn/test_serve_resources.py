@@ -4,12 +4,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-import serve_resources
+from pwm.cdn.server import ResourceServer
 
 HOST = "cdn.pwm.test"
 UPDATE = "/1799/res_zs/res/Android/ASTC/UpdateResPackage/ResVersion.txt"
 LIST = "/1799/conf/serverlist/Android_HW.txt"
-WORLD_LIST = Path(serve_resources.__file__).with_name("global-local-world-list.txt")
+WORLD_LIST = Path(__file__).resolve().parents[3] / "experiments/global-local-world-list.txt"
 PUFFER = "/cn/PufResPackage/ResData/sub_ResData/common/fixture.data"
 VIDEO = "/1799/res_zs/skilleffectpreview/sample.mp4"
 
@@ -43,7 +43,7 @@ class ResourceServerTest(unittest.TestCase):
             ("/cn", root / "cn"),
         )
         files = ((LIST, WORLD_LIST), ("/empty", root / "empty.txt"))
-        self.server = serve_resources.ResourceServer(("127.0.0.1", 0), HOST, mounts, files)
+        self.server = ResourceServer(("127.0.0.1", 0), HOST, mounts, files)
         self.addCleanup(self.server.server_close)
         self.worker = Thread(target=self.server.serve_forever)
         self.worker.start()

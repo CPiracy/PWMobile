@@ -48,3 +48,24 @@ def test_reject_unsupported_pickup_policy(tmp_path):
     result = CliRunner().invoke(cli.app, ["--config", str(config)])
     assert result.exit_code == 2
     assert "pickup_protection_seconds" in result.output
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("economy.auction_commission", "0.02"),
+        ("economy.delivery.purchase", '"mail"'),
+        ("quests.1.rewards", "[{items=[{id=1,quantity=1}]}]"),
+        ("craft.decompose.2.items", "[{id=1,quantity=1}]"),
+    ],
+)
+def test_reserved_rule_diagnostic(tmp_path, monkeypatch, key, value):
+    """Report the source of a valid editor rule that the runtime cannot honor."""
+    start = Mock()
+    monkeypatch.setattr(cli, "start_world", start)
+    path = tmp_path / "future.toml"
+    path.write_text(f'{key}={value}\nserver.database="demo.db"')
+    result = CliRunner().invoke(cli.app, ["--config", str(path)])
+    assert result.exit_code == 2
+    assert "future.toml" in result.output and key.split(".")[0] in result.output
+    start.assert_not_called()

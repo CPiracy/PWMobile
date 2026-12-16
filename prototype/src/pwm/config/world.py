@@ -41,7 +41,9 @@ def parse_options(argv, *, database, api_port, game_port, allow_registration, re
     parser.add_argument("--tls-cert", type=Path, help="certificate for the local service")
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
     parser.add_argument(
-        "--game-schemas", type=Path, help="check incoming gameplay commands against a local Global 17990 schema directory"
+        "--game-schemas",
+        type=Path,
+        help="check incoming gameplay commands against a local Global 17990 schema directory",
     )
     parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
     parser.add_argument(

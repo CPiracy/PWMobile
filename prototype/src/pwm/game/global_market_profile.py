@@ -1,6 +1,7 @@
 """Configuration for the isolated Riverside Market protocol lab."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 from pwm.game.global_currency_exchange import ingot_rate
 from pwm.game.global_inventory import positive_item_integer
@@ -23,13 +24,14 @@ class MarketLab:
         return any(start <= minute < end for start, end in self.open_windows)
 
 
-def parse_market_lab(config, bag, *, silver_per_ingot=None):
+def parse_market_lab(config, bag, *, silver_per_ingot=None, stall_commission=None):
     """Build the market catalog using the world exchange rate for listing fees.
 
     Args:
         config: Optional Riverside Market profile.
         bag: Item catalog used to check market inventory.
         silver_per_ingot: Optional shared Gold Ingot rate.
+        stall_commission: Optional sale fraction when the profile omits deal_tax.
 
     Returns:
         The validated market or None for a disabled profile.
@@ -37,6 +39,13 @@ def parse_market_lab(config, bag, *, silver_per_ingot=None):
     Raises:
         ValueError: If profile fields or the exchange rate are invalid.
     """
+    if stall_commission is not None:
+        if not isinstance(config, dict) or "deal_tax" in config:
+            raise ValueError("economy.stall_commission requires a market profile without deal_tax")
+        percent = Decimal(str(stall_commission)) * 100
+        if not 0 <= percent < 100 or percent != int(percent):
+            raise ValueError("economy.stall_commission must represent a whole percent below 100%")
+        config = {**config, "deal_tax": int(percent)}
     if config is None:
         return None
     required = {

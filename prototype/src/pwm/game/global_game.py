@@ -12730,7 +12730,9 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("The 24-hour membership rule requires the test Guild Auction")
         self.test_guild_auction = test_guild_auction
         self.test_guild_auction_membership_24h = test_guild_auction_membership_24h
-        self.market = parse_market_lab(market, self.bag, silver_per_ingot=ingot_rate)
+        self.market = parse_market_lab(
+            market, self.bag, silver_per_ingot=ingot_rate, stall_commission=world.settings.economy.stall_commission
+        )
         self.last_market_review = None
         self.last_ground_review = None
         self.timed_ground_items = False

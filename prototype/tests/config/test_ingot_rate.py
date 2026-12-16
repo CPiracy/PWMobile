@@ -65,3 +65,22 @@ def test_shared_ingot_rate(tmp_path, config, rate):
         client.send(10223, integer(1, source) + integer(2, 100) + integer(3, 2))
         harness.take(client, 10408)
         assert harness.take(client, 12432) == {1: role, 10: 200000 + rate - 20 * rate}
+
+
+@pytest.mark.parametrize("rate,expected", [(0.0, 0), (0.03, 3), (0.29, 29)])
+def test_commission_completes_market_profile(tmp_path, rate, expected):
+    """Use whole percentage points without truncating binary floats."""
+    harness = fixture.GlobalGameTest()
+    harness.database = tmp_path / "market.db"
+    path = tmp_path / "tax.toml"
+    path.write_text(f"economy.stall_commission={rate}")
+    settings = ConfigFiles.load([path]).model
+
+    def factory(world, *args, **kwargs):
+        world.settings = settings
+        kwargs["market"].pop("deal_tax")
+        return GlobalGameServer(world, *args, **kwargs)
+
+    harness.serve = partial(harness.serve, game_factory=factory)
+    with harness.market_world() as (_, game):
+        assert game.market.catalog.deal_tax == expected

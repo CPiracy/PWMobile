@@ -1,6 +1,7 @@
 """Check independent zone assignments against locally supplied terrain and entry hints."""
 
 import argparse
+import csv
 import json
 import sys
 import unittest
@@ -14,7 +15,7 @@ from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import add_items, item_message, load_bag
 from pwm.game.navigation import PoleGrid
 from pwm.protocol.global_wire import integer, scalar_fields
-from zone_route_matrix import LAYERS, REPLAY_ROUTES
+from zone_route_matrix import LAYERS, REPLAY_ROUTES, abyssal_examples
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))
 import test_global_game as fixture
@@ -35,6 +36,7 @@ class ZoneReplay(unittest.TestCase):
     replies = practice.GlobalPracticeTest.replies
     terrain: Path
     catalog: Path
+    abyssal_events: Path | None = None
 
     def route_inputs(self, classes):
         """Read the selected class hints and require a complete local survey."""
@@ -185,6 +187,9 @@ class ZoneReplay(unittest.TestCase):
         """Check each surface independently without choosing the official entry layer."""
         grid = PoleGrid((self.terrain / "fb_hongmengjing.poles").read_bytes())
         events = {3501: 2, 3502: 1707, 3503: 601, 3504: 606, 3505: 603, 3506: 604}
+        if self.abyssal_events:
+            with self.abyssal_events.open(encoding="utf-8-sig", newline="") as stream:
+                events = abyssal_examples(csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE), events)
         city, entries = self.route_inputs(events)
         for scene_id, (x, _, z) in sorted(entries.items()):
             layers = grid.surfaces_at(x, z)
@@ -307,7 +312,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--terrain", type=Path, required=True, help="Local Map directory")
     parser.add_argument("--catalog", type=Path, required=True, help="Local scene-classes.jsonl survey")
+    parser.add_argument("--abyssal-events", type=Path, help="Local ForeignLandEvent_JD.txt for event selection")
     args = parser.parse_args()
+    ZoneReplay.abyssal_events = args.abyssal_events
     ZoneReplay.terrain = args.terrain
     ZoneReplay.catalog = args.catalog
     unittest.main(argv=[__file__], verbosity=2)

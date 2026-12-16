@@ -24,6 +24,7 @@ SHOP_TABLES = {
 TOKEN_VERSION_COLUMNS = ("StartTime", "EndTime", "PlayerLevelLimit", "TokenItemId", "TokenMaxCount",
                          "CoinCostCurrencyType", "CoinPrice", "MaxBuyCount")
 BUNDLE_TABLES = ("MisBonus", "MisLimit", "MisLootItem", "StaticSystemshop", "ItemSource", "ItemSourceLogic")
+AUDIT_STATUSES = ("reachable", "missing", "excluded", "unreviewed")
 
 
 def read_catalog(stream):
@@ -241,6 +242,106 @@ def classify(items, tables):
     }
 
 
+def apply_profile_audits(report, profiles):
+    """Attach audited acquisition paths without changing the table evidence."""
+    indexed = {row["item_id"]: row for row in report["items"]}
+    by_item = defaultdict(list)
+    for label, audit in sorted(profiles.items()):
+        seen = set()
+        if not label.strip() or not isinstance(audit, list):
+            raise ValueError(f"Invalid audit profile {label!r}")
+        for row in audit:
+            if not isinstance(row, dict):
+                raise ValueError(f"Invalid audit row in {label}")
+            item, status, reason = row.get("item_id"), row.get("status"), row.get("reason")
+            if (type(item) is not int or item not in indexed or item in seen or status not in AUDIT_STATUSES
+                    or not isinstance(reason, str) or not reason.strip()):
+                raise ValueError(f"Invalid or duplicate audit row for {item!r} in {label}")
+            seen.add(item)
+            if status != "unreviewed":
+                by_item[item].append({"profile": label, "status": status, "reason": reason})
+    counts = Counter(dict.fromkeys(AUDIT_STATUSES, 0))
+    by_evidence = defaultdict(Counter)
+    for item, row in indexed.items():
+        details = by_item.get(item, [])
+        statuses = {detail["status"] for detail in details}
+        status = next((state for state in AUDIT_STATUSES if state in statuses), "unreviewed")
+        counts[status] += 1
+        by_evidence[status][row["status"]] += 1
+        row["availability"] = {"status": status}
+        if details:
+            row["availability"]["profiles"] = details
+    report["summary"].update(availability_counts=dict(counts), availability_by_evidence=dict(by_evidence))
+
+
+def _quest_blockers(limit, level, profession, race, completed, started):
+    blockers = {}
+    for name, field, current in (("level", "m_LowLevel", level), ("profession", "m_ProfessionID", profession),
+                                 ("race", "m_RaceID", race)):
+        required = limit.get(field, -1)
+        if (required > current if name == "level" else required >= 0 and required != current):
+            blockers[name] = required
+    for name, field in (("any_of", "m_PreMisIDOr"), ("all_of", "m_PreMisIDAnd"),
+                        ("excluded_missions", "m_PreMisIDNot")):
+        quests = {quest for quest in limit.get(field, ()) if quest > 0}
+        if name == "excluded_missions":
+            unmet = quests & started
+        elif name == "any_of" and quests & completed:
+            unmet = set()
+        else:
+            unmet = quests - completed
+        if unmet:
+            blockers[name] = sorted(unmet)
+    other = {field: limit[field] for field in ("m_LowXiuZhenLevel", "m_ServerStartTime", "m_SeasonLimit",
+                                               "m_UnlockNewFunId", "m_Camp", "m_RechargeCase")
+             if limit.get(field, -1) != -1}
+    if other:
+        blockers["unverified_conditions"] = other
+    return blockers
+
+
+def quest_frontier(tables, checkpoint):
+    """Find quests linked to completed predecessors and report remaining admission gates."""
+    missions = tables["MisBase"]
+    level, profession, race = (checkpoint.get(name) for name in ("level", "profession", "race"))
+    completed = checkpoint.get("completed_missions")
+    active = checkpoint.get("active_missions", [])
+    if (any(type(value) is not int for value in (level, profession, race)) or level < 1 or min(profession, race) < 0
+            or any(not isinstance(quests, list) or any(type(quest) is not int or quest not in missions
+                                                       for quest in quests) for quests in (completed, active))
+            or set(completed) & set(active)):
+        raise ValueError("Invalid quest checkpoint")
+    completed = set(completed)
+    started = completed | set(active)
+    result = []
+    for quest, row in sorted(missions.items()):
+        limit = tables["MisLimit"].get(int(row.get("LimitID") or -1), {})
+        linked = completed.intersection((*limit.get("m_PreMisIDOr", ()), *limit.get("m_PreMisIDAnd", ())))
+        if quest in started or not linked:
+            continue
+        blockers = _quest_blockers(limit, level, profession, race, completed, started)
+        bonus_id = int(row.get("BonusID") or -1)
+        bonus = tables["MisBonus"].get(bonus_id, {})
+        dictionary = tables.get("MisDictionary", {}).get(quest, {})
+        result.append({
+            "quest_id": quest,
+            "name": dictionary.get("Name", ""),
+            "state": "blocked_at_checkpoint" if blockers else "needs_route_proof",
+            "linked_predecessors": sorted(linked),
+            "blockers": blockers,
+            "logic_type": int(row.get("LogicType") or -1),
+            "logic_ids": [int(row[field]) for field in ("LogicID0", "LogicID1", "LogicID2")
+                          if int(row.get(field) or -1) > 0],
+            "script_id": int(row.get("ScriptID") or -1),
+            "event_trigger_id": int(row.get("EventTriggerID") or -1),
+            "placements": {field: int(value) for field, value in dictionary.items()
+                           if field.startswith(("AceptNpc", "ComitNpc", "TarNpc")) and int(value or -1) > 0},
+            "bonus_id": bonus_id,
+            "silver": bonus.get("m_Money", 0),
+        })
+    return result
+
+
 def main():
     """Write a reproducible classification from local Global JD inputs."""
     import UnityPy
@@ -250,6 +351,9 @@ def main():
     parser.add_argument("--schema", type=Path, required=True, help="Matching IL2CPP dump.cs")
     parser.add_argument("--tables", type=Path, required=True, help="Saved ResData/EN/Table directory")
     parser.add_argument("--output", type=Path, required=True, help="New local JSON report")
+    parser.add_argument("--audit-report", action="append", nargs=2, metavar=("LABEL", "PATH"), default=[],
+                        help="Named audit_loot report from a verified game profile")
+    parser.add_argument("--quest-checkpoint", type=Path, help="Observed profession, race, level and mission states")
     args = parser.parse_args()
     with ZipFile(args.apk) as apk:
         payload = apk.read(BUNDLE_PATH)
@@ -266,6 +370,20 @@ def main():
         tables[name], _, metadata = cache_table(path)
         inputs[path.name] = metadata["sha256"]
     report = classify(items, tables)
+    if args.audit_report:
+        audits = {}
+        for label, path in args.audit_report:
+            if label in audits:
+                parser.error(f"Duplicate audit label {label!r}")
+            payload = Path(path).read_bytes()
+            audits[label] = json.loads(payload)
+            inputs.setdefault("profile_audits", {})[label] = sha256(payload)
+        apply_profile_audits(report, audits)
+    if args.quest_checkpoint:
+        payload = args.quest_checkpoint.read_bytes()
+        checkpoint = json.loads(payload)
+        report["quest_frontier"] = {"checkpoint": checkpoint, "quests": quest_frontier(tables, checkpoint)}
+        inputs["quest_checkpoint"] = sha256(payload)
     report["inputs_sha256"] = inputs
     with args.output.open("x", encoding="utf-8", newline="\n") as output:
         json.dump(report, output, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

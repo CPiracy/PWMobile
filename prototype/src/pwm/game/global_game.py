@@ -6141,12 +6141,14 @@ class GameHandler(BaseRequestHandler):
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None:
                     return
+                grant = self.item_delivery("purchase", "Common Limit Shop")
                 result = self.server.common_limit_shop.buy(
                     database,
                     role,
                     self.server.bag,
                     *request,
                     now=self.server.world.clock(),
+                    grant=grant,
                 )
                 if result is None:
                     database.rollback()
@@ -6158,6 +6160,8 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(trade.bag_slots)
         self.publish_wallet({trade.currency: trade.balance})
         self.reply(limited_shop.SYNC_COMMON_LIMIT_SHOP, snapshot)
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
 
     def sync_limit_shop(self):
         """Send the catalogue and, when needed, its Hourglass gate.
@@ -12721,7 +12725,7 @@ class GlobalGameServer(ThreadingTCPServer):
         grants = {
             "event": self.festivals,
             "craft": self.craft or self.item_combine or self.decomposition,
-            "purchase": self.shop or self.limit_shop,
+            "purchase": self.shop or self.limit_shop or self.common_limit_shop,
         }
         item_mail = any(
             enabled and world.settings.economy.delivery.get(key, "bag") != "bag" for key, enabled in grants.items()

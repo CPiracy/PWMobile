@@ -1,10 +1,9 @@
 """Dynamic offers and per-role quotas for the authored Common Limit Shop."""
 
-import json
 from collections import defaultdict
 from dataclasses import dataclass, field
-from sqlite3 import IntegrityError
 
+from pwm.db import limit_shop
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import (
     CURRENCY_BALANCE_LIMITS,
@@ -26,23 +25,8 @@ BUY_COMMON_LIMIT_SHOP = 11120
 PAVILION_SHOP_TYPE = 2
 OPEN_PAVILION_FIELD = 1301
 NO_EXPIRY = -1
-PURCHASE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_common_limit_purchases (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        goods_index INTEGER NOT NULL,
-        quantity INTEGER NOT NULL CHECK (quantity > 0),
-        PRIMARY KEY (character_id, goods_index)
-    )
-"""
-WEEKLY_PURCHASE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_common_limit_weekly_purchases (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        goods_index INTEGER NOT NULL,
-        week_start INTEGER NOT NULL,
-        quantity INTEGER NOT NULL CHECK (quantity > 0),
-        PRIMARY KEY (character_id, goods_index, week_start)
-    )
-"""
+PURCHASE_SCHEMA = limit_shop.COMMON_PURCHASE_SCHEMA
+WEEKLY_PURCHASE_SCHEMA = limit_shop.WEEKLY_PURCHASE_SCHEMA
 
 
 def monday_utc_start(now):
@@ -149,23 +133,8 @@ class CommonLimitShop:
         if not available:
             return integer(11, bought)
 
-        goods = json.dumps(list(available))
-        if self.weekly_quota:
-            counts = dict(
-                database.execute(
-                    "SELECT goods_index, quantity FROM global_common_limit_weekly_purchases "
-                    "WHERE character_id = ? AND week_start = ? AND goods_index IN (SELECT value FROM json_each(?))",
-                    (role["id"], monday_utc_start(now), goods),
-                )
-            )
-        else:
-            counts = dict(
-                database.execute(
-                    "SELECT goods_index, quantity FROM global_common_limit_purchases "
-                    "WHERE character_id = ? AND goods_index IN (SELECT value FROM json_each(?))",
-                    (role["id"], goods),
-                )
-            )
+        week_start = monday_utc_start(now) if self.weekly_quota else None
+        counts = limit_shop.common_counts(database, role["id"], available, week_start)
         fields = []
         for index, offer in available.items():
             remaining = NO_EXPIRY if offer.expires_at == NO_EXPIRY else int(offer.expires_at - now)
@@ -184,7 +153,7 @@ class CommonLimitShop:
             fields.extend(integer(tag, value) for tag, value in enumerate(values, 1))
         return b"".join(fields) + integer(11, bought)
 
-    def buy(self, database, role, bag, index, count, quote, *, now):
+    def buy(self, database, role, bag, index, count, quote, *, now, grant=add_items):
         """Update the wallet, item and personal quota in the same transaction.
 
         Args:
@@ -194,6 +163,7 @@ class CommonLimitShop:
             index: Goods index sent by the client.
             count: Number of units requested.
             quote: Client's total expected cost in the offer currency.
+            grant: Deliver the complete order inside the purchase transaction.
             now: World clock time in Unix seconds.
         Returns:
             The trade and updated offer snapshot, or None on rejection.
@@ -215,50 +185,16 @@ class CommonLimitShop:
                 return None
         role_id = role["id"]
         week_start = monday_utc_start(now) if self.weekly_quota else None
-        if self.weekly_quota:
-            row = database.execute(
-                """
-                SELECT quantity FROM global_common_limit_weekly_purchases
-                WHERE character_id = ? AND goods_index = ? AND week_start = ?
-            """,
-                (role_id, index, week_start),
-            ).fetchone()
-        else:
-            row = database.execute(
-                """
-                SELECT quantity FROM global_common_limit_purchases WHERE character_id = ? AND goods_index = ?
-            """,
-                (role_id, index),
-            ).fetchone()
-        purchased = (row[0] if row else 0) + count
+        purchased = limit_shop.common_counts(database, role_id, [index], week_start).get(index, 0) + count
         initial = self.starting_zhenbao_coin if offer.currency == ZHENBAO_COIN else self.starting_silver
         balance = wallet_balance(database, role_id, offer.currency, initial) - quote
         if purchased > offer.limit or balance < 0:
             return None
-        slots = add_items(database, role_id, bag, offer.item_id, count)
+        slots = grant(database, role_id, bag, offer.item_id, count)
         if slots is None:
             return None
         save_wallet_balance(database, role_id, offer.currency, balance)
-        if self.weekly_quota:
-            saved = database.execute(
-                """
-                INSERT INTO global_common_limit_weekly_purchases
-                    (character_id, goods_index, week_start, quantity) VALUES (?, ?, ?, ?)
-                ON CONFLICT (character_id, goods_index, week_start)
-                DO UPDATE SET quantity = excluded.quantity
-            """,
-                (role_id, index, week_start, purchased),
-            )
-        else:
-            saved = database.execute(
-                """
-                INSERT INTO global_common_limit_purchases (character_id, goods_index, quantity) VALUES (?, ?, ?)
-                ON CONFLICT (character_id, goods_index) DO UPDATE SET quantity = excluded.quantity
-            """,
-                (role_id, index, purchased),
-            )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save the limited shop quota")
+        limit_shop.save_common_count(database, role_id, index, week_start, purchased)
         return Trade(slots, offer.currency, balance), self.snapshot(database, role, offer.shop_type, now, bought=True)
 
 

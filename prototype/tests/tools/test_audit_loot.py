@@ -420,18 +420,52 @@ class AuditLootTest(unittest.TestCase):
                 "items": [{"item_id": 20136, "quantity": 1}] if mission == 5604 else [],
             }
             for mission, previous, silver in (
-                (110, None, 50), (5602, 110, 103), (5603, 5602, 69), (5604, 5603, 134), (777, None, 100)
+                (110, None, 50),
+                (5602, 110, 103),
+                (5603, 5602, 69),
+                (5604, 5603, 134),
+                (777, None, 100),
             )
         ]
-        offers = {"0": {"item_id": 96568, "buy_currency": 0, "buy_price": 50,
-                        "sell_currency": 0, "sell_price": 0, "profession": 9}}
-        catalogs = {"1": {"60": {"item_id": 6200, "buy_currency": 0, "buy_price": 240,
-                                  "sell_currency": 0, "sell_price": 0, "min_level": 1}}}
-        shop = {"shop_id": 8, "scene_class": 592, "npc_data_id": 22505, "radius": 5,
-                "starting_balances": {"0": 0, "1": 0}, "offers": offers, "catalogs": catalogs}
-        manifest = {"catalog": {"20136": "Gale: Amber", "96568": "River Journey", "6200": "Grass Dew"},
-                    "available_missions": [110, 5602, 5603, 5604], "available_shops": [1, 8],
-                    "profession": 9, "level": 3, "walk_routes": [[[2, 0, 0], [4, 0, 0]]]}
+        offers = {
+            "0": {
+                "item_id": 96568,
+                "buy_currency": 0,
+                "buy_price": 50,
+                "sell_currency": 0,
+                "sell_price": 0,
+                "profession": 9,
+            }
+        }
+        catalogs = {
+            "1": {
+                "60": {
+                    "item_id": 6200,
+                    "buy_currency": 0,
+                    "buy_price": 240,
+                    "sell_currency": 0,
+                    "sell_price": 0,
+                    "min_level": 1,
+                }
+            }
+        }
+        shop = {
+            "shop_id": 8,
+            "scene_class": 592,
+            "npc_data_id": 22505,
+            "radius": 5,
+            "starting_balances": {"0": 0, "1": 0},
+            "offers": offers,
+            "catalogs": catalogs,
+        }
+        manifest = {
+            "catalog": {"20136": "Gale: Amber", "96568": "River Journey", "6200": "Grass Dew"},
+            "available_missions": [110, 5602, 5603, 5604],
+            "available_shops": [1, 8],
+            "profession": 9,
+            "level": 3,
+            "walk_routes": [[[2, 0, 0], [4, 0, 0]]],
+        }
         cases = (
             ({}, {}, 2, {20136, 96568, 6200}),
             ({"available_missions": [110, 5602, 5603]}, {}, 2, {96568}),
@@ -450,8 +484,15 @@ class AuditLootTest(unittest.TestCase):
                 with self.subTest(changes=changes, offer=offer_changes, slots=slots):
                     bag = BagProfile(slots, {item: BagItem(1, True) for item in (20136, 96568, 6200)})
                     profile = shop | {"catalogs": {"1": {"60": catalogs["1"]["60"] | offer_changes}}}
-                    report({"targets": []}, manifest | changes, output, start_scene=scene, bag=bag,
-                           missions=quests, shop=profile)
+                    report(
+                        {"targets": []},
+                        manifest | changes,
+                        output,
+                        start_scene=scene,
+                        bag=bag,
+                        missions=quests,
+                        shop=profile,
+                    )
                     rows = {row["item_id"]: row for row in json.loads(output.read_text(encoding="utf-8"))}
                     self.assertEqual({item for item, row in rows.items() if row["status"] == "reachable"}, expected)
                     if 6200 in expected:

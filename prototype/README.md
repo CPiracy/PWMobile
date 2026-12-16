@@ -51,6 +51,8 @@ uv run --locked pytest
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv build
+uv run --locked python tools/check_wheel.py
 ```
 
 The first command runs CDN tests. The second runs the full suite, including tests for the development tools in `../experiments/`.
+The last command builds a fresh wheel in a temporary directory, imports every server module without development dependencies and runs the startup tests against the installed package.

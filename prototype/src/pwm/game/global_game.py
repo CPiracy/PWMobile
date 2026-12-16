@@ -694,6 +694,9 @@ TELEPORT_IN_SCENE = 11800
 SYNC_CLIENT_MOVE_SERIAL = 11804
 LEAVE_COPY_SCENE = 10449
 CULTIVATION_TRIAL_ENTER = 12692
+HEAVENFALL_CHALLENGE = 12497
+HEAVENFALL_SCENE = 242
+HEAVENFALL_MIN_LEVEL = 27
 ENTER_COPY_ENVIRONMENT = 12908
 BUFF_CLEAR = 10272
 SEND_IMPACT = 10263
@@ -1795,6 +1798,7 @@ class Scene:
     abyssal_start: bool = False
     abyssal_ticket_item: int | None = None
     abyssal_event_id: int | None = None
+    heavenfall_start: bool = False
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1955,6 +1959,20 @@ class Scene:
             self.abyssal_ticket_item is None or not positive_item_integer(self.abyssal_event_id)
         ):
             raise ValueError("An Abyssal event requires a ticketed start and a positive event ID")
+        if type(self.heavenfall_start) is not bool or (
+            self.heavenfall_start
+            and (
+                self.class_id != HEAVENFALL_SCENE
+                or self.exit_to != 6
+                or not self.require_ground_contact
+                or self.ground is None
+                or self.ground.resolve_entry(self.spawn) != tuple(self.spawn)
+                or self.solo_floor is not None
+                or self.copy_progress
+                or self.random_party_loot
+            )
+        ):
+            raise ValueError("A Heavenfall start requires a private ground layer and a return route to class 6")
         if self.solo_floor is not None:
             floor = self.solo_floor
             if not isinstance(floor, global_solo_floor.SoloFloor):
@@ -2346,7 +2364,7 @@ class ScenePlayer:
     @property
     def room(self):
         """Include the owner when routing visibility in a private instance."""
-        if self.scene.solo_floor is not None or self.scene.abyssal_start:
+        if self.scene.solo_floor is not None or self.scene.abyssal_start or self.scene.heavenfall_start:
             return (*self.assignment, self.role["id"])
         return self.assignment
 
@@ -3798,6 +3816,18 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (global_phoenix.OPEN, global_phoenix.ANSWER) and self.server.phoenix_readiness is not None:
             return self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
+        if message == HEAVENFALL_CHALLENGE:
+            tower = self.server.scenes.get(HEAVENFALL_SCENE)
+            if (
+                self.scene_acknowledged
+                and not self.role_selection_pending
+                and tower is not None
+                and tower.heavenfall_start
+                and self.scene.class_id == tower.exit_to
+                and transform(body, self.nonce) == integer(1, 1)
+            ):
+                self.enter_solo_floor(tower, HEAVENFALL_MIN_LEVEL)
+            return
         if message == 12052:
             if (
                 self.scene_acknowledged
@@ -10928,7 +10958,7 @@ class GameHandler(BaseRequestHandler):
         self.reply(global_abyssal.SYNC, global_abyssal.snapshot(event, active=room is self.scene and event is not None))
 
     def enter_solo_floor(self, destination, min_level):
-        """Enter the only timed first floor assigned to this city.
+        """Enter a configured solo first floor from its city.
 
         A ticketed Abyssal entry saves the item change, event and arrival together.
 
@@ -11484,7 +11514,7 @@ class GameHandler(BaseRequestHandler):
             position = arrival
             role = dict(role) | dict(zip("xyz", position))
         elif role["scene_instance"] != scene.instance and (
-            scene.copy_progress or scene.solo_floor or scene.abyssal_start or scene.mission_portal
+            scene.copy_progress or scene.solo_floor or scene.abyssal_start or scene.heavenfall_start or scene.mission_portal
         ):
             position_to_save = position
         try:

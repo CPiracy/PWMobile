@@ -4146,6 +4146,7 @@ class GameHandler(BaseRequestHandler):
                 global_party.REQUEST_JOIN,
                 global_party.ACCEPT_JOIN_REQUEST,
                 global_party.AUTO_TEAM_REQUEST,
+                global_party.CHANGE_TARGET,
                 global_party.CONVERT_TO_GROUP,
             )
             and self.server.scene_players
@@ -13184,6 +13185,7 @@ class GlobalGameServer(ThreadingTCPServer):
             """)
             database.execute(CUJU_ENTRY_SCHEMA)
             database.execute(PRACTICE_MATCH_ENTRY_SCHEMA)
+            database.execute(global_party.TARGET_SCHEMA)
             entry_columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_match_entries)")}
             if "is_observer" not in entry_columns:
                 database.execute("""
@@ -14623,6 +14625,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
 
     def apply_team_request(self, database, role_id, message, payload, peers):
+        if message == global_party.CHANGE_TARGET:
+            return global_party.change_target(database, role_id, payload)
         if message == global_party.CONVERT_TO_GROUP:
             membership = local_party.party_for(database, role_id)
             if (

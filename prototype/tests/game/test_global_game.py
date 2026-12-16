@@ -34473,6 +34473,103 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(status, 200, world)
                 self.assertEqual(request(web.server_port, "GET", route, token), idle)
 
+    def test_native_party_leader_edits_both_phoenix_targets_without_starting_matchmaking(self):
+        """Publish the agreed recruitment goal to the party and restore it from the roster."""
+        accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}
+        factory = partial(GlobalGameServer, scene_players=True)
+        serve = partial(self.serve, accounts=accounts, game_factory=factory)
+
+        def traffic(client):
+            client.send(1)
+            packets = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    packets.append(packet)
+            return packets
+
+        def target(target_id, low=15, high=80):
+            return integer(1, target_id) + integer(2, low) + integer(3, high)
+
+        with serve() as (web, game), ExitStack() as stack:
+            clients = []
+            roles = []
+            for name, key in zip(("PhoenixLead", "PhoenixPeer", "PhoenixObserver"), accounts.values(), strict=True):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                for peer in clients:
+                    self.take(client, 12507)
+                    self.take(peer, 12507)
+                traffic(client)
+                clients.append(client)
+                roles.append(role)
+
+            leader, member, observer = clients
+            leader_id, member_id, _ = roles
+            invitation_bounds = integer(2, 2**64 - 1) + integer(3, 1) + integer(4, 60)
+            leader.send(11649, integer(1, 2**64 - 1) + invitation_bounds)
+            team_id = dict(self.take(leader, 11665, repeated=True))[1]
+            leader.send(11649, integer(1, member_id) + invitation_bounds)
+            invitation = self.take(member, 11422)
+            member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+            self.take(member, 11665, repeated=True)
+            self.take(leader, 11665, repeated=True)
+            for client in clients:
+                traffic(client)
+
+            def expect_change(target_id, low, high):
+                for client in (leader, member):
+                    self.assertEqual(
+                        self.take(client, 11011), {1: team_id, 2: target_id, 3: low, 4: high, 5: 2**64 - 1}
+                    )
+                self.assertEqual(traffic(observer), [])
+
+            leader.send(12199, target(1))
+            expect_change(1, 15, 80)
+            for client, payload in (
+                (member, target(33)),
+                (observer, target(33)),
+                (leader, target(2)),
+                (leader, target(33, 80, 15)),
+                (leader, target(33) + integer(1, 1)),
+            ):
+                client.send(12199, payload)
+                self.assertEqual(traffic(client), [])
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_party_target BEFORE UPDATE ON global_party_targets
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                leader.send(12199, target(33, 19, 40))
+                for client in clients:
+                    self.assertEqual(traffic(client), [])
+                self.assertEqual(
+                    tuple(
+                        database.execute("SELECT target_id, min_level, max_level FROM global_party_targets").fetchone()
+                    ),
+                    (1, 15, 80),
+                )
+                database.execute("DROP TRIGGER skip_party_target")
+            leader.send(12199, target(33, 19, 40))
+            expect_change(33, 19, 40)
+            self.assertEqual(web.matchmaking_queue, {})
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, OTHER_KEY)[1]) as member:
+            self.take(member, 10003)
+            member.send(11271, integer(1, member_id))
+            self.assertEqual(self.take(member, 12354), {1: 0, 2: member_id})
+            self.read_scene(member, member_id)
+            member.send(10276, integer(1, 1))
+            roster = next(body for opcode, body in traffic(member) if opcode == 11665)
+            fields = list(scalar_fields(roster))
+            self.assertEqual(fields[:4], [(1, team_id), (2, 33), (3, 19), (4, 40)])
+            self.assertEqual([value for field, value in fields if field == 5], [leader_id, member_id])
+
     def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
         """Verify role-bound invites, queue cleanup, and a rejoin whose reply was lost."""
         accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}

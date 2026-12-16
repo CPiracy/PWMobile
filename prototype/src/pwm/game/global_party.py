@@ -19,6 +19,8 @@ ACCEPT_JOIN_REQUEST = 12994
 JOIN_APPLICANT_STATE = 12563
 AUTO_TEAM_REQUEST = 10628
 AUTO_TEAM_RESULT = 11938
+CHANGE_TARGET = 12199
+TARGET_UPDATE = 11011
 CONVERT_TO_GROUP = 12485
 JOIN_REQUEST_SECONDS = 30
 JOIN_REQUEST_QUEUE_SIZE = 16
@@ -31,6 +33,16 @@ NO_ARMY = -1
 NO_TEAM = -1
 UINT64_MAX = 2**64 - 1
 INT32_MAX = 2**31 - 1
+PHOENIX_VALE_TARGET = 1
+PHOENIX_CREEK_TARGET = 33
+TARGET_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_party_targets (
+        party_id INTEGER PRIMARY KEY REFERENCES parties (id) ON DELETE CASCADE,
+        target_id INTEGER NOT NULL,
+        min_level INTEGER NOT NULL CHECK (min_level > 0),
+        max_level INTEGER NOT NULL CHECK (max_level >= min_level)
+    )
+"""
 TEAM_ORIENTATIONS = (integer(21, 0) + integer(22, 0)) * TEAM_SIZE
 CLEAR_ROSTER = integer(1, NO_TEAM) + TEAM_ORIENTATIONS + integer(26, NO_ARMY)
 
@@ -62,6 +74,38 @@ def requests_group_conversion(payload):
         return False
     values = dict(fields)
     return len(fields) == 3 and values.get(1) == UINT64_MAX and 0 < values.get(2, 0) <= values.get(3, 0) <= INT32_MAX
+
+
+def change_target(database, role_id, payload):
+    """Persist an ordinary team leader's recruitment target and report it to the roster."""
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return []
+    values = dict(fields)
+    if len(fields) != 3 or values.keys() != {1, 2, 3}:
+        return []
+    target, low, high = (values[tag] for tag in (1, 2, 3))
+    if target in (0, UINT64_MAX):
+        target = NO_TARGET
+    if target not in (NO_TARGET, PHOENIX_VALE_TARGET, PHOENIX_CREEK_TARGET) or not 1 <= low <= high <= INT32_MAX:
+        return []
+    party = local_party.party_for(database, role_id)
+    if party is None or party["leader_id"] != role_id or party["is_group"]:
+        return []
+    team_id = party["id"]
+    result = database.execute(
+        """
+        INSERT INTO global_party_targets (party_id, target_id, min_level, max_level) VALUES (?, ?, ?, ?)
+        ON CONFLICT(party_id) DO UPDATE SET
+            target_id = excluded.target_id, min_level = excluded.min_level, max_level = excluded.max_level
+        """,
+        (team_id, target, low, high),
+    )
+    if result.rowcount != 1:
+        return []
+    body = integer(1, team_id) + integer(2, target) + integer(3, low) + integer(4, high) + integer(5, NO_ARMY)
+    return [(member["id"], TARGET_UPDATE, body) for member in local_party.members(database, team_id)]
 
 
 def member_target(payload):
@@ -213,15 +257,18 @@ def team_members(database, team_id):
     return database.execute(
         """
         SELECT p.is_group, m.membership_id, c.id, c.name, g.sex, g.profession, g.scene_class, g.x, g.y, g.z,
+               COALESCE(t.target_id, ?) AS target_id, COALESCE(t.min_level, 1) AS min_level,
+               COALESCE(t.max_level, ?) AS max_level,
                COALESCE(s.level, 1) AS level, COALESCE(s.hp, 1) AS hp, COALESCE(s.max_hp, 1) AS max_hp
         FROM party_members m JOIN parties p ON m.party_id = p.id
         JOIN characters c ON m.character_id = c.id
         JOIN global_roles g ON c.id = g.character_id
         LEFT JOIN global_role_stats s ON c.id = s.character_id
+        LEFT JOIN global_party_targets t ON p.id = t.party_id AND p.is_group = 0
         WHERE m.party_id = ?
         ORDER BY c.id != p.leader_id, c.id
     """,
-        (team_id,),
+        (NO_TARGET, INT32_MAX, team_id),
     ).fetchall()
 
 
@@ -262,7 +309,12 @@ def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_gu
     Returns:
         Encoded team snapshot for the native client.
     """
-    body = integer(1, team_id) + integer(2, NO_TARGET) + integer(3, 1) + integer(4, INT32_MAX)
+    target, low, high = (
+        (members[0]["target_id"], members[0]["min_level"], members[0]["max_level"])
+        if members
+        else (NO_TARGET, 1, INT32_MAX)
+    )
+    body = integer(1, team_id) + integer(2, target) + integer(3, low) + integer(4, high)
     for member in members:
         active_room = rooms.get(member["id"])
         scene = scenes.get(member["scene_class"], default_scene)

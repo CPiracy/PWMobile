@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
+from pwm.db.inventory import load_receipt, save_receipt
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, MAX_BAG_GUID, Stack, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.local_rules import RuleError, require
@@ -189,27 +190,14 @@ def transfer_refinement(database, role_id, source_guid, destination_guid, rule, 
     """
     key = f"refinement:{request_id}"
     command = json.dumps([source_guid, destination_guid])
-    receipt = database.execute(
-        """
-        SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
-    """,
-        (role_id, key),
-    ).fetchone()
+    receipt = load_receipt(database, role_id, key)
     if receipt is not None:
         require(receipt[0] == command, "request_id_reused")
         return json.loads(receipt[1])
 
     level = move_refinement(database, role_id, source_guid, destination_guid, rule)
     result = {"source_guid": source_guid, "destination_guid": destination_guid, "item_id": rule.item_id, "level": level}
-    recorded = database.execute(
-        """
-        INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
-        VALUES (?, ?, ?, ?)
-    """,
-        (role_id, key, command, json.dumps(result)),
-    )
-    if recorded.rowcount != 1:
-        raise IntegrityError("Could not save refinement transfer receipt")
+    save_receipt(database, role_id, key, command, json.dumps(result))
     return result
 
 
@@ -305,12 +293,7 @@ def refine_automatically(database, role, guid, rule, target_level, request_id):
     role_id = role["id"]
     key = f"refinement-auto:{request_id}"
     command = json.dumps([guid, target_level])
-    receipt = database.execute(
-        """
-        SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
-    """,
-        (role_id, key),
-    ).fetchone()
+    receipt = load_receipt(database, role_id, key)
     if receipt is not None:
         require(receipt[0] == command, "request_id_reused")
         return json.loads(receipt[1]), {}, None
@@ -330,13 +313,5 @@ def refine_automatically(database, role, guid, rule, target_level, request_id):
         changes.update(consumed)
 
     result = state | {"target_level": target_level, "stop_reason": reason}
-    recorded = database.execute(
-        """
-        INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
-        VALUES (?, ?, ?, ?)
-    """,
-        (role_id, key, command, json.dumps(result)),
-    )
-    if recorded.rowcount != 1:
-        raise IntegrityError("Could not save auto refinement receipt")
+    save_receipt(database, role_id, key, command, json.dumps(result))
     return result, changes, upgraded

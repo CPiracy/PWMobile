@@ -8,6 +8,7 @@ from itertools import chain
 
 from pwm.db import inventory
 from pwm.db.inventory import BAG_SCHEMA as BAG_SCHEMA
+from pwm.db.inventory import BAG_SPLIT_RECEIPTS_SCHEMA as BAG_SPLIT_RECEIPTS_SCHEMA
 from pwm.db.inventory import COOLDOWN_SCHEMA as COOLDOWN_SCHEMA
 from pwm.db.inventory import FESTIVAL_SCHEMA as FESTIVAL_SCHEMA
 from pwm.db.inventory import KITBAG_SCHEMA as KITBAG_SCHEMA
@@ -59,15 +60,6 @@ EQUIPPED_CONTAINER_SLOT = 24
 DEFAULT_BACKPACK_SLOTS = 40
 MAX_ITEM_INTEGER = 2**31 - 1
 MAX_BACKPACK_SLOTS_WITH_KITBAG = MAX_ITEM_INTEGER - (KITBAG_SLOTS - 1)
-BAG_SPLIT_RECEIPTS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_bag_split_receipts (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        request_id TEXT NOT NULL,
-        command TEXT NOT NULL,
-        response TEXT NOT NULL,
-        PRIMARY KEY (character_id, request_id)
-    )
-"""
 
 
 @dataclass(frozen=True)

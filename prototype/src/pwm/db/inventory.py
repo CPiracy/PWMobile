@@ -57,6 +57,17 @@ class Cooldown(Base):
     expires_at: Mapped[int]
 
 
+class BagReceipt(Base):
+    """Preserve the exact command and response for each character's inventory operation."""
+
+    __tablename__ = "global_bag_split_receipts"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    request_id: Mapped[str] = mapped_column(primary_key=True)
+    command: Mapped[str]
+    response: Mapped[str]
+
+
 class FestivalExchange(Base):
     """Count exchanges separately for each run of an event."""
 
@@ -72,6 +83,23 @@ BAG_SCHEMA = create_table(BagStack)
 KITBAG_SCHEMA = create_table(KitbagStack)
 COOLDOWN_SCHEMA = create_table(Cooldown)
 FESTIVAL_SCHEMA = create_table(FestivalExchange)
+BAG_SPLIT_RECEIPTS_SCHEMA = create_table(BagReceipt)
+
+
+def load_receipt(database, role_id, request_id):
+    """Read the recorded command and response for a request or return None."""
+    statement = select(BagReceipt.command, BagReceipt.response).where(
+        BagReceipt.character_id == role_id, BagReceipt.request_id == request_id
+    )
+    return execute(database, statement).fetchone()
+
+
+def save_receipt(database, role_id, request_id, command, response):
+    """Record a replay result in the transaction that performed the inventory operation."""
+    statement = insert(BagReceipt).values(
+        character_id=role_id, request_id=request_id, command=command, response=response
+    )
+    change_one(database, statement, "Could not save backpack operation receipt")
 
 
 def redeem(database, role_id, run_id, item_id, limit):

@@ -21,6 +21,7 @@ from time import monotonic, time, time_ns
 from google.protobuf.message import Message
 
 from pwm.config.craft import complete_craft
+from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
 from pwm.events import record
@@ -18186,16 +18187,11 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) as database:
             if owned_role(database, account.id, role_id) is None:
                 raise RuleError("character_not_found", 404)
-            receipt = database.execute(
-                """
-                SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
-            """,
-                (role_id, request_id),
-            ).fetchone()
+            receipt = load_receipt(database, role_id, request_id)
             if receipt is not None:
-                if receipt["command"] != command:
+                if receipt[0] != command:
                     raise RuleError("request_id_reused", 409)
-                return json.loads(receipt["response"])
+                return json.loads(receipt[1])
             letter = None
             if action == "exchange":
                 changes, letter = exchange_festival_item(

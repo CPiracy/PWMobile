@@ -1,22 +1,16 @@
 """One temporary chat frame for the opt-in local World profile."""
 
+from pwm.db import chat_frames as store
+from pwm.db.chat_frames import CHAT_FRAME_SCHEMA as CHAT_FRAME_SCHEMA
+from pwm.db.chat_frames import DEFAULT_STYLE, UNLOCKED_STYLE
 from pwm.protocol.catalog import command_type, single_values
 
 SET_CHAT_FRAME = 11124
 SYNC_CHAT_FRAME = 10767
 OPEN_CHAT_FRAME = 396
 CHAT_FRAME_ITEM = 142201
-DEFAULT_STYLE = 1
-UNLOCKED_STYLE = 3
 FRAME_SECONDS = 604_800
 FRAME_SLOTS = 64
-CHAT_FRAME_SCHEMA = f"""
-    CREATE TABLE IF NOT EXISTS global_chat_frames (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        expires_at INTEGER NOT NULL CHECK (expires_at > 0),
-        style INTEGER NOT NULL CHECK (style IN ({DEFAULT_STYLE}, {UNLOCKED_STYLE}))
-    )
-"""
 
 
 def request_chat_frame_style(payload, *, decoded=None):
@@ -68,9 +62,7 @@ def load_chat_frame(database, role_id, now):
     Returns:
         The effective style and the expiry, 0 for locked or -2 for expired.
     """
-    row = database.execute(
-        "SELECT style, expires_at FROM global_chat_frames WHERE character_id = ?", (role_id,)
-    ).fetchone()
+    row = store.entitlement(database, role_id)
     if row is None:
         return DEFAULT_STYLE, 0
     style, expires = row
@@ -89,15 +81,7 @@ def grant_chat_frame(database, role_id, now):
         The expiry in Unix seconds or None if no entitlement changed.
     """
     expires = now + FRAME_SECONDS
-    grant = database.execute(
-        """
-        INSERT INTO global_chat_frames (character_id, expires_at, style) VALUES (?, ?, ?)
-        ON CONFLICT (character_id) DO UPDATE SET expires_at = excluded.expires_at, style = excluded.style
-        WHERE global_chat_frames.expires_at <= ?
-    """,
-        (role_id, expires, DEFAULT_STYLE, now),
-    )
-    return expires if grant.rowcount == 1 else None
+    return expires if store.grant(database, role_id, expires, now) else None
 
 
 def select_chat_frame(database, role_id, style, now):
@@ -117,7 +101,4 @@ def select_chat_frame(database, role_id, style, now):
         return False
     if expires == 0:
         return True
-    return (
-        database.execute("UPDATE global_chat_frames SET style = ? WHERE character_id = ?", (style, role_id)).rowcount
-        == 1
-    )
+    return store.set_style(database, role_id, style)

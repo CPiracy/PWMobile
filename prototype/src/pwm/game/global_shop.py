@@ -6,11 +6,18 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import BACKPACK, Stack, add_items, load_bag, positive_item_integer
 from pwm.game.global_world_time import DAY_SECONDS, world_day, world_week_start
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.messages import message_type, varint_request
 
 SHOP_BUY = 12131
 SHOP_SELL = 11596
 SHOP_BUYBACK = 12393
+EXCHANGE_BUY = 10668
+_REQUESTS = {
+    SHOP_BUY: message_type("StaticShopBuy"),
+    SHOP_SELL: message_type("StaticShopSell"),
+    SHOP_BUYBACK: message_type("StaticShopBuyback"),
+    EXCHANGE_BUY: message_type("ExchangeBuy"),
+}
 BUYBACK_PACK = 2
 BUYBACK_CAPACITY = 8
 MAX_BALANCE = 2**63 - 1
@@ -544,12 +551,11 @@ def parse_offers(entries, bag, balances):
 
 
 def shop_arguments(message, payload):
-    fields = {index: 0 for index in range(1, (4 if message == SHOP_BUY else 3))}
-    try:
-        values = list(scalar_fields(payload, wire_types=fields))
-    except (IndexError, ValueError):
+    """Return all required arguments in field-number order, preserving explicit zeroes."""
+    cls = _REQUESTS.get(message)
+    if cls is None or (request := varint_request(cls, payload)) is None:
         return None
-    parsed = dict(values)
-    if len(values) != len(fields) or parsed.keys() != fields.keys():
+    values = tuple(value for _, value in request.ListFields())
+    if len(values) != len(cls.DESCRIPTOR.fields) or any(value < 0 for value in values):
         return None
-    return tuple(parsed[index] for index in fields)
+    return values

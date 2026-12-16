@@ -13,10 +13,10 @@ from pwm.game.global_shop import (
     save_wallet_balance,
     wallet_balance,
 )
+from pwm.game.global_shop import EXCHANGE_BUY as EXCHANGE_BUY
 from pwm.game.global_world_time import reset_hour_override, world_day
 from pwm.protocol.global_wire import integer
 
-EXCHANGE_BUY = 10668
 EXCHANGE_COUNT = 12204
 HERO_OFFER = 1
 STONE_OFFERS = {8: (2, HONOR_COIN, 2000), 102: (4, BOUNTY_ORDERS, 2033)}

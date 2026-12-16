@@ -6,8 +6,10 @@ from socket import SHUT_RDWR
 from sqlite3 import Error
 
 from pwm.events import record
+from pwm.game import global_party, local_party
 from pwm.game.global_party import TEAM_SIZE
 from pwm.game.local_party import party_for
+from pwm.game.local_rules import require
 from pwm.protocol.global_wire import integer, scalar_fields
 
 MIN_MEMBERS = 3
@@ -21,6 +23,91 @@ CLOSED = 4
 WINDOW_SECONDS = 15
 RETRY_BUFFER_SECONDS = 2
 OPEN_PAYLOAD = integer(1, DESTINATION) + integer(2, 1)
+VALE_QUEUE = "phoenix-vale"
+SOLO_FILTERS = integer(6, 0) + integer(7, 3) * TEAM_SIZE + integer(8, -1) * TEAM_SIZE + integer(9, 0)
+
+
+def solo_range(payload):
+    """Read the unrestricted Global Vale search with six vacant positions."""
+    try:
+        fields = dict(scalar_fields(payload, wire_types={tag: 0 for tag in range(1, 10)}))
+    except (IndexError, ValueError):
+        return None
+    low, high = fields.get(4, 0), fields.get(5, 0)
+    if not 15 <= low <= high <= global_party.INT32_MAX:
+        return None
+    head = integer(1, global_party.PHOENIX_VALE_TARGET) + integer(2, DESTINATION)
+    if payload == head + integer(4, low) + integer(5, high) + SOLO_FILTERS:
+        return low, high
+    return None
+
+
+def _solo_candidates(database, peers, role_id, queue, bounds, now):
+    """Select eligible peers in arrival order, with at most one role per account."""
+    handler, player = peers[role_id]
+    low, high = bounds
+
+    def eligible(role):
+        if role not in peers or peers[role][0].role_selection_pending or peers[role][1].room != player.room:
+            return False
+        row = database.execute("SELECT level FROM global_role_stats WHERE character_id = ?", (role,)).fetchone()
+        return row and max(low, player.scene.phoenix_min_level) <= row[0] <= high and party_for(database, role) is None
+
+    if not eligible(role_id):
+        return None
+    accounts = {handler.account.id}
+    roster = []
+    for role, candidate in queue.items():
+        if (
+            candidate.destination == VALE_QUEUE
+            and candidate.level_range == bounds
+            and candidate.expires_at > now
+            and candidate.account_id not in accounts
+            and eligible(role)
+        ):
+            roster.append(role)
+            accounts.add(candidate.account_id)
+            if len(roster) == MIN_MEMBERS - 1:
+                break
+    return roster
+
+
+def match_solo(server, peers, role_id, payload):
+    """Stage a Vale party under the team lock and publish only committed membership."""
+    handler, player = peers[role_id]
+    bounds = solo_range(payload)
+    if not bounds or not player.scene.phoenix_readiness:
+        return []
+    low, high = bounds
+    now = server.world.clock()
+    queue = server.world.matchmaking_queue.copy()
+    prior = queue.get(role_id)
+    if prior and (prior.proposal_id is not None or prior.destination != VALE_QUEUE):
+        return []
+    with closing(server.world.connect()) as database, database:
+        database.execute("BEGIN IMMEDIATE")
+
+        roster = _solo_candidates(database, peers, role_id, queue, bounds, now)
+        if roster is None:
+            return []
+        entry = local_party.MatchEntry(
+            handler.account.id, now + local_party.MATCH_WAIT_SECONDS, False, VALE_QUEUE, level_range=bounds
+        )
+        if prior is None or prior.expires_at <= now or prior.level_range != bounds:
+            queue.pop(role_id, None)
+            queue[role_id] = entry
+        if len(roster) < MIN_MEMBERS - 1:
+            body = integer(1, 1) + integer(2, global_party.PHOENIX_VALE_TARGET) + integer(3, DESTINATION)
+            updates = [(role_id, global_party.AUTO_TEAM_RESULT, body)]
+        else:
+            roster.append(role_id)
+            team_id = local_party.create_matched_party(database, queue, roster, None)
+            target = integer(1, global_party.PHOENIX_VALE_TARGET) + integer(2, low) + integer(3, high)
+            require(global_party.change_target(database, roster[0], target), "match_target_unavailable")
+            updates = [(role, global_party.AUTO_TEAM_RESULT, integer(1, 0) + integer(2, -1)) for role in roster[:-1]]
+            updates.extend(server.team_updates(database, team_id, peers))
+    server.world.matchmaking_queue = queue
+    return updates
 
 
 @dataclass

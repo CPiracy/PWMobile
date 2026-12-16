@@ -36482,11 +36482,16 @@ class GlobalGameTest(unittest.TestCase):
         """Refuse a seventh invitation before checking the full party."""
         self.check_phoenix_admission(6)
 
-    def check_phoenix_admission(self, size):
+    def test_phoenix_automatch_enters_one_instance_after_three_solo_requests(self):
+        """Use the native solo queue before the shared readiness and admission checks."""
+        self.check_phoenix_admission(3, automatch=True)
+
+    def check_phoenix_admission(self, size, *, automatch=False):
         """Check the last invited role before readiness and again before committing the roster.
 
         Args:
             size: Number of participants, excluding the independent observer.
+            automatch: Form the party through solo matchmaking instead of invitations.
         """
         outsider = size + 1
         accounts = {f"player{index}": f"phoenix-party-size-test-account-{index}" for index in range(outsider)}
@@ -36586,18 +36591,56 @@ class GlobalGameTest(unittest.TestCase):
             with closing(web.connect()) as database, database:
                 database.execute("UPDATE global_role_stats SET level = 59")
             leader = clients[0]
-            for role in roster[1:]:
-                member = clients[role - 1]
-                leader.send(11649, integer(1, role))
-                invite = dict(until(member, 11422))
-                member.send(12720, integer(1, 1) + integer(3, 1) + integer(5, invite[3]))
-                for peer in clients[:role]:
+            if automatch:
+                search = (
+                    integer(1, 1)
+                    + integer(2, 43)
+                    + integer(4, 15)
+                    + integer(5, 259)
+                    + integer(6, 0)
+                    + integer(7, 3) * 6
+                    + integer(8, 2**64 - 1) * 6
+                    + integer(9, 0)
+                )
+                set_level(14)
+                clients[2].send(10628, search)
+                leader.send(10628, search + integer(9, 0))
+                barrier()
+                self.assertEqual(web.matchmaking_queue, {})
+                set_level(59)
+                for client in (leader, leader, clients[1]):
+                    client.send(10628, search)
+                    self.assertEqual(dict(until(client, 11938)), {1: 1, 2: 1, 3: 43})
+                    now += 1
+                self.assertEqual(web.matchmaking_queue[1].expires_at, 1060)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_vale_target BEFORE INSERT ON global_party_targets
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                    clients[2].send(10628, search)
+                    barrier()
+                    self.assertEqual(list(web.matchmaking_queue), [1, 2])
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 0)
+                    database.execute("DROP TRIGGER skip_vale_target")
+                clients[2].send(10628, search)
+                for peer in clients[:size]:
                     members = [value for field, value in until(peer, 11665) if field == 5]
-                    self.assertEqual(members, list(roster[:role]))
-                if role in (2, 3):
-                    verify_unsupported_copy(5, list(roster[:role]))
-                if role == 5:
-                    verify_unsupported_copy(170, list(roster[:role]))
+                    self.assertEqual(members, list(roster))
+                self.assertEqual(web.matchmaking_queue, {})
+            else:
+                for role in roster[1:]:
+                    member = clients[role - 1]
+                    leader.send(11649, integer(1, role))
+                    invite = dict(until(member, 11422))
+                    member.send(12720, integer(1, 1) + integer(3, 1) + integer(5, invite[3]))
+                    for peer in clients[:role]:
+                        members = [value for field, value in until(peer, 11665) if field == 5]
+                        self.assertEqual(members, list(roster[:role]))
+                    if role in (2, 3):
+                        verify_unsupported_copy(5, list(roster[:role]))
+                    if role == 5:
+                        verify_unsupported_copy(170, list(roster[:role]))
             if size == 6:
                 leader.send(11649, integer(1, outsider))
                 verify_unsupported_copy(170, list(roster))
@@ -36641,7 +36684,7 @@ class GlobalGameTest(unittest.TestCase):
             leader.send(12890, integer(1, skill) + integer(2, target))
             for peer in clients[:size]:
                 self.assertEqual(dict(until(peer, 11038))[1], 1)
-                self.assertEqual(dict(until(peer, 11977)), {1: 1, 2: 43, 11: 83000})
+                self.assertEqual(dict(until(peer, 11977)), {1: 1, 2: 43, 11: (copy.copy_deadline - now) * 1000})
             self.assertEqual(claim(outsider), (404, {"error": "group_copy_reward_unavailable"}))
             receipts = set()
             for role in roster:

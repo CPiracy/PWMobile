@@ -14697,15 +14697,23 @@ class GlobalGameServer(ThreadingTCPServer):
             if role_id not in peers or peers[role_id][0] is not handler:
                 return
             if message == global_party.AUTO_TEAM_REQUEST:
-                if not handler.role_selection_pending and payload in global_party.CANCEL_AUTO_TEAM_REQUESTS:
-                    queue = self.world.matchmaking_queue
-                    if (entry := queue.get(role_id)) is not None and entry.proposal_id is None:
-                        local_party.cancel_matchmaking(queue, role_id)
-                        handler.write_reply(
-                            global_party.AUTO_TEAM_RESULT,
-                            integer(1, 0) + integer(2, global_party.NO_TARGET),
-                            expected_player=peers[role_id][1],
-                        )
+                if handler.role_selection_pending:
+                    return
+                if payload not in global_party.CANCEL_AUTO_TEAM_REQUESTS:
+                    try:
+                        updates = global_phoenix.match_solo(self, peers, role_id, payload)
+                    except (RuleError, sqlite3.Error):
+                        return
+                    self.send_team_updates(peers, updates)
+                    return
+                queue = self.world.matchmaking_queue
+                if (entry := queue.get(role_id)) is not None and entry.proposal_id is None:
+                    local_party.cancel_matchmaking(queue, role_id)
+                    handler.write_reply(
+                        global_party.AUTO_TEAM_RESULT,
+                        integer(1, 0) + integer(2, global_party.NO_TARGET),
+                        expected_player=peers[role_id][1],
+                    )
                 return
             try:
                 target = global_party.invite_target(payload) if message == global_party.INVITE else None
@@ -15245,6 +15253,22 @@ class GlobalGameServer(ThreadingTCPServer):
                     if all((offer.shown_until or offer.wait_until) <= wall_time for offer in queue):
                         del self.team_invites[role_id]
                 self.advance_team_join_requests(wall_time)
+                queue = self.world.matchmaking_queue
+                expired = [
+                    role
+                    for role, entry in queue.items()
+                    if entry.destination == global_phoenix.VALE_QUEUE and entry.expires_at <= wall_time
+                ]
+                if expired:
+                    for role in expired:
+                        del queue[role]
+                    self.send_team_updates(
+                        self.team_peers(),
+                        [
+                            (role, global_party.AUTO_TEAM_RESULT, integer(1, 0) + integer(2, global_party.NO_TARGET))
+                            for role in expired
+                        ],
+                    )
         wall_time = self.world.clock() if has_timers else None
         with self.connections_lock:
             connections = tuple(self.connections)

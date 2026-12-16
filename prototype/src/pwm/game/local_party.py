@@ -30,6 +30,7 @@ class MatchEntry:
     destination: str | None
     proposal_id: int | None = None
     confirmed: bool = False
+    level_range: tuple[int, int] | None = None
 
 
 def initialize(database):
@@ -327,7 +328,7 @@ def cancel_matchmaking(queue, character_id):
                 del queue[role]
 
 
-def _create_matched_party(database, queue, roster, destination):
+def create_matched_party(database, queue, roster, destination):
     """Save one party and remove its matched entries in the staged queue.
 
     Args:
@@ -335,6 +336,9 @@ def _create_matched_party(database, queue, roster, destination):
         queue: Copy of pending entries published only on commit.
         roster: Matched characters in arrival order, leader first.
         destination: Explicit destination if any participant supplied one.
+
+    Returns:
+        The ID of the new party in the caller's transaction.
     """
     party_id = create(database, roster[0], match_destination=destination)
     for member in roster[1:]:
@@ -342,6 +346,7 @@ def _create_matched_party(database, queue, roster, destination):
         database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (member,))
     for role in roster:
         del queue[role]
+    return party_id
 
 
 def validate_matchmaking_profiles(scenes):
@@ -505,7 +510,7 @@ def update_matchmaking(database, queue, character_id, account_id, now, body, *, 
                     all(counts[int(profession)] >= minimum for profession, minimum in minima.items()),
                     "match_proposal_unavailable",
                 )
-            _create_matched_party(database, queue, roster, entry.destination)
+            create_matched_party(database, queue, roster, entry.destination)
         return
     if action == "cancel":
         require(body.keys() == {"action"}, "invalid_matchmaking_request", 400)
@@ -563,7 +568,7 @@ def update_matchmaking(database, queue, character_id, account_id, now, body, *, 
         return
     destination = next((queue[role].destination for role in roster if queue[role].destination is not None), None)
     if not require_ready:
-        _create_matched_party(database, queue, roster, destination)
+        create_matched_party(database, queue, roster, destination)
         return
     proposal_id = MATCH_PROPOSAL_ID_BASE + next(MATCH_PROPOSAL_IDS) % MATCH_PROPOSAL_ID_BASE
     for role in roster:

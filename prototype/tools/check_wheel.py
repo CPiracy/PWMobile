@@ -45,7 +45,7 @@ def main() -> None:
         packages = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
         version = next(package["version"] for package in packages if package["name"] == "pytest")
         subprocess.run([*install, f"pytest=={version}"], cwd=work, check=True)
-        tests = ["test_server.py", "test_startup.py"]
+        tests = ["test_server.py", "test_startup.py", "test_config_cli.py"]
         for name in tests:
             shutil.copyfile(ROOT / "tests" / name, work / name)
         subprocess.run(

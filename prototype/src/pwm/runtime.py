@@ -21,6 +21,7 @@ def start_world(
     allow_registration: bool = False,
     cdn_root: Path | None = None,
     cdn_port: int | None = None,
+    settings=None,
     game_factory=None,
 ) -> None:
     """Start the configured listeners together and close them in reverse order.
@@ -33,6 +34,7 @@ def start_world(
         allow_registration: Enable local account creation for this run.
         cdn_root: Public resource directory, or None to disable file serving.
         cdn_port: Resource listener port, or zero to allocate a free port.
+        settings: Validated TOML settings for the running world.
         game_factory: Alternate game server constructor for laboratory scenarios.
     """
     parser, args = parse_options(
@@ -46,6 +48,8 @@ def start_world(
     with ExitStack() as stack:
         try:
             world_settings = world_options(args)
+            if settings is not None:
+                world_settings["settings"] = settings
             game_settings = game_options(args) if args.game_port is not None else None
             cdn = None
             if cdn_root is not None:

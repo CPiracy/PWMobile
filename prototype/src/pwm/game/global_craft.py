@@ -459,7 +459,7 @@ def gather_once(database, role_id, bag, source, instance, now):
     return slots
 
 
-def make_recipe(database, role_id, bag, recipe):
+def make_recipe(database, role_id, bag, recipe, *, grant=add_items):
     """Consume ordinary material and grant outputs in the caller's write transaction.
 
     Args:
@@ -467,6 +467,7 @@ def make_recipe(database, role_id, bag, recipe):
         role_id: Character whose backpack is used.
         bag: The backpack profile for ingredients and outputs.
         recipe: The eligible recipe to make.
+        grant: Transactional delivery operation shared by the product and bonus.
 
     Returns:
         Changed backpack slots, or None if the caller must roll back a refusal.
@@ -489,11 +490,11 @@ def make_recipe(database, role_id, bag, recipe):
         needed -= consumed
         if not needed:
             break
-    products = add_items(database, role_id, bag, recipe.item_id, recipe.quantity)
+    products = grant(database, role_id, bag, recipe.item_id, recipe.quantity)
     if products is None:
         return None
     if (byproduct := recipe.byproduct) is not None and random.random() < byproduct.chance:
-        bonus = add_items(database, role_id, bag, byproduct.item_id, byproduct.quantity)
+        bonus = grant(database, role_id, bag, byproduct.item_id, byproduct.quantity)
         if bonus is None:
             return None
         products.update(bonus)

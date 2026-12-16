@@ -66,7 +66,7 @@ def item_combine_request(payload):
     return None
 
 
-def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound=False):
+def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound=False, grant=add_items):
     """Spend the eligible materials and grant one product.
 
     Ordinary Combine spends bound stacks first. The stable sort preserves
@@ -79,6 +79,7 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound
         recipe: Required materials, their amounts and the product for one cycle.
         non_bound_only: Whether to spend only unbound stacks.
         force_bound: Whether the product is always bound.
+        grant: Transactional delivery operation that preserves the computed binding.
 
     Returns:
         Changed backpack slots, or None if materials are insufficient or the
@@ -111,5 +112,5 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound
     for slot, stack, consumed in planned:
         changes.update(consume_item_stack(database, role_id, slot, stack, consumed))
         bound = bound or stack.bound
-    products = add_items(database, role_id, bag, recipe.product, 1, bound=bound)
+    products = grant(database, role_id, bag, recipe.product, 1, bound=bound)
     return None if products is None else changes | products

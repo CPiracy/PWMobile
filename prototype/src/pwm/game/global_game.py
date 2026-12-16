@@ -198,7 +198,7 @@ from pwm.game.global_craft import (
     save_craft_state,
     source_available,
 )
-from pwm.game.global_delivery import exchange_festival_item
+from pwm.game.global_delivery import ItemDelivery, exchange_festival_item
 from pwm.game.global_depot import (
     ACCOUNT_STORAGE_SCHEMA,
     DEPOT_FLAGS_SCHEMA,
@@ -6089,7 +6089,8 @@ class GameHandler(BaseRequestHandler):
                     )
                     gathered += 1
                 else:
-                    slots = make_recipe(database, self.role_id, self.server.bag, recipe)
+                    grant = self.item_delivery("craft", "Craft")
+                    slots = make_recipe(database, self.role_id, self.server.bag, recipe, grant=grant)
                     made += 1
                 if slots is None:
                     database.rollback()
@@ -6111,6 +6112,13 @@ class GameHandler(BaseRequestHandler):
             )
             if gather:
                 self.server.broadcast_gather_removed(self.scene, source)
+            elif grant.letters:
+                self.sync_deliveries(grant.letters, grant.now)
+
+    def item_delivery(self, action, source):
+        """Start an item grant for one game operation, with bag delivery as the legacy default."""
+        policy = self.server.world.settings.economy.delivery.get(action, "bag")
+        return ItemDelivery(policy, source, int(self.server.world.clock()) if policy != "bag" else 0)
 
     def raise_life_skill(self, skill):
         profile = self.server.craft
@@ -8820,7 +8828,10 @@ class GameHandler(BaseRequestHandler):
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None:
                     return
-                changes = combine_items(database, self.role_id, self.server.bag, recipe, non_bound_only=non_bound_only)
+                grant = self.item_delivery("craft", "Combine")
+                changes = combine_items(
+                    database, self.role_id, self.server.bag, recipe, non_bound_only=non_bound_only, grant=grant
+                )
                 if changes is None:
                     database.rollback()
                     return
@@ -8830,6 +8841,8 @@ class GameHandler(BaseRequestHandler):
         self.item_combine_sequence = sequence
         record("game_bag_combined", role_id=self.role_id, recipe_id=recipe_id, product_id=recipe.product)
         self.publish_bag_slots(changes)
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
 
     def compose_sacred_book(self, payload, sequence):
         """Exchange configured materials and silver for one bound Sacred Book."""
@@ -12747,8 +12760,11 @@ class GlobalGameServer(ThreadingTCPServer):
         self.last_ground_review = None
         self.timed_ground_items = False
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
-        event_mail = self.festivals and world.settings.economy.delivery.get("event", "bag") != "bag"
-        if mail is None and (self.market is not None or self.auction is not None or event_mail):
+        grants = {"event": self.festivals, "craft": self.craft or self.item_combine}
+        item_mail = any(
+            enabled and world.settings.economy.delivery.get(key, "bag") != "bag" for key, enabled in grants.items()
+        )
+        if mail is None and (self.market is not None or self.auction is not None or item_mail):
             mail = []
         self.mail = parse_mail(mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}

@@ -1,8 +1,56 @@
 """Apply a delivery policy inside the same transaction as the source action."""
 
+from dataclasses import dataclass, field
+
 from pwm.db import inventory
-from pwm.game.global_inventory import add_items, spend_material
+from pwm.game.global_inventory import add_items, positive_item_integer, spend_material
 from pwm.game.global_mail import Mail, allocate_mail_guid, deliver
+
+
+@dataclass
+class ItemDelivery:
+    """Collect notifications for new items delivered inside one transaction."""
+
+    policy: str
+    source: str
+    now: int
+    content: str = "Item delivery"
+    letters: list[Mail] = field(default_factory=list, init=False)
+
+    def __call__(self, database, role_id, bag, item_id, quantity, *, bound=None):
+        """Grant all units and return changed slots, or None if the caller must roll back.
+
+        Args:
+            database: Current write transaction.
+            role_id: Receiving character.
+            bag: Backpack catalog and capacity.
+            item_id: Configured product.
+            quantity: Total units to deliver in this grant.
+            bound: Binding inherited from the materials, or None for the catalog default.
+
+        Returns:
+            Slot changes, an empty mapping for a mailed grant, or None on refusal.
+        """
+        if self.policy != "mail":
+            slots = add_items(database, role_id, bag, item_id, quantity, bound=bound)
+            if slots is not None or self.policy != "bag_or_mail":
+                return slots
+        item = bag.items[item_id]
+        if quantity > item.max_stack * bag.slots or not positive_item_integer(quantity):
+            return None
+        letter = Mail(
+            allocate_mail_guid(database),
+            role_id,
+            self.source,
+            self.content,
+            self.now,
+            item_id=item_id,
+            quantity=quantity,
+            bound=item.bound if bound is None else bound,
+        )
+        deliver(database, letter)
+        self.letters.append(letter)
+        return {}
 
 
 def exchange_festival_item(database, role_id, bag, now, run_id, item_id, *, runs, delivery):
@@ -33,21 +81,8 @@ def exchange_festival_item(database, role_id, bag, now, run_id, item_id, *, runs
         if spent is None:
             return None, None
         changes.update(spent)
-    if delivery != "mail":
-        grant = add_items(database, role_id, bag, item_id, 1)
-        if grant is not None:
-            return changes | grant, None
-        if delivery != "bag_or_mail":
-            return None, None
-    letter = Mail(
-        allocate_mail_guid(database),
-        role_id,
-        "Festival",
-        "Exchange reward",
-        now,
-        item_id=item_id,
-        quantity=1,
-        bound=bag.items[item_id].bound,
-    )
-    deliver(database, letter)
-    return changes, letter
+    grant = ItemDelivery(delivery, "Festival", now, "Exchange reward")
+    slots = grant(database, role_id, bag, item_id, 1)
+    if slots is None:
+        return None, None
+    return changes | slots, grant.letters[0] if grant.letters else None

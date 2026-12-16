@@ -135,7 +135,16 @@ Use `mail` to always send a letter, or `bag_or_mail` to send one only
 if the reward does not fit after spending the materials. Either mail
 option enables a mailbox for configured festivals. The attachment keeps
 the item's binding. The same request ID returns the recorded response
-without sending another letter. Other delivery keys remain editor-only.
+without sending another letter.
+
+`delivery.craft` applies to recipes, their byproducts and ordinary Combine
+operations. It accepts the same three options and defaults to `bag`. With
+`bag_or_mail` each complete output goes to the bag if it fits. The server
+can put the main product in the bag and send the bonus by mail. A mail
+write failure rolls back the materials and both outputs. A grant that
+cannot fit even in an empty bag is refused. Combine keeps the binding
+inherited from its ingredients. Gathering still requires bag space.
+Other delivery keys remain editor-only.
 
 ### loot.toml
 

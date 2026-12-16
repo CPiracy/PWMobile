@@ -45,7 +45,7 @@ def serve(
         raise typer.BadParameter(str(error), param_hint="--config") from error
     reserved = {("economy", "delivery"), ("craft", "decompose")}
     for path, source in files.owners.items():
-        if path == ("economy", "delivery", "event"):
+        if path in {("economy", "delivery", "event"), ("economy", "delivery", "craft")}:
             continue
         if path[:2] in reserved or path[0] == "quests":
             raise typer.BadParameter(f"{source.name}: {'.'.join(path)} is editor-only.", param_hint="--config")

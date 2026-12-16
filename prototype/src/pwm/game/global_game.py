@@ -19,6 +19,7 @@ from time import monotonic, time, time_ns
 
 from pwm.events import record
 from pwm.game import (
+    global_abyssal,
     global_achievements,
     global_auction,
     global_auto_sell,
@@ -1793,6 +1794,7 @@ class Scene:
     solo_floor: global_solo_floor.SoloFloor | dict | None = None
     abyssal_start: bool = False
     abyssal_ticket_item: int | None = None
+    abyssal_event_id: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1949,6 +1951,10 @@ class Scene:
             not self.abyssal_start or not positive_item_integer(self.abyssal_ticket_item)
         ):
             raise ValueError("An Abyssal ticket requires an Abyssal start and a positive item ID")
+        if self.abyssal_event_id is not None and (
+            self.abyssal_ticket_item is None or not positive_item_integer(self.abyssal_event_id)
+        ):
+            raise ValueError("An Abyssal event requires a ticketed start and a positive event ID")
         if self.solo_floor is not None:
             floor = self.solo_floor
             if not isinstance(floor, global_solo_floor.SoloFloor):
@@ -3792,16 +3798,9 @@ class GameHandler(BaseRequestHandler):
             if (
                 self.scene_acknowledged
                 and not self.role_selection_pending
-                and transform(body, self.nonce) == integer(1, 1)
+                and transform(body, self.nonce) == integer(1, global_abyssal.FIRST_LAYER)
             ):
-                now = self.server.world.clock()
-                rooms = [
-                    scene
-                    for scene in self.server.scenes.values()
-                    if scene.abyssal_start and scene.exit_to == self.scene.class_id and scene.copy_deadline > now
-                ]
-                if len(rooms) == 1:
-                    self.enter_solo_floor(rooms[0], 99)
+                self.enter_solo_floor(self.active_abyssal_start(), 99)
             return
         if message == global_solo_floor.REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending:
@@ -4577,6 +4576,8 @@ class GameHandler(BaseRequestHandler):
                         destination = self.active_solo_floor()
                         if destination and destination.solo_floor.season_id is not None:
                             self.reply(global_solo_floor.SYNC, destination.solo_floor.season_snapshot(role["level"]))
+                    if role is not None:
+                        self.sync_abyssal_floor()
                     if phase is not None and victory is None:
                         copy = copy_quest.copy_scene
                         early_announcement = phase == 0 and copy.announce_first_event_on_assignment
@@ -10893,10 +10894,32 @@ class GameHandler(BaseRequestHandler):
         ]
         return candidates[0] if len(candidates) == 1 else None
 
+    def active_abyssal_start(self):
+        """Return the single active Abyssal room assigned to this city, if any."""
+        now = self.server.world.clock()
+        rooms = [
+            room
+            for room in self.server.scenes.values()
+            if room.abyssal_start and room.exit_to == self.scene.class_id and room.copy_deadline > now
+        ]
+        return rooms[0] if len(rooms) == 1 else None
+
+    def sync_abyssal_floor(self):
+        """Publish the saved first-floor event after scene confirmation."""
+        if self.scene.abyssal_event_id is not None:
+            room = self.scene
+        elif self.scene.class_id in self.server.abyssal_origins:
+            room = self.active_abyssal_start()
+        else:
+            return
+        with closing(self.server.world.connect()) as database:
+            event = room.abyssal_event_id if global_abyssal.explored(database, self.role_id, room) else None
+        self.reply(global_abyssal.SYNC, global_abyssal.snapshot(event, active=room is self.scene and event is not None))
+
     def enter_solo_floor(self, destination, min_level):
         """Enter the only timed first floor assigned to this city.
 
-        A ticketed Abyssal entry saves the item change and arrival together.
+        A ticketed Abyssal entry saves the item change, event and arrival together.
 
         Args:
             destination: Unique active first room selected by the event, if any.
@@ -10917,11 +10940,11 @@ class GameHandler(BaseRequestHandler):
                     or not role["hp"]
                     or role["level"] < min_level
                     or (destination.solo_floor and destination is not self.active_solo_floor())
-                    or (destination.abyssal_start and self.server.world.clock() >= destination.copy_deadline)
+                    or (destination.abyssal_start and destination is not self.active_abyssal_start())
                 ):
                     return
                 if destination.abyssal_ticket_item is not None:
-                    slots = spend_material(database, self.role_id, destination.abyssal_ticket_item, 1)
+                    slots = global_abyssal.admit(database, self.role_id, destination)
                     if slots is None:
                         return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
@@ -12992,6 +13015,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("Ticketed Abyssal rooms require the same configured backpack item")
         self.abyssal_ticket_item = next(iter(abyssal_tickets), None)
+        self.abyssal_origins = {profile.exit_to for profile in profiles if profile.abyssal_event_id is not None}
         for profile in profiles:
             if profile.abyssal_start and (
                 profile.class_id in self.shared_targets or profile.class_id in self.copy_event_quests
@@ -13195,6 +13219,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     initialize_contributions(database)
             if any(profile.copy_reward is not None for profile in self.scenes.values()):
                 database.execute(GROUP_COPY_REWARD_SCHEMA)
+            if self.abyssal_origins:
+                database.execute(global_abyssal.SCHEMA)
             if self.skill_bars:
                 database.execute(SKILL_BAR_SCHEMA)
             if self.has_practice_upgrades:

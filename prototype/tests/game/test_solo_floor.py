@@ -314,6 +314,95 @@ class SoloFloorTest(unittest.TestCase):
             with closing(web.connect()) as db:
                 self.assertEqual(load_bag(db, role)[0].quantity, 1)
 
+    def test_explored_abyssal_floor_restores_its_event_and_accepts_a_free_repeat(self):
+        """Publish the same opened floor after Leave and server restart without a new key."""
+        city = Scene(6, fixture.SPAWN)
+        floor = Scene(
+            3501,
+            fixture.SPAWN,
+            instance=72,
+            exit_to=6,
+            abyssal_start=True,
+            copy_deadline=1100,
+            abyssal_ticket_item=2111,
+            abyssal_event_id=2,
+        )
+        serve = partial(
+            self.serve,
+            city,
+            extra_scenes=(floor,),
+            starting_stats=fixture.LAB_STARTING_STATS,
+            bag={"slots": 2, "items": {"2111": {"max_stack": 10, "bound": True}}},
+        )
+
+        def acknowledge(client, active=False, explored=False):
+            """Verify the active floor and the independent list of explored floors."""
+            client.send(10276, integer(1, 1))
+            fields = dict(scalar_fields(dict(self.replies(client))[10606]))
+            self.assertEqual((fields[1], fields[2], fields[3]), (0, int(active), 0))
+            if explored:
+                self.assertEqual(dict(scalar_fields(fields[4])), {1: 1, 2: 2})
+            else:
+                self.assertNotIn(4, fields)
+
+        role = None
+        for expected in (city, city, floor):
+            with (
+                serve() as (web, game),
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
+                web.clock = lambda: 1000
+                self.take(client, 10003)
+                fresh = role is None
+                if fresh:
+                    role = self.create(client, "Explorer")
+                else:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                self.read_scene(
+                    client, role, 1 if fresh else 99, class_id=expected.class_id, config={587: 0, 1911: 1, 1912: 2111}
+                )
+                acknowledge(client, active=expected is floor, explored=not fresh)
+                if expected is floor:
+                    self.assertEqual(game.role("local", role)["scene_instance"], 72)
+                    continue
+                if not fresh:
+                    with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as other:
+                        self.take(other, 10003)
+                        other_role = self.create(other, "AnotherExplorer")
+                        self.read_scene(other, other_role, class_id=6, config={587: 0, 1911: 1, 1912: 2111})
+                        acknowledge(other)
+                        with closing(web.connect()) as db, db:
+                            db.execute("UPDATE global_role_stats SET level=99 WHERE character_id=?", (other_role,))
+                        other.send(12052, integer(1, 1))
+                        self.assertNotIn(10954, dict(self.replies(other)))
+                if fresh:
+                    with closing(web.connect()) as db, db:
+                        db.execute("UPDATE global_role_stats SET level=99 WHERE character_id=?", (role,))
+                        add_items(db, role, game.bag, 2111, 1)
+                        db.execute("""CREATE TRIGGER reject_phase_entry BEFORE UPDATE OF scene_class ON global_roles
+                                      WHEN NEW.scene_class = 3501 BEGIN SELECT RAISE(ABORT, 'busy'); END""")
+                    client.send(12052, integer(1, 1))
+                    failure = dict(self.replies(client))
+                    self.assertTrue({10408, 10606, 10954}.isdisjoint(failure))
+                    with closing(web.connect()) as db, db:
+                        self.assertEqual(load_bag(db, role)[0].quantity, 1)
+                        db.execute("DROP TRIGGER reject_phase_entry")
+                client.send(12052, integer(1, 1))
+                packets = dict(self.replies(client))
+                entry = dict(scalar_fields(packets[10954]))
+                self.assertEqual((entry[1], entry[2]), (3501, 72))
+                self.assertEqual(10408 in packets, fresh)
+                self.assertNotIn(10606, packets)
+                acknowledge(client, active=True, explored=True)
+                with closing(web.connect()) as db:
+                    self.assertFalse(load_bag(db, role))
+                if fresh:
+                    client.send(10449, b"")
+                    entry = dict(scalar_fields(dict(self.replies(client))[10954]))
+                    self.assertEqual((entry[1], entry[2]), (6, 1))
+                    acknowledge(client, explored=True)
+
     def test_enter_from_city_checks_level_deadline_and_personal_assignment(self):
         """Start at the authored first floor and reopen only while the event is active."""
         city = Scene(6, fixture.SPAWN)

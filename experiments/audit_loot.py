@@ -7,7 +7,9 @@ from contextlib import closing
 from dataclasses import replace
 from graphlib import TopologicalSorter
 import json
-from math import dist
+from heapq import heappop, heappush
+from itertools import product
+from math import dist, isfinite
 from pathlib import Path
 import sqlite3
 
@@ -386,9 +388,67 @@ def _shop_sources(manifest, vendor, nearby):
             yield {"name": name, "item_id": offer.item_id, "available": available}
 
 
+def _walk_to(scene, start, target, radius, *, limit=100_000):
+    """Find a grounded approach to one interaction using A* on POLE cell centres.
+
+    Args:
+        scene: Starting scene with terrain contact enabled.
+        start: Last confirmed position.
+        target: Interaction centre in world coordinates.
+        radius: Maximum three-dimensional distance from the centre.
+        limit: Search budget in expanded positions for this leg.
+
+    Returns:
+        Accepted steps excluding the start, in walking order.
+
+    Raises:
+        ValueError: No verified approach was found within the search budget.
+    """
+    terrain = scene.ground
+    queue = [(max(0, dist(start, target) - radius), 0, start)]
+    costs = {start: 0}
+    parents = {start: None}
+    while queue:
+        _, length, here = heappop(queue)
+        if length != costs[here]:
+            continue
+        distance = dist(here, target)
+        if distance <= radius or (distance <= terrain.step and scene.accepts_move(here, target)):
+            path = [] if distance <= radius else [tuple(target)]
+            while here != start:
+                path.append(here)
+                here = parents[here]
+            return path[::-1]
+        if limit <= 0:
+            raise ValueError(f"Walk route search budget exhausted near {target}")
+        limit -= 1
+        x, z = terrain.cell_at(here[0], here[2])
+        for dx, dz in product((-1, 0, 1), repeat=2):
+            px = (x + dx + 0.5) * terrain.step
+            pz = (z + dz + 0.5) * terrain.step
+            for height in terrain.surfaces_at(px, pz):
+                point = (px, height, pz)
+                cost = length + dist(here, point)
+                if cost < costs.get(point, float("inf")) and scene.accepts_move(here, point):
+                    parents[point] = here
+                    costs[point] = cost
+                    heappush(queue, (cost + max(0, dist(point, target) - radius), cost, point))
+    raise ValueError(f"No verified walking route to {target}")
+
+
 def _walk_positions(scene, manifest):
     """Keep the reachable prefix of each independent path from the spawn point."""
     positions = [scene.spawn]
+    goals = manifest.get("walk_waypoints", [])
+    if not isinstance(goals, list) or (goals and not scene.require_ground_contact):
+        raise ValueError("Walk waypoints require a grounded scene and an ordered list")
+    for goal in goals:
+        if not isinstance(goal, dict):
+            raise ValueError("Invalid walk waypoint")
+        target, radius = goal.get("position"), goal.get("radius")
+        if not valid_position(target) or type(radius) not in (int, float) or not isfinite(radius) or radius < 0:
+            raise ValueError("Invalid walk waypoint")
+        positions.extend(_walk_to(scene, tuple(positions[-1]), target, radius))
     for route in manifest.get("walk_routes", []):
         current = scene.spawn
         for position in route:
@@ -602,6 +662,8 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     activity = parse_activeness(activeness, bag)
     if activity and (start_scene is None or activity.rule.npc_data_id is None):
         raise ValueError("Activeness requires a start scene and a defeat objective")
+    if start_scene is None and "walk_waypoints" in manifest:
+        raise ValueError("Walk waypoints require a start scene")
     positions = _walk_positions(start_scene, manifest) if start_scene else []
     if start_scene is None:
         active, victories = {tuple(key) for key in manifest["available_targets"]}, None

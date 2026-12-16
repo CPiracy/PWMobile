@@ -1799,6 +1799,7 @@ class Scene:
     abyssal_ticket_item: int | None = None
     abyssal_event_id: int | None = None
     heavenfall_start: bool = False
+    abyssal_start_scene: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1959,6 +1960,10 @@ class Scene:
             self.abyssal_ticket_item is None or not positive_item_integer(self.abyssal_event_id)
         ):
             raise ValueError("An Abyssal event requires a ticketed start and a positive event ID")
+        if self.abyssal_start_scene is not None and (
+            type(self.abyssal_start_scene) is not int or not 3501 <= self.abyssal_start_scene <= 3506
+        ):
+            raise ValueError("An Abyssal start scene must be a class from 3501 to 3506")
         if type(self.heavenfall_start) is not bool or (
             self.heavenfall_start
             and (
@@ -10978,8 +10983,15 @@ class GameHandler(BaseRequestHandler):
         return candidates[0] if len(candidates) == 1 else None
 
     def active_abyssal_start(self):
-        """Return the single active Abyssal room assigned to this city, if any."""
+        """Return the explicit active room or the city's only active candidate.
+
+        Returns:
+            The assigned room, or None if unavailable or ambiguous.
+        """
         now = self.server.world.clock()
+        if self.scene.abyssal_start_scene is not None:
+            room = self.server.scenes[self.scene.abyssal_start_scene]
+            return room if room.copy_deadline > now else None
         rooms = [
             room
             for room in self.server.scenes.values()
@@ -13158,6 +13170,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.abyssal_ticket_item = next(iter(abyssal_tickets), None)
         self.abyssal_origins = {profile.exit_to for profile in profiles if profile.abyssal_event_id is not None}
         for profile in profiles:
+            if profile.abyssal_start_scene is not None:
+                room = self.scenes.get(profile.abyssal_start_scene)
+                if room is None or not room.abyssal_start or room.exit_to != profile.class_id:
+                    raise ValueError("An Abyssal start scene must select an enabled room returning to this scene")
             if profile.abyssal_start and (
                 profile.class_id in self.shared_targets or profile.class_id in self.copy_event_quests
             ):

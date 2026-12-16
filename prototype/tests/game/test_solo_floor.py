@@ -1,5 +1,6 @@
 """Check per-role floor progression on the local TCP listener."""
 
+import json
 import unittest
 from contextlib import closing
 from functools import partial
@@ -8,7 +9,7 @@ import test_global_game as fixture
 import test_global_practice as practice
 from protocol.examples import example_body
 
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc, load_scene
 from pwm.game.global_inventory import add_items, load_bag
 from pwm.game.global_solo_floor import Door, SoloFloor
 from pwm.protocol.global_wire import integer, scalar_fields
@@ -209,6 +210,20 @@ class SoloFloorTest(unittest.TestCase):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 Scene(**(profile | override))
 
+    def test_abyssal_start_scene_requires_an_enabled_room_with_a_return_route(self):
+        """Reject incorrect room references before opening the game listener."""
+        for value in (True, 3501.0, "3501", 3500, 3507):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                Scene(6, fixture.SPAWN, abyssal_start_scene=value)
+        city = Scene(6, fixture.SPAWN, abyssal_start_scene=3501)
+        other_city = Scene(11, fixture.SPAWN)
+        disabled = Scene(3501, fixture.SPAWN, exit_to=6)
+        wrong_return = Scene(3501, fixture.SPAWN, exit_to=11, abyssal_start=True, copy_deadline=1100)
+        for rooms in ((), (disabled,), (wrong_return,)):
+            with self.subTest(rooms=rooms), self.assertRaisesRegex(ValueError, "Abyssal start scene"):
+                with self.serve(city, extra_scenes=(other_city, *rooms)):
+                    self.fail("Invalid Abyssal configuration started the server")
+
     def test_abyssal_entry_uses_only_the_assigned_first_floor(self):
         """Check city, level, floor, rollback, instance, return and deadline together."""
         city = Scene(6, fixture.SPAWN)
@@ -314,9 +329,13 @@ class SoloFloorTest(unittest.TestCase):
             with closing(web.connect()) as db:
                 self.assertEqual(load_bag(db, role)[0].quantity, 1)
 
-    def test_explored_abyssal_floor_restores_its_event_and_accepts_a_free_repeat(self):
-        """Restore the opened floor after a rejected Leave and retry without a new key."""
-        city = Scene(6, fixture.SPAWN)
+    def test_selected_abyssal_floor_restores_its_event_and_accepts_a_free_repeat(self):
+        """Keep the chosen room through admission, restart and free re-entry."""
+        profile = self.directory / "city.json"
+        profile.write_text(
+            json.dumps({"class_id": 6, "spawn": fixture.SPAWN, "abyssal_start_scene": 3501}), encoding="utf-8"
+        )
+        city = load_scene(profile)
         floor = Scene(
             3501,
             (48, 12, 64),
@@ -327,10 +346,20 @@ class SoloFloorTest(unittest.TestCase):
             abyssal_ticket_item=2111,
             abyssal_event_id=2,
         )
+        alternate = Scene(
+            3502,
+            fixture.SPAWN,
+            instance=67,
+            exit_to=6,
+            abyssal_start=True,
+            copy_deadline=1200,
+            abyssal_ticket_item=2111,
+            abyssal_event_id=1707,
+        )
         serve = partial(
             self.serve,
             city,
-            extra_scenes=(floor,),
+            extra_scenes=(alternate, floor),
             starting_stats=fixture.LAB_STARTING_STATS,
             bag={"slots": 2, "items": {"2111": {"max_stack": 10, "bound": True}}},
         )
@@ -373,6 +402,14 @@ class SoloFloorTest(unittest.TestCase):
                         entry = dict(scalar_fields(dict(self.replies(client))[10954]))
                         self.assertEqual((entry[1], entry[2]), (6, 1))
                         acknowledge(client, explored=True)
+                    else:
+                        client.send(10449, b"")
+                        self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
+                        web.clock = lambda: 1100
+                        acknowledge(client)
+                        client.send(12052, integer(1, 1))
+                        self.assertNotIn(10954, dict(self.replies(client)))
+                        self.assertEqual(game.role("local", role)["scene_class"], 6)
                     continue
                 if not fresh:
                     with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as other:

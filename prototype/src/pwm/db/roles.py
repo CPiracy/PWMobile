@@ -2,12 +2,12 @@
 
 import sqlite3
 
-from sqlalchemy import func, insert, literal, select, update
+from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, func, insert, literal, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, execute, named
+from pwm.db.query import change_one, create_table, execute, named
 
 
 class Role(Base):
@@ -15,21 +15,21 @@ class Role(Base):
 
     __tablename__ = "global_roles"
 
-    character_id: Mapped[int] = mapped_column(primary_key=True)
+    character_id: Mapped[int] = mapped_column(ForeignKey(Character.id), primary_key=True)
     sex: Mapped[int]
     profession: Mapped[int]
     hair: Mapped[int]
     face: Mapped[int]
     body: Mapped[int]
-    x: Mapped[float]
-    y: Mapped[float]
-    z: Mapped[float]
-    appearance: Mapped[bytes]
-    ground_profile: Mapped[str | None]
+    x: Mapped[float] = mapped_column(REAL)
+    y: Mapped[float] = mapped_column(REAL)
+    z: Mapped[float] = mapped_column(REAL)
+    appearance: Mapped[bytes] = mapped_column(server_default=text("X''"))
+    ground_profile: Mapped[str | None] = mapped_column(Text)
     scene_class: Mapped[int | None]
     scene_instance: Mapped[int | None]
-    skill_soul: Mapped[int | None]
-    divinity: Mapped[int | None]
+    skill_soul: Mapped[int | None] = mapped_column(CheckConstraint("skill_soul BETWEEN 0 AND 2147483647"))
+    divinity: Mapped[int | None] = mapped_column(CheckConstraint("divinity >= 0"))
 
 
 class Stats(Base):
@@ -37,18 +37,22 @@ class Stats(Base):
 
     __tablename__ = "global_role_stats"
 
-    character_id: Mapped[int] = mapped_column(primary_key=True)
-    level: Mapped[int]
-    hp: Mapped[int]
-    max_hp: Mapped[int]
-    mp: Mapped[int]
-    max_mp: Mapped[int]
-    experience: Mapped[int]
-    strength: Mapped[int]
-    dexterity: Mapped[int]
-    vitality: Mapped[int]
-    magic: Mapped[int]
-    luck: Mapped[int | None]
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    level: Mapped[int] = mapped_column(CheckConstraint("level BETWEEN 1 AND 2147483647"))
+    hp: Mapped[int] = mapped_column(CheckConstraint("hp BETWEEN 0 AND max_hp"))
+    max_hp: Mapped[int] = mapped_column(CheckConstraint("max_hp BETWEEN 1 AND 2147483647"))
+    mp: Mapped[int] = mapped_column(CheckConstraint("mp BETWEEN 0 AND max_mp"))
+    max_mp: Mapped[int] = mapped_column(CheckConstraint("max_mp BETWEEN 0 AND 2147483647"))
+    experience: Mapped[int] = mapped_column(CheckConstraint("experience >= 0"))
+    strength: Mapped[int] = mapped_column(CheckConstraint("strength BETWEEN 0 AND 2147483647"))
+    dexterity: Mapped[int] = mapped_column(CheckConstraint("dexterity BETWEEN 0 AND 2147483647"))
+    vitality: Mapped[int] = mapped_column(CheckConstraint("vitality BETWEEN 0 AND 2147483647"))
+    magic: Mapped[int] = mapped_column(CheckConstraint("magic BETWEEN 0 AND 2147483647"))
+    luck: Mapped[int | None] = mapped_column(CheckConstraint("luck BETWEEN -2147483648 AND 2147483647"))
+
+
+ROLE_SCHEMA = create_table(Role)
+STATS_SCHEMA = create_table(Stats)
 
 
 _ROLES = (

@@ -13201,24 +13201,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """Apply schema and startup deliveries in one transaction after binding the game port."""
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
-            database.execute("""
-                CREATE TABLE IF NOT EXISTS global_roles (
-                    character_id INTEGER PRIMARY KEY REFERENCES characters (id),
-                    sex INTEGER NOT NULL,
-                    profession INTEGER NOT NULL,
-                    hair INTEGER NOT NULL,
-                    face INTEGER NOT NULL,
-                    body INTEGER NOT NULL,
-                    x REAL NOT NULL,
-                    y REAL NOT NULL,
-                    z REAL NOT NULL,
-                    appearance BLOB NOT NULL DEFAULT X'',
-                    ground_profile TEXT,
-                    scene_class INTEGER,
-                    scene_instance INTEGER,
-                    skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
-                )
-            """)
+            database.execute(role_store.ROLE_SCHEMA)
             database.execute(CUJU_ENTRY_SCHEMA)
             database.execute(PRACTICE_MATCH_ENTRY_SCHEMA)
             database.execute(global_party.TARGET_SCHEMA)
@@ -13232,48 +13215,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 admission.restore_entry_roles(database, self.scenes[scene_class])
             if self.maze_phase_checkpoint is not None:
                 database.execute(MAZE_PHASE_SCHEMA)
-            columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
             if self.home_scene is not None:
                 database.execute(PERSONAL_HOME_SCHEMA)
                 if self.homestead_map:
                     database.execute(HOME_SETTLEMENT_SCHEMA)
-            if "appearance" not in columns:
-                database.execute("ALTER TABLE global_roles ADD COLUMN appearance BLOB NOT NULL DEFAULT X''")
-            if "ground_profile" not in columns:
-                database.execute("ALTER TABLE global_roles ADD COLUMN ground_profile TEXT")
-            if "scene_class" not in columns:
-                database.execute("ALTER TABLE global_roles ADD COLUMN scene_class INTEGER")
-            if "scene_instance" not in columns:
-                database.execute("ALTER TABLE global_roles ADD COLUMN scene_instance INTEGER")
-            if "divinity" not in columns:
-                database.execute("ALTER TABLE global_roles ADD COLUMN divinity INTEGER CHECK (divinity >= 0)")
-            if "skill_soul" not in columns:
-                database.execute("""
-                    ALTER TABLE global_roles ADD COLUMN
-                    skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
-                """)
-            database.execute("""
-                CREATE TABLE IF NOT EXISTS global_role_stats (
-                    character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-                    level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 2147483647),
-                    hp INTEGER NOT NULL CHECK (hp BETWEEN 0 AND max_hp),
-                    max_hp INTEGER NOT NULL CHECK (max_hp BETWEEN 1 AND 2147483647),
-                    mp INTEGER NOT NULL CHECK (mp BETWEEN 0 AND max_mp),
-                    max_mp INTEGER NOT NULL CHECK (max_mp BETWEEN 0 AND 2147483647),
-                    experience INTEGER NOT NULL CHECK (experience >= 0),
-                    strength INTEGER NOT NULL CHECK (strength BETWEEN 0 AND 2147483647),
-                    dexterity INTEGER NOT NULL CHECK (dexterity BETWEEN 0 AND 2147483647),
-                    vitality INTEGER NOT NULL CHECK (vitality BETWEEN 0 AND 2147483647),
-                    magic INTEGER NOT NULL CHECK (magic BETWEEN 0 AND 2147483647),
-                    luck INTEGER CHECK (luck BETWEEN -2147483648 AND 2147483647)
-                )
-            """)
-            stats_columns = {row[1] for row in database.execute("PRAGMA table_info(global_role_stats)")}
-            if "luck" not in stats_columns:
-                database.execute("""
-                    ALTER TABLE global_role_stats ADD COLUMN
-                    luck INTEGER CHECK (luck BETWEEN -2147483648 AND 2147483647)
-                """)
+            database.execute(role_store.STATS_SCHEMA)
             for profession, sex in self.starting_stats:
                 self.initialize_missing_stats(database, profession, sex)
             if (

@@ -1,0 +1,201 @@
+# Server configuration
+
+The standalone reader validates TOML without starting a world, opening a
+database or loading client resources. The examples below use invented IDs
+and prices. They illustrate the schema. Each game subsystem must connect its
+reader before a rule affects the running world. Keep existing JSON test
+profiles until the corresponding game adapter has passed its regression tests.
+
+## File layout
+
+Use one file or any number of files. The six names below are suggestions.
+The CLI accepts one `--config FILE` per document. A path such as
+`server.api_port` can occur in only one file. Different fields of the same
+table can live in different files. Keep each ordered array in a single file.
+No file has priority over another. Explicit CLI values take priority over TOML.
+Relative database and resource paths in TOML resolve from the file defining
+the key. Keep all configuration files outside the CDN directory.
+
+For an API-only launch, save just the database and API port settings under
+`[server]` in `settings/server.toml`. Run from the project directory.
+
+```sh
+uv run pwm --config settings/server.toml
+```
+
+Use client data for existing gameplay definitions. Add only missing rules or
+server settings here. Do not copy all CDN tables into the configuration.
+Validate references against the selected client catalog separately.
+
+### server.toml
+
+Use port 0 for automatic allocation. Set the CDN root only when serving
+resources. Keep the database outside the resource directory. Supply the
+scene and protocol settings required by the game listener at startup.
+
+```toml
+[server]
+database = "data.db"
+api_port = 8060
+game_port = 3345
+cdn_root = "resources"
+cdn_port = 8080
+allow_registration = false
+```
+
+### game.toml
+
+World time determines the day boundary. Weekdays use 1 for Monday through
+7 for Sunday. Chat costs are energy units. The breakthrough bonus is a
+fraction. Discard policies are `deny`, `drop` and `destroy`.
+
+```toml
+[game]
+day_start = "04:00"
+week_start = 1
+world_energy = 10
+private_energy = 5
+invite_seconds = 60
+breakthrough_bonus = 1.0
+discard = "deny"
+ground_seconds = 300
+pickup_protection_seconds = 30
+```
+
+### economy.toml
+
+The game uses `silver_per_ingot` for Gold Ingot conversion and the Riverside
+Market listing fee. It defaults to 6000. The setting does not enable exchange
+or change the Silver Ingot rate. Commission rates are fractions. Use `bag`, `mail` or `bag_or_mail` for
+delivery. An offer specifies a quantity, price and currency. A purchase
+limit can use a day or week boundary. Current balances and consumed limits
+belong to the database.
+
+```toml
+[economy]
+silver_per_ingot = 6000
+auction_commission = 0.02
+stall_commission = 0.03
+
+[economy.delivery]
+purchase = "bag_or_mail"
+craft = "bag"
+auction = "mail"
+reward = "mail"
+event = "mail"
+
+[economy.shop.1] # Ore bundle
+id = 101 # Ore
+quantity = 3
+currency = 3 # Silver
+price = 60
+limit = 2
+period = "day"
+```
+
+### loot.toml
+
+An item without a chance is guaranteed. In an independent roll each row
+gets its own chance, including repeated rows with identical IDs. In a
+`one` roll a single draw selects at most one optional row. Use a total
+probability of one for a guaranteed selection. A smaller total currently
+leaves a chance of no optional item.
+
+```toml
+[loot.7] # Cave guardian
+roll = "independent"
+items = [
+    { id = 101, quantity = 1 },                # Ore
+    { id = 102, quantity = 1, chance = 0.25 }, # Crystal
+    { id = 102, quantity = 1, chance = 0.25 }, # Crystal
+]
+```
+
+### craft.toml
+
+Index each table by the relevant rule ID. Specify only missing outputs.
+A decomposition rule ID can apply to many items.
+
+```toml
+[craft.gather.5] # Mine
+items = [
+    { id = 101, quantity = 1 }, # Ore
+]
+
+[craft.produce.6] # Refining
+items = [
+    { id = 102, quantity = 1 }, # Crystal
+]
+
+[craft.combine.7] # Sample combination
+items = [
+    { id = 103, quantity = 1 }, # Chest
+]
+
+[craft.decompose.8] # Recycling
+items = [
+    { id = 101, quantity = 2 }, # Ore
+]
+```
+
+### events.toml
+
+The event limit applies to a single run. Start and end are strings in
+this schema. Calendar validation is a separate integration step.
+The optional quest below demonstrates ordered reward choices only.
+Omit quests that client tables already describe.
+
+```toml
+[events.9] # Winter festival
+start = "2026-12-20T04:00:00+03:00"
+end = "2026-12-27T04:00:00+03:00"
+limit = 1
+materials = [
+    { id = 102, quantity = 5 }, # Crystal
+]
+
+[[events.9.rewards]]
+items = [
+    { id = 103, quantity = 1 }, # Chest
+]
+
+[quests.916] # Example quest
+choice = "choose_one"
+
+[[quests.916.rewards]]
+roll = "independent"
+items = [
+    { id = 103, quantity = 1 }, # Chest
+]
+
+[[quests.916.rewards]]
+roll = "one"
+items = [
+    { id = 101, quantity = 5, chance = 0.70 }, # Ore
+    { id = 102, quantity = 2, chance = 0.30 }, # Crystal
+]
+```
+
+## Edit existing settings
+
+Run Python in the installed `pwm` environment. To try the example, copy the
+six TOML blocks above into a new directory as separate files.
+
+```python
+from pathlib import Path
+
+from pwm.config.documents import ConfigFiles
+
+files = ConfigFiles.load(Path("settings").glob("*.toml"))
+files.model.check_items({101, 102, 103})
+files.model.economy.shop[1].price = 75
+files.save()
+```
+
+Saving keeps comments, unchanged values and the original file boundaries.
+Reorder reward groups or item rows in place. To change the number of rows
+or introduce new keys, create a new file from the model with
+`ConfigFiles.create(Path("new.toml"), files.model, labels={"item.101": "Ore"})`.
+Generation uses a common layout. It cannot infer the original comments.
+Keep a generated replacement outside any directory whose files are loaded
+together with the originals.

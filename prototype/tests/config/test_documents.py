@@ -1,0 +1,325 @@
+"""Exercise standalone configuration loading and editing."""
+
+from itertools import repeat
+from pathlib import Path
+
+import pytest
+
+from pwm.config.documents import ConfigFiles
+from pwm.config.models import Reward, RewardItem, Settings
+
+PARTS = [
+    "[server]\napi_port = 8080\n",
+    "[game]\nworld_energy = 10\n",
+    "[economy.shop.7] # training offer\nid = 2 # ore\nquantity = 1\nprice = 60\ncurrency = 3 # silver\n",
+    "[loot.1] # rabbit\nitems = [{id = 2, quantity = 1}] # ore\n",
+    "[craft.decompose.3] # scrap\nitems = [{id = 2, quantity = 2}] # ore\n",
+    "[events.4] # festival\nlimit = 3\n",
+]
+REWARDS = (
+    "[quests.916] # Horse Merchant\r\nchoice = 'choose_one'\r\n"
+    "[[quests.916.rewards]] # A\r\nroll = 'independent'\r\nitems = [\r\n"
+    + "".join(f"  {{ id = 9, quantity = 1, chance = 0.70 }}, # crystal {i}\r\n" for i in range(5))
+    + "]\r\n[[quests.916.rewards]] # B\r\nroll = 'one'\r\nitems = [{id = 10, quantity = 2}] # horse\r\n"
+)
+
+
+def write(path: Path, text: str):
+    """Write the exact fixture bytes.
+
+    Args:
+        path: Test document path.
+        text: Source TOML.
+
+    Returns:
+        The input path.
+    """
+    path.write_bytes(text.encode())
+    return path
+
+
+def test_arbitrary_partitions(tmp_path):
+    """Preserve values and update only the file owning the changed field.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    files = [write(tmp_path / f"part{i}.toml", body) for i, body in enumerate(PARTS)]
+    loaded = ConfigFiles.load(reversed(files))
+    merged = ConfigFiles.load([write(tmp_path / "combined.toml", "".join(PARTS))])
+    assert loaded.model == merged.model
+    extra = write(tmp_path / "other.toml", 'server.database = "demo.db" # SQLite\n')
+    loaded = ConfigFiles.load([extra, *files])
+    times = [path.stat().st_mtime_ns for path in files]
+    loaded.model.server.database = "new.db"
+    loaded.save()
+    assert extra.read_bytes() == b'server.database = "new.db" # SQLite\n'
+    assert times == [path.stat().st_mtime_ns for path in files]
+    assert ConfigFiles.load([*files, extra]).model == loaded.model
+
+
+@pytest.mark.parametrize("conflict", ["server.api_port=8080", "server.api_port.x=1", "server=1"])
+def test_conflicting_files(tmp_path, conflict):
+    """Reject duplicate leaves and table collisions with both sources.
+
+    Args:
+        tmp_path: Isolated test directory.
+        conflict: Conflicting TOML fragment.
+    """
+    a = write(tmp_path / "a.toml", PARTS[0])
+    b = write(tmp_path / "b.toml", conflict)
+    for paths in [[a, b], [b, a]]:
+        with pytest.raises(ValueError) as error:
+            ConfigFiles.load(paths)
+        assert all(word in str(error.value) for word in ("server", a.name, b.name))
+
+
+def test_edit_rewards(tmp_path):
+    """Keep repeated rows, line endings, formatting and comments on reorder.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = write(tmp_path / "rules.toml", REWARDS)
+    loaded = ConfigFiles.load([path])
+    loaded.save()
+    assert path.read_bytes() == REWARDS.encode()
+    rewards = loaded.model.quests[916].rewards
+    rewards[0].items[0].quantity = 3
+    loaded.save()
+    assert path.read_bytes() == REWARDS.replace("quantity = 1", "quantity = 3", 1).encode()
+    rewards.reverse()
+    loaded.save()
+    result = path.read_bytes()
+    assert result.index(b"# B") < result.index(b"# horse") < result.index(b"# A") < result.index(b"# crystal")
+    assert result.count(b"# crystal") == 5
+    assert ConfigFiles.load([path]).model == loaded.model
+
+
+def test_new_document(tmp_path):
+    """Generate an independent document from an in-memory model.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = tmp_path / "new.toml"
+    settings = Settings(loot={1: Reward(items=[RewardItem(id=4, quantity=1)])})
+    ConfigFiles.create(path, settings)
+    assert ConfigFiles.load([path]).model == settings
+    assert "[loot.1]" in path.read_text()
+
+
+@pytest.mark.parametrize("change", ["quantity = 0", "quantity = true", "quantity = '5'", "amount = 1"])
+def test_bad_row(tmp_path, change):
+    """Locate invalid rows without writing anything.
+
+    Args:
+        tmp_path: Isolated test directory.
+        change: Invalid field text.
+    """
+    source = REWARDS.replace("quantity = 1", change, 1)
+    path = write(tmp_path / "rules.toml", source)
+    with pytest.raises(ValueError) as error:
+        ConfigFiles.load([path])
+    assert "rules.toml" in str(error.value) and "items" in str(error.value)
+    assert path.read_bytes() == source.encode()
+
+
+def test_draws():
+    """Roll duplicate rewards independently before accumulating amounts."""
+    sure = RewardItem(id=8, quantity=5)
+    item = RewardItem(id=7, quantity=1, chance=0.25)
+    reward = Reward(items=[sure, *repeat(item, 5)])
+    assert reward.draw(iter([0.3, 0.2, 0.1, 0.4, 0.2]).__next__) == {8: 5, 7: 3}
+    reward = Reward(roll="one", items=[sure, item, RewardItem(id=4, quantity=1, chance=0.75)])
+    assert reward.draw(lambda: 0.25) == {8: 5, 4: 1}
+
+
+def test_catalog_labels_and_validation(tmp_path):
+    """Keep local ID labels optional and validate a catalog separately.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = tmp_path / "generated.toml"
+    row = RewardItem(id=4, quantity=1)
+    settings = Settings(loot={1: Reward(items=[row, row])})
+    files = ConfigFiles.create(path, settings, labels={"loot.1": "Rabbit", "item.4": "Ore"})
+    text = path.read_text()
+    assert "[loot.1] # Rabbit" in text
+    assert text.count("# Ore") == 2
+    files.model.check_items({4})
+    with pytest.raises(ValueError, match="loot.1.items.0.id"):
+        files.model.check_items({1})
+
+
+def test_inline_reorder(tmp_path):
+    """Move inline comments with duplicate item rows even after reordering.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = write(tmp_path / "rules.toml", REWARDS)
+    loaded = ConfigFiles.load([path])
+    items = loaded.model.quests[916].rewards[0].items
+    items.reverse()
+    items[0].quantity = 8
+    loaded.save()
+    assert b"quantity = 8, chance = 0.70 }, # crystal 4" in path.read_bytes()
+    assert path.read_bytes().index(b"# crystal 4") < path.read_bytes().index(b"# crystal 3")
+    assert ConfigFiles.load([path]).model == loaded.model
+
+
+def test_reject_stale_source(tmp_path):
+    """Do not overwrite an external edit or a second file in the same save.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    first = write(tmp_path / "first.toml", PARTS[0])
+    second = write(tmp_path / "second.toml", PARTS[1])
+    loaded = ConfigFiles.load([first, second])
+    loaded.model.server.api_port = 8081
+    write(second, "# edited")
+    with pytest.raises(ValueError, match="second.toml"):
+        loaded.save()
+    assert first.read_text() == PARTS[0]
+    assert second.read_text() == "# edited"
+
+
+def test_invalid_save(tmp_path):
+    """Validate a mutated list before writing any file.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = write(tmp_path / "rules.toml", REWARDS)
+    loaded = ConfigFiles.load([path])
+    loaded.model.quests[916].rewards[0].items.clear()
+    with pytest.raises(ValueError, match="items"):
+        loaded.save()
+    assert path.read_bytes() == REWARDS.encode()
+
+
+@pytest.mark.parametrize("chance", [-0.01, 1.01, True, float("nan")])
+def test_bad_chance(chance):
+    """Reject invalid probability values.
+
+    Args:
+        chance: Invalid draw probability.
+    """
+    with pytest.raises(ValueError, match="chance"):
+        RewardItem(id=7, quantity=1, chance=chance)
+
+
+def test_duplicate_array(tmp_path):
+    """Reject reward arrays spanning multiple sources.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    a = write(tmp_path / "left.toml", REWARDS)
+    b = write(tmp_path / "right.toml", "[[quests.916.rewards]]\nroll = 'independent'\n")
+    with pytest.raises(ValueError, match="quests.916.rewards"):
+        ConfigFiles.load([a, b])
+
+
+def test_ephemeral_ports(tmp_path):
+    """Match the CLI convention for automatic listener port allocation.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = write(tmp_path / "dynamic.toml", "[server]\napi_port=0\ncdn_port=0\ngame_port=0")
+    assert ConfigFiles.load([path]).model.server.api_port == 0
+
+
+def test_catalog_empty_table_and_key(tmp_path):
+    """Allow an empty table declaration alongside a child in another file.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    a = write(tmp_path / "empty.toml", "[server]\n")
+    b = write(tmp_path / "port.toml", PARTS[0])
+    for paths in [[a, b], [b, a]]:
+        files = ConfigFiles.load(paths)
+        assert files.model.server.api_port == 8080
+        files.save()
+    assert a.read_bytes() == b"[server]\n"
+
+
+def test_invalid_nested_type_reports_path(tmp_path):
+    """Name the source of an invalid nested value with split documents.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    a = write(tmp_path / "server.toml", PARTS[0])
+    b = write(tmp_path / "rules.toml", "[quests.9]\nrewards=true\n")
+    with pytest.raises(ValueError) as error:
+        ConfigFiles.load([a, b])
+    assert "rules.toml" in str(error.value)
+    assert "quests.9.rewards" in str(error.value)
+
+
+def test_save_missing_path(tmp_path):
+    """Reject additions without a destination and identify the new key.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = write(tmp_path / "source.toml", PARTS[0])
+    files = ConfigFiles.load([path])
+    files.model.server.game_port = 9000
+    with pytest.raises(ValueError, match="server.game_port"):
+        files.save()
+    assert path.read_text() == PARTS[0]
+
+
+def test_documented_configuration(tmp_path):
+    """Check all six documented sections together and individually.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    guide = (Path(__file__).parents[2] / "config" / "README.md").read_text(encoding="utf-8")
+    examples = [block.split("```", 1)[0] for block in guide.split("```toml\n")[1:]]
+    assert len(examples) == 6
+    parts = [write(tmp_path / f"part{i}.toml", example) for i, example in enumerate(examples)]
+    combined = write(tmp_path / "all.toml", "\n".join(examples))
+    settings = ConfigFiles.load(reversed(parts)).model
+    assert settings == ConfigFiles.load([combined]).model
+    settings.check_items({101, 102, 103})
+    fresh = ConfigFiles.create(tmp_path / "generated.toml", settings)
+    assert fresh.model == settings
+    assert fresh.model.server.api_port == 8060
+    assert fresh.model.economy.shop[1].quantity == 3
+    assert fresh.model.craft.decompose[8].items[0].quantity == 2
+    assert fresh.model.loot[7].draw(lambda: 0.1) == {101: 1, 102: 2}
+    assert fresh.model.events[9].limit == 1
+    assert fresh.model.quests[916].rewards[1].draw(lambda: 0.7) == {102: 2}
+
+
+def test_reorder_without_trailing_newline(tmp_path):
+    """Separate an unterminated final table when it moves up.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = write(tmp_path / "source.toml", REWARDS.rstrip())
+    files = ConfigFiles.load([path])
+    files.model.quests[916].rewards.reverse()
+    files.save()
+    assert ConfigFiles.load([path]).model == files.model
+
+
+def test_invalid_ingot_rate(tmp_path):
+    """Validate shared rates before starting either game subsystem.
+
+    Args:
+        tmp_path: Isolated test directory.
+    """
+    path = write(tmp_path / "rates.toml", "[economy]\nsilver_per_ingot=2147483648")
+    with pytest.raises(ValueError, match="silver_per_ingot"):
+        ConfigFiles.load([path])

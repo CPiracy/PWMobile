@@ -1,0 +1,298 @@
+"""Read and edit typed TOML documents without flattening their formatting."""
+
+from collections.abc import Iterable
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import tomlkit
+from pydantic import ValidationError
+from tomlkit.exceptions import TOMLKitError
+from tomlkit.items import AoT
+
+from pwm.config.models import Model, Settings
+
+
+def _leaves(data, prefix=()):
+    """Walk full key paths without splitting arrays across documents.
+
+    Args:
+        data: Nested TOML mapping.
+        prefix: Keys leading to this mapping.
+
+    Yields:
+        Full paths and leaf values, including explicitly empty tables.
+    """
+    for key, value in data.items():
+        path = (*prefix, str(key))
+        if isinstance(value, dict) and value:
+            yield from _leaves(value, path)
+        else:
+            yield path, value
+
+
+def _load(sources):
+    """Combine source documents and validate the resulting settings.
+
+    Args:
+        sources: UTF-8 bytes indexed by source path.
+
+    Returns:
+        The validated model and the source path for each editable leaf.
+
+    Raises:
+        ValueError: If parsing fails or definitions overlap.
+    """
+    merged, owners, sections = {}, {}, {}
+    for file, raw in sources.items():
+        try:
+            values = tomlkit.parse(raw.decode()).unwrap()
+        except (TOMLKitError, UnicodeError) as error:
+            raise ValueError(f"{file}: {error}") from error
+        for path, value in _leaves(values):
+            table = merged
+            for i, key in enumerate(path, 1):
+                prefix = path[:i]
+                last = i == len(path) and not isinstance(value, dict)
+                conflict = owners.get(prefix) or (sections.get(prefix) if last else None)
+                if conflict is not None:
+                    raise ValueError(f"Duplicate path {'.'.join(prefix)} in {conflict} and {file}")
+                if last:
+                    table[key] = value
+                    owners[path] = file
+                else:
+                    sections[prefix] = file
+                    table = table.setdefault(key, {})
+    try:
+        return Settings.model_validate(merged), owners
+    except ValidationError as error:
+        path = tuple(map(str, error.errors()[0]["loc"]))
+        file = next((owners[path[:i]] for i in range(len(path), 0, -1) if path[:i] in owners), sections.get(path))
+        raise ValueError(f"{file}: {error}") from error
+
+
+def _rows(value):
+    """Track model identity so reordered tables carry their comments.
+
+    Args:
+        value: Settings or one of its nested values.
+
+    Yields:
+        Each list's identity and original sequence of row objects.
+    """
+    if isinstance(value, Model):
+        value = dict(value)
+    if isinstance(value, list):
+        yield id(value), tuple(value)
+        for row in value:
+            yield from _rows(row)
+    elif isinstance(value, dict):
+        for child in value.values():
+            yield from _rows(child)
+
+
+def _reorder(node, order):
+    """Move rows with their trailing comments while keeping separators in place.
+
+    TOMLKit exposes comments attached to inline array entries only on its
+    formatting groups. Keep that dependency here and reparse before saving.
+
+    Args:
+        node: TOML array of tables or inline objects.
+        order: Original index of each row in the desired order.
+    """
+    values = [node[i] for i in order]
+    if isinstance(node, AoT):
+        for table in values[:-1]:
+            if not table.as_string().endswith("\n"):
+                table.add(tomlkit.ws(table.trivia.trail or "\n"))
+        node[:] = values
+        return
+    groups = [node._value[node._index_map[i]] for i in range(len(node))]
+    comments = [groups[i].comment for i in order]
+    for i, value in enumerate(values):
+        node[i] = value
+        groups[i].comment = comments[i]
+
+
+def _patch(node, current, rows):
+    """Apply edits only to changed source values.
+
+    Args:
+        node: Parsed TOML node.
+        current: Live model value.
+        rows: Original row identities.
+
+    Returns:
+        Updated TOML node or a replacement scalar.
+
+    Raises:
+        ValueError: If a structural edit has no unambiguous source.
+    """
+    if isinstance(current, list):
+        if len(current) != len(node):
+            raise ValueError("Editing the number of array entries requires creating a new document")
+        original = rows.get(id(current), ())
+        if original and any(a is not b for a, b in zip(original, current)):
+            indices = {id(row): i for i, row in enumerate(original)}
+            if set(indices) != {id(row) for row in current} or len(indices) != len(current):
+                raise ValueError("Cannot infer source comments for replaced rows")
+            order = [indices[id(row)] for row in current]
+            _reorder(node, order)
+        for i, row in enumerate(current):
+            _patch(node[i], row, rows)
+        return node
+    if isinstance(current, Model):
+        for key in node:
+            value = _patch(node[key], getattr(current, key), rows)
+            if value != node[key]:
+                node[key] = value
+        return node
+    return current
+
+
+def _lookup(model, path):
+    """Find a typed value for an existing dotted TOML path.
+
+    Args:
+        model: Root settings.
+        path: Sequence of TOML keys.
+
+    Returns:
+        The nested model, collection or scalar.
+    """
+    value = model
+    for key in path:
+        if isinstance(value, Model):
+            value = getattr(value, key)
+        else:
+            value = value[int(key) if key.isdecimal() else key]
+    return value
+
+
+def _document(data, labels, prefix=""):
+    """Build TOML tables and inline item arrays for a newly created document.
+
+    Args:
+        data: Serialized settings.
+        labels: Optional labels keyed by dotted numeric table path or item ID.
+        prefix: Parent table name.
+
+    Returns:
+        A new table with annotated rows and unquoted numeric keys.
+    """
+    result = tomlkit.table()
+    for key, value in data.items():
+        name = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict):
+            value = _document(value, labels, name)
+            if name in labels:
+                value.comment(labels[name])
+        elif key == "rewards":
+            groups = tomlkit.aot()
+            for group in value:
+                groups.append(_document(group, labels, name))
+            value = groups
+        elif key in ("items", "materials"):
+            rows = tomlkit.array()
+            for row in value:
+                entry = tomlkit.inline_table()
+                entry.update(row)
+                rows.add_line(entry, comment=labels.get(f"item.{row['id']}"))
+            rows.add_line(indent="")
+            value = rows
+        result[key] = value
+    return result
+
+
+class ConfigFiles:
+    """Keep local settings and their source documents together for editing."""
+
+    def __init__(self, sources: dict[Path, bytes]):
+        """Validate source documents and keep their original bytes.
+
+        Args:
+            sources: Documents indexed by file path.
+        """
+        self.model, self.owners = _load(sources)
+        self._sources = sources
+        self._rows = dict(_rows(self.model))
+
+    @classmethod
+    def load(cls, paths: Iterable[Path]):
+        """Read one or more files, independent of names and order.
+
+        Args:
+            paths: Configuration files.
+
+        Returns:
+            An editable configuration.
+
+        Raises:
+            ValueError: For invalid TOML, overlapping keys or invalid settings.
+        """
+        return cls({Path(path): Path(path).read_bytes() for path in paths})
+
+    @classmethod
+    def create(cls, path: Path, model: Settings, labels: dict[str, str] | None = None):
+        """Generate a new document, leaving any existing file intact.
+
+        Args:
+            path: Destination.
+            model: Desired settings.
+            labels: Optional table and item labels such as loot.1 and item.4.
+
+        Returns:
+            A configuration backed by the new file.
+        """
+        data = model.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+        if labels and any("\n" in label or "\r" in label for label in labels.values()):
+            raise ValueError("Comments must be a single line")
+        raw = _document(data, labels or {}).as_string().encode()
+        files = cls({path: raw})
+        if files.model != model:
+            raise ValueError("Generated TOML did not reproduce the settings")
+        with path.open("xb") as stream:
+            stream.write(raw)
+        return files
+
+    def save(self):
+        """Validate and stage all edits before replacing affected files.
+
+        Raises:
+            ValueError: For invalid models, edits without an owner or concurrent changes.
+        """
+        Settings.model_validate(self.model.model_dump(warnings=False))
+        docs = {file: tomlkit.parse(raw.decode()) for file, raw in self._sources.items()}
+        for path, file in self.owners.items():
+            parent = docs[file]
+            for part in path[:-1]:
+                parent = parent[part]
+            key = path[-1]
+            current = _lookup(self.model, path)
+            value = _patch(parent[key], current, self._rows)
+            if value != parent[key]:
+                parent[key] = value
+        rendered = {file: doc.as_string().encode() for file, doc in docs.items()}
+        parsed, _ = _load(rendered)
+        if parsed != self.model:
+            actual = dict(_leaves(parsed.model_dump(exclude_none=True)))
+            for path, value in _leaves(self.model.model_dump(exclude_none=True)):
+                if actual.get(path) != value:
+                    raise ValueError(f"No source file for {'.'.join(path)}")
+            raise ValueError("Configuration edits could not be preserved")
+        staged = {}
+        try:
+            for file, raw in rendered.items():
+                if file.read_bytes() != self._sources[file]:
+                    raise ValueError(f"File changed externally: {file}")
+                if raw != self._sources[file]:
+                    with NamedTemporaryFile(dir=file.parent, delete=False) as stream:
+                        staged[file] = Path(stream.name)
+                        stream.write(raw)
+            for file, temporary in staged.items():
+                temporary.replace(file)
+        finally:
+            for temporary in staged.values():
+                temporary.unlink(missing_ok=True)
+        self._sources = rendered
+        self._rows = dict(_rows(self.model))

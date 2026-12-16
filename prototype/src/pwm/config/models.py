@@ -1,0 +1,210 @@
+"""Typed server settings and additions to client-supplied game data."""
+
+from collections import Counter
+from collections.abc import Callable, Set
+from math import fsum
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, NonNegativeInt, PositiveInt, model_validator
+
+
+def _numeric_key(value):
+    """Convert canonical TOML numeric keys before strict integer validation.
+
+    Args:
+        value: Mapping key read from a table or supplied by Python.
+
+    Returns:
+        An integer for a canonical decimal key, otherwise the original value.
+    """
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and not value.startswith("0"):
+        return int(value)
+    return value
+
+
+Key = Annotated[PositiveInt, BeforeValidator(_numeric_key)]
+Port = Annotated[int, Field(ge=0, le=65535)]
+Probability = Annotated[float, Field(ge=0, le=1)]
+Name = Annotated[str, Field(min_length=1)]
+Delivery = Literal["bag", "mail", "bag_or_mail"]
+
+
+class Model(BaseModel):
+    """Reject implicit type changes, nonfinite numbers and unknown options."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False, validate_assignment=True)
+
+
+class Server(Model):
+    """Optional launch settings without runtime defaults."""
+
+    database: Name | None = None
+    api_port: Port | None = None
+    game_port: Port | None = None
+    cdn_port: Port | None = None
+    cdn_root: Name | None = None
+    allow_registration: bool | None = None
+
+
+class Game(Model):
+    """World rules independent of content records."""
+
+    day_start: Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
+    week_start: Annotated[int, Field(ge=1, le=7)] | None = None
+    world_energy: NonNegativeInt | None = None
+    private_energy: NonNegativeInt | None = None
+    invite_seconds: PositiveInt | None = None
+    breakthrough_bonus: Probability | None = None
+    discard: Literal["deny", "destroy", "drop"] | None = None
+    ground_seconds: PositiveInt | None = None
+    pickup_protection_seconds: NonNegativeInt | None = None
+
+
+class Item(Model):
+    """Reference to a stack in the selected item catalog."""
+
+    id: PositiveInt
+    quantity: PositiveInt
+
+
+class RewardItem(Item):
+    """One draw, guaranteed if no probability is given."""
+
+    chance: Probability | None = None
+
+
+class Reward(Model):
+    """Ordered draws for a single reward option."""
+
+    roll: Literal["one", "independent"] = "independent"
+    items: list[RewardItem] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_total(self):
+        """Check the mutually exclusive probability budget.
+
+        Returns:
+            The validated reward.
+
+        Raises:
+            ValueError: If the total exceeds one.
+        """
+        if self.roll == "one" and fsum(row.chance or 0 for row in self.items) > 1:
+            raise ValueError("Exclusive chances cannot exceed one")
+        return self
+
+    def draw(self, random: Callable[[], float]) -> dict[int, int]:
+        """Draw once per row or once per exclusive group.
+
+        Args:
+            random: Source of uniform samples in [0, 1).
+
+        Returns:
+            Quantities grouped by item after all draws. Any unused probability
+            leaves just the guaranteed items.
+        """
+        result = Counter()
+        pick = random() if self.roll == "one" and any(row.chance is not None for row in self.items) else None
+        threshold = 0.0
+        for row in self.items:
+            if row.chance is not None:
+                if self.roll == "independent":
+                    if random() >= row.chance:
+                        continue
+                else:
+                    threshold += row.chance
+                    if pick is None or pick >= threshold:
+                        continue
+                    pick = None
+            result[row.id] += row.quantity
+        return dict(result)
+
+
+class RewardOptions(Model):
+    """Ordered options; a single option needs no player input."""
+
+    choice: Literal["choose_one"] = "choose_one"
+    rewards: list[Reward] = Field(min_length=1)
+
+
+class Offer(Item):
+    """A server-defined shop offer, optionally limited by world day or week."""
+
+    currency: PositiveInt
+    price: PositiveInt
+    limit: PositiveInt | None = None
+    period: Literal["day", "week"] | None = None
+
+
+class Economy(Model):
+    """Server-defined offers, rates and delivery preferences."""
+
+    shop: dict[Key, Offer] = Field(default_factory=dict)
+    silver_per_ingot: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
+    auction_commission: Probability | None = None
+    stall_commission: Probability | None = None
+    delivery: dict[Literal["purchase", "craft", "auction", "reward", "event"], Delivery] = Field(default_factory=dict)
+
+
+class Craft(Model):
+    """Missing yields by recipe or decomposition rule ID."""
+
+    gather: dict[Key, Reward] = Field(default_factory=dict)
+    produce: dict[Key, Reward] = Field(default_factory=dict)
+    combine: dict[Key, Reward] = Field(default_factory=dict)
+    decompose: dict[Key, Reward] = Field(default_factory=dict)
+
+
+class Event(Model):
+    """Per-run exchange settings."""
+
+    start: Name | None = None
+    end: Name | None = None
+    limit: PositiveInt | None = None
+    materials: list[Item] = Field(default_factory=list)
+    rewards: list[Reward] = Field(default_factory=list)
+
+
+class Settings(Model):
+    """Combined local additions, independent of file layout and client catalogs."""
+
+    server: Server = Field(default_factory=Server)
+    game: Game = Field(default_factory=Game)
+    economy: Economy = Field(default_factory=Economy)
+    craft: Craft = Field(default_factory=Craft)
+    loot: dict[Key, Reward] = Field(default_factory=dict)
+    events: dict[Key, Event] = Field(default_factory=dict)
+    quests: dict[Key, RewardOptions] = Field(default_factory=dict)
+
+    def check_items(self, catalog: Set[int]):
+        """Check item references independently of TOML loading.
+
+        Args:
+            catalog: Known item identifiers for this client version.
+
+        Raises:
+            ValueError: If any referenced items are unknown.
+        """
+        missing = [f"{path}.id: {item.id}" for path, item in _items(self, "") if item.id not in catalog]
+        if missing:
+            raise ValueError("Unknown catalog items: " + ", ".join(missing))
+
+
+def _items(value, path):
+    """Walk item references while retaining their model path.
+
+    Args:
+        value: Model or collection to inspect.
+        path: Current key prefix.
+
+    Yields:
+        The fully qualified path and referenced item.
+    """
+    if isinstance(value, Item):
+        yield path, value
+        return
+    if isinstance(value, Model):
+        value = dict(value)
+    if isinstance(value, (list, dict)):
+        for key, child in enumerate(value) if isinstance(value, list) else value.items():
+            yield from _items(child, f"{path}.{key}" if path else str(key))

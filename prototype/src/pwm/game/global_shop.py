@@ -5,7 +5,7 @@ from math import dist
 from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import BACKPACK, Stack, add_items, load_bag, positive_item_integer
-from pwm.game.global_world_time import world_day
+from pwm.game.global_world_time import DAY_SECONDS, world_day, world_week_start
 from pwm.protocol.global_wire import scalar_fields
 
 SHOP_BUY = 12131
@@ -157,12 +157,14 @@ class Offer:
     item_id: int
     buy_currency: int
     buy_price: int
-    sell_currency: int
-    sell_price: int
+    sell_currency: int | None = None
+    sell_price: int | None = None
     min_level: int = 0
     profession: int = -1
     daily_limit: int | None = None
     daily_limit_scope: str = "role"
+    quantity: int = 1
+    period: str = "day"
 
 
 @dataclass(frozen=True)
@@ -214,7 +216,7 @@ class Shop:
             bag: Backpack profile for the purchased items.
             shop_id: Catalog identifier.
             offer_index: Index of the requested offer within its catalog.
-            count: Number of units requested.
+            count: Number of bundles requested.
             account_id: Authenticated account that owns the buyer.
             clock: Callable returning Unix time in seconds.
 
@@ -243,7 +245,9 @@ class Shop:
                 table, owner_column, owner_id = "global_shop_account_daily_purchases", "account_id", account_id
             else:
                 table, owner_column, owner_id = "global_shop_daily_purchases", "character_id", role_id
-            purchase_key = owner_id, shop_id, offer_index, world_day(clock())
+            now = clock()
+            day = world_week_start(now, date_key=True) // DAY_SECONDS if offer.period == "week" else world_day(now)
+            purchase_key = owner_id, shop_id, offer_index, day
             row = database.execute(
                 f"""
                 SELECT purchased FROM {table}
@@ -254,7 +258,7 @@ class Shop:
             purchased = (row[0] if row is not None else 0) + count
             if purchased > offer.daily_limit:
                 return None
-        slots = add_items(database, role_id, bag, offer.item_id, count)
+        slots = add_items(database, role_id, bag, offer.item_id, count * offer.quantity)
         if slots is None:
             return None
         save_wallet_balance(database, role_id, currency, balance)
@@ -269,7 +273,7 @@ class Shop:
                 (*purchase_key, purchased),
             )
             if saved.rowcount != 1:
-                raise IntegrityError("Could not save the daily shop purchase count")
+                raise IntegrityError("Could not save the shop purchase count")
         return Trade(slots, currency, balance)
 
     def sell(self, database, role_id, pack, guid):
@@ -376,8 +380,10 @@ class Shop:
         return Trade({slot: Stack(item_id, guid, bool(bound), quantity)}, currency, balance, {buyback_slot: None})
 
 
-def parse_shop(config, bag):
+def parse_shop(config, bag, *, offers=None):
     if config is None:
+        if offers:
+            raise ValueError("economy.shop requires a primary NPC shop profile")
         return None
     required = {"shop_id", "scene_class", "npc_data_id", "radius", "starting_balances", "offers"}
     if (
@@ -428,11 +434,16 @@ def parse_shop(config, bag):
     parsed_catalogs = {}
     for key, entries in {str(shop_id): config["offers"], **catalogs}.items():
         catalog = configured_id(key)
+        if catalog == shop_id and offers and entries == {}:
+            parsed_catalogs[catalog] = {}
+            continue
         parsed_catalogs[catalog] = parse_offers(entries, bag, balances)
         for offer in parsed_catalogs[catalog].values():
             price = offer.sell_currency, offer.sell_price
             if resale.setdefault(offer.item_id, price) != price:
                 raise ValueError("Conflicting resale price for one item")
+    if offers:
+        _add_offers(parsed_catalogs[shop_id], offers, bag, balances)
     return Shop(
         shop_id,
         config["scene_class"],
@@ -443,6 +454,28 @@ def parse_shop(config, bag):
         resale,
         buyback,
     )
+
+
+def _add_offers(catalog, offers, bag, balances):
+    """Fill unused primary vendor slots without implying any resale price."""
+    items = {offer.item_id for offer in catalog.values()}
+    for index, row in offers.items():
+        path = f"economy.shop.{index}"
+        if index in catalog or row.id in items:
+            raise ValueError(f"{path} conflicts with a primary shop slot or item")
+        if str(index) not in OFFER_INDICES or row.id not in bag.items or row.currency not in balances:
+            raise ValueError(f"{path} has an unavailable slot, item or currency")
+        if not all(positive_item_integer(n) for n in (row.price, row.quantity, row.limit or 1)):
+            raise ValueError(f"{path} price, quantity or limit exceeds the shop range")
+        catalog[index] = Offer(
+            row.id,
+            row.currency,
+            row.price,
+            quantity=row.quantity,
+            daily_limit=row.limit,
+            period=row.period or "day",
+        )
+        items.add(row.id)
 
 
 def configured_id(value):

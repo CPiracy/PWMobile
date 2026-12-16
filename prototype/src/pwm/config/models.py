@@ -17,12 +17,13 @@ def _numeric_key(value):
     Returns:
         An integer for a canonical decimal key, otherwise the original value.
     """
-    if isinstance(value, str) and value.isascii() and value.isdecimal() and not value.startswith("0"):
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and (value == "0" or not value.startswith("0")):
         return int(value)
     return value
 
 
 Key = Annotated[PositiveInt, BeforeValidator(_numeric_key)]
+ShopIndex = Annotated[NonNegativeInt, BeforeValidator(_numeric_key)]
 Port = Annotated[int, Field(ge=0, le=65535)]
 Probability = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, Field(min_length=1)]
@@ -130,16 +131,23 @@ class RewardOptions(Model):
 class Offer(Item):
     """A server-defined shop offer, optionally limited by world day or week."""
 
-    currency: PositiveInt
+    currency: NonNegativeInt
     price: PositiveInt
     limit: PositiveInt | None = None
     period: Literal["day", "week"] | None = None
+
+    @model_validator(mode="after")
+    def check_period(self):
+        """Require a purchase limit for any explicit reset period."""
+        if self.period is not None and self.limit is None:
+            raise ValueError("Shop period requires a limit")
+        return self
 
 
 class Economy(Model):
     """Server-defined offers, rates and delivery preferences."""
 
-    shop: dict[Key, Offer] = Field(default_factory=dict)
+    shop: dict[ShopIndex, Offer] = Field(default_factory=dict)
     silver_per_ingot: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
     auction_commission: Probability | None = None
     stall_commission: Probability | None = None

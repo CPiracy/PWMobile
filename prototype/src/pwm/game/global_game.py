@@ -12714,7 +12714,7 @@ class GlobalGameServer(ThreadingTCPServer):
         bag_items = self.bag.items if self.bag is not None else {}
         if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
-        self.shop = parse_shop(shop, self.bag)
+        self.shop = parse_shop(shop, self.bag, offers=world.settings.economy.shop)
         self.common_limit_shop = limited_shop.parse_common_limit_shop(common_limit_shop, self.bag)
         self.limit_shop = global_limit_shop.parse_limit_shop(limit_shop, self.bag)
         self.mall = parse_mall(mall, self.bag)

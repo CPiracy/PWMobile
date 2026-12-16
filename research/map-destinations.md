@@ -423,3 +423,26 @@ ASTC 3715 пункт **Monster → Void Spirit (Lv.29)** запустил мар
 python3 experiments/inspect_map_destinations.py --apk /path/to/Global.apk --dump /path/to/il2cpp-dump \
   --profile /path/to/ASTC --scene-inventory /path/to/scene-classes.jsonl --out /path/to/map-destinations
 ```
+
+### Explore с одним ключом в APK
+
+16 декабря 2026 года, [#15](https://github.com/CPiracy/PWMobile/issues/15).
+Лабораторный Global 1.799.0, JD, EN, ASTC 3715, Android 14 на RTX,
+SwiftShader, сервер 54dcd2da. Клиент создал Blademaster в городе.
+Для повторного входа на копии мира задали уровень 179, доступ к функции
+245 и один привязанный Abyssal Key 2111. В профиле была одна стартовая
+сцена 3501 с ключом, временем закрытия и возвратом в 6.
+
+1. В сумке нажали Use и выбрали Floor 1. [Explore показал 1/1](screenshots/abyssal-1216/floor-1.png).
+2. В 04:28:25 МСК нажатие Explore запустило переход 6/1 → 3501/1.
+   В 04:28:34 клиент подтвердил [вход на этаж](screenshots/abyssal-1216/floor-clear.png).
+   Персонаж стоял на поверхности POLE в точке (348.06, 284.69, 282.15).
+   [Ячейка ключа освободилась](screenshots/abyssal-1216/bag-after.png).
+   Из четырёх стопок осталось три. Обе книги и пилюли сохранились.
+3. [Leave и Confirm](screenshots/abyssal-1216/leave-3501.png) запустили возврат
+   в 04:29:20. В 04:29:27 клиент подтвердил [город 6/1](screenshots/abyssal-1216/city-after.png)
+   в точке (186.93, 300.01, 182.04). На кадре города видны чёрные участки
+   грунта. Для приёмки рендерера этот кадр не использовали.
+
+Доказан первый вход с заранее выбранной опорой. Выбор опоры сервером
+оригинала, фазы 10606 и стоимость повторного входа пока неизвестны.

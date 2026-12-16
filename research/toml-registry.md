@@ -39,6 +39,30 @@
 лимита хранится в состоянии персонажа. Согласованные значения и отложенные
 функции перечислены в [реестре поведения](server-behavior-decisions.md).
 
+## Переход со старых параметров запуска
+
+17 декабря 2026 года. В таблице по одному разу перечислены все 87 параметров [загрузчика мира](../prototype/src/pwm/config/world.py). Указан путь переноса каждого профиля. Фактические возможности этой версии и примеры приведены в [инструкции](../prototype/config/README.md).
+
+В новой команде параметры мира идут после `--`. Четыре параметра первой строки замените внешними параметрами `pwm` или ключами `server`. Значения, переданные явно в командной строке, имеют приоритет. Относительные пути в TOML считаются от каталога файла с ключом. Профили сценариев сохраняют прежние пути относительно рабочего каталога.
+
+| Назначение | Параметры прежнего запуска | Решение |
+| --- | --- | --- |
+| Запуск | `--state`, `--port`, `--allow-registration`, `--game-port` | В `pwm` им соответствуют `--database`, `--api-port`, `--allow-registration`, `--game-port` и одноимённые поля `server` с подчёркиваниями. Путь и порт CDN задаёт сам `pwm`. |
+| Локальные данные | `--accounts-file`, `--tls-cert`, `--tls-key` | Учётные данные и закрытый ключ остаются вне пользовательских TOML и Git. Сертификат передают вместе с ключом. |
+| Данные клиента | `--game-bag-data`, `--game-mount-skins`, `--game-knapsack-catalog`, `--game-send-mask-file`, `--game-schemas` | Ссылки на локальные таблицы, экспорт внешности, каталог, маску и восстановленные описания сообщений. Содержимое не переносить. |
+| Мир | `--game-world-id`, `--game-scene`, `--game-extra-scene`, `--game-home-scene`, `--game-scene-players`, `--plot-presence`, `--game-homestead-map`, `--game-airbus` | ID мира, сцены, видимость и маршруты остаются входами сценария. Не копировать геометрию в `game`. |
+| Общение | `--game-bigworld-chat`, `--game-world-chat-cooldown`, `--game-voice-input`, `--game-nearby-chat-radius`, `--game-guild-horn`, `--game-guild-horn-item-id`, `--game-loudspeaker-item-id` | Кандидаты для `game`. Интервал отправки, радиус и расход предмета отличаются от стоимости в энергии. |
+| Социальные связи | `--party-follow`, `--partnership-proposal-seconds`, `--game-partnership-share`, `--game-partnership-snapshots`, `--game-guild-alliance-accept`, `--game-guild-alliance-propose`, `--game-league-rankings` | Правила взаимодействия относятся к `game`. Снимки отношений и демонстрационные переключатели остаются в сценарии. |
+| Развитие | `--game-progression`, `--game-level-gate`, `--game-starting-stats`, `--game-title-luck-bonuses`, `--game-practice`, `--game-cultivation`, `--game-meridians`, `--game-sacred-books`, `--game-sacred-book-first-slot-level`, `--game-constellation`, `--game-starplate`, `--game-card-formations`, `--game-fate-charms`, `--game-fate-presets`, `--game-fate-min-level`, `--game-home-min-level`, `--game-guild-training` | Для `game` рассматривать лишь недостающие условия и пороги. Не заменять таблицы клиента подготовленными наборами персонажа. |
+| Задания | `--story-timing`, `--game-quest`, `--game-mount-spirit-mission`, `--game-eidolon-missions` | Сценарии и проверки переходов. Раздел `quests` зарезервирован, цепочки из клиента не дублировать. |
+| Бой и добыча | `--game-combat` | Параметры боя остаются в профиле. `loot` дополняет добычу цели без второго источника выдачи. |
+| Инвентарь | `--game-bag`, `--game-account-storage-slots`, `--game-depot-slots`, `--game-guild-storage-slots` | Вместимость относится к `game`. Начальное наполнение и подготовленные выдачи остаются в профилях. |
+| Производство | `--game-craft`, `--game-item-combine`, `--game-talismans`, `--game-artifacts` | `craft` дополняет недостающий результат производства и объединения. Профили артефактов и талисманов остаются отдельными. |
+| Магазины | `--game-shop`, `--game-mall`, `--game-limit-shop`, `--game-common-limit-shop`, `--game-token-shop` | `economy` поддерживает предложения NPC. Остальные витрины по-прежнему читают свои профили. |
+| Расчёты и доставка | `--game-currency-exchange`, `--game-market`, `--game-auction`, `--game-mail` | Курс и сбор лавки можно вынести в `economy`. Готовые лоты и письма относятся к тестовым данным. |
+| События | `--partnership-appointment`, `--round-seasons`, `--game-daily-sign-in`, `--game-daily-sign-in-calendar`, `--game-activeness`, `--game-new-server-gift`, `--game-tournament-lottery`, `--game-exchange` | `events` поддерживает периоды и лимиты обмена. Профили календарей, подарков и турниров сохраняют собственные правила. |
+| Тестовая экономика | `--game-recharge-catalog`, `--game-test-recharges`, `--game-vouchers`, `--game-test-bid-credits`, `--game-test-guild-auction`, `--game-test-guild-auction-membership-24h` | Оставить в тестовых сценариях. Не включать начисления при обычном запуске. |
+
 ## Обозначения
 
 - **Нужно** — есть серверное правило, без которого действие нельзя завершить.

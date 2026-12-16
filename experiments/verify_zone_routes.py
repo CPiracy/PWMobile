@@ -6,6 +6,7 @@ import json
 import sys
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
@@ -191,24 +192,33 @@ class ZoneReplay(unittest.TestCase):
             with self.abyssal_events.open(encoding="utf-8-sig", newline="") as stream:
                 events = abyssal_examples(csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE), events)
         city, entries = self.route_inputs(events)
+        rooms = {}
         for scene_id, (x, _, z) in sorted(entries.items()):
             layers = grid.surfaces_at(x, z)
             self.assertEqual(len(layers), 2 if scene_id in (3501, 3502) else 1)
-            for y in layers:
-                with self.subTest(scene=scene_id, layer=y):
-                    zone = Scene(scene_id, (x, y, z), ground=grid, require_ground_contact=True,
-                                 exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14),
-                                 abyssal_start=True, copy_deadline=1100, abyssal_ticket_item=2111,
-                                 abyssal_event_id=events[scene_id])
-                    self.database = self.directory / f"zone-{scene_id}-{y}.sqlite3"
-                    self.replay(zone, city)
+            rooms[scene_id] = [
+                Scene(scene_id, (x, y, z), ground=grid, require_ground_contact=True,
+                      exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14),
+                      abyssal_start=True, copy_deadline=1100, abyssal_ticket_item=2111,
+                      abyssal_event_id=events[scene_id])
+                for y in layers
+            ]
+        self.assertEqual(rooms.keys(), events.keys())
+        for scene_id, variants in rooms.items():
+            others = tuple(layers[0] for key, layers in rooms.items() if key != scene_id)
+            selected = replace(city, abyssal_start_scene=scene_id)
+            for zone in variants:
+                with self.subTest(scene=scene_id, layer=zone.spawn[1]):
+                    self.database = self.directory / f"zone-{scene_id}-{zone.spawn[1]}.sqlite3"
+                    self.replay(zone, selected, others)
 
-    def replay(self, zone, city):
+    def replay(self, zone, city, others=()):
         """Walk and restore the specified diagnostic layer before returning to the city.
 
         Args:
             zone: Assigned room with a ground grid and environment.
             city: Registered return destination.
+            others: Concurrently available rooms that should remain unused.
         """
         point = zone.spawn
         role = None
@@ -218,7 +228,7 @@ class ZoneReplay(unittest.TestCase):
         config = {587: 0, 1911: 1, 1912: key} if key else None
         for expected in (zone, zone, city):
             with self.serve(
-                city, extra_scenes=(zone,), starting_stats=fixture.LAB_STARTING_STATS, bag=bag,
+                city, extra_scenes=(*others, zone), starting_stats=fixture.LAB_STARTING_STATS, bag=bag,
             ) as (web, game):
                 web.clock = lambda: 1000
                 with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:

@@ -1,6 +1,7 @@
 """Read and edit typed TOML documents without flattening their formatting."""
 
 from collections.abc import Iterable
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -47,7 +48,7 @@ def _load(sources):
         try:
             values = tomlkit.parse(raw.decode()).unwrap()
         except (TOMLKitError, UnicodeError) as error:
-            raise ValueError(f"{file}: {error}") from error
+            raise ValueError(f"{file.name}: {file}: {error}") from error
         for path, value in _leaves(values):
             table = merged
             for i, key in enumerate(path, 1):
@@ -55,7 +56,7 @@ def _load(sources):
                 last = i == len(path) and not isinstance(value, dict)
                 conflict = owners.get(prefix) or (sections.get(prefix) if last else None)
                 if conflict is not None:
-                    raise ValueError(f"Duplicate path {'.'.join(prefix)} in {conflict} and {file}")
+                    raise ValueError(f"{file.name}: Duplicate path {'.'.join(prefix)} in {conflict} and {file}")
                 if last:
                     table[key] = value
                     owners[path] = file
@@ -65,29 +66,36 @@ def _load(sources):
     try:
         return Settings.model_validate(merged), owners
     except ValidationError as error:
-        path = tuple(map(str, error.errors()[0]["loc"]))
-        file = next((owners[path[:i]] for i in range(len(path), 0, -1) if path[:i] in owners), sections.get(path))
-        raise ValueError(f"{file}: {error}") from error
+        problems = []
+        for detail in error.errors():
+            path = tuple(map(str, detail["loc"]))
+            prefix = path
+            while prefix and prefix not in owners and prefix not in sections:
+                prefix = prefix[:-1]
+            file = owners.get(prefix) or sections.get(prefix) or next(iter(sources))
+            problems.append(f"{file.name}: {file}: {'.'.join(path)}: {detail['msg']}")
+        raise ValueError("\n".join(problems)) from error
 
 
-def _rows(value):
+def _rows(value, path=()):
     """Track model identity so reordered tables carry their comments.
 
     Args:
         value: Settings or one of its nested values.
+        path: Field names and enclosing row identities.
 
     Yields:
-        Each list's identity and original sequence of row objects.
+        Each list's source path and original sequence of row objects.
     """
     if isinstance(value, Model):
         value = dict(value)
     if isinstance(value, list):
-        yield id(value), tuple(value)
+        yield path, tuple(value)
         for row in value:
-            yield from _rows(row)
+            yield from _rows(row, (*path, id(row)))
     elif isinstance(value, dict):
-        for child in value.values():
-            yield from _rows(child)
+        for key, child in value.items():
+            yield from _rows(child, (*path, str(key)))
 
 
 def _reorder(node, order):
@@ -114,13 +122,14 @@ def _reorder(node, order):
         groups[i].comment = comments[i]
 
 
-def _patch(node, current, rows):
+def _patch(node, current, rows, path):
     """Apply edits only to changed source values.
 
     Args:
         node: Parsed TOML node.
         current: Live model value.
         rows: Original row identities.
+        path: Field names and enclosing row identities.
 
     Returns:
         Updated TOML node or a replacement scalar.
@@ -128,10 +137,12 @@ def _patch(node, current, rows):
     Raises:
         ValueError: If a structural edit has no unambiguous source.
     """
+    if current is None:
+        raise ValueError("Removing an existing value requires creating a new document")
     if isinstance(current, list):
         if len(current) != len(node):
             raise ValueError("Editing the number of array entries requires creating a new document")
-        original = rows.get(id(current), ())
+        original = rows[path]
         if original and any(a is not b for a, b in zip(original, current)):
             indices = {id(row): i for i, row in enumerate(original)}
             if set(indices) != {id(row) for row in current} or len(indices) != len(current):
@@ -139,11 +150,11 @@ def _patch(node, current, rows):
             order = [indices[id(row)] for row in current]
             _reorder(node, order)
         for i, row in enumerate(current):
-            _patch(node[i], row, rows)
+            _patch(node[i], row, rows, (*path, id(row)))
         return node
     if isinstance(current, Model):
         for key in node:
-            value = _patch(node[key], getattr(current, key), rows)
+            value = _patch(node[key], getattr(current, key), rows, (*path, key))
             if value != node[key]:
                 node[key] = value
         return node
@@ -202,6 +213,22 @@ def _document(data, labels, prefix=""):
             value = rows
         result[key] = value
     return result
+
+
+def _stage(file, raw, cleanup):
+    """Prepare a replacement on the same filesystem and clean up even on a write failure."""
+    with NamedTemporaryFile(dir=file.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        cleanup.callback(temporary.unlink, missing_ok=True)
+        stream.write(raw)
+    return temporary
+
+
+def _replace(file, expected, replacement):
+    """Replace only the expected version, including during rollback."""
+    if file.read_bytes() != expected:
+        raise ValueError(f"{file.name}: File changed externally: {file}")
+    replacement.replace(file)
 
 
 class ConfigFiles:
@@ -268,8 +295,13 @@ class ConfigFiles:
             for part in path[:-1]:
                 parent = parent[part]
             key = path[-1]
-            current = _lookup(self.model, path)
-            value = _patch(parent[key], current, self._rows)
+            try:
+                current = _lookup(self.model, path)
+                value = _patch(parent[key], current, self._rows, path)
+            except KeyError as error:
+                raise ValueError(f"{file.name}: {file}: {'.'.join(path)} was removed") from error
+            except ValueError as error:
+                raise ValueError(f"{file.name}: {file}: {'.'.join(path)}: {error}") from error
             if value != parent[key]:
                 parent[key] = value
         rendered = {file: doc.as_string().encode() for file, doc in docs.items()}
@@ -280,19 +312,17 @@ class ConfigFiles:
                 if actual.get(path) != value:
                     raise ValueError(f"No source file for {'.'.join(path)}")
             raise ValueError("Configuration edits could not be preserved")
-        staged = {}
-        try:
+        with ExitStack() as cleanup, ExitStack() as rollback:
+            staged = {}
             for file, raw in rendered.items():
-                if file.read_bytes() != self._sources[file]:
-                    raise ValueError(f"File changed externally: {file}")
-                if raw != self._sources[file]:
-                    with NamedTemporaryFile(dir=file.parent, delete=False) as stream:
-                        staged[file] = Path(stream.name)
-                        stream.write(raw)
-            for file, temporary in staged.items():
-                temporary.replace(file)
-        finally:
-            for temporary in staged.values():
-                temporary.unlink(missing_ok=True)
+                original = self._sources[file]
+                if file.read_bytes() != original:
+                    raise ValueError(f"{file.name}: File changed externally: {file}")
+                if raw != original:
+                    staged[file] = _stage(file, raw, cleanup), _stage(file, original, cleanup)
+            for file, (temporary, backup) in staged.items():
+                _replace(file, self._sources[file], temporary)
+                rollback.callback(_replace, file, rendered[file], backup)
+            rollback.pop_all()
         self._sources = rendered
         self._rows = dict(_rows(self.model))

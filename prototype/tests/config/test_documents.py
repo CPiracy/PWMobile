@@ -323,3 +323,79 @@ def test_invalid_ingot_rate(tmp_path):
     path = write(tmp_path / "rates.toml", "[economy]\nsilver_per_ingot=2147483648")
     with pytest.raises(ValueError, match="silver_per_ingot"):
         ConfigFiles.load([path])
+
+
+def test_replace_list_keeps_duplicate_row_labels(tmp_path):
+    """Replacing the list object should preserve the origins of each reused row."""
+    path = write(tmp_path / "offers.toml", REWARDS)
+    files = ConfigFiles.load([path])
+    quest = files.model.quests[916]
+    quest.rewards = quest.rewards[::-1]
+    reward = quest.rewards[1]
+    reward.items = reward.items[::-1]
+    reward.items[0].quantity = 3
+    files.save()
+    result = path.read_bytes()
+    assert result.index(b"# B") < result.index(b"# horse") < result.index(b"# A")
+    assert result.index(b"# crystal 4") < result.index(b"# crystal 0")
+    assert b"quantity = 3, chance = 0.70 }, # crystal 4" in result
+    assert ConfigFiles.load([path]).model == files.model
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        ("[economy.shop.2]\nid=4", "economy.shop.2.quantity"),
+        ("[economy.shop.03]\nid=4", "economy.shop.03"),
+        ("[game]\nunsupported=true", "game.unsupported"),
+        ("[server", "bad.toml"),
+    ],
+)
+def test_diagnostics_start_with_filename(tmp_path, text, key):
+    """Keep the filename intact when the CLI wraps a long path."""
+    path = write(tmp_path / "bad.toml", text)
+    other = write(tmp_path / "separate.toml", PARTS[0])
+    with pytest.raises(ValueError) as error:
+        ConfigFiles.load([path, other])
+    message = str(error.value)
+    assert message.startswith("bad.toml:") and str(path) in message and key in message
+
+
+@pytest.mark.parametrize("key", ["server.api_port", "economy.shop.7"])
+def test_removed_value_reports_its_source(tmp_path, key):
+    """Refuse deletions without exposing internal mapping or conversion errors."""
+    text = PARTS[0] + PARTS[2]
+    path = write(tmp_path / "local.toml", text)
+    files = ConfigFiles.load([path])
+    if key == "server.api_port":
+        files.model.server.api_port = None
+    else:
+        del files.model.economy.shop[7]
+    with pytest.raises(ValueError) as error:
+        files.save()
+    assert key in str(error.value) and path.name in str(error.value)
+    assert path.read_bytes() == text.encode()
+
+
+def test_failed_second_replace_restores_first_file(tmp_path, monkeypatch):
+    """Preserve both documents and allow retry after a transient lock."""
+    first = write(tmp_path / "first.toml", PARTS[0])
+    second = write(tmp_path / "second.toml", PARTS[1])
+    files = ConfigFiles.load([first, second])
+    files.model.server.api_port = 8081
+    files.model.game.world_energy = 20
+    replace = Path.replace
+
+    def locked(source, destination):
+        if destination == second:
+            raise PermissionError("locked")
+        return replace(source, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", locked)
+        with pytest.raises(PermissionError, match="locked"):
+            files.save()
+    assert [file.read_bytes() for file in (first, second)] == [part.encode() for part in PARTS[:2]]
+    assert set(tmp_path.iterdir()) == {first, second}
+    files.save()
+    assert ConfigFiles.load([first, second]).model == files.model

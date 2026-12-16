@@ -342,9 +342,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             if claim and self.read_body() is None:
                 return
             try:
-                with closing(self.server.connect()) as database, database:
+                with self.server.transaction(write=claim) as database:
                     if claim:
-                        database.execute("BEGIN IMMEDIATE")
                         result = campaign.claim_public_parcel(database, account.id, parcel_id)
                     else:
                         result = campaign.enter_public_parcel(database, account.id, parcel_id)
@@ -1159,7 +1158,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             if self.path == "/world/party":
                 result = self.party_state(account)
             elif self.path == "/world/trades":
-                with closing(self.server.connect()) as database:
+                with self.server.transaction() as database:
                     self.owned_character(database, account, account.character_id)
                     result = {"trades": trade.snapshot(database, account.character_id, int(self.server.clock()))}
             else:
@@ -1189,7 +1188,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 locale = account.locale
                 practice_pet = None
                 if self.path == "/world/state" and campaign.CONTENT.get("practice_pet_skill_books"):
-                    with closing(self.server.connect()) as database:
+                    with self.server.transaction() as database:
                         practice_pet = campaign.practice_pet_skill_view(database, account.character_id)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
@@ -1486,7 +1485,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                         history.append((player, audience, message))
                         result = {"message": message}
                     else:
-                        with closing(self.server.connect()) as database:
+                        with self.server.transaction() as database:
                             blocked = friends.blocked_chat_sender_ids(database, player.role["id"])
                         result = {
                             "messages": [
@@ -1562,10 +1561,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             if update and body is None:
                 return
             try:
-                with self.server.team_lock, closing(self.server.connect()) as database:
+                with self.server.team_lock:
                     queue = self.server.matchmaking_queue
-                    with database:
-                        database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
+                    with self.server.transaction(write=update) as database:
                         self.owned_character(database, account, character_id)
                         now = int(self.server.clock())
                         if update:
@@ -1661,9 +1659,8 @@ class WorldHandler(BaseHTTPRequestHandler):
         """
         character_id = account.character_id
         action = body.get("action") if body is not None else None
-        with self.server.team_lock, closing(self.server.connect()) as database:
-            with database:
-                database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
+        with self.server.team_lock:
+            with self.server.transaction(write=body is not None) as database:
                 now = int(self.server.clock())
                 self.owned_character(database, account, character_id)
                 if action == "rally":
@@ -1837,7 +1834,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                         history.append((scope, message))
                         result = {"message": message}
                     else:
-                        with closing(self.server.connect()) as database:
+                        with self.server.transaction() as database:
                             blocked = friends.blocked_chat_sender_ids(database, account.character_id)
                         result = {
                             "messages": [

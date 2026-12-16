@@ -3,6 +3,7 @@
 import json
 import re
 import secrets
+import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import IntegrityError
@@ -16,7 +17,7 @@ from pwm.game.local_party import members as party_members
 from pwm.game.local_party import party_for, rally_location, validate_matchmaking_profiles
 from pwm.game.local_rules import RuleError, require
 
-CONTENT = json.loads(Path(__file__).with_name("lab_campaign.json").read_text(encoding="utf-8"))
+CONTENT = tomllib.loads(Path(__file__).with_name("lab_campaign.toml").read_text(encoding="utf-8"))
 REVISION = CONTENT["revision"]
 GUIDE_ID = "lab-guide"
 INTRO_QUEST_ID = "lab-meet-guide"

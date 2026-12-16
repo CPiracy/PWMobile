@@ -1,0 +1,517 @@
+revision = "lab-3"
+public_parcels = ["lab-public-parcel"]
+chat_emotes = ["acknowledge", "celebrate"]
+companion_skill_slot = "fieldcraft"
+guild_storage_item = "tonic"
+guild_training_cost = 4
+
+[daily_reward]
+id = "daily-supplies"
+item = "tonic"
+quantity = 1
+
+[activeness.goals]
+visit = "lab-field"
+gather = "reed-bank"
+
+[activeness.rewards.field-supplies]
+required_points = 1
+item = "tonic"
+quantity = 1
+
+[activeness.rewards.field-bundle]
+required_points = 2
+item = "fiber"
+quantity = 1
+
+[event_reward]
+quest = "station-log"
+
+[event_reward.choices]
+tonic = 1
+fiber = 1
+
+[event_rewards.weekly-survey]
+reed = 2
+tonic = 3
+
+[station_exchange]
+npc = "lab-guide"
+coins_per_credit = 4
+fee = 1
+max_credits = 2
+
+[merchant_offer]
+id = "morning-tonic"
+npc = "field-merchant"
+item = "tonic"
+price = 2
+
+[merchant_offer.window]
+start_utc_second = 33000
+duration_seconds = 420
+
+[achievement]
+id = "guide-and-field"
+quests = ["lab-meet-guide", "field-study"]
+item = "tonic"
+quantity = 1
+
+[companion]
+id = "field-scout"
+name = "Field Scout"
+requires = "lab-meet-guide"
+
+[chat_frames.guide-service]
+requires = "lab-meet-guide"
+
+[companion_training]
+material = "fiber"
+quantity = 1
+max_rank = 2
+gather_reach_bonus_per_rank = 1
+
+[costume_dye]
+item = "survey-coat"
+consumable = "clothing-dye"
+colors = ["indigo", "ochre"]
+
+[guild_training_rank_two]
+hall_ids = []
+cost = 2
+
+[guild_training_directions]
+endurance = "max_energy"
+vitality = "max_health"
+
+[scenes.lab-entry]
+size = [8, 6]
+allow_flight = true
+walls = [[1, 1]]
+
+[scenes.lab-entry.npcs]
+lab-guide = [2, 0]
+
+[scenes.lab-entry.portals.field-path]
+at = [4, 0]
+scene = "lab-field"
+arrival = [0, 0]
+
+[scenes.lab-entry.portals.study-gate]
+at = [0, 3]
+scene = "lab-vault"
+arrival = [0, 0]
+quest = "vault-trial"
+
+[scenes.lab-entry.portals.annex-gate]
+at = [0, 5]
+scene = "lab-annex"
+arrival = [0, 0]
+quest = "lab-meet-guide"
+
+[scenes.lab-field]
+size = [9, 6]
+allow_flight = true
+walls = [[3, 1]]
+
+[scenes.lab-field.npcs]
+field-merchant = [0, 1]
+trail-keeper = [0, 0]
+
+[scenes.lab-field.dialogues.trail-keeper]
+start = "welcome"
+
+[scenes.lab-field.dialogues.trail-keeper.nodes.welcome]
+text = "The marker posts lead through the meadow."
+
+[scenes.lab-field.dialogues.trail-keeper.nodes.welcome.locales.RU]
+text = "Столбики подскажут дорогу через луг."
+
+[scenes.lab-field.dialogues.trail-keeper.nodes.welcome.locales.RU.choices]
+route = "Узнать дорогу"
+leave = "Уйти"
+
+[[scenes.lab-field.dialogues.trail-keeper.nodes.welcome.choices]]
+id = "route"
+label = "Ask about the route"
+next = "route"
+
+[[scenes.lab-field.dialogues.trail-keeper.nodes.welcome.choices]]
+id = "leave"
+label = "Leave"
+
+[scenes.lab-field.dialogues.trail-keeper.nodes.route]
+text = "I have a note with the quiet route back."
+
+[scenes.lab-field.dialogues.trail-keeper.nodes.route.locales.RU]
+text = "В записке я отметил тихую тропу обратно."
+
+[scenes.lab-field.dialogues.trail-keeper.nodes.route.locales.RU.choices]
+take-note = "Взять записку о тропе"
+leave = "Уйти"
+
+[[scenes.lab-field.dialogues.trail-keeper.nodes.route.choices]]
+id = "take-note"
+label = "Take the route note"
+item = "trail-note"
+
+[[scenes.lab-field.dialogues.trail-keeper.nodes.route.choices]]
+id = "leave"
+label = "Leave"
+
+[scenes.lab-field.nodes.reed-bank]
+at = [2, 0]
+item = "reed"
+
+[scenes.lab-field.monsters.field-mote]
+at = [4, 0]
+health = 6
+damage = 2
+xp = 3
+item = "fiber"
+respawn_seconds = 8
+
+[scenes.lab-field.portals.entry-path]
+at = [0, 0]
+scene = "lab-entry"
+arrival = [4, 0]
+
+[scenes.lab-field.portals.field-shift]
+at = [1, 0]
+scene = "lab-field"
+arrival = [4, 2]
+
+[scenes.lab-field.portals.field-recall]
+at = [4, 2]
+scene = "lab-field"
+arrival = [1, 0]
+
+[scenes.lab-field.portals.overlook-path]
+at = [1, 2]
+scene = "lab-overlook"
+arrival = [0, 0]
+
+[scenes.lab-field.portals.vault-gate]
+at = [6, 0]
+scene = "lab-vault"
+arrival = [0, 0]
+quest = "vault-trial"
+
+[scenes.lab-overlook]
+size = [4, 3]
+walls = []
+
+[scenes.lab-overlook.monsters.trail-lantern]
+at = [2, 0]
+health = 4
+damage = 1
+xp = 2
+item = "fiber"
+item_on_ground = true
+respawn_seconds = 8
+
+[scenes.lab-overlook.portals.overlook-return]
+at = [0, 0]
+scene = "lab-field"
+arrival = [1, 2]
+
+[scenes.lab-vault]
+size = [8, 4]
+party_min_members = 2
+walls = []
+
+[scenes.lab-vault.monsters.vault-sentinel]
+at = [3, 0]
+health = 5
+damage = 2
+xp = 2
+phase = "entry"
+
+[scenes.lab-vault.monsters.vault-keeper]
+at = [5, 0]
+health = 9
+damage = 3
+xp = 6
+item = "vault-shard"
+phase = "warden"
+
+[scenes.lab-vault.portals.vault-exit]
+at = [0, 0]
+return_to_entry = true
+
+[scenes.lab-vault.portals.vault-lift]
+at = [0, 0]
+scene = "lab-vault"
+arrival = [4, 0]
+
+[scenes.lab-vault.portals.vault-descent]
+at = [4, 0]
+scene = "lab-vault"
+arrival = [0, 0]
+
+[scenes.lab-annex]
+size = [5, 4]
+walls = []
+chat_phase_quest = "annex-survey"
+
+[scenes.lab-annex.npcs]
+annex-surveyor = [0, 1]
+annex-coordinator = [0, 2]
+
+[scenes.lab-annex.shared_talk.annex-coordinator]
+quest = "annex-survey"
+goal = 1
+
+[scenes.lab-annex.monsters.annex-guard]
+at = [2, 0]
+health = 3
+damage = 1
+xp = 1
+phase = "warden"
+
+[scenes.lab-annex.monsters.annex-scout]
+at = [3, 2]
+health = 6
+damage = 1
+xp = 1
+phase = "warden"
+party_only = true
+respawn_seconds = 8
+party_loot = "fiber"
+
+[scenes.lab-annex.portals.annex-exit]
+at = [0, 0]
+return_to_entry = true
+
+[quests.field-study]
+npc = "lab-guide"
+requires = ["lab-meet-guide"]
+goals = [["gather", "reed-bank", 1], ["defeat", "field-mote", 1]]
+
+[quests.field-study.reward]
+xp = 10
+coins = 4
+
+[quests.field-study.reward.items]
+copper-tool = 1
+
+[quests.field-log]
+npc = "lab-guide"
+requires = ["lab-meet-guide"]
+can_abandon = true
+goals = [["visit", "lab-field", 1]]
+
+[quests.field-log.delivery]
+reed = 1
+
+[quests.field-log.reward]
+xp = 2
+coins = 1
+
+[quests.field-log.reward.items]
+tonic = 1
+
+[quests.trail-inventory]
+npc = "lab-guide"
+requires = ["lab-meet-guide"]
+goals = [["gather", "reed-bank", 1]]
+
+[quests.trail-inventory.delivery]
+reed = 1
+
+[quests.trail-inventory.reward]
+xp = 1
+coins = 2
+
+[quests.trail-inventory.reward.items]
+
+[quests.trail-inventory.reward.choices]
+tonic = 2
+fiber = 3
+
+[quests.vault-trial]
+npc = "lab-guide"
+requires = ["field-study"]
+goals = [["finish", "lab-vault", 1]]
+
+[quests.vault-trial.reward]
+xp = 12
+coins = 8
+
+[quests.vault-trial.reward.items]
+tonic = 1
+
+[quests.annex-survey]
+npc = "lab-guide"
+requires = ["lab-meet-guide"]
+goals = [["talk", "annex-surveyor", 1], ["talk", "annex-coordinator", 1]]
+
+[quests.annex-survey.reward]
+xp = 3
+coins = 2
+
+[quests.annex-survey.reward.items]
+
+[quests.station-log]
+npc = "lab-guide"
+requires = ["lab-meet-guide"]
+goals = [["talk", "lab-guide", 1]]
+
+[quests.station-log.window]
+start_utc_second = 33000
+duration_seconds = 420
+
+[quests.station-log.reward]
+xp = 4
+coins = 1
+station_credits = 2
+
+[quests.station-log.reward.items]
+
+[quests.weekly-survey]
+npc = "lab-guide"
+requires = ["field-study"]
+goals = [["talk", "lab-guide", 1]]
+
+[quests.weekly-survey.window]
+start_utc_second = 33000
+duration_seconds = 420
+weekday = 0
+
+[quests.weekly-survey.reward]
+xp = 1
+coins = 0
+
+[quests.weekly-survey.reward.items]
+
+[craft_training]
+rank_thresholds = [1]
+
+[craft_training.practice_recipes]
+reed-cord = 1
+
+[recipes.reed-cord]
+learning_cost = 3
+item = "fiber"
+quantity = 1
+
+[recipes.reed-cord.materials]
+reed = 1
+
+[recipes.wayfarer-mix]
+min_rank = 2
+item = "wayfarer-elixir"
+quantity = 1
+
+[recipes.wayfarer-mix.materials]
+fiber = 1
+
+[items.tonic]
+heal = 5
+buy = 3
+sell = 1
+
+[items.wayfarer-elixir]
+heal = 8
+sell = 2
+
+[items.copper-tool]
+power = 2
+
+[items.survey-coat]
+buy = 1
+
+[items.clothing-dye]
+buy = 1
+
+[items.reed]
+sell = 1
+
+[items.fiber]
+sell = 2
+
+[items.vault-shard]
+sell = 3
+
+[items.trail-note]
+
+[items.fern-fieldbook]
+buy = 1
+
+[items.fern-fieldbook.companion_skill]
+companion_type = "field-scout"
+id = "fern-sense"
+gather_reach_bonus = 1
+
+[items.lichen-fieldbook]
+buy = 1
+
+[items.lichen-fieldbook.companion_skill]
+companion_type = "field-scout"
+id = "lichen-sense"
+gather_reach_bonus = 2
+
+[items.shoal-fieldbook]
+buy = 1
+
+[items.shoal-fieldbook.companion_skill]
+companion_type = "shoal-guide"
+id = "shoal-sense"
+gather_reach_bonus = 1
+
+[practice_pet_skill_books]
+
+[skill_reset]
+requires = "lab-meet-guide"
+
+[skills.strike]
+damage = 3
+range = 1
+energy = 0
+cooldown = 0
+
+[skills.spark]
+damage = 4
+range = 2
+energy = 2
+cooldown = 3
+
+[skills.pulse]
+damage = 2
+range = 2
+energy = 1
+cooldown = 2
+learning_cost = 2
+
+[[skills.pulse.upgrades]]
+cost = 3
+damage = 4
+
+[skills.focus-bolt]
+damage = 3
+range = 2
+energy = 2
+cooldown = 3
+learning_cost = 2
+charge_seconds = 2
+
+[plot]
+size = [3, 2]
+
+[plot.objects.waypost]
+costs = [2, 3]
+wire_id = 732403
+
+[instances.lab-vault]
+seconds = 60
+entry_limit = 3
+sentinel = "vault-sentinel"
+warden = "vault-keeper"
+
+[instances.lab-vault.legacy_return]
+scene = "lab-field"
+position = [6, 0]
+
+[instances.lab-annex]
+seconds = 35
+warden = "annex-guard"

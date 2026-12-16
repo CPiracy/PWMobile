@@ -1,4 +1,5 @@
 <resources>
+    <string name="instructions">Примени учебный патч, чтобы открыть диалоги.</string>
     <string name="lab">Учебный режим</string>
     <string name="server">Выбор сервера</string>
     <string name="login">Вход</string>

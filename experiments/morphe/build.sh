@@ -24,7 +24,7 @@ git clone --quiet --no-local "${MORPHE_TEMPLATE:-https://github.com/MorpheApp/mo
     patches=patches/src/main/kotlin/app/template/patches
     mv "$patches/example" "$work/example"
     mkdir "$patches/lab"
-    cp "$src/LabLabel.kt" "$patches/lab/"
+    cp "$src/LabLabel.kt" "$src/OpenDialogs.kt" "$patches/lab/"
     if [[ -n ${GRADLE_BIN:-} ]]; then
         "$GRADLE_BIN" --offline clean buildAndroid --no-build-cache
     else
@@ -46,7 +46,7 @@ export LAB_PASSWORD
 keytool -genkeypair -keystore "$work/test.p12" -storepass:env LAB_PASSWORD -keyalg RSA \
     -alias lab -dname CN=OfflineLab -validity 1
 
-apply_label() {
+apply_patches() {
     local name=$1 source=$2
     local apk=$out/$name.apk
     source=$(realpath "$source")
@@ -55,6 +55,11 @@ apply_label() {
         java -jar "$desktop" patch --unsigned -p "$out/label.mpp" -o "$name-patched.apk" "$source"
     ) >"$out/$name.log" 2>&1
     grep -F 'Applied: Lab label' "$out/$name.log"
+    if [[ $name == dialog ]]; then
+        grep -F 'Applied: Open offline dialogs' "$out/$name.log"
+    elif grep -F 'Applied: Open offline dialogs' "$out/$name.log"; then
+        exit 1
+    fi
     "$tools/zipalign" -P 16 4 "$work/$name-patched.apk" "$work/$name-aligned.apk"
     "$tools/apksigner" sign --ks "$work/test.p12" --ks-pass env:LAB_PASSWORD --out "$apk" "$work/$name-aligned.apk"
     "$tools/apksigner" verify "$apk"
@@ -62,7 +67,10 @@ apply_label() {
     python3 "$src/check.py" "$tools/aapt2" "$source" "$apk"
 }
 
-apply_label dialog "$work/dialog.apk"
+"$tools/zipalign" -P 16 4 "$work/dialog.apk" "$work/baseline.apk"
+"$tools/apksigner" sign --ks "$work/test.p12" --ks-pass env:LAB_PASSWORD --out "$out/baseline.apk" "$work/baseline.apk"
+"$tools/apksigner" verify "$out/baseline.apk"
+apply_patches dialog "$work/dialog.apk"
 if [[ $# == 2 ]]; then
-    apply_label global "$2"
+    apply_patches global "$2"
 fi

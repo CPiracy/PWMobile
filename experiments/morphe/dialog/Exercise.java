@@ -164,7 +164,22 @@ public final class Exercise extends Instrumentation {
     @Override public void onStart() {
         Bundle output = new Bundle();
         try {
-            lab = (Lab) startActivitySync(new Intent(getTargetContext(), Lab.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Intent entry = getTargetContext().getPackageManager().getLaunchIntentForPackage("lab.pwm.dialog");
+            if (entry == null || !entry.getComponent().getClassName().equals(Lab.class.getName())) {
+                throw new AssertionError("The launcher must resolve to the patched dialog activity");
+            }
+            lab = (Lab) startActivitySync(entry);
+            waitForIdleSync();
+            stage(SERVER, 0);
+            click(BUTTON_POSITIVE);
+            stage(TRUST, 0);
+            click(BUTTON_POSITIVE);
+            stage(LOGIN, 0);
+            click(BUTTON_POSITIVE);
+            stage(CODE, 0);
+            click(BUTTON_POSITIVE);
+            stage(DONE, 0);
+            click(BUTTON_POSITIVE);
             verify(new Locale("ru"));
             verify(Locale.ENGLISH);
             output.putString("result", "PASS " + checks + " checks, 20 scenarios x 2 languages");

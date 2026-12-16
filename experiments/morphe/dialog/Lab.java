@@ -41,6 +41,7 @@ public final class Lab extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         menu(Locale.getDefault());
+        start(first);
     }
 
     /** Choose the language of this preview independently of system settings. */

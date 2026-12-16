@@ -12,6 +12,10 @@ PACKAGE = "package: name='lab.pwm.dialog' versionCode='1' versionName='1.0'\n"
 LABELS = "application-label:'PWM Lab'\napplication-label-ru:'PWM Лаб'\n"
 
 
+INTRO = "launchable-activity: name='lab.pwm.dialog.Intro'\n"
+FORMS = "launchable-activity: name='lab.pwm.dialog.Lab'\n"
+
+
 class LabelCheckTest(unittest.TestCase):
     """Reject no-ops, unintended changes and incomplete localization."""
 
@@ -29,7 +33,7 @@ class LabelCheckTest(unittest.TestCase):
 
     def test_allowed_changes(self):
         """Accept exactly the two expected payload changes."""
-        with patch("check.subprocess.check_output", side_effect=[PACKAGE, PACKAGE + LABELS]):
+        with patch("check.subprocess.check_output", side_effect=[PACKAGE + INTRO, PACKAGE + LABELS + FORMS]):
             verify("aapt2", self.before, self.after)
 
     def test_unchanged_or_extra_payload(self):
@@ -41,6 +45,17 @@ class LabelCheckTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "classes2.dex"):
             verify("aapt2", self.before, self.after)
 
+    def test_label_only_cannot_pass_as_a_dialog_patch(self):
+        """Require a changed launcher for the practice APK and no launcher change for the control."""
+        control = "package: name='test.control' versionCode='1' versionName='1.0'\n"
+        for before, after in (
+            (PACKAGE + INTRO, PACKAGE + LABELS + INTRO),
+            (control + INTRO, control + LABELS + FORMS),
+        ):
+            with self.subTest(before=before), patch("check.subprocess.check_output", side_effect=[before, after]):
+                with self.assertRaisesRegex(ValueError, "launcher"):
+                    verify("aapt2", self.before, self.after)
+
     def test_bad_metadata(self):
         """Require version, both labels and the original permission set."""
         for report in (
@@ -48,6 +63,9 @@ class LabelCheckTest(unittest.TestCase):
             PACKAGE + LABELS.splitlines()[0],
             PACKAGE + LABELS + "uses-permission: name='android.permission.INTERNET'",
         ):
-            with self.subTest(report=report), patch("check.subprocess.check_output", side_effect=[PACKAGE, report]):
+            with (
+                self.subTest(report=report),
+                patch("check.subprocess.check_output", side_effect=[PACKAGE + INTRO, report + "\n" + FORMS]),
+            ):
                 with self.assertRaises(ValueError):
                     verify("aapt2", self.before, self.after)

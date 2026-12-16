@@ -51,6 +51,13 @@ def verify(aapt, source, output):
     permissions = [{line for line in report.splitlines() if line.startswith("uses-permission")} for report in reports]
     if permissions[0] != permissions[1] or ("name='lab.pwm.dialog'" in patched and permissions[1]):
         raise ValueError("Unexpected permissions")
+    launchers = [re.findall(r"^launchable-activity: name='([^']+)'", report, re.MULTILINE) for report in reports]
+    expected = [["lab.pwm.dialog.Intro"], ["lab.pwm.dialog.Lab"]]
+    if "name='lab.pwm.dialog'" in patched:
+        if launchers != expected:
+            raise ValueError(f"Unexpected practice launcher: {launchers}")
+    elif not launchers[0] or launchers[0] != launchers[1]:
+        raise ValueError(f"Unexpected change of launcher: {launchers}")
     print(patched.splitlines()[0], "labels and payload OK")
 
 

@@ -1,4 +1,5 @@
 <resources>
+    <string name="instructions">Apply the offline exercise patch to open the dialogs.</string>
     <string name="lab">Offline practice</string>
     <string name="server">Select server</string>
     <string name="login">Sign in</string>

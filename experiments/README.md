@@ -154,7 +154,7 @@ python3 -B experiments/prepare_global_scenes.py \
   --apk "$apk" --dump "$dump" --resources "$assets" --out "$lab/scenes"
 python3 -B experiments/inspect_global_receive_mask.py \
   --apk "$apk" --output "$lab/client-receive-mask.bin"
-python3 -B experiments/local_world.py \
+uv run --project prototype --locked python -B experiments/local_world.py \
   --state "$lab/world.sqlite3" --allow-registration --port 8061 \
   --tls-cert "$world_cert" --tls-key "$world_key" \
   --game-port 3345 --game-send-mask-file "$lab/client-receive-mask.bin" \

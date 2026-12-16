@@ -20,7 +20,7 @@ bash experiments/diagnostic_android/build.sh --output out/diagnostic-android
 
 ```sh
 PWM_LAB_ACCESS_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(16))') \
-  python3 -B experiments/local_world.py \
+  uv run --project prototype --locked python -B experiments/local_world.py \
   --state out/diagnostic-android/world.sqlite3 --port 18061
 ```
 

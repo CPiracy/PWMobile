@@ -315,7 +315,7 @@ import secrets
 with Path("work/accounts.json").open("x", encoding="utf-8") as file:
     json.dump({account: secrets.token_urlsafe(32) for account in ("local", "second")}, file)
 PY
-python3 -B experiments/local_world.py --state work/two-accounts.sqlite3 --accounts-file work/accounts.json
+uv run --project prototype --locked python -B experiments/local_world.py --state work/two-accounts.sqlite3 --accounts-file work/accounts.json
 ```
 
 `POST /session` принимает Bearer-ключ и возвращает токен своего аккаунта. `DELETE /session` отзывает эту сессию. При старом запуске через `PWM_LAB_ACCESS_KEY` создаётся аккаунт `local`. Сохранённые до миграции персонажи принадлежат `local`. При замене ключа нужен тот же ID, чтобы войти к существующим персонажам. Процесс после перезапуска выдаёт новые сессии.

@@ -12,7 +12,7 @@
 
 ```sh
 mkdir -p work
-python3 -B experiments/local_world.py --state work/local-world.sqlite3 --allow-registration
+uv run --project prototype --locked python -B experiments/local_world.py --state work/local-world.sqlite3 --allow-registration
 ```
 
 | Запрос | Тело | Результат |
@@ -45,7 +45,7 @@ ID допускает от 1 до 48 латинских букв, цифр, де
     set -eu
     mkdir -p work
     access_key=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
-    PWM_LAB_ACCESS_KEY=$access_key python3 -B experiments/local_world.py --state work/local-world.sqlite3 &
+    PWM_LAB_ACCESS_KEY=$access_key uv run --project prototype --locked python -B experiments/local_world.py --state work/local-world.sqlite3 &
     server=$!
     trap 'kill "$server" 2>/dev/null || true' EXIT
     base=http://127.0.0.1:8060
@@ -710,7 +710,7 @@ Phantom Beast. Вкладки Trait в боковом меню не было п�
 
 ### Сезонные учебные раунды
 
-Чтобы включить отдельный сезонный режим, передайте локальному HTTP-серверу JSON-файл с окнами сезона. Например, запустите `python -B experiments/local_world.py --state world.sqlite3 --accounts-file accounts.json --round-seasons seasons.json`. Для двух участников нужны роли из разных аккаунтов.
+Чтобы включить отдельный сезонный режим, передайте локальному HTTP-серверу JSON-файл с окнами сезона. Например, запустите `uv run --project prototype --locked python -B experiments/local_world.py --state world.sqlite3 --accounts-file accounts.json --round-seasons seasons.json`. Для двух участников нужны роли из разных аккаунтов.
 
 Пример `seasons.json` с вымышленными датами в секундах Unix (UTC).
 

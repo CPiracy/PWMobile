@@ -31,6 +31,30 @@ def _leaves(data, prefix=()):
             yield path, value
 
 
+def _source_path(data, detail):
+    """Project validation errors onto TOML keys instead of union branch names.
+
+    Args:
+        data: Combined TOML values.
+        detail: One structured Pydantic error.
+
+    Returns:
+        Path of the supplied value or missing field.
+    """
+    path = []
+    for key in detail["loc"]:
+        if isinstance(data, dict) and str(key) in data:
+            data = data[str(key)]
+        elif isinstance(data, list) and isinstance(key, int) and 0 <= key < len(data):
+            data = data[key]
+        else:
+            continue
+        path.append(str(key))
+    if detail["type"] == "missing":
+        path.append(str(detail["loc"][-1]))
+    return tuple(path)
+
+
 def _load(sources):
     """Combine source documents and validate the resulting settings.
 
@@ -68,7 +92,9 @@ def _load(sources):
     except ValidationError as error:
         problems = []
         for detail in error.errors():
-            path = tuple(map(str, detail["loc"]))
+            if detail["loc"][-1:] == ("constrained-str",) and isinstance(detail["input"], (dict, list)):
+                continue
+            path = _source_path(merged, detail)
             prefix = path
             while prefix and prefix not in owners and prefix not in sections:
                 prefix = prefix[:-1]

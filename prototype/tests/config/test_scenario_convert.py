@@ -1,0 +1,181 @@
+"""Test one-way migration from legacy launch arguments without opening listeners."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from pwm.config.documents import ConfigFiles
+from pwm.config.scenario import Inputs, Profiles, Scenario, argument_name, resolve_scenario
+from pwm.config.world import game_options, parse_options
+
+
+def test_all_references_without_opening_resources(tmp_path):
+    """Cover 86 compatible options and keep every external input outside TOML.
+
+    Args:
+        tmp_path: Temporary profile directory.
+    """
+    from pwm.config.convert import convert_legacy
+
+    flags = ["--state", str(tmp_path / "world.db"), "--port", "0", "--game-port", "0", "--allow-registration"]
+    switches = {
+        key: (True if bool in getattr(field.annotation, "__args__", ()) else 1)
+        for key, field in Scenario.model_fields.items()
+        if key not in {"inputs", "profiles", "daily_sign_in"}
+    }
+    for key, value in switches.items():
+        flags.append("--" + argument_name(key).replace("_", "-"))
+        if value is not True:
+            flags.append("1")
+    for group in (Inputs, Profiles):
+        for key in group.model_fields:
+            flags.extend(["--" + argument_name(key).replace("_", "-"), str(tmp_path / key)])
+    path = tmp_path / "many.toml"
+    files = convert_legacy(path, flags)
+    values = resolve_scenario(files)
+    assert len(values) == 82
+    assert files.model.server.database == "world.db"
+    assert files.model.server.api_port == files.model.server.game_port == 0
+    assert files.model.server.allow_registration
+    for key in switches:
+        assert values[argument_name(key)] == switches[key]
+    for key in (*Inputs.model_fields, *Profiles.model_fields):
+        expected = tmp_path / key
+        assert values[argument_name(key)] == ([expected] if key == "extra_scene" else expected)
+    files.save()
+    assert [item.name for item in tmp_path.iterdir()] == ["many.toml"]
+
+
+def test_inline_quest_and_scene_paths(tmp_path):
+    """Preserve explicit nulls, scene arrays and terrain ownership when moving presets.
+
+    Args:
+        tmp_path: Temporary source and destination trees.
+    """
+    from pwm.config.convert import convert_legacy
+
+    source = tmp_path / "original"
+    source.mkdir()
+    target = tmp_path / "separate"
+    target.mkdir()
+    scene = {"class_id": 11, "spawn": [1, 2, 3]}
+    extra = {"class_id": 12, "spawn": [1, 2, 3], "ground_poles": "terrain.bin"}
+    quests = [
+        {"mission_id": 21, "npc": None, "prerequisite_id": None},
+        {"mission_id": 22, "npc": {"id": 29}},
+    ]
+    args = ["--state", str(source / "lab.db"), "--game-port", "0", "--game-send-mask-file", str(source / "mask.bin")]
+    for name, value in (("scene", scene), ("extra-scene", extra), ("quest", quests)):
+        file = source / f"{name}.json"
+        file.write_text(json.dumps(value), encoding="utf-8")
+        args.extend([f"--game-{name}", str(file)])
+    args.extend(["--game-extra-scene", str(source / "scene.json"), "--game-daily-sign-in"])
+    path = target / "test.toml"
+    files = convert_legacy(path, args, inline=["scene", "extra_scene", "quest"])
+    files.save()
+    stored = ConfigFiles.load([path])
+    options = resolve_scenario(stored)
+    assert options["game_scene"] == scene
+    assert options["game_daily_sign_in"] is True
+    assert options["game_extra_scene"] == [dict(extra, ground_poles=str(source / "terrain.bin")), scene]
+    assert options["game_quest"] == quests
+    assert options["game_send_mask_file"] == source / "mask.bin"
+    assert not (source / "lab.db").exists()
+    assert not (source / "mask.bin").exists()
+
+
+@pytest.mark.parametrize("key", list(Inputs.model_fields))
+def test_never_embed_external_inputs(tmp_path, key):
+    """Only authored profiles may be selected for embedding.
+
+    Args:
+        tmp_path: Isolated migration directory.
+        key: External input name.
+    """
+    from pwm.config.convert import convert_legacy
+
+    path = tmp_path / "unsafe.toml"
+    with pytest.raises(ValueError, match=key):
+        convert_legacy(path, ["--state", "world.db"], inline=[key])
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"secret":"never-print"}',
+        '{"id":7,"id":2}',
+        '{"json_null":true}',
+        '{"key":NaN}',
+        '{"rows":[{"password":"never-print"}]}',
+        '"path.json"',
+        "null",
+    ],
+)
+def test_invalid_inline_data_is_not_written(tmp_path, content):
+    """Refuse ambiguous or sensitive values without echoing their contents.
+
+    Args:
+        tmp_path: Temporary input directory.
+        content: Unsafe or malformed profile.
+    """
+    from pwm.config.convert import convert_legacy
+
+    profile = tmp_path / "world.json"
+    profile.write_text(content, encoding="utf-8")
+    path = tmp_path / "launch.toml"
+    with pytest.raises(ValueError) as error:
+        convert_legacy(path, ["--state", "world.db", "--story-timing", str(profile)], inline=["story_timing"])
+    assert "never-print" not in str(error.value)
+    assert "world.json" in str(error.value)
+    assert not path.exists()
+
+
+def test_preserve_existing_output(tmp_path):
+    """Never overwrite the original launch file.
+
+    Args:
+        tmp_path: Existing document directory.
+    """
+    from pwm.config.convert import convert_legacy
+
+    output = tmp_path / "keep.toml"
+    output.write_bytes(b"# hand-edited\n")
+    with pytest.raises(FileExistsError):
+        convert_legacy(output, ["--state", "world.db"])
+    assert output.read_bytes() == b"# hand-edited\n"
+
+
+def test_real_authored_exercises(tmp_path):
+    """Compare local authored examples across the legacy and TOML loading paths.
+
+    Args:
+        tmp_path: Temporary converted settings and synthetic mask.
+    """
+    from pwm.config.convert import convert_legacy
+
+    data = Path(__file__).parents[3] / "experiments"
+    scene = tmp_path / "scene.json"
+    scene.write_text('{"class_id":600,"spawn":[1,2,3]}')
+    mask = tmp_path / "test.bin"
+    mask.write_bytes(b"synthetic")
+    args = [
+        "--state",
+        str(tmp_path / "never-created.db"),
+        "--game-port",
+        "0",
+        "--game-scene",
+        str(scene),
+        "--game-send-mask-file",
+        str(mask),
+        "--game-practice",
+        str(data / "progression_profiles/global-17990-inspired-blademaster.json"),
+        "--game-quest",
+        str(data / "mission_profiles/lab-global-17990-tellus-starters.json"),
+    ]
+    files = convert_legacy(tmp_path / "lab.toml", args, inline=["scene", "practice", "quest"])
+    options = dict(api_port=8060, game_port=0, allow_registration=False, require_game=False)
+    _, old = parse_options(args, database=None, **options)
+    _, new = parse_options([], database=":memory:", scenario=resolve_scenario(files), **options)
+    assert game_options(old) == game_options(new)

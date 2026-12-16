@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue, NonNegativeInt, PositiveInt, model_validator
+from pydantic import Field, JsonValue, NonNegativeInt, PositiveInt, field_validator, model_validator
 
 from pwm.config.base import Model, Name
 
@@ -179,6 +179,24 @@ class Profiles(Model):
     talismans: Record | Name | None = None
     artifacts: Record | Name | None = None
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def validate_markers(cls, value):
+        """Check explicit null markers before validating the profile shape.
+
+        Args:
+            value: Input table, array or path.
+
+        Returns:
+            Original value with its editable markers.
+
+        Raises:
+            ValueError: Null is ambiguous or would erase a profile.
+        """
+        if value is not None and decode_nulls(value) is None:
+            raise ValueError("A profile cannot be null")
+        return value
+
 
 class Scenario(Model):
     """Optional test data and switches kept separate from the rules of the world."""
@@ -244,6 +262,32 @@ def argument_name(key):
     return key if key in _HTTP_OPTIONS else f"game_{key}"
 
 
+JSON_NULL = "json_null"
+
+
+def decode_nulls(value):
+    """Distinguish missing fields from explicit JSON null in authored fixtures.
+
+    Args:
+        value: Decoded TOML profile or one of its nested values.
+
+    Returns:
+        Plain profile values ready for the legacy domain parser.
+
+    Raises:
+        ValueError: A null marker is ambiguous.
+    """
+    if isinstance(value, dict):
+        if JSON_NULL in value:
+            if len(value) != 1 or value[JSON_NULL] is not True:
+                raise ValueError("A json_null marker must be an isolated true flag")
+            return None
+        return {key: decode_nulls(child) for key, child in value.items()}
+    if isinstance(value, list):
+        return [decode_nulls(child) for child in value]
+    return value
+
+
 def resolve_scenario(files):
     """Prepare a separate launch snapshot without changing editable settings.
 
@@ -274,5 +318,5 @@ def resolve_scenario(files):
         elif key in ("scene", "home_scene") and "ground_poles" in profile:
             owner = files.owners[(*source, "ground_poles")]
             profile["ground_poles"] = str((owner.parent / profile["ground_poles"]).resolve())
-        arguments[argument_name(key)] = profile
+        arguments[argument_name(key)] = decode_nulls(profile)
     return arguments

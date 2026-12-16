@@ -44,6 +44,23 @@ def test_inline_profile_edits(tmp_path):
     assert ConfigFiles.load([scene, rules]).model == files.model
 
 
+def test_split_profile_error_reports_defining_file(tmp_path):
+    """Report a bad scene key without internal union branch names.
+
+    Args:
+        tmp_path: Two documents describing the same scene.
+    """
+    base = tmp_path / "base.toml"
+    base.write_text("[scenario.profiles.scene]\nclass_id=11\n")
+    position = tmp_path / "position.toml"
+    position.write_text("[scenario.profiles.scene]\nspawn=[0,0]\n")
+    with pytest.raises(ValueError) as error:
+        ConfigFiles.load([base, position])
+    assert "position.toml" in str(error.value)
+    assert "scenario.profiles.scene.spawn" in str(error.value)
+    assert "SceneProfile" not in str(error.value)
+
+
 def test_generated_profile_roundtrip(tmp_path):
     """Keep arbitrary authored item layouts distinct from a world reward array.
 
@@ -82,6 +99,8 @@ def test_generated_profile_roundtrip(tmp_path):
         ("scenario.inputs", "accounts_file={password='secret'}", "accounts_file"),
         ("scenario.inputs", "tls_key=1", "tls_key"),
         ("scenario.profiles", "shop=1", "shop"),
+        ("scenario.profiles", "shop={json_null=true}", "shop"),
+        ("scenario.profiles", "shop={entry={json_null=false}}", "shop"),
         ("scenario.profiles", "mail={}", "mail"),
         ("scenario.profiles", "round_seasons=[{starts_at=4, ends_at=3}]", "round_seasons"),
         ("scenario.profiles", "story_timing={command='skip',duration_seconds=0}", "story_timing"),

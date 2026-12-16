@@ -49,7 +49,7 @@
 `12003`. TCP-тест проверяет обе роли с разными профессиями и значениями
 внешности после рестарта, постороннюю роль и пустой снимок после разрыва.
 Приёмка в APK должна отдельно проверить вид кнопки при `N/A`, отрисовку
-обоих персонажей и открытие меню Share. [Сценарий отношений](https://github.com/CPiracy/PWMobile/issues/9) · [TCP-тест](../experiments/test_global_game.py)
+обоих персонажей и открытие меню Share. [Сценарий отношений](https://github.com/CPiracy/PWMobile/issues/9) · [TCP-тест](../prototype/tests/game/test_global_game.py)
 
 #### Видимость кнопок Spouse и Share
 
@@ -104,7 +104,7 @@ Spouse → Share** в изолированном Android. Сервер запу�
 TCP-тест проверяет наличие поля только при явном включении настроек Share
 и отправку снимка партнёрства при входе.
 [Предпросмотр и Save Album](screenshots/partnership/rtx-20261211-album/preview.png) ·
-[TCP-тест](../experiments/test_global_game.py)
+[TCP-тест](../prototype/tests/game/test_global_game.py)
 
 #### Дата Marriage License после принятия партнёрства
 

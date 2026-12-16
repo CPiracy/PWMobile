@@ -6,7 +6,7 @@
 
 После перезапуска на той же SQLite клиент заново показал состояние поражения. Повторный штатный запрос с параметром 5 перевёл роль в точку `186,930 / 300,010 / 182,040` в той же сцене. После подтверждения входа клиент показал 49/49 HP и обычный HUD. Опыт, серебро, предмет, MP и 26 HP цели сохранились. [Меню после входа](screenshots/practice-combat/windows-reviving-20261209/reentry-death-menu.png) · [HUD после возрождения](screenshots/practice-combat/windows-reviving-20261209/revive-live-hud.png) · [SQLite после возрождения](screenshots/practice-combat/windows-reviving-20261209/recovered.json) · [Пакеты и серверные события](screenshots/practice-combat/windows-reviving-20261209/recovery-events.ndjson)
 
-В авторском профиле типы 2 и 5 используют одну настроенную точку. TCP-тест проверяет отказ для других типов, поражение после повторного входа и общий откат HP, MP и позиции при ошибке восстановления. Для [#13](https://github.com/CPiracy/PWMobile/issues/13) остаются исходные правила добычи NPC и результат группового боя. [Тест](../experiments/test_global_game.py)
+В авторском профиле типы 2 и 5 используют одну настроенную точку. TCP-тест проверяет отказ для других типов, поражение после повторного входа и общий откат HP, MP и позиции при ошибке восстановления. Для [#13](https://github.com/CPiracy/PWMobile/issues/13) остаются исходные правила добычи NPC и результат группового боя. [Тест](../prototype/tests/game/test_global_game.py)
 
 
 ## Лечение до победы над целью
@@ -67,7 +67,7 @@ PracticeProbe получила два ответных удара, её HP из�
 [Итог SQLite](screenshots/practice-combat/rtx-20261211-revival/paid-final.json) ·
 [Бесплатный контроль](screenshots/practice-combat/rtx-20261211-revival/spot-alive.png) ·
 [Пакеты бесплатного контроля](screenshots/practice-combat/rtx-20261211-revival/free-events.ndjson) ·
-[Регрессии возрождения](../experiments/test_global_game.py) · [#13](https://github.com/CPiracy/PWMobile/issues/13)
+[Регрессии возрождения](../prototype/tests/game/test_global_game.py) · [#13](https://github.com/CPiracy/PWMobile/issues/13)
 
 ## Временный эффект и Healing Pill в Etherblade
 
@@ -128,7 +128,7 @@ PracticeProbe получила два ответных удара, её HP из�
 
 Та же роль 4-го уровня выбрала **Ghostfire (Lv.5)** из списка Monster. После одной серии Blade Soul перестала атаковать, а Ghostfire продолжил ответные удары. При поражении клиент показал **Reviving Spot** и **Novice Revive**. Выбор **Reviving Spot → Confirm** вернул роль к Aedra Guide в Tellus City, канал 1, в точку HUD `311 / 308 / 84`. После возврата HP и MP были 470/470 и 411/411. Серебро осталось 361, а Bag — 8/40 с теми же стаками. Novice Revive отдельно не проверяли. [Поражение](screenshots/tellus-guest-1213/defeat.png) · [Подтверждение](screenshots/tellus-guest-1213/reviving-spot.png) · [Координаты](screenshots/tellus-guest-1213/revived-map.png) · [Bag после возврата](screenshots/tellus-guest-1213/revived-bag.png)
 
-На RTX без эмулятора прошли четыре серверные регрессии. Покрыты сохранение поражения и откат при возрождении, возрождение на месте с одним списанием, однократное начисление опыта и повтор подбора после заполнения Bag и разрыва. Они используют собственные тестовые данные проекта. В [#13](https://github.com/CPiracy/PWMobile/issues/13) остаётся проверка фактического выпадения и права подбора в исходном мире. [Тесты](../experiments/test_global_game.py)
+На RTX без эмулятора прошли четыре серверные регрессии. Покрыты сохранение поражения и откат при возрождении, возрождение на месте с одним списанием, однократное начисление опыта и повтор подбора после заполнения Bag и разрыва. Они используют собственные тестовые данные проекта. В [#13](https://github.com/CPiracy/PWMobile/issues/13) остаётся проверка фактического выпадения и права подбора в исходном мире. [Тесты](../prototype/tests/game/test_global_game.py)
 
 ## Смена физической цели в Tellus
 

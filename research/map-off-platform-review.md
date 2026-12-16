@@ -62,7 +62,7 @@ Global 17990, ASTC 3715, LabPath, класс 11, экземпляр 1, обыч�
 | 11 · Двор | `183.163 / 325.260 / 205.233` | 13 из 13 | [Мощение за площадкой](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-walk-courtyard.png) |
 | 11 · Терраса | `193.194 / 323.260 / 204.453` | 16 из 16 | [Терраса](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-walk-terrace.png) |
 
-[Позиции прохода](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-walk-evidence.json) · [Регрессия серверной коррекции](../experiments/test_global_game.py) · [Тест ASTC](../experiments/graphics/GpuAstcArrayControl.java). Приёмку остальных переходов и режимов продолжает [тикет #15](https://github.com/CPiracy/PWMobile/issues/15).
+[Позиции прохода](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-walk-evidence.json) · [Регрессия серверной коррекции](../prototype/tests/game/test_global_game.py) · [Тест ASTC](../experiments/graphics/GpuAstcArrayControl.java). Приёмку остальных переходов и режимов продолжает [тикет #15](https://github.com/CPiracy/PWMobile/issues/15).
 
 ## Правило повторного прогона
 

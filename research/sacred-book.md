@@ -48,7 +48,7 @@ Resolve **Mastered**, Lv.1 / R1, Master BR 37 и Equipment BR 0.
 
 Однократное нажатие **Equip** оставило экран без изменения и не дало
 запроса книги. Исходный допуск, расход предмета, экипировка и боевой
-эффект остаются открытыми. [Сквозные TCP-тесты](../experiments/test_global_game.py)
+эффект остаются открытыми. [Сквозные TCP-тесты](../prototype/tests/game/test_global_game.py)
 
 ### Пустой снимок доски и запертые ячейки
 
@@ -130,7 +130,7 @@ Equip без назначения и ничего не отправлял. С ID
 **Unequip** очистил ячейку. В Stats вернулись STR 7 и PATK 100/100,
 HP осталось 120/195, Luck осталась 2. Раздельные вклады освоения
 и ячейки подтверждены TCP для R1 и R2, включая отказ и откат записи.
-[Проверка роста и снятия](../experiments/test_global_sacred_book_upgrade.py) · [Проверка Master HP](../experiments/test_resolve_master_health.py) · [#77](https://github.com/CPiracy/PWMobile/issues/77)
+[Проверка роста и снятия](../prototype/tests/game/test_global_sacred_book_upgrade.py) · [Проверка Master HP](../prototype/tests/game/test_resolve_master_health.py) · [#77](https://github.com/CPiracy/PWMobile/issues/77)
 
 ## Отступ названия Resolve
 
@@ -177,4 +177,4 @@ HP осталось 120/195, Luck осталась 2. Раздельные вк�
 а экран APK после повторного входа показывает Mastered. [Назначение в первую ячейку и эффект на характеристики](#ранг-слот-и-характеристики-в-global)
 проверены в отдельном прогоне на стенде.
 [Кадр Mastered](screenshots/sacred-book-20261211/resolve-mastered.png) ·
-[Сквозные TCP-тесты](../experiments/test_global_game.py)
+[Сквозные TCP-тесты](../prototype/tests/game/test_global_game.py)

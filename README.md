@@ -4,13 +4,16 @@
 
 ## Сервер
 
+[Установка, запуск и проверка сервера](prototype/README.md) · [Сценарии стенда](experiments/README.md#локальный-сервер-global)
+
 | Файл | Назначение |
 |---|---|
-| [local_world.py](experiments/local_world.py) | Точка запуска, локальные аккаунты и сессии, HTTPS, SQLite |
-| [global_game.py](experiments/global_game.py) | Игровой TCP, персонажи, состояния, карты, движение и протокол Global |
+| [pwm](prototype/src/pwm/cli.py) | Запуск API, игрового TCP и раздачи ресурсов в одном процессе |
+| [local_world.py](prototype/src/pwm/api/local_world.py) | Локальные аккаунты и сессии, HTTPS, SQLite |
+| [global_game.py](prototype/src/pwm/game/global_game.py) | Игровой TCP, персонажи, состояния, карты, движение и протокол Global |
 | [prepare_global_scenes.py](experiments/prepare_global_scenes.py) | Генерация профилей сцен из проверенных ресурсов |
 | [run_global_map_lab.py](experiments/run_global_map_lab.py) | Запуск для испытаний карт с операторским переносом роли |
-| [serve_resources.py](experiments/serve_resources.py) | Локальная HTTPS-раздача кэша и списка миров |
+| [server.py](prototype/src/pwm/cdn/server.py) | Локальная HTTPS-раздача кэша и списка миров |
 
 [Запуск из клона и проверка карт](experiments/README.md#локальный-сервер-global).
 

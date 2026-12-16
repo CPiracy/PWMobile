@@ -171,7 +171,7 @@ python3 -B experiments/local_world.py \
 роль и не резервирует имена. TCP-тест проверил оба списка, создание роли
 из предложенного имени и отказ для запроса с полями либо из активной роли.
 Штатный показ предложения и повторное нажатие кубика на локальном сервере
-подтверждены ниже. [TCP-тест](../experiments/test_global_game.py) · [Вход #11](https://github.com/CPiracy/PWMobile/issues/11)
+подтверждены ниже. [TCP-тест](../prototype/tests/game/test_global_game.py) · [Вход #11](https://github.com/CPiracy/PWMobile/issues/11)
 
 #### Приёмка кубика в Global
 

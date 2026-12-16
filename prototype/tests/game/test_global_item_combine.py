@@ -1,6 +1,6 @@
 import unittest
 
-from prepare_global_item_combine import item_combine_profile
+from prepare_global_item_combine import combine_chains, item_combine_profile
 
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_item_combine import item_combine_request, parse_item_combine
@@ -30,6 +30,28 @@ class ItemCombineTest(unittest.TestCase):
         ):
             with self.subTest(selected=selected, bad_row=bad_row), self.assertRaises(ValueError):
                 item_combine_profile(rows | {12: rows[12] | bad_row}, [selected])
+
+    def test_base_material_exports_all_supported_branches_in_formula_order(self):
+        """Export branches funded by the seed, including paths around a cycle.
+
+        Keep both formulas for one product. Ignore recipes with extra inputs
+        and cycles that have no starting material from the selected seeds.
+        """
+        rows = {
+            22: {"m_ProductId": 5003, "m_Stuff": [5001], "m_StuffCount": [2]},
+            21: {"m_ProductId": 5001, "m_Stuff": [5000], "m_StuffCount": [3]},
+            24: {"m_ProductId": 5001, "m_Stuff": [5003], "m_StuffCount": [1]},
+            25: {"m_ProductId": 5004, "m_Stuff": [5001, 9000], "m_StuffCount": [1, 1]},
+            26: {"m_ProductId": 6000, "m_Stuff": [6001], "m_StuffCount": [1]},
+            27: {"m_ProductId": 6001, "m_Stuff": [6000], "m_StuffCount": [1]},
+            29: {"m_ProductId": 5003, "m_Stuff": [5000], "m_StuffCount": [8]},
+        }
+        profile = combine_chains(rows, [5000])
+        self.assertEqual(list(profile), ["21", "22", "24", "29"])
+        self.assertEqual(profile, item_combine_profile(rows, (21, 22, 24, 29)))
+        self.assertEqual(combine_chains(rows, [9999]), {})
+        with self.assertRaisesRegex(ValueError, "base item"):
+            combine_chains(rows, [-1])
 
     def test_packet_requires_single_cycle_and_explicit_boolean_binding_mode(self):
         """Accept both binding modes and reject requests outside one supported cycle."""

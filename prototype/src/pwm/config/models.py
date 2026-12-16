@@ -53,9 +53,9 @@ class Game(Model):
     private_energy: NonNegativeInt | None = None
     invite_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
     breakthrough_bonus: Annotated[float, Field(gt=0, le=1, multiple_of=0.01)] | None = None
-    discard: Literal["deny", "destroy"] | None = None
+    discard: Literal["deny", "destroy", "drop"] | None = None
     ground_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
-    pickup_protection_seconds: NonNegativeInt | None = None
+    pickup_protection_seconds: Annotated[NonNegativeInt, Field(le=2**31 - 1)] | None = None
 
 
 class Item(Model):

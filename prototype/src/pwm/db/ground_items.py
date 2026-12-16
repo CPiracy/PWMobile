@@ -41,6 +41,8 @@ class Drop(Base):
     y: Mapped[float] = mapped_column(REAL)
     z: Mapped[float] = mapped_column(REAL)
     expires_at: Mapped[float | None] = mapped_column(REAL)
+    public_at: Mapped[float | None] = mapped_column(REAL)
+    source_guid: Mapped[int | None]
 
 
 class Contribution(Base):
@@ -68,6 +70,10 @@ class Contribution(Base):
 
 GROUND_DROP_SCHEMA = create_table(Drop)
 _DEADLINES = create_index(Index("global_ground_deadlines", Drop.expires_at, sqlite_where=Drop.expires_at.is_not(None)))
+_PUBLIC = create_index(Index("global_ground_public", Drop.public_at, sqlite_where=Drop.public_at.is_not(None)))
+_SOURCES = create_index(
+    Index("global_ground_source", Drop.source_guid, unique=True, sqlite_where=Drop.source_guid.is_not(None))
+)
 _CONTRIBUTION_SCHEMA = create_table(Contribution)
 _CONTRIBUTOR = create_index(
     Index(
@@ -94,7 +100,13 @@ def initialize_ground_drops(database):
         )
     if "expires_at" not in columns:
         database.execute("ALTER TABLE global_ground_drops ADD COLUMN expires_at REAL")
+    if "public_at" not in columns:
+        database.execute("ALTER TABLE global_ground_drops ADD COLUMN public_at REAL")
+    if "source_guid" not in columns:
+        database.execute("ALTER TABLE global_ground_drops ADD COLUMN source_guid INTEGER")
     database.execute(_DEADLINES)
+    database.execute(_PUBLIC)
+    database.execute(_SOURCES)
 
 
 def initialize_contributions(database):
@@ -166,10 +178,29 @@ def finish_contributions(database, key, contributions):
     return tuple(winner)
 
 
-def visible(database, role_id, scene, obj_id, party, now):
+def newly_public_rooms(database, previous, now):
+    """Refresh rooms whose reserved items became available since the last tick."""
+    rooms = select(Drop.scene_class, Drop.scene_instance).distinct().where(Drop.public_at <= now)
+    if previous is not None:
+        rooms = rooms.where(Drop.public_at > previous)
+    return {tuple(row) for row in execute(database, rooms)}
+
+
+def visible(database, role_id, scene, obj_id, party, now, public):
     """Limit visible objects by room, life and current party membership."""
     rows = select(
-        Drop.obj_id, Drop.item_id, Drop.bound, Drop.quantity, Drop.x, Drop.y, Drop.z, Drop.party_id, Drop.expires_at
+        Drop.obj_id,
+        Drop.item_id,
+        Drop.bound,
+        Drop.quantity,
+        Drop.x,
+        Drop.y,
+        Drop.z,
+        Drop.party_id,
+        Drop.expires_at,
+        Drop.source_guid,
+        Drop.public_at,
+        Drop.character_id,
     ).where(
         Drop.scene_class == scene.class_id,
         Drop.scene_instance == scene.instance,
@@ -180,7 +211,10 @@ def visible(database, role_id, scene, obj_id, party, now):
     if party:
         rows = rows.where(Drop.party_id == _party(role_id))
     else:
-        rows = rows.where(Drop.party_id.is_(None), Drop.character_id == role_id)
+        eligible = Drop.character_id == role_id
+        if public:
+            eligible |= (Drop.public_at <= now) & (Drop.bound == 0)
+        rows = rows.where(Drop.party_id.is_(None), eligible)
     return execute(database, rows.order_by(Drop.obj_id))
 
 
@@ -206,6 +240,8 @@ def save_drop(database, scene, drop):
         y=y,
         z=z,
         expires_at=drop.expires_at,
+        public_at=drop.public_at,
+        source_guid=drop.source_guid,
     )
     change_one(database, row, "Could not save the ground drop")
 

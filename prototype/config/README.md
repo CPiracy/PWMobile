@@ -60,13 +60,23 @@ invitation. Without it, each protocol keeps its original timing.
 
 `breakthrough_bonus` adds a fraction of success per pill in steps of 0.01
 from 0.01 to 1.0. `discard = "deny"` prevents disposal. `"destroy"` removes
-only stacks marked as discardable. Placing existing stacks on the ground
-is unsupported.
+only stacks marked as discardable. `"drop"` moves the entire discardable
+stack to the ground. It requires an unbound stack, explicit unbound pickup
+metadata and a non-equipment item. Other stacks stay in the backpack.
+Picking up a discarded stack requires an empty backpack slot and preserves
+the original stack ID, quantity and binding.
 
 `ground_seconds` sets the lifetime for newly spawned personal and party
 drops. A partial pickup keeps the original deadline. Existing drops keep
-their saved deadlines across restarts. The CLI rejects
-`pickup_protection_seconds` until public pickup is supported.
+their saved deadlines across restarts.
+
+With scene observers enabled, `pickup_protection_seconds` reserves each new
+eligible solo drop for its owner. After the delay another player in the same
+shared room can pick it up within the usual radius. Zero opens pickup
+immediately. Omit the setting to keep personal drops private. Previously
+private drops, bound items, equipment, private rooms, shared party drops
+and their private remainders never open to outsiders. If the lifetime
+expires first, the item disappears without becoming public.
 
 ```toml
 [game]

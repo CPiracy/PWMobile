@@ -11,7 +11,7 @@ from pwm.db.ground_items import GROUND_DROP_SCHEMA as GROUND_DROP_SCHEMA
 from pwm.db.ground_items import expire_ground_drops as expire_ground_drops
 from pwm.db.ground_items import initialize_contributions as initialize_contributions
 from pwm.db.ground_items import initialize_ground_drops as initialize_ground_drops
-from pwm.game.global_inventory import add_items, load_bag, positive_item_integer, store_items
+from pwm.game.global_inventory import add_items, load_bag, positive_item_integer, restore_stack, store_items
 from pwm.protocol.catalog import command_type, single_values
 
 PICKUP_ITEM = 10483
@@ -32,6 +32,8 @@ class GroundDrop:
     position: tuple[float, float, float]
     party_id: int | None = None
     expires_at: float | None = None
+    source_guid: int | None = None
+    public_at: float | None = None
 
     def packet(self):
         x, y, z = self.position
@@ -88,7 +90,13 @@ def record_contribution(
     return None
 
 
-def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False, now=None):
+def transferable(profile, item_id):
+    """Require explicit unbound pickup metadata and exclude per-instance equipment."""
+    item = profile.items.get(item_id)
+    return bool(item and item.pickup_bound is False and not item.bound and item_id not in profile.equipment)
+
+
+def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False, now=None, public_profile=None):
     """Read unexpired objects available to this recipient.
 
     Args:
@@ -97,16 +105,35 @@ def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False, now
         scene: Active scene.
         obj_id: Optional object filter.
         party: Select party drops instead of personal drops.
+        public_profile: Current catalog if room-wide pickup is enabled.
         now: World clock, defaulting to Unix time.
 
     Returns:
         Visible objects ordered by object ID.
     """
-    rows = ground_items.visible(database, role_id, scene, obj_id, party, time() if now is None else now)
-    return [GroundDrop(row[0], role_id, row[1], bool(row[2]), row[3], tuple(row[4:7]), row[7], row[8]) for row in rows]
+    now = time() if now is None else now
+    rows = ground_items.visible(database, role_id, scene, obj_id, party, now, public_profile is not None)
+    return [
+        GroundDrop(obj, role_id, item, bool(bound), quantity, (x, y, z), party_id, expires, source, public_at)
+        for obj, item, bound, quantity, x, y, z, party_id, expires, source, public_at, owner in rows
+        if party or owner == role_id or (public_profile and transferable(public_profile, item))
+    ]
 
 
-def place_ground_drop(database, role_id, scene, item_id, bound, quantity, position, *, party_id=None, expires_at=None):
+def place_ground_drop(
+    database,
+    role_id,
+    scene,
+    item_id,
+    bound,
+    quantity,
+    position,
+    *,
+    party_id=None,
+    expires_at=None,
+    source_guid=None,
+    public_at=None,
+):
     """Persist one personal or party drop in the caller's transaction.
 
     Args:
@@ -119,6 +146,8 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
         position: Drop coordinates in the scene.
         party_id: Party whose current members can claim the shared drop.
         expires_at: Optional absolute deadline in world time.
+        source_guid: Original stack identifier when dropped from the backpack.
+        public_at: Optional start of open pickup for a transferable solo item.
 
     Returns:
         The saved drop, or None if no positive object ID is available.
@@ -130,7 +159,9 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
     obj_id = ground_items.next_id(database, floor)
     if not positive_item_integer(obj_id):
         return None
-    drop = GroundDrop(obj_id, role_id, item_id, bound, quantity, position, party_id, expires_at)
+    if bound or party_id is not None:
+        public_at = None
+    drop = GroundDrop(obj_id, role_id, item_id, bound, quantity, position, party_id, expires_at, source_guid, public_at)
     ground_items.save_drop(database, scene, drop)
     return drop
 
@@ -152,7 +183,7 @@ def select_recipient(database, drop, positions):
 
 
 def claim_ground_drop(
-    database, role_id, scene, position, profile, obj_id, *, kitbag_items=None, positions=None, now=None
+    database, role_id, scene, position, profile, obj_id, *, kitbag_items=None, positions=None, now=None, public=False
 ):
     """Move a nearby eligible drop into the selected recipient's inventory.
 
@@ -170,6 +201,7 @@ def claim_ground_drop(
         kitbag_items: Optional set of item IDs eligible for Knapsack.
         positions: Current room positions for a party draw, or None for free pickup.
         now: World clock at pickup, defaulting to Unix time.
+        public: Whether this room supports timed sharing.
 
     Returns:
         The recipient, changed slots, whether they belong to Knapsack and whether the
@@ -179,7 +211,9 @@ def claim_ground_drop(
     Raises:
         IntegrityError: A stack, remainder or source change failed.
     """
-    drops = load_ground_drops(database, role_id, scene, obj_id=obj_id, now=now)
+    drops = load_ground_drops(
+        database, role_id, scene, obj_id=obj_id, now=now, public_profile=profile if public else None
+    )
     if not drops and scene.party_ground_loot:
         drops = load_ground_drops(database, role_id, scene, obj_id=obj_id, party=True, now=now)
     if not drops:
@@ -187,6 +221,16 @@ def claim_ground_drop(
     drop = drops[0]
     if drop.item_id not in profile.items or dist(position, drop.position) > PICKUP_RADIUS:
         return None
+    if drop.source_guid is not None:
+        if drop.party_id is not None or not transferable(profile, drop.item_id):
+            return None
+        slots = restore_stack(
+            database, role_id, profile, drop.item_id, drop.source_guid, drop.quantity, bound=drop.bound
+        )
+        if slots is None:
+            return None
+        ground_items.remove_drop(database, obj_id)
+        return role_id, slots, False, False, None
     picker = role_id
     if drop.party_id is not None and scene.random_party_loot:
         if not positions or picker not in positions:

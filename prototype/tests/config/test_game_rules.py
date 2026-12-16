@@ -89,7 +89,7 @@ def test_practice_bonus(harness):
         assert game.practice[practice.NODE].breakthroughs[0].chance_per_pill == 29
 
 
-@pytest.mark.parametrize("invalid", [{"discard": "drop"}, {"breakthrough_bonus": 0.001}, {"breakthrough_bonus": 0}])
+@pytest.mark.parametrize("invalid", [{"discard": "delete"}, {"breakthrough_bonus": 0.001}, {"breakthrough_bonus": 0}])
 def test_unrepresentable_game_rules(invalid):
     """Reject policies that cannot be represented in game operations.
 

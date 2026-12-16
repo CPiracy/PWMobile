@@ -295,6 +295,7 @@ from pwm.game.global_ground_items import (
     pickup_object_id,
     place_ground_drop,
     record_contribution,
+    transferable,
 )
 from pwm.game.global_homestead import (
     DECORATION_COUNT_LIMIT_FIELD,
@@ -2917,8 +2918,8 @@ class GameHandler(BaseRequestHandler):
                     self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=role_id))
             if room[0] in self.server.shared_targets:
                 recipient = self.sync_shared_targets_locked(peers.keys() | {self.role_id})
-            if self.scene.party_ground_loot:
-                self.sync_party_drops_locked()
+            if self.scene.party_ground_loot or self.server.public_ground_items:
+                self.sync_ground_drops_locked()
             newcomers = sorted(peers.keys() - self.visible_scene_players.keys())
             if newcomers:
                 with self.server.world.transaction() as database:
@@ -5045,11 +5046,17 @@ class GameHandler(BaseRequestHandler):
             and now >= self.scene.copy_deadline
         )
 
-    def sync_party_drops_locked(self):
-        """Reconcile shared ground objects for the current entry and membership."""
+    def sync_ground_drops_locked(self):
+        """Reconcile party membership and timed pickup access for the current room."""
         player = self.scene_player
+        now = self.server.world.clock()
+        drops = []
         with self.server.world.transaction() as database:
-            drops = load_ground_drops(database, self.role_id, self.scene, party=True, now=self.server.world.clock())
+            if self.scene.party_ground_loot:
+                drops.extend(load_ground_drops(database, self.role_id, self.scene, party=True, now=now))
+            if self.server.public_ground_items:
+                profile = self.server.bag if player.room == player.assignment else None
+                drops.extend(load_ground_drops(database, self.role_id, self.scene, now=now, public_profile=profile))
         current = {drop.obj_id for drop in drops}
         for obj_id in sorted(self.visible_party_drops - current):
             self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=obj_id), expected_player=player)
@@ -5773,6 +5780,8 @@ class GameHandler(BaseRequestHandler):
         ):
             self.server.publish_practice_score(self.scene)
         for drop in drops:
+            if self.server.public_ground_items:
+                continue
             if drop.role_id == self.role_id:
                 self.reply(DROP_ITEM_INFO, drop.packet())
                 continue
@@ -7021,7 +7030,11 @@ class GameHandler(BaseRequestHandler):
             refinement_levels = self.refinement_levels(chain(slots.values(), equipment.values()), database=database)
             fate_items = self.fate_bag_items(slots.values(), database=database)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
-            drops = load_ground_drops(database, self.role_id, self.scene, now=self.server.world.clock())
+            drops = (
+                []
+                if self.server.public_ground_items
+                else load_ground_drops(database, self.role_id, self.scene, now=self.server.world.clock())
+            )
             if self.server.shop is not None and self.server.shop.buyback:
                 buyback = load_buyback(database, self.role_id)
             if self.server.depot is not None:
@@ -8723,9 +8736,8 @@ class GameHandler(BaseRequestHandler):
     def discard_bag_item(self, payload):
         """Remove an opted-in item stack from the selected role's backpack.
 
-        The practice profile permits permanent removal of the whole stack.
-        Keep the lookup and removal in one transaction and update the client
-        only after the removal succeeds.
+        Drop mode moves an eligible stack intact. Announce bag changes
+        only after committing the original removal and any replacement.
 
         Args:
             payload: Encoded request containing a single stack GUID.
@@ -8733,7 +8745,8 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.IntegrityError: The validated stack could not be removed.
         """
-        if self.server.world.settings.game.discard == "deny" or (guid := stack_request_guid(payload)) is None:
+        policy = self.server.world.settings.game.discard
+        if policy == "deny" or (guid := stack_request_guid(payload)) is None:
             return
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
@@ -8743,9 +8756,31 @@ class GameHandler(BaseRequestHandler):
             item = self.server.bag.items.get(stack.item_id)
             if item is None or not item.discardable:
                 return
+            if policy == "drop":
+                if stack.bound or not transferable(self.server.bag, stack.item_id):
+                    return
+                drop = place_ground_drop(
+                    database,
+                    self.role_id,
+                    self.scene,
+                    stack.item_id,
+                    stack.bound,
+                    stack.quantity,
+                    self.position,
+                    source_guid=stack.guid,
+                    expires_at=self.server.ground_deadline(),
+                    public_at=self.server.ground_release(stack.item_id),
+                )
+                if drop is None:
+                    return
             slots = consume_item_stack(database, self.role_id, slot, stack, stack.quantity)
         record("game_bag_discarded", role_id=self.role_id, guid=guid, slot=slot, quantity=stack.quantity)
         self.publish_bag_slots(slots)
+        if policy == "drop":
+            if self.server.public_ground_items:
+                self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
+            else:
+                self.reply(DROP_ITEM_INFO, drop.packet())
 
     def decompose_bag_items(self, payload, decoded, sequence):
         """Apply one confirmed manual request and publish committed changes only."""
@@ -8958,6 +8993,11 @@ class GameHandler(BaseRequestHandler):
                     kitbag_items=self.server.kitbag_items,
                     positions=positions,
                     now=self.server.world.clock(),
+                    public=bool(
+                        self.server.public_ground_items
+                        and self.scene_player
+                        and self.scene_player.room == self.scene_player.assignment
+                    ),
                 )
         if pickup is None:
             self.reply(PICKUP_RESULT, command_type(PICKUP_RESULT)(f1=obj_id, f2=1))
@@ -8977,12 +9017,12 @@ class GameHandler(BaseRequestHandler):
             peer, player = peers[owner]
             if slots:
                 peer.publish_bag_slots(slots, kitbag=kitbag, recipient_id=owner)
-            if remainder is not None:
+            if remainder is not None and not self.server.public_ground_items:
                 peer.write_reply(DROP_ITEM_INFO, remainder.packet(), expected_player=player)
         self.reply(PICKUP_RESULT, command_type(PICKUP_RESULT)(f1=obj_id, f2=0))
-        if party:
+        if party or self.server.public_ground_items:
             self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
-            if remainder is not None and owner == self.role_id:
+            if remainder is not None and owner == self.role_id and not self.server.public_ground_items:
                 self.reply(DROP_ITEM_INFO, remainder.packet())
 
     def sync_mount_wardrobe(self, now):
@@ -12673,6 +12713,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.last_market_review = None
         self.last_ground_review = None
         self.timed_ground_items = False
+        self.public_ground_items = (
+            self.scene_players and self.bag is not None and world.settings.game.pickup_protection_seconds is not None
+        )
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         grants = {
             "event": self.festivals,
@@ -13375,7 +13418,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(COOLDOWN_SCHEMA)
                 initialize_ground_drops(database)
                 self.timed_ground_items = (
-                    self.world.settings.game.ground_seconds is not None or ground_store.has_expiration(database)
+                    self.public_ground_items
+                    or self.world.settings.game.ground_seconds is not None
+                    or ground_store.has_expiration(database)
                 )
                 database.execute(EQUIPMENT_SCHEMA)
                 database.execute(EQUIPPED_CONTAINER_SCHEMA)
@@ -15140,10 +15185,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     record("market_review_failed", error=str(error))
         if self.timed_ground_items:
             ground_now = self.world.clock()
-            if int(ground_now) != self.last_ground_review:
-                self.last_ground_review = int(ground_now)
+            if self.last_ground_review is None or int(ground_now) != int(self.last_ground_review):
                 try:
                     self.advance_ground_drops(ground_now)
+                    self.last_ground_review = ground_now
                 except sqlite3.Error as error:
                     record("ground_review_failed", error=str(error))
         global_guild_signup.expire(self)
@@ -15216,6 +15261,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 except OSError:
                     pass
 
+    def ground_release(self, item_id):
+        """Set a protection deadline only for explicitly tradable items in shared worlds."""
+        if self.public_ground_items and transferable(self.bag, item_id):
+            return self.world.clock() + self.world.settings.game.pickup_protection_seconds
+        return None
+
     def ground_deadline(self):
         """Determine the lifetime of a newly created ground object.
 
@@ -15233,6 +15284,12 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         with self.world.transaction(write=True) as database:
             expired = expire_ground_drops(database, now)
+            if self.public_ground_items:
+                rooms = ground_store.newly_public_rooms(database, self.last_ground_review, now)
+                rooms.update((scene, instance) for _, _, _, scene, instance in expired)
+        if self.public_ground_items:
+            self.refresh_shared_rooms(rooms)
+            return
         if not expired:
             return
         rooms = set()
@@ -15950,6 +16007,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             actor.position,
                             party_id=party_id,
                             expires_at=self.ground_deadline(),
+                            public_at=self.ground_release(reward.item_id),
                         )
                         if drop is None:
                             raise sqlite3.IntegrityError("Could not allocate a victory drop object ID")
@@ -17828,15 +17886,21 @@ class GlobalGameServer(ThreadingTCPServer):
                     drop_position,
                     party_id=party_id,
                     expires_at=self.ground_deadline(),
+                    public_at=self.ground_release(item_id),
                 )
                 if drop is None:
                     return None
-            if not party and account is not None and (handler := self.active_handler(account, role_id)) is not None:
+            if (
+                not self.public_ground_items
+                and not party
+                and account is not None
+                and (handler := self.active_handler(account, role_id)) is not None
+            ):
                 try:
                     handler.reply(DROP_ITEM_INFO, drop.packet())
                 except OSError:
                     pass
-        if party:
+        if party or self.public_ground_items:
             self.refresh_shared_rooms({(scene.class_id, scene.instance)})
         record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
         return drop.obj_id

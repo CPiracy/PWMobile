@@ -7,6 +7,45 @@ from catalog_source_hints import apply_profile_audits, classify, quest_frontier,
 
 
 class CatalogSourceHintsTest(unittest.TestCase):
+    def test_resolve_link_requires_a_separate_acquisition_path(self):
+        """Keep insight recycling evidence separate from playable acquisition."""
+        items = {i: {"name": str(i), "class_id": 1, "subclass_id": 2, "source_id": -1} for i in [51, 52, 53]}
+        tables = dict.fromkeys(
+            (
+                "MisBase",
+                "MisBonus",
+                "MisDictionary",
+                "MisLootItem",
+                "StaticSystemshop",
+                "ItemSource",
+                "ItemSourceLogic",
+            ),
+            {},
+        )
+        tables["XinFaBase"] = {
+            1: {
+                "m_ItemId": 51,
+                "m_ResolveGroupId": 1,
+                "m_HuLunXinDeItemId": 52,
+                "m_XiaoChengXinDeItemId": -1,
+                "m_DaChengXinDeItemId": -1,
+                "m_WanMeiXinDeItemId": -1,
+            }
+        }
+        tables["XinFaXinDeResolve"] = {
+            2: {
+                "m_GroupId": 1,
+                "m_Level": 2,
+                "m_HuLunItemId": [53],
+                "m_HuLunItemCount": [2],
+            }
+        }
+        report = classify(items, tables)
+        result = report["items"][-1]
+        self.assertEqual(result["status"], "referenced")
+        self.assertEqual(result["references"][0]["input_item_id"], 52)
+        self.assertNotIn("availability", result)
+
     def test_forge_preview_is_only_a_lead_and_craft_outputs_are_not_paths(self):
         """Keep a forge preview separate from a named craft output."""
         items = {i: {"name": str(i), "class_id": 1, "subclass_id": 2, "source_id": -1} for i in [51, 52, 53, 54]}

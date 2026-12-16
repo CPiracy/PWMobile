@@ -8,6 +8,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from catalog_craft_references import craft_references
+from catalog_decomposition_references import xinfa_resolve_references
 from inspect_dungeon_catalog import read_table
 from probe_resources import BUNDLE_PATH, cache_table, sha256
 from pwm.game.global_inventory import positive_item_integer
@@ -26,7 +27,8 @@ SHOP_TABLES = {
 TOKEN_VERSION_COLUMNS = ("StartTime", "EndTime", "PlayerLevelLimit", "TokenItemId", "TokenMaxCount",
                          "CoinCostCurrencyType", "CoinPrice", "MaxBuyCount")
 BUNDLE_TABLES = ("MisBonus", "MisLimit", "MisLootItem", "StaticSystemshop", "ItemSource", "ItemSourceLogic",
-                 "CompoundFormula", "ChooseRewardItemBox", "CraftsmanForgeFormula", "LifeSkillMaking")
+                 "CompoundFormula", "ChooseRewardItemBox", "CraftsmanForgeFormula", "LifeSkillMaking",
+                 "XinFaBase", "XinFaXinDeResolve")
 AUDIT_STATUSES = ("reachable", "missing", "excluded", "unreviewed")
 
 
@@ -278,6 +280,7 @@ def classify(items, tables):
     boxes, box_summary = _choice_references(items, tables.get("UsableItem", {}), tables.get("ChooseRewardItemBox", {}))
     box_prior = Counter()
     craft, craft_summary = craft_references(items, tables)
+    resolve = xinfa_resolve_references(items, tables.get("XinFaBase", {}), tables.get("XinFaXinDeResolve", {}))
     quest_hints, objectives = _quest_hints(items, tables)
     groups = _catalog_groups(tables["ItemSource"], tables["ItemSourceLogic"])
     counts, group_counts, by_kind = Counter(), Counter(), Counter()
@@ -300,6 +303,9 @@ def classify(items, tables):
         if options := boxes.get(item):
             box_prior[status] += 1
             direct = [*direct, *options]
+            status = "referenced"
+        if outputs := resolve.get(item):
+            direct = [*direct, *outputs]
             status = "referenced"
         if item in craft:
             leads, direct = list(leads), list(direct)

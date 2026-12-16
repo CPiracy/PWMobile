@@ -4,6 +4,7 @@ import json
 import unittest
 from contextlib import closing
 from functools import partial
+from unittest.mock import patch
 
 import test_global_game as fixture
 import test_global_practice as practice
@@ -377,6 +378,7 @@ class SoloFloorTest(unittest.TestCase):
         role = None
         for expected, retry_leave in ((city, False), (floor, True), (city, False), (floor, False)):
             with (
+                patch("pwm.game.global_game.record") as events,
                 serve() as (web, game),
                 self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
             ):
@@ -430,6 +432,7 @@ class SoloFloorTest(unittest.TestCase):
                     client.send(12052, integer(1, 1))
                     failure = dict(self.replies(client))
                     self.assertTrue({10408, 10606, 10954}.isdisjoint(failure))
+                    self.assertFalse(any(c.args[0] == "game_floor_admitted" for c in events.call_args_list))
                     with closing(web.connect()) as db, db:
                         self.assertEqual(load_bag(db, role)[0].quantity, 1)
                         db.execute("DROP TRIGGER reject_phase_entry")
@@ -438,6 +441,15 @@ class SoloFloorTest(unittest.TestCase):
                 entry = dict(scalar_fields(packets[10954]))
                 self.assertEqual((entry[1], entry[2]), (3501, 72))
                 self.assertEqual(10408 in packets, fresh)
+                admitted = [c.kwargs for c in events.call_args_list if c.args[0] == "game_floor_admitted"]
+                self.assertEqual(len(admitted), 1)
+                self.assertEqual(admitted[0]["request"], 12052)
+                self.assertEqual(admitted[0]["event_id"], 2)
+                self.assertEqual(admitted[0]["instance"], entry[2])
+                self.assertEqual(admitted[0]["destination"], entry[1])
+                self.assertEqual(admitted[0]["source"], 6)
+                self.assertEqual(admitted[0]["spent_key"], fresh)
+                self.assertIsNone(admitted[0]["surfaces"])
                 self.assertNotIn(10606, packets)
                 acknowledge(client, active=True, explored=True)
                 with closing(web.connect()) as db:

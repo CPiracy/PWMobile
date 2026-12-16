@@ -3855,7 +3855,7 @@ class GameHandler(BaseRequestHandler):
                 and self.scene.class_id == tower.exit_to
                 and transform(body, self.nonce) == integer(1, global_heavenfall.FIRST_FLOOR)
             ):
-                self.enter_solo_floor(tower, global_heavenfall.MIN_LEVEL)
+                self.enter_solo_floor(tower, global_heavenfall.MIN_LEVEL, message)
             return
         if message == 12052:
             if (
@@ -3863,7 +3863,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and transform(body, self.nonce) == integer(1, global_abyssal.FIRST_LAYER)
             ):
-                self.enter_solo_floor(self.active_abyssal_start(), 99)
+                self.enter_solo_floor(self.active_abyssal_start(), 99, message)
             return
         if message == global_solo_floor.REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending:
@@ -3871,7 +3871,7 @@ class GameHandler(BaseRequestHandler):
                 if self.scene.solo_floor:
                     self.choose_floor_door(payload)
                 elif payload == integer(1, 0):
-                    self.enter_solo_floor(self.active_solo_floor(), global_solo_floor.MIN_LEVEL)
+                    self.enter_solo_floor(self.active_solo_floor(), global_solo_floor.MIN_LEVEL, message)
             return
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
@@ -11028,7 +11028,7 @@ class GameHandler(BaseRequestHandler):
         self.reply(global_heavenfall.SYNC, snapshot)
         self.next_heavenfall_reset = global_world_time.next_world_reset(now)
 
-    def enter_solo_floor(self, destination, min_level):
+    def enter_solo_floor(self, destination, min_level, request):
         """Enter a configured solo first floor from its city.
 
         A ticketed Abyssal entry saves the item change, event and arrival together.
@@ -11036,6 +11036,7 @@ class GameHandler(BaseRequestHandler):
         Args:
             destination: Unique active first room selected by the event, if any.
             min_level: Required character level for this event.
+            request: Message that requested this floor.
         """
         if self.practice_aircraft is not None or self.airbus_ride is not None:
             return
@@ -11067,6 +11068,20 @@ class GameHandler(BaseRequestHandler):
         except sqlite3.Error as error:
             record("game_floor_entry_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
+        ground = destination.ground
+        record(
+            "game_floor_admitted",
+            role_id=self.role_id,
+            request=request,
+            source=self.scene.class_id,
+            destination=destination.class_id,
+            instance=destination.instance,
+            position=destination.spawn,
+            surfaces=ground.surfaces_at(destination.spawn[0], destination.spawn[2]) if ground is not None else None,
+            scene_activation=destination.scene_activation,
+            event_id=destination.abyssal_event_id,
+            spent_key=bool(slots),
+        )
         if slots:
             self.publish_bag_slots(slots)
         self.enter_scene(role, destination=destination)

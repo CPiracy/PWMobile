@@ -91,5 +91,5 @@
 
 ```sh
 python experiments/inspect_poles.py --apk /path/to/Global.apk --profile ASTC /path/to/astc --profile PVRETC /path/to/pvretc > /path/to/global-poles.json
-python -m unittest discover -s experiments -p test_inspect_poles.py
+uv run --directory prototype --locked python -B -m pytest tests/game/test_inspect_poles.py
 ```

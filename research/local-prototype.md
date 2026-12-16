@@ -72,8 +72,8 @@ ID допускает от 1 до 48 латинских букв, цифр, де
 Флаги `--tls-cert` и `--tls-key` включают HTTPS. Для сертификата с именем `localhost` контрольный запрос выполняется по `https://localhost:8060/bootstrap` с CA лаборатории через `curl --cacert`. Проверку сертификата выполняет тестовый клиент.
 
 ```sh
-python3 -B -m unittest discover -s experiments -p test_local_world.py -v
-python3 -B -m unittest discover -s experiments -p test_local_accounts.py -v
+uv run --directory prototype --locked python -B -m pytest tests/game/test_local_world.py -v
+uv run --directory prototype --locked python -B -m pytest tests/game/test_local_accounts.py -v
 ```
 
 В отдельном сетевом пространстве Linux без маршрутов IPv4 и IPv6 наружу прошли тесты HTTP, повторного входа с тем же файлом базы и CLI-сценарий. TLS-тест использует OpenSSL для временного сертификата `localhost`. [HTTP-сервер стандартной библиотеки Python](https://docs.python.org/3/library/http.server.html).

@@ -66,7 +66,7 @@ Global 17990, ASTC 3715, Etherblade 11, 5 декабря 2026 года. На к�
 
 ```bash
 python3 -B experiments/verify_auto_battle_archive.py
-python3 -B -m unittest discover -s experiments -p test_verify_auto_battle_archive.py -v
+uv run --directory prototype --locked python -B -m pytest tests/tools/test_verify_auto_battle_archive.py -v
 ```
 
 У прогона с целью в архиве 23 запроса атаки между строками включения и остановки. Строка ещё одного запроса идёт сразу после строки остановки с той же секундной отметкой. Порядок строк проверяется отдельно от времени. До записанного конца наблюдения через 33 секунды дальнейших запросов нет. В контролях без цели и без навыка зафиксировано по нулю запросов за 23,483 и 105,551 секунды соответственно. В контрольных записях нет отдельной отметки времени наблюдения после остановки.

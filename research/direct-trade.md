@@ -98,8 +98,8 @@ grep -E 'PACKETID_(CG|GC)_[A-Z0-9_]*(TRADE|EXCHANG|DEAL|STALL|P2PSALE)' "$dump"
 
 ```sh
 cd experiments
-python3 -B -m unittest -v \
-  test_global_game.GlobalGameTest.test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock
+uv run --directory ../prototype --locked python -B -m pytest -v \
+  tests/game/test_global_game.py::GlobalGameTest::test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock
 ```
 
 Для контроля интерфейса используйте копию базы, локальный игровой адрес и `--game-world-chat-cooldown 0`. Две роли отправляют различимые сообщения в World. На каждом клиенте нажмите портрет другой роли в доставленной строке и снимите открытое меню. Если стенд показывает объект второй роли в сцене, повторите проверку через портрет выбранной цели. Фиксируйте пакетные ID и ID роли на входе `GameHandler.dispatch`, без содержимого билета или сообщений. При одном APK роль TCP-клиента позволяет проверить меню со стороны APK через World Chat. Такой проход охватывает только этот вход и состояние этих ролей.

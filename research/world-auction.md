@@ -98,7 +98,7 @@ TCP-тест сравнивает список продавца и публич�
 перезапуска, отказ записи письма, повтор запроса и один Claim.
 
 ```sh
-python3 -B -m unittest discover -s experiments -p test_global_game.py -k world_auction
+uv run --directory prototype --locked python -B -m pytest tests/game/test_global_game.py -k world_auction
 ```
 
 ### Отказ записи лота

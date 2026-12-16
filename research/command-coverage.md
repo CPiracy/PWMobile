@@ -16,7 +16,7 @@
 
 ```sh
 python3 command_coverage.py --client-types /path/to/dump.cs --output /tmp/pwm-commands.json --responses-output /tmp/pwm-responses.json
-python3 -m unittest test_command_coverage
+uv run --directory ../prototype --locked python -B -m pytest tests/tools/test_command_coverage.py
 ```
 
 [Скрипт](../experiments/command_coverage.py) сопоставляет по имени исходящие классы, номера и объявления полей в клиенте. Типы полей не дают номеров тегов или способа кодирования. Для этого нужны [проверочные примеры](../experiments/protocol/global_17990_payloads.json). В отчёте указаны имена этих примеров, строка сравнения в основном диспетчере и наличие отправки номера в тестах.
@@ -67,7 +67,7 @@ python3 -m unittest test_command_coverage
 
 ```sh
 uv run --no-project --with grpcio-tools==1.86.0 --with protobuf==7.36.2 python -m protocol.coverage_report
-uv run --no-project --with grpcio-tools==1.86.0 --with protobuf==7.36.2 python -m unittest protocol.test_global_17990
+uv run --directory ../prototype --locked python -B -m pytest tests/protocol/test_global_17990.py
 ```
 
 Для сравнения с обеими выгрузками добавьте к первой команде `--inventory /tmp/pwm-commands.json /tmp/pwm-responses.json`. Среди схем для 62 запросов и 46 ответов с примерами число полей верхнего уровня совпало со всеми 108 объявлениями клиента. Две из дополненных схем приведены ниже.

@@ -29,7 +29,7 @@
 Проверка полноты матрицы не требует игровых ресурсов.
 
 ```sh
-python3 -m unittest discover -s experiments -p test_zone_route_matrix.py
+uv run --directory prototype --locked python -B -m pytest tests/tools/test_zone_route_matrix.py
 ```
 
 Для TCP-прогона нужны локальные данные POLE и каталог входов. Выполнить

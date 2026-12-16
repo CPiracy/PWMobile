@@ -248,7 +248,7 @@ ID задания и результат. Время фактической вы�
 В авторском профиле `--game-quest` флаг `action.requires_interaction=true` включает подтверждение этим пакетом. Сервер сверяет принятие задания текущей ролью, подтверждённую сцену, индекс 0, состояние 2 и положение строго внутри области. Он сохраняет выполненную цель и отправляет `GC_MISSION_STATE` 11827. В профилях с обычным входом в область сервер засчитывает движение. TCP-тест загружает профиль 8188 с авторскими координатами и проверяет отказ до принятия, на границе радиуса и при некорректных полях. После корректного действия он проверяет повторный запрос, восстановление выполненной цели при рестарте и сдачу. [Профиль](../experiments/mission_profiles/interaction.json) · [TCP-тест](../prototype/tests/game/test_global_game.py)
 
 ```sh
-python3 -B -m unittest discover -s experiments -p test_global_game.py -k mission_interaction
+uv run --directory prototype --locked python -B -m pytest tests/game/test_global_game.py -k mission_interaction
 ```
 
 В классическом PW 1.7.6 `OnTaskReachSite` проверяет активную цель, карту и серверную позицию в прямоугольной области перед `OnSetFinished`. Выход за границу оставляет активную стадию. Для сдачи у NPC действует отдельный серверный путь `OnTaskCheckAward`. Сравнение сделано по локальному исходнику `c0992a29c0848de4de139a8958ceb11edcf2d38b`. [Проверка цели](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskServer.cpp#L472) · [Сдача у NPC](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskServer.cpp#L782)

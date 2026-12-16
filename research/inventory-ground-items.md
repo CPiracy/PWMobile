@@ -127,7 +127,7 @@ Healing Pill и 7 опыта, у второго аккаунта — пуста�
 ```sh
 python generate_loot_rules.py --tables "$TABLES" --policy ../config/loot/policy.json --output candidate.json
 git diff --no-index ../config/loot/estimated.json candidate.json
-python -m unittest test_generate_loot_rules test_victory_drop_pool test_audit_loot
+uv run --directory ../prototype --locked python -B -m pytest tests/tools/test_generate_loot_rules.py tests/game/test_victory_drop_pool.py tests/tools/test_audit_loot.py
 ```
 
 Здесь `TABLES` содержит локальные таблицы NPC и предметов. Выходной файл
@@ -417,7 +417,7 @@ CommonItemTips относит его к обучению Phantom Beast. Собы
 Регрессии покрывают запрос до подтверждения сцены, ошибочный пакет, близкого чужого персонажа, удалённого владельца, заполненную сумку, откат при ошибке снятия объекта, повторный запрос, разрыв и перезапуск. Тест с таблицами проверяет ограничения количества и допуска по ресурсу, изоляцию экземпляра сцены и сохранение фактической привязки. На исходной таблице в отдельном TCP-прогоне Healing Pill имела `MaxStackSize=9999` и `BindType=1`. Размещение количества 10000 отклонено, а подбор двух единиц выдал `bound=1`.
 
 ```sh
-/home/victor/.local/bin/uv run --offline --no-project --python /usr/bin/python3 --with Pillow==13.0.0 --with UnityPy==1.25.2 python -B -m unittest discover -s experiments
+uv run --directory prototype --locked python -B -m pytest
 ```
 
 Пройдено 106 из 106 тестов. Реакция оригинального сервера на Discard, групповой дроп и частичный подбор остаются открытыми.

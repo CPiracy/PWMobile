@@ -1249,7 +1249,7 @@ GUID, привязка и количество стака.
 
 ```bash
 cd experiments
-python3 -B -m unittest -v test_global_game.GlobalGameTest.test_account_storage_withdrawal_can_resume_after_bag_write_failure
+uv run --directory ../prototype --locked python -B -m pytest -v tests/game/test_global_game.py::GlobalGameTest::test_account_storage_withdrawal_can_resume_after_bag_write_failure
 ```
 
 #### Ручное помещение из Knapsack

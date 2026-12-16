@@ -183,12 +183,12 @@ APK подтвердил все 40 новых классов и возврат �
 Быстрая проверка из `experiments`:
 
 ```sh
-uv run --offline --python 3.14 --no-project -- python -B -m unittest -q \
-  test_global_game.GlobalGameTest.test_map_lab_places_points_on_the_ready_scene_surface \
-  test_global_game.GlobalGameTest.test_keeps_the_verified_layer_across_movement_and_restart \
-  test_global_game.GlobalGameTest.test_native_mission_chain_requires_previous_turn_in_and_restores_progress \
-  test_global_game.GlobalGameTest.test_global_leaf_credit_leads_to_immediate_delivery_and_copy_scene \
-  test_global_game.GlobalGameTest.test_copy_scene_battle_opens_next_wave_and_restores_victory_at_the_return_point
+uv run --directory ../prototype --locked python -B -m pytest -q \
+  tests/game/test_global_game.py::GlobalGameTest::test_map_lab_places_points_on_the_ready_scene_surface \
+  tests/game/test_global_game.py::GlobalGameTest::test_keeps_the_verified_layer_across_movement_and_restart \
+  tests/game/test_global_game.py::GlobalGameTest::test_native_mission_chain_requires_previous_turn_in_and_restores_progress \
+  tests/game/test_global_game.py::GlobalGameTest::test_global_leaf_credit_leads_to_immediate_delivery_and_copy_scene \
+  tests/game/test_global_game.py::GlobalGameTest::test_copy_scene_battle_opens_next_wave_and_restores_victory_at_the_return_point
 ```
 
 ## Источники и воспроизведение

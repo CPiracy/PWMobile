@@ -29,10 +29,10 @@
 
 ## Воспроизведение
 
-Запустить штатный скрипт `experiments/local_world.py` с SQLite-базой и ключом окружения по инструкции стенда. Для автоматической проверки достаточно Python 3.11+ со SQLite 3.24+. [Запуск сервера](local-prototype.md#воспроизведение).
+Запустить штатный скрипт `experiments/local_world.py` с SQLite-базой и ключом окружения по инструкции стенда. Команды проверки запускаются из корня репозитория через [uv](../prototype/README.md). [Запуск сервера](local-prototype.md#воспроизведение).
 
 ```sh
-python3 -B -m unittest discover -s experiments -p 'test_local_*.py' -v
+uv run --directory prototype --locked python -B -m pytest tests/game -k test_local_ -v
 ```
 
 Чистый прогон делает следующие запросы.
@@ -98,7 +98,7 @@ python3 -B -m unittest discover -s experiments -p 'test_local_*.py' -v
 
 Любая из двух ролей может до расчёта передать `id` в `trade_cancel`. Через пять минут после отправки предложение истекает. До успешного расчёта предметы остаются доступны в исходных сумках. Перезапуск сохраняет предложение, его срок и записанный результат.
 
-`python -m unittest -v test_local_trade` проверяет видимость предложения, расчёт и повтор после перезапуска, истечение, одновременную отмену и отказ SQLite при сохранении второй сумки. [Тесты учебного HTTP](../prototype/tests/game/test_local_trade.py) · [Открытая приёмка обмена Global #57](https://github.com/CPiracy/PWMobile/issues/57)
+`uv run --directory prototype --locked python -B -m pytest -v tests/game/test_local_trade.py` проверяет видимость предложения, расчёт и повтор после перезапуска, истечение, одновременную отмену и отказ SQLite при сохранении второй сумки. [Тесты учебного HTTP](../prototype/tests/game/test_local_trade.py) · [Открытая приёмка обмена Global #57](https://github.com/CPiracy/PWMobile/issues/57)
 
 ## Телепорты и возврат из экземпляра
 
@@ -119,7 +119,7 @@ python3 -B -m unittest discover -s experiments -p 'test_local_*.py' -v
 Каталог этих переходов имеет ревизию `lab-3`. Протокол сохраняет те же команды входа и перемещения. Клиент с явной старой ревизией получает HTTP 409 при входе и может перечитать актуальный каталог.
 
 ```sh
-python3 -B -m unittest discover -s experiments -p test_local_campaign.py -k teleport -k annex -k existing_instance -v
+uv run --directory prototype --locked python -B -m pytest tests/game/test_local_campaign.py -k "teleport or annex or existing_instance" -v
 ```
 
 Четыре проверки прошли в Linux без внешних маршрутов IPv4 и IPv6. Истечение таймера проверялось переводом часов тестового сервера. Из изолированного Android через `adb reverse` прошли три прогона, включая вход и выход из обоих подземелий.
@@ -270,7 +270,7 @@ TCP-тест отправил один `12890` от владельца навы�
 В изолированном Android отдельная программа прошла по HTTPS регистрацию, восстановление после тайм-аута, приглашение в группу, совместную победу и возврат. Третий аккаунт в одиночном экземпляре сохранил своего противника.
 
 ```sh
-python3 -B -m unittest discover -s experiments -p test_local_party.py -v
+uv run --directory prototype --locked python -B -m pytest tests/game/test_local_party.py -v
 ```
 
 ## Тестовый звуковой сигнал в группе

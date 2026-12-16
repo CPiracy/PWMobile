@@ -264,7 +264,7 @@ Windows, Python 3.14, без эмулятора и отрисовки. Изме�
 python farm_cost.py > drops.csv
 python farm_cost.py --item 2003 --quantity 6
 python farm_catalog.py APK dump.cs TABLE_DIR --gather-yield 10 > scenarios.csv
-python -m unittest test_farm_cost
+uv run --directory ../prototype --locked python -B -m pytest tests/tools/test_farm_cost.py
 ```
 
 Второй отчёт содержит 140 сценариев craft (считаются действия сбора), 40 quest

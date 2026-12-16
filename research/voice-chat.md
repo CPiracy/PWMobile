@@ -195,7 +195,7 @@ Voice Auto-play → Party. Real-time Party/Group MSG оставался вклю
 
 ```sh
 cd experiments
-python3 -B -m unittest -v test_local_friends.LocalFriendsTest.test_inbox_records_and_plays_a_clip_on_virtual_devices
+uv run --directory ../prototype --locked python -B -m pytest -v tests/game/test_local_friends.py::LocalFriendsTest::test_inbox_records_and_plays_a_clip_on_virtual_devices
 ```
 
 Тест требует `arecord` и `aplay` из alsa-utils. Отправитель записал 8 000

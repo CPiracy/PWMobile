@@ -219,7 +219,7 @@ SHA-256 пакета `fb_zhongmiaozhimen_single.data` равен `1af0e21aab69a1
 восстановить позицию в воде, вернуться на сушу и снова войти в воду.
 Проверено на Windows и RTX. Для повтора в каталоге `experiments` задайте
 `PWSERVER_ETHERBLADE_POLE` путём к локальному `Zc_jianxiancheng.poles` и выполните
-`python -m unittest test_grounded_water_transition test_inspect_poles`.
+`uv run --directory ../prototype --locked python -B -m pytest tests/game/test_grounded_water_transition.py tests/game/test_inspect_poles.py`.
 Это контроль общего алгоритма. Для [#43](https://github.com/CPiracy/PWMobile/issues/43)
 остаются отдельные проверки активных фаз Divine Realm и Water Zone.
 

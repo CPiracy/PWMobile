@@ -23,7 +23,7 @@ def snapshot(database, leader, peers, lobby):
     roster = match_roster(database, party["id"], leader)
     if len(roster) != 3 or roster[0][0] != leader:
         return None
-    for role, membership, hp in roster:
+    for role, membership, hp, _ in roster:
         if hp == 0 or not membership or role not in peers:
             return None
         peer, player = peers[role]
@@ -34,7 +34,7 @@ def snapshot(database, leader, peers, lobby):
             or peer.airbus_ride is not None
         ):
             return None
-    members = tuple((role, membership) for role, membership, _ in roster)
+    members = tuple((role, membership) for role, membership, _, _ in roster)
     connections = tuple(peers[role][1] for role, _ in members)
     return PartyEntry(party["id"], party["leadership_revision"], members, lobby, connections)
 

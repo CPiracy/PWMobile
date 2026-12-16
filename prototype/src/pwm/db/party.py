@@ -373,9 +373,9 @@ def roster(database, team_id, no_target, max_level):
 
 
 def match_roster(database, team_id, leader):
-    """Bind queue admission to the current membership and hit points."""
+    """Bind queue admission to the current membership, health and level."""
     query = (
-        select(Member.character_id, Member.membership_id, Stats.hp)
+        select(Member.character_id, Member.membership_id, Stats.hp, func.coalesce(Stats.level, 1))
         .outerjoin(Stats, Stats.character_id == Member.character_id)
         .where(Member.party_id == team_id)
         .order_by(Member.character_id != leader, Member.character_id)

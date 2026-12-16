@@ -2,10 +2,11 @@
 
 from collections import Counter
 from collections.abc import Callable, Set
+from decimal import Decimal
 from math import fsum
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field, NonNegativeInt, PositiveInt, model_validator
+from pydantic import BeforeValidator, Field, NonNegativeInt, PositiveInt, field_validator, model_validator
 
 from pwm.config.base import Model, Name
 from pwm.config.scenario import Scenario
@@ -160,6 +161,33 @@ class Economy(Model):
     auction_commission: Probability | None = None
     stall_commission: Probability | None = None
     delivery: dict[Literal["purchase", "craft", "auction", "reward", "event"], Delivery] = Field(default_factory=dict)
+
+    @field_validator("auction_commission")
+    @classmethod
+    def validate_auction_precision(cls, fraction):
+        """Keep shared auction charges representable as exact basis points.
+
+        Args:
+            fraction: Commission as a fraction of the winning bid.
+
+        Returns:
+            Unmodified rate.
+
+        Raises:
+            ValueError: More than four fractional digits are required.
+        """
+        if fraction is not None:
+            points = Decimal(str(fraction)) * 10000
+            if points != points.to_integral_value():
+                raise ValueError("auction_commission must use whole basis points (steps of 0.0001)")
+        return fraction
+
+    @property
+    def auction_basis_points(self):
+        """Return the configured integer rate, preserving an explicit zero."""
+        if self.auction_commission is None:
+            return None
+        return int(Decimal(str(self.auction_commission)) * 10000)
 
 
 class Craft(Model):

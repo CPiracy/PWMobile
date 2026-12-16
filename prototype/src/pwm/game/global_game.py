@@ -13966,6 +13966,7 @@ class GlobalGameServer(ThreadingTCPServer):
             now + rule["guild_duration"],
             exclusive=rule["exclusive"],
             world_duration=rule["world_duration"],
+            commission_bps=self.world.settings.economy.auction_basis_points,
         )
 
     def grant_practice_winner_reward(self, database, scene, battle, winner_role):

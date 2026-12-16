@@ -119,8 +119,15 @@ Keep the separate supplemental catalogs in their current profiles.
 
 For a player stall, remove `deal_tax` from the market profile before moving
 its value here. A 3 percent commission becomes `stall_commission = 0.03`.
-Only whole percentages below 100 are supported. The editor understands
-`auction_commission` and `delivery`. Omit them from runtime configurations.
+Only whole percentages below 100 are supported for player stalls.
+
+`auction_commission` applies only to shared proceeds of guild event rewards.
+Choose a fraction from 0 to 1 in steps of 0.0001. The default is 0.10.
+The world saves the rate when creating the lot. A later change applies to
+new lots only. Older lots keep the original ten percent rate. The settlement
+rounds the fee to the nearest whole credit, with ties rounded up, then
+splits the remaining credits among the recorded participants. An ordinary
+seller keeps the full bid. Delivery rules remain editor-only.
 
 ### loot.toml
 

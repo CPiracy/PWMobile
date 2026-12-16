@@ -1,10 +1,10 @@
 """Food for one owned pet in the authored Global profile."""
 
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
+from pwm.db import tames
 from pwm.game.global_inventory import consume_item_stack, load_bag, positive_item_integer
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.catalog import unsigned_arguments
 
 FEED_REQUEST = 12911
 HUNGER_UPDATE = 12494
@@ -35,22 +35,19 @@ class PracticePetFood:
             raise ValueError("Invalid authored pet food profile")
 
 
-def matches_meal(payload, guid, food):
+def matches_meal(payload, guid, food, *, decoded=None):
     """Check that the request identifies the configured pet and food.
 
     Args:
         payload: Protobuf body of the feeding request.
+        decoded: Optional request model from the dispatcher.
         guid: Saved pet GUID used in the roster.
         food: Configured food group and item.
 
     Returns:
         Whether the body has the expected three scalar values.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return False
-    return len(fields) == 3 and dict(fields) == {1: guid, 2: food.group_id, 3: food.item_id}
+    return unsigned_arguments(FEED_REQUEST, payload, 3, decoded=decoded) == (guid, food.group_id, food.item_id)
 
 
 def feed_owned_pet(database, role_id, hunger, food, *, pet_guid):
@@ -78,12 +75,5 @@ def feed_owned_pet(database, role_id, hunger, food, *, pet_guid):
         return None
     slots = consume_item_stack(database, role_id, slot, stack, 1)
     hunger = min(hunger + food.increase, food.max_hunger)
-    written = database.execute(
-        """
-        UPDATE global_practice_tames SET hunger = ? WHERE character_id = ? AND pet_guid = ?
-    """,
-        (hunger, role_id, pet_guid),
-    )
-    if written.rowcount != 1:
-        raise IntegrityError("Could not save pet satiety")
+    tames.feed(database, role_id, pet_guid, hunger)
     return slots, hunger

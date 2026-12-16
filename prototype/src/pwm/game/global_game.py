@@ -32,6 +32,7 @@ from pwm.db import party as party_store
 from pwm.db import practice as practice_store
 from pwm.db import roles as role_store
 from pwm.db import rounds as round_store
+from pwm.db import tames as tame_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
@@ -617,7 +618,6 @@ from pwm.protocol.global_wire import (
     close_game_socket,
     integer,
     read_frame,
-    real,
     scalar_fields,
     send_frame,
     transform,
@@ -1252,14 +1252,9 @@ class SummonedPet:
         Returns:
             The GC_CREATE_PET payload, including the pet and owner IDs.
         """
-        attributes = (
-            integer(1, self.object_id)
-            + integer(2, self.data_id)
-            + b"".join(real(field, value) for field, value in enumerate(position, 3))
-            + blob(7, self.name.encode())
-            + integer(11, 1)
-        )
-        return blob(1, attributes) + integer(2, self.role_id) + blob(3, owner_name.encode())
+        x, y, z = position
+        attributes = {"f1": self.object_id, "f2": self.data_id, "f3": x, "f4": y, "f5": z, "f7": self.name, "f11": 1}
+        return command_type(CREATE_PET)(f1=attributes, f2=self.role_id, f3=owner_name).SerializeToString()
 
 
 @dataclass(frozen=True)
@@ -3406,16 +3401,15 @@ class GameHandler(BaseRequestHandler):
         for peer, receiver in listeners:
             peer.write_reply(MOUNT_DATA, packet, expected_player=receiver, visible_player=player)
 
-    def handle_pet_request(self, payload, *, requires_selection=False):
+    def handle_pet_request(self, summoned, *, requires_selection=False):
         """Summon or recall the owner's pet and refresh observers in the scene.
 
         Args:
-            payload: Encoded request containing a single summon or recall flag.
+            summoned: Requested summon state or None for an invalid flag.
             requires_selection: Restrict the native skill to the selected, captured pet.
         """
-        if payload not in (integer(1, 0), integer(1, 1)):
+        if summoned not in (False, True):
             return
-        summoned = payload == integer(1, 1)
         with self.send_lock, self.server.connections_lock:
             player = self.scene_player
             if (
@@ -3458,7 +3452,9 @@ class GameHandler(BaseRequestHandler):
             else:
                 self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=pet.object_id), expected_player=player)
             self.write_reply(
-                PET_SUMMON_RESULT, integer(1, summoned) + integer(2, pet.object_id), expected_player=player
+                PET_SUMMON_RESULT,
+                command_type(PET_SUMMON_RESULT)(f1=summoned, f2=pet.object_id),
+                expected_player=player,
             )
         for peer in listeners:
             peer.queue_scene_update(refresh=True)
@@ -3483,13 +3479,14 @@ class GameHandler(BaseRequestHandler):
             return
         if self.server.grant_practice_tame(self.account.id, pet):
             self.sync_practice_pet_roster(expected_player=player)
-            self.write_reply(PET_TAME_NOTICE, integer(1, pet.data_id), expected_player=player)
+            self.write_reply(PET_TAME_NOTICE, command_type(PET_TAME_NOTICE)(f1=pet.data_id), expected_player=player)
 
-    def feed_practice_pet(self, payload):
+    def feed_practice_pet(self, payload, *, decoded=None):
         """Publish the backpack and pet updates after an authorized meal commits.
 
         Args:
             payload: Protobuf body with the pet GUID and food selection.
+            decoded: Optional request model from the dispatcher.
         """
         player = self.scene_player
         if (
@@ -3499,33 +3496,42 @@ class GameHandler(BaseRequestHandler):
             or pet.tame_target_id is None
         ):
             return
-        result = self.server.feed_practice_pet(self.account.id, self.role_id, payload)
+        result = self.server.feed_practice_pet(self.account.id, self.role_id, payload, decoded=decoded)
         if result is not None:
             slots, hunger, pet_guid, item_id = result
             self.publish_bag_slots(slots)
-            guid = integer(1, pet_guid)
-            self.write_reply(global_pet_feeding.HUNGER_UPDATE, guid + integer(2, hunger), expected_player=player)
-            self.write_reply(global_pet_feeding.FEED_RESULT, guid + integer(2, item_id), expected_player=player)
+            self.write_reply(
+                global_pet_feeding.HUNGER_UPDATE,
+                command_type(global_pet_feeding.HUNGER_UPDATE)(f1=pet_guid, f2=hunger),
+                expected_player=player,
+            )
+            self.write_reply(
+                global_pet_feeding.FEED_RESULT,
+                command_type(global_pet_feeding.FEED_RESULT)(f1=pet_guid, f2=item_id),
+                expected_player=player,
+            )
 
-    def select_practice_pet(self, payload):
+    def select_practice_pet(self, guid):
         """Save and acknowledge the authenticated role's battle selection.
 
         Args:
-            payload: Encoded request containing an owned slot GUID or the clear value.
+            guid: Owned slot GUID, clear value or None for invalid input.
         """
+        if guid is None:
+            return
         player = self.scene_player
         if not self.owns_scene_player(player) or self.role_selection_pending:
             return
         try:
-            selected = self.server.select_owned_practice_pet(self.account.id, self.role_id, payload)
+            selected = self.server.select_owned_practice_pet(self.account.id, self.role_id, guid)
         except sqlite3.Error as error:
             record("game_pet_selection_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
         if selected is None:
             return
-        self.write_reply(PET_SELECT_RESULT, payload, expected_player=player)
+        self.write_reply(PET_SELECT_RESULT, command_type(PET_SELECT_RESULT)(f1=guid), expected_player=player)
         if self.active_practice_pet is not None and self.active_practice_pet.data_id != selected:
-            self.handle_pet_request(integer(1, 0))
+            self.handle_pet_request(False)
 
     def sync_practice_pet_roster(self, *, expected_player=None):
         """Send the authenticated role's authored pet and its saved battle selection.
@@ -3535,23 +3541,11 @@ class GameHandler(BaseRequestHandler):
                 the connection when a capture update is delivered, if any.
         """
         pets = self.server.practice_pet_roster(self.account.id, self.role_id)
-        body = b"".join(
-            blob(
-                1,
-                integer(1, pet["data_id"])
-                + integer(2, pet["hunger"])
-                + integer(3, 0)
-                + blob(4, pet["name"].encode())
-                + integer(5, pet["pet_guid"]),
-            )
-            for pet in pets
-        )
         selected_guid = next((p["pet_guid"] for p in pets if p["battle_selected"]), 0)
-        self.write_reply(
-            PET_BASE_INFO,
-            body + integer(2, selected_guid) + integer(3, max(1, len(pets))),
-            expected_player=expected_player,
-        )
+        roster = command_type(PET_BASE_INFO)(f2=selected_guid, f3=max(1, len(pets)))
+        for pet in pets:
+            roster.f1.add(f1=pet["data_id"], f2=pet["hunger"], f3=False, f4=pet["name"], f5=pet["pet_guid"])
+        self.write_reply(PET_BASE_INFO, roster, expected_player=expected_player)
 
     def login(self, frame):
         if frame is None or frame[0] != LOGIN:
@@ -3896,13 +3890,13 @@ class GameHandler(BaseRequestHandler):
                         )
             return
         if message == PET_SELECT_REQUEST and self.server.has_practice_tames:
-            self.select_practice_pet(payload)
+            self.select_practice_pet(catalog.only_argument(decoded, payload))
             return
         if message == PET_SUMMON_REQUEST and self.server.scene_players:
-            self.handle_pet_request(payload)
+            self.handle_pet_request(catalog.only_argument(decoded, payload))
             return
         if message == global_pet_feeding.FEED_REQUEST and self.server.scene_players:
-            self.feed_practice_pet(payload)
+            self.feed_practice_pet(payload, decoded=decoded)
             return
         if message == PRACTICE_RECOVERY_REQUEST:
             if not (self.scene_acknowledged and not self.role_selection_pending and self.scene.practice_recovery):
@@ -5379,7 +5373,7 @@ class GameHandler(BaseRequestHandler):
             self.scene.practice_pet is not None
             and target_free_skill_id(values, allow_selected_target=True) == PRACTICE_SUMMON_SKILL
         ):
-            self.handle_pet_request(integer(1, 1), requires_selection=True)
+            self.handle_pet_request(True, requires_selection=True)
             return
         if (arguments := attack_arguments(values)) is None:
             return
@@ -12130,19 +12124,7 @@ class GameHandler(BaseRequestHandler):
         record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
 
 
-PRACTICE_TAME_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_tames (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        data_id INTEGER NOT NULL CHECK (data_id BETWEEN 1 AND 2147483647),
-        name TEXT NOT NULL,
-        hunger INTEGER NOT NULL DEFAULT 0 CHECK (hunger BETWEEN 0 AND 2147483647),
-        battle_selected INTEGER NOT NULL DEFAULT 0 CHECK (battle_selected IN (0, 1)),
-        skill_id TEXT,
-        skill_slot TEXT,
-        pet_guid INTEGER NOT NULL UNIQUE,
-        PRIMARY KEY (character_id, data_id)
-    )
-"""
+PRACTICE_TAME_SCHEMA = tame_store.SCHEMA
 
 
 def grow_role(role, rule, *, restore=False):
@@ -15470,22 +15452,15 @@ class GlobalGameServer(ThreadingTCPServer):
             Rows with stable identity, satiety and battle selection.
         """
         with self.world.transaction() if database is None else nullcontext(database) as reader:
-            return reader.execute(
-                """
-                SELECT p.data_id, p.name, p.hunger, p.battle_selected, p.pet_guid FROM global_practice_tames p
-                JOIN characters c ON c.id = p.character_id
-                WHERE c.id = ? AND c.account_id = ? ORDER BY p.pet_guid
-            """,
-                (role_id, account_id),
-            ).fetchall()
+            return tame_store.roster(reader, account_id, role_id)
 
-    def select_owned_practice_pet(self, account_id, role_id, payload):
+    def select_owned_practice_pet(self, account_id, role_id, requested):
         """Switch selection in one write after checking the exact owned GUID.
 
         Args:
             account_id: Account expected to own the role.
             role_id: Character whose pet selection is changing.
-            payload: Encoded GUID or the clear sentinel.
+            requested: Requested GUID or the clear sentinel.
 
         Returns:
             Selected species, zero for recall, or None on invalid input.
@@ -15494,30 +15469,24 @@ class GlobalGameServer(ThreadingTCPServer):
             pets = self.practice_pet_roster(account_id, role_id, database=database)
             if not pets:
                 return None
-            if payload == integer(1, NO_PET_SELECTED):
+            if requested == NO_PET_SELECTED:
                 guid, species = 0, 0
             else:
-                chosen = next((p for p in pets if payload == integer(1, p["pet_guid"])), None)
+                chosen = next((p for p in pets if requested == p["pet_guid"]), None)
                 if chosen is None:
                     return None
                 guid, species = chosen["pet_guid"], chosen["data_id"]
-            changed = database.execute(
-                """
-                UPDATE global_practice_tames SET battle_selected = (pet_guid = ?) WHERE character_id = ?
-            """,
-                (guid, role_id),
-            )
-            if changed.rowcount != len(pets):
-                raise sqlite3.IntegrityError("Incomplete pet selection")
+            tame_store.select_pet(database, role_id, guid, len(pets))
             return species
 
-    def feed_practice_pet(self, account_id, role_id, payload):
+    def feed_practice_pet(self, account_id, role_id, payload, *, decoded=None):
         """Feed one owned companion using its configured meal in the bag transaction.
 
         Args:
             account_id: Account expected to own the current role.
             role_id: Character attempting to feed the pet.
             payload: Protobuf body with the requested meal.
+            decoded: Optional request model from the dispatcher.
 
         Returns:
             Bag changes, hunger, pet GUID and food ID, or None for a refused meal.
@@ -15526,7 +15495,7 @@ class GlobalGameServer(ThreadingTCPServer):
             for owned in self.practice_pet_roster(account_id, role_id, database=database):
                 pet = self.tame_profiles.get((role_id, owned["data_id"]))
                 guid = owned["pet_guid"]
-                if pet and pet.food and global_pet_feeding.matches_meal(payload, guid, pet.food):
+                if pet and pet.food and global_pet_feeding.matches_meal(payload, guid, pet.food, decoded=decoded):
                     meal = global_pet_feeding.feed_owned_pet(
                         database,
                         role_id,
@@ -15549,22 +15518,7 @@ class GlobalGameServer(ThreadingTCPServer):
             Whether this request inserted a new row.
         """
         with self.world.transaction(write=True) as database:
-            return (
-                database.execute(
-                    """
-                INSERT INTO global_practice_tames (character_id, data_id, name, pet_guid)
-                SELECT c.id, ?, ?, CASE WHEN EXISTS (
-                    SELECT 1 FROM global_practice_tames WHERE character_id = c.id
-                ) THEN ? ELSE c.id END FROM characters c
-                JOIN global_roles g ON c.id = g.character_id
-                LEFT JOIN global_role_stats s ON c.id = s.character_id
-                WHERE c.id = ? AND c.account_id = ? AND g.profession = 1 AND COALESCE(s.hp, 1) > 0
-                ON CONFLICT(character_id, data_id) DO NOTHING
-            """,
-                    (pet.data_id, pet.name, (pet.role_id << 32) | pet.data_id, pet.role_id, account_id),
-                ).rowcount
-                == 1
-            )
+            return tame_store.grant(database, account_id, pet.role_id, pet.data_id, pet.name)
 
     def basic_attack_for(self, role):
         if role["id"] == self.empty_probe_skills_role_id:

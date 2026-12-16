@@ -1,12 +1,15 @@
 """Map practice pets and the skill books consumed by the tutorial campaign."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Text, func, select, update
+from sqlite3 import IntegrityError
+
+from sqlalchemy import CheckConstraint, ForeignKey, Text, case, exists, func, literal, select, update
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
-from pwm.db.accounts import Base
+from pwm.db.accounts import Base, Character
 from pwm.db.inventory import BagStack
-from pwm.db.query import change_one, execute, named, table_exists
-from pwm.db.roles import Role
+from pwm.db.query import change_one, create_table, execute, named, table_exists
+from pwm.db.roles import Role, Stats
 
 
 class Tame(Base):
@@ -22,6 +25,56 @@ class Tame(Base):
     skill_id: Mapped[str | None] = mapped_column(Text)
     skill_slot: Mapped[str | None] = mapped_column(Text)
     pet_guid: Mapped[int] = mapped_column(unique=True)
+
+
+SCHEMA = create_table(Tame)
+
+
+def roster(database, account_id, role_id):
+    """List only this account's companions in stable GUID order."""
+    query = (
+        select(Tame.data_id, Tame.name, Tame.hunger, Tame.battle_selected, Tame.pet_guid)
+        .join(Character, Character.id == Tame.character_id)
+        .where(Character.id == role_id, Character.account_id == account_id)
+        .order_by(Tame.pet_guid)
+    )
+    return named(database, query).fetchall()
+
+
+def select_pet(database, role_id, guid, expected_count):
+    """Change the entire roster together, using zero for recall."""
+    statement = update(Tame).where(Tame.character_id == role_id).values(battle_selected=(Tame.pet_guid == guid))
+    if execute(database, statement).rowcount != expected_count:
+        raise IntegrityError("Incomplete pet selection")
+
+
+def feed(database, role_id, pet_guid, hunger):
+    """Update one owned pet within the transaction that consumes food."""
+    statement = update(Tame).where(Tame.character_id == role_id, Tame.pet_guid == pet_guid).values(hunger=hunger)
+    change_one(database, statement, "Could not save pet satiety")
+
+
+def grant(database, account_id, role_id, data_id, name):
+    """Give each species once and keep the original first pet's character GUID."""
+    has_pet = exists().where(Tame.character_id == Character.id)
+    guid = case((has_pet, (role_id << 32) | data_id), else_=Character.id)
+    candidate = (
+        select(Character.id, literal(data_id), literal(name), guid)
+        .join(Role, Role.character_id == Character.id)
+        .outerjoin(Stats, Stats.character_id == Character.id)
+        .where(
+            Character.id == role_id,
+            Character.account_id == account_id,
+            Role.profession == 1,
+            func.coalesce(Stats.hp, 1) > 0,
+        )
+    )
+    statement = (
+        insert(Tame)
+        .from_select([Tame.character_id, Tame.data_id, Tame.name, Tame.pet_guid], candidate)
+        .on_conflict_do_nothing(index_elements=[Tame.character_id, Tame.data_id])
+    )
+    return execute(database, statement).rowcount == 1
 
 
 def available(database):

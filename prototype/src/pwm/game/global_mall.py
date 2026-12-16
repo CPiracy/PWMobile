@@ -6,7 +6,7 @@ from time import gmtime, strftime
 
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, YUANBAO, Trade, configured_id, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.catalog import unsigned_arguments
 
 MALL_BUY = 10148
 SERVER_UTC_OFFSET = 8 * 60 * 60
@@ -91,12 +91,5 @@ def parse_mall(config, bag):
     return Mall(balance, offers)
 
 
-def mall_arguments(payload):
-    fields = {index: 0 for index in range(1, 5)}
-    try:
-        values = list(scalar_fields(payload, wire_types=fields))
-    except (IndexError, ValueError):
-        return None
-    parsed = dict(values)
-    if len(values) == len(fields) and parsed.keys() == fields.keys():
-        return tuple(parsed[index] for index in fields)
+def mall_arguments(payload, *, decoded=None):
+    return unsigned_arguments(MALL_BUY, payload, 4, decoded=decoded)

@@ -110,6 +110,16 @@ def single_values(number, payload, *, decoded=None, nested=False):
     return values
 
 
+def unsigned_arguments(number, payload, count, *, decoded=None):
+    """Read exactly the first count scalar arguments and reject negative quantities."""
+    values = single_values(number, payload, decoded=decoded)
+    if values is None or values.keys() != set(range(1, count + 1)):
+        return None
+    if not all(isinstance(value, int) and value >= 0 for value in values.values()):
+        return None
+    return tuple(values[tag] for tag in range(1, count + 1))
+
+
 def field_values(number, payload, *, decoded=None, nested=False):
     """Read ordered tuples for repeated arguments and preserve scalar presence.
 

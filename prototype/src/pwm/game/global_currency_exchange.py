@@ -12,7 +12,7 @@ from pwm.game.global_shop import (
     save_wallet_balance,
     wallet_balance,
 )
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.catalog import single_values
 
 REQUEST = 12878
 RESULT = 11952
@@ -112,21 +112,17 @@ def parse_profile(config, *, silver_per_ingot=None):
     return CoinExchange(rate, fee, allow_silver_ingots, allow_gold_ingots, ingot_rate(silver_per_ingot))
 
 
-def request_fields(payload):
+def request_fields(payload, *, decoded=None):
     """Decode the four required varint fields and validate the reply index.
 
     Args:
         payload: Decoded request packet body.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Source, target, amount and index, or None for an uncorrelatable request.
     """
-    wire_types = dict.fromkeys((1, 2, 3, 4), 0)
-    try:
-        fields = list(scalar_fields(payload, wire_types=wire_types))
-    except (IndexError, ValueError):
+    values = single_values(REQUEST, payload, decoded=decoded)
+    if values is None or values.keys() != {1, 2, 3, 4}:
         return None
-    values = dict(fields)
-    if len(fields) == len(wire_types) and values.keys() == wire_types.keys() and values[4] < 2**32:
-        return values[1], values[2], values[3], values[4]
-    return None
+    return values[1], values[2], values[3], values[4]

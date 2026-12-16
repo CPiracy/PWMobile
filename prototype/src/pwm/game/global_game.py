@@ -4313,14 +4313,14 @@ class GameHandler(BaseRequestHandler):
             )
             and self.scene_acknowledged
         ):
-            self.trade_at_store(message, payload, sequence)
+            self.trade_at_store(message, payload, sequence, decoded=decoded)
             return
         if (
             message == limited_shop.REQUEST_COMMON_LIMIT_SHOP
             and self.server.common_limit_shop is not None
             and self.scene_acknowledged
         ):
-            self.sync_common_limit_shop(payload)
+            self.sync_common_limit_shop(payload, decoded=decoded)
             return
         if message == global_limit_shop.REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending and not payload:
@@ -5916,7 +5916,7 @@ class GameHandler(BaseRequestHandler):
             if message == SHOP_BUY and grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
 
-    def trade_at_store(self, message, payload, sequence):
+    def trade_at_store(self, message, payload, sequence, *, decoded=None):
         if sequence is None or (
             self.store_trade_sequence is not None and not 0 < (sequence - self.store_trade_sequence) % (2**32) < 2**31
         ):
@@ -5926,22 +5926,22 @@ class GameHandler(BaseRequestHandler):
             self.trade_at_shop(message, payload)
         elif message == MALL_BUY and self.server.mall is not None:
             self.store_trade_sequence = sequence
-            self.buy_at_mall(payload)
+            self.buy_at_mall(payload, decoded=decoded)
         elif message == EXCHANGE_BUY and self.server.exchange is not None:
             self.store_trade_sequence = sequence
             self.buy_at_exchange(payload)
         elif message == global_currency_exchange.REQUEST and not self.role_selection_pending:
             self.store_trade_sequence = sequence
-            self.exchange_coins(payload)
+            self.exchange_coins(payload, decoded=decoded)
         elif message in (TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS) and self.server.token_shop is not None:
             self.store_trade_sequence = sequence
-            self.buy_at_token_shop(message, payload)
+            self.buy_at_token_shop(message, payload, decoded=decoded)
         elif message == limited_shop.BUY_COMMON_LIMIT_SHOP and self.server.common_limit_shop is not None:
             self.store_trade_sequence = sequence
-            self.buy_at_common_limit_shop(payload)
+            self.buy_at_common_limit_shop(payload, decoded=decoded)
         elif message == global_limit_shop.BUY and self.server.limit_shop is not None:
             self.store_trade_sequence = sequence
-            self.buy_at_limit_shop(payload)
+            self.buy_at_limit_shop(payload, decoded=decoded)
 
     def sync_life_skills(self, role):
         profile = self.server.craft
@@ -6075,13 +6075,14 @@ class GameHandler(BaseRequestHandler):
                 command_type(LIFE_SKILL_LEVEL_UP_RESULT)(f1=skill, f2=level, f3=contribution),
             )
 
-    def sync_common_limit_shop(self, payload):
+    def sync_common_limit_shop(self, payload, *, decoded=None):
         """Publish the configured offers for the selected shop and role.
 
         Args:
             payload: Encoded shop type requested by the client.
+            decoded: Optional request model from the dispatcher.
         """
-        request = limited_shop.common_limit_arguments(payload, 1)
+        request = limited_shop.common_limit_arguments(payload, 1, decoded=decoded)
         if request is None:
             return
         with self.server.world.transaction() as database:
@@ -6091,13 +6092,14 @@ class GameHandler(BaseRequestHandler):
             snapshot = self.server.common_limit_shop.snapshot(database, role, request[0], self.server.world.clock())
         self.reply(limited_shop.SYNC_COMMON_LIMIT_SHOP, snapshot)
 
-    def buy_at_common_limit_shop(self, payload):
+    def buy_at_common_limit_shop(self, payload, *, decoded=None):
         """Publish item, balance, and quota after the purchase commits.
 
         Args:
             payload: Encoded goods index, unit count, and quoted cost.
+            decoded: Optional request model from the dispatcher.
         """
-        request = limited_shop.common_limit_arguments(payload, 3)
+        request = limited_shop.common_limit_arguments(payload, 3, decoded=decoded)
         if request is None:
             return
         try:
@@ -6146,16 +6148,17 @@ class GameHandler(BaseRequestHandler):
             self.reply(global_limit_shop.SYNC, body)
             return
         hourglass_open = any(now < offer.expires_at for offer in timed_offers)
-        hourglass = integer(1, 0) + integer(6, int(hourglass_open))
+        hourglass = command_type(global_limit_shop.HOURGLASS_SYNC)(f1=0, f6=hourglass_open)
         with self.send_lock:
             self.write_reply(global_limit_shop.SYNC, body)
             self.write_reply(global_limit_shop.HOURGLASS_SYNC, hourglass)
 
-    def buy_at_limit_shop(self, payload):
+    def buy_at_limit_shop(self, payload, *, decoded=None):
         """Publish the delivery, balance and quota after the purchase commits.
 
         Args:
             payload: Encoded order using the previously published list version.
+            decoded: Optional request model from the dispatcher.
         """
         try:
             with self.server.world.transaction(write=True) as database:
@@ -6168,6 +6171,7 @@ class GameHandler(BaseRequestHandler):
                     role,
                     self.server.bag,
                     payload,
+                    decoded=decoded,
                     now=self.server.world.clock(),
                     grant=grant,
                 )
@@ -6182,8 +6186,8 @@ class GameHandler(BaseRequestHandler):
             if grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
 
-    def buy_at_mall(self, payload):
-        arguments = mall_arguments(payload)
+    def buy_at_mall(self, payload, *, decoded=None):
+        arguments = mall_arguments(payload, decoded=decoded)
         if arguments is None:
             return
         with self.server.world.transaction(write=True) as database:
@@ -6232,13 +6236,14 @@ class GameHandler(BaseRequestHandler):
             if grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
 
-    def exchange_coins(self, payload):
+    def exchange_coins(self, payload, *, decoded=None):
         """Answer an exchange request and publish the committed wallet balances.
 
         Args:
             payload: Decoded packet carrying source, target, amount and reply index.
+            decoded: Optional request model from the dispatcher.
         """
-        if (arguments := global_currency_exchange.request_fields(payload)) is None:
+        if (arguments := global_currency_exchange.request_fields(payload, decoded=decoded)) is None:
             return
         source, target, amount, index = arguments
         profile = self.server.currency_exchange
@@ -6254,7 +6259,10 @@ class GameHandler(BaseRequestHandler):
                 record("game_currency_exchange_failed", role_id=self.role_id, reason=type(error).__name__)
         if balances is not None:
             self.publish_wallet(balances)
-        self.reply(global_currency_exchange.RESULT, integer(1, int(balances is not None)) + integer(2, index))
+        self.reply(
+            global_currency_exchange.RESULT,
+            command_type(global_currency_exchange.RESULT)(f1=balances is not None, f2=index),
+        )
 
     def sync_exchange_count(self, now):
         if (exchange := self.server.exchange) is None or self.exchange_day == (day := exchange.day(now)):
@@ -6272,8 +6280,8 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction() as database:
                 self.reply(TOKEN_SHOP_STATE, shop.status(database, self.role_id))
 
-    def buy_at_token_shop(self, message, payload):
-        arguments = token_shop_arguments(message, payload)
+    def buy_at_token_shop(self, message, payload, *, decoded=None):
+        arguments = token_shop_arguments(message, payload, decoded=decoded)
         if arguments is None:
             return
         shop = self.server.token_shop
@@ -6353,7 +6361,11 @@ class GameHandler(BaseRequestHandler):
                 if claim:
                     delivery = self.item_delivery("reward", "New Server Gift")
                     grant = gift.claim(
-                        database, self.role_id, day, self.server.bag, self.server.wallet_defaults.get(SILVER_COIN, 0),
+                        database,
+                        self.role_id,
+                        day,
+                        self.server.bag,
+                        self.server.wallet_defaults.get(SILVER_COIN, 0),
                         deliver=delivery,
                     )
                 status = gift.status(database, self.role_id, day)
@@ -12631,7 +12643,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         grants = {
             "event": self.festivals,
-            "reward": self.daily_sign_in or self.new_server_gift or any(mission.items for mission in self.missions.values()),
+            "reward": self.daily_sign_in
+            or self.new_server_gift
+            or any(mission.items for mission in self.missions.values()),
             "craft": self.craft or self.item_combine or self.decomposition,
             "purchase": any(
                 (self.shop, self.limit_shop, self.common_limit_shop, self.exchange, self.mall, self.token_shop)

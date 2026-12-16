@@ -16,7 +16,7 @@ from pwm.game.global_shop import (
 )
 from pwm.game.global_shop import EXCHANGE_BUY as EXCHANGE_BUY
 from pwm.game.global_world_time import reset_hour_override, world_day
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type
 
 EXCHANGE_COUNT = 12204
 HERO_OFFER = 1
@@ -125,4 +125,4 @@ def parse_exchange(config, bag):
 
 
 def exchange_count_message(offer_id, purchased):
-    return integer(1, 0) + integer(2, offer_id) + integer(3, purchased)
+    return command_type(EXCHANGE_COUNT)(f1=[0], f2=[offer_id], f3=[purchased]).SerializeToString()

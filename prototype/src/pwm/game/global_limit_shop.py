@@ -5,7 +5,6 @@ from math import ceil
 
 from pwm.db import limit_shop
 from pwm.db.limit_shop import PURCHASE_SCHEMA as PURCHASE_SCHEMA
-from pwm.game.global_common_limit_shop import common_limit_arguments
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import (
     BOUND_INGOTS,
@@ -17,7 +16,7 @@ from pwm.game.global_shop import (
     wallet_balance,
 )
 from pwm.game.global_world_time import world_day
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 REQUEST = 12396
 SYNC = 10158
@@ -67,31 +66,33 @@ class LimitShop:
             Encoded 10158 body containing only currently available offers.
         """
         counts = limit_shop.daily_counts(database, role_id, world_day(now))
-        fields = [integer(1, self.version)]
+        row_type = command_type(SYNC)
+        rows = [row_type(f1=self.version).SerializeToString()]
         for index, offer in sorted(self.offers.items()):
             if now >= offer.expires_at:
                 continue
             timer = ceil(offer.expires_at - now) if offer.shop_type in TIMED_SHOP_TYPES else int(now)
-            row = (
-                offer.item_id,
-                offer.stack,
-                BOUND_INGOTS,
-                offer.price,
-                offer.discount,
-                max(0, offer.limit - counts.get(index, 0)),
-                -1,
-                index,
-                offer.show_sort,
-                timer,
-                DAILY,
-            )
-            fields.extend(integer(tag, value) for tag, value in enumerate(row, start=2))
-            fields.extend(
-                integer(tag, value) for tag, value in enumerate((0, offer.shop_type, offer.max_level, -1), start=14)
-            )
-        return b"".join(fields) + integer(13, bought)
+            snapshot = row_type()
+            snapshot.f2.append(offer.item_id)
+            snapshot.f3.append(offer.stack)
+            snapshot.f4.append(BOUND_INGOTS)
+            snapshot.f5.append(offer.price)
+            snapshot.f6.append(offer.discount)
+            snapshot.f7.append(max(0, offer.limit - counts.get(index, 0)))
+            snapshot.f8.append(-1)
+            snapshot.f9.append(index)
+            snapshot.f10.append(offer.show_sort)
+            snapshot.f11.append(timer)
+            snapshot.f12.append(DAILY)
+            snapshot.f14.append(False)
+            snapshot.f15.append(offer.shop_type)
+            snapshot.f16.append(offer.max_level)
+            snapshot.f17.append(-1)
+            rows.append(snapshot.SerializeToString())
+        rows.append(row_type(f13=bought).SerializeToString())
+        return b"".join(rows)
 
-    def buy(self, database, role, bag, payload, *, now, grant=add_items):
+    def buy(self, database, role, bag, payload, *, now, grant=add_items, decoded=None):
         """Write item, wallet and daily quota as one local purchase.
 
         Args:
@@ -99,6 +100,7 @@ class LimitShop:
             role: Authenticated character, including its level in this transaction.
             bag: Backpack profile for the configured items.
             payload: Proposed catalogue version, offer, quantity and payment mode.
+            decoded: Optional request model from the dispatcher.
             grant: Deliver the complete order inside the purchase transaction.
             now: World clock time in Unix seconds.
 
@@ -108,7 +110,7 @@ class LimitShop:
         Raises:
             IntegrityError: A purchase write did not persist.
         """
-        if (order := common_limit_arguments(payload, 4)) is None:
+        if (order := unsigned_arguments(BUY, payload, 4, decoded=decoded)) is None:
             return None
         version, index, count, buy_type = order
         offer = self.offers.get(index)

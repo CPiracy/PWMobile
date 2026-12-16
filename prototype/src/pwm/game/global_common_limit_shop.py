@@ -17,7 +17,7 @@ from pwm.game.global_shop import (
     wallet_balance,
 )
 from pwm.game.global_world_time import world_week_start
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 REQUEST_COMMON_LIMIT_SHOP = 12846
 SYNC_COMMON_LIMIT_SHOP = 11547
@@ -130,28 +130,29 @@ class CommonLimitShop:
             start = self.rotation.page_start(now, len(indices))
             indices = () if start is None else indices[start : start + self.rotation.page_size]
         available = {index: offer for index in indices if (offer := self.offers[index]).available(role["level"], now)}
+        row_type = command_type(SYNC_COMMON_LIMIT_SHOP)
+        rows = []
         if not available:
-            return integer(11, bought)
+            return row_type(f11=bought).SerializeToString()
 
         week_start = monday_utc_start(now) if self.weekly_quota else None
         counts = limit_shop.common_counts(database, role["id"], available, week_start)
-        fields = []
         for index, offer in available.items():
             remaining = NO_EXPIRY if offer.expires_at == NO_EXPIRY else int(offer.expires_at - now)
-            values = (
-                offer.shop_type,
-                offer.item_id,
-                offer.tab_type,
-                offer.currency,
-                offer.price,
-                max(0, offer.limit - counts.get(index, 0)),
-                index,
-                index,
-                remaining,
-                0,
-            )
-            fields.extend(integer(tag, value) for tag, value in enumerate(values, 1))
-        return b"".join(fields) + integer(11, bought)
+            snapshot = row_type()
+            snapshot.f1.append(offer.shop_type)
+            snapshot.f2.append(offer.item_id)
+            snapshot.f3.append(offer.tab_type)
+            snapshot.f4.append(offer.currency)
+            snapshot.f5.append(offer.price)
+            snapshot.f6.append(max(0, offer.limit - counts.get(index, 0)))
+            snapshot.f7.append(index)
+            snapshot.f8.append(index)
+            snapshot.f9.append(remaining)
+            snapshot.f10.append(0)
+            rows.append(snapshot.SerializeToString())
+        rows.append(row_type(f11=bought).SerializeToString())
+        return b"".join(rows)
 
     def buy(self, database, role, bag, index, count, quote, *, now, grant=add_items):
         """Update the wallet, item and personal quota in the same transaction.
@@ -270,13 +271,7 @@ def parse_common_limit_shop(config, bag):
     return CommonLimitShop(silver, offers, config.get("weekly_quota", False), starting_zhenbao, rotation)
 
 
-def common_limit_arguments(payload, count):
-    """Decode consecutive varint fields in the query or purchase request."""
-    tags = dict.fromkeys(range(1, count + 1), 0)
-    try:
-        fields = list(scalar_fields(payload, wire_types=tags))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == count and values.keys() == tags.keys():
-        return tuple(values[tag] for tag in tags)
+def common_limit_arguments(payload, count, *, decoded=None):
+    """Decode consecutive fields in a catalogue query or purchase."""
+    command = REQUEST_COMMON_LIMIT_SHOP if count == 1 else BUY_COMMON_LIMIT_SHOP
+    return unsigned_arguments(command, payload, count, decoded=decoded)

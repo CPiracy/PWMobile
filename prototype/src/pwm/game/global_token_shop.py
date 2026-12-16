@@ -9,7 +9,7 @@ from pwm.db.token_shop import TOKEN_WALLET_SCHEMA as TOKEN_WALLET_SCHEMA
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_mall import DATE_FORMAT, shop_date
 from pwm.game.global_shop import MAX_BALANCE, YUANBAO, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 TOKEN_SHOP_BUY = 10400
 TOKEN_SHOP_STATE = 10443
@@ -80,7 +80,7 @@ class TokenShop:
             if 0 <= index <= self.max_save_index:
                 counts[index] = count
         counts[-1] = purchased_coins
-        return b"".join(integer(1, count) for count in counts) + integer(2, coins)
+        return command_type(TOKEN_SHOP_STATE)(f1=counts, f2=coins).SerializeToString()
 
     def buy_coins(self, database, role_id, count):
         """Exchange the local YuanBao wallet for event coins within the caller's transaction."""
@@ -185,12 +185,6 @@ def parse_token_shop(config, bag):
     return TokenShop(**(config | {"offer": TokenOffer(**offer)}))
 
 
-def token_shop_arguments(message, payload):
-    fields = {1: 0} if message == TOKEN_SHOP_BUY_COINS else {1: 0, 2: 0, 3: 0}
-    try:
-        values = list(scalar_fields(payload, wire_types=fields))
-    except (IndexError, ValueError):
-        return None
-    parsed = dict(values)
-    if len(values) == len(fields) and parsed.keys() == fields.keys():
-        return tuple(parsed[index] for index in fields)
+def token_shop_arguments(message, payload, *, decoded=None):
+    count = 1 if message == TOKEN_SHOP_BUY_COINS else 3
+    return unsigned_arguments(message, payload, count, decoded=decoded)

@@ -3,7 +3,7 @@
 from sqlite3 import IntegrityError
 
 from pwm.game.global_world_time import world_day
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type
 
 SYNC = 11123
 DAILY_ITEM_LIMIT = 40000
@@ -54,4 +54,4 @@ def sync(database, role_id, now, *, credit=0):
         )
         if saved.rowcount != 1:
             raise IntegrityError("Reputation was not saved")
-    return integer(1, total) + integer(2, items) + integer(3, 0) + integer(4, items)
+    return command_type(SYNC)(f1=total, f2=items, f3=0, f4=items).SerializeToString()

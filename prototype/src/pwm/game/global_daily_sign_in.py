@@ -110,8 +110,10 @@ class DailySignIn:
             The protobuf payload of the Daily Sign-In snapshot.
         """
         late = self.late_sign_in
-        snapshot = command_type(SYNC_DAILY_SIGN_IN)()
+        row_type = command_type(SYNC_DAILY_SIGN_IN)
+        rows = []
         for index, reward in enumerate(self.rewards, FIRST_DAY):
+            snapshot = row_type()
             snapshot.f2.append(index)
             snapshot.f3.append(SIGNED if index in claims else NOT_SIGNED)
             snapshot.f5.append(0)
@@ -123,11 +125,13 @@ class DailySignIn:
             snapshot.f12.append(0)
             snapshot.f13.append(0)
             snapshot.f14.append(late.activity_points if late else 100)
+            rows.append(snapshot.SerializeToString())
         display_day = min(max(day, FIRST_DAY), len(self.rewards))
         late_days = {claimed_on for reward_day, claimed_on in claims.items() if reward_day < claimed_on}
         selected = display_day
         if late and day == display_day and day in claims and day not in late_days and len(late_days) < late.limit:
             selected = next((index for index in range(FIRST_DAY, day) if index not in claims), display_day)
+        snapshot = row_type()
         snapshot.f15 = display_day
         snapshot.f16 = 1
         snapshot.f17 = selected
@@ -138,7 +142,8 @@ class DailySignIn:
         snapshot.f22 = True
         snapshot.f23 = day == display_day
         snapshot.f24 = late.limit if late else 0
-        return snapshot.SerializeToString()
+        rows.append(snapshot.SerializeToString())
+        return b"".join(rows)
 
     def grant(self, database, role_id, bag, day, *, claimed_on, starting_silver, deliver=add_items):
         """Grant the day's item or silver and write its mark in the same transaction.

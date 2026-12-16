@@ -16,6 +16,8 @@ UPGRADE_REQUEST = 11710
 UPGRADE_RESPONSE = 10377
 SYNC_PRACTICE = 11515
 XIU_ZHEN_LEVEL_FIELD = 43
+XIU_ZHEN_COPY_SCENE_SYNC = 12713
+XIU_ZHEN_COPY_SCENE_HAS_PASS = 0
 BREAKTHROUGH_REQUEST = 10393
 BREAKTHROUGH_OPEN = 12018
 BREAKTHROUGH_CHARGE = 10508
@@ -714,7 +716,7 @@ def parse_nodes(config):
 
 
 def parse_profile(config):
-    """Parse Practice nodes and an optional role-scoped XiuZhen display level.
+    """Parse Practice nodes and validate their role-scoped XiuZhen display settings.
 
     Args:
         config: Legacy node object/list, or an object with ``xiu_zhen`` and
@@ -731,12 +733,27 @@ def parse_profile(config):
     xiu_zhen = config["xiu_zhen"]
     if (
         not isinstance(xiu_zhen, dict)
-        or xiu_zhen.keys() != {"role_id", "level"}
+        or xiu_zhen.keys() - {"cleared_scenes"} != {"role_id", "level"}
         or not positive_item_integer(xiu_zhen["role_id"])
         or not positive_item_integer(xiu_zhen["level"])
     ):
         raise ValueError("Invalid Practice XiuZhen role or level")
+    scenes = xiu_zhen.get("cleared_scenes", [])
+    if not isinstance(scenes, list) or not all(map(positive_item_integer, scenes)) or len(set(scenes)) != len(scenes):
+        raise ValueError("Expected distinct positive scene IDs in XiuZhen cleared_scenes")
     return parse_nodes(config["nodes"]), (xiu_zhen["role_id"], xiu_zhen["level"])
+
+
+def cleared_scene_snapshot(scene_ids):
+    """Encode the explicitly cleared cultivation scenes for display.
+
+    Args:
+        scene_ids: Validated scene class IDs listed for the selected role.
+
+    Returns:
+        A list of scene IDs and their completed states in wire format.
+    """
+    return b"".join(blob(1, integer(1, scene) + integer(2, XIU_ZHEN_COPY_SCENE_HAS_PASS)) for scene in scene_ids)
 
 
 def learned_nodes(database, role_id):

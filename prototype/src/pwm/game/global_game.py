@@ -11900,6 +11900,8 @@ class GameHandler(BaseRequestHandler):
             self.mission_list_sent = False
         if practice:
             self.reply(global_practice.SYNC_PRACTICE, practice_state)
+            if cleared_scenes := self.server.practice_cleared_scenes.get(self.role_id):
+                self.reply(global_practice.XIU_ZHEN_COPY_SCENE_SYNC, cleared_scenes)
         if breakthrough_state:
             self.reply(global_practice.BREAKTHROUGH_SYNC, breakthrough_state)
         seamless = integer(SERVER_SEAMLESS_FIELD, 1) if airbus_ride is not None else b""
@@ -12780,6 +12782,9 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.practice, self.practice_xiu_zhen = global_practice.parse_profile(practice)
+        self.practice_cleared_scenes = {}
+        if self.practice_xiu_zhen is not None and (scenes := practice["xiu_zhen"].get("cleared_scenes")):
+            self.practice_cleared_scenes[self.practice_xiu_zhen[0]] = global_practice.cleared_scene_snapshot(scenes)
         self.practice_breakthroughs = {
             rule.stage: rule for node in self.practice.values() for rule in node.breakthroughs
         }

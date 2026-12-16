@@ -97,6 +97,7 @@ class GlobalPracticeTest(unittest.TestCase):
 
                 target.send(10276, integer(1, 1))
                 target_packets = self.replies(target)
+                self.assertNotIn(12713, dict(target_packets))
                 target_fields = [dict(scalar_fields(body)) for message, body in target_packets if message == 12432]
                 self.assertIn({1: target_role, 43: 1}, target_fields)
 
@@ -119,6 +120,75 @@ class GlobalPracticeTest(unittest.TestCase):
                 self.assertIn(
                     {1: target_role, 43: 1},
                     [dict(scalar_fields(body)) for message, body in packets if message == 12432],
+                )
+
+    def test_xiu_zhen_cleared_scenes_precede_breakthrough_and_stay_scoped_to_the_role(self):
+        """Publish configured completions on entry and re-entry without changing any progress."""
+        profile = {
+            "xiu_zhen": {"role_id": 1, "level": 19, "cleared_scenes": [139, 379]},
+            "nodes": [PROFILE | {"breakthrough": {"stage": 19, "silver_cost": 7}}],
+        }
+        quest = {
+            "mission_id": 4212,
+            "scene_class": 11,
+            "npc": {"data_id": 123, "position": list(fixture.SPAWN), "radius": 2},
+            "action": {"complete_on_accept": True},
+            "unlock_function": 130,
+        }
+        factory = partial(GlobalGameServer, practice=profile)
+        cleared = b"".join(blob(1, integer(1, scene) + integer(2, 0)) for scene in (139, 379))
+
+        def snapshots(client):
+            """Read the authored scene completions and the breakthrough snapshot in wire order."""
+            return [(message, body) for message, body in self.replies(client) if message in (12713, 10698)]
+
+        with self.serve(starting_stats=STATS, game_factory=factory, quest=quest) as (web, game):
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as target:
+                self.take(target, 10003)
+                target_role = self.create(target, "ClearedPractice")
+                self.assertEqual(target_role, 1)
+                first = snapshots(target)
+                self.assertEqual([message for message, _ in first], [12713, 10698])
+                self.assertEqual(first[0], (12713, cleared))
+
+            with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as other:
+                self.take(other, 10003)
+                self.assertEqual(self.create(other, "UnclearedPractice"), 2)
+                self.assertEqual(snapshots(other), first[1:])
+
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as target:
+                self.take(target, 10003)
+                target.send(11271, integer(1, target_role))
+                self.take(target, 12354)
+                self.assertEqual(snapshots(target), first)
+                target.send(10276, integer(1, 1))
+                self.assertEqual(dict(self.replies(target))[10433], integer(2, 1))
+                target.send(10393, integer(1, 19))
+                self.assertNotIn(12955, dict(self.replies(target)))
+                with closing(web.connect()) as database:
+                    for table in (
+                        "global_practice_ranks",
+                        "global_practice_breakthroughs",
+                        "global_missions",
+                        "global_wallet",
+                    ):
+                        self.assertEqual(database.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
+    def test_xiu_zhen_cleared_scene_ids_must_be_unique_positive_integers(self):
+        """Reject invalid scene lists before enabling the Practice profile."""
+        from pwm.game.global_practice import parse_profile
+
+        unchanged = {"role_id": 1, "level": 19}
+        self.assertEqual(
+            parse_profile({"xiu_zhen": unchanged | {"cleared_scenes": []}, "nodes": [PROFILE]})[1], (1, 19)
+        )
+        for invalid in (None, {}, "139", [True], [0], [-1], [2**31], [139.0], [139, 139]):
+            with self.subTest(cleared_scenes=invalid), self.assertRaises(ValueError):
+                parse_profile(
+                    {
+                        "xiu_zhen": {"role_id": 1, "level": 19, "cleared_scenes": invalid},
+                        "nodes": [PROFILE],
+                    }
                 )
 
     def test_practice_rejects_invalid_upgrades_and_restores_committed_rank(self):

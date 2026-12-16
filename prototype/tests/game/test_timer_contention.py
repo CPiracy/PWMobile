@@ -23,7 +23,9 @@ def test_busy_result_poll_is_retried(tmp_path):
         player.mission_timer_due.return_value = False
         player.story_timeout_due.return_value = False
         player.practice_counter_buff_due.return_value = False
-        player.practice_result_due.side_effect = lambda now: reader.execute("SELECT COUNT(*) FROM characters").fetchone()
+        player.practice_result_due.side_effect = lambda now: reader.execute(
+            "SELECT COUNT(*) FROM characters"
+        ).fetchone()
         game.next_heartbeat = float("inf")
         game.practice_scoring = {11: object()}
         game.connections.add(player)

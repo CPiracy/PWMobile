@@ -7,7 +7,11 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import KITBAG_SLOTS, Stack, load_bag, reserve_bag_guids
 from pwm.game.global_item_data import read_selected_rows, require_rows
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.messages import inventory_request, message_type
+
+DepotCategories = message_type("DepotCategories")
+SetDepotCategory = message_type("SetDepotCategory")
+ManualDepotTransfer = message_type("ManualDepotTransfer")
 
 PUT_DEPOT_ITEM = 10404
 TAKE_DEPOT_ITEM = 12535
@@ -168,11 +172,8 @@ def depot_flags_message(database, role_id, depot_profile):
         Boolean for matching existing items and a list indexed by category ID.
     """
     enabled = load_depot_flags(database, role_id)
-    return (
-        integer(1, 0 in enabled)
-        + integer(2, False)
-        + b"".join(integer(2, group in enabled) for group in range(1, len(depot_profile.group_levels) + 1))
-    )
+    flags = [False] + [group in enabled for group in range(1, len(depot_profile.group_levels) + 1)]
+    return DepotCategories(same_item=0 in enabled, flags=flags).SerializeToString()
 
 
 def set_depot_flag(database, role_id, depot_profile, level, payload):
@@ -188,14 +189,10 @@ def set_depot_flag(database, role_id, depot_profile, level, payload):
     Returns:
         Whether the request was valid and the preference was saved.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
+    request = inventory_request(SetDepotCategory, payload)
+    if request is None or not request.HasField("group_id") or not request.HasField("enabled"):
         return False
-    flags = dict(fields)
-    if len(fields) != 2 or flags.keys() != {1, 2} or flags[2] not in (0, 1):
-        return False
-    group, enabled = flags[1], flags[2]
+    group, enabled = request.group_id, request.enabled
     if group != 0:
         minimum = depot_profile.group_levels.get(group)
         if minimum is None or enabled and level < minimum:
@@ -261,11 +258,10 @@ def move_quick_depot(database, role_id, bag_profile, depot_profile, level, *, in
 
 def depot_item_guid(payload):
     """Read the GUID of a whole-stack manual Depot request."""
-    try:
-        ((tag, guid),) = scalar_fields(payload, wire_types={1: 0})
-    except (IndexError, ValueError):
-        return None
-    return guid if tag == 1 and 0 < guid < 2**63 else None
+    request = inventory_request(ManualDepotTransfer, payload)
+    if request is not None and 0 < request.item_guid < 2**63:
+        return request.item_guid
+    return None
 
 
 def load_depot(database, role_id):

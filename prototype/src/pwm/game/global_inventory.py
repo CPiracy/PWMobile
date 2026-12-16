@@ -10,6 +10,11 @@ from pwm.game import global_resale, global_study_bag
 from pwm.game.global_chat_frames import CHAT_FRAME_ITEM
 from pwm.game.global_mount_skins import FASHION_COLOR_SLOTS, MountSkin
 from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.messages import inventory_request, message_type
+
+BagSort = message_type("BagSort")
+BagUse = message_type("BagUse")
+SelectedBagStack = message_type("SelectedBagStack")
 
 UPDATE_ITEM = 10408
 RESIZE_BAG = 11606
@@ -665,17 +670,17 @@ def load_bag(database, role_id, *, kitbag=False):
 
 def backpack_sort_request(payload):
     """Return auto-use categories and explicit sale consent, or None for unsupported options."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-    except (IndexError, ValueError):
+    request = inventory_request(BagSort, payload)
+    if request is None:
         return None
-    categories = {value for field, value in fields if field == 3}
-    options = {field: value for field, value in fields if field != 3}
+    categories = set(request.auto_use_item_type)
     if (
-        len(fields) != len(categories) + len(options)
-        or options.get(1) != BACKPACK
-        or options.get(2) != 1
-        or options.get(4) not in (0, 1, 2**64 - 1)
+        len(categories) != len(request.auto_use_item_type)
+        or not request.HasField("pack_type")
+        or request.pack_type != BACKPACK
+        or request.op_type != 1
+        or not request.HasField("auto_sell_type")
+        or request.auto_sell_type not in (-1, 0, 1)
         or not categories
         <= {
             AUTO_USE_SILVER,
@@ -698,7 +703,7 @@ def backpack_sort_request(payload):
         }
     ):
         return None
-    return categories, options[4] == 1
+    return categories, request.auto_sell_type == 1
 
 
 def sort_bag(database, role_id):
@@ -747,12 +752,9 @@ def stack_request_guid(payload):
     Returns:
         The requested GUID or None if the request has an invalid shape.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) == 1 and 0 < (guid := fields[0][1]) < 2**63:
-        return guid
+    request = inventory_request(SelectedBagStack, payload)
+    if request is not None and 0 < request.item_guid < 2**63:
+        return request.item_guid
     return None
 
 
@@ -853,21 +855,16 @@ def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None, fate
 
 def item_use_arguments(payload):
     """Read the GUID and quantity for a direct backpack use request."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    guid = values.get(2, 0)
-    count = values.get(3)
+    request = inventory_request(BagUse, payload)
     if (
-        len(values) == len(fields)
-        and values.get(1) == BACKPACK
-        and 0 < guid < 2**63
-        and positive_item_integer(count)
-        and values.get(4, 0) == 0
+        request is not None
+        and request.HasField("pack_type")
+        and request.pack_type == BACKPACK
+        and 0 < request.item_guid < 2**63
+        and positive_item_integer(request.item_count)
+        and not request.quick_same_item
     ):
-        return guid, count
+        return request.item_guid, request.item_count
     return None
 
 

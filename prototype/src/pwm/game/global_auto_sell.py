@@ -3,7 +3,11 @@
 import json
 import sqlite3
 
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.messages import inventory_request, message_type
+
+AutoSellSwitch = message_type("AutoSellSwitch")
+AutoSellSelection = message_type("AutoSellSelection")
+AutoSellSettings = message_type("AutoSellSettings")
 
 SELECT = 12453
 SAVE = 10239
@@ -34,33 +38,32 @@ def selections(database, role_id):
 def settings(database, role_id):
     """Return one complete settings update for each store configured by the role."""
     return {
-        shop: integer(1, shop) + b"".join(integer(2, key) for key in ids) + integer(3, enabled)
+        shop: AutoSellSettings(shop=shop, item_ids=ids, enabled=bool(enabled)).SerializeToString()
         for shop, (enabled, ids) in selections(database, role_id).items()
     }
 
 
 def update(database, role_id, message, payload):
     """Apply one complete selection or switch and return its acknowledgement after validation."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (ValueError, IndexError):
+    if message not in (SELECT, SAVE):
         return None
-    shops = [value for tag, value in fields if tag == 1]
-    if len(shops) != 1 or shops[0] not in (0, 1):
+    cls = AutoSellSwitch if message == SELECT else AutoSellSelection
+    request = inventory_request(cls, payload)
+    if request is None or not request.HasField("shop") or request.shop not in (0, 1):
         return None
-    shop = shops[0]
-    values = [value for tag, value in fields if tag == 2]
+    shop = request.shop
     if message == SELECT:
-        if len(values) != 1 or values[0] not in (0, 1):
+        if not request.HasField("enabled"):
             return None
         saved = database.execute(
             """
             INSERT INTO global_auto_sell (character_id, shop, enabled) VALUES (?, ?, ?)
             ON CONFLICT (character_id, shop) DO UPDATE SET enabled = excluded.enabled
         """,
-            (role_id, shop, values[0]),
+            (role_id, shop, request.enabled),
         )
-    elif message == SAVE:
+    else:
+        values = list(request.item_ids)
         if len(set(values)) != len(values) or any(not 0 < key < 2**31 for key in values):
             return None
         other = 1 - shop
@@ -83,11 +86,9 @@ def update(database, role_id, message, payload):
         """,
             (role_id, shop, json.dumps(values)),
         )
-    else:
-        return None
     if saved.rowcount != 1:
         raise sqlite3.IntegrityError("Auto-sale settings were not saved")
     if message == SELECT:
-        return [(SELECTED, integer(1, shop) + integer(2, values[0]))]
+        return [(SELECTED, request.SerializeToString())]
     current = settings(database, role_id)
     return [(SAVED, current[key]) for key in ((shop, other) if moved else (shop,))]

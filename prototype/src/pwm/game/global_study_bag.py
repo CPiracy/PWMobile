@@ -2,7 +2,9 @@
 
 import sqlite3
 
-from pwm.protocol.global_wire import integer
+from pwm.protocol.messages import message_type
+
+StudyBag = message_type("StudyBag")
 
 CATEGORY = 9
 SYNC = 12092
@@ -52,4 +54,4 @@ def snapshot(database, role_id):
     """,
         (role_id,),
     ).fetchall()
-    return b"".join(integer(field, row[field - 1]) for field in (1, 2) for row in rows)
+    return StudyBag(item_ids=[row[0] for row in rows], quantities=[row[1] for row in rows]).SerializeToString()

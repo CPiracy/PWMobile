@@ -18218,15 +18218,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if changes is None:
                 raise RuleError(f"inventory_{action}_unavailable", 409)
             state = pack_view(self.bag.slots, load_bag(database, role_id))
-            recorded = database.execute(
-                """
-                INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
-                VALUES (?, ?, ?, ?)
-            """,
-                (role_id, request_id, command, json.dumps(state)),
-            )
-            if recorded.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not save backpack operation receipt")
+            save_receipt(database, role_id, request_id, command, json.dumps(state))
 
         if handler := self.active_handler(account, role_id):
             with suppress(OSError):

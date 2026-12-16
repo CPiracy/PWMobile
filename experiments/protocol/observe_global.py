@@ -1,0 +1,177 @@
+"""Audit protobuf layouts at the synthetic Global client's payload boundary."""
+
+import argparse
+import json
+from collections import Counter, defaultdict
+from functools import wraps
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+from google.protobuf.message import DecodeError
+
+
+class Layouts:
+    """Load an external descriptor set once for the offline test run."""
+
+    def __init__(self, schema_dir):
+        pool = descriptor_pool.DescriptorPool()
+        descriptor = (schema_dir / "global17990.proto.pb").read_bytes()
+        for file in descriptor_pb2.FileDescriptorSet.FromString(descriptor).file:
+            pool.Add(file)
+        ids = json.loads((schema_dir / "global17990.json").read_text(encoding="utf-8"))
+        self.types = {
+            int(number): message_factory.GetMessageClass(pool.FindMessageTypeByName(name))
+            for number, name in ids.items()
+        }
+
+    def classify(self, direction, number, body):
+        """Return a structural result without retaining field values or packet bytes."""
+        cls = self.types.get(number)
+        if cls is None:
+            return "unmapped"
+        if not cls.DESCRIPTOR.name.startswith(direction + "_"):
+            return "wrong_direction"
+        try:
+            instance = cls.FromString(body)
+            encoded = instance.SerializeToString()
+            instance.DiscardUnknownFields()
+            if encoded != instance.SerializeToString():
+                return "unknown_fields"
+            if cls.FromString(encoded) != instance:
+                return "unstable"
+            return "exact" if body == encoded else "normalised"
+        except (DecodeError, UnicodeError, ValueError):
+            return "decode_error"
+
+
+def check_local_cases(layouts):
+    """Check synthetic fixture values against independent server encoders."""
+    from pwm.protocol.global_wire import blob, integer, real
+
+    role = 2
+    scene = 147
+    examples = {
+        12878: (
+            integer(1, 1) + integer(2, 0) + integer(3, 3) + integer(4, 23),
+            {"currencyType": 1, "exchangeCurrencyType": 0, "amount": 3, "index": 23},
+        ),
+        11952: (integer(1, 1) + integer(2, 23), {"isSuccess": True, "index": 23}),
+        12433: (integer(1, role) + integer(2, 1), {"guid": role, "realAddFrienType": 1}),
+        11407: (integer(1, role), {"guid": role}),
+        12640: (integer(1, 0), {"HasFreeSettle": False}),
+        11795: (b"", {}),
+        12766: (integer(1, 0) * 12, {"homeNum": [0] * 12}),
+        11162: (integer(1, 11), {"RegionIndex": 11}),
+        11847: (
+            integer(1, 11) + integer(2, 0) + blob(3, b"") + integer(4, 0) + integer(5, 0) + blob(6, b""),
+            {
+                "RegionIndex": 11,
+                "HordeIndex": [0],
+                "HordeName": [""],
+                "BoomVal": [0],
+                "DailyBoomVal": [0],
+                "LeaderName": [""],
+            },
+        ),
+        10051: (integer(1, 11) + integer(2, 0), {"RegionIndex": 11, "HordeIndex": 0}),
+        11251: (
+            integer(1, 11) + integer(2, 0) + integer(6, 2**64 - 1),
+            {"RegionIndex": 11, "HordeIndex": 0, "LeaderGuid": 2**64 - 1},
+        ),
+        11271: (integer(1, role), {"roleguid": role}),
+        12354: (integer(1, 0) + integer(2, role), {"result": 0, "playerGuid": role}),
+        12035: (integer(587, 0), {"OpenZhibo": False}),
+        10954: (
+            integer(1, scene) + integer(2, 37) + integer(5, role) + real(6, 48.0) + real(7, 0.0) + real(8, 64.0),
+            {"sceneclass": scene, "sceneinst": 37, "mainplayerserverid": role, "posX": 48.0, "posY": 0.0, "posZ": 64.0},
+        ),
+        12507: (
+            blob(1, integer(11, 1)) + integer(3, scene) + integer(4, role) + integer(21, 2**64 - 1),
+            {"charBaseAttr": {"curLevel": 1}, "sceneClass": scene, "guid": role, "TransforId": -1},
+        ),
+        10276: (integer(1, 1), {"isOK": 1}),
+    }
+    for number, (body, fields) in examples.items():
+        cls = layouts.types[number]
+        expected = cls(**fields)
+        if cls.FromString(body) != expected or expected.SerializeToString() != body:
+            raise ValueError(f"{number}: local example does not round trip")
+    return sorted(examples)
+
+
+def pytest_addoption(parser):
+    """Require explicit local schema and output locations for this opt-in plugin."""
+    parser.addoption("--global-schemas", type=Path, required=True)
+    parser.addoption("--global-audit", type=Path, required=True)
+
+
+def pytest_configure(config):
+    """Keep the per-test results separate until each outcome is known."""
+    if getattr(config.option, "numprocesses", None):
+        raise pytest.UsageError("Run the observation in a single pytest process")
+    config.global_layouts = Layouts(config.getoption("--global-schemas"))
+    config.global_counts = defaultdict(Counter)
+    config.global_passed = set()
+    config.global_failed = set()
+
+
+@pytest.fixture(autouse=True)
+def observe_client(request):
+    """Inspect only the test client at its public send and receive boundaries."""
+    from test_global_game import Client
+
+    layouts = request.config.global_layouts
+    counts = request.config.global_counts[request.node.nodeid]
+    send, receive = Client.send, Client.receive
+
+    @wraps(send)
+    def observed_send(client, message, body=b""):
+        result = layouts.classify("CG", message, body)
+        send(client, message, body)
+        counts["CG", message, result] += 1
+
+    @wraps(receive)
+    def observed_receive(client):
+        frame = receive(client)
+        if frame is not None:
+            number, body = frame
+            counts["GC", number, layouts.classify("GC", number, body)] += 1
+        return frame
+
+    with patch.object(Client, "send", observed_send), patch.object(Client, "receive", observed_receive):
+        yield
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Exclude failures, skips and failed teardowns from the aggregate."""
+    report = (yield).get_result()
+    if not report.passed:
+        item.config.global_failed.add(item.nodeid)
+    elif report.when == "teardown":
+        item.config.global_passed.add(item.nodeid)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Write per-direction and per-number counts only."""
+    config = session.config
+    passed = config.global_passed - config.global_failed
+    rows = defaultdict(Counter)
+    for node in passed:
+        for (direction, number, result), count in config.global_counts[node].items():
+            rows[f"{direction}:{number}"][result] += count
+    output = {
+        "passed": len(passed),
+        "excluded": len(config.global_failed),
+        "exit_status": int(exitstatus),
+        "observations": rows,
+    }
+    config.getoption("--global-audit").write_text(json.dumps(output, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--global-schemas", type=Path, required=True)
+    print(check_local_cases(Layouts(parser.parse_args().global_schemas)))

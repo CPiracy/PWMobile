@@ -424,7 +424,7 @@ from pwm.game.global_market import (
     open_market,
     open_markets,
 )
-from pwm.game.global_market import purchase as purchase_market_item
+from pwm.game.global_market import purchase_from_engine as purchase_market_item
 from pwm.game.global_market import reserve as reserve_market_item
 from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_missions import (
@@ -6548,23 +6548,22 @@ class GameHandler(BaseRequestHandler):
         if message != BUY_MARKET_ITEM and not quota:
             return
 
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            if message == OPEN_MARKET:
-                result = open_market(database, self.role_id, request[0], quota=quota)
-            elif message == RESERVE_MARKET_ITEM:
-                result = reserve_market_item(database, lab.catalog, self.role_id, *request, now)
-            elif message == BUY_MARKET_ITEM:
-                result = purchase_market_item(database, lab.catalog, self.role_id, *request, now)
-                if result is not None:
-                    owner_id = database.execute(
-                        "SELECT owner_id FROM global_markets WHERE id = ?", (request[0],)
-                    ).fetchone()[0]
-            elif message == RETURN_MARKET_ITEM:
-                result = cancel_market_listing(database, self.role_id, request[0], now)
-            else:
-                closing_market = market_for_owner(database, self.role_id)
-                result = close_market(database, self.role_id, now)
+        if message == BUY_MARKET_ITEM:
+            owner_id, result = purchase_market_item(
+                self.server.world.account_store.engine, lab.catalog, self.role_id, *request, now
+            )
+        else:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                if message == OPEN_MARKET:
+                    result = open_market(database, self.role_id, request[0], quota=quota)
+                elif message == RESERVE_MARKET_ITEM:
+                    result = reserve_market_item(database, lab.catalog, self.role_id, *request, now)
+                elif message == RETURN_MARKET_ITEM:
+                    result = cancel_market_listing(database, self.role_id, request[0], now)
+                else:
+                    closing_market = market_for_owner(database, self.role_id)
+                    result = close_market(database, self.role_id, now)
         if result is None:
             return
 

@@ -7692,8 +7692,11 @@ class GlobalGameTest(unittest.TestCase):
                         CREATE TRIGGER ignore_purchase_delivery BEFORE INSERT ON global_mail
                         BEGIN SELECT RAISE(IGNORE); END
                     """)
-                buyer.send(11762, purchase)
-                self.assertIsNone(buyer.receive())
+                engine = web.account_store.engine
+                with patch.object(engine, "connect", wraps=engine.connect) as connect:
+                    buyer.send(11762, purchase)
+                    self.assertIsNone(buyer.receive())
+                connect.assert_called_once_with()
 
             with closing(web.connect()) as database:
                 self.assertEqual([tuple(row) for row in database.execute(wallet_query)], balances_before)
@@ -7708,8 +7711,11 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(buyer, 12599)
                 buyer.send(11634, example_body(11634, "first_owner"))
                 self.assertEqual(self.take(buyer, 10486)[9], market[20])
-                buyer.send(11762, purchase)
-                self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 100})
+                engine = web.account_store.engine
+                with patch.object(engine, "connect", wraps=engine.connect) as connect:
+                    buyer.send(11762, purchase)
+                    self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 100})
+                connect.assert_called_once_with()
                 received = self.take(buyer, 10041)
                 self.assertEqual(dict(scalar_fields(received[16]))[1], 2301)
                 self.assertNotIn(9, self.take(buyer, 10486))

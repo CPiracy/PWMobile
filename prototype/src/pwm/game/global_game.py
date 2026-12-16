@@ -18,6 +18,7 @@ from socketserver import BaseRequestHandler, ThreadingTCPServer
 from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
 
+from pwm.config.craft import complete_craft
 from pwm.events import record
 from pwm.game import (
     global_abyssal,
@@ -12677,6 +12678,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if guild_storage_slots is not None and (self.bag is None or not positive_item_integer(guild_storage_slots)):
             raise ValueError("Guild storage needs a backpack and a positive capacity")
         self.guild_storage_slots = guild_storage_slots
+        craft, item_combine = complete_craft(world.settings.craft, craft, item_combine)
         self.item_combine = parse_item_combine(item_combine, self.bag)
         self.sacred_books = global_sacred_books.parse_sacred_books(sacred_books, self.bag)
         if sacred_book_first_slot_level is not None and (

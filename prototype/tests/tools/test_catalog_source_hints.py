@@ -7,6 +7,78 @@ from catalog_source_hints import apply_profile_audits, classify, quest_frontier,
 
 
 class CatalogSourceHintsTest(unittest.TestCase):
+    def test_combine_links_distinct_products_without_proving_acquisition(self):
+        items = {
+            item: {"name": str(item), "class_id": 6, "subclass_id": 0, "source_id": 42 if item == 13 else -1}
+            for item in range(10, 17)
+        }
+
+        def recipe(output, ingredients, quantities):
+            return {
+                "m_ProductId": output,
+                "m_Stuff": ingredients,
+                "m_StuffCount": quantities,
+                "m_ShowPriority": 1,
+                "m_AnyStuffShow": -1,
+                "m_InheritStallTime": 1,
+                "m_NeedBindNotice": 1,
+            }
+
+        tables = {
+            "MisBase": {},
+            "MisBonus": {},
+            "MisDictionary": {},
+            "MisLootItem": {},
+            "StaticSystemshop": {
+                1: {"m_IsOpen": 1, "m_Pid": [12], "m_MoneyType": [0], "m_Price": [240], "m_Level": [1]}
+            },
+            "ItemSource": {42: {"m_Source": [5], "m_LimitSource": [-1]}},
+            "ItemSourceLogic": {5: {"m_LogicId": 2}},
+            "CompoundFormula": {
+                8: recipe(13, [12, 10, -1], [4, 2, -1]),
+                7: recipe(12, [10, -1], [6, -1]),
+                9: recipe(13, [11, -1], [5, -1]),
+                10: recipe(14, [10, 11], [4, 0]),
+                11: recipe(15, [15, -1], [1, -1]),
+                12: recipe(16, [99, -1], [1, -1]),
+            },
+        }
+        source = classify(items, tables)
+        rows = {row["item_id"]: row for row in source["items"]}
+        self.assertEqual([ref["kind"] for ref in rows[12]["references"]], ["static_shop", "combine"])
+        self.assertEqual([ref["formula_id"] for ref in rows[13]["references"]], [8, 9])
+        self.assertEqual(
+            rows[13]["references"][0],
+            {
+                "kind": "combine",
+                "formula_id": 8,
+                "materials": [{"item_id": 12, "quantity": 4}, {"item_id": 10, "quantity": 2}],
+                "conditions": {
+                    "m_ShowPriority": 1,
+                    "m_AnyStuffShow": -1,
+                    "m_InheritStallTime": 1,
+                    "m_NeedBindNotice": 1,
+                },
+            },
+        )
+        self.assertEqual(rows[13]["status"], "referenced")
+        self.assertEqual(rows[10]["status"], "unresolved")
+        self.assertEqual([rows[item]["status"] for item in (14, 15, 16)], ["unresolved"] * 3)
+        self.assertEqual(
+            source["summary"]["combine"],
+            {
+                "formulas": {"single_material": 2, "multiple_materials": 1},
+                "issues": {"invalid_ingredient_pair": [10], "self_ingredient": [11], "unknown_ingredient": [12]},
+                "products_with_other_references": {"static_shop": 1},
+                "products_by_prior_status": {"referenced": 1, "hint_only": 1},
+            },
+        )
+        apply_profile_audits(
+            source, {"Tellus": [{"item_id": 12, "status": "missing", "reason": "Insufficient balance"}]}
+        )
+        self.assertEqual(rows[12]["availability"]["status"], "missing")
+        self.assertEqual(rows[13]["availability"]["status"], "unreviewed")
+
     def test_profile_audit_keeps_table_hints_and_scopes_exclusions_to_each_profile(self):
         source = {
             "summary": {},

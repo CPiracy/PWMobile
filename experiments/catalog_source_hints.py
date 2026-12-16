@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 from inspect_dungeon_catalog import read_table
 from probe_resources import BUNDLE_PATH, cache_table, sha256
+from pwm.game.global_inventory import positive_item_integer
 from quest_loot_hints import hints
 
 SHOP_TABLES = {
@@ -23,7 +24,8 @@ SHOP_TABLES = {
 }
 TOKEN_VERSION_COLUMNS = ("StartTime", "EndTime", "PlayerLevelLimit", "TokenItemId", "TokenMaxCount",
                          "CoinCostCurrencyType", "CoinPrice", "MaxBuyCount")
-BUNDLE_TABLES = ("MisBonus", "MisLimit", "MisLootItem", "StaticSystemshop", "ItemSource", "ItemSourceLogic")
+BUNDLE_TABLES = ("MisBonus", "MisLimit", "MisLootItem", "StaticSystemshop", "ItemSource", "ItemSourceLogic",
+                 "CompoundFormula")
 AUDIT_STATUSES = ("reachable", "missing", "excluded", "unreviewed")
 
 
@@ -127,6 +129,41 @@ def _direct_references(tables):
     return references, dict(sorted(issues.items()))
 
 
+def _combine_references(formulas, items):
+    """Keep well-formed CompoundFormula links without evaluating material acquisition."""
+    references, issues = defaultdict(list), defaultdict(list)
+    counts = Counter()
+    for key, row in sorted(formulas.items()):
+        product = row["m_ProductId"]
+        if not positive_item_integer(product):
+            issues["invalid_product"].append(key)
+            continue
+        if len(row["m_Stuff"]) != len(row["m_StuffCount"]):
+            issues["misaligned_ingredients"].append(key)
+            continue
+        materials = [(item, amount) for item, amount in zip(row["m_Stuff"], row["m_StuffCount"], strict=True)
+                     if (item, amount) != (-1, -1)]
+        if not materials or not all(positive_item_integer(item) and positive_item_integer(amount)
+                                    for item, amount in materials):
+            issues["invalid_ingredient_pair"].append(key)
+            continue
+        if any(item == product for item, _ in materials):
+            issues["self_ingredient"].append(key)
+            continue
+        if any(item not in items for item, _ in materials):
+            issues["unknown_ingredient"].append(key)
+            continue
+        references[product].append({
+            "kind": "combine",
+            "formula_id": key,
+            "materials": [{"item_id": item, "quantity": amount} for item, amount in materials],
+            "conditions": {field: row[field] for field in ("m_ShowPriority", "m_AnyStuffShow",
+                                                            "m_InheritStallTime", "m_NeedBindNotice")},
+        })
+        counts["single_material" if len(materials) == 1 else "multiple_materials"] += 1
+    return references, counts, issues
+
+
 def _catalog_groups(groups, logic):
     """Resolve source groups through their own IDs before looking up logic rows.
 
@@ -196,6 +233,8 @@ def classify(items, tables):
         A complete ordered catalog, diagnostics and counts by evidence class.
     """
     references, issues = _direct_references(tables)
+    combine, formula_counts, formula_issues = _combine_references(tables.get("CompoundFormula", {}), items)
+    combine_prior_status, combine_overlaps = Counter(), Counter()
     quest_hints, objectives = _quest_hints(items, tables)
     groups = _catalog_groups(tables["ItemSource"], tables["ItemSourceLogic"])
     counts, group_counts, by_kind = Counter(), Counter(), Counter()
@@ -210,6 +249,11 @@ def classify(items, tables):
         direct = references.get(item, [])
         has_hint = bool(leads or group and group["logic_ids"])
         status = "referenced" if direct else "hint_only" if has_hint else "unresolved"
+        if recipes := combine.get(item):
+            combine_prior_status[status] += 1
+            combine_overlaps.update({reference["kind"] for reference in direct})
+            direct = [*direct, *recipes]
+            status = "referenced"
         counts[status] += 1
         by_class[metadata["class_id"]][status] += 1
         kinds = {row["kind"] for row in (*direct, *leads)}
@@ -223,14 +267,21 @@ def classify(items, tables):
         if status == "unresolved":
             row["reason"] = group["state"] if group else "no_reference_in_checked_tables"
         rows.append(row)
-    for item in references.keys() - items.keys():
-        for ref in references[item]:
-            outside[ref["kind"]].add(item)
+    for sources in (references, combine):
+        for item in sources.keys() - items.keys():
+            for ref in sources[item]:
+                outside[ref["kind"]].add(item)
     return {
         "summary": {
             "counts": dict(counts), "group_counts": dict(group_counts), "items_by_kind": dict(by_kind),
             "counts_by_class": {str(key): dict(counter) for key, counter in sorted(by_class.items())},
             "outside_catalog": {kind: sorted(ids) for kind, ids in sorted(outside.items())},
+            "combine": {
+                "formulas": dict(formula_counts),
+                "issues": dict(formula_issues),
+                "products_with_other_references": dict(combine_overlaps),
+                "products_by_prior_status": dict(combine_prior_status),
+            },
             "quest_reward_issues": issues, "quest_objective_count": len(objectives),
             "quest_objectives_without_candidates": sum(
                 not row["candidates"] and not row["note_candidates"] for row in objectives

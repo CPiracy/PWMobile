@@ -4,6 +4,13 @@ from dataclasses import dataclass
 from heapq import merge
 from sqlite3 import IntegrityError
 
+from pwm.db import listings
+from pwm.db.inventory import owned_stack
+from pwm.db.listings import BUYOUT_SCHEMA as BUYOUT_SCHEMA
+from pwm.db.listings import SCHEMA as SCHEMA
+from pwm.db.listings import initialize_auction as initialize_auction
+from pwm.db.listings import owned_lots as owned_lots
+from pwm.db.roles import owns_role
 from pwm.game import global_resale, local_auction_bid
 from pwm.game.global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item_stack, positive_item_integer
 from pwm.game.global_item_data import read_selected_rows, require_rows
@@ -53,36 +60,6 @@ LOT_GUID_BASE = 2**40
 RETURN_MAIL_GUID_BASE = AUCTION_MAIL_BASE
 DAILY_SETTLEMENT = (1200, 2000)
 WORLD_REQUESTS = {SELL_INFO, SELL, ASK_SELL_LIST, ASK_HISTORY, LOOK, CANCEL, BUY}
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_auction_lots (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        owner_id INTEGER NOT NULL REFERENCES global_roles (character_id),
-        source_guid INTEGER NOT NULL,
-        item_id INTEGER NOT NULL CHECK (item_id > 0),
-        quantity INTEGER NOT NULL CHECK (quantity > 0),
-        base_price INTEGER NOT NULL CHECK (base_price > 0),
-        buyout_price INTEGER NOT NULL CHECK (buyout_price >= base_price),
-        listed_at INTEGER NOT NULL,
-        presented_until INTEGER NOT NULL CHECK (presented_until > listed_at),
-        cancelled_at INTEGER CHECK (cancelled_at >= listed_at)
-    )
-"""
-BUYOUT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_auction_sales (
-        lot_id INTEGER PRIMARY KEY REFERENCES global_auction_lots (id),
-        buyer_id INTEGER NOT NULL REFERENCES global_roles (character_id),
-        price INTEGER NOT NULL CHECK (price > 0),
-        balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
-        purchased_at INTEGER NOT NULL
-    )
-"""
-
-
-def initialize_auction(database):
-    """Prepare listings and their purchase history for repeated transfers."""
-    database.execute(SCHEMA)
-    database.execute(BUYOUT_SCHEMA)
-    global_resale.allow_relisting(database, "global_auction_lots", "lab_auction_sales")
 
 
 @dataclass(frozen=True)
@@ -348,40 +325,13 @@ def guild_lot_update(lot, now, *, state=BIDDING_STATE):
 
 
 def eligible_stack(database, profile, role_id, guid, now):
-    row = database.execute(
-        """
-        SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
-    """,
-        (role_id, guid),
-    ).fetchone()
-    if (
-        row is None
-        or row["item_id"] not in profile.items
-        or row["bound"]
-        or global_resale.deadline(database, guid) > now
-    ):
+    row = owned_stack(database, role_id, guid)
+    if row is None:
         return None
-    return row["slot"], Stack(row["item_id"], guid, False, row["quantity"])
-
-
-def owned_lots(database, role_id):
-    """List a role's lots still eligible for cancellation.
-
-    Args:
-        database: SQLite connection used to read the listings.
-        role_id: Seller requesting their outstanding lots.
-
-    Returns:
-        The seller's unclosed lots in listing order.
-    """
-    return database.execute(
-        """
-        SELECT * FROM global_auction_lots WHERE owner_id = ? AND cancelled_at IS NULL
-          AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
-        ORDER BY id
-    """,
-        (role_id,),
-    ).fetchall()
+    slot, item_id, bound, quantity = row
+    if item_id not in profile.items or bound or global_resale.deadline(database, guid) > now:
+        return None
+    return slot, Stack(item_id, guid, False, quantity)
 
 
 def list_stack(database, profile, role_id, guid, base, buyout, now):
@@ -410,27 +360,14 @@ def list_stack(database, profile, role_id, guid, base, buyout, now):
         or not max(base, profile.buyout_min) <= buyout <= profile.buyout_max
     ):
         return None
-    current_id = database.execute("SELECT COALESCE(MAX(id), 0) FROM global_auction_lots").fetchone()[0]
-    sequence = database.execute("""
-        SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'global_auction_lots'), 0)
-    """).fetchone()[0]
-    if LOT_GUID_BASE + max(current_id, sequence) + 1 >= local_auction_bid.WORLD_BID_GUID_BASE:
+    if LOT_GUID_BASE + listings.next_lot_id(database) >= local_auction_bid.WORLD_BID_GUID_BASE:
         return None
     fee = min(base * profile.fee_rate, profile.max_fee)
     silver = wallet_balance(database, role_id, SILVER_COIN, profile.starting_silver)
     if silver < fee:
         return None
     slot, stack = location
-    saved = database.execute(
-        """
-        INSERT INTO global_auction_lots
-          (owner_id, source_guid, item_id, quantity, base_price, buyout_price, listed_at, presented_until)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """,
-        (role_id, guid, stack.item_id, stack.quantity, base, buyout, now, now + profile.presentation_seconds),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save the auction listing")
+    listings.list_stack(database, role_id, stack, base, buyout, now, profile.presentation_seconds)
     changed = consume_item_stack(database, role_id, slot, stack, stack.quantity)
     save_wallet_balance(database, role_id, SILVER_COIN, silver - fee)
     return changed, silver - fee
@@ -454,14 +391,7 @@ def cancel_listing(database, role_id, lot_guid, now):
     Raises:
         IntegrityError: A return letter or cancellation write failed.
     """
-    lot = database.execute(
-        """
-        SELECT * FROM global_auction_lots
-        WHERE id = ? AND owner_id = ? AND cancelled_at IS NULL AND listed_at <= ?
-          AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
-    """,
-        (lot_guid - LOT_GUID_BASE, role_id, now),
-    ).fetchone()
+    lot = listings.cancellable(database, role_id, lot_guid - LOT_GUID_BASE, now)
     if lot is None:
         return None
     return return_listing(database, lot, now, "Your cancelled listing has been returned.")
@@ -521,9 +451,7 @@ def return_listing(database, lot, now, message):
     )
     if not deliver(database, mail, source_guid=lot["source_guid"]):
         return None
-    updated = database.execute("UPDATE global_auction_lots SET cancelled_at = ? WHERE id = ?", (now, lot["id"]))
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not close the auction listing for return")
+    listings.mark_returned(database, lot["id"], now)
     return mail
 
 
@@ -556,25 +484,12 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         "invalid_auction_quote",
         400,
     )
-    owned = database.execute(
-        """
-        SELECT 1 FROM characters JOIN global_roles ON global_roles.character_id = characters.id
-        WHERE characters.id = ? AND account_id = ?
-    """,
-        (role_id, account_id),
-    ).fetchone()
-    require(owned is not None, "character_not_found", 404)
+    require(owns_role(database, account_id, role_id), "character_not_found", 404)
 
     lot_id = lot_guid - LOT_GUID_BASE
     if item_id is not None:
-        listing = database.execute("SELECT item_id FROM global_auction_lots WHERE id = ?", (lot_id,)).fetchone()
-        require(listing is not None and listing["item_id"] == item_id, "auction_lot_unavailable", 404)
-    previous = database.execute(
-        """
-        SELECT buyer_id, price, balance_after FROM lab_auction_sales WHERE lot_id = ?
-    """,
-        (lot_id,),
-    ).fetchone()
+        require(listings.matches_item(database, lot_id, item_id), "auction_lot_unavailable", 404)
+    previous = listings.receipt(database, lot_id)
     mail_guid = RETURN_MAIL_GUID_BASE + lot_id
     mail = None
     payout = None
@@ -583,14 +498,7 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         require(previous["price"] == price, "auction_price_changed")
         balance = previous["balance_after"]
     else:
-        lot = database.execute(
-            """
-            SELECT lots.*, characters.account_id FROM global_auction_lots AS lots
-            JOIN characters ON characters.id = lots.owner_id
-            WHERE lots.id = ? AND cancelled_at IS NULL AND listed_at <= ? AND presented_until > ?
-        """,
-            (lot_id, now, now),
-        ).fetchone()
+        lot = listings.offered_lot(database, lot_id, now)
         require(lot is not None, "auction_lot_unavailable", 404)
         require(lot["account_id"] != account_id, "own_auction_lot")
         require(lot["buyout_price"] == price, "auction_price_changed")
@@ -612,15 +520,7 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, ite
         )
         if not deliver(database, mail, source_guid=lot["source_guid"]):
             raise IntegrityError("Could not save auction purchase letter")
-        sale = database.execute(
-            """
-            INSERT INTO lab_auction_sales (lot_id, buyer_id, price, balance_after, purchased_at)
-            VALUES (?, ?, ?, ?, ?)
-        """,
-            (lot_id, role_id, price, balance, now),
-        )
-        if sale.rowcount != 1:
-            raise IntegrityError("Could not save auction purchase receipt")
+        listings.record_sale(database, lot_id, role_id, price, balance, now)
         payout = lot["account_id"], seller, proceeds
     return (
         {
@@ -647,25 +547,7 @@ def sale_history(database, role_id):
         Lot contents, price, settlement time and the role's side, newest first.
     """
     fields = ("lot_id", "item_id", "quantity", "price", "currency", "purchased_at", "side")
-    return [{field: row[field] for field in fields} for row in _sale_rows(database, role_id)]
-
-
-def _sale_rows(database, role_id):
-    return database.execute(
-        """
-        SELECT :lot_guid_base + lots.id AS lot_id, lots.item_id, lots.quantity,
-               sales.price, 'yuanbao' AS currency, sales.purchased_at,
-               CASE WHEN lots.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side,
-               counterpart.id AS counterpart_id, counterpart.name AS counterpart_name
-        FROM lab_auction_sales AS sales
-        JOIN global_auction_lots AS lots ON lots.id = sales.lot_id
-        JOIN characters AS counterpart
-            ON counterpart.id = CASE WHEN lots.owner_id = :role_id THEN sales.buyer_id ELSE lots.owner_id END
-        WHERE sales.buyer_id = :role_id OR lots.owner_id = :role_id
-        ORDER BY sales.purchased_at DESC, lots.id DESC
-    """,
-        {"lot_guid_base": LOT_GUID_BASE, "role_id": role_id},
-    )
+    return [{field: row[field] for field in fields} for row in listings.history(database, role_id, LOT_GUID_BASE)]
 
 
 def sale_history_message(database, role_id, *, buyouts, bids):
@@ -686,7 +568,7 @@ def sale_history_message(database, role_id, *, buyouts, bids):
     entries = []
     remaining = MAX_FRAME - HEADER.size
     streams = (
-        _sale_rows(database, role_id) if buyouts else (),
+        listings.history(database, role_id, LOT_GUID_BASE) if buyouts else (),
         local_auction_bid.sale_rows(database, role_id) if bids else (),
     )
     for row in merge(*streams, key=lambda row: (row["purchased_at"], row["lot_id"]), reverse=True):
@@ -797,22 +679,13 @@ def look_message(database, filters, now, *, fixed_price=False, world_bids=None):
     page_synthetic = ()
     if query_valid:
         regular_lots = view == PRESENTED_VIEW or buyout_view
-        matching = """
-            FROM global_auction_lots
-            WHERE cancelled_at IS NULL AND presented_until > ? AND (? = 0 OR item_id = ?)
-              AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
-        """
-        if regular_lots:
-            (total,) = database.execute("SELECT COUNT(*) " + matching, (now, item, item)).fetchone()
-        total += len(synthetic)
         page_offset = min(page * LOOK_PAGE_SIZE, MAX_ITEM_INTEGER)
         page_synthetic = synthetic[page_offset : page_offset + LOOK_PAGE_SIZE]
-        normal_offset = max(0, page_offset - len(synthetic))
-        page_limit = LOOK_PAGE_SIZE - len(page_synthetic)
         if regular_lots:
-            lots = database.execute(
-                "SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?", (now, item, item, page_limit, normal_offset)
-            ).fetchall()
+            normal_offset = max(0, page_offset - len(synthetic))
+            page_limit = LOOK_PAGE_SIZE - len(page_synthetic)
+            total, lots = listings.page(database, now, item, page_limit, normal_offset)
+        total += len(synthetic)
     parameters = {f"f{tag}": value for tag, value in filters.items() if tag <= 17}
     for tag, source in ((21, 20), (22, 21), (23, 23), (24, 24)):
         if source in filters:

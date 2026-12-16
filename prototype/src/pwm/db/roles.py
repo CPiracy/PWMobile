@@ -145,3 +145,13 @@ def account_for_role(database, role_id):
     """Return the account that should receive an update after the transaction commits."""
     row = execute(database, select(Character.account_id).where(Character.id == role_id)).fetchone()
     return row[0] if row is not None else None
+
+
+def owns_role(database, account_id, role_id):
+    """Check that the requested role belongs to the account and has game state."""
+    query = (
+        select(Character.id)
+        .join(Role, Role.character_id == Character.id)
+        .where(Character.id == role_id, Character.account_id == account_id)
+    )
+    return execute(database, query).fetchone() is not None

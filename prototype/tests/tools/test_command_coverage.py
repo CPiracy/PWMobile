@@ -174,7 +174,7 @@ public class CG_UNKNOWN_PAK : ProtoPacket // wrapper
 
     def test_sort_reviews_match_server_request_filter(self):
         """Flag changes to accepted sort options for a new gameplay review."""
-        root = Path(__file__).parent / "protocol"
+        root = Path(__file__).resolve().parents[3] / "experiments" / "protocol"
         packets = json.loads((root / "global_17990_payloads.json").read_text(encoding="utf-8"))
         reviews = json.loads((root / "global_17990_reviews.json").read_text(encoding="utf-8"))
         for name, result in reviews["10562"]["cases"].items():

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 
-EXPERIMENTS = Path(__file__).resolve().parent
+EXPERIMENTS = Path(__file__).resolve().parents[3] / "experiments"
 CAPTURES = EXPERIMENTS.parent / "research/screenshots/auto-combat"
 TARGET = CAPTURES / "level-7-trace.jsonl"
 CONTROLS = CAPTURES / "5582-controls.jsonl"

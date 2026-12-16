@@ -193,7 +193,7 @@ class VictoryDropPoolTest(unittest.TestCase):
                              "damage": 1, "radius": 3, "cooldown_ms": 1000}],
                 "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 1,
                              "shared_respawn_ms": 60000} for actor in actors]}
-        rules = Path(__file__).resolve().parents[1] / "config" / "loot" / "estimated.json"
+        rules = Path(__file__).resolve().parents[3] / "config" / "loot" / "estimated.json"
         combat = generate(base, {scene_id: scene}, {22964: (22000, 0, 1)}, json.loads(rules.read_text()))
         bag = BagProfile(4, {i: BagItem(9999, True, pickup_bound=True) for i in (6000, 6100)})
         now = 100

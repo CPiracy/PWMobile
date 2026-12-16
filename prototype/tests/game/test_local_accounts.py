@@ -104,7 +104,7 @@ class LocalAccountTest(unittest.TestCase):
         Yields:
             The child process after the CLI reports its listening address.
         """
-        executable = Path(__file__).with_name("pwm.api.local_world.py")
+        executable = Path(__file__).resolve().parents[3] / "experiments" / "local_world.py"
         entry = (str(executable),) if crash_at is None else ("-c", CRASH_SERVER, crash_at)
         command = (
             sys.executable, "-B", *entry, "--state", str(self.database), "--port", "0",

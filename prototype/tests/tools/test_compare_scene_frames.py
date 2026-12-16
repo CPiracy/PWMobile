@@ -7,7 +7,7 @@ from PIL import ImageChops
 from compare_scene_frames import compare, compare_entry_timeline, load_frame
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 FRAMES = ROOT / 'research/screenshots/map-acceptance'
 PROFILE = ROOT / 'experiments/scene_visual_profiles/design-preview-457.json'
 

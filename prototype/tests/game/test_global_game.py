@@ -41,7 +41,7 @@ LAB_STARTING_STATS = {
 }
 LAB_PARTNER_APPEARANCE = b"\x08\x2a\x08\x83\x01"
 EARLY_CONQUEST_PROGRESSION = json.loads(
-    (Path(__file__).parent / "progression_profiles/global-17990-jd-conquest-early.json").read_text(encoding="utf-8")
+    (Path(__file__).resolve().parents[3] / "experiments" / "progression_profiles/global-17990-jd-conquest-early.json").read_text(encoding="utf-8")
 )
 EARLY_CONQUEST_STARTING_STATS = LAB_STARTING_STATS | {
     f"{profession}:0": dict(LAB_STARTING_STATS["1:0"], hp=328, max_hp=342, max_mp=328)
@@ -27278,7 +27278,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_native_mission_interaction_requires_valid_confirmation_and_persists(self):
-        profile = Path(__file__).with_name("mission_profiles") / "interaction.json"
+        profile = Path(__file__).resolve().parents[3] / "experiments" / "mission_profiles" / "interaction.json"
         quest = json.loads(profile.read_text(encoding="utf-8"))
         scene = Scene(quest["scene_class"], (0.0, 0.0, 0.0))
         mission_id = quest["mission_id"]
@@ -27598,7 +27598,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_lost_sword_follow_up_and_mirage_stone_survive_restart(self):
         """Finish the Lost Sword lab chain over TCP and restore its single reward."""
-        profile = Path(__file__).with_name("mission_profiles") / "lab-global-17990-lost-sword.json"
+        profile = Path(__file__).resolve().parents[3] / "experiments" / "mission_profiles" / "lab-global-17990-lost-sword.json"
         quests = json.loads(profile.read_text(encoding="utf-8"))
         sword = tuple(quests[1]["action"]["position"])
         ford = tuple(quests[1]["npc"]["position"])
@@ -27678,7 +27678,7 @@ class GlobalGameTest(unittest.TestCase):
                 )], [(2000, item[2], 1)])
 
     def test_tellus_client_action_requires_predecessor_profession_scene_and_confirmation(self):
-        profile = Path(__file__).with_name("mission_profiles") / "global-17990-tellus-5605.json"
+        profile = Path(__file__).resolve().parents[3] / "experiments" / "mission_profiles" / "global-17990-tellus-5605.json"
         quest = json.loads(profile.read_text(encoding="utf-8"))
         start = (143.0, 301.09, 146.88)
         objective = tuple(quest["action"]["position"])

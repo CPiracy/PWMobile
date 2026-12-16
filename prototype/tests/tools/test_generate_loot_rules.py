@@ -13,7 +13,7 @@ from pwm.game.global_game import Scene, SceneNpc
 from prepare_loot import generate, read_models, shared_pools
 
 
-ROOT = Path(__file__).resolve().parents[1] / "config" / "loot"
+ROOT = Path(__file__).resolve().parents[3] / "config" / "loot"
 NPC = "Id\tLevel\tNpcType\tDropItemNormalId\tIsBoss\n"
 ITEMS = "Id\tMinLevelRequire\tMaxStackSize\n6000\t1\t999\n6100\t1\t999\n6001\t25\t999\n6101\t25\t999\n2000\t7\t999\n"
 

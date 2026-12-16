@@ -6,11 +6,14 @@ from functools import partial
 import json
 from pathlib import Path
 import struct
+import sys
 import unittest
 
 from pwm.game.global_game import Scene
 from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.navigation import PoleGrid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))
 import test_global_game as fixture
 import test_global_practice as practice
 

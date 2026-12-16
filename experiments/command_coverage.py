@@ -280,13 +280,14 @@ def main():
     validate_directions(commands, responses, fixtures)
     variants = ROOT / "protocol/global_17990_reviews.json"
     example_sites = {}
-    sends = literal_sends(ROOT.glob("test_*.py"), example_sites)
+    tests = sorted((ROOT.parent / "prototype/tests").rglob("test_*.py"))
+    sends = literal_sends(tests, example_sites)
     rows = list(inventory(commands, {k: v + first - 1 for k, v in sites.items()},
                           sends, fixtures,
                           json.loads(variants.read_text(encoding="utf-8")), example_sites=example_sites))
     if args.output:
         args.output.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    checks = literal_response_checks(ROOT.glob("test_*.py"))
+    checks = literal_response_checks(tests)
     incoming = []
     for name, (number, handler, fields) in responses.items():
         packet = fixtures.get(str(number), {})

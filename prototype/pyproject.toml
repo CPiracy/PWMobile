@@ -25,8 +25,8 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "../experiments"]
-pythonpath = ["../experiments"]
+testpaths = ["tests"]
+pythonpath = ["tests/game", "../experiments"]
 addopts = "-p no:cacheprovider"
 
 [tool.ruff]

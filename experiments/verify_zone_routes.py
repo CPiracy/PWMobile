@@ -5,6 +5,7 @@ from contextlib import closing
 from functools import partial
 import json
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,8 @@ from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.navigation import PoleGrid
 from zone_route_matrix import LAYERS, REPLAY_ROUTES
 from protocol.examples import example_body
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))
 import test_global_game as fixture
 import test_global_practice as practice
 

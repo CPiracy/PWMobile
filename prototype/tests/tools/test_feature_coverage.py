@@ -21,8 +21,8 @@ class FeatureCoverageTest(unittest.TestCase):
     def test_action_counts_exclude_candidates_even_when_tested(self):
         """An optional original mechanic does not inflate support totals."""
         actions = parse_ledger(HEADER + """| `bag-sort` | `PW-BAG` | Сортировать | Учтено | Global | [Проверка](inventory.md) |
-| `bag-tabs` | `PW-BAG` | Фильтровать | Учтено | Стенд | [Тест](../experiments/test_global_game.py) |
-| `bag-optional-tab` | `PW-BAG` | Открыть вкладку | Уточнить | Стенд | [Тест](../experiments/test_global_game.py) подтверждает учебную вкладку |
+| `bag-tabs` | `PW-BAG` | Фильтровать | Учтено | Стенд | [Тест](../prototype/tests/game/test_global_game.py) |
+| `bag-optional-tab` | `PW-BAG` | Открыть вкладку | Уточнить | Стенд | [Тест](../prototype/tests/game/test_global_game.py) подтверждает учебную вкладку |
 | `quest-turn-in` | `PW-QUEST` | Сдать задание | Учтено | Сверено | [Прогон](quest-runtime.md) |
 """)
         levels, candidates = count_support(actions)

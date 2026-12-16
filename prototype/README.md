@@ -53,4 +53,4 @@ uv run --locked ruff format --check .
 uv build
 ```
 
-The first command runs CDN tests. The second runs the full suite across `tests/` and `../experiments/`.
+The first command runs CDN tests. The second runs the full suite, including tests for the development tools in `../experiments/`.

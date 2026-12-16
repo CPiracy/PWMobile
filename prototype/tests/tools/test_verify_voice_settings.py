@@ -13,7 +13,7 @@ import verify_voice_settings as probe
 from verify_voice_settings import read_switches, verify_voice_settings
 
 
-SCREENSHOTS = Path(__file__).resolve().parents[1] / "research/screenshots"
+SCREENSHOTS = Path(__file__).resolve().parents[3] / "research/screenshots"
 CAPTURES = SCREENSHOTS / "windows-android-pilot"
 PARTY_CAPTURE = SCREENSHOTS / "voice-settings-121/closed.png"
 

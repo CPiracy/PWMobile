@@ -207,7 +207,7 @@ class GlobalPracticeTest(unittest.TestCase):
         Prepare the earlier story turn-in independently so the wire test can
         exercise both sides of the purchase gate without the trial renderer.
         """
-        path = Path(__file__).with_name("progression_profiles") / "global-17990-inspired-blademaster.json"
+        path = Path(__file__).resolve().parents[3] / "experiments" / "progression_profiles" / "global-17990-inspired-blademaster.json"
         factory = partial(GlobalGameServer, practice=json.loads(path.read_text(encoding="utf-8")))
         snapshot = b"".join(blob(1, integer(1, node_id) + integer(2, 1)) for node_id in (5020, 5021, 5022))
         bag = BagProfile(4, {}, physical_attack_base=(42, 59))

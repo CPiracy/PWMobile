@@ -10,7 +10,7 @@ from pwm.game import global_resale, global_study_bag
 from pwm.game.global_chat_frames import CHAT_FRAME_ITEM
 from pwm.game.global_mount_skins import FASHION_COLOR_SLOTS, MountSkin
 from pwm.protocol.global_wire import blob, integer, scalar_fields
-from pwm.protocol.messages import inventory_request, message_type
+from pwm.protocol.messages import message_type, varint_request
 
 BagSort = message_type("BagSort")
 BagUse = message_type("BagUse")
@@ -670,7 +670,7 @@ def load_bag(database, role_id, *, kitbag=False):
 
 def backpack_sort_request(payload):
     """Return auto-use categories and explicit sale consent, or None for unsupported options."""
-    request = inventory_request(BagSort, payload)
+    request = varint_request(BagSort, payload)
     if request is None:
         return None
     categories = set(request.auto_use_item_type)
@@ -752,7 +752,7 @@ def stack_request_guid(payload):
     Returns:
         The requested GUID or None if the request has an invalid shape.
     """
-    request = inventory_request(SelectedBagStack, payload)
+    request = varint_request(SelectedBagStack, payload)
     if request is not None and 0 < request.item_guid < 2**63:
         return request.item_guid
     return None
@@ -855,7 +855,7 @@ def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None, fate
 
 def item_use_arguments(payload):
     """Read the GUID and quantity for a direct backpack use request."""
-    request = inventory_request(BagUse, payload)
+    request = varint_request(BagUse, payload)
     if (
         request is not None
         and request.HasField("pack_type")

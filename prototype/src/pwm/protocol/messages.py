@@ -29,8 +29,8 @@ def message_type(name):
     return message_factory.GetMessageClass(descriptor)
 
 
-def inventory_request(cls, payload):
-    """Read an unpacked inventory request, rejecting lossy Protobuf normalization.
+def varint_request(cls, payload):
+    """Read an unpacked varint request, rejecting lossy Protobuf normalization.
 
     Args:
         cls: Message class with only unpacked varint fields.

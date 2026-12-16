@@ -11,6 +11,12 @@ from pwm.game.global_mail import AUCTION_MAIL_BASE, Mail, deliver
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from pwm.game.local_rules import require
 from pwm.protocol.global_wire import HEADER, MAX_FRAME, blob, integer, scalar_fields
+from pwm.protocol.messages import message_type, varint_request
+
+AuctionBidRequest = message_type("AuctionBidRequest")
+AuctionRecordRequest = message_type("AuctionRecordRequest")
+AuctionRecordResponse = message_type("AuctionRecordResponse")
+AuctionBuyResult = message_type("AuctionBuyResult")
 
 SELL_INFO = 11352
 SELL_QUOTE = 12799
@@ -193,6 +199,22 @@ def parse_auction(config, bag, *, tables=None):
 
 def arguments(message, payload):
     """Decode World Auction requests, including the empty history request."""
+    if message == ASK_HISTORY:
+        return {} if varint_request(AuctionRecordRequest, payload) is not None else None
+    if message == BUY:
+        request = varint_request(AuctionBidRequest, payload)
+        if request is None:
+            return None
+        values = {field.number: value for field, value in request.ListFields()}
+        if (
+            request.auction_type == WORLD_TYPE
+            and LOT_GUID_BASE < request.auction_guid <= MAX_BAG_GUID
+            and positive_item_integer(request.bid_price)
+            and request.activity_type == 0
+            and positive_item_integer(request.item_id)
+        ):
+            return values
+        return None
     try:
         fields = list(scalar_fields(payload, wire_types=REQUEST_FIELDS[message]))
         values = dict(fields)
@@ -206,20 +228,6 @@ def arguments(message, payload):
         return values if values.get(2) in (BIDDING_VIEW, PRESENTED_VIEW) else None
     if message == ASK_SELL_LIST:
         return values if values.get(1, 0) == 0 else None
-    if message == ASK_HISTORY:
-        return values
-    if message == BUY:
-        return (
-            values
-            if (
-                values.get(1) == WORLD_TYPE
-                and LOT_GUID_BASE < values.get(2, 0) <= MAX_BAG_GUID
-                and positive_item_integer(values.get(3))
-                and values.get(4, 0) == 0
-                and positive_item_integer(values.get(5))
-            )
-            else None
-        )
     guid = values.get(1, 0)
     if not 0 < guid <= MAX_BAG_GUID:
         return None
@@ -286,22 +294,18 @@ def guild_bid_arguments(payload):
     Returns:
         The validated field mapping, or None when this is not a supported bid.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0, 5: 0}))
-    except (IndexError, ValueError):
+    request = varint_request(AuctionBidRequest, payload)
+    if request is None or len(request.ListFields()) != 5:
         return None
-    values = dict(fields)
-    guid = values.get(2, 0)
-    return (
-        values
-        if len(fields) == len(values) == 5
-        and values.get(1) == 0
-        and values.get(4) == GUILD_WAR_ACTIVITY
-        and MAX_BAG_GUID < guid < 2**64
-        and positive_item_integer(values.get(3))
-        and positive_item_integer(values.get(5))
-        else None
-    )
+    if (
+        request.auction_type == 0
+        and request.activity_type == GUILD_WAR_ACTIVITY
+        and MAX_BAG_GUID < request.auction_guid < 2**64
+        and positive_item_integer(request.bid_price)
+        and positive_item_integer(request.item_id)
+    ):
+        return {field.number: value for field, value in request.ListFields()}
+    return None
 
 
 def lot_refresh(payload):
@@ -705,14 +709,14 @@ def sale_history_message(database, role_id, *, buyouts, bids):
     )
     for row in merge(*streams, key=lambda row: (row["purchased_at"], row["lot_id"]), reverse=True):
         kind = SOLD_RECORD if row["side"] == "seller" else BOUGHT_RECORD
-        entry = (
-            integer(1, kind)
-            + integer(2, row["counterpart_id"])
-            + blob(3, row["counterpart_name"].encode("utf-8"))
-            + integer(4, row["price"])
-            + integer(5, row["item_id"])
-            + integer(7, row["purchased_at"])
-        )
+        entry = AuctionRecordResponse(
+            types=[kind],
+            target_guids=[row["counterpart_id"]],
+            target_names=[row["counterpart_name"]],
+            prices=[row["price"]],
+            item_ids=[row["item_id"]],
+            record_times=[row["purchased_at"]],
+        ).SerializeToString()
         if len(entry) > remaining:
             break
         remaining -= len(entry)

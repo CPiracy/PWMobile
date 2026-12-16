@@ -3,7 +3,7 @@
 import json
 import sqlite3
 
-from pwm.protocol.messages import inventory_request, message_type
+from pwm.protocol.messages import message_type, varint_request
 
 AutoSellSwitch = message_type("AutoSellSwitch")
 AutoSellSelection = message_type("AutoSellSelection")
@@ -48,7 +48,7 @@ def update(database, role_id, message, payload):
     if message not in (SELECT, SAVE):
         return None
     cls = AutoSellSwitch if message == SELECT else AutoSellSelection
-    request = inventory_request(cls, payload)
+    request = varint_request(cls, payload)
     if request is None or not request.HasField("shop") or request.shop not in (0, 1):
         return None
     shop = request.shop

@@ -6789,7 +6789,7 @@ class GameHandler(BaseRequestHandler):
         except sqlite3.Error as error:
             record("game_world_auction_bid_failed", role_id=self.role_id, error=type(error).__name__)
             return
-        self.reply(global_auction.BUY_RESULT, integer(1, guid))
+        self.reply(global_auction.BUY_RESULT, global_auction.AuctionBuyResult(auction_guid=guid).SerializeToString())
 
     def view_auction_history(self):
         """Return the selected role's settlements from the enabled auction ledgers.
@@ -6839,7 +6839,10 @@ class GameHandler(BaseRequestHandler):
             except sqlite3.Error as error:
                 record("game_auction_buyout_failed", role_id=self.role_id, error=type(error).__name__)
                 return
-            self.reply(global_auction.BUY_RESULT, integer(1, receipt["lot_id"]))
+            self.reply(
+                global_auction.BUY_RESULT,
+                global_auction.AuctionBuyResult(auction_guid=receipt["lot_id"]).SerializeToString(),
+            )
             return
         auction_clock = (
             self.server.world.clock if local_fixed_price or self.server.test_bid_credits is not None else time

@@ -7,7 +7,7 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import KITBAG_SLOTS, Stack, load_bag, reserve_bag_guids
 from pwm.game.global_item_data import read_selected_rows, require_rows
-from pwm.protocol.messages import inventory_request, message_type
+from pwm.protocol.messages import message_type, varint_request
 
 DepotCategories = message_type("DepotCategories")
 SetDepotCategory = message_type("SetDepotCategory")
@@ -189,7 +189,7 @@ def set_depot_flag(database, role_id, depot_profile, level, payload):
     Returns:
         Whether the request was valid and the preference was saved.
     """
-    request = inventory_request(SetDepotCategory, payload)
+    request = varint_request(SetDepotCategory, payload)
     if request is None or not request.HasField("group_id") or not request.HasField("enabled"):
         return False
     group, enabled = request.group_id, request.enabled
@@ -258,7 +258,7 @@ def move_quick_depot(database, role_id, bag_profile, depot_profile, level, *, in
 
 def depot_item_guid(payload):
     """Read the GUID of a whole-stack manual Depot request."""
-    request = inventory_request(ManualDepotTransfer, payload)
+    request = varint_request(ManualDepotTransfer, payload)
     if request is not None and 0 < request.item_guid < 2**63:
         return request.item_guid
     return None

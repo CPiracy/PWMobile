@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from pwm.db import fate
+from pwm.db.fate import DEPLOYMENT_SCHEMA as DEPLOYMENT_SCHEMA
 from pwm.game import global_fate_presets as presets
 from pwm.game import global_missions
 from pwm.game.global_inventory import owned_bag_stack, positive_item_integer
@@ -64,17 +66,6 @@ def native_action(message, payload, *, decoded=None):
     ):
         return None
     return NativeAction("upgrade", target, materials=tuple(zip(materials, quantities, strict=True)))
-
-
-DEPLOYMENT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_fate_companions (
-        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 3),
-        guid TEXT NOT NULL,
-        PRIMARY KEY (character_id, position),
-        UNIQUE (character_id, guid)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -218,9 +209,7 @@ class CharmProfile:
         if type(position) is not int or position not in self.slot_companions.values():
             raise RuleError("fate_position_unavailable", 409)
         if guid is None:
-            database.execute(
-                "DELETE FROM global_fate_companions WHERE character_id = ? AND position = ?", (role_id, position)
-            )
+            fate.remove_companion(database, role_id, position)
             return
         if (
             type(guid) is not int
@@ -228,20 +217,8 @@ class CharmProfile:
             or not global_missions.mission_is_turned_in(database, role_id, self.companion_missions[guid])
         ):
             raise RuleError("fate_companion_unavailable", 409)
-        if database.execute(
-            """
-            SELECT 1 FROM global_fate_companions WHERE character_id = ? AND guid = ? AND position != ?
-        """,
-            (role_id, str(guid), position),
-        ).fetchone():
+        if not fate.deploy(database, role_id, position, guid):
             raise RuleError("fate_companion_deployed", 409)
-        database.execute(
-            """
-            INSERT INTO global_fate_companions (character_id, position, guid) VALUES (?, ?, ?)
-            ON CONFLICT(character_id, position) DO UPDATE SET guid = excluded.guid
-        """,
-            (role_id, position, str(guid)),
-        )
 
     def deployments(self, database, role_id):
         """Recheck saved deployments against the current profile and mission history.
@@ -255,7 +232,7 @@ class CharmProfile:
         """
         if not self.slot_companions:
             return {}
-        rows = database.execute("SELECT position, guid FROM global_fate_companions WHERE character_id = ?", (role_id,))
+        rows = fate.deployments(database, role_id)
         deployed = {}
         for position, saved in rows:
             guid = int(saved)
@@ -338,9 +315,7 @@ class CharmProfile:
             return {}
         positions = {guid: [0, 0, 0] for guid in items}
         allowed = self.available_slots(database, role_id, level=level)
-        for preset, slot, guid in database.execute(
-            "SELECT preset_id, slot_id, guid FROM global_fate_preset_slots WHERE character_id = ?", (role_id,)
-        ):
+        for preset, slot, guid in fate.all_slots(database, role_id):
             if guid in items and items[guid] in allowed.get(slot, ()):
                 group, index = divmod(slot, 8)
                 positions[guid][preset] = 100 * group + index + 1
@@ -367,12 +342,7 @@ class CharmProfile:
         if action.action == "upgrade":
             return {"action": "upgrade", "guid": action.guid}
         preset = presets.active_preset(database, role_id)
-        occupied = dict(
-            database.execute(
-                "SELECT slot_id, guid FROM global_fate_preset_slots WHERE character_id = ? AND preset_id = ?",
-                (role_id, preset),
-            )
-        )
+        occupied = fate.occupied_slots(database, role_id, preset)
         slot = 8 * action.group + action.slot
         if action.action == "remove":
             if occupied.get(slot) != action.guid:

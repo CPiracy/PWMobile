@@ -4,9 +4,18 @@ import sqlite3
 
 from sqlalchemy import column, select, table
 from sqlalchemy.dialects import sqlite
+from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 _DIALECT = sqlite.dialect(paramstyle="named")
+
+
+def run_ddl(database, statement):
+    """Apply one schema statement using the current SQLite transaction."""
+    if isinstance(database, Session):
+        database.connection().exec_driver_sql(statement)
+    else:
+        database.execute(statement)
 
 
 def create_table(model):

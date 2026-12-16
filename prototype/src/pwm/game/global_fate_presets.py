@@ -1,67 +1,18 @@
 """Persist the active preset of the local Fate Chart profile."""
 
-from sqlite3 import IntegrityError
-
-from pwm.db.transaction import has_transaction
+from pwm.db import fate
+from pwm.db.fate import SCHEMA as SCHEMA
+from pwm.db.fate import active_preset as active_preset
+from pwm.db.fate import create_slot_schema as create_slot_schema
+from pwm.db.fate import create_upgrade_schema as create_upgrade_schema
+from pwm.db.roles import role_exists
+from pwm.db.transaction import savepoint
 from pwm.game.global_inventory import spend_material
 from pwm.protocol.catalog import command_type, unsigned_arguments
 
 OPEN_FATE_CHART = 2135
 SELECT_PRESET = 12723
 SYNC_FATE = 10525
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_fate_presets (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        preset_id INTEGER NOT NULL CHECK (preset_id BETWEEN 0 AND 2)
-    )
-"""
-SLOT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_fate_preset_slots (
-        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        preset_id INTEGER NOT NULL CHECK (preset_id BETWEEN 0 AND 2),
-        slot_id INTEGER NOT NULL CHECK (slot_id >= 0),
-        guid INTEGER NOT NULL,
-        PRIMARY KEY (character_id, preset_id, slot_id),
-        UNIQUE (character_id, preset_id, guid)
-    )
-"""
-DELETE_SLOT_ON_ITEM_DELETE = """
-    CREATE TRIGGER IF NOT EXISTS delete_fate_preset_slot_on_item_delete
-    AFTER DELETE ON global_bag
-    BEGIN
-        DELETE FROM global_fate_preset_slots WHERE guid = OLD.guid;
-    END
-"""
-DELETE_SLOT_ON_ITEM_CHANGE = """
-    CREATE TRIGGER IF NOT EXISTS delete_fate_preset_slot_on_item_change
-    AFTER UPDATE OF character_id, quantity, item_id ON global_bag
-    WHEN NEW.character_id != OLD.character_id OR NEW.quantity != 1 OR NEW.item_id != OLD.item_id
-    BEGIN
-        DELETE FROM global_fate_preset_slots WHERE guid = OLD.guid;
-    END
-"""
-UPGRADE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_fate_item_upgrades (
-        guid INTEGER PRIMARY KEY CHECK (guid BETWEEN 1 AND 9223372036854775807),
-        rank INTEGER NOT NULL CHECK (rank = 1)
-    )
-"""
-ITEM_CONTAINERS = (
-    "global_bag",
-    "global_depot",
-    "global_kitbag",
-    "global_account_storage",
-    "global_guild_storage",
-    "global_shop_buyback",
-)
-DELETE_UPGRADE_ON_ITEM_CHANGE = """
-    CREATE TRIGGER IF NOT EXISTS delete_fate_item_upgrade_on_item_change
-    AFTER UPDATE OF item_id ON global_bag
-    WHEN NEW.item_id != OLD.item_id
-    BEGIN
-        DELETE FROM global_fate_item_upgrades WHERE guid = OLD.guid;
-    END
-"""
 
 
 def requested_preset(payload, *, decoded=None):
@@ -95,45 +46,8 @@ def snapshot(database, role_id, *, selected=None):
     Raises:
         sqlite3.Error: SQLite could not record or read the state.
     """
-    if selected is not None:
-        database.execute(
-            """
-            INSERT INTO global_fate_presets (character_id, preset_id) VALUES (?, ?)
-            ON CONFLICT(character_id) DO UPDATE SET preset_id = excluded.preset_id
-            WHERE preset_id <> excluded.preset_id
-        """,
-            (role_id, selected),
-        )
-    row = database.execute("SELECT preset_id FROM global_fate_presets WHERE character_id = ?", (role_id,)).fetchone()
-    return command_type(SYNC_FATE)(f1=0, f2=0, f3=0, f5=0 if row is None else row[0]).SerializeToString()
-
-
-def create_slot_schema(database):
-    """Create preset item slots and remove references to lost backpack items.
-
-    Args:
-        database: World database in the caller's schema transaction.
-    """
-    database.execute(SLOT_SCHEMA)
-    database.execute(DELETE_SLOT_ON_ITEM_DELETE)
-    database.execute(DELETE_SLOT_ON_ITEM_CHANGE)
-
-
-def active_preset(database, role_id):
-    """Read the selected preset, using preset zero for a new character.
-
-    Args:
-        database: World database in the caller's transaction.
-        role_id: Character whose selected preset is requested.
-
-    Returns:
-        The selected preset index, or None when the role does not exist.
-    """
-    role = database.execute("SELECT 1 FROM global_roles WHERE character_id = ?", (role_id,)).fetchone()
-    if role is None:
-        return None
-    row = database.execute("SELECT preset_id FROM global_fate_presets WHERE character_id = ?", (role_id,)).fetchone()
-    return 0 if row is None else row[0]
+    preset = fate.select_preset(database, role_id, selected)
+    return command_type(SYNC_FATE)(f1=0, f2=0, f3=0, f5=preset).SerializeToString()
 
 
 def slots(database, role_id, *, allowed_slots):
@@ -153,21 +67,11 @@ def slots(database, role_id, *, allowed_slots):
     preset_id = active_preset(database, role_id)
     if preset_id is None:
         return {}
-    rows = database.execute(
-        """
-        SELECT slots.slot_id, slots.guid, bag.item_id, bag.quantity
-        FROM global_fate_preset_slots AS slots
-        LEFT JOIN global_bag AS bag ON bag.guid = slots.guid AND bag.character_id = slots.character_id
-        WHERE slots.character_id = ? AND slots.preset_id = ?
-    """,
-        (role_id, preset_id),
-    ).fetchall()
-    valid = {}
-    for slot_id, guid, item_id, quantity in rows:
-        compatible = allowed_slots.get(slot_id, ())
-        if item_id is not None and quantity == 1 and item_id in compatible:
-            valid[slot_id] = guid
-    return valid
+    return {
+        slot: guid
+        for slot, guid, item in fate.equipped(database, role_id, preset_id)
+        if item in allowed_slots.get(slot, ())
+    }
 
 
 def update_slot(database, role_id, preset_id, slot_id, item_guid, *, allowed_slots):
@@ -196,84 +100,15 @@ def update_slot(database, role_id, preset_id, slot_id, item_guid, *, allowed_slo
     ):
         return False
     if item_guid is None:
-        removed = database.execute(
-            """
-            DELETE FROM global_fate_preset_slots
-            WHERE character_id = ? AND preset_id = ? AND slot_id = ?
-        """,
-            (role_id, preset_id, slot_id),
-        )
-        if removed.rowcount == 1:
-            return True
-        if database.execute(
-            """
-            SELECT 1 FROM global_fate_preset_slots
-            WHERE character_id = ? AND preset_id = ? AND slot_id = ?
-        """,
-            (role_id, preset_id, slot_id),
-        ).fetchone():
-            raise IntegrityError("Could not clear Fate slot")
-        return slot_id in allowed_slots
+        return fate.clear_slot(database, role_id, preset_id, slot_id) or slot_id in allowed_slots
     if slot_id not in allowed_slots:
         return False
     if type(item_guid) is not int or not 0 < item_guid <= 2**63 - 1:
         return False
-    item = database.execute(
-        """
-        SELECT item_id FROM global_bag
-        WHERE guid = ? AND character_id = ? AND quantity = 1
-    """,
-        (item_guid, role_id),
-    ).fetchone()
-    if item is None or item[0] not in allowed_slots[slot_id]:
+    item_id = fate.single_item(database, role_id, item_guid)
+    if item_id is None or item_id not in allowed_slots[slot_id]:
         return False
-    duplicate = database.execute(
-        """
-        SELECT 1 FROM global_fate_preset_slots
-        WHERE character_id = ? AND preset_id = ? AND guid = ? AND slot_id != ?
-    """,
-        (role_id, preset_id, item_guid, slot_id),
-    ).fetchone()
-    if duplicate is not None:
-        return False
-    saved = database.execute(
-        """
-        INSERT INTO global_fate_preset_slots (character_id, preset_id, slot_id, guid)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT (character_id, preset_id, slot_id) DO UPDATE SET guid = excluded.guid
-    """,
-        (role_id, preset_id, slot_id, item_guid),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save Fate slot")
-    return True
-
-
-def create_upgrade_schema(database):
-    """Remove a rank only when its item leaves the last enabled container.
-
-    Transfers insert the destination before deleting the source. Refresh the
-    triggers on startup because a later profile can enable additional stores.
-
-    Args:
-        database: World database in the caller's schema transaction.
-    """
-    database.execute(UPGRADE_SCHEMA)
-    database.execute("DROP TRIGGER IF EXISTS delete_fate_item_upgrade_on_item_delete")
-    tables = {row[0] for row in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    containers = [table for table in ITEM_CONTAINERS if table in tables]
-    locations = " UNION ALL ".join(
-        f"SELECT 1 FROM {table} WHERE guid = OLD.guid AND item_id = OLD.item_id" for table in containers
-    )
-    for table in containers:
-        database.execute(f"DROP TRIGGER IF EXISTS delete_fate_upgrade_from_{table}")
-        database.execute(f"""
-            CREATE TRIGGER delete_fate_upgrade_from_{table} AFTER DELETE ON {table}
-            BEGIN
-                DELETE FROM global_fate_item_upgrades WHERE guid = OLD.guid AND NOT EXISTS ({locations});
-            END
-        """)
-    database.execute(DELETE_UPGRADE_ON_ITEM_CHANGE)
+    return fate.set_slot(database, role_id, preset_id, slot_id, item_guid)
 
 
 def upgrade(database, role_id, guid, *, item_ids, material_id, quantity, selected=None):
@@ -301,33 +136,17 @@ def upgrade(database, role_id, guid, *, item_ids, material_id, quantity, selecte
         or material_id in item_ids
     ):
         return None
-    if database.execute("SELECT 1 FROM global_roles WHERE character_id = ?", (role_id,)).fetchone() is None:
+    if not role_exists(database, role_id):
         return None
-    item = database.execute(
-        """
-        SELECT item_id FROM global_bag WHERE guid = ? AND character_id = ? AND quantity = 1
-    """,
-        (guid, role_id),
-    ).fetchone()
-    if item is None or item[0] not in item_ids:
+    item = fate.single_item(database, role_id, guid)
+    if item is None or item not in item_ids or fate.has_upgrade(database, guid):
         return None
-    if database.execute("SELECT 1 FROM global_fate_item_upgrades WHERE guid = ?", (guid,)).fetchone() is not None:
-        return None
-    database.execute("SAVEPOINT fate_item_upgrade")
-    saved = False
-    try:
+    with savepoint(database) as rollback:
         changes = spend_material(database, role_id, material_id, quantity, selected=selected)
-        if changes is not None:
-            saved = (
-                database.execute("INSERT INTO global_fate_item_upgrades (guid, rank) VALUES (?, 1)", (guid,)).rowcount
-                == 1
-            )
-        return changes if saved else None
-    finally:
-        if has_transaction(database):
-            if not saved:
-                database.execute("ROLLBACK TO fate_item_upgrade")
-            database.execute("RELEASE fate_item_upgrade")
+        if changes is None or not fate.add_upgrade(database, guid):
+            rollback()
+            return None
+        return changes
 
 
 def upgraded(database, guid):
@@ -342,14 +161,4 @@ def upgraded(database, guid):
     """
     if type(guid) is not int or not 0 < guid <= 2**63 - 1:
         return False
-    return (
-        database.execute(
-            """
-        SELECT 1 FROM global_fate_item_upgrades AS upgrades
-        JOIN global_bag AS bag ON bag.guid = upgrades.guid
-        WHERE upgrades.guid = ? AND bag.quantity = 1
-    """,
-            (guid,),
-        ).fetchone()
-        is not None
-    )
+    return fate.has_upgrade(database, guid, in_bag=True)

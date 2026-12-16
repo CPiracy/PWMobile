@@ -21,13 +21,13 @@ from pwm.game.global_daily_sign_in import parse_daily_sign_in
 from pwm.game.global_exchange import HERO_OFFER, parse_exchange
 from pwm.game.global_game import load_scene, valid_position
 from pwm.game.global_ground_items import PICKUP_RADIUS
-from pwm.game.global_inventory import (BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack, exchange_festival_item,
+from pwm.game.global_inventory import (BACKPACK, BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack, exchange_festival_item,
                               item_for_use, load_bag, parse_bag, positive_item_integer, redeem_reward_box)
 from pwm.game.global_item_combine import combine_items, parse_item_combine
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_missions import parse_missions
 from pwm.game.global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
-from pwm.game.global_shop import (ACCOUNT_DAILY_PURCHASE_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
+from pwm.game.global_shop import (ACCOUNT_DAILY_PURCHASE_SCHEMA, BUYBACK_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
                          GLORY_COIN, GOLD_COIN, MAX_BALANCE, SILVER_COIN, WALLET_SCHEMA, parse_shop,
                          save_wallet_balance, wallet_balance)
 from pwm.game.global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
@@ -257,6 +257,37 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor
                     quantities[stack.item_id] += stack.quantity
                 for route in _exchange_sources(daily, bag, quantities, manifest.get("level", 1)):
                     yield {"name": f"{track} inventory: {route['name']}", "item_id": route["item_id"]}
+
+
+def _resale_sources(vendor, manifest, bag, drops):
+    """Fund one purchase at a time by selling repeatable pickups from one walk."""
+    role = {"id": 1, "level": manifest.get("level", 1), "profession": manifest.get("profession")}
+    with closing(sqlite3.connect(":memory:")) as database:
+        database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
+        database.execute("INSERT INTO global_roles VALUES (1)")
+        for schema in (BAG_SCHEMA, WALLET_SCHEMA, DAILY_PURCHASE_SCHEMA, ACCOUNT_DAILY_PURCHASE_SCHEMA, BUYBACK_SCHEMA):
+            database.execute(schema)
+        database.commit()
+        for shop_id, offers in vendor.catalogs.items():
+            if shop_id not in manifest.get("available_shops", []):
+                continue
+            for index, offer in offers.items():
+                shortfall = offer.buy_price - vendor.starting_balances[offer.buy_currency]
+                if offer.buy_currency != SILVER_COIN or shortfall <= 0:
+                    continue
+                for item in drops:
+                    currency, price = vendor.resale.get(item, (0, 0))
+                    if currency != SILVER_COIN or not price or item == offer.item_id or item not in bag.items:
+                        continue
+                    required = (shortfall + price - 1) // price
+                    for amount, _, evidence in _pickup_batches(drops, bag, item, required):
+                        database.rollback()
+                        stacks = add_items(database, 1, bag, item, amount, bound=bag.items[item].pickup_bound)
+                        if not stacks or not all(vendor.sell(database, 1, BACKPACK, s.guid) for s in stacks.values()):
+                            continue
+                        if vendor.buy(database, role, bag, shop_id, index, 1, account_id="audit", clock=lambda: 0):
+                            route = f"{evidence} -> sell {amount} x {item} -> Shop {shop_id}/{index}"
+                            yield {"name": route, "item_id": offer.item_id}
 
 
 def _mission_purchases(vendor, manifest, bag, balance, grants, path):
@@ -868,6 +899,9 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
                 sources.extend(_exchange_sources(daily, bag, {item: None}, level))
     if calendar or gift or event or (bag and bag.festival):
         sources.extend(_calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor))
+    walks = len(manifest.get("walk_routes", [])) + bool(manifest.get("walk_waypoints"))
+    if vendor and start_scene and bag and drops and walks <= 1 and vendor.nearby(start_scene, positions[-1]):
+        sources.extend(_resale_sources(vendor, manifest, bag, drops))
     sources.extend(_combine_sources(recipes, drops, bag))
     referenced = set(excluded) if common_items is None else set()
     for source in sources:

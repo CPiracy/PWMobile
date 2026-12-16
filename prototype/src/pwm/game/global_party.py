@@ -3,7 +3,7 @@
 from sqlite3 import IntegrityError
 
 from pwm.game import local_party
-from pwm.protocol.global_wire import blob, integer, real, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 INVITE = 11649
 RECEIVE_INVITE = 11422
@@ -35,8 +35,11 @@ UINT64_MAX = 2**64 - 1
 INT32_MAX = 2**31 - 1
 PHOENIX_VALE_TARGET = 1
 PHOENIX_CREEK_TARGETS = (13, 33)
-CANCEL_AUTO_TEAM = integer(1, NO_TARGET)
-CANCEL_AUTO_TEAM_REQUESTS = (CANCEL_AUTO_TEAM, CANCEL_AUTO_TEAM + integer(9, 0))
+AutoTeamRequest = command_type(AUTO_TEAM_REQUEST)
+TeamRoster = command_type(SYNC_TEAM)
+Membership = command_type(10716)
+CANCEL_AUTO_TEAM = AutoTeamRequest(f1=NO_TARGET).SerializeToString()
+CANCEL_AUTO_TEAM_REQUESTS = (CANCEL_AUTO_TEAM, AutoTeamRequest(f1=NO_TARGET, f9=False).SerializeToString())
 TARGET_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_party_targets (
         party_id INTEGER PRIMARY KEY REFERENCES parties (id) ON DELETE CASCADE,
@@ -45,22 +48,16 @@ TARGET_SCHEMA = """
         max_level INTEGER NOT NULL CHECK (max_level >= min_level)
     )
 """
-TEAM_ORIENTATIONS = (integer(21, 0) + integer(22, 0)) * TEAM_SIZE
-CLEAR_ROSTER = integer(1, NO_TEAM) + TEAM_ORIENTATIONS + integer(26, NO_ARMY)
+TEAM_ORIENTATIONS = TeamRoster(f21=[0], f22=[0]).SerializeToString() * TEAM_SIZE
+CLEAR_ROSTER = (
+    TeamRoster(f1=NO_TEAM).SerializeToString() + TEAM_ORIENTATIONS + TeamRoster(f26=NO_ARMY).SerializeToString()
+)
 
 
-def invite_target(payload):
+def invite_target(payload, *, decoded=None):
     """Parse a single-role invitation or a request to create a solo party."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if (
-        len(fields) != len(values)
-        or values.get(2, UINT64_MAX) != UINT64_MAX
-        or any(values.get(field, 0) > INT32_MAX for field in (3, 4))
-    ):
+    values = single_values(INVITE, payload, decoded=decoded)
+    if values is None or values.get(2, NO_TARGET) != NO_TARGET or any(values.get(i, 0) < 0 for i in (3, 4)):
         return None
     target = values.get(1, 0)
     if target == UINT64_MAX:
@@ -68,27 +65,19 @@ def invite_target(payload):
     return target if 0 < target <= INT32_MAX else None
 
 
-def requests_group_conversion(payload):
+def requests_group_conversion(payload, *, decoded=None):
     """Recognize the no-target group conversion with ordered level bounds."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return False
-    values = dict(fields)
-    return len(fields) == 3 and values.get(1) == UINT64_MAX and 0 < values.get(2, 0) <= values.get(3, 0) <= INT32_MAX
+    values = single_values(CONVERT_TO_GROUP, payload, decoded=decoded)
+    return values is not None and values.get(1) == NO_TARGET and 0 < values.get(2, 0) <= values.get(3, 0)
 
 
-def change_target(database, role_id, payload):
+def change_target(database, role_id, payload, *, decoded=None):
     """Persist an ordinary team leader's recruitment target and report it to the roster."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return []
-    values = dict(fields)
-    if len(fields) != 3 or values.keys() != {1, 2, 3}:
+    values = single_values(CHANGE_TARGET, payload, decoded=decoded)
+    if values is None or values.keys() != {1, 2, 3}:
         return []
     target, low, high = (values[tag] for tag in (1, 2, 3))
-    if target in (0, UINT64_MAX):
+    if target == 0:
         target = NO_TARGET
     if target not in (NO_TARGET, PHOENIX_VALE_TARGET, *PHOENIX_CREEK_TARGETS) or not 1 <= low <= high <= INT32_MAX:
         return []
@@ -106,11 +95,11 @@ def change_target(database, role_id, payload):
     )
     if result.rowcount != 1:
         return []
-    body = integer(1, team_id) + integer(2, target) + integer(3, low) + integer(4, high) + integer(5, NO_ARMY)
+    body = command_type(TARGET_UPDATE)(f1=team_id, f2=target, f3=low, f4=high, f5=NO_ARMY).SerializeToString()
     return [(member["id"], TARGET_UPDATE, body) for member in local_party.members(database, team_id)]
 
 
-def member_target(payload):
+def member_target(payload, *, message=KICK_MEMBER, decoded=None):
     """Read the member GUID shared by kick and leadership-change requests.
 
     Args:
@@ -119,17 +108,12 @@ def member_target(payload):
     Returns:
         The requested role ID, or None for a malformed request.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) != 1:
-        return None
-    target = fields[0][1]
+    values = single_values(message, payload, decoded=decoded)
+    target = values.get(1, 0) if values else 0
     return target if 0 < target <= INT32_MAX else None
 
 
-def join_request_target(payload):
+def join_request_target(payload, *, decoded=None):
     """Read the selected member from one ordinary-team application.
 
     Args:
@@ -138,18 +122,13 @@ def join_request_target(payload):
     Returns:
         The selected member ID, or None for any other request shape.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    target = values.get(2, 0)
-    if len(fields) == len(values) == 3 and values[1] == 1 and values[3] == 0 and 0 < target <= INT32_MAX:
+    values = single_values(REQUEST_JOIN, payload, decoded=decoded)
+    if values and values.get(1) is True and values.get(3) is False and 0 < (target := values.get(2, 0)) <= INT32_MAX:
         return target
     return None
 
 
-def accepted_applicant(payload):
+def accepted_applicant(payload, *, decoded=None):
     """Read the applicant from the native affirmative leader decision.
 
     Args:
@@ -158,12 +137,8 @@ def accepted_applicant(payload):
     Returns:
         The accepted applicant ID, or None for a malformed or unobserved decision.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == len(values) == 2 and values[2] == 1 and 0 < values[1] <= INT32_MAX:
+    values = single_values(ACCEPT_JOIN_REQUEST, payload, decoded=decoded)
+    if values and values.get(2) == 1 and 0 < values.get(1, 0) <= INT32_MAX:
         return values[1]
     return None
 
@@ -190,14 +165,9 @@ def join_request_prompt(database, applicant_id, room):
     ).fetchone()
     if applicant is None:
         return None
-    return (
-        integer(1, applicant_id)
-        + blob(2, applicant["name"].encode("utf-8"))
-        + integer(3, applicant["level"])
-        + integer(4, room[0])
-        + integer(5, room[1])
-        + integer(8, applicant["profession"])
-    )
+    return command_type(JOIN_REQUEST_PROMPT)(
+        f1=applicant_id, f2=applicant["name"], f3=applicant["level"], f4=room[0], f5=room[1], f8=applicant["profession"]
+    ).SerializeToString()
 
 
 def join_applicant_state(applicant_id, team_id, active):
@@ -211,26 +181,26 @@ def join_applicant_state(applicant_id, team_id, active):
     Returns:
         Recipient ID, opcode and payload for the team update queue.
     """
-    return applicant_id, JOIN_APPLICANT_STATE, integer(2, team_id) + integer(3, int(active))
+    return (
+        applicant_id,
+        JOIN_APPLICANT_STATE,
+        command_type(JOIN_APPLICANT_STATE)(f2=team_id, f3=active).SerializeToString(),
+    )
 
 
-def invite_response(payload):
+def invite_response(payload, *, decoded=None):
     """Parse the invitee's decision and the pending invitation it identifies."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 2, 5: 0, 6: 0, 7: 0}))
-        values = dict(fields)
-        values.get(4, b"").decode("utf-8")
-    except (IndexError, ValueError):
+    values = single_values(RESPOND, payload, decoded=decoded)
+    if values is None:
         return None
     result, inviter, sign = (values.get(field, 0) for field in (1, 3, 5))
     if (
-        len(fields) != len(values)
-        or values.get(1) not in (0, 1)
-        or values.get(2, 0) > INT32_MAX
+        values.get(1) not in (0, 1)
+        or values.get(2, 0) < 0
         or (result and values.get(2, 0))
         or not 0 < inviter <= INT32_MAX
         or not 0 < sign <= INT32_MAX
-        or values.get(6, UINT64_MAX) != UINT64_MAX
+        or values.get(6, NO_TARGET) != NO_TARGET
         or values.get(7, 0) != 0
     ):
         return None
@@ -239,19 +209,18 @@ def invite_response(payload):
 
 def invite_message(inviter, sign, room):
     """Encode the inviter, their current scene, and the reply correlation field."""
-    name = inviter["name"].encode("utf-8")
-    return (
-        integer(1, inviter["id"])
-        + blob(2, name)
-        + integer(3, sign)
-        + integer(4, room[0])
-        + integer(5, room[1])
-        + integer(7, NO_TARGET)
-        + integer(8, inviter["id"])
-        + blob(9, name)
-        + integer(10, NO_ARMY)
-        + integer(11, 0)
-    )
+    return command_type(RECEIVE_INVITE)(
+        f1=inviter["id"],
+        f2=inviter["name"],
+        f3=sign,
+        f4=room[0],
+        f5=room[1],
+        f7=NO_TARGET,
+        f8=inviter["id"],
+        f9=inviter["name"],
+        f10=NO_ARMY,
+        f11=False,
+    ).SerializeToString()
 
 
 def team_members(database, team_id):
@@ -289,10 +258,11 @@ def membership_attributes(role_id, team_id=NO_TEAM, *, leader=False, group=False
     Returns:
         The character ID, team ID, and explicit leader flag on the wire.
     """
-    attributes = integer(1, role_id) + integer(21, team_id) + integer(32, leader)
+    attributes = Membership(f1=role_id, f21=team_id, f32=leader)
     if group:
-        attributes += integer(40, team_id) + integer(41, leader)
-    return attributes
+        attributes.f40 = team_id
+        attributes.f41 = leader
+    return attributes.SerializeToString()
 
 
 def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_guids=()):
@@ -316,33 +286,35 @@ def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_gu
         if members
         else (NO_TARGET, 1, INT32_MAX)
     )
-    body = integer(1, team_id) + integer(2, target) + integer(3, low) + integer(4, high)
+    parts = [TeamRoster(f1=team_id, f2=target, f3=low, f4=high).SerializeToString()]
     for member in members:
         active_room = rooms.get(member["id"])
         scene = scenes.get(member["scene_class"], default_scene)
         scene_class, instance = active_room or (scene.class_id, scene.instance)
-        body += (
-            integer(5, member["id"])
-            + blob(6, member["name"].encode("utf-8"))
-            + integer(7, member["level"])
-            + integer(8, member["profession"])
-            + integer(9, member["hp"])
-            + integer(10, member["max_hp"])
-            + integer(11, scene_class)
-            + integer(12, instance)
-            + real(13, member["x"])
-            + real(14, member["y"])
-            + real(15, member["z"])
-            + integer(16, 0 if active_room else 2)
-            + integer(17, member["sex"])
-            + integer(20, 0)
+        entry = TeamRoster(
+            f5=[member["id"]],
+            f6=[member["name"]],
+            f7=[member["level"]],
+            f8=[member["profession"]],
+            f9=[member["hp"]],
+            f10=[member["max_hp"]],
+            f11=[scene_class],
+            f12=[instance],
+            f13=[member["x"]],
+            f14=[member["y"]],
+            f15=[member["z"]],
+            f16=[0 if active_room else 2],
+            f17=[member["sex"]],
+            f20=[0],
         )
+        parts.append(entry.SerializeToString())
     army_id = NO_ARMY
     if members and members[0]["is_group"]:
         army_id = team_id
-        body += b"".join(integer(25, index // TEAM_SIZE) for index in range(len(members)))
-    partners = b"".join(integer(40, guid) for guid in partner_guids)
-    return body + TEAM_ORIENTATIONS + integer(26, army_id) + partners
+        parts.append(TeamRoster(f25=[i // TEAM_SIZE for i in range(len(members))]).SerializeToString())
+    parts.append(TEAM_ORIENTATIONS)
+    parts.append(TeamRoster(f26=army_id, f40=partner_guids).SerializeToString())
+    return b"".join(parts)
 
 
 def capacity(membership):

@@ -10,7 +10,7 @@ from pwm.game import global_party, local_party
 from pwm.game.global_party import TEAM_SIZE
 from pwm.game.local_party import party_for
 from pwm.game.local_rules import require
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, request, single_values
 
 MIN_MEMBERS = 3
 SOURCE = 6
@@ -22,24 +22,33 @@ NO = 2
 CLOSED = 4
 WINDOW_SECONDS = 15
 RETRY_BUFFER_SECONDS = 2
-OPEN_PAYLOAD = integer(1, DESTINATION) + integer(2, 1)
+OPEN_PAYLOAD = command_type(OPEN)(f1=DESTINATION, f2=1).SerializeToString()
 VALE_QUEUE = "phoenix-vale"
-SOLO_FILTERS = integer(6, 0) + integer(7, 3) * TEAM_SIZE + integer(8, -1) * TEAM_SIZE + integer(9, 0)
+AutoTeamResult = command_type(global_party.AUTO_TEAM_RESULT)
+STOP_MATCHING = AutoTeamResult(f1=0, f2=-1).SerializeToString()
 
 
-def solo_range(payload):
+def solo_range(payload, *, decoded=None):
     """Read the unrestricted Global Vale search with six vacant positions."""
-    try:
-        fields = dict(scalar_fields(payload, wire_types={tag: 0 for tag in range(1, 10)}))
-    except (IndexError, ValueError):
+    if decoded is None:
+        decoded = request(global_party.AUTO_TEAM_REQUEST, payload)
+    if decoded is None:
         return None
+    fields = {field.number: value for field, value in decoded.ListFields()}
     low, high = fields.get(4, 0), fields.get(5, 0)
     if not 15 <= low <= high <= global_party.INT32_MAX:
         return None
-    head = integer(1, global_party.PHOENIX_VALE_TARGET) + integer(2, DESTINATION)
-    if payload == head + integer(4, low) + integer(5, high) + SOLO_FILTERS:
-        return low, high
-    return None
+    expected = global_party.AutoTeamRequest(
+        f1=global_party.PHOENIX_VALE_TARGET,
+        f2=DESTINATION,
+        f4=low,
+        f5=high,
+        f6=False,
+        f7=[3] * TEAM_SIZE,
+        f8=[-1] * TEAM_SIZE,
+        f9=False,
+    )
+    return (low, high) if payload == expected.SerializeToString() else None
 
 
 def _solo_candidates(database, peers, role_id, queue, bounds, now):
@@ -80,10 +89,10 @@ def _solo_candidates(database, peers, role_id, queue, bounds, now):
     return []
 
 
-def match_solo(server, peers, role_id, payload):
+def match_solo(server, peers, role_id, payload, *, decoded=None):
     """Stage a Vale party under the team lock and publish only committed membership."""
     handler, player = peers[role_id]
-    bounds = solo_range(payload)
+    bounds = solo_range(payload, decoded=decoded)
     if not bounds or not player.scene.phoenix_readiness:
         return []
     low, high = bounds
@@ -105,14 +114,16 @@ def match_solo(server, peers, role_id, payload):
             queue.pop(role_id, None)
             queue[role_id] = entry
         if not roster:
-            body = integer(1, 1) + integer(2, global_party.PHOENIX_VALE_TARGET) + integer(3, DESTINATION)
+            body = AutoTeamResult(f1=1, f2=global_party.PHOENIX_VALE_TARGET, f3=DESTINATION).SerializeToString()
             updates = [(role_id, global_party.AUTO_TEAM_RESULT, body)]
         else:
             roster.append(role_id)
             team_id = local_party.create_matched_party(database, queue, roster, None)
-            target = integer(1, global_party.PHOENIX_VALE_TARGET) + integer(2, low) + integer(3, high)
+            target = command_type(global_party.CHANGE_TARGET)(
+                f1=global_party.PHOENIX_VALE_TARGET, f2=low, f3=high
+            ).SerializeToString()
             require(global_party.change_target(database, roster[0], target), "match_target_unavailable")
-            updates = [(role, global_party.AUTO_TEAM_RESULT, integer(1, 0) + integer(2, -1)) for role in roster[:-1]]
+            updates = [(role, global_party.AUTO_TEAM_RESULT, STOP_MATCHING) for role in roster[:-1]]
             updates.extend(server.team_updates(database, team_id, peers))
     server.world.matchmaking_queue = queue
     return updates
@@ -137,9 +148,12 @@ class Attempt:
             initial: Whether to open a ready window instead of refreshing it.
             admitting: Whether the same roles can change scenes before delivery.
         """
-        body = b"".join(integer(1, role) for role in self.peers)
-        body += b"".join(integer(2, CLOSED if self.outcome else int(role in self.ready)) for role in self.peers)
-        body += integer(3, DESTINATION) + integer(6, int(initial))
+        body = command_type(VIEW)(
+            f1=list(self.peers),
+            f2=[CLOSED if self.outcome else int(role in self.ready) for role in self.peers],
+            f3=DESTINATION,
+            f6=initial,
+        ).SerializeToString()
         if admitting:
             for role, (peer, _) in self.peers.items():
                 peer.write_reply(VIEW, body, expected_present_role=role)
@@ -163,7 +177,7 @@ class Readiness:
         self.attempts = {}
         self.admission_roles = frozenset(admission_roles)
 
-    def handle(self, server, handler, message, payload):
+    def handle(self, server, handler, message, payload, *, decoded=None):
         """Open an authored check or process one answer from its active connection.
 
         Args:
@@ -171,15 +185,14 @@ class Readiness:
             handler: Connection that owns the requesting role.
             message: Native open or answer opcode.
             payload: Unmasked native fields.
+            decoded: Optional model from the TCP dispatcher.
 
         Returns:
             A deferred assignment after unanimous approval, or None.
         """
-        try:
-            first, second = scalar_fields(payload, wire_types={1: 0, 2: 0})
-        except (IndexError, ValueError):
+        values = single_values(message, payload, decoded=decoded)
+        if values is None or values.keys() != {1, 2}:
             return
-        values = dict((first, second))
         choice = values.get(2)
         if (
             values.get(1) != DESTINATION

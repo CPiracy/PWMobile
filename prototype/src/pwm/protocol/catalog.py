@@ -7,6 +7,8 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 from google.protobuf.unknown_fields import UnknownFieldSet
 
+from pwm.protocol.global_wire import scalar_fields
+
 
 def _catalog():
     binary = files(__package__).joinpath("catalog.pb").read_bytes()
@@ -63,6 +65,42 @@ def request(number, payload, *, registry=None, strict=False):
         return message if not strict or _known_fields(message) else None
     except (DecodeError, UnicodeError, ValueError):
         return None
+
+
+def single_values(number, payload, *, decoded=None):
+    """Read flat requests that allow at most one value per field, in any order.
+
+    Args:
+        number: Client command, used when the caller supplied only bytes.
+        payload: Original request for checking duplicate or narrowed values.
+        decoded: Model from the dispatcher, when available.
+
+    Returns:
+        Present scalar values keyed by tag, or None for a lossy or ambiguous input.
+    """
+    if decoded is None:
+        decoded = request(number, payload)
+    if decoded is None or UnknownFieldSet(decoded):
+        return None
+    values = {}
+    for field, value in decoded.ListFields():
+        if field.message_type is not None:
+            return None
+        if field.is_repeated:
+            if len(value) != 1:
+                return None
+            value = value[0]
+        if field.type == field.TYPE_STRING and not isinstance(value, str):
+            return None
+        values[field.number] = value
+    canonical = decoded.SerializeToString()
+    if canonical != payload:
+        try:
+            if sorted(scalar_fields(canonical)) != sorted(scalar_fields(payload)):
+                return None
+        except (IndexError, TypeError, ValueError):
+            return None
+    return values
 
 
 def exact_arguments(message, payload, *values):

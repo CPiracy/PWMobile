@@ -3910,7 +3910,7 @@ class GameHandler(BaseRequestHandler):
                 self.enter_mission_copy_scene(self.server.cultivation_mission)
             return
         if message in (global_phoenix.OPEN, global_phoenix.ANSWER) and self.server.phoenix_readiness is not None:
-            return self.server.phoenix_readiness.handle(self.server, self, message, payload)
+            return self.server.phoenix_readiness.handle(self.server, self, message, payload, decoded=decoded)
         if message == global_heavenfall.CHALLENGE:
             tower = self.server.heavenfall_tower
             if (
@@ -4243,7 +4243,7 @@ class GameHandler(BaseRequestHandler):
             )
             and self.server.scene_players
         ):
-            self.server.update_team(self, message, payload)
+            self.server.update_team(self, message, payload, decoded=decoded)
             return
         if (
             message in (global_duels.START_DUEL, global_duels.DUEL_REPLY)
@@ -14482,7 +14482,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if joined:
                 local_party.cancel_matchmaking(self.world.matchmaking_queue, role_id)
                 del self.team_invites[role_id]
-                return updates + [(role_id, global_party.ACCEPTED, integer(1, role_id) + integer(2, offer.team_id))]
+                body = command_type(global_party.ACCEPTED)(f1=role_id, f2=offer.team_id).SerializeToString()
+                return updates + [(role_id, global_party.ACCEPTED, body)]
         queue.popleft()
         if not queue:
             del self.team_invites[role_id]
@@ -14673,7 +14674,7 @@ class GlobalGameServer(ThreadingTCPServer):
             updates.append(global_party.join_applicant_state(applicant_id, request.team_id, False))
         return updates
 
-    def update_team(self, handler, message, payload):
+    def update_team(self, handler, message, payload, *, decoded=None):
         """Apply a native team request and publish the resulting updates.
 
         The auto-team stop request withdraws only an unmatched waiting entry
@@ -14682,7 +14683,8 @@ class GlobalGameServer(ThreadingTCPServer):
         Args:
             handler: Connection sending the request for its current role.
             message: Native team request message ID.
-            payload: Decoded request body.
+            payload: Unmasked request body.
+            decoded: Optional Protobuf model supplied by the dispatcher.
         """
         role_id = handler.role_id
         with self.team_lock:
@@ -14694,7 +14696,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     return
                 if payload not in global_party.CANCEL_AUTO_TEAM_REQUESTS:
                     try:
-                        updates = global_phoenix.match_solo(self, peers, role_id, payload)
+                        updates = global_phoenix.match_solo(self, peers, role_id, payload, decoded=decoded)
                     except (RuleError, sqlite3.Error):
                         return
                     self.send_team_updates(peers, updates)
@@ -14704,20 +14706,28 @@ class GlobalGameServer(ThreadingTCPServer):
                     local_party.cancel_matchmaking(queue, role_id)
                     handler.write_reply(
                         global_party.AUTO_TEAM_RESULT,
-                        integer(1, 0) + integer(2, global_party.NO_TARGET),
+                        global_phoenix.STOP_MATCHING,
                         expected_player=peers[role_id][1],
                     )
                 return
             try:
-                target = global_party.invite_target(payload) if message == global_party.INVITE else None
+                target = (
+                    global_party.invite_target(payload, decoded=decoded) if message == global_party.INVITE else None
+                )
                 if message == global_party.INVITE and target is None:
                     return
                 if message == global_party.RESPOND:
-                    updates = self.respond_to_team_invite(role_id, global_party.invite_response(payload), peers)
+                    updates = self.respond_to_team_invite(
+                        role_id, global_party.invite_response(payload, decoded=decoded), peers
+                    )
                 elif message == global_party.REQUEST_JOIN:
-                    updates = self.request_team_join(role_id, global_party.join_request_target(payload), peers)
+                    updates = self.request_team_join(
+                        role_id, global_party.join_request_target(payload, decoded=decoded), peers
+                    )
                 elif message == global_party.ACCEPT_JOIN_REQUEST:
-                    updates = self.accept_team_join_request(role_id, global_party.accepted_applicant(payload), peers)
+                    updates = self.accept_team_join_request(
+                        role_id, global_party.accepted_applicant(payload, decoded=decoded), peers
+                    )
                 elif target is not None and target != global_party.NO_TARGET:
                     if target not in peers or target == role_id:
                         return
@@ -14725,7 +14735,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 else:
                     with closing(self.world.connect()) as database, database:
                         database.execute("BEGIN IMMEDIATE")
-                        updates = self.apply_team_request(database, role_id, message, payload, peers)
+                        updates = self.apply_team_request(database, role_id, message, payload, peers, decoded=decoded)
                     if message == global_party.INVITE:
                         local_party.cancel_matchmaking(self.world.matchmaking_queue, role_id)
             except RuleError:
@@ -14751,15 +14761,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     recipients=sorted({recipient for recipient, _, _ in updates}),
                 )
 
-    def apply_team_request(self, database, role_id, message, payload, peers):
+    def apply_team_request(self, database, role_id, message, payload, peers, *, decoded=None):
         if message == global_party.CHANGE_TARGET:
-            return global_party.change_target(database, role_id, payload)
+            return global_party.change_target(database, role_id, payload, decoded=decoded)
         if message == global_party.CONVERT_TO_GROUP:
             membership = local_party.party_for(database, role_id)
             if (
                 membership is None
                 or membership["leader_id"] != role_id
-                or not global_party.requests_group_conversion(payload)
+                or not global_party.requests_group_conversion(payload, decoded=decoded)
             ):
                 return []
             team_id = membership["id"]
@@ -14770,7 +14780,7 @@ class GlobalGameServer(ThreadingTCPServer):
             team_id = membership["id"] if membership is not None else local_party.create(database, role_id)
             return self.team_updates(database, team_id, peers)
         if message == global_party.KICK_MEMBER:
-            target_id = global_party.member_target(payload)
+            target_id = global_party.member_target(payload, message=message, decoded=decoded)
             if target_id is None:
                 return []
             membership = local_party.party_for(database, role_id)
@@ -14789,7 +14799,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 *self.team_updates(database, team_id, peers),
             ]
         if message == global_party.CHANGE_LEADER:
-            target_id = global_party.member_target(payload)
+            target_id = global_party.member_target(payload, message=message, decoded=decoded)
             membership = local_party.party_for(database, role_id)
             if target_id is None or membership is None:
                 return []
@@ -15281,10 +15291,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         del queue[role]
                     self.send_team_updates(
                         self.team_peers(),
-                        [
-                            (role, global_party.AUTO_TEAM_RESULT, integer(1, 0) + integer(2, global_party.NO_TARGET))
-                            for role in expired
-                        ],
+                        [(role, global_party.AUTO_TEAM_RESULT, global_phoenix.STOP_MATCHING) for role in expired],
                     )
         wall_time = self.world.clock() if has_timers else None
         with self.connections_lock:

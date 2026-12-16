@@ -11,7 +11,6 @@ from hashlib import pbkdf2_hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, RLock
 from time import monotonic, time
-from unicodedata import normalize
 
 from pwm.config.models import Settings
 from pwm.db.accounts import Accounts
@@ -323,12 +322,7 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def list_characters(self, account):
         try:
-            with closing(self.server.connect()) as database:
-                rows = database.execute(
-                    "SELECT id, name FROM characters WHERE account_id = ? ORDER BY id",
-                    (account.id,),
-                )
-                characters = [dict(row) for row in rows]
+            characters = self.server.account_store.characters(account.id)
         except sqlite3.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return
@@ -1101,8 +1095,8 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def create_character(self, account, name):
         try:
-            with closing(self.server.connect()) as database:
-                character = self.server.store_character(database, account.id, name)
+            with self.server.account_store.new_character(account.id, name) as (character, _):
+                pass
         except ValueError:
             self.reply(400, {"error": "invalid_name"})
             return
@@ -2180,18 +2174,6 @@ class LocalWorldServer(ThreadingHTTPServer):
                 for account in self.accounts.values()
                 if account.character_id is not None and now < account.deadline
             }
-
-    @staticmethod
-    def store_character(database, account_id, name):
-        if isinstance(name, str):
-            name = normalize("NFC", name.strip())
-        if not isinstance(name, str) or not 1 <= len(name) <= 32 or not name.isprintable():
-            raise ValueError("Invalid character name")
-        cursor = database.execute(
-            "INSERT INTO characters (name, name_key, account_id) VALUES (?, ?, ?)",
-            (name, normalize("NFC", name.casefold()), account_id),
-        )
-        return {"id": cursor.lastrowid, "name": name}
 
     def connect(self):
         database = sqlite3.connect(self.state, timeout=1, isolation_level=None)

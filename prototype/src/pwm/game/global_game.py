@@ -18943,9 +18943,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(type(value) is not int or 2**31 <= value < 2**64 - 2**31 for value in attributes):
             raise ValueError("Invalid role attributes")
         attributes = [value if value < 2**31 else value - 2**64 for value in attributes]
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            character = self.world.store_character(database, account_id, name)
+        with self.world.account_store.new_character(account_id, name) as (character, database):
             role_id = character["id"]
             if role_id >= 2**31:
                 raise ValueError("Role ID cannot be represented in the game protocol")

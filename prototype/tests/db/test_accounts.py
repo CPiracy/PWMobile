@@ -50,3 +50,20 @@ def test_failed_upgrade_leaves_existing_schema_unmodified(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         assert [row[1] for row in db.execute("PRAGMA table_info(characters)")] == ["name"]
         assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [("characters",)]
+
+
+def test_character_owner_and_creation_boundary(tmp_path):
+    """Keep character names, initial role state and ownership in one transaction."""
+    store = Accounts(tmp_path / "characters.db")
+    store.upgrade()
+    with pytest.raises(RuntimeError, match="abort"):
+        with store.new_character("first", "Mage") as (role, db):
+            db.execute("INSERT INTO met_guide (character_id) VALUES (?)", (role["id"],))
+            raise RuntimeError("abort")
+    assert store.characters("first") == []
+    with store.new_character("second", "  Mage  ") as (role, db):
+        assert db.execute("SELECT COUNT(*) FROM met_guide").fetchone()[0] == 0
+    assert store.characters("second") == [role] == [{"id": 1, "name": "Mage"}]
+    with pytest.raises(sqlite3.IntegrityError), store.new_character("first", "mAgE"):
+        pytest.fail("A duplicate name reached the role initializer")
+    assert store.characters("first") == []

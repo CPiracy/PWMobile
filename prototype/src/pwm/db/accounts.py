@@ -1,8 +1,10 @@
 """SQLite account repository and versioned schema for the local world."""
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
+from unicodedata import normalize
 
 from alembic import command
 from alembic.config import Config
@@ -104,3 +106,38 @@ class Accounts:
         with Session(self.engine) as session:
             account = session.get(Account, account_id)
             return (account.salt, account.password_hash) if account else None
+
+    def characters(self, account_id):
+        """List the public names and IDs owned by one local account."""
+        query = select(Character.id, Character.name).where(Character.account_id == account_id).order_by(Character.id)
+        with Session(self.engine) as session:
+            return [dict(row) for row in session.execute(query).mappings()]
+
+    @contextmanager
+    def new_character(self, account_id, name):
+        """Reserve a name and allow a game role to join the same transaction.
+
+        Args:
+            account_id: Owner of the new character.
+            name: Requested display name.
+
+        Yields:
+            Character identity and a borrowed connection for initializing game state.
+
+        Raises:
+            ValueError: The normalized name is empty, too long or contains control characters.
+            sqlite3.IntegrityError: A character already has the same normalized name.
+        """
+        if isinstance(name, str):
+            name = normalize("NFC", name.strip())
+        if not isinstance(name, str) or not 1 <= len(name) <= 32 or not name.isprintable():
+            raise ValueError("Invalid character name")
+        with Session(self.engine) as session, session.begin():
+            connection = session.connection()
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            role = Character(name=name, name_key=normalize("NFC", name.casefold()), account_id=account_id)
+            session.add(role)
+            session.flush()
+            database = connection.connection.driver_connection
+            database.row_factory = sqlite3.Row
+            yield {"id": role.id, "name": role.name}, database

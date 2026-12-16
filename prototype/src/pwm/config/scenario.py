@@ -318,5 +318,8 @@ def resolve_scenario(files):
         elif key in ("scene", "home_scene") and "ground_poles" in profile:
             owner = files.owners[(*source, "ground_poles")]
             profile["ground_poles"] = str((owner.parent / profile["ground_poles"]).resolve())
+        elif key == "bigworld_chat" and isinstance(profile.get("relay_directory"), str):
+            owner = files.owners[(*source, "relay_directory")]
+            profile["relay_directory"] = str((owner.parent / profile["relay_directory"]).resolve())
         arguments[argument_name(key)] = decode_nulls(profile)
     return arguments

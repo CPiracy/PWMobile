@@ -1,0 +1,13 @@
+[server]
+game_port = 0
+
+[scenario]
+world_id = 9999
+scene_players = true
+
+[scenario.inputs]
+send_mask_file = "mask.bin"
+
+[scenario.profiles.scene]
+class_id = 11 # Example room
+spawn = [1, 2, 3]

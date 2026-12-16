@@ -1,0 +1,11 @@
+[server]
+database = "local.db"
+api_port = 0
+allow_registration = true # Isolated exercise on loopback only
+
+[scenario]
+party_follow = true
+
+[scenario.profiles.story_timing]
+command = "route_note"
+duration_seconds = 5

@@ -71,6 +71,14 @@ Options after `--` go to the existing world server.
 uv run --locked pwm --database data.db --allow-registration --api-port 8060 --cdn-root ./cdn --cdn-port 8080 --game-port 3345 -- --game-scene scene.json --game-send-mask-file mask.bin
 ```
 
+The same launch can use [TOML scenario inputs](config/scenario.md). From
+the project directory, create a local file next to your private inputs.
+
+```sh
+uv run --locked python -m pwm.config.convert migrate local.toml -- --state data.db --allow-registration --port 8060 --game-port 3345 --game-scene scene.json --game-send-mask-file mask.bin
+uv run --locked pwm --config local.toml --cdn-root ./cdn --cdn-port 8080
+```
+
 ## Development
 
 ```sh

@@ -1,0 +1,107 @@
+# Launch a local exercise from TOML
+
+Put your startup settings in `server`. Keep authored test fixtures in
+`scenario`. A normal launch needs no scenario. These tables follow the same
+[merge and edit rules](README.md) as other settings. File names have no
+meaning. Do not put personal files, generated databases or client data in
+Git or a directory served by the CDN.
+
+## Run the examples
+
+Copy [world.toml](examples/world.toml) into a private work directory.
+Install `pwm` first. Change to that directory.
+
+```sh
+python -m pwm.config.convert check world.toml
+pwm --config world.toml
+```
+
+The example opens an HTTP listener on a free port and creates `local.db`.
+It enables local registration for this isolated exercise. Disable registration
+when you supply an account file or configure an access key.
+Stop the server before starting another exercise. For a TCP listener,
+copy [listener.toml](examples/listener.toml) alongside the first file.
+Supply your own local `mask.bin` next to it.
+
+```sh
+python -m pwm.config.convert check listener.toml world.toml
+pwm --config world.toml --config listener.toml
+```
+
+`check` reads only the documents. It validates their layout, field types
+and profile envelopes. It does not open the database or referenced files.
+The original game loaders still check the contents of individual exercises,
+resource references and dependencies at startup. Passing `check` alone
+does not establish that the client can play the scenario.
+
+## Convert an existing launch
+
+Run the converter from the same directory as the original command. Pass
+only the standalone launch options after `--`. The output must be new.
+
+```sh
+python -m pwm.config.convert migrate lab.toml -- --state local.db --allow-registration --port 0 --game-port 0 --game-scene scene.json --game-send-mask-file mask.bin
+pwm --config lab.toml
+```
+
+The command stores paths relative to the generated document when possible.
+It does not read the referenced resources. To embed authored profiles,
+repeat `--inline` with the profile names below. Review their contents first.
+Never select a downloaded catalog or a file containing secrets.
+
+```sh
+python -m pwm.config.convert migrate own.toml --inline scene --inline quest -- --state local.db --allow-registration --game-port 0 --game-scene room.json --game-quest exercise.json --game-send-mask-file mask.bin
+```
+
+An explicit JSON null inside a profile uses `{ json_null = true }`.
+For example, a mission with an explicit null prerequisite may start a
+separate branch. An omitted prerequisite may follow the previous mission.
+The converter reserves the name `json_null` for this distinction.
+
+The following mapping covers all 87 original options. Replace hyphens
+with underscores and remove the initial `game_` within `scenario`.
+For example, `--game-world-chat-cooldown 0` becomes
+`world_chat_cooldown = 0` under `[scenario]`. Use `true` for a switch.
+Explicit options after the launch separator override a configured value.
+A repeated `--game-extra-scene` replaces the complete array.
+
+| Table | Count | Values |
+| --- | ---: | --- |
+| `server` | 4 | `--state` becomes `database`, `--port` becomes `api_port`, plus `game_port` and `allow_registration`. The management CLI also supports `cdn_root` and `cdn_port`. |
+| `scenario` | 30 | Boolean flags, numbers and feature thresholds. Keep test credits and lab switches out of routine launches. |
+| `scenario.inputs` | 8 | Paths only for `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
+| `scenario.profiles` | 45 | A path to an existing JSON file or the authored data as a table or array. |
+
+See the [option inventory](../../research/toml-registry.md) and
+[typed fields](../src/pwm/config/scenario.py). For a machine-readable list,
+run the following in the installed environment.
+
+```python
+from pwm.config.scenario import Inputs, Profiles, Scenario, argument_name
+
+for group in (Scenario, Inputs, Profiles):
+    for name in group.model_fields:
+        if name not in ("inputs", "profiles"):
+            print(group.__name__, name, "--" + argument_name(name).replace("_", "-"))
+```
+
+## Source paths and precedence
+
+Paths in TOML belong to the file containing the key. An inline scene's
+`ground_poles` and an inline chat profile's `relay_directory` follow that
+rule. A referenced JSON scene keeps terrain relative to the original JSON.
+Legacy options on the command line and a relay directory inside external
+JSON keep the original working directory as their base.
+
+A single `extra_scene` array may include both paths and authored scenes.
+
+```toml
+[scenario.profiles]
+extra_scene = [
+    "room-12.json",
+    { class_id = 13, spawn = [4, 5, 6] }, # Second exercise
+]
+```
+
+To return to the previous launch, use the original flags with the
+original profiles. The converter leaves the inputs in place.

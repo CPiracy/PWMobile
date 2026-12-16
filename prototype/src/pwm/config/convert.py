@@ -114,6 +114,8 @@ def _embed(source, key, base, external):
         if key in {"scene", "extra_scene", "home_scene"} and isinstance(data, dict):
             if isinstance(data.get("ground_poles"), str):
                 data["ground_poles"] = _relative(path.parent / data["ground_poles"], base)
+        if key == "bigworld_chat" and isinstance(data, dict) and isinstance(data.get("relay_directory"), str):
+            data["relay_directory"] = _relative(Path(data["relay_directory"]), base)
         return _encode(data)
     except ValueError as error:
         raise ValueError(f"{path}: {error}") from error

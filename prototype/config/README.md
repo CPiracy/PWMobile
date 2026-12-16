@@ -6,6 +6,9 @@ and prices. They illustrate the schema. Each game subsystem must connect its
 reader before a rule affects the running world. Keep existing JSON test
 profiles until the corresponding game adapter has passed its regression tests.
 
+See [scenario migration](scenario.md) for all 87 original command options,
+local JSON references, explicit conversion, and the standalone validator.
+
 ## File layout
 
 Use one file or any number of files. The six names below are suggestions.

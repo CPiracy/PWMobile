@@ -164,15 +164,30 @@ class CampaignPracticeFollowUpTest(unittest.TestCase):
         base = {"scene_class": 11, "npc": npc, "action": ready}
         missions = [
             base | {"mission_id": 918},
-            base | {"mission_id": 919, "prerequisite_id": 918, "excluded_missions": [920, 921],
-                    "can_abandon": True, "action": {"position": [210, 324, 201], "radius": 1}},
-            base | {"mission_id": 920, "prerequisite_id": 918, "excluded_missions": [919, 921],
-                    "auto_accept_next": 256},
+            base
+            | {
+                "mission_id": 919,
+                "prerequisite_id": 918,
+                "excluded_missions": [920, 921],
+                "can_abandon": True,
+                "action": {"position": [210, 324, 201], "radius": 1},
+            },
+            base
+            | {"mission_id": 920, "prerequisite_id": 918, "excluded_missions": [919, 921], "auto_accept_next": 256},
             base | {"mission_id": 921, "prerequisite_id": 918, "excluded_missions": [919, 920]},
-            base | {"mission_id": 256, "prerequisite_id": 920, "npc": None, "turn_in_npc": npc,
-                    "action": {"countdown_seconds": 15}, "experience": 42, "silver": 60},
+            base
+            | {
+                "mission_id": 256,
+                "prerequisite_id": 920,
+                "npc": None,
+                "turn_in_npc": npc,
+                "action": {"countdown_seconds": 15},
+                "experience": 42,
+                "silver": 60,
+            },
             base | {"mission_id": 950, "prerequisite_id": 918, "auto_accept_next": 951},
-            base | {"mission_id": 951, "prerequisite_id": 950, "npc": None, "turn_in_npc": npc, "excluded_missions": [920]},
+            base
+            | {"mission_id": 951, "prerequisite_id": 950, "npc": None, "turn_in_npc": npc, "excluded_missions": [920]},
         ]
         clock = Mock(return_value=1000)
         options = {"quest": missions, "starting_stats": fixture.LAB_STARTING_STATS}

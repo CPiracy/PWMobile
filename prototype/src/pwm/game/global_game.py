@@ -11515,7 +11515,11 @@ class GameHandler(BaseRequestHandler):
             position = arrival
             role = dict(role) | dict(zip("xyz", position))
         elif role["scene_instance"] != scene.instance and (
-            scene.copy_progress or scene.solo_floor or scene.abyssal_start or scene.heavenfall_start or scene.mission_portal
+            scene.copy_progress
+            or scene.solo_floor
+            or scene.abyssal_start
+            or scene.heavenfall_start
+            or scene.mission_portal
         ):
             position_to_save = position
         try:

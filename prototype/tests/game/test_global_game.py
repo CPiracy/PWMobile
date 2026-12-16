@@ -36234,6 +36234,17 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(1)
                 self.assertEqual(until(client, 2), [])
 
+        def verify_unsupported_copy(scene_class, members):
+            """Keep requests for other copy classes out of the Phoenix admission path."""
+            leader.send(10426, integer(1, scene_class) + integer(2, 1))
+            barrier()
+            self.assertFalse(game.phoenix_readiness.attempts)
+            with closing(web.connect()) as database:
+                party = local_party.party_for(database, roster[0])
+                self.assertEqual([member["id"] for member in local_party.members(database, party["id"])], members)
+                rooms = database.execute("SELECT scene_class, scene_instance FROM global_roles ORDER BY character_id")
+                self.assertEqual([tuple(row) for row in rooms], [(6, None)] * len(clients))
+
         def set_level(level):
             with closing(web.connect()) as database, database:
                 database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (level, roster[-1]))
@@ -36278,8 +36289,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 until(client, 12432)
             with closing(web.connect()) as database, database:
-                database.execute("UPDATE global_role_stats SET level = 15")
-            set_level(14)
+                database.execute("UPDATE global_role_stats SET level = 59")
             leader = clients[0]
             for role in roster[1:]:
                 member = clients[role - 1]
@@ -36289,8 +36299,16 @@ class GlobalGameTest(unittest.TestCase):
                 for peer in clients[:role]:
                     members = [value for field, value in until(peer, 11665) if field == 5]
                     self.assertEqual(members, list(roster[:role]))
+                if role in (2, 3):
+                    verify_unsupported_copy(5, list(roster[:role]))
+                if role == 5:
+                    verify_unsupported_copy(170, list(roster[:role]))
             if size == 6:
                 leader.send(11649, integer(1, outsider))
+                verify_unsupported_copy(170, list(roster))
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 15")
+            set_level(14)
             leader.send(10426, go)
             barrier()
             self.assertFalse(game.phoenix_readiness.attempts)

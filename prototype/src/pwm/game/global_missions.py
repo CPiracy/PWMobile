@@ -7,7 +7,13 @@ from time import time
 
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.global_wire import integer
+from pwm.protocol.messages import message_type, varint_request
+
+Mission = message_type("Mission")
+MissionSyncList = message_type("MissionSyncList")
+MissionTargetState = message_type("MissionTargetState")
+MissionParam = message_type("MissionParam")
 
 MISSION_ACCEPT = 11257
 MISSION_ACCEPT_RESULT = 10482
@@ -20,6 +26,12 @@ MISSION_ABANDON = 12918
 MISSION_ABANDON_RESULT = 11347
 MISSION_LIST = 11306
 MISSION_PARAM = 11525
+MISSION_REQUESTS = {
+    MISSION_ACCEPT: message_type("AcceptMission"),
+    MISSION_COMMIT: message_type("CommitMission"),
+    MISSION_ABANDON: message_type("MissionAbandon"),
+    MISSION_SPECIAL_OPERATE: message_type("MissionSpecialOperate"),
+}
 COPY_SCENE_EVENTS = {
     "story": (11566, 12974),
     "cutscene": (11841, 11370),
@@ -110,41 +122,35 @@ def mission_is_turned_in(database, role_id, mission_id):
     return mission_stage(database, role_id, mission_id) == TURNED_IN
 
 
-def requested_mission_id(payload):
-    """Read the mission ID from a single-field quest request.
-
-    Accept, commit, abandon and special operate all use the same varint field.
-
-    Args:
-        payload: Protobuf body carrying the requested mission ID.
-
-    Returns:
-        The positive mission ID or None if the body is malformed.
-    """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) == 1 and positive_item_integer(fields[0][1]):
-        return fields[0][1]
+def requested_mission_id(payload, message=MISSION_ACCEPT):
+    """Read one positive mission ID without dropping extra fields or duplicate IDs."""
+    request = varint_request(MISSION_REQUESTS[message], payload)
+    if request is not None and positive_item_integer(request.mission_id):
+        return request.mission_id
     return None
 
 
 def interaction_mission_id(payload):
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
+    request = varint_request(MissionTargetState, payload)
     if (
-        len(fields) == 3
-        and values.keys() == {1, 2, 3}
-        and 1 <= values[1] <= MAX_MISSION_ID
-        and values[2] == 0
-        and values[3] == COMPLETED
+        request is not None
+        and 1 <= request.mission_id <= MAX_MISSION_ID
+        and request.HasField("target_index")
+        and request.target_index == 0
+        and request.state == COMPLETED
     ):
-        return values[1]
+        return request.mission_id
     return None
+
+
+def mission_target_state(mission_id, state):
+    """Encode the state of the first mission target."""
+    return MissionTargetState(mission_id=mission_id, target_index=0, state=state).SerializeToString()
+
+
+def mission_parameter(mission_id, value):
+    """Encode the first target's progress or remaining seconds."""
+    return MissionParam(mission_id=mission_id, target_index=0, parameter_index=0, value=value).SerializeToString()
 
 
 @dataclass(frozen=True)
@@ -278,9 +284,11 @@ class MissionProfile:
     def entry(self, state, loot_count=0, *, scene_class=None):
         if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
             state = WAIT_ENTER_COPY_SCENE
-        active = blob(3, integer(1, state) + integer(2, loot_count) + integer(2, 0) * 4)
-        unused = blob(3, integer(1, 0) + integer(2, 0) * 5)
-        return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
+        entry = Mission(mission_id=self.mission_id, target_count=1)
+        entry.targets.add(state=state, parameters=[loot_count, 0, 0, 0, 0])
+        for _ in range(2):
+            entry.targets.add(state=0, parameters=[0] * 5)
+        return entry
 
     def exclusions_clear(self, database, role_id):
         """Check whether the role has any active or completed excluded missions.
@@ -476,8 +484,8 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None):
             word, bit = divmod(mission_id, 32)
             done_flags[word] |= 1 << bit
         else:
-            active.append(blob(1, mission.entry(stage, loot_count, scene_class=scene_class)))
-    return b"".join(active) + b"".join(integer(2, word) for word in done_flags)
+            active.append(mission.entry(stage, loot_count, scene_class=scene_class))
+    return MissionSyncList(missions=active, done_flag=done_flags).SerializeToString()
 
 
 def parse_missions(profile):

@@ -455,8 +455,10 @@ from pwm.game.global_missions import (
     initialize_missions,
     interaction_mission_id,
     mission_is_turned_in,
+    mission_parameter,
     mission_snapshot,
     mission_stage,
+    mission_target_state,
     mission_timers,
     parse_area,
     parse_missions,
@@ -592,7 +594,6 @@ from pwm.protocol.global_wire import (
     SESSION,
     blob,
     close_game_socket,
-    creation_result,
     integer,
     read_frame,
     real,
@@ -601,12 +602,20 @@ from pwm.protocol.global_wire import (
     transform,
     xor_with_mask,
 )
+from pwm.protocol.messages import message_type
 from pwm.protocol.registry import valid_request
+from pwm.protocol.roles import CreateRoleResult, created_role, game_ticket, role_request
 
 ENTER_SCENE = 10954
 CREATE_PLAYER = 12507
 CREATE_NPC = 10870
 CONRAD_NPC = 3417
+AcceptMissionResult = message_type("AcceptMissionResult")
+CommitMissionResult = message_type("CommitMissionResult")
+MissionAbandonResult = message_type("MissionAbandonResult")
+DialogOptionToggle = message_type("DialogOptionToggle")
+TournamentLotteryResult = message_type("TournamentLotteryResult")
+EMPTY_TOURNAMENT_REQUEST = message_type("TournamentLotteryRequest")().SerializeToString()
 REQUEST_TOURNAMENT_LOTTERY = 12993
 TOURNAMENT_LOTTERY_RESULT = 11229
 TOURNAMENT_DIALOG_OPTION_TOGGLE = 12794
@@ -3592,7 +3601,7 @@ class GameHandler(BaseRequestHandler):
     def login(self, frame):
         if frame is None or frame[0] != LOGIN:
             return False
-        ticket = dict(scalar_fields(frame[1])).get(6)
+        ticket = game_ticket(frame[1])
         principal = self.server.redeem_ticket(ticket, self.request)
         if principal is None:
             self.reply(LOGIN_RESULT, integer(1, 1))
@@ -4462,7 +4471,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == REQUEST_TOURNAMENT_LOTTERY and self.server.tournament_lottery is not None:
             if (
-                not body
+                body == EMPTY_TOURNAMENT_REQUEST
                 and self.scene_acknowledged
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
@@ -4903,7 +4912,7 @@ class GameHandler(BaseRequestHandler):
         elif message == MISSION_ABANDON and self.server.missions:
             self.abandon_mission(payload)
         elif message == MISSION_SPECIAL_OPERATE and self.scene_acknowledged:
-            if (mission_id := requested_mission_id(payload)) is not None:
+            if (mission_id := requested_mission_id(payload, message)) is not None:
                 self.enter_mission_copy_scene(mission_id)
         elif message == MISSION_STATE_REQUEST and self.scene_acknowledged and self.role_id is not None:
             self.complete_mission_interaction(payload)
@@ -5747,9 +5756,7 @@ class GameHandler(BaseRequestHandler):
                 self.reply(DELETE_OBJECT, integer(1, npc.server_id))
         for mission_id, mission_count, stage in progress:
             if mission_count is not None:
-                self.reply(
-                    MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, mission_count)
-                )
+                self.reply(MISSION_PARAM, mission_parameter(mission_id, mission_count))
             if stage == COMPLETED:
                 self.publish_completed_mission(mission_id)
 
@@ -9287,7 +9294,7 @@ class GameHandler(BaseRequestHandler):
             message: Native request ID for acceptance or turn-in.
             payload: Protobuf request containing the mission ID.
         """
-        if (mission_id := requested_mission_id(payload)) is None:
+        if (mission_id := requested_mission_id(payload, message)) is None:
             return
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
@@ -9320,7 +9327,7 @@ class GameHandler(BaseRequestHandler):
             self.publish_mission_acceptance(quest if result is not None else None)
             return
         if result is None:
-            self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, 0))
+            self.reply(MISSION_COMMIT_RESULT, CommitMissionResult(mission_id=mission_id, result=0).SerializeToString())
             return
         self.publish_mission_turn_in(quest, result)
 
@@ -9336,7 +9343,7 @@ class GameHandler(BaseRequestHandler):
             result: Committed role, rewards, and progression from change_mission.
         """
         mission_id = quest.mission_id
-        response = integer(1, mission_id) + integer(2, 1)
+        response = CommitMissionResult(mission_id=mission_id, result=1).SerializeToString()
         role, slots, balances, follow_up, advanced, title_acquired_at = result
         experience_only = quest.experience and not advanced
         sends_full_attributes = advanced or (experience_only and quest.auto_accept_next is None)
@@ -9430,14 +9437,15 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.Error: The mission change could not be committed.
         """
-        if (mission_id := requested_mission_id(payload)) is None:
+        if (mission_id := requested_mission_id(payload, MISSION_ABANDON)) is None:
             return
         quest = self.server.missions.get(mission_id)
         abandoned = False
         if quest is not None and self.scene_acknowledged and self.role_id is not None:
             with closing(self.server.world.connect()) as database, database:
                 abandoned = quest.abandon(database, self.account.id, self.role_id)
-        self.reply(MISSION_ABANDON_RESULT, integer(1, mission_id) + integer(2, abandoned))
+        result = MissionAbandonResult(mission_id=mission_id, result=int(abandoned))
+        self.reply(MISSION_ABANDON_RESULT, result.SerializeToString())
         if abandoned:
             record("game_mission_abandoned", role_id=self.role_id, mission_id=mission_id)
             if quest.countdown_seconds is not None:
@@ -9445,8 +9453,10 @@ class GameHandler(BaseRequestHandler):
 
     def publish_mission_acceptance(self, quest, *, include_state=False, entering_copy=False):
         scene_class = quest.copy_scene.scene_class if entering_copy else self.scene.class_id
-        entry = blob(1, quest.entry(ACCEPTED, scene_class=scene_class)) if quest is not None else b""
-        self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, quest is not None))
+        result = AcceptMissionResult(result=int(quest is not None))
+        if quest is not None:
+            result.mission.CopyFrom(quest.entry(ACCEPTED, scene_class=scene_class))
+        self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString())
         if quest is not None and (
             include_state
             or entering_copy
@@ -9454,10 +9464,9 @@ class GameHandler(BaseRequestHandler):
             or quest.countdown_seconds
             or quest.client_accept is not None
         ):
-            state = integer(1, quest.mission_id) + integer(2, 0)
-            self.reply(MISSION_STATE, state + integer(3, ACCEPTED))
+            self.reply(MISSION_STATE, mission_target_state(quest.mission_id, ACCEPTED))
         if entering_copy:
-            self.reply(MISSION_STATE, state + integer(3, WAIT_ENTER_COPY_SCENE))
+            self.reply(MISSION_STATE, mission_target_state(quest.mission_id, WAIT_ENTER_COPY_SCENE))
         elif quest is not None and quest.complete_on_accept:
             self.publish_completed_mission(quest.mission_id)
         elif quest is not None and quest.countdown_seconds and self.scene_acknowledged:
@@ -9531,10 +9540,7 @@ class GameHandler(BaseRequestHandler):
             self.copy_victory = None
             return False
         copy = quest.copy_scene
-        self.reply(
-            MISSION_PARAM,
-            integer(1, quest.mission_id) + integer(2, 0) + integer(3, 0) + integer(4, len(copy.defeat_targets)),
-        )
+        self.reply(MISSION_PARAM, mission_parameter(quest.mission_id, len(copy.defeat_targets)))
         self.publish_completed_mission(quest.mission_id)
         self.enter_scene(
             role, destination=self.server.scenes[quest.copy_source_scene_class], entry_position=copy.return_position
@@ -9602,13 +9608,10 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_LIST, snapshot)
             self.mission_list_sent = True
         for mission_id in completed:
-            self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, 0))
+            self.reply(MISSION_PARAM, mission_parameter(mission_id, 0))
             self.publish_completed_mission(mission_id)
         for mission_id, deadline in active:
-            self.reply(
-                MISSION_PARAM,
-                integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, math.ceil(deadline - now)),
-            )
+            self.reply(MISSION_PARAM, mission_parameter(mission_id, math.ceil(deadline - now)))
 
     def enter_mission_copy_scene(self, mission_id):
         """Enter an accepted copy from its configured source scene.
@@ -9813,7 +9816,7 @@ class GameHandler(BaseRequestHandler):
 
     def publish_completed_mission(self, mission_id):
         record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)
-        self.reply(MISSION_STATE, integer(1, mission_id) + integer(2, 0) + integer(3, COMPLETED))
+        self.reply(MISSION_STATE, mission_target_state(mission_id, COMPLETED))
         if any(bar.unlock_mission == mission_id for bar in self.server.skill_bars.values()):
             role = self.server.role(self.account.id, self.role_id)
             profile = self.server.skill_bars.get(role["profession"]) if role is not None else None
@@ -10590,27 +10593,16 @@ class GameHandler(BaseRequestHandler):
             payload: Encoded character name and appearance request.
         """
         try:
-            data = list(scalar_fields(payload))
-        except (IndexError, ValueError):
-            self.reply(CREATE_ROLE_RESULT, integer(1, 1))
-            return
-        try:
-            fields = dict(data)
-            name = fields.get(1)
-            if not isinstance(name, bytes) or len(name) > 128:
-                raise ValueError("Invalid role name")
-            appearance = [value for field, value in data if field == 7]
-            if len(appearance) > 4096 or any(type(value) is not int or value >= 2**32 for value in appearance):
-                raise ValueError("Invalid role appearance")
-            role = self.server.create_role(self.account.id, name.decode("utf-8"), fields, appearance)
+            name, fields, appearance = role_request(payload)
+            role = self.server.create_role(self.account.id, name, fields, appearance)
         except sqlite3.IntegrityError:
-            self.reply(CREATE_ROLE_RESULT, integer(1, 2))
+            self.reply(CREATE_ROLE_RESULT, CreateRoleResult(create_result=2).SerializeToString())
             return
         except ValueError:
-            self.reply(CREATE_ROLE_RESULT, integer(1, 1))
+            self.reply(CREATE_ROLE_RESULT, CreateRoleResult(create_result=1).SerializeToString())
             return
         adjusted_fields = fields | {tag: value for tag, value in zip((4, 5, 6), visual_ids(role)) if tag in fields}
-        result = creation_result(role, adjusted_fields, appearance)
+        result = created_role(role, adjusted_fields, appearance)
         with self.send_lock:
             self.role_selection_pending = True
         self.set_friend_presence(None)
@@ -11480,7 +11472,7 @@ class GameHandler(BaseRequestHandler):
             if claim.rowcount != 1:
                 raise sqlite3.IntegrityError("Tournament pearl receipt was not saved")
         self.publish_bag_slots(slots)
-        self.reply(TOURNAMENT_LOTTERY_RESULT, integer(1, stone_id))
+        self.reply(TOURNAMENT_LOTTERY_RESULT, TournamentLotteryResult(stone_id=stone_id).SerializeToString())
         self.sync_tournament_lottery_option()
 
     def sync_tournament_lottery_option(self):
@@ -11496,10 +11488,8 @@ class GameHandler(BaseRequestHandler):
             claimed = database.execute(
                 "SELECT 1 FROM global_tournament_lottery WHERE character_id = ?", (self.role_id,)
             ).fetchone()
-        self.reply(
-            TOURNAMENT_DIALOG_OPTION_TOGGLE,
-            integer(1, TOURNAMENT_DIALOG_ID) + integer(2, 1) + integer(3, int(claimed is None)),
-        )
+        toggle = DialogOptionToggle(dialog_id=TOURNAMENT_DIALOG_ID, option_id=1, active=claimed is None)
+        self.reply(TOURNAMENT_DIALOG_OPTION_TOGGLE, toggle.SerializeToString())
 
     def enter_scene(
         self,
@@ -11696,14 +11686,14 @@ class GameHandler(BaseRequestHandler):
         if self.copy_mount is not None:
             self.clear_copy_mount()
         for mission_id in waiting_missions:
-            waiting = integer(1, mission_id) + integer(2, 0) + integer(3, WAIT_ENTER_COPY_SCENE)
+            waiting = mission_target_state(mission_id, WAIT_ENTER_COPY_SCENE)
             self.reply(MISSION_STATE, waiting)
             self.reply(MISSION_STATE, waiting)
         if clear_environment or waiting_missions:
             self.reply(EXIT_COPY_ENVIRONMENT, b"")
         copy_state = None
         if copy_mission_id is not None:
-            copy_state = integer(1, copy_mission_id) + integer(2, 0) + integer(3, ACCEPTED)
+            copy_state = mission_target_state(copy_mission_id, ACCEPTED)
             if scene.class_id not in self.server.copy_event_quests:
                 self.reply(MISSION_STATE, copy_state)
         self.role_id = role["id"]

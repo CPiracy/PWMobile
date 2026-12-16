@@ -8,6 +8,7 @@ from pathlib import Path
 from pwm.api.local_world import read_account_file
 from pwm.game.global_game import load_scene
 from pwm.protocol.global_wire import load_send_mask
+from pwm.protocol.registry import load_registry
 
 
 def parse_options(argv, *, database, api_port, game_port, allow_registration, require_game):
@@ -39,6 +40,9 @@ def parse_options(argv, *, database, api_port, game_port, allow_registration, re
     parser.add_argument("--round-seasons", type=Path, help="JSON file with UTC windows for seasonal tutorial rounds")
     parser.add_argument("--tls-cert", type=Path, help="certificate for the local service")
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
+    parser.add_argument(
+        "--game-schemas", type=Path, help="check incoming gameplay commands against a local Global 17990 schema directory"
+    )
     parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
     parser.add_argument(
         "--game-extra-scene", type=Path, action="append", help="additional scene profile for the game listener"
@@ -414,6 +418,7 @@ def game_options(args):
     return scene, dict(
         world_id=args.game_world_id,
         send_mask=load_send_mask(args.game_send_mask_file),
+        **({"registry": load_registry(args.game_schemas)} if args.game_schemas else {}),
         extra_scenes=extra_scenes,
         progression=progression,
         quest=quest,

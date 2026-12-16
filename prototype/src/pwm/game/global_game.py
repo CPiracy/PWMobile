@@ -597,6 +597,7 @@ from pwm.protocol.global_wire import (
     transform,
     xor_with_mask,
 )
+from pwm.protocol.registry import valid_request
 
 ENTER_SCENE = 10954
 CREATE_PLAYER = 12507
@@ -3606,6 +3607,9 @@ class GameHandler(BaseRequestHandler):
                     self.account, self.token
                 ):
                     return
+                if self.server.registry is not None and message != HEARTBEAT:
+                    if not valid_request(self.server.registry, message, transform(body, self.nonce)):
+                        continue
                 deferred = self.dispatch(message, body, sequence=sequence)
             if isinstance(deferred, global_phoenix.Admission):
                 self.server.phoenix_readiness.admit(self.server, deferred)
@@ -12287,6 +12291,7 @@ class GlobalGameServer(ThreadingTCPServer):
         scene,
         *,
         send_mask,
+        registry=None,
         world_id=9999,
         extra_scenes=(),
         progression=None,
@@ -12367,6 +12372,7 @@ class GlobalGameServer(ThreadingTCPServer):
             port: Local game port, or zero to allocate an available port.
             scene: Default world scene.
             send_mask: Configured encoding mask for outgoing game frames.
+            registry: Optional reviewed Global schema map for validating gameplay requests.
             world_id: Identifier advertised to clients for this game world.
             extra_scenes: Additional entrances, destinations, and copies.
             progression: Role progression rule profile.
@@ -13259,6 +13265,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if vendor_scene is None or all(npc.data_id != self.shop.npc_data_id for npc in vendor_scene.npcs):
                 raise ValueError("Shop vendor is missing from the game scene")
         self.world_id = world_id
+        self.registry = registry
         self.send_mask = send_mask
         self.connections = set()
         self.connections_lock = Lock()

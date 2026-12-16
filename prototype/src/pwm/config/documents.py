@@ -143,18 +143,25 @@ def _patch(node, current, rows, path):
         if len(current) != len(node):
             raise ValueError("Editing the number of array entries requires creating a new document")
         original = rows[path]
-        if original and any(a is not b for a, b in zip(original, current)):
+        if (
+            original
+            and all(isinstance(row, (Model, dict, list)) for row in original)
+            and any(a is not b for a, b in zip(original, current))
+        ):
             indices = {id(row): i for i, row in enumerate(original)}
             if set(indices) != {id(row) for row in current} or len(indices) != len(current):
                 raise ValueError("Cannot infer source comments for replaced rows")
             order = [indices[id(row)] for row in current]
             _reorder(node, order)
         for i, row in enumerate(current):
-            _patch(node[i], row, rows, (*path, id(row)))
+            value = _patch(node[i], row, rows, (*path, id(row)))
+            if value != node[i]:
+                node[i] = value
         return node
-    if isinstance(current, Model):
+    if isinstance(current, (Model, dict)):
         for key in node:
-            value = _patch(node[key], getattr(current, key), rows, (*path, key))
+            child = getattr(current, key) if isinstance(current, Model) else current[key]
+            value = _patch(node[key], child, rows, (*path, key))
             if value != node[key]:
                 node[key] = value
         return node
@@ -176,7 +183,7 @@ def _lookup(model, path):
         if isinstance(value, Model):
             value = getattr(value, key)
         else:
-            value = value[int(key) if key.isdecimal() else key]
+            value = value[int(key) if key.isdecimal() and key not in value else key]
     return value
 
 
@@ -194,7 +201,9 @@ def _document(data, labels, prefix=""):
     result = tomlkit.table()
     for key, value in data.items():
         name = f"{prefix}.{key}" if prefix else key
-        if isinstance(value, dict):
+        if name == "scenario":
+            value = tomlkit.item(value)
+        elif isinstance(value, dict):
             value = _document(value, labels, name)
             if name in labels:
                 value.comment(labels[name])

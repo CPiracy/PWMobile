@@ -1,0 +1,217 @@
+"""Standalone TOML envelopes for local exercises and their external inputs."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field, JsonValue, NonNegativeInt, PositiveInt, model_validator
+
+from pwm.config.base import Model, Name
+
+Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+SceneId = Annotated[int, Field(gt=0, lt=2**31)]
+Point = Annotated[list[int | float], Field(min_length=3, max_length=3)]
+Record = dict[str, JsonValue]
+
+
+class StoryTiming(Model):
+    """Commands that control the tutorial's response window."""
+
+    command: Identifier
+    duration_seconds: Annotated[int, Field(gt=0, lt=2**31)]
+    skip_command: Identifier | None = None
+
+    @model_validator(mode="after")
+    def distinct_commands(self):
+        """Keep the wait and skip actions separate.
+
+        Returns:
+            Validated timing settings.
+
+        Raises:
+            ValueError: A single command would both wait and skip.
+        """
+        if self.command == self.skip_command:
+            raise ValueError("skip_command must differ from command")
+        return self
+
+
+class Window(Model):
+    """UTC interval with an exclusive upper bound."""
+
+    starts_at: NonNegativeInt
+    ends_at: Annotated[int, Field(lt=2**53)]
+
+    @model_validator(mode="after")
+    def increasing(self):
+        """Require an interval with positive duration.
+
+        Returns:
+            Validated interval.
+
+        Raises:
+            ValueError: End time is not after start time.
+        """
+        if self.ends_at <= self.starts_at:
+            raise ValueError("ends_at must be later than starts_at")
+        return self
+
+
+class RoundSeason(Window):
+    """Optional reward within one tutorial round window."""
+
+    ends_at: Annotated[int, Field(lt=2**63)]
+    reward: Literal["tonic"] | None = None
+
+
+class SceneProfile(Model):
+    """Authored settings for one scene, with an external path for terrain."""
+
+    class_id: SceneId
+    spawn: Point
+    instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
+    player_data_ids: dict[str, int] | None = None
+    move_speed: float | None = None
+    ground_poles: Name | None = None
+    derive_spawn_height: bool | None = None
+    require_ground_contact: bool | None = None
+    exit_to: int | None = None
+    npcs: list[Record] | None = None
+    environment_id: int | None = None
+    mount_min_level: int | None = None
+    duel: Record | None = None
+    practice_recovery: bool | None = None
+    practice_flight: Record | None = None
+    practice_pet: Record | None = None
+    practice_admission: Record | None = None
+    practice_maze: bool | None = None
+    phoenix_readiness: bool | None = None
+    phoenix_admission_roles: list[int] | None = None
+    phoenix_min_level: int | None = None
+    maze_phase_checkpoint: Point | None = None
+    party_ground_loot: bool | None = None
+    random_party_loot: bool | None = None
+    share_experience: bool | None = None
+    copy_deadline: int | None = None
+    copy_progress: bool | None = None
+    copy_reward: Record | None = None
+    practice_jump: bool | None = None
+    jump_landing: Record | None = None
+    wedding_scene_class: int | None = None
+    wedding_booking_guest_id: int | None = None
+    mission_portal: Record | list[Record] | None = None
+    home_function_upgrade: Record | None = None
+    home_stats: Record | None = None
+    home_furniture_id: int | None = None
+    home_workshop: bool | None = None
+    home_grid_origin: Point | None = None
+    ball_round_id: int | None = None
+    shoot_at_opposing_goal: bool | None = None
+    scene_activation: list[int] | None = None
+    open_dynamic_level: int | None = None
+    allow_pole_swim: bool | None = None
+    exit_position: Point | None = None
+    solo_floor: Record | None = None
+    abyssal_start: bool | None = None
+    abyssal_ticket_item: int | None = None
+    abyssal_event_id: int | None = None
+    heavenfall_start: bool | None = None
+    abyssal_start_scene: int | None = None
+
+
+class Inputs(Model):
+    """Paths only. The reader never opens any of these files."""
+
+    accounts_file: Name | None = None
+    tls_cert: Name | None = None
+    tls_key: Name | None = None
+    schemas: Name | None = None
+    send_mask_file: Name | None = None
+    bag_data: Name | None = None
+    mount_skins: Name | None = None
+    knapsack_catalog: Name | None = None
+
+
+class Profiles(Model):
+    """Authored tables or references to existing JSON fixtures."""
+
+    story_timing: StoryTiming | Name | None = None
+    partnership_appointment: Window | Name | None = None
+    round_seasons: Annotated[list[RoundSeason], Field(min_length=1)] | Name | None = None
+    scene: SceneProfile | Name | None = None
+    extra_scene: list[SceneProfile | Name] | None = None
+    home_scene: SceneProfile | Name | None = None
+    progression: Record | Name | None = None
+    level_gate: Record | Name | None = None
+    starting_stats: Record | Name | None = None
+    title_luck_bonuses: Record | Name | None = None
+    practice: Record | list[Record] | Name | None = None
+    cultivation: Record | Name | None = None
+    quest: Record | list[Record] | Name | None = None
+    combat: Record | Name | None = None
+    bag: Record | Name | None = None
+    item_combine: Record | Name | None = None
+    meridians: Record | Name | None = None
+    sacred_books: Record | Name | None = None
+    shop: Record | Name | None = None
+    mall: Record | Name | None = None
+    exchange: Record | Name | None = None
+    currency_exchange: Record | Name | None = None
+    token_shop: Record | Name | None = None
+    common_limit_shop: Record | Name | None = None
+    limit_shop: Record | Name | None = None
+    craft: Record | Name | None = None
+    constellation: Record | Name | None = None
+    activeness: Record | Name | None = None
+    starplate: Record | Name | None = None
+    new_server_gift: Record | Name | None = None
+    daily_sign_in_calendar: Record | Name | None = None
+    vouchers: Record | Name | None = None
+    test_recharges: Record | Name | None = None
+    airbus: list[Record] | Name | None = None
+    tournament_lottery: Record | Name | None = None
+    card_formations: Record | Name | None = None
+    eidolon_missions: Record | Name | None = None
+    fate_charms: Record | Name | None = None
+    guild_training: Record | Name | None = None
+    mail: list[Record] | Name | None = None
+    market: Record | Name | None = None
+    auction: Record | Name | None = None
+    bigworld_chat: Record | Name | None = None
+    talismans: Record | Name | None = None
+    artifacts: Record | Name | None = None
+
+
+class Scenario(Model):
+    """Optional test data and switches kept separate from the rules of the world."""
+
+    inputs: Inputs = Field(default_factory=Inputs)
+    profiles: Profiles = Field(default_factory=Profiles)
+    party_follow: bool | None = None
+    plot_presence: bool | None = None
+    partnership_proposal_seconds: PositiveInt | None = None
+    scene_players: bool | None = None
+    world_id: SceneId | None = None
+    sacred_book_first_slot_level: PositiveInt | None = None
+    depot_slots: PositiveInt | None = None
+    guild_storage_slots: PositiveInt | None = None
+    account_storage_slots: PositiveInt | None = None
+    daily_sign_in: bool | None = None
+    recharge_catalog: bool | None = None
+    homestead_map: bool | None = None
+    guild_alliance_accept: bool | None = None
+    guild_alliance_propose: bool | None = None
+    league_rankings: bool | None = None
+    mount_spirit_mission: PositiveInt | None = None
+    fate_presets: bool | None = None
+    fate_min_level: PositiveInt | None = None
+    partnership_snapshots: bool | None = None
+    partnership_share: bool | None = None
+    home_min_level: PositiveInt | None = None
+    test_bid_credits: NonNegativeInt | None = None
+    test_guild_auction: bool | None = None
+    test_guild_auction_membership_24h: bool | None = None
+    world_chat_cooldown: NonNegativeInt | None = None
+    voice_input: bool | None = None
+    nearby_chat_radius: Annotated[float, Field(gt=0)] | None = None
+    guild_horn: bool | None = None
+    guild_horn_item_id: PositiveInt | None = None
+    loudspeaker_item_id: PositiveInt | None = None

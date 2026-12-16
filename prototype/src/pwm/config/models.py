@@ -5,7 +5,10 @@ from collections.abc import Callable, Set
 from math import fsum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, NonNegativeInt, PositiveInt, model_validator
+from pydantic import BeforeValidator, Field, NonNegativeInt, PositiveInt, model_validator
+
+from pwm.config.base import Model, Name
+from pwm.config.scenario import Scenario
 
 
 def _numeric_key(value):
@@ -26,14 +29,7 @@ Key = Annotated[PositiveInt, BeforeValidator(_numeric_key)]
 ShopIndex = Annotated[NonNegativeInt, BeforeValidator(_numeric_key)]
 Port = Annotated[int, Field(ge=0, le=65535)]
 Probability = Annotated[float, Field(ge=0, le=1)]
-Name = Annotated[str, Field(min_length=1)]
 Delivery = Literal["bag", "mail", "bag_or_mail"]
-
-
-class Model(BaseModel):
-    """Reject implicit type changes, nonfinite numbers and unknown options."""
-
-    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False, validate_assignment=True)
 
 
 class Server(Model):
@@ -189,6 +185,7 @@ class Settings(Model):
     """Combined local additions, independent of file layout and client catalogs."""
 
     server: Server = Field(default_factory=Server)
+    scenario: Scenario = Field(default_factory=Scenario)
     game: Game = Field(default_factory=Game)
     economy: Economy = Field(default_factory=Economy)
     craft: Craft = Field(default_factory=Craft)

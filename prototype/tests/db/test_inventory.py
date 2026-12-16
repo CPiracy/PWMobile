@@ -1,0 +1,42 @@
+"""Run inventory operations on the same connection as the wallet."""
+
+import sqlite3
+
+import pytest
+
+from pwm.db.accounts import Accounts
+from pwm.db.inventory import BagStack, KitbagStack
+from pwm.db.transaction import transaction
+from pwm.db.wallet import Wallet, save_wallet_balance
+from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
+from pwm.game.global_shop import initialize_wallet
+
+
+def test_inventory_rollback_and_guid_order(tmp_path):
+    """Debit, grant and fail the second grant without losing the first stack or GUID."""
+    engine = Accounts(tmp_path / "store.db").engine
+    bag = BagProfile(4, {310: BagItem(4, True)})
+    with transaction(engine, write=True) as db:
+        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        db.execute("INSERT INTO global_roles VALUES (1), (2)")
+        db.execute(BAG_SCHEMA)
+        db.execute(KITBAG_SCHEMA)
+        initialize_wallet(db, {})
+        save_wallet_balance(db, 1, 10, 52)
+        add_items(db, 1, bag, 310, 3)
+        db.execute("CREATE TRIGGER refuse BEFORE INSERT ON global_kitbag BEGIN SELECT RAISE(IGNORE); END")
+    with pytest.raises(sqlite3.IntegrityError), transaction(engine, write=True) as db:
+        save_wallet_balance(db, 1, 10, 0)
+        add_items(db, 1, bag, 310, 2)
+        add_items(db, 1, bag, 310, 1, kitbag=True)
+    with transaction(engine, write=True) as db:
+        assert db.get(Wallet, (1, 10)).balance == 52
+        assert db.get(BagStack, 1).quantity == 3
+        assert db.get(BagStack, 2) is None
+        assert load_bag(db, 1, kitbag=True) == {}
+        db.execute("DROP TRIGGER refuse")
+        add_items(db, 2, bag, 310, 1, kitbag=True)
+        add_items(db, 1, bag, 310, 2)
+        assert db.get(KitbagStack, 2).character_id == 2
+        assert db.get(BagStack, 3).quantity == 1
+        assert load_bag(db, 2) == {}

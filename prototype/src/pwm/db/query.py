@@ -47,3 +47,22 @@ def change_one(database, statement, error):
     if result.rowcount != 1:
         raise sqlite3.IntegrityError(error)
     return result
+
+
+def execute_many(database, statement, parameters):
+    """Run an ordered batch on the active connection and count the changed rows.
+
+    Args:
+        database: Current write session or an offline SQLite connection.
+        statement: Table update with named bind parameters.
+        parameters: Ordered list of bind values for each execution.
+
+    Returns:
+        Total number of rows affected.
+    """
+    if not parameters:
+        return 0
+    if isinstance(database, sqlite3.Connection):
+        compiled = statement.compile(dialect=_DIALECT)
+        return database.executemany(compiled.string, [compiled.construct_params(row) for row in parameters]).rowcount
+    return database.connection().execute(statement, parameters).rowcount

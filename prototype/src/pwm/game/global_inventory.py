@@ -5,8 +5,19 @@ import gzip
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import chain
-from sqlite3 import IntegrityError
 
+from pwm.db import inventory
+from pwm.db.inventory import BAG_SCHEMA as BAG_SCHEMA
+from pwm.db.inventory import COOLDOWN_SCHEMA as COOLDOWN_SCHEMA
+from pwm.db.inventory import FESTIVAL_SCHEMA as FESTIVAL_SCHEMA
+from pwm.db.inventory import KITBAG_SCHEMA as KITBAG_SCHEMA
+from pwm.db.inventory import (
+    KITBAG_SLOTS,
+    MAX_BAG_GUID,
+    can_allocate_bag_guids,
+    reserve_bag_guids,
+)
+from pwm.db.inventory import load_cooldowns as load_cooldowns
 from pwm.game import global_resale, global_study_bag
 from pwm.game.global_chat_frames import CHAT_FRAME_ITEM
 from pwm.game.global_mount_skins import FASHION_COLOR_SLOTS, MountSkin
@@ -45,22 +56,9 @@ UPDATE_COOLDOWN = 10241
 BACKPACK = 0
 KITBAG = 9
 EQUIPPED_CONTAINER_SLOT = 24
-KITBAG_SLOTS = 40
 DEFAULT_BACKPACK_SLOTS = 40
 MAX_ITEM_INTEGER = 2**31 - 1
-MAX_BAG_GUID = 2**63 - 1
 MAX_BACKPACK_SLOTS_WITH_KITBAG = MAX_ITEM_INTEGER - (KITBAG_SLOTS - 1)
-BAG_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_bag (
-        guid INTEGER PRIMARY KEY AUTOINCREMENT,
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        slot INTEGER NOT NULL CHECK (slot >= 0),
-        item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
-        bound INTEGER NOT NULL CHECK (bound IN (0, 1)),
-        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
-        UNIQUE (character_id, slot)
-    )
-"""
 BAG_SPLIT_RECEIPTS_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_bag_split_receipts (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -68,25 +66,6 @@ BAG_SPLIT_RECEIPTS_SCHEMA = """
         command TEXT NOT NULL,
         response TEXT NOT NULL,
         PRIMARY KEY (character_id, request_id)
-    )
-"""
-KITBAG_SCHEMA = f"""
-    CREATE TABLE IF NOT EXISTS global_kitbag (
-        guid INTEGER PRIMARY KEY CHECK (guid > 0),
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        slot INTEGER NOT NULL CHECK (slot >= 0 AND slot < {KITBAG_SLOTS}),
-        item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
-        bound INTEGER NOT NULL CHECK (bound IN (0, 1)),
-        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
-        UNIQUE (character_id, slot)
-    )
-"""
-COOLDOWN_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_bag_cooldowns (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        cooldown_id INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL,
-        PRIMARY KEY (character_id, cooldown_id)
     )
 """
 
@@ -186,17 +165,6 @@ class RewardBox:
         """Check that the stack belongs to the rule and can supply one box."""
         limit = max_stack if self.allow_stack else 1
         return stack.item_id == self.item_id and 0 < stack.quantity <= limit
-
-
-FESTIVAL_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_festival_exchanges (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        run_id INTEGER NOT NULL,
-        item_id INTEGER NOT NULL,
-        count INTEGER NOT NULL CHECK (count > 0),
-        PRIMARY KEY (character_id, run_id, item_id)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -307,14 +275,7 @@ def exchange_festival_item(database, role_id, bag, now, run_id, item_id, *, runs
     if not run or run_id != run.run_id or not run.starts_at <= now < run.ends_at or item_id not in run.offers:
         return None
     limit, materials = run.offers[item_id]
-    saved = database.execute(
-        """
-        INSERT INTO global_festival_exchanges (character_id, run_id, item_id, count) VALUES (?, ?, ?, 1)
-        ON CONFLICT (character_id, run_id, item_id) DO UPDATE SET count = count + 1 WHERE count < ?
-    """,
-        (role_id, run_id, item_id, limit),
-    )
-    if saved.rowcount != 1:
+    if not inventory.redeem(database, role_id, run_id, item_id, limit):
         return None
     changes = {}
     for material, count in materials.items():
@@ -707,16 +668,10 @@ def kitbag_items_from_catalog(path):
 
 
 def load_bag(database, role_id, *, kitbag=False):
-    table = "global_kitbag" if kitbag else "global_bag"
+    """Return all stacks keyed by their current slot."""
     return {
         slot: Stack(item_id, guid, bool(bound), quantity)
-        for slot, item_id, guid, bound, quantity in database.execute(
-            f"""
-                SELECT slot, item_id, guid, bound, quantity FROM {table}
-                WHERE character_id = ? ORDER BY slot
-            """,
-            (role_id,),
-        )
+        for slot, item_id, guid, bound, quantity in inventory.stacks(database, role_id, kitbag=kitbag)
     }
 
 
@@ -783,15 +738,7 @@ def sort_bag(database, role_id):
 
     moves = [(slot, stack.guid) for slot, stack in changes.items() if stack is not None]
     temporary_slot = max(before) + 1
-    update = "UPDATE global_bag SET slot = ? WHERE character_id = ? AND guid = ?"
-    staged = database.executemany(
-        update, ((temporary_slot + index, role_id, guid) for index, (_, guid) in enumerate(moves))
-    )
-    if staged.rowcount != len(moves):
-        raise IntegrityError("Could not stage all backpack stacks for sorting")
-    placed = database.executemany(update, ((slot, role_id, guid) for slot, guid in moves))
-    if placed.rowcount != len(moves):
-        raise IntegrityError("Could not place all sorted backpack stacks")
+    inventory.sort_slots(database, role_id, moves, temporary_slot)
     return changes
 
 
@@ -867,14 +814,8 @@ def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
     if quantity > item.max_stack:
         return None
 
-    updated = database.execute(
-        "UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?", (quantity, role_id, recipient.guid)
-    )
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not update the merge recipient stack")
-    removed = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, donor.guid))
-    if removed.rowcount != 1:
-        raise IntegrityError("Could not remove the merge donor stack")
+    inventory.set_quantity(database, role_id, recipient.guid, quantity)
+    inventory.set_quantity(database, role_id, donor.guid, 0)
     global_resale.restrict(database, recipient.guid, global_resale.deadline(database, donor.guid))
     return {recipient_slot: Stack(recipient.item_id, recipient.guid, recipient.bound, quantity), donor_slot: None}
 
@@ -943,16 +884,6 @@ def cooldown_message(cooldown_id, milliseconds):
     return integer(1, cooldown_id) + integer(2, milliseconds)
 
 
-def load_cooldowns(database, role_id, now_ms):
-    return database.execute(
-        """
-        SELECT cooldown_id, expires_at - ? FROM global_bag_cooldowns
-        WHERE character_id = ? AND expires_at > ? ORDER BY cooldown_id
-    """,
-        (now_ms, role_id, now_ms),
-    ).fetchall()
-
-
 def owned_bag_stack(database, role_id, guid):
     """Find a stack in the selected role's ordinary backpack.
 
@@ -964,12 +895,7 @@ def owned_bag_stack(database, role_id, guid):
     Returns:
         The slot and stack, or None if the request does not address this bag.
     """
-    entry = database.execute(
-        """
-        SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
-    """,
-        (role_id, guid),
-    ).fetchone()
+    entry = inventory.owned_stack(database, role_id, guid)
     if entry is not None:
         slot, item_id, bound, quantity = entry
         return slot, Stack(item_id, guid, bool(bound), quantity)
@@ -1017,14 +943,7 @@ def item_for_use(database, role, profile, guid, count, *, additional_item_ids=()
 def consume_item_stack(database, role_id, slot, stack, count):
     """Remove a validated amount from a backpack stack in the caller's write transaction."""
     remaining = stack.quantity - count
-    if remaining:
-        write = database.execute(
-            "UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?", (remaining, role_id, stack.guid)
-        )
-    else:
-        write = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, stack.guid))
-    if write.rowcount != 1:
-        raise IntegrityError("Could not consume the validated backpack stack")
+    inventory.set_quantity(database, role_id, stack.guid, remaining)
     return {slot: Stack(stack.item_id, stack.guid, stack.bound, remaining) if remaining else None}
 
 
@@ -1104,55 +1023,9 @@ def consume_restorative(database, role, slot, stack, item, count, now_ms):
     value = current + item.restore_amount * count
     if current >= maximum or (resource in ("vigor", "contribution") and value > maximum):
         return None
-    if item.cooldown_id:
-        cooldown = database.execute(
-            """
-            INSERT INTO global_bag_cooldowns (character_id, cooldown_id, expires_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT (character_id, cooldown_id) DO UPDATE SET expires_at = excluded.expires_at
-            WHERE expires_at <= ?
-        """,
-            (role_id, item.cooldown_id, now_ms + item.cooldown_ms, now_ms),
-        )
-        if not cooldown.rowcount:
-            return None
-    return consume_item_stack(database, role_id, slot, stack, count), min(value, maximum)
-
-
-def reserve_bag_guids(database, count=0):
-    """Reserve unique stack IDs in a write transaction, including optional Knapsack stacks."""
-    (high_water,) = database.execute("""
-        SELECT max(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='global_bag'), 0),
-                   COALESCE((SELECT max(guid) FROM global_bag), 0))
-    """).fetchone()
-    if database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='global_kitbag'").fetchone():
-        high_water = max(high_water, database.execute("SELECT coalesce(max(guid), 0) FROM global_kitbag").fetchone()[0])
-    reserved = high_water + count
-    if reserved > MAX_BAG_GUID:
+    if item.cooldown_id and not inventory.start_cooldown(database, role_id, item.cooldown_id, now_ms, item.cooldown_ms):
         return None
-    if reserved:
-        updated = database.execute("UPDATE sqlite_sequence SET seq=? WHERE name='global_bag'", (reserved,))
-        if not updated.rowcount:
-            database.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('global_bag', ?)", (reserved,))
-    return iter(range(high_water + 1, reserved + 1))
-
-
-def can_allocate_bag_guids(database, count):
-    """Check whether the backpack sequence has enough identifiers left.
-
-    Args:
-        database: SQLite connection in the caller's write transaction.
-        count: Number of new backpack stacks to allocate.
-
-    Returns:
-        Whether all requested identifiers fit the SQLite sequence.
-    """
-    return (
-        database.execute(
-            "SELECT 1 FROM sqlite_sequence WHERE name='global_bag' AND seq > ?", (MAX_BAG_GUID - count,)
-        ).fetchone()
-        is None
-    )
+    return consume_item_stack(database, role_id, slot, stack, count), min(value, maximum)
 
 
 def move_bag_stack(database, role_id, profile, guid, destination_slot):
@@ -1174,25 +1047,9 @@ def move_bag_stack(database, role_id, profile, guid, destination_slot):
     if not 0 <= destination_slot < profile.slots or (origin := owned_bag_stack(database, role_id, guid)) is None:
         return None
     source_slot, stack = origin
-    if (
-        source_slot >= profile.slots
-        or database.execute(
-            """
-        SELECT 1 FROM global_bag WHERE character_id = ? AND slot = ?
-    """,
-            (role_id, destination_slot),
-        ).fetchone()
-        is not None
-    ):
+    if source_slot >= profile.slots or inventory.occupied(database, role_id, destination_slot):
         return None
-    saved = database.execute(
-        """
-        UPDATE global_bag SET slot = ? WHERE character_id = ? AND guid = ?
-    """,
-        (destination_slot, role_id, guid),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save the backpack stack position")
+    inventory.move_stack(database, role_id, guid, destination_slot)
     return {source_slot: None, destination_slot: stack}
 
 
@@ -1231,17 +1088,9 @@ def split_stack(database, role_id, profile, guid, quantity, destination_slot):
         return None
 
     changes = consume_item_stack(database, role_id, slot, stack, quantity)
-    inserted = database.execute(
-        """
-        INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
-        VALUES (?, ?, ?, ?, ?)
-    """,
-        (role_id, destination_slot, stack.item_id, stack.bound, quantity),
-    )
-    if inserted.rowcount != 1:
-        raise IntegrityError("Could not save the separated backpack stack")
-    global_resale.restrict(database, inserted.lastrowid, global_resale.deadline(database, guid))
-    changes[destination_slot] = Stack(stack.item_id, inserted.lastrowid, stack.bound, quantity)
+    new_guid = inventory.insert_stack(database, role_id, destination_slot, stack.item_id, stack.bound, quantity)
+    global_resale.restrict(database, new_guid, global_resale.deadline(database, guid))
+    changes[destination_slot] = Stack(stack.item_id, new_guid, stack.bound, quantity)
     return changes
 
 
@@ -1249,31 +1098,13 @@ def restore_sack(database, role_id, bag, item_id, source_guid, *, bound=False):
     """Restore a transferred empty Sack without assigning it a new identity."""
     if not 0 < source_guid <= MAX_BAG_GUID:
         return None
-    locations = {
-        "global_bag",
-        "global_equipment",
-        "global_depot",
-        "global_account_storage",
-        "global_guild_storage",
-        "global_kitbag",
-        "global_equipped_container",
-    }
-    tables = {name for (name,) in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    for table in locations & tables:
-        if database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (source_guid,)).fetchone():
-            return None
+    if inventory.stored_elsewhere(database, source_guid):
+        return None
     occupied = load_bag(database, role_id)
     slot = next((i for i in range(bag.slots) if i not in occupied), None)
     if slot is None:
         return None
-    saved = database.execute(
-        """
-        INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, ?, ?, 1)
-    """,
-        (source_guid, role_id, slot, item_id, bound),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not restore the transferred Sack")
+    inventory.insert_stack(database, role_id, slot, item_id, bound, 1, guid=source_guid)
     return {slot: Stack(item_id, source_guid, bool(bound), 1)}
 
 
@@ -1334,22 +1165,21 @@ def store_items(database, role_id, profile, item_id, quantity, *, bound=None, ki
         elif not can_allocate_bag_guids(database, new_stacks):
             return None
 
-    table = "global_kitbag" if kitbag else "global_bag"
     updated = {}
     for slot, stack, count in pending:
         if stack is None:
-            result = database.execute(
-                f"""
-                INSERT INTO {table} (guid, character_id, slot, item_id, bound, quantity)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """,
-                (next(guids) if guids is not None else None, role_id, slot, item_id, bound, count),
+            guid = inventory.insert_stack(
+                database,
+                role_id,
+                slot,
+                item_id,
+                bound,
+                count,
+                guid=next(guids) if guids is not None else None,
+                kitbag=kitbag,
             )
-            guid = result.lastrowid
         else:
             guid = stack.guid
-            result = database.execute(f"UPDATE {table} SET quantity = ? WHERE guid = ?", (count, guid))
-        if result.rowcount != 1:
-            raise IntegrityError("Could not apply the validated item grant")
+            inventory.set_quantity(database, role_id, guid, count, kitbag=kitbag)
         updated[slot] = Stack(item_id, guid, bound, count)
     return updated, quantity

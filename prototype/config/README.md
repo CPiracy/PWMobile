@@ -168,8 +168,8 @@ letter when there is no empty slot. The original delivery receipt survives
 policy changes. Cancellations, expired listings and bid settlements keep
 their existing rules.
 
-`delivery.reward` controls items from missions, Daily Sign-In and New Server Gifts.
-It defaults to `bag`.
+`delivery.reward` controls items from missions, group instance clears, Daily
+Sign-In and New Server Gifts. It defaults to `bag`.
 A full backpack blocks turn-in unless the policy allows mail. Currency,
 experience, titles and follow-up missions stay in the same transaction.
 

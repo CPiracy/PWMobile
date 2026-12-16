@@ -21,6 +21,7 @@ from time import monotonic, time, time_ns
 from google.protobuf.message import Message
 
 from pwm.config.craft import complete_craft
+from pwm.db import copy_rewards
 from pwm.db import friends as friend_store
 from pwm.db import ground_items as ground_store
 from pwm.db import partners as partner_store
@@ -674,17 +675,6 @@ PRACTICE_BATTLE_RESULT_SCHEMA = """
         start_at INTEGER NOT NULL,
         winner_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         PRIMARY KEY (scene_class, scene_instance, start_at)
-    )
-"""
-GROUP_COPY_REWARD_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_group_copy_reward_receipts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        scene_class INTEGER NOT NULL,
-        scene_instance INTEGER NOT NULL,
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        item_id INTEGER NOT NULL,
-        quantity INTEGER NOT NULL CHECK (quantity > 0),
-        UNIQUE (scene_class, scene_instance, character_id)
     )
 """
 CREATE_PET = 11851
@@ -12717,10 +12707,12 @@ class GlobalGameServer(ThreadingTCPServer):
             self.scene_players and self.bag is not None and world.settings.game.pickup_protection_seconds is not None
         )
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
+        profiles = (scene, *extra_scenes)
         grants = {
             "event": self.festivals,
             "reward": self.daily_sign_in
             or self.new_server_gift
+            or any(profile.copy_reward for profile in profiles)
             or any(mission.items for mission in self.missions.values()),
             "craft": self.craft or self.item_combine or self.decomposition,
             "purchase": any(
@@ -12817,7 +12809,6 @@ class GlobalGameServer(ThreadingTCPServer):
         self.guild_horn = guild_horn or guild_horn_item_id is not None
         self.guild_horn_item_id = guild_horn_item_id
         self.homestead_map = homestead_map
-        profiles = (scene, *extra_scenes)
         self.has_group_copy_results = any(profile.copy_progress for profile in profiles)
         self.has_cuju_round = any(
             profile.class_id == CUJU_SCENE and profile.ball_round_id is not None for profile in profiles
@@ -13352,7 +13343,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if any(profile.party_ground_loot or profile.share_experience for profile in self.scenes.values()):
                     initialize_contributions(database)
             if any(profile.copy_reward is not None for profile in self.scenes.values()):
-                database.execute(GROUP_COPY_REWARD_SCHEMA)
+                database.execute(copy_rewards.SCHEMA)
             if self.abyssal_origins:
                 database.execute(global_abyssal.SCHEMA)
             if self.heavenfall_tower is not None:
@@ -15450,7 +15441,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def claim_group_copy_reward(self, account, role_id):
         """Grant the saved result reward to one of its authored participants.
 
-        The result check, backpack write, and unique receipt share one SQLite
+        The result check, item delivery and unique receipt share one SQLite
         transaction so a failed grant cannot consume the participant's claim.
 
         Args:
@@ -15473,33 +15464,20 @@ class GlobalGameServer(ThreadingTCPServer):
             if self._group_copy_progress(database, scene)["status"] != "cleared":
                 return 409, {"error": "group_copy_reward_not_ready"}
 
-            receipt = database.execute(
-                """
-                SELECT id FROM global_group_copy_reward_receipts
-                WHERE scene_class = ? AND scene_instance = ? AND character_id = ?
-            """,
-                (scene.class_id, scene.instance, role_id),
-            ).fetchone()
-            if receipt is not None:
+            if copy_rewards.claimed(database, scene, role_id):
                 return 409, {"error": "group_copy_reward_claimed"}
 
-            slots = add_items(database, role_id, self.bag, reward["item_id"], reward["quantity"])
+            grant = ItemDelivery.for_world(self.world, "reward", "Group Copy")
+            slots = grant(database, role_id, self.bag, reward["item_id"], reward["quantity"])
             if slots is None:
                 return 409, {"error": "group_copy_reward_bag_full"}
-            receipt = database.execute(
-                """
-                INSERT INTO global_group_copy_reward_receipts
-                    (scene_class, scene_instance, character_id, item_id, quantity)
-                VALUES (?, ?, ?, ?, ?)
-            """,
-                (scene.class_id, scene.instance, role_id, reward["item_id"], reward["quantity"]),
-            )
-            if receipt.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not save group-copy reward receipt")
-            receipt_id = receipt.lastrowid
+            receipt_id = copy_rewards.record(database, scene, role_id, reward)
         if (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
-                handler.publish_bag_slots(slots)
+                if grant.letters:
+                    handler.sync_deliveries(grant.letters, grant.now)
+                else:
+                    handler.publish_bag_slots(slots)
         return 201, {
             "receipt_id": receipt_id,
             "scene_class": scene.class_id,

@@ -12,8 +12,13 @@ class CatalogSourceHintsTest(unittest.TestCase):
             "summary": {},
             "items": [
                 {"item_id": item, "status": group}
-                for item, group in ((10, "referenced"), (11, "hint_only"), (12, "unresolved"),
-                                    (13, "referenced"), (14, "hint_only"))
+                for item, group in (
+                    (10, "referenced"),
+                    (11, "hint_only"),
+                    (12, "unresolved"),
+                    (13, "referenced"),
+                    (14, "hint_only"),
+                )
             ],
         }
         cases = {
@@ -29,16 +34,20 @@ class CatalogSourceHintsTest(unittest.TestCase):
             ],
         }
         apply_profile_audits(source, cases)
-        self.assertEqual(source["summary"]["availability_counts"],
-                         {"reachable": 1, "missing": 1, "excluded": 1, "unreviewed": 2})
+        self.assertEqual(
+            source["summary"]["availability_counts"], {"reachable": 1, "missing": 1, "excluded": 1, "unreviewed": 2}
+        )
         self.assertEqual(source["items"][0]["status"], "referenced")
-        self.assertEqual(source["items"][0]["availability"], {
-            "status": "reachable",
-            "profiles": [
-                {"profile": "Other", "status": "reachable", "reason": "Mission 110 -> Shop 8/0"},
-                {"profile": "Tellus", "status": "excluded", "reason": "Not on this route"},
-            ],
-        })
+        self.assertEqual(
+            source["items"][0]["availability"],
+            {
+                "status": "reachable",
+                "profiles": [
+                    {"profile": "Other", "status": "reachable", "reason": "Mission 110 -> Shop 8/0"},
+                    {"profile": "Tellus", "status": "excluded", "reason": "Not on this route"},
+                ],
+            },
+        )
         self.assertEqual(source["items"][2]["availability"], {"status": "unreviewed"})
         for invalid in (
             [{"item_id": 25, "status": "reachable", "reason": "Unknown item"}],
@@ -51,31 +60,49 @@ class CatalogSourceHintsTest(unittest.TestCase):
 
     def test_quest_frontier_reports_gates_and_only_follows_observed_predecessors(self):
         missions = {
-            quest: {"LimitID": str(quest), "BonusID": str(quest), "LogicType": "7", "LogicID0": "56060",
-                    "ScriptID": "-1", "EventTriggerID": "-1"}
+            quest: {
+                "LimitID": str(quest),
+                "BonusID": str(quest),
+                "LogicType": "7",
+                "LogicID0": "56060",
+                "ScriptID": "-1",
+                "EventTriggerID": "-1",
+            }
             for quest in (5605, 5606, 5607, 5608, 5609, 5610)
         }
         limits = {
             5606: {"m_LowLevel": 1, "m_RaceID": 3, "m_PreMisIDOr": [5605, 9900]},
             5607: {"m_LowLevel": 1, "m_PreMisIDOr": [5606]},
-            5608: {"m_LowLevel": 5, "m_ProfessionID": 0, "m_RaceID": 0, "m_Camp": 0,
-                   "m_PreMisIDAnd": [5605, 5606], "m_PreMisIDNot": [5609, -1]},
+            5608: {
+                "m_LowLevel": 5,
+                "m_ProfessionID": 0,
+                "m_RaceID": 0,
+                "m_Camp": 0,
+                "m_PreMisIDAnd": [5605, 5606],
+                "m_PreMisIDNot": [5609, -1],
+            },
             5609: {"m_LowLevel": 1, "m_PreMisIDOr": [5605]},
             5610: {"m_LowLevel": 1, "m_PreMisIDOr": [5606, -1], "m_PreMisIDAnd": [5605]},
         }
-        tables = {"MisBase": missions, "MisLimit": limits,
-                  "MisBonus": {5606: {"m_Money": 134}}}
-        checkpoint = {"profession": 9, "race": 3, "level": 3,
-                      "completed_missions": [5605], "active_missions": [5609]}
+        tables = {"MisBase": missions, "MisLimit": limits, "MisBonus": {5606: {"m_Money": 134}}}
+        checkpoint = {"profession": 9, "race": 3, "level": 3, "completed_missions": [5605], "active_missions": [5609]}
         result = {row["quest_id"]: row for row in quest_frontier(tables, checkpoint)}
         self.assertEqual(set(result), {5606, 5608, 5610})
         self.assertEqual(result[5606]["state"], "needs_route_proof")
         self.assertEqual(result[5606]["logic_ids"], [56060])
         self.assertEqual(result[5606]["silver"], 134)
         self.assertEqual(result[5608]["state"], "blocked_at_checkpoint")
-        self.assertEqual(result[5608]["blockers"],
-                         {"level": 5, "profession": 0, "race": 0, "all_of": [5606],
-                          "excluded_missions": [5609], "unverified_conditions": {"m_Camp": 0}})
+        self.assertEqual(
+            result[5608]["blockers"],
+            {
+                "level": 5,
+                "profession": 0,
+                "race": 0,
+                "all_of": [5606],
+                "excluded_missions": [5609],
+                "unverified_conditions": {"m_Camp": 0},
+            },
+        )
         self.assertEqual(result[5610]["blockers"], {"any_of": [5606]})
 
     def test_keeps_every_item_and_distinguishes_direct_references_from_hints(self):

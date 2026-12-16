@@ -2,9 +2,12 @@
 
 import json
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
+from pwm.db import refinement
 from pwm.db.inventory import load_receipt, save_receipt
+from pwm.db.refinement import SCHEMA as SCHEMA
+from pwm.db.refinement import create_refinement_schema as create_refinement_schema
+from pwm.db.refinement import refinement_levels as refinement_levels
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, MAX_BAG_GUID, Stack, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.local_rules import RuleError, require
@@ -14,12 +17,6 @@ REFINE_EQUIPMENT = 10180
 REFINE_RESULT = 10171
 INHERIT_REFINEMENT = 12392
 UNSPECIFIED_SELECTION = 2**64 - 1
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_item_refinements (
-        guid INTEGER PRIMARY KEY CHECK (guid > 0),
-        level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -28,20 +25,6 @@ class RefineRequest:
     guid: int
     material_guid: int
     npc_id: int | None
-
-
-def create_refinement_schema(database):
-    """Initialize persistence and migrate existing GUID markers to rank one.
-
-    Args:
-        database: SQLite connection in the caller's write transaction.
-    """
-    database.execute(SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_item_refinements)")}
-    if "level" not in columns:
-        database.execute(
-            "ALTER TABLE lab_item_refinements ADD COLUMN level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)"
-        )
 
 
 def refine_request(payload):
@@ -74,31 +57,6 @@ def refine_request(payload):
     ):
         return None
     return RefineRequest(values[1], values[2], values[3], None if npc_id == UNSPECIFIED_SELECTION else npc_id)
-
-
-def refinement_levels(database, role_id, item_id):
-    """Find refined instances of the configured item in the role's two packs.
-
-    Args:
-        database: Connection with the refinement table enabled.
-        role_id: Owner of the items being published.
-        item_id: Configured refinement target item ID.
-
-    Returns:
-        The saved rank by GUID for each owned, bound single item.
-    """
-    return dict(
-        database.execute(
-            """
-        SELECT guid, level FROM global_bag JOIN lab_item_refinements USING (guid)
-        WHERE character_id = :role_id AND item_id = :item_id AND bound = 1 AND quantity = 1
-        UNION ALL
-        SELECT guid, level FROM global_equipment JOIN lab_item_refinements USING (guid)
-        WHERE character_id = :role_id AND item_id = :item_id AND bound = 1 AND quantity = 1
-    """,
-            {"role_id": role_id, "item_id": item_id},
-        )
-    )
 
 
 def inherit_request(payload):
@@ -144,26 +102,13 @@ def move_refinement(database, role_id, source_guid, destination_guid, rule):
         local_rules.RuleError: The items or ranks are ineligible.
         IntegrityError: The rank write was skipped.
     """
-    ranks = dict(
-        database.execute(
-            """
-        SELECT guid, level FROM global_bag LEFT JOIN lab_item_refinements USING (guid)
-        WHERE character_id = ? AND item_id = ? AND bound = 1 AND quantity = 1 AND guid IN (?, ?)
-    """,
-            (role_id, rule.item_id, source_guid, destination_guid),
-        )
-    )
+    ranks = refinement.transfer_candidates(database, role_id, rule.item_id, source_guid, destination_guid)
     require(ranks.keys() == {source_guid, destination_guid}, "refinement_item_unavailable", 404)
     level = ranks[source_guid]
     require(level is not None, "refinement_source_unranked")
     require(ranks[destination_guid] is None, "refinement_destination_ranked")
 
-    moved = database.execute(
-        "UPDATE lab_item_refinements SET guid = ? WHERE guid = ?",
-        (destination_guid, source_guid),
-    )
-    if moved.rowcount != 1:
-        raise IntegrityError("Could not move refinement")
+    refinement.move_rank(database, source_guid, destination_guid)
     return level
 
 
@@ -226,19 +171,12 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
     """
     require(0 < guid <= MAX_BAG_GUID, "invalid_refinement_guid", 400)
     role_id = role["id"]
-    item = database.execute(
-        """
-        SELECT ?, slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
-        UNION ALL
-        SELECT ?, slot, item_id, bound, quantity FROM global_equipment WHERE character_id = ? AND guid = ?
-    """,
-        (BACKPACK, role_id, guid, EQUIPMENT_PACK, role_id, guid),
-    ).fetchone()
-    require(item is not None and tuple(item)[2:] == (rule.item_id, 1, 1), "refinement_item_unavailable", 404)
+    item = refinement.owned_item(database, role_id, guid, BACKPACK, EQUIPMENT_PACK)
+    require(item is not None and tuple(item)[2:5] == (rule.item_id, 1, 1), "refinement_item_unavailable", 404)
+    pack, target_slot, item_id, bound, quantity, rank = item
     if request is not None:
-        require(item[0] == request.pack, "refinement_item_unavailable", 404)
-    saved = database.execute("SELECT level FROM lab_item_refinements WHERE guid = ?", (guid,)).fetchone()
-    level = saved[0] if saved is not None else 0
+        require(pack == request.pack, "refinement_item_unavailable", 404)
+    level = rank or 0
     state = {"guid": guid, "item_id": rule.item_id, "level": level}
     if not improve or level >= 1 + len(rule.ladder):
         return state, {}, None
@@ -259,14 +197,8 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
         remaining -= consumed
         if not remaining:
             break
-    if level:
-        write = database.execute("UPDATE lab_item_refinements SET level = ? WHERE guid = ?", (level + 1, guid))
-    else:
-        write = database.execute("INSERT INTO lab_item_refinements (guid, level) VALUES (?, 1)", (guid,))
-    if write.rowcount != 1:
-        raise IntegrityError("Could not save refinement")
-    pack, slot, item_id, bound, quantity = item
-    return state | {"level": level + 1}, changes, (pack, slot, Stack(item_id, guid, bool(bound), quantity))
+    refinement.save_next_level(database, guid, level)
+    return state | {"level": level + 1}, changes, (pack, target_slot, Stack(item_id, guid, bool(bound), quantity))
 
 
 def refine_automatically(database, role, guid, rule, target_level, request_id):

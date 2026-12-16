@@ -39,6 +39,7 @@ from pwm.game import (
     global_fate_presets,
     global_guild_signup,
     global_guild_training,
+    global_heavenfall,
     global_jump,
     global_league_ranking,
     global_limit_shop,
@@ -694,9 +695,6 @@ TELEPORT_IN_SCENE = 11800
 SYNC_CLIENT_MOVE_SERIAL = 11804
 LEAVE_COPY_SCENE = 10449
 CULTIVATION_TRIAL_ENTER = 12692
-HEAVENFALL_CHALLENGE = 12497
-HEAVENFALL_SCENE = 242
-HEAVENFALL_MIN_LEVEL = 27
 ENTER_COPY_ENVIRONMENT = 12908
 BUFF_CLEAR = 10272
 SEND_IMPACT = 10263
@@ -1962,7 +1960,7 @@ class Scene:
         if type(self.heavenfall_start) is not bool or (
             self.heavenfall_start
             and (
-                self.class_id != HEAVENFALL_SCENE
+                self.class_id != global_heavenfall.SCENE
                 or self.exit_to != 6
                 or not self.require_ground_contact
                 or self.ground is None
@@ -3816,17 +3814,16 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (global_phoenix.OPEN, global_phoenix.ANSWER) and self.server.phoenix_readiness is not None:
             return self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
-        if message == HEAVENFALL_CHALLENGE:
-            tower = self.server.scenes.get(HEAVENFALL_SCENE)
+        if message == global_heavenfall.CHALLENGE:
+            tower = self.server.heavenfall_tower
             if (
                 self.scene_acknowledged
                 and not self.role_selection_pending
                 and tower is not None
-                and tower.heavenfall_start
                 and self.scene.class_id == tower.exit_to
-                and transform(body, self.nonce) == integer(1, 1)
+                and transform(body, self.nonce) == integer(1, global_heavenfall.FIRST_FLOOR)
             ):
-                self.enter_solo_floor(tower, HEAVENFALL_MIN_LEVEL)
+                self.enter_solo_floor(tower, global_heavenfall.MIN_LEVEL)
             return
         if message == 12052:
             if (
@@ -4613,6 +4610,7 @@ class GameHandler(BaseRequestHandler):
                             self.reply(global_solo_floor.SYNC, destination.solo_floor.season_snapshot(role["level"]))
                     if role is not None:
                         self.sync_abyssal_floor()
+                        self.sync_heavenfall(role)
                     if phase is not None and victory is None:
                         copy = copy_quest.copy_scene
                         early_announcement = phase == 0 and copy.announce_first_event_on_assignment
@@ -4773,9 +4771,10 @@ class GameHandler(BaseRequestHandler):
                 and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))
             ):
                 self.sync_missions(send_list=not self.mission_list_sent)
-            if first_ack and role is not None and self.server.mission_function_unlocks:
-                self.sync_mission_function_unlocks(role, snapshot=True)
-                if self.server.pneuma:
+            if first_ack and role is not None:
+                if self.server.mission_function_unlocks or self.server.heavenfall_tower:
+                    self.sync_mission_function_unlocks(role, snapshot=True)
+                if self.server.mission_function_unlocks and self.server.pneuma:
                     with closing(self.server.world.connect()) as database:
                         if update := global_pneuma.card_update(database, role):
                             self.reply(global_pneuma.SYNC_PNEUMA, update)
@@ -9347,7 +9346,7 @@ class GameHandler(BaseRequestHandler):
             role: Committed character with the latest progression level.
             snapshot: Whether the client is restoring the whole function list.
         """
-        if not self.server.mission_function_unlocks or not self.scene_acknowledged:
+        if not self.scene_acknowledged or not (self.server.mission_function_unlocks or self.server.heavenfall_tower):
             return
         with closing(self.server.world.connect()) as database:
             available = [
@@ -9356,6 +9355,8 @@ class GameHandler(BaseRequestHandler):
                 if role["level"] >= quest.unlock_function_min_level
                 and mission_is_turned_in(database, role["id"], quest.mission_id)
             ]
+        if self.server.heavenfall_tower and role["level"] >= global_heavenfall.MIN_LEVEL:
+            available.extend(function for function in global_heavenfall.FUNCTIONS if function not in available)
         announced = [
             function_id for function_id in available if snapshot or function_id not in self.mission_function_ids
         ]
@@ -9902,6 +9903,7 @@ class GameHandler(BaseRequestHandler):
         record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
         announcement = integer(1, role["id"]) + integer(20, role["level"])
         self.reply(BROADCAST_ATTRIBUTES, announcement)
+        self.sync_heavenfall(role)
         with self.server.connections_lock:
             player = self.scene_player
             if player is None:
@@ -10958,6 +10960,14 @@ class GameHandler(BaseRequestHandler):
             event = room.abyssal_event_id if global_abyssal.explored(database, self.role_id, room) else None
         self.reply(global_abyssal.SYNC, global_abyssal.snapshot(event, active=room is self.scene and event is not None))
 
+    def sync_heavenfall(self, role):
+        """Restore the window's current floor and remaining attempts."""
+        if self.server.heavenfall_tower is None or role["level"] < global_heavenfall.MIN_LEVEL:
+            return
+        with closing(self.server.world.connect()) as database:
+            snapshot = global_heavenfall.snapshot(database, self.role_id, self.server.world.clock())
+        self.reply(global_heavenfall.SYNC, snapshot)
+
     def enter_solo_floor(self, destination, min_level):
         """Enter a configured solo first floor from its city.
 
@@ -10989,6 +10999,10 @@ class GameHandler(BaseRequestHandler):
                     slots = global_abyssal.admit(database, self.role_id, destination)
                     if slots is None:
                         return
+                if destination.heavenfall_start and not global_heavenfall.admit(
+                    database, self.role_id, self.server.world.clock()
+                ):
+                    return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
         except sqlite3.Error as error:
             record("game_floor_entry_rejected", role_id=self.role_id, reason=type(error).__name__)
@@ -11757,6 +11771,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_ABYSSAL_FIELD, 1) + integer(
                     ABYSSAL_TICKET_ITEM_FIELD, self.server.abyssal_ticket_item
                 )
+            if self.server.heavenfall_tower is not None:
+                config += integer(global_heavenfall.OPEN_FIELD, 1)
             if (craft := self.server.craft) is not None:
                 config += b"".join(
                     integer(field, limit)
@@ -12737,6 +12753,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None
         }
         self.scenes = {profile.class_id: profile for profile in profiles}
+        tower = self.scenes.get(global_heavenfall.SCENE)
+        self.heavenfall_tower = tower if tower is not None and tower.heavenfall_start else None
         phoenix = self.scenes.get(global_phoenix.SOURCE)
         self.phoenix_readiness = None
         if phoenix is not None and phoenix.phoenix_readiness:
@@ -13279,6 +13297,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(GROUP_COPY_REWARD_SCHEMA)
             if self.abyssal_origins:
                 database.execute(global_abyssal.SCHEMA)
+            if self.heavenfall_tower is not None:
+                database.execute(global_heavenfall.SCHEMA)
             if self.skill_bars:
                 database.execute(SKILL_BAR_SCHEMA)
             if self.has_practice_upgrades:

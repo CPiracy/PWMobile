@@ -6,10 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import verify_cdn_cache
+
 
 class CdnCacheTest(unittest.TestCase):
     def test_cn_checks_normal_md5_and_samples_a_file_at_the_threshold(self):
-        verifier = Path(__file__).with_name("verify_cdn_cache.py")
+        verifier = Path(verify_cdn_cache.__file__)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for package, index in (
@@ -21,7 +23,7 @@ class CdnCacheTest(unittest.TestCase):
                 resource = package / name
                 resource.parent.mkdir(parents=True)
                 if index == "SubUpdate.info":
-                    size = 100 * 1024 ** 2
+                    size = 100 * 1024**2
                     with resource.open("wb") as stream:
                         stream.truncate(size)
                         stream.write(b"A")

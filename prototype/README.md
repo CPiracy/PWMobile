@@ -1,52 +1,56 @@
-# Локальный сервер PWMobile
+# PWMobile server
 
-Команды выполняются из этого каталога в рабочей копии репозитория. Нужен uv.
-При первом запуске uv установит зависимости из `uv.lock`.
+Run these commands from this directory in a source checkout with
+[uv](https://docs.astral.sh/uv/getting-started/installation/) installed.
+The server still loads modules from `../experiments`. The wheel alone cannot start a world.
+
+## Quick start
 
 ```sh
 uv run --locked pwm --help
-uv run --locked pwm --database data.db --api-port 8060 --allow-registration
+uv run --locked pwm --database data.db --allow-registration
 ```
 
-Команда открывает локальный API. Для проверки откройте
-[сведения о мире](http://localhost:8060/bootstrap). Путь к файлу SQLite задаётся
-относительно рабочего каталога или полностью. Существующая база используется повторно.
-Флаг `--allow-registration` разрешает локальную регистрацию на время запуска.
-Для остановки нажмите Ctrl+C.
+Open [the world API](http://localhost:8060/bootstrap) to check that it responds.
+Press Ctrl+C to stop the server. Reuse the same database file to keep your progress.
 
-## Запуск с ресурсами и игровым соединением
+## Options
+
+| Option | Purpose |
+| --- | --- |
+| `--database PATH` | Required. Open or create a SQLite database. Keep it outside the CDN directory. |
+| `--api-port PORT` | Listen for API requests on this port. Defaults to 8060. |
+| `--allow-registration` | Enable local account registration for this run. Disabled by default. |
+| `--cdn-root DIR` | Serve an existing directory of public files over HTTP on `localhost`. Omit to disable the CDN. |
+| `--cdn-port PORT` | Set the CDN port. Defaults to 8080 when `--cdn-root` is set. |
+| `--game-port PORT` | Enable the game TCP listener. Supply a scene and a protocol mask as shown below. |
+
+Each listener uses a separate loopback port. Use `0` to let the OS choose a free port.
+
+## Optional services
+
+To serve `./cdn/version.txt` at [localhost:8080/version.txt](http://localhost:8080/version.txt),
+put the file in `./cdn` and run the following command instead of the quick start.
 
 ```sh
-uv run --locked pwm --database data.db --allow-registration --api-port 8060 --cdn-root ./cdn --cdn-port 8080 --game-port 3345 -- --game-scene ./scene.json --game-send-mask-file ./mask.bin
+uv run --locked pwm --database data.db --allow-registration --cdn-root ./cdn --cdn-port 8080
 ```
 
-| Параметр | Назначение |
-|---|---|
-| `--api-port` | Порт API. По умолчанию 8060. |
-| `--cdn-root` | Существующий каталог публичных ресурсов. Без него раздача выключена. |
-| `--cdn-port` | Порт локальной раздачи HTTP. По умолчанию 8080 при указанном каталоге. |
-| `--game-port` | Порт игрового TCP. Нужны подготовленные файлы сцены и профиля протокола. |
-
-Для запуска только API и CDN уберите из второго примера всё начиная с `--game-port`.
-Каждому включённому сервису задайте свой порт или 0 для автоматического выбора.
-Все сервисы слушают локальный интерфейс. Раздача ресурсов обслуживает имя `localhost`.
-Например, файл `cdn/version.txt` доступен по адресу `http://localhost:8080/version.txt`.
-Храните базу и служебные файлы за пределами каталога ресурсов.
-
-Параметры после `--` получает [сервер мира](../experiments/local_world.py).
-Пока игровой код и [раздача ресурсов](../experiments/serve_resources.py) находятся
-в соседнем каталоге, для запуска нужна рабочая копия. Самостоятельная установка
-собранного wheel даёт интерфейс командной строки без этих модулей.
-
-## Проверки и сборка
+For all three listeners, provide your own [scene and protocol files](../experiments/README.md#локальный-сервер-global).
+Options after `--` go to the existing world server.
 
 ```sh
+uv run --locked pwm --database data.db --allow-registration --api-port 8060 --cdn-root ./cdn --cdn-port 8080 --game-port 3345 -- --game-scene scene.json --game-send-mask-file mask.bin
+```
+
+## Development
+
+```sh
+uv run --locked pytest tests/cdn
+uv run --locked pytest
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked pytest tests
-uv run --locked pytest
 uv build
 ```
 
-Первый запуск pytest проверяет команду и локальные сервисы. Второй включает также
-тесты из `../experiments`. Результаты сборки находятся в `dist/`.
+The first command runs CDN tests. The second runs the full suite across `tests/` and `../experiments/`.

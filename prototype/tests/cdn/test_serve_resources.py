@@ -1,16 +1,15 @@
 import http.client
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
-import unittest
 
-from serve_resources import ResourceServer
-
+import serve_resources
 
 HOST = "cdn.pwm.test"
 UPDATE = "/1799/res_zs/res/Android/ASTC/UpdateResPackage/ResVersion.txt"
 LIST = "/1799/conf/serverlist/Android_HW.txt"
-WORLD_LIST = Path(__file__).with_name("global-local-world-list.txt")
+WORLD_LIST = Path(serve_resources.__file__).with_name("global-local-world-list.txt")
 PUFFER = "/cn/PufResPackage/ResData/sub_ResData/common/fixture.data"
 VIDEO = "/1799/res_zs/skilleffectpreview/sample.mp4"
 
@@ -44,7 +43,7 @@ class ResourceServerTest(unittest.TestCase):
             ("/cn", root / "cn"),
         )
         files = ((LIST, WORLD_LIST), ("/empty", root / "empty.txt"))
-        self.server = ResourceServer(("127.0.0.1", 0), HOST, mounts, files)
+        self.server = serve_resources.ResourceServer(("127.0.0.1", 0), HOST, mounts, files)
         self.addCleanup(self.server.server_close)
         self.worker = Thread(target=self.server.serve_forever)
         self.worker.start()
@@ -84,20 +83,30 @@ class ResourceServerTest(unittest.TestCase):
         for line in body.decode("utf-8-sig").splitlines():
             if line.startswith("["):
                 section = line
-            elif line and not line.startswith("#") and section in (
-                "[openlanguage]", "[defaultlanguage]", "[languageconfig]",
+            elif (
+                line
+                and not line.startswith("#")
+                and section
+                in (
+                    "[openlanguage]",
+                    "[defaultlanguage]",
+                    "[languageconfig]",
+                )
             ):
                 languages.append((section, *line.split("\t")))
-        self.assertEqual(languages, [
-            ("[openlanguage]", "1"),
-            ("[defaultlanguage]", "EN", "167102", "167111"),
-            ("[languageconfig]", "CN", "167101", "167110"),
-            ("[languageconfig]", "GER", "167106", "167113"),
-            ("[languageconfig]", "FR", "167108", "167115"),
-            ("[languageconfig]", "ES", "167109", "167116"),
-            ("[languageconfig]", "PT", "167107", "167114"),
-            ("[languageconfig]", "KR", "167118", "167119"),
-        ])
+        self.assertEqual(
+            languages,
+            [
+                ("[openlanguage]", "1"),
+                ("[defaultlanguage]", "EN", "167102", "167111"),
+                ("[languageconfig]", "CN", "167101", "167110"),
+                ("[languageconfig]", "GER", "167106", "167113"),
+                ("[languageconfig]", "FR", "167108", "167115"),
+                ("[languageconfig]", "ES", "167109", "167116"),
+                ("[languageconfig]", "PT", "167107", "167114"),
+                ("[languageconfig]", "KR", "167118", "167119"),
+            ],
+        )
 
     def test_head_reports_full_size_and_get_uses_byte_ranges(self):
         status, headers, body = self.request("HEAD", VIDEO, headers={"Range": "bytes=3-5"})
@@ -126,7 +135,9 @@ class ResourceServerTest(unittest.TestCase):
         ):
             with self.subTest(requested=requested, validator=validator):
                 status, headers, body = self.request(
-                    "GET", VIDEO, headers={"Range": f"bytes={requested}", "If-Range": validator},
+                    "GET",
+                    VIDEO,
+                    headers={"Range": f"bytes={requested}", "If-Range": validator},
                 )
                 self.assertEqual((status, body), (200, b"0123456789"))
                 self.assertEqual(headers["Content-Length"], "10")

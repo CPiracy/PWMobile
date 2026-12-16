@@ -55,6 +55,7 @@ class ZoneReplay(unittest.TestCase):
         captures = Path(__file__).resolve().parents[1] / "research/screenshots"
         for scene, terrain, trace, steps, corrections in (
             (698, "fb_huanggujindi", "structure-1216/route.ndjson", 239, 18),
+            (698, "fb_huanggujindi", "structure-698-1216/route698.ndjson", 290, 0),
             (3505, "fb_hongmengjing", "structure-3505-1216/route3505.ndjson", 95, 0),
         ):
             with self.subTest(scene=scene):

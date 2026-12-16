@@ -2,8 +2,12 @@
 
 import re
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
+from pwm.db import recharges
+from pwm.db.recharges import TEST_RECHARGE_SCHEMA as TEST_RECHARGE_SCHEMA
+from pwm.db.recharges import WEEKLY_REWARD_SCHEMA as WEEKLY_REWARD_SCHEMA
+from pwm.db.recharges import create_test_recharge_schema as create_test_recharge_schema
+from pwm.db.roles import owns_role
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
 from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
 from pwm.game.global_world_time import world_week_start
@@ -17,31 +21,6 @@ CLAIM_WEEKLY_REWARD = 12869
 SYNC_WEEKLY_REWARD = 11476
 SYNC_ACCOUNT_RECHARGES = 10705
 SECONDS_PER_WEEK = 7 * 86_400
-TEST_RECHARGE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_test_recharges (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        order_id TEXT NOT NULL,
-        product TEXT NOT NULL,
-        amount INTEGER NOT NULL CHECK (amount > 0),
-        state TEXT NOT NULL CHECK (state IN ('pending', 'cancelled', 'confirmed')),
-        balance_after INTEGER CHECK (balance_after >= amount),
-        first_bonus INTEGER NOT NULL DEFAULT 0 CHECK (first_bonus >= 0),
-        balance_after_refund INTEGER CHECK (
-            balance_after_refund IS NULL OR (balance_after_refund >= 0 AND state = 'confirmed')
-        ),
-        confirmed_at REAL,
-        PRIMARY KEY (character_id, order_id),
-        CHECK ((state = 'confirmed') = (balance_after IS NOT NULL))
-    )
-"""
-WEEKLY_REWARD_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_test_recharge_weekly_claims (
-        account_id TEXT NOT NULL,
-        week_start INTEGER NOT NULL,
-        tab_id INTEGER NOT NULL CHECK (tab_id > 0),
-        PRIMARY KEY (account_id, week_start)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -77,27 +56,6 @@ def is_ordinary_recharge_request(payload, *, decoded=None):
         and positive_item_integer(values.get(2))
         and positive_item_integer(values.get(3))
     )
-
-
-def create_test_recharge_schema(database):
-    """Initialize checkout storage and preserve receipts from older profiles.
-
-    Args:
-        database: SQLite connection in the caller's schema transaction.
-    """
-    database.execute(TEST_RECHARGE_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_test_recharges)")}
-    if "first_bonus" not in columns:
-        database.execute("""
-            ALTER TABLE lab_test_recharges ADD COLUMN first_bonus INTEGER NOT NULL DEFAULT 0 CHECK (first_bonus >= 0)
-        """)
-    if "balance_after_refund" not in columns:
-        database.execute("""
-            ALTER TABLE lab_test_recharges ADD COLUMN balance_after_refund INTEGER
-                CHECK (balance_after_refund IS NULL OR (balance_after_refund >= 0 AND state = 'confirmed'))
-        """)
-    if "confirmed_at" not in columns:
-        database.execute("ALTER TABLE lab_test_recharges ADD COLUMN confirmed_at REAL")
 
 
 def parse_test_recharges(config, bag):
@@ -179,20 +137,7 @@ def weekly_snapshot(database, account_id, week):
     Returns:
         The claimed tab ID, total eligible credit, and current weekly credit.
     """
-    row = database.execute(
-        """
-        SELECT COALESCE((SELECT tab_id FROM lab_test_recharge_weekly_claims
-                         WHERE account_id = :account AND week_start = :week), 0),
-               MIN(COALESCE(SUM(MIN(amount, :limit)), 0), :limit),
-               MIN(COALESCE(SUM(MIN(amount, :limit)) FILTER (
-                   WHERE confirmed_at >= :week AND confirmed_at < :next_week
-               ), 0), :limit)
-        FROM lab_test_recharges AS order_row JOIN characters ON characters.id = order_row.character_id
-        WHERE characters.account_id = :account AND state = 'confirmed' AND balance_after_refund IS NULL
-    """,
-        {"account": account_id, "week": week, "next_week": week + SECONDS_PER_WEEK, "limit": MAX_ITEM_INTEGER},
-    )
-    return tuple(row.fetchone())
+    return recharges.weekly_snapshot(database, account_id, week, week + SECONDS_PER_WEEK, MAX_ITEM_INTEGER)
 
 
 def weekly_packet(snapshot):
@@ -234,14 +179,7 @@ def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload,
     slots = add_items(database, role_id, bag, bonus.item_id, bonus.quantity)
     if slots is None:
         return {}, (claimed, total, credit)
-    saved = database.execute(
-        """
-        INSERT INTO lab_test_recharge_weekly_claims (account_id, week_start, tab_id) VALUES (?, ?, ?)
-    """,
-        (account_id, week, bonus.tab_id),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save the test recharge weekly reward")
+    recharges.claim_week(database, account_id, week, bonus.tab_id)
     return slots, (bonus.tab_id, total, credit)
 
 
@@ -270,15 +208,7 @@ def refund_test_recharge(database, role_id, order, receipt, initial):
     balance = wallet_balance(database, role_id, BOUND_INGOTS, initial) - order["amount"] - order["first_bonus"]
     require(balance >= 0, "insufficient_test_recharge_balance")
     save_wallet_balance(database, role_id, BOUND_INGOTS, balance)
-    updated = database.execute(
-        """
-        UPDATE lab_test_recharges SET balance_after_refund = ?
-        WHERE character_id = ? AND order_id = ? AND state = 'confirmed' AND balance_after_refund IS NULL
-    """,
-        (balance, role_id, order["order_id"]),
-    )
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not save test recharge refund")
+    recharges.refund(database, role_id, order["order_id"], balance)
     return receipt | {"state": "refunded", "balance_after_refund": balance}, True
 
 
@@ -318,39 +248,13 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
     )
     if action == "start":
         require(isinstance(product, str) and IDENTIFIER.fullmatch(product), "invalid_test_recharge", 400)
-    require(
-        database.execute(
-            """
-        SELECT 1 FROM characters JOIN global_roles ON global_roles.character_id = characters.id
-        WHERE characters.id = ? AND account_id = ?
-    """,
-            (role_id, account_id),
-        ).fetchone()
-        is not None,
-        "character_not_found",
-        404,
-    )
-
-    order = database.execute(
-        """
-        SELECT order_id, product, amount, state, balance_after, first_bonus, balance_after_refund FROM lab_test_recharges
-        WHERE character_id = ? AND order_id = ?
-    """,
-        (role_id, order_id),
-    ).fetchone()
+    require(owns_role(database, account_id, role_id), "character_not_found", 404)
+    order = recharges.order(database, role_id, order_id)
     if order is None:
         require(action == "start", "test_recharge_not_found", 404)
         amount = catalog.products.get(product)
         require(amount is not None, "test_recharge_product_not_found", 404)
-        inserted = database.execute(
-            """
-            INSERT INTO lab_test_recharges (character_id, order_id, product, amount, state)
-            VALUES (?, ?, ?, ?, 'pending')
-        """,
-            (role_id, order_id, product, amount),
-        )
-        if inserted.rowcount != 1:
-            raise IntegrityError("Could not save test recharge order")
+        recharges.start(database, role_id, order_id, product, amount)
         return {"order_id": order_id, "product": product, "amount": amount, "state": "pending"}, False
 
     if action == "start":
@@ -374,17 +278,7 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
     balance = None
     first_bonus = 0
     if action == "confirm":
-        if (
-            catalog.first_bonus
-            and database.execute(
-                """
-            SELECT 1 FROM characters JOIN lab_test_recharges ON lab_test_recharges.character_id = characters.id
-            WHERE characters.account_id = ? AND lab_test_recharges.state = 'confirmed' LIMIT 1
-        """,
-                (account_id,),
-            ).fetchone()
-            is None
-        ):
+        if catalog.first_bonus and not recharges.has_confirmed(database, account_id):
             first_bonus = catalog.first_bonus
         balance = wallet_balance(database, role_id, BOUND_INGOTS, initial) + order["amount"] + first_bonus
         require(balance <= MAX_BALANCE, "wallet_balance_limit")
@@ -392,14 +286,6 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
         receipt["balance_after"] = balance
         if first_bonus:
             receipt["first_bonus"] = first_bonus
-    updated = database.execute(
-        """
-        UPDATE lab_test_recharges SET state = ?, balance_after = ?, first_bonus = ?, confirmed_at = ?
-        WHERE character_id = ? AND order_id = ? AND state = 'pending'
-    """,
-        (state, balance, first_bonus, now if state == "confirmed" else None, role_id, order_id),
-    )
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not finalize test recharge order")
+    recharges.finalize(database, role_id, order_id, state, balance, first_bonus, now if state == "confirmed" else None)
     receipt["state"] = state
     return receipt, balance is not None

@@ -1,27 +1,11 @@
 """Persist one authored gem socket on an equipment GUID."""
 
-from sqlite3 import IntegrityError
-
+from pwm.db import gem_sockets
+from pwm.db.gem_sockets import ROLE_SCHEMA as ROLE_SCHEMA
+from pwm.db.gem_sockets import SCHEMA as SCHEMA
 from pwm.game.global_inventory import MAX_BAG_GUID, consume_item_stack, owned_bag_stack
 from pwm.game.local_rules import require
 from pwm.protocol.catalog import command_type, unsigned_arguments
-
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_item_gem_sockets (
-        guid INTEGER PRIMARY KEY CHECK (guid > 0),
-        item_id INTEGER NOT NULL CHECK (item_id > 0),
-        gem_item_id INTEGER NOT NULL CHECK (gem_item_id > 0),
-        gem_guid INTEGER NOT NULL CHECK (gem_guid > 0)
-    )
-"""
-
-ROLE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_role_gem_slots (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        gem_item_id INTEGER NOT NULL CHECK (gem_item_id > 0),
-        gem_guid INTEGER NOT NULL CHECK (gem_guid > 0)
-    )
-"""
 
 OPERATE_GEM = 10163
 SYNC_GEM_SLOTS = 10356
@@ -60,10 +44,10 @@ def role_gem_slots(database, role_id):
     Returns:
         The slot list containing the saved stone ID or -1 in each empty slot.
     """
-    row = database.execute("SELECT gem_item_id FROM lab_role_gem_slots WHERE character_id = ?", (role_id,)).fetchone()
+    gem = gem_sockets.role_gem(database, role_id)
     slots = command_type(SYNC_GEM_SLOTS)()
     for slot in range(GEM_SLOT_COUNT):
-        slots.f1.add(f1=slot, f2=row[0] if row and slot == WEAPON_GEM_SLOT else -1)
+        slots.f1.add(f1=slot, f2=gem if gem and slot == WEAPON_GEM_SLOT else -1)
     return slots.SerializeToString()
 
 
@@ -85,31 +69,15 @@ def inlay_role_gem(database, role, rule, gem_guid):
     if role["profession"] != BLADEMASTER or role["level"] < rule.min_level:
         return {}
     role_id = role["id"]
-    if (
-        database.execute("SELECT 1 FROM lab_role_gem_slots WHERE character_id = ?", (role_id,)).fetchone()
-        or not database.execute(
-            """
-                SELECT 1 FROM global_equipment
-                WHERE character_id = ? AND slot = 0 AND item_id = ? AND bound = 1
-            """,
-            (role_id, rule.item_id),
-        ).fetchone()
+    if gem_sockets.role_gem(database, role_id) is not None or not gem_sockets.wears_item(
+        database, role_id, rule.item_id, WEAPON_GEM_SLOT
     ):
         return {}
     source = owned_bag_stack(database, role_id, gem_guid)
     if source is None or not source[1].bound or source[1].item_id != rule.gem_id:
         return {}
     changes = consume_item_stack(database, role_id, *source, 1)
-    if (
-        database.execute(
-            """
-        INSERT INTO lab_role_gem_slots (character_id, gem_item_id, gem_guid) VALUES (?, ?, ?)
-    """,
-            (role_id, rule.gem_id, gem_guid),
-        ).rowcount
-        != 1
-    ):
-        raise IntegrityError("Could not save the role gem slot")
+    gem_sockets.attach_to_role(database, role_id, rule.gem_id, gem_guid)
     return changes
 
 
@@ -134,23 +102,9 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot,
         local_rules.RuleError: The item or installation order is incompatible.
         IntegrityError: A required inventory or socket write was suppressed.
     """
-    target = database.execute(
-        """
-        SELECT slot AS equipped_slot FROM global_equipment
-        WHERE character_id = :role AND guid = :guid AND item_id = :item AND bound = 1 AND quantity = 1
-        UNION ALL
-        SELECT NULL FROM global_bag
-        WHERE character_id = :role AND guid = :guid AND item_id = :item AND bound = 1 AND quantity = 1
-    """,
-        {"role": role_id, "guid": guid, "item": rule.item_id},
-    ).fetchone()
+    target = gem_sockets.target(database, role_id, guid, rule.item_id)
     require(target is not None, "gem_socket_item_unavailable", 404)
-    saved = database.execute(
-        """
-        SELECT gem_item_id, gem_guid FROM lab_item_gem_sockets WHERE guid = ? AND item_id = ?
-    """,
-        (guid, rule.item_id),
-    ).fetchone()
+    saved = gem_sockets.item_gem(database, guid, rule.item_id)
     state = {"guid": guid, "item_id": rule.item_id, "gem_item_id": saved["gem_item_id"] if saved else None}
     if gem_guid is None:
         return state, {}
@@ -164,16 +118,7 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot,
     require(source is not None and source[1].bound and source[1].item_id == rule.gem_id, "gem_socket_gem_unavailable")
     slot, stack = source
     changes = consume_item_stack(database, role_id, slot, stack, 1)
-    if (
-        database.execute(
-            """
-        INSERT INTO lab_item_gem_sockets (guid, item_id, gem_item_id, gem_guid) VALUES (?, ?, ?, ?)
-    """,
-            (guid, rule.item_id, rule.gem_id, gem_guid),
-        ).rowcount
-        != 1
-    ):
-        raise IntegrityError("Could not save gem socket")
+    gem_sockets.attach_to_item(database, guid, rule.item_id, rule.gem_id, gem_guid)
     return state | {"gem_item_id": rule.gem_id}, changes
 
 
@@ -188,27 +133,4 @@ def has_worn_gem(database, role_id, rule, *, equipment_slot):
     Returns:
         Whether a matching installed gem is worn.
     """
-    if rule.native_role_slot:
-        return (
-            database.execute(
-                """
-            SELECT 1 FROM global_equipment AS equipment
-            JOIN lab_role_gem_slots AS socket USING (character_id)
-            WHERE equipment.character_id = ? AND equipment.item_id = ? AND equipment.bound = 1
-                  AND equipment.slot = ? AND socket.gem_item_id = ?
-        """,
-                (role_id, rule.item_id, equipment_slot, rule.gem_id),
-            ).fetchone()
-            is not None
-        )
-    worn = database.execute(
-        """
-        SELECT 1
-        FROM global_equipment AS equipment
-        JOIN lab_item_gem_sockets AS socket USING (guid, item_id)
-        WHERE equipment.character_id = ? AND equipment.item_id = ? AND equipment.bound = 1
-              AND equipment.slot = ? AND socket.gem_item_id = ?
-    """,
-        (role_id, rule.item_id, equipment_slot, rule.gem_id),
-    ).fetchone()
-    return worn is not None
+    return gem_sockets.has_worn_gem(database, role_id, rule, equipment_slot)

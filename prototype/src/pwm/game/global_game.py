@@ -6246,7 +6246,8 @@ class GameHandler(BaseRequestHandler):
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:
                 return
-            result = exchange.buy(database, role, self.server.bag, *arguments, day)
+            grant = self.item_delivery("purchase", "Exchange")
+            result = exchange.buy(database, role, self.server.bag, *arguments, day, grant=grant)
         if result is not None:
             trade, purchased = result
             record(
@@ -6261,6 +6262,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet({trade.currency: trade.balance})
             self.reply(EXCHANGE_COUNT, exchange_count_message(arguments[0], purchased))
             self.exchange_day = day
+            if grant.letters:
+                self.sync_deliveries(grant.letters, grant.now)
 
     def exchange_coins(self, payload):
         """Answer an exchange request and publish the committed wallet balances.
@@ -12725,7 +12728,7 @@ class GlobalGameServer(ThreadingTCPServer):
         grants = {
             "event": self.festivals,
             "craft": self.craft or self.item_combine or self.decomposition,
-            "purchase": self.shop or self.limit_shop or self.common_limit_shop,
+            "purchase": self.shop or self.limit_shop or self.common_limit_shop or self.exchange,
         }
         item_mail = any(
             enabled and world.settings.economy.delivery.get(key, "bag") != "bag" for key, enabled in grants.items()

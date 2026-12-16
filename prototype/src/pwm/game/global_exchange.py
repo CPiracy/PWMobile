@@ -1,8 +1,9 @@
 """Daily settlement for static reward exchanges."""
 
 from dataclasses import dataclass
-from sqlite3 import Error, IntegrityError
 
+from pwm.db import exchange
+from pwm.db.exchange import EXCHANGE_SCHEMA as EXCHANGE_SCHEMA
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import (
     BOUNTY_ORDERS,
@@ -20,39 +21,11 @@ from pwm.protocol.global_wire import integer
 EXCHANGE_COUNT = 12204
 HERO_OFFER = 1
 STONE_OFFERS = {8: (2, HONOR_COIN, 2000), 102: (4, BOUNTY_ORDERS, 2033)}
-EXCHANGE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_exchange_counts (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        day INTEGER NOT NULL,
-        offer_id INTEGER NOT NULL,
-        purchased INTEGER NOT NULL CHECK (purchased > 0),
-        PRIMARY KEY (character_id, day, offer_id)
-    )
-"""
 
 
 def create_exchange_schema(database):
     """Preserve pre-existing Hero purchases when adding independent offer counters."""
-    database.execute(EXCHANGE_SCHEMA)
-    if "offer_id" in {row[1] for row in database.execute("PRAGMA table_info(global_exchange_counts)")}:
-        return
-    database.execute("SAVEPOINT migrate_exchange")
-    try:
-        database.execute("ALTER TABLE global_exchange_counts RENAME TO global_hero_counts")
-        database.execute(EXCHANGE_SCHEMA)
-        database.execute(
-            """
-            INSERT INTO global_exchange_counts (character_id, day, offer_id, purchased)
-            SELECT character_id, day, ?, purchased FROM global_hero_counts
-        """,
-            (HERO_OFFER,),
-        )
-        database.execute("DROP TABLE global_hero_counts")
-    except Error:
-        database.execute("ROLLBACK TO migrate_exchange")
-        raise
-    finally:
-        database.execute("RELEASE migrate_exchange")
+    exchange.initialize(database, HERO_OFFER)
 
 
 @dataclass(frozen=True)
@@ -76,15 +49,10 @@ class DailyExchange:
         return world_day(now, hour_utc=self.day_start_hour_utc)
 
     def purchased(self, database, role_id, day, offer_id):
-        saved = database.execute(
-            """
-            SELECT purchased FROM global_exchange_counts WHERE character_id = ? AND day = ? AND offer_id = ?
-        """,
-            (role_id, day, offer_id),
-        ).fetchone()
-        return saved[0] if saved else 0
+        """Read the consumed daily exchange allowance."""
+        return exchange.purchased(database, role_id, day, offer_id)
 
-    def buy(self, database, role, bag, offer_id, count, day):
+    def buy(self, database, role, bag, offer_id, count, day, *, grant=add_items):
         """Settle a purchase within the caller's write transaction.
 
         Args:
@@ -94,6 +62,7 @@ class DailyExchange:
             offer_id: Client's exchange offer identifier.
             count: Number of items requested.
             day: Purchase period calculated by the exchange.
+            grant: Deliver the order with the offer's explicit binding.
 
         Returns:
             The trade and new daily count, or None if the purchase is ineligible.
@@ -110,19 +79,11 @@ class DailyExchange:
         balance = wallet_balance(database, role_id, offer.currency, initial) - offer.price * count
         if purchased > offer.daily_limit or balance < 0:
             return None
-        slots = add_items(database, role_id, bag, offer.item_id, count, bound=offer.bound)
+        slots = grant(database, role_id, bag, offer.item_id, count, bound=offer.bound)
         if slots is None:
             return None
         save_wallet_balance(database, role_id, offer.currency, balance)
-        saved = database.execute(
-            """
-            INSERT INTO global_exchange_counts (character_id, day, offer_id, purchased) VALUES (?, ?, ?, ?)
-            ON CONFLICT (character_id, day, offer_id) DO UPDATE SET purchased = excluded.purchased
-        """,
-            (role_id, day, offer_id, purchased),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save the daily exchange count")
+        exchange.save_count(database, role_id, day, offer_id, purchased)
         return Trade(slots, offer.currency, balance), purchased
 
 

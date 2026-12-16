@@ -9,7 +9,7 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 from google.protobuf.unknown_fields import UnknownFieldSet
 
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.integrity import field_occurrences
 
 
 def _catalog():
@@ -74,13 +74,13 @@ def _matches_fields(decoded, payload):
     if canonical == payload:
         return True
     try:
-        actual = sorted(scalar_fields(payload), key=itemgetter(0))
-        expected = sorted(scalar_fields(canonical), key=itemgetter(0))
+        actual = sorted(field_occurrences(payload), key=itemgetter(0))
+        expected = sorted(field_occurrences(canonical), key=itemgetter(0))
         if len(actual) != len(expected):
             return False
         occurrences = Counter()
-        for (tag, received), (number, value) in zip(actual, expected, strict=True):
-            if tag != number:
+        for (tag, wire, received), (number, kind, value) in zip(actual, expected, strict=True):
+            if tag != number or wire != kind:
                 return False
             if received != value:
                 field = decoded.DESCRIPTOR.fields_by_number[tag]

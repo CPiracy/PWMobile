@@ -2,7 +2,7 @@
 
 from google.protobuf.message import DecodeError
 
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.integrity import field_occurrences
 from pwm.protocol.messages import message_type
 
 LocalGameLogin = message_type("LocalGameLogin")
@@ -39,10 +39,10 @@ def role_request(payload):
             raise ValueError("Missing role attributes")
         if len(request.nie_ren_value) > 4096:
             raise ValueError("Invalid role appearance")
-        for number, value in scalar_fields(payload):
-            if 2 <= number <= 6 and (type(value) is not int or 2**31 <= value < 2**64 - 2**31):
+        for number, wire, value in field_occurrences(payload):
+            if 2 <= number <= 6 and (wire != 0 or 2**31 <= value < 2**64 - 2**31):
                 raise ValueError("Invalid role attribute")
-            if number == 7 and (type(value) is not int or value >= 2**32):
+            if number == 7 and (wire != 0 or value >= 2**32):
                 raise ValueError("Invalid role appearance")
     except (DecodeError, IndexError, UnicodeError) as error:
         raise ValueError("Malformed role creation request") from error

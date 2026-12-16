@@ -5,7 +5,7 @@ from importlib.resources import files
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.integrity import field_occurrences
 
 DESCRIPTORS = files(__package__).joinpath("global_17990.pb").read_bytes()
 _POOL = descriptor_pool.DescriptorPool()
@@ -46,9 +46,7 @@ def varint_request(cls, payload):
         canonical = request.SerializeToString()
         if canonical == payload:
             return request
-        types = {field.number: 0 for field in cls.DESCRIPTOR.fields}
-        fields = sorted(scalar_fields(payload, wire_types=types))
-        if fields == sorted(scalar_fields(canonical)):
+        if sorted(field_occurrences(payload)) == sorted(field_occurrences(canonical)):
             return request
     except (DecodeError, IndexError, ValueError):
         return None

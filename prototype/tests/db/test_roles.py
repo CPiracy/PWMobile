@@ -1,11 +1,13 @@
 """Compare mapped Global role data to existing transaction-local reads."""
 
+import sqlite3
 from contextlib import closing
 
 import pytest
 import test_global_game as fixture
 
 from pwm.api.local_world import LocalWorldServer
+from pwm.db import roles
 from pwm.db.roles import list_roles
 from pwm.game.global_game import GlobalGameServer, Scene
 
@@ -37,3 +39,31 @@ def test_role_projection(tmp_path, stats):
         assert game.roles("local") == expected
         assert game.role("local", expected[1]["id"]) == expected[1]
         assert game.role("second", expected[0]["id"]) is None
+
+
+def test_position_and_stats_require_the_original_owner_and_share_the_transaction(tmp_path):
+    """Reject cross-account movement and roll back a skipped resource update."""
+    with (
+        LocalWorldServer(tmp_path / "roles.db", port=0, accounts=fixture.ACCOUNTS) as world,
+        GlobalGameServer(
+            world, 0, Scene(11, fixture.SPAWN), send_mask=fixture.SERVER_MASK, starting_stats=fixture.LAB_STARTING_STATS
+        ) as game,
+    ):
+        game.create_role("local", "First", {2: 0, 3: 1, 6: -1}, [])
+        (before,) = game.roles("local")
+        role_id = before["id"]
+        destination = Scene(18, (7, 8, 9))
+        with world.transaction(write=True) as db:
+            assert not roles.update_role_position(db, "second", role_id, (7, 8, 9), destination, None)
+            assert roles.levels(db, [role_id, role_id + 1]) == {role_id: 1}
+            assert roles.in_scene(db, role_id, 11)
+        assert game.roles("local") == [before]
+        with closing(world.connect()) as db:
+            db.execute(
+                "CREATE TRIGGER skip_hp BEFORE UPDATE OF hp ON global_role_stats BEGIN SELECT RAISE(IGNORE); END"
+            )
+        with pytest.raises(sqlite3.IntegrityError), world.transaction(write=True) as db:
+            assert roles.update_role_position(db, "local", role_id, (7, 8, 9), destination, None)
+            assert roles.in_scene(db, role_id, 18)
+            roles.save_stats(db, role_id, hp=1, mp=4)
+        assert game.roles("local") == [before]

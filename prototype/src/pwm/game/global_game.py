@@ -22,6 +22,7 @@ from google.protobuf.message import Message
 
 from pwm.config.craft import complete_craft
 from pwm.db import friends as friend_store
+from pwm.db import roles as role_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
@@ -2920,15 +2921,7 @@ class GameHandler(BaseRequestHandler):
             if newcomers:
                 with self.server.world.transaction() as database:
                     memberships = {role_id: local_party.party_for(database, role_id) for role_id in newcomers}
-                    placeholders = ", ".join("?" for _ in newcomers)
-                    levels = dict(
-                        database.execute(
-                            f"""
-                        SELECT character_id, level FROM global_role_stats WHERE character_id IN ({placeholders})
-                    """,
-                            newcomers,
-                        )
-                    )
+                    levels = role_store.levels(database, newcomers)
                 for role_id in newcomers:
                     player, peer = peers[role_id]
                     with self.server.connections_lock, self.scene_update_condition:
@@ -5229,7 +5222,7 @@ class GameHandler(BaseRequestHandler):
         remaining = balance - upgrade.silver_cost
         save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
         if upgrade.spirit_cost:
-            self.server.save_pill_balance(database, self.role_id, "skill_soul", spirit)
+            role_store.save_pill_balance(database, self.role_id, "skill_soul", spirit)
         save_practice_skill_rank(database, self.role_id, skill)
         attributes = {1: self.role_id, WALLET_FIELDS[SILVER_COIN]: remaining}
         if upgrade.spirit_cost:
@@ -5557,17 +5550,7 @@ class GameHandler(BaseRequestHandler):
                         return
                     roster = local_round.ball_roster(database, row)
                     ids = [role_id for role_id, _, _ in roster]
-                    roles = {
-                        role["id"]: role
-                        for role in database.execute(
-                            f"""
-                        SELECT c.id, c.name, g.sex, g.profession
-                        FROM characters AS c JOIN global_roles AS g ON g.character_id = c.id
-                        WHERE c.id IN ({",".join("?" for _ in ids)})
-                    """,
-                            ids,
-                        )
-                    }
+                    roles = role_store.participants(database, ids)
             except (RuleError, sqlite3.Error):
                 return
             if len(roles) != len(roster):
@@ -5871,14 +5854,7 @@ class GameHandler(BaseRequestHandler):
                 remaining = balance - vendor.recovery_silver
                 save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
                 recovered = dict(role, hp=max(role["hp"], role["max_hp"]), mp=max(role["mp"], role["max_mp"]))
-                saved = database.execute(
-                    """
-                    UPDATE global_role_stats SET hp = :hp, mp = :mp WHERE character_id = :id
-                """,
-                    recovered,
-                )
-                if saved.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not save NPC recovery resources")
+                role_store.save_stats(database, self.role_id, hp=recovered["hp"], mp=recovered["mp"])
         except sqlite3.IntegrityError:
             return
         self.publish_wallet({SILVER_COIN: remaining})
@@ -7096,10 +7072,8 @@ class GameHandler(BaseRequestHandler):
         if rule is None or not rule.native_wire:
             return {}
         with nullcontext(database) if database is not None else self.server.world.transaction() as reader:
-            role = reader.execute(
-                "SELECT level FROM global_role_stats WHERE character_id = ?", (self.role_id,)
-            ).fetchone()
-            return rule.wire_items(reader, self.role_id, stacks, level=role[0] if role else 1)
+            level = role_store.level(reader, self.role_id)
+            return rule.wire_items(reader, self.role_id, stacks, level=level if level is not None else 1)
 
     def publish_bag_slots(self, slots, *, kitbag=False, refinement_levels=None, recipient_id=None, fate_items=None):
         """Send changed slots from the selected role's backpack or Knapsack.
@@ -7764,14 +7738,8 @@ class GameHandler(BaseRequestHandler):
             selected: New preset for the active role, or None when restoring it.
         """
         with self.server.world.transaction(write=selected is not None) as database:
-            if (
-                self.server.fate_min_level is not None
-                and database.execute(
-                    "SELECT 1 FROM global_role_stats WHERE character_id = ? AND level >= ?",
-                    (self.role_id, self.server.fate_min_level),
-                ).fetchone()
-                is None
-            ):
+            minimum = self.server.fate_min_level
+            if minimum is not None and ((level := role_store.level(database, self.role_id)) is None or level < minimum):
                 return
             snapshot = global_fate_presets.snapshot(database, self.role_id, selected=selected)
         self.reply(global_fate_presets.SYNC_FATE, snapshot)
@@ -8717,7 +8685,7 @@ class GameHandler(BaseRequestHandler):
         if contribution is not None:
             save_craft_contribution(database, role["id"], contribution)
         for resource, amount in result.pills.items():
-            self.server.save_pill_balance(database, role["id"], resource, amount)
+            role_store.save_pill_balance(database, role["id"], resource, amount)
         result.contribution = contribution
 
     def merge_bag_item(self, payload):
@@ -10872,7 +10840,7 @@ class GameHandler(BaseRequestHandler):
                     and place_home_furniture(edit, guid, owner, layout, grid_origin, owned, decoded=decoded)
                 )
                 if edit is None or placed:
-                    owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner,)).fetchone()
+                    owner_name = character_name(database, owner)
                     stats = (
                         workshop_home_stats(layout, profile.home_stats) if profile.home_workshop else profile.home_stats
                     )
@@ -10884,7 +10852,7 @@ class GameHandler(BaseRequestHandler):
                         grid_origin,
                         profile.home_function_upgrade,
                         stats,
-                        master_name=owner_name[0] if owner_name else None,
+                        master_name=owner_name,
                     )
                 else:
                     message = SCENE_BUILDING_UPDATE
@@ -10925,7 +10893,7 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction(write=True) as database:
                 if personal_home(database, owner) != home_guid:
                     return
-                owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner,)).fetchone()
+                owner_name = character_name(database, owner)
                 layout = local_campaign.load(database, owner, int(self.server.world.clock()))
                 layout.require_plot_access(owner, owner)
                 completed = layout.data.setdefault("home_function_upgrades", [])
@@ -10945,7 +10913,7 @@ class GameHandler(BaseRequestHandler):
                     profile.home_layout_origin,
                     upgrade,
                     stats,
-                    master_name=owner_name[0] if owner_name else None,
+                    master_name=owner_name,
                 )
                 owned = home_furniture_counts(layout, profile.home_furniture_id, profile.home_workshop)
                 ownership = home_furniture_ownership(owned)
@@ -11225,7 +11193,7 @@ class GameHandler(BaseRequestHandler):
                 ):
                     return
                 if (
-                    update_role_position(
+                    role_store.update_role_position(
                         database, self.account.id, role_id, portal.destination, scene, scene.ground_profile
                     )
                     != 1
@@ -12200,30 +12168,6 @@ def save_cuju_entry(database, role_id, round_id, lobby_class):
         raise sqlite3.IntegrityError("Could not save Cuju entry")
 
 
-def update_role_position(database, account_id, role_id, position, scene, ground_profile):
-    """Save the position and instance of a character owned by the account.
-
-    Args:
-        database: Connection in the transaction storing the destination.
-        account_id: Account expected to own the character.
-        role_id: Character whose position is being saved.
-        position: Validated world coordinates.
-        scene: Scene supplying its class and instance identifiers.
-        ground_profile: Identifier for the ground used to validate the position.
-
-    Returns:
-        Number of role rows updated.
-    """
-    return database.execute(
-        """
-        UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?, scene_class = ?, scene_instance = ?
-        WHERE character_id = ?
-            AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
-    """,
-        (*position, ground_profile, scene.class_id, scene.instance, role_id, role_id, account_id),
-    ).rowcount
-
-
 def grow_role(role, rule, *, restore=False):
     needed, increases = rule
     if role["experience"] < needed:
@@ -12235,29 +12179,6 @@ def grow_role(role, rule, *, restore=False):
     if restore and role["hp"] > 0:
         updated.update(hp=updated["max_hp"], mp=updated["max_mp"])
     return updated
-
-
-def save_role_progression(database, role):
-    """Persist the level and base attributes of an existing role.
-
-    Args:
-        database: SQLite connection in the caller's write transaction.
-        role: The updated role fields, including its identifier.
-
-    Raises:
-        sqlite3.IntegrityError: The role's progression row was not updated.
-    """
-    saved = database.execute(
-        """
-        UPDATE global_role_stats SET level = :level, experience = :experience, hp = :hp, mp = :mp,
-            max_hp = :max_hp, max_mp = :max_mp, strength = :strength, dexterity = :dexterity,
-            vitality = :vitality, magic = :magic
-        WHERE character_id = :id
-    """,
-        role,
-    )
-    if saved.rowcount != 1:
-        raise sqlite3.IntegrityError("Could not save role progression")
 
 
 def pack_view(capacity, slots):
@@ -13763,9 +13684,9 @@ class GlobalGameServer(ThreadingTCPServer):
     def notify_market_seller(self, mail, now):
         """Publish a committed payout after releasing the buyer's account lock."""
         with self.world.transaction() as database:
-            account_id = database.execute("SELECT account_id FROM characters WHERE id = ?", (mail.role_id,)).fetchone()[
-                0
-            ]
+            account_id = role_store.account_for_role(database, mail.role_id)
+            if account_id is None:
+                return
         account = self.world.account_for_session(account_id)
         if account is not None:
             with account.lock:
@@ -13780,18 +13701,7 @@ class GlobalGameServer(ThreadingTCPServer):
         stats = self.starting_stats.get((profession, sex))
         if stats is None:
             return
-        database.execute(
-            """
-            INSERT INTO global_role_stats (
-                character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
-            )
-            SELECT character_id, 1, :hp, :max_hp, :max_mp, :max_mp, 0, :strength, :dexterity, :vitality, :magic
-            FROM global_roles
-            WHERE profession = :profession AND sex = :sex AND (:role_id IS NULL OR character_id = :role_id)
-            ON CONFLICT (character_id) DO NOTHING
-        """,
-            dict(stats, profession=profession, sex=sex, role_id=role_id),
-        )
+        role_store.initialize_stats(database, profession, sex, stats, role_id)
 
     def update_duel(self, handler, message, payload):
         if (argument := global_duels.duel_argument(message, payload)) is None:
@@ -16038,12 +15948,7 @@ class GlobalGameServer(ThreadingTCPServer):
             changed_role = None
             if cost or remaining_hp != role["hp"]:
                 role = changed_role = dict(role, hp=remaining_hp, mp=role["mp"] - cost)
-                saved = database.execute(
-                    "UPDATE global_role_stats SET hp = ?, mp = ? WHERE character_id = ?",
-                    (role["hp"], role["mp"], role_id),
-                )
-                if saved.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not save the role's combat resources")
+                role_store.save_stats(database, role_id, hp=role["hp"], mp=role["mp"])
             peer_awards = []
             amount = sum(
                 self.combat_targets[scene.class_id, actor.server_id].experience
@@ -16309,7 +16214,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 state = database.execute("DELETE FROM global_practice_flights WHERE character_id = ?", (role_id,))
             if (
                 state.rowcount != 1
-                or update_role_position(
+                or role_store.update_role_position(
                     database,
                     account_id,
                     role_id,
@@ -16355,14 +16260,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if balance < 0:
                     return None
                 save_wallet_balance(database, role_id, SILVER_COIN, balance)
-            saved = database.execute(
-                """
-                UPDATE global_role_stats SET hp = max_hp, mp = max_mp WHERE character_id = ? AND hp = 0
-            """,
-                (role_id,),
-            )
-            if saved.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not save practice recovery resources")
+            role_store.revive(database, role_id)
             restored = dict(role, hp=role["max_hp"], mp=role["max_mp"])
             if onsite:
                 return restored | {"revival_silver": balance}
@@ -16503,13 +16401,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     admission is None
                     or admission.scene_class != scene.class_id
                     or scene.class_id in self.practice_battle_conflicts
-                    or database.execute(
-                        """
-                            SELECT 1 FROM global_roles WHERE character_id = ? AND scene_class = ?
-                        """,
-                        (role["id"], practice_lobby.class_id),
-                    ).fetchone()
-                    is None
+                    or not role_store.in_scene(database, role["id"], practice_lobby.class_id)
                     or not admission.allows_new_entry(
                         database, role["id"], scene, self.world.clock(), seasons=self.world.round_seasons
                     )
@@ -16575,7 +16467,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     (role["id"], role["scene_class"]),
                 )
             if position is not None:
-                updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
+                updated = role_store.update_role_position(
+                    database, account_id, role["id"], position, scene, scene.ground_profile
+                )
                 if updated != 1:
                     raise sqlite3.IntegrityError("Could not save scene position")
             if clear_flight:
@@ -17627,14 +17521,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 break
             updated = advanced
         if updated["level"] != role["level"]:
-            save_role_progression(database, updated)
+            role_store.save_role_progression(database, updated)
         else:
-            saved = database.execute(
-                "UPDATE global_role_stats SET experience = ? WHERE character_id = ?",
-                (experience, role["id"]),
-            )
-            if saved.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not save role experience")
+            role_store.save_stats(database, role["id"], experience=experience)
         return updated
 
     def save_copy_position(self, database, account_id, role, scene, *, position=None):
@@ -17654,7 +17543,9 @@ class GlobalGameServer(ThreadingTCPServer):
             sqlite3.Error: The scene or mount update could not be committed.
         """
         position = position or scene.spawn
-        updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
+        updated = role_store.update_role_position(
+            database, account_id, role["id"], position, scene, scene.ground_profile
+        )
         if updated != 1:
             raise sqlite3.IntegrityError("Could not save scene position")
         self.restore_mount(database, role, scene)
@@ -17926,7 +17817,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             updated = grow_role(role, self.progression[role["level"]])
             if updated is not None:
-                save_role_progression(database, updated)
+                role_store.save_role_progression(database, updated)
             return updated
 
     def grant_experience(self, account_id, role_id, amount):
@@ -18414,14 +18305,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if capacity is None:
             raise RuleError("guild_storage_unavailable" if guild else "account_storage_unavailable", 404)
         with self.world.transaction(write=transfer is not None or (guild and self.test_guild_auction)) as database:
-            owned_role = database.execute(
-                """
-                SELECT 1 FROM global_roles JOIN characters ON characters.id = global_roles.character_id
-                WHERE characters.id = ? AND account_id = ?
-            """,
-                (role_id, account.id),
-            ).fetchone()
-            if owned_role is None:
+            if not role_store.owns_role(database, account.id, role_id):
                 raise RuleError("character_not_found", 404)
             guild_id = None
             if guild:
@@ -18638,16 +18522,6 @@ class GlobalGameServer(ThreadingTCPServer):
         except sqlite3.Error:
             return None
 
-    @staticmethod
-    def save_pill_balance(database, role_id, resource, amount):
-        """Require one durable balance update within the item or skill transaction."""
-        statements = {
-            "skill_soul": "UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
-            "divinity": "UPDATE global_roles SET divinity = ? WHERE character_id = ?",
-        }
-        if database.execute(statements[resource], (amount, role_id)).rowcount != 1:
-            raise sqlite3.IntegrityError("Could not save pill balance")
-
     def item_credit(self, database, role, item):
         """Resolve the same balance credit for manual use and automatic sorting."""
         if (
@@ -18833,7 +18707,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if amount > PILL_LIMITS[resource]:
                     return None
                 slots = consume_item_stack(database, role_id, slot, stack, count)
-                self.save_pill_balance(database, role_id, resource, amount)
+                role_store.save_pill_balance(database, role_id, resource, amount)
                 return dict(role, **{resource: amount}), slots, item, {}
             if credit is not None:
                 currency, amount = credit
@@ -18861,9 +18735,7 @@ class GlobalGameServer(ThreadingTCPServer):
             elif resource == "contribution":
                 save_craft_contribution(database, role_id, value)
             else:
-                database.execute(
-                    f"UPDATE global_role_stats SET {resource} = ? WHERE character_id = ?", (value, role_id)
-                )
+                role_store.save_stats(database, role_id, **{resource: value})
             return dict(role, **{resource: value}), slots, item, {}
 
     def starting_missions(self, profession):
@@ -18977,7 +18849,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     passage = events[phase].closed_passage
                     if passage is not None and passage.blocks_move(move_from, position):
                         return None
-            updated = update_role_position(database, account_id, role_id, position, scene, ground_profile)
+            updated = role_store.update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if updated != 1:
                 raise sqlite3.IntegrityError("Could not save role position")
             if crossed_maze_checkpoint:

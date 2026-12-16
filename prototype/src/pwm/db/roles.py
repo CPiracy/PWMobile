@@ -1,12 +1,13 @@
-"""Read the Global role selection screen from one account-scoped statement."""
+"""Manage account-scoped Global roles, saved positions and progression."""
 
 import sqlite3
 
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, insert, literal, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import execute
+from pwm.db.query import change_one, execute, named
 
 
 class Role(Base):
@@ -155,3 +156,105 @@ def owns_role(database, account_id, role_id):
         .where(Character.id == role_id, Character.account_id == account_id)
     )
     return execute(database, query).fetchone() is not None
+
+
+def initialize_stats(database, profession, sex, stats, role_id=None):
+    """Populate only missing progression rows without overwriting a returning player."""
+    characters = select(
+        Role.character_id,
+        literal(1),
+        literal(stats["hp"]),
+        literal(stats["max_hp"]),
+        literal(stats["max_mp"]),
+        literal(stats["max_mp"]),
+        literal(0),
+        *(literal(stats[stat]) for stat in ("strength", "dexterity", "vitality", "magic")),
+    ).where(Role.profession == profession, Role.sex == sex)
+    if role_id is not None:
+        characters = characters.where(Role.character_id == role_id)
+    statement = sqlite_insert(Stats.__table__).from_select(
+        (
+            "character_id",
+            "level",
+            "hp",
+            "max_hp",
+            "mp",
+            "max_mp",
+            "experience",
+            "strength",
+            "dexterity",
+            "vitality",
+            "magic",
+        ),
+        characters,
+    )
+    execute(database, statement.on_conflict_do_nothing(index_elements=[Stats.character_id]))
+
+
+def levels(database, role_ids):
+    """Read the recorded levels for a group of entering players."""
+    query = select(Stats.character_id, Stats.level).where(Stats.character_id.in_(role_ids))
+    return dict(execute(database, query).fetchall())
+
+
+def level(database, role_id):
+    """Return no level for a role without a progression record."""
+    row = execute(database, select(Stats.level).where(Stats.character_id == role_id)).fetchone()
+    return row[0] if row is not None else None
+
+
+def participants(database, role_ids):
+    """Read the public identity fields used on the match scoreboard."""
+    query = (
+        select(Character.id, Character.name, Role.sex, Role.profession)
+        .join(Role, Role.character_id == Character.id)
+        .where(Character.id.in_(role_ids))
+    )
+    return {row["id"]: row for row in named(database, query)}
+
+
+def in_scene(database, role_id, scene_class):
+    """Check that the saved location still matches the expected lobby."""
+    query = select(Role.character_id).where(Role.character_id == role_id, Role.scene_class == scene_class)
+    return execute(database, query).fetchone() is not None
+
+
+def update_role_position(database, account_id, role_id, position, scene, ground_profile):
+    """Move a role only if the account still owns it in the current transaction."""
+    owner = select(Character.id).where(Character.id == role_id, Character.account_id == account_id).exists()
+    x, y, z = position
+    statement = (
+        update(Role.__table__)
+        .where(Role.character_id == role_id, owner)
+        .values(x=x, y=y, z=z, ground_profile=ground_profile, scene_class=scene.class_id, scene_instance=scene.instance)
+    )
+    return execute(database, statement).rowcount
+
+
+def save_stats(database, role_id, **attributes):
+    """Require the progression change to commit with any associated costs or rewards."""
+    statement = update(Stats.__table__).where(Stats.character_id == role_id).values(**attributes)
+    change_one(database, statement, "Could not save role stats")
+
+
+def save_role_progression(database, role):
+    """Apply a level change while preserving any separately earned luck."""
+    fields = ("level", "experience", "hp", "mp", "max_hp", "max_mp", "strength", "dexterity", "vitality", "magic")
+    save_stats(database, role["id"], **{field: role[field] for field in fields})
+
+
+def revive(database, role_id):
+    """Recover a defeated role once, rejecting a second charge after recovery."""
+    statement = (
+        update(Stats.__table__)
+        .where(Stats.character_id == role_id, Stats.hp == 0)
+        .values(hp=Stats.max_hp, mp=Stats.max_mp)
+    )
+    change_one(database, statement, "Could not save practice recovery resources")
+
+
+def save_pill_balance(database, role_id, resource, amount):
+    """Require a durable balance update within the item or skill transaction."""
+    column = {"skill_soul": Role.skill_soul, "divinity": Role.divinity}[resource]
+    statement = update(Role.__table__).where(Role.character_id == role_id).values({column: amount})
+    change_one(database, statement, "Could not save pill balance")

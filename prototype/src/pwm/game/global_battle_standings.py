@@ -163,10 +163,12 @@ def season_armies(database, seasons, at):
 def season_guilds(database, seasons, at):
     """Rank the guilds recorded at settlement, ignoring matches without a known pair."""
     season = active_season(seasons, at)
-    if (
-        season is None
-        or not database.execute("SELECT 1 FROM sqlite_schema WHERE name = 'global_battle_guilds'").fetchone()
-    ):
+    return {} if season is None else guilds_between(database, season.starts_at, at)
+
+
+def guilds_between(database, start, at):
+    """Rank recorded guilds by scene between two inclusive start times."""
+    if not database.execute("SELECT 1 FROM sqlite_schema WHERE name = 'global_battle_guilds'").fetchone():
         return {}
     boards = {}
     for row in database.execute(
@@ -187,7 +189,7 @@ def season_guilds(database, seasons, at):
                COUNT(*) FILTER (WHERE winner IS NULL) AS draws
         FROM sides GROUP BY mode, guild_id ORDER BY mode, rank, guild_id
     """,
-        (season.starts_at, at),
+        (start, at),
     ):
         entry = dict(row)
         boards.setdefault(str(entry.pop("mode")), []).append(entry)
@@ -204,6 +206,14 @@ def competition_boards(database, season, at, guilds_by_scene):
             "weekly_history": guild_league_history(database, season, at),
         }
 
+    ranking = supreme_ranking(guilds_by_scene)
+    if ranking:
+        boards["supreme_league"] = {"season_ranking": ranking}
+    return boards
+
+
+def supreme_ranking(guilds_by_scene):
+    """Combine results from both Supreme League arenas into one ranking."""
     totals = {}
     for mode in SUPREME_LEAGUE_SCENES:
         for entry in guilds_by_scene.get(mode, ()):
@@ -211,11 +221,14 @@ def competition_boards(database, season, at, guilds_by_scene):
             total = totals.setdefault(guild_id, {"guild_id": guild_id, "wins": 0, "losses": 0, "draws": 0})
             for result in ("wins", "losses", "draws"):
                 total[result] += entry[result]
-    if totals:
-        ranking = sorted(totals.values(), key=lambda row: (-row["wins"], row["guild_id"]))
-        ranks = {wins: rank for rank, wins in enumerate(sorted({row["wins"] for row in ranking}, reverse=True), 1)}
-        boards["supreme_league"] = {"season_ranking": [row | {"rank": ranks[row["wins"]]} for row in ranking]}
-    return boards
+    ranking = sorted(totals.values(), key=lambda row: (-row["wins"], row["guild_id"]))
+    ranks = {wins: rank for rank, wins in enumerate(sorted({row["wins"] for row in ranking}, reverse=True), 1)}
+    return [row | {"rank": ranks[row["wins"]]} for row in ranking]
+
+
+def week_start(season, at):
+    """Return the start of the week containing at within the authored season."""
+    return season.starts_at + (at - season.starts_at) // WEEK_SECONDS * WEEK_SECONDS
 
 
 def guild_league_history(database, season, at):
@@ -231,8 +244,7 @@ def guild_league_history(database, season, at):
         """,
         (GUILD_LEAGUE_SCENE, season.starts_at, season.ends_at, at),
     ):
-        number = (match["start_at"] - season.starts_at) // WEEK_SECONDS
-        start = season.starts_at + number * WEEK_SECONDS
+        start = week_start(season, match["start_at"])
         week = weeks.setdefault(
             start, {"starts_at": start, "ends_at": min(start + WEEK_SECONDS, season.ends_at), "matches": []}
         )

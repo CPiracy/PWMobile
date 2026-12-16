@@ -39,6 +39,7 @@ from pwm.game import (
     global_guild_signup,
     global_guild_training,
     global_jump,
+    global_league_ranking,
     global_limit_shop,
     global_meridians,
     global_party,
@@ -3598,6 +3599,9 @@ class GameHandler(BaseRequestHandler):
         """
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
+            return
+        if message in global_league_ranking.COMMANDS:
+            global_league_ranking.publish(self, message, transform(body, self.nonce))
             return
         if message == global_character_names.REQUEST_NAMES:
             if not body and self.role_id is None:

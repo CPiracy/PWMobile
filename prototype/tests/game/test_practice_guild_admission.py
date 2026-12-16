@@ -7,8 +7,8 @@ from functools import partial
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
 
-from pwm.game import local_guild
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game import global_battle_standings, local_guild
+from pwm.game.global_game import GlobalGameServer, PracticeArmy, PracticeBattle, Scene, SceneNpc
 from pwm.game.local_round import configure_seasons
 from pwm.protocol.global_wire import integer, scalar_fields
 
@@ -25,6 +25,73 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
     create = practice_fixture.PracticeAdmissionTest.create
     read_scene = practice_fixture.PracticeAdmissionTest.read_scene
     replies = practice_fixture.PracticeAdmissionTest.replies
+
+    def test_native_league_tables_and_weekly_history_follow_the_server_calendar(self):
+        boundary = 605_000
+        windows = [{"starts_at": 100, "ends_at": boundary}, {"starts_at": boundary, "ends_at": 700_000}]
+        city = Scene(9750, (0, 0, 0))
+        now = boundary - 1
+        with (
+            self.serve(city) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as first,
+            self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as second,
+        ):
+            web.round_seasons = configure_seasons(windows)
+            web.clock = lambda: now
+            for client, role, name in ((first, 1, "CedarRole"), (second, 2, "RiverRole")):
+                self.take(client, 10003)
+                self.assertEqual(self.create(client, name), role)
+                self.read_scene(client, role, class_id=city.class_id)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+            armies = (PracticeArmy(1, "A", (0, 0, 0)), PracticeArmy(2, "B", (0, 0, 0)))
+            with closing(web.connect()) as database, database:
+                database.execute(global_battle_standings.SCHEMA)
+                database.execute(global_battle_standings.GUILD_SCHEMA)
+                local_guild.create(database, 1, "Cedar")
+                local_guild.create(database, 2, "River")
+                for mode, start, winner in (
+                    (147, boundary - 1, 0),
+                    (3542, 100, 1),
+                    (3542, boundary - 1, 1),
+                    (800, boundary - 1, 1),
+                    (147, boundary, 1),
+                    (516, boundary, 0),
+                ):
+                    global_battle_standings.record(
+                        database,
+                        Scene(mode, (0, 0, 0)),
+                        PracticeBattle(start, armies),
+                        armies[winner],
+                        guild_ids=(1, 2),
+                    )
+
+            def read(client, request, response, body):
+                client.send(request, body)
+                packets = dict(self.replies(client))
+                self.assertIn(response, packets)
+                return list(scalar_fields(packets[response]))
+
+            def table(client, kind):
+                fields = read(client, 12802, 11156, integer(1, kind) + integer(2, 0))
+                self.assertEqual([value for field, value in fields if field == 1], [kind])
+                return [[value for field, value in fields if field == key] for key in (103, 106, 117)]
+
+            for instant, guild_first, supreme_first, result, score, places in (
+                (boundary - 1, b"Cedar", b"River", 0, 1, [1]),
+                (boundary, b"River", b"Cedar", 2, 0, [2, 1]),
+            ):
+                now = instant
+                self.assertEqual(table(first, 16), [[guild_first, supreme_first], [1, 0], [1, 2]])
+                self.assertEqual(table(second, 120), [[supreme_first, guild_first], [1, 0], [1, 2]])
+                season_wins = 2 if instant < boundary else 1
+                self.assertEqual(table(second, 121), [[supreme_first, guild_first], [season_wins, 0], [1, 2]])
+                battles = read(first, 10361, 12666, integer(1, 0))
+                self.assertIn((1, score), battles)
+                self.assertIn((2, b"RiverRole"), battles)
+                self.assertIn((4, result), battles)
+                ranks = read(first, 11600, 10378, integer(1, 0))
+                self.assertEqual([value for field, value in ranks if field == 2], places)
 
     def test_season_calendar_gates_only_new_guild_league_entries(self):
         """Keep new entries in the match's season while old participants receive their result."""

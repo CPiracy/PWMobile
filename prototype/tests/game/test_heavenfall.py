@@ -140,6 +140,14 @@ class HeavenfallEntry(unittest.TestCase):
                 packets = dict(self.replies(client))
                 self.assertEqual(10954 in packets, attempts > 0)
                 self.assertEqual(game.role("local", role)["scene_class"], 242 if attempts else 6)
+                if not attempts:
+                    handler = next(iter(game.connections))
+                    web.clock = lambda: RESET
+                    handler.periodic_update()
+                    refreshed = [body for message, body in self.replies(client) if message == 12628]
+                    self.assertEqual([dict(scalar_fields(body)) for body in refreshed], [{1: 1, 2: 10}])
+                    handler.periodic_update()
+                    self.assertNotIn(12628, dict(self.replies(client)))
 
     def select(self, client, role, *, class_id):
         """Select the saved role and acknowledge its restored scene."""

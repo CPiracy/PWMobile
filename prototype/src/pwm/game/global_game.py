@@ -58,6 +58,7 @@ from pwm.game import (
     global_starplate,
     global_study_bag,
     global_talismans,
+    global_world_time,
     lab_gem_socket,
     lab_refinement,
     lab_test_recharges,
@@ -2700,6 +2701,7 @@ class GameHandler(BaseRequestHandler):
         self.exchange_day = None
         self.activeness_day = None
         self.daily_sign_in_day = None
+        self.next_heavenfall_reset = None
         self.gift_day = None
         self.weekly_recharge_start = None
         self.copy_mount = None
@@ -3219,6 +3221,12 @@ class GameHandler(BaseRequestHandler):
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
                 self.sync_daily_sign_in(effect_time)
+                if (
+                    self.server.heavenfall_tower
+                    and self.next_heavenfall_reset is not None
+                    and effect_time >= self.next_heavenfall_reset
+                ):
+                    self.send_heavenfall_attempts(effect_time)
                 if self.server.new_server_gift and self.server.new_server_gift.day(effect_time) != self.gift_day:
                     self.new_server_gift_status()
                 self.sync_weekly_recharge(effect_time)
@@ -10964,9 +10972,18 @@ class GameHandler(BaseRequestHandler):
         """Restore the window's current floor and remaining attempts."""
         if self.server.heavenfall_tower is None or role["level"] < global_heavenfall.MIN_LEVEL:
             return
+        self.send_heavenfall_attempts(self.server.world.clock())
+
+    def send_heavenfall_attempts(self, now):
+        """Refresh an unlocked Tower window and schedule the next world-day update.
+
+        Args:
+            now: World time in seconds shared by the snapshot and reset calculation.
+        """
         with closing(self.server.world.connect()) as database:
-            snapshot = global_heavenfall.snapshot(database, self.role_id, self.server.world.clock())
+            snapshot = global_heavenfall.snapshot(database, self.role_id, now)
         self.reply(global_heavenfall.SYNC, snapshot)
+        self.next_heavenfall_reset = global_world_time.next_world_reset(now)
 
     def enter_solo_floor(self, destination, min_level):
         """Enter a configured solo first floor from its city.
@@ -11586,6 +11603,7 @@ class GameHandler(BaseRequestHandler):
             self.exchange_day = None
             self.activeness_day = None
             self.daily_sign_in_day = None
+            self.next_heavenfall_reset = None
             self.weekly_recharge_start = None
             if role["id"] != self.role_id:
                 self.world_chat_author = None

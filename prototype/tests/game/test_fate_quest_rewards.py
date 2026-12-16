@@ -8,6 +8,7 @@ import test_global_game as fixture
 import test_global_practice as practice
 from test_local_world import TEST_KEY, request
 
+from pwm.game.global_eidolons import OPEN_SKILL_FIELD
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import item_message
 from pwm.protocol.global_wire import integer, scalar_fields
@@ -200,19 +201,28 @@ class FateQuestRewardTest(unittest.TestCase):
             fate_presets=True,
             fate_min_level=239,
             fate_charms=profile,
-            eidolon_missions={str(companion): mission},
+            eidolon_missions={str(companion): {"mission_id": mission, "data_id": 23}},
         )
-        with self.serve(game_factory=factory, quest=quest, bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (
-            web,
-            game,
-        ):
+
+        def formation_slots(payload):
+            """Read the three positional GUIDs without collapsing their repeated wire field."""
+            outer = dict(scalar_fields(payload))
+            self.assertEqual(outer[1], 0)
+            fields = list(scalar_fields(outer[2]))
+            self.assertEqual(fields[0], (1, 0))
+            return [value for field, value in fields if field == 2]
+
+        serve = partial(
+            self.serve, game_factory=factory, quest=quest, bag=bag, starting_stats=fixture.LAB_STARTING_STATS
+        )
+        with serve() as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "NativeFateAction")
-                self.read_scene(client, role, config={587: 0, 2135: 1, 2136: 1})
+                self.read_scene(client, role, config={587: 0, OPEN_SKILL_FIELD: 1, 2135: 1, 2136: 1})
                 client.send(10276, integer(1, 1))
-                self.replies(client)
+                self.assertNotIn(10306, dict(self.replies(client)))
                 client.send(11257, integer(1, mission))
                 self.assertIn(10482, dict(self.replies(client)))
                 client.send(12895, integer(1, mission))
@@ -271,6 +281,8 @@ class FateQuestRewardTest(unittest.TestCase):
 
                 deploy = {"action": "deploy", "position": 1, "guid": companion}
                 self.assertEqual(request(web.server_port, "POST", path, token, deploy)[0], 200)
+                empty = 2**64 - 1
+                self.assertEqual(formation_slots(self.take_body(client, 10306)), [companion, empty, empty])
                 companion_slot = operation(0, guid, -1, group=1)
                 client.send(10134, companion_slot)
                 self.assertEqual(changed(), {})
@@ -281,6 +293,22 @@ class FateQuestRewardTest(unittest.TestCase):
                 client.send(12356)
                 stats = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(stats[13], 19)
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, level=259, config={587: 0, OPEN_SKILL_FIELD: 1, 2135: 1, 2136: 1})
+                client.send(10276, integer(1, 1))
+                packets = self.replies(client)
+                codes = [opcode for opcode, _ in packets]
+                self.assertLess(codes.index(11652), codes.index(10306))
+                self.assertEqual(formation_slots(dict(packets)[10306]), [companion, empty, empty])
+                self.assertEqual(request(web.server_port, "POST", path, token, deploy | {"guid": None})[0], 200)
+                self.assertEqual(formation_slots(self.take_body(client, 10306)), [empty, empty, empty])
+                self.assertEqual(changed()[0][6], 0)
 
     def test_turning_in_gate_mission_reactivates_saved_active_charm(self):
         """Restore a gated item's bonus on the next Stats query and after restart."""

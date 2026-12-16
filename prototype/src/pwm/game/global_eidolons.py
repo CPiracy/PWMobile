@@ -14,6 +14,7 @@ SELECT = 10365
 SYNC = 11999
 LEARN = 11276
 LEARNED = 12923
+SYNC_FORMATION = 10306
 MOON_DEITY = 23
 MOON_SHIFT = 25
 SWINGING_STRIKE_II = 421
@@ -96,6 +97,22 @@ def parse(profile, missions):
     if roster and len(roster) != len(result):
         raise ValueError("Supply data IDs for all companions or none")
     return result, roster
+
+
+def fate_formation(deployed):
+    """Encode the one authored formation read by the client's Fate screen.
+
+    All three positions are present so a vacant entry clears any former
+    companion. This snapshot does not enable formation editing or effects.
+
+    Args:
+        deployed: Eligible companion GUIDs by the one-based server position.
+
+    Returns:
+        The selected plan and its three positions as a formation snapshot.
+    """
+    plan = integer(1, 0) + b"".join(integer(2, deployed.get(index, 2**64 - 1)) for index in range(1, 4))
+    return integer(1, 0) + blob(2, plan)
 
 
 def pack(database, role_id, missions, roster, *, open_ui=False):

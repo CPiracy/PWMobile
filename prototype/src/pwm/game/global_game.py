@@ -4715,6 +4715,11 @@ class GameHandler(BaseRequestHandler):
                     self.sync_eidolon_pack()
                 if self.server.eidolon_missions:
                     self.sync_eidolon()
+                if self.server.native_fate_deployments and role["level"] >= self.server.fate_min_level:
+                    with closing(self.server.world.connect()) as database:
+                        database.execute("BEGIN")
+                        deployed = self.server.fate_charms.deployments(database, self.role_id)
+                    self.reply(global_eidolons.SYNC_FORMATION, global_eidolons.fate_formation(deployed))
                 if self.server.fate_presets:
                     self.sync_fate_preset()
                 if (formation := self.server.card_formation) is not None and self.role_id == formation.role_id:
@@ -12370,6 +12375,11 @@ class GlobalGameServer(ThreadingTCPServer):
             and self.fate_charms.native_wire
             and (self.fate_min_level or 0) >= global_fate_charms.GLOBAL_FATE_LEVEL
         )
+        self.native_fate_deployments = bool(
+            self.native_fate_operations
+            and self.fate_charms.companion_rates
+            and self.fate_charms.companion_rates.keys() <= self.eidolon_roster.keys()
+        )
         if guild_horn_item_id is not None and (self.bag is None or guild_horn_item_id not in self.bag.items):
             raise ValueError("Paid Guild Horn item is missing from the backpack catalogue")
         if loudspeaker_item_id is not None and (self.bag is None or loudspeaker_item_id not in self.bag.items):
@@ -17724,9 +17734,13 @@ class GlobalGameServer(ThreadingTCPServer):
                         if before.get(stack.guid) != fate_items.get(stack.guid)
                     }
                 )
-        if changed_slots and (handler := self.active_handler(account, role_id)):
+        formation = self.native_fate_deployments and change is not None and change.get("action") == "deploy"
+        if (formation or changed_slots) and (handler := self.active_handler(account, role_id)):
             with suppress(OSError):
-                handler.publish_bag_slots(changed_slots, recipient_id=role_id, fate_items=fate_items)
+                if formation:
+                    handler.reply(global_eidolons.SYNC_FORMATION, global_eidolons.fate_formation(state["companions"]))
+                if changed_slots:
+                    handler.publish_bag_slots(changed_slots, recipient_id=role_id, fate_items=fate_items)
         return state
 
     def card_formation_state(self, account, role_id, *, upgrade=False):

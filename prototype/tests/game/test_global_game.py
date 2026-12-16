@@ -18938,6 +18938,107 @@ class GlobalGameTest(unittest.TestCase):
                 with self.gem_socket_client(web, game, role) as (_, _, slots):
                     self.assertEqual(slots, {(0, 0): reward})
 
+    def test_singleton_qixi_reward_box_keeps_its_legacy_profile(self):
+        bag = {
+            "slots": 1,
+            "items": {
+                "1777": {"max_stack": 1, "bound": True},
+                "2003": {"max_stack": 9999, "bound": True},
+                "2063": {"max_stack": 9999, "bound": True},
+            },
+            "reward_box": {"item_id": 1777, "choices": [2003, 2063]},
+        }
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            fields = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
+            role = game.create_role("local", "QixiKeeper", fields, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, 1777, 1))
+            with self.gem_socket_client(web, game, role) as (_, client, slots):
+                guid = slots[0, 0][2]
+                client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                self.assertEqual(self.take(client, 10598), {1: guid})
+                client.send(10215, integer(1, guid) + integer(2, 1) + integer(3, 1))
+                reward = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual(reward, {1: 2063, 2: reward[2], 3: 1, 4: 1})
+                self.assertNotEqual(reward[2], guid)
+
+    def test_reward_box_uses_one_from_an_opted_in_stack(self):
+        from pwm.game.global_inventory import BagItem, parse_bag, parse_reward_box
+
+        bag = {
+            "slots": 2,
+            "items": {
+                "4775": {"max_stack": 999, "bound": False, "min_level": 1, "max_level": 999},
+                "38000": {"max_stack": 9999, "bound": False},
+                "38100": {"max_stack": 9999, "bound": True},
+            },
+            "reward_box": {"item_id": 4775, "choices": [38000, 38100], "quantities": [1, 3], "allow_stack": True},
+        }
+        single_use = {key: value for key, value in bag["reward_box"].items() if key != "allow_stack"}
+        with self.assertRaises(ValueError):
+            parse_bag(bag | {"reward_box": single_use})
+        with self.assertRaises(ValueError):
+            parse_bag(bag | {"reward_box": single_use | {"allow_stack": 1}})
+        items = parse_bag(bag).items
+        pickup_box = BagItem(999, False, min_level=1, max_level=999, pickup_bound=False)
+        self.assertTrue(parse_reward_box(bag["reward_box"], items | {4775: pickup_box}).allow_stack)
+        with self.assertRaises(ValueError):
+            parse_reward_box(single_use, items | {4775: BagItem(1, False, pickup_bound=False)})
+        restore_hp = {"restore_hp": 10, "cooldown_id": 1, "cooldown_ms": 1000}
+        with self.assertRaises(ValueError):
+            parse_bag(bag | {"items": bag["items"] | {"4775": bag["items"]["4775"] | restore_hp}})
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        role_fields = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
+        results = {}
+        with serve() as (web, game):
+            for name, choice in (("FullBoxStack", 0), ("FreeBoxStack", 1)):
+                with self.subTest(choice=choice):
+                    role = game.create_role("local", name, role_fields, [42, 131])["id"]
+                    self.assertTrue(game.grant_item("local", role, 4775, 999))
+                    if choice == 0:
+                        self.assertTrue(game.grant_item("local", role, 38000, 1))
+                    with self.gem_socket_client(web, game, role) as (token, client, slots):
+                        endpoint = f"/characters/{role}/inventory"
+                        stack = slots[0, 0]
+                        guid = stack[2]
+                        self.assertEqual(stack, {1: 4775, 2: guid, 3: 0, 4: 999})
+                        snapshot = request(web.server_port, "GET", endpoint, token)
+                        use = integer(1, 0) + integer(2, guid)
+                        exchange = integer(1, guid)
+                        client.send(10894, use + integer(3, 1))
+                        self.assertEqual(self.take(client, 10598), {1: guid})
+                        client.send(10894, use + integer(3, 2))
+                        self.flush_commands(client)
+                        client.send(10215, exchange + integer(2, 2) + integer(3, choice))
+                        self.flush_commands(client)
+                        if choice == 0:
+                            client.send(10215, exchange + integer(2, 1) + integer(3, 1))
+                            self.flush_commands(client)
+                        self.assertEqual(request(web.server_port, "GET", endpoint, token), snapshot)
+
+                        last_sequence = client.sequence
+                        confirm = exchange + integer(2, 1) + integer(3, choice)
+                        client.send(10215, confirm)
+                        changed_box, given = self.take(client, 10408), self.take(client, 10408)
+                        self.assertEqual((changed_box[2], given[2]), (0, 1))
+                        left, reward = (dict(scalar_fields(update[3])) for update in (changed_box, given))
+                        self.assertEqual(left, stack | {4: 998})
+                        if choice == 0:
+                            self.assertEqual(reward, slots[0, 1] | {4: 2})
+                        else:
+                            self.assertEqual(reward, {1: 38100, 2: reward[2], 3: 1, 4: 3})
+                        updated = request(web.server_port, "GET", endpoint, token)
+                        self.assertNotEqual(updated, snapshot)
+                        client.sequence = last_sequence
+                        client.send(10215, confirm)
+                        self.flush_commands(client)
+                        self.assertEqual(request(web.server_port, "GET", endpoint, token), updated)
+                        results[role] = {(0, 0): left, (0, 1): reward}
+
+        with serve() as (web, game):
+            for role, expected in results.items():
+                with self.gem_socket_client(web, game, role) as (_, _, slots):
+                    self.assertEqual(slots, expected)
+
     def test_bag_consumable_restores_committed_use_when_reply_is_lost(self):
         def lose_update(connection, message, body):
             if message == 10408:

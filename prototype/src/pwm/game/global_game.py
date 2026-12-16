@@ -378,6 +378,7 @@ from pwm.game.global_inventory import (
     owned_bag_stack,
     parse_bag,
     positive_item_integer,
+    redeem_reward_box,
     reserve_bag_guids,
     resize_message,
     reward_box_exchange_arguments,
@@ -2697,6 +2698,7 @@ class GameHandler(BaseRequestHandler):
         self.store_trade_sequence = None
         self.craft_sequence = None
         self.item_combine_sequence = None
+        self.reward_box_sequence = None
         self.sacred_book_compose_sequence = None
         self.constellation_upgrade_sequence = None
         self.star_shift_draft = None
@@ -4915,7 +4917,7 @@ class GameHandler(BaseRequestHandler):
             and self.server.bag is not None
             and self.server.bag.reward_box is not None
         ):
-            self.exchange_reward_box(payload)
+            self.exchange_reward_box(payload, sequence)
         elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.pickup_item(payload)
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
@@ -9116,15 +9118,22 @@ class GameHandler(BaseRequestHandler):
                             )
         self.reply(BROADCAST_ATTRIBUTES, announcement)
 
-    def exchange_reward_box(self, payload):
+    def exchange_reward_box(self, payload, sequence):
         """Publish the updated bag after exchanging a single reward box.
 
         Args:
             payload: Encoded box GUID, exchange count and selected index.
+            sequence: The client's current sequence, or None if absent.
         """
+        previous = self.reward_box_sequence
+        if self.server.bag.reward_box.allow_stack and (
+            sequence is None or previous is not None and not 0 < (sequence - previous) % (2**32) < 2**31
+        ):
+            return
         if (arguments := reward_box_exchange_arguments(payload)) is not None:
             changes = self.server.exchange_reward_box(self.account.id, self.role_id, *arguments)
             if changes is not None:
+                self.reward_box_sequence = sequence
                 self.publish_bag_slots(changes)
 
     def use_bag_item(self, payload):
@@ -18474,7 +18483,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Args:
             account_id: Account expected to own the current role.
             role_id: Current role exchanging the box.
-            guid: GUID of a non-stackable box in the current bag.
+            guid: GUID of the box stack in the current bag.
             choice: One index in the authored reward list.
 
         Returns:
@@ -18492,14 +18501,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if selected is None:
                     return None
                 slot, stack, _ = selected
-                if stack.item_id != box.item_id or stack.quantity != 1:
-                    return None
-                consumed = consume_item_stack(database, role_id, slot, stack, 1)
-                rewards = add_items(database, role_id, profile, box.choices[choice], box.quantities[choice])
-                if rewards is None:
+                changes = redeem_reward_box(database, role_id, profile, slot, stack, choice)
+                if changes is None:
                     database.rollback()
-                    return None
-                return consumed | rewards
+                return changes
         except sqlite3.Error:
             return None
 
@@ -18576,7 +18581,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
             if box is not None and stack.item_id == box.item_id:
-                if stack.quantity == 1:
+                if box.accepts(stack, item.max_stack):
                     return dict(role, reward_box_guid=guid), {}, item, {}
                 return None
             if stack.item_id == page:

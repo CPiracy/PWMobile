@@ -169,11 +169,17 @@ class GemSocketRule:
 
 @dataclass(frozen=True)
 class RewardBox:
-    """Define two ordered choices for a single-use backpack item."""
+    """Define two ordered choices for a single box from the backpack."""
 
     item_id: int
     choices: tuple[int, int]
     quantities: tuple[int, int] = (1, 1)
+    allow_stack: bool = False
+
+    def accepts(self, stack, max_stack):
+        """Check that the stack belongs to the rule and can supply one box."""
+        limit = max_stack if self.allow_stack else 1
+        return stack.item_id == self.item_id and 0 < stack.quantity <= limit
 
 
 FESTIVAL_SCHEMA = """
@@ -481,13 +487,23 @@ def parse_reward_box(config, items):
         A single-use reward box rule.
 
     Raises:
-        ValueError: The box is stackable or the reward items are invalid.
+        ValueError: The box, choice items or stack option are invalid.
     """
-    if not isinstance(config, dict) or config.keys() - {"quantities"} != {"item_id", "choices"}:
+    if not isinstance(config, dict) or config.keys() - {"quantities", "allow_stack"} != {"item_id", "choices"}:
         raise ValueError("A reward box requires an item ID and two choices")
     item_id, choices = config["item_id"], config["choices"]
-    if not positive_item_integer(item_id) or items.get(item_id) not in (BagItem(1, False), BagItem(1, True)):
-        raise ValueError("A reward box needs a non-stackable item without another use effect")
+    allow_stack = config.get("allow_stack", False)
+    if type(allow_stack) is not bool:
+        raise ValueError("A reward box stack option must be a boolean")
+    if not positive_item_integer(item_id) or (item := items.get(item_id)) is None:
+        raise ValueError("A reward box needs a configured backpack item")
+    plain = (
+        BagItem(item.max_stack, item.bound, min_level=item.min_level, max_level=item.max_level,
+                pickup_bound=item.pickup_bound)
+        if allow_stack else BagItem(1, item.bound)
+    )
+    if item != plain:
+        raise ValueError("A reward box requires a plain item with an explicitly allowed stack limit")
     if (
         not isinstance(choices, list)
         or len(choices) != 2
@@ -498,7 +514,7 @@ def parse_reward_box(config, items):
     quantities = config.get("quantities", [1, 1])
     if not isinstance(quantities, list) or len(quantities) != 2 or not all(map(positive_item_integer, quantities)):
         raise ValueError("A reward box needs two positive reward quantities")
-    return RewardBox(item_id, tuple(choices), tuple(quantities))
+    return RewardBox(item_id, tuple(choices), tuple(quantities), allow_stack)
 
 
 def parse_refinement_rule(config, items):
@@ -955,6 +971,21 @@ def consume_item_stack(database, role_id, slot, stack, count):
     if write.rowcount != 1:
         raise IntegrityError("Could not consume the validated backpack stack")
     return {slot: Stack(stack.item_id, stack.guid, stack.bound, remaining) if remaining else None}
+
+
+def redeem_reward_box(database, role_id, profile, slot, stack, choice):
+    """Spend one selected box and grant the chosen reward in a write transaction.
+
+    The caller must roll back a refused redemption. On success, return the
+    changed backpack slots, including the original GUID for any remaining boxes.
+    """
+    box = profile.reward_box
+    if (box is None or type(choice) is not int or not 0 <= choice < len(box.choices)
+            or not box.accepts(stack, profile.items[box.item_id].max_stack)):
+        return None
+    consumed = consume_item_stack(database, role_id, slot, stack, 1)
+    rewards = add_items(database, role_id, profile, box.choices[choice], box.quantities[choice])
+    return None if rewards is None else consumed | rewards
 
 
 def spend_material(database, role_id, item_id, cost, *, selected=None):

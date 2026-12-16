@@ -102,13 +102,28 @@ event = "mail"
 [economy.shop.1] # Ore bundle
 id = 101 # Ore
 quantity = 3
-currency = 3 # Silver
+currency = 0 # Silver
 price = 60
 limit = 2
 period = "day"
 ```
 
+For the primary NPC shop, keep the vendor, wallet and item catalog in
+the game profile. Set `offers` to an empty object when TOML supplies every
+offer. Slot numbers are 0 through 79. Price and limit apply to bundles.
+A limit without a period resets daily. Only existing profiles define resale.
+Keep the separate supplemental catalogs in their current profiles.
+
+For a player stall, remove `deal_tax` from the market profile before moving
+its value here. A 3 percent commission becomes `stall_commission = 0.03`.
+Only whole percentages below 100 are supported. The editor understands
+`auction_commission` and `delivery`. Omit them from runtime configurations.
+
 ### loot.toml
+
+Use the shared monster data ID, independent of its scene object number.
+The combat profile must have a matching shared target with no other drop
+source. Each possible total must fit a pickup-enabled backpack stack.
 
 An item without a chance is guaranteed. In an independent roll each row
 gets its own chance, including repeated rows with identical IDs. In a
@@ -129,7 +144,11 @@ items = [
 ### craft.toml
 
 Index each table by the relevant rule ID. Specify only missing outputs.
-A decomposition rule ID can apply to many items.
+The current game adapter supports one guaranteed output per rule.
+Gathering uses the position ID. Production uses the product ID. Omit
+`quantity` from the matching profile row. Combination uses the formula ID
+and fills a missing `product` with a single item. Decomposition remains
+available only in the editor.
 
 ```toml
 [craft.gather.5] # Mine
@@ -155,8 +174,11 @@ items = [
 
 ### events.toml
 
-The event limit applies to a single run. Start and end are strings in
-this schema. Calendar validation is a separate integration step.
+The game checks festival exchanges by run ID and reward item. Each offer
+grants one guaranteed item. All offers in a run share the same material
+cost. The limit applies per role and offer for that run. Use whole-second
+timestamps with UTC offsets. The end instant is excluded. Omit the
+editor-only `quests` section from runtime files.
 The optional quest below demonstrates ordered reward choices only.
 Omit quests that client tables already describe.
 

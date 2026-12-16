@@ -14,13 +14,41 @@ uv run --locked pwm --database data.db --allow-registration
 Open [the world API](http://localhost:8060/bootstrap) to check that it responds.
 Press Ctrl+C to stop the server. Reuse the same database file to keep your progress.
 
+## Migrate launch settings
+
+Back up the stopped SQLite database before its first upgrade. Alembic adopts
+existing account and character tables when the world opens. Leave game
+profiles and resource files in place. Move the launch options first.
+
+Save this example as `local.toml` outside the CDN directory.
+
+```toml
+[server]
+database = "data.db"
+api_port = 8060
+allow_registration = false
+```
+
+```sh
+uv run --locked pwm --config local.toml
+uv run --locked pwm --config local.toml --config game.toml --api-port 8081
+```
+
+The second command assumes a separate [game configuration](config/README.md).
+Paths resolve relative to the file defining them. Explicit CLI values take
+priority. Each complete key and ordered array belongs to one file. Move
+one rule at a time and remove the old value when migrating a JSON profile.
+Restart to apply changes. To revert configuration, restore the previous
+profiles and arguments together.
+
 ## Options
 
 | Option | Purpose |
 | --- | --- |
-| `--database PATH` | Required. Open or create a SQLite database. Keep it outside the CDN directory. |
+| `--config PATH` | Read a TOML document. Repeat for additional files in any order. |
+| `--database PATH` | Required unless `server.database` is set. Open or create a SQLite database. Keep it outside the CDN directory. |
 | `--api-port PORT` | Listen for API requests on this port. Defaults to 8060. |
-| `--allow-registration` | Enable local account registration for this run. Disabled by default. |
+| `--allow-registration` / `--no-allow-registration` | Enable local account registration for this run. Disabled by default. |
 | `--cdn-root DIR` | Serve an existing directory of public files over HTTP on `localhost`. Omit to disable the CDN. |
 | `--cdn-port PORT` | Set the CDN port. Defaults to 8080 when `--cdn-root` is set. |
 | `--game-port PORT` | Enable the game TCP listener. Supply a scene and a protocol mask as shown below. |

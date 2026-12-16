@@ -2,12 +2,23 @@
 
 from sqlite3 import IntegrityError
 
-from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, bindparam, column, delete, select, table, update
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    UniqueConstraint,
+    bindparam,
+    column,
+    delete,
+    func,
+    select,
+    table,
+    update,
+)
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, execute_many
+from pwm.db.query import change_one, create_table, execute, execute_many, table_exists, table_names
 from pwm.db.roles import Role
 
 KITBAG_SLOTS = 40
@@ -217,7 +228,7 @@ def start_cooldown(database, role_id, cooldown_id, now_ms, duration):
     return execute(database, query).rowcount == 1
 
 
-def stored_elsewhere(database, guid):
+def stored_elsewhere(database, guid, *, excluding=None):
     """Avoid restoring a second copy of a transferred item in any enabled storage."""
     locations = {
         "global_bag",
@@ -228,29 +239,32 @@ def stored_elsewhere(database, guid):
         "global_kitbag",
         "global_equipped_container",
     }
-    tables = {name for (name,) in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    for name in locations & tables:
+    for name in (locations - {excluding}) & table_names(database):
         storage = table(name, column("guid"))
         if execute(database, select(storage.c.guid).where(storage.c.guid == guid)).fetchone():
             return True
     return False
 
 
+_SEQUENCE = table("sqlite_sequence", column("name"), column("seq"))
+_BAG_SEQUENCE = _SEQUENCE.c.name == BagStack.__tablename__
+
+
 def reserve_bag_guids(database, count=0):
     """Reserve unique stack IDs in a write transaction, including optional Knapsack stacks."""
-    (high_water,) = database.execute("""
-        SELECT max(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='global_bag'), 0),
-                   COALESCE((SELECT max(guid) FROM global_bag), 0))
-    """).fetchone()
-    if database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='global_kitbag'").fetchone():
-        high_water = max(high_water, database.execute("SELECT coalesce(max(guid), 0) FROM global_kitbag").fetchone()[0])
+    last = select(_SEQUENCE.c.seq).where(_BAG_SEQUENCE).scalar_subquery()
+    issued, largest = execute(database, select(last, func.max(BagStack.guid))).fetchone()
+    high_water = max(issued or 0, largest or 0)
+    if table_exists(database, KitbagStack.__tablename__):
+        (largest,) = execute(database, select(func.max(KitbagStack.guid))).fetchone()
+        high_water = max(high_water, largest or 0)
     reserved = high_water + count
     if reserved > MAX_BAG_GUID:
         return None
     if reserved:
-        updated = database.execute("UPDATE sqlite_sequence SET seq=? WHERE name='global_bag'", (reserved,))
+        updated = execute(database, update(_SEQUENCE).where(_BAG_SEQUENCE).values(seq=reserved))
         if not updated.rowcount:
-            database.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('global_bag', ?)", (reserved,))
+            execute(database, insert(_SEQUENCE).values(name=BagStack.__tablename__, seq=reserved))
     return iter(range(high_water + 1, reserved + 1))
 
 
@@ -264,9 +278,5 @@ def can_allocate_bag_guids(database, count):
     Returns:
         Whether all requested identifiers fit the SQLite sequence.
     """
-    return (
-        database.execute(
-            "SELECT 1 FROM sqlite_sequence WHERE name='global_bag' AND seq > ?", (MAX_BAG_GUID - count,)
-        ).fetchone()
-        is None
-    )
+    query = select(_SEQUENCE.c.seq).where(_BAG_SEQUENCE, _SEQUENCE.c.seq > MAX_BAG_GUID - count)
+    return execute(database, query).fetchone() is None

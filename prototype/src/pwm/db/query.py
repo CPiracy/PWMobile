@@ -2,6 +2,7 @@
 
 import sqlite3
 
+from sqlalchemy import column, select, table
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateIndex, CreateTable
 
@@ -18,12 +19,18 @@ def create_index(index):
     return str(CreateIndex(index, if_not_exists=True).compile(dialect=_DIALECT))
 
 
+_SCHEMA = table("sqlite_schema", column("type"), column("name"))
+_TABLES = select(_SCHEMA.c.name).where(_SCHEMA.c.type == "table")
+
+
+def table_names(database):
+    """List installed features from the current transaction's SQLite catalog."""
+    return {name for (name,) in execute(database, _TABLES)}
+
+
 def table_exists(database, name):
     """Check optional data stores on the current connection."""
-    return (
-        database.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)).fetchone()
-        is not None
-    )
+    return execute(database, _TABLES.where(_SCHEMA.c.name == name)).fetchone() is not None
 
 
 def execute(database, statement):

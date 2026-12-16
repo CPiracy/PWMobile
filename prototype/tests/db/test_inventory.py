@@ -3,9 +3,10 @@
 import sqlite3
 
 import pytest
+from sqlalchemy.orm import Session
 
 from pwm.db.accounts import Accounts
-from pwm.db.inventory import BagStack, KitbagStack
+from pwm.db.inventory import BagStack, KitbagStack, reserve_bag_guids, stored_elsewhere
 from pwm.db.transaction import transaction
 from pwm.db.wallet import Wallet, save_wallet_balance
 from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
@@ -40,3 +41,22 @@ def test_inventory_rollback_and_guid_order(tmp_path):
         assert db.get(KitbagStack, 2).character_id == 2
         assert db.get(BagStack, 3).quantity == 1
         assert load_bag(db, 2) == {}
+
+
+def test_reserved_guid_survives_empty_bag_and_legacy_knapsack(tmp_path):
+    """Continue above every saved identity using an ordinary ORM session."""
+    engine = Accounts(tmp_path / "legacy.db").engine
+    with Session(engine) as db, db.begin():
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1)")
+        connection.exec_driver_sql(BAG_SCHEMA)
+        assert list(reserve_bag_guids(db, 2)) == [1, 2]
+        assert not stored_elsewhere(db, 2)
+        connection.exec_driver_sql(KITBAG_SCHEMA)
+        connection.exec_driver_sql("INSERT INTO global_kitbag VALUES(31, 1, 0, 7, 0, 1)")
+        assert stored_elsewhere(db, 31)
+        assert not stored_elsewhere(db, 31, excluding="global_kitbag")
+        assert list(reserve_bag_guids(db, 1)) == [32]
+    with Session(engine) as db, db.begin():
+        assert list(reserve_bag_guids(db, 2)) == [33, 34]

@@ -1,6 +1,6 @@
 """Authored body costumes for the local Global wardrobe."""
 
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import single_values
 
 EQUIP_COSTUME = 10631
 COSTUME_EQUIPPED = 10540
@@ -56,60 +56,60 @@ COSTUME_DYE_SCHEMA = """
 """
 
 
-def costume_argument(payload):
+def costume_argument(payload, *, command=EQUIP_COSTUME, decoded=None):
     """Read the single positive ID used by wardrobe selection and visibility.
 
     Args:
         payload: Protobuf body containing a wardrobe ID or part.
+        command: Equipment or visibility request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The requested positive ID, or None for other forms.
     """
-    try:
-        ((_, fashion_id),) = scalar_fields(payload, wire_types={1: 0})
-    except (IndexError, ValueError):
+    fields = single_values(command, payload, decoded=decoded)
+    if not fields or fields.keys() != {1}:
         return None
+    fashion_id = fields[1]
     return fashion_id if 0 < fashion_id < 2**31 else None
 
 
-def charming_youth_dye(payload):
+def charming_youth_dye(payload, *, decoded=None):
     """Read one supported native Fixed Dye request for Charming Youth.
 
     Args:
         payload: Protobuf body carrying the costume, color and part flags.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The saved composite color and required items, or None for other requests.
     """
-    try:
-        fields = sorted(scalar_fields(payload, wire_types=dict.fromkeys(range(1, 5), 0)))
-    except (IndexError, ValueError):
-        return None
-    if fields == [(1, CHARMING_YOUTH), (2, BLACK_COLOR), (3, 1), (4, 0)]:
+    fields = single_values(DYE_COSTUME, payload, decoded=decoded)
+    if fields == {1: CHARMING_YOUTH, 2: BLACK_COLOR, 3: True, 4: False}:
         return CHARMING_YOUTH_BLACK_MAIN, (BLACK_DYE_ITEM,)
-    if fields == [(1, CHARMING_YOUTH), (2, CHARMING_YOUTH_BLACK_WHITE), (3, 1), (4, 1)]:
+    if fields == {1: CHARMING_YOUTH, 2: CHARMING_YOUTH_BLACK_WHITE, 3: True, 4: True}:
         return CHARMING_YOUTH_BLACK_WHITE, (BLACK_DYE_ITEM, WHITE_DYE_ITEM)
     return None
 
 
 def costume_entry(fashion_id, color=None):
-    """Encode a permanent wardrobe entry and any authored fixed dye.
+    """Build a permanent wardrobe entry and any authored fixed dye.
 
     Args:
         fashion_id: Authored body costume ID.
         color: Saved composite color index, or None for the default appearance.
 
     Returns:
-        Encoded costume ownership entry.
+        Fields for the embedded Protobuf wardrobe entry.
     """
-    body = integer(1, fashion_id) + integer(2, -1)
+    body = {"f1": fashion_id, "f2": -1}
     if fashion_id == CHARMING_YOUTH or color is not None:
         selected = set() if color is None else {color % 100}
         if fashion_id == CHARMING_YOUTH and color == CHARMING_YOUTH_BLACK_WHITE:
             selected.add(WHITE_COLOR)
-        body += b"".join(integer(3, index in selected) for index in range(FASHION_COLOR_COUNT))
+        body["f3"] = [index in selected for index in range(FASHION_COLOR_COUNT)]
     if color is not None:
-        body += integer(4, color)
+        body["f4"] = color
     return body
 
 

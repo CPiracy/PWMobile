@@ -6,7 +6,7 @@ from sqlite3 import IntegrityError
 from time import time
 
 from pwm.game.global_costumes import BODY_FASHION_PART, costume_entry
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 FASHION_SYNC = 10431
 FASHION_ADD = 13062
@@ -55,20 +55,18 @@ class MountSkin:
     def color_compose(self):
         return 100000000 + self.color_id
 
+    def wardrobe_entry(self, *, deadline=None):
+        """Return the nested fashion fields for the wardrobe and ownership notifications."""
+        return {
+            "f1": self.fashion_id,
+            "f2": (self.expires_at or -1) if deadline is None else deadline,
+            "f3": [index == self.color_index for index in range(self.color_count)],
+            "f4": self.color_compose,
+        }
+
     def packet(self, *, deadline=None):
-        """Encode one wardrobe entry with its selected texture and deadline.
-
-        Args:
-            deadline: Optional deadline override for a session-only appearance.
-
-        Returns:
-            Encoded wardrobe entry.
-        """
-        if deadline is None:
-            deadline = self.expires_at or -1
-        ownership = integer(1, self.fashion_id) + integer(2, deadline)
-        colors = b"".join(integer(3, index == self.color_index) for index in range(self.color_count))
-        return ownership + colors + integer(4, self.color_compose)
+        """Serialize one standalone wardrobe entry for stored snapshots."""
+        return command_type(FASHION_ADD)(f1=self.wardrobe_entry(deadline=deadline)).f1.SerializeToString()
 
 
 @dataclass(frozen=True)
@@ -86,7 +84,7 @@ def fashion_sync(
 
     Args:
         owned_skins: Permanent and timed mount appearances.
-        transient_fashion: Encoded session-only mount appearance, if any.
+        transient_fashion: Session-only entry or a previously encoded wardrobe record.
         costumes: Owned body costume IDs, or a mapping of IDs to saved colors.
         equipped_costume: Selected body costume ID, or -1 when unequipped.
         costume_shown: Whether the selected costume is visible.
@@ -95,69 +93,60 @@ def fashion_sync(
     Returns:
         Encoded wardrobe collection and aligned lists of selections and visibility.
     """
-    collection = b"".join(blob(1, skin.packet()) for skin in owned_skins)
-    if transient_fashion is not None:
-        collection += blob(1, transient_fashion)
+    collection = command_type(FASHION_SYNC)(f1=[skin.wardrobe_entry() for skin in owned_skins])
+    if isinstance(transient_fashion, bytes):
+        collection.f1.add().ParseFromString(transient_fashion)
+    elif transient_fashion is not None:
+        collection.f1.add(**transient_fashion)
     body_costumes = (
         costumes.items() if isinstance(costumes, Mapping) else ((fashion_id, None) for fashion_id in (costumes or ()))
     )
-    collection += b"".join(blob(1, costume_entry(fashion_id, color)) for fashion_id, color in body_costumes)
-    collection += b"".join(blob(1, costume_entry(fashion_id)) for fashion_id in aircraft_fashions)
+    for fashion_id, color in body_costumes:
+        collection.f1.add(**costume_entry(fashion_id, color))
+    for fashion_id in aircraft_fashions:
+        collection.f1.add(**costume_entry(fashion_id))
     selected = [(-1, False)] * FASHION_PART_COUNT
     selected[BODY_FASHION_PART] = (equipped_costume, costume_shown)
-    return (
-        collection
-        + b"".join(integer(2, entry) for entry, _ in selected)
-        + b"".join(integer(3, shown) for _, shown in selected)
-    )
+    for entry, shown in selected:
+        collection.f2.append(entry)
+        collection.f3.append(shown)
+    return collection.SerializeToString()
 
 
 def transient_mount_fashion(fashion_id, deadline):
-    appearance = MountSkin(fashion_id, 0, 0, FASHION_COLOR_SLOTS).packet(deadline=deadline)
-    unset_color = b"".join(integer(field, -1) for field in range(1, 4))
-    empty_scheme = b"".join(blob(field, unset_color) for field in range(1, 5))
-    return (
-        appearance
-        + integer(6, -1) * FREE_DYE_SCHEMES
-        + integer(7, False) * FREE_DYE_SCHEMES
-        + blob(8, empty_scheme) * FREE_DYE_SCHEMES
-        + integer(9, -1)
-    )
+    appearance = MountSkin(fashion_id, 0, 0, FASHION_COLOR_SLOTS).wardrobe_entry(deadline=deadline)
+    unset = {"f1": -1, "f2": -1, "f3": -1}
+    scheme = {"f1": unset, "f2": unset, "f3": unset, "f4": unset}
+    return appearance | {
+        "f6": [-1] * FREE_DYE_SCHEMES,
+        "f7": [False] * FREE_DYE_SCHEMES,
+        "f8": [scheme] * FREE_DYE_SCHEMES,
+        "f9": -1,
+    }
 
 
 def mount_collected(auto_mount_id, current_mount_id=NO_MOUNT):
-    return integer(1, auto_mount_id) + integer(2, current_mount_id)
-
-
-def mount_appearance(skin):
-    if skin is None:
-        return b""
-    appearance = integer(58, skin.fashion_id) + integer(59, skin.color_compose)
-    return integer(7, skin.auto_mount_id) + appearance if skin.riding else appearance
+    return command_type(MOUNT_COLLECTED_FLAG)(f1=auto_mount_id, f2=current_mount_id).SerializeToString()
 
 
 def mount_data(role_id, skin=None, *, default_color=False):
-    packet = integer(1, role_id)
-    if skin is None:
-        return packet + integer(2, NO_MOUNT)
-    return (
-        packet
-        + integer(2, skin.auto_mount_id)
-        + integer(3, skin.fashion_id)
-        + integer(4, -1 if default_color else skin.color_compose)
-    )
+    packet = command_type(MOUNT_DATA)(f1=role_id, f2=NO_MOUNT)
+    if skin is not None:
+        packet.f2 = skin.auto_mount_id
+        packet.f3 = skin.fashion_id
+        packet.f4 = -1 if default_color else skin.color_compose
+    return packet.SerializeToString()
 
 
-def riding_mount_id(payload):
-    try:
-        ((field, value),) = scalar_fields(payload, wire_types={1: 0})
-    except (IndexError, ValueError):
-        return None
-    return value if field == 1 and type(value) is int and 0 < value < 2**31 else None
+def riding_mount_id(payload, *, command=MOUNT_MOUNT, decoded=None):
+    fields = single_values(command, payload, decoded=decoded)
+    if fields and fields.keys() == {1} and 0 < fields[1] < 2**31:
+        return fields[1]
+    return None
 
 
 def charm_sync(owned_mount_charm):
-    return integer(1, owned_mount_charm) + integer(2, 0)
+    return command_type(SYNC_CHARM)(f1=owned_mount_charm, f2=0).SerializeToString()
 
 
 def parse_mount_skin_profile(raw):

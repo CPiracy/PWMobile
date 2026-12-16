@@ -3457,17 +3457,19 @@ class GameHandler(BaseRequestHandler):
             return global_jump.surface(self.scene.ground, position)
         return None
 
-    def handle_mount_mark(self, payload):
-        if (mount_id := riding_mount_id(payload)) is None:
+    def handle_mount_mark(self, payload, *, decoded=None):
+        command = MOUNT_MARK
+        if (mount_id := riding_mount_id(payload, command=command, decoded=decoded)) is None:
             return
         skin = self.server.mark_mount(self.account.id, self.role_id, mount_id)
         if skin is not None:
             with self.server.connections_lock:
                 self.selected_mount_skin = skin
-            self.reply(MOUNT_MARK_RESULT, integer(1, mount_id) + integer(2, 0))
+            self.reply(MOUNT_MARK_RESULT, command_type(MOUNT_MARK_RESULT)(f1=mount_id, f2=0).SerializeToString())
 
-    def handle_mount_request(self, payload, *, riding):
-        if (mount_id := riding_mount_id(payload)) is None:
+    def handle_mount_request(self, payload, *, riding, decoded=None):
+        command = MOUNT_MOUNT if riding else MOUNT_UNMOUNT
+        if (mount_id := riding_mount_id(payload, command=command, decoded=decoded)) is None:
             return
         skin = self.server.change_mount(self.account.id, self.role_id, self.scene, mount_id, riding=riding)
         if skin is None:
@@ -4300,11 +4302,11 @@ class GameHandler(BaseRequestHandler):
         ):
             if self.server.costumes_enabled and self.scene_acknowledged and not self.role_selection_pending:
                 if message == global_costumes.EQUIP_COSTUME:
-                    self.change_body_costume(payload)
+                    self.change_body_costume(payload, decoded=decoded)
                 elif message == global_costumes.DYE_COSTUME:
-                    self.dye_body_costume(payload)
+                    self.dye_body_costume(payload, decoded=decoded)
                 else:
-                    self.toggle_body_costume(payload)
+                    self.toggle_body_costume(payload, decoded=decoded)
             return
         if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
             self.transfer_depot_item(payload, deposit=message == PUT_DEPOT_ITEM)
@@ -4546,10 +4548,10 @@ class GameHandler(BaseRequestHandler):
             return
         if message == MOUNT_MARK:
             if self.scene_acknowledged and self.copy_mount is None:
-                self.handle_mount_mark(payload)
+                self.handle_mount_mark(payload, decoded=decoded)
             return
         if message in (MOUNT_MOUNT, MOUNT_UNMOUNT) and self.scene_acknowledged and self.copy_mount is None:
-            self.handle_mount_request(payload, riding=message == MOUNT_MOUNT)
+            self.handle_mount_request(payload, riding=message == MOUNT_MOUNT, decoded=decoded)
             return
         if message in MAP_REQUESTS and self.server.homestead_map and self.scene_acknowledged:
             connection = closing(self.server.world.connect()) if self.server.home_scene is not None else nullcontext()
@@ -9031,7 +9033,7 @@ class GameHandler(BaseRequestHandler):
         )
         return skins
 
-    def change_body_costume(self, payload):
+    def change_body_costume(self, payload, *, decoded=None):
         """Commit the wardrobe choice, then update the appearance for visible players.
 
         The wardrobe keeps its FashionBase ID. Scene packets use the visual
@@ -9039,8 +9041,9 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded request containing a body costume ID.
+            decoded: Optional request model from the dispatcher.
         """
-        if (fashion_id := global_costumes.costume_argument(payload)) is None:
+        if (fashion_id := global_costumes.costume_argument(payload, decoded=decoded)) is None:
             return
         visual = None
         if self.show_costume_visuals:
@@ -9052,11 +9055,14 @@ class GameHandler(BaseRequestHandler):
                 return
             color = global_costumes.costume_color(database, self.role_id, fashion_id) if shown and visual else None
         self.reply(
-            global_costumes.COSTUME_EQUIPPED, integer(1, global_costumes.BODY_FASHION_PART) + integer(2, fashion_id)
+            global_costumes.COSTUME_EQUIPPED,
+            command_type(global_costumes.COSTUME_EQUIPPED)(
+                f1=global_costumes.BODY_FASHION_PART, f2=fashion_id
+            ).SerializeToString(),
         )
         self.publish_body_costume(visual if shown else None, color)
 
-    def dye_body_costume(self, payload):
+    def dye_body_costume(self, payload, *, decoded=None):
         """Apply a supported dye to an equipped male Blademaster outfit.
 
         Consume and save the color together before refreshing the wardrobe and
@@ -9064,10 +9070,11 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded Fixed Dye request from the wardrobe.
+            decoded: Optional request model from the dispatcher.
         """
         fashion = global_costumes.CHARMING_YOUTH
         visual = self.server.costume_visuals.get(fashion)
-        dye = global_costumes.charming_youth_dye(payload)
+        dye = global_costumes.charming_youth_dye(payload, decoded=decoded)
         if not self.show_costume_visuals or visual != global_costumes.CHARMING_YOUTH_VISUAL or dye is None:
             return
         color, reagents = dye
@@ -9102,18 +9109,29 @@ class GameHandler(BaseRequestHandler):
             record("game_costume_dye_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         self.publish_bag_slots(slots)
-        self.reply(FASHION_COLOR, integer(1, fashion) + blob(2, global_costumes.costume_entry(fashion, color)))
+        self.reply(
+            FASHION_COLOR,
+            command_type(FASHION_COLOR)(
+                f1=fashion, f2=global_costumes.costume_entry(fashion, color)
+            ).SerializeToString(),
+        )
         self.reply(SYNC_CHARM, charm_sync(self.server.wardrobe_charm(self.role_id)))
         if shown:
             self.publish_body_costume(visual, color)
 
-    def toggle_body_costume(self, payload):
+    def toggle_body_costume(self, payload, *, decoded=None):
         """Store and confirm visibility for the selected body costume.
 
         Args:
             payload: Encoded request containing the wardrobe part to toggle.
+            decoded: Optional request model from the dispatcher.
         """
-        if global_costumes.costume_argument(payload) != global_costumes.BODY_FASHION_PART:
+        if (
+            global_costumes.costume_argument(
+                payload, command=global_costumes.TOGGLE_COSTUME_VISIBILITY, decoded=decoded
+            )
+            != global_costumes.BODY_FASHION_PART
+        ):
             return
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
@@ -9124,7 +9142,10 @@ class GameHandler(BaseRequestHandler):
             visual = self.server.costume_visuals.get(fashion_id) if shown and self.show_costume_visuals else None
             color = global_costumes.costume_color(database, self.role_id, fashion_id) if visual else None
         self.reply(
-            global_costumes.COSTUME_VISIBILITY, integer(1, global_costumes.BODY_FASHION_PART) + integer(2, shown)
+            global_costumes.COSTUME_VISIBILITY,
+            command_type(global_costumes.COSTUME_VISIBILITY)(
+                f1=global_costumes.BODY_FASHION_PART, f2=shown
+            ).SerializeToString(),
         )
         self.publish_body_costume(visual, color)
 
@@ -9136,16 +9157,13 @@ class GameHandler(BaseRequestHandler):
             color: Saved color index, or None for the outfit's default color.
         """
         body = self.base_body_visual if visual is None else visual
-        announcement = (
-            integer(1, self.role_id)
-            + integer(global_costumes.BROADCAST_BODY_VISUAL, body)
-            + integer(global_costumes.BROADCAST_BODY_FASHION_VISUAL, -1 if visual is None else visual)
-        )
+        attributes = command_type(BROADCAST_ATTRIBUTES)(f1=self.role_id, f8=body, f42=-1 if visual is None else visual)
         with self.server.connections_lock:
             if (visual, color) == (self.costume_visual, self.costume_color):
                 return
             if color is not None or self.costume_color is not None:
-                announcement += integer(global_costumes.BROADCAST_BODY_FASHION_COLOR, -1 if color is None else color)
+                attributes.f43 = -1 if color is None else color
+            announcement = attributes.SerializeToString()
             self.costume_visual = visual
             self.costume_color = color
             if (player := self.scene_player) is not None:
@@ -9244,11 +9262,17 @@ class GameHandler(BaseRequestHandler):
             fashion_base_id = role["flight_fashion_base_id"]
             record("game_flight_fashion_registered", role_id=self.role_id, fashion_base_id=fashion_base_id)
             self.publish_bag_slots(slots)
-            self.reply(FASHION_ADD, blob(1, global_costumes.costume_entry(fashion_base_id)))
+            self.reply(
+                FASHION_ADD,
+                command_type(FASHION_ADD)(f1=global_costumes.costume_entry(fashion_base_id)).SerializeToString(),
+            )
             return
         if item.costume is not None:
             self.publish_bag_slots(slots)
-            self.reply(FASHION_ADD, blob(1, global_costumes.costume_entry(item.costume)))
+            self.reply(
+                FASHION_ADD,
+                command_type(FASHION_ADD)(f1=global_costumes.costume_entry(item.costume)).SerializeToString(),
+            )
             if (
                 item.costume == global_costumes.CHARMING_YOUTH
                 and self.server.has_charming_youth
@@ -9275,7 +9299,7 @@ class GameHandler(BaseRequestHandler):
                         self.selected_mount_skin = skin
                 self.reply(MOUNT_DATA, mount_data(self.role_id, skin, default_color=True))
                 self.reply(MOUNT_COLLECTED_FLAG, mount_collected(skin.auto_mount_id))
-                self.reply(FASHION_ADD, blob(1, skin.packet()))
+                self.reply(FASHION_ADD, command_type(FASHION_ADD)(f1=skin.wardrobe_entry()).SerializeToString())
                 charm = self.server.wardrobe_charm(self.role_id, mount_charm=role["mount_charm_value"])
                 self.reply(SYNC_CHARM, charm_sync(charm))
                 self.publish_bag_slots(slots)
@@ -9286,7 +9310,7 @@ class GameHandler(BaseRequestHandler):
                     or self.copy_mount[1] is None
                     or self.copy_mount[0].fashion_id != skin.fashion_id
                 ):
-                    self.reply(FASHION_ADD, blob(1, skin.packet()))
+                    self.reply(FASHION_ADD, command_type(FASHION_ADD)(f1=skin.wardrobe_entry()).SerializeToString())
             return
         resource = item.restore_resource
         record("game_item_used", role_id=self.role_id, guid=guid, slots=list(slots), **{resource: role[resource]})
@@ -9745,48 +9769,44 @@ class GameHandler(BaseRequestHandler):
             self.account.id, self.role_id, mount.position, scene=self.scene, ground_profile=self.scene.ground_profile
         )
         self.position = mount.position
-        role = integer(1, self.role_id)
+        role = self.role_id
         self.reply(MOUNT_COLLECTED_FLAG, mount_collected(mount.mount_id))
-        self.reply(SEND_IMPACT, role + integer(2, self.role_id) + integer(3, mount.impact_id))
+        self.reply(SEND_IMPACT, command_type(SEND_IMPACT)(f1=role, f2=role, f3=mount.impact_id))
         self.reply(
             BUFF_SYNC_INFO,
-            role
-            + integer(2, mount.buff_id)
-            + integer(3, COPY_MOUNT_BUFF_UID)
-            + integer(4, 1)
-            + integer(5, -1)
-            + integer(6, -1)
-            + integer(9, -99)
-            + integer(10, 1)
-            + integer(13, self.role_id)
-            + integer(14, 1),
+            command_type(BUFF_SYNC_INFO)(
+                f1=role,
+                f2=mount.buff_id,
+                f3=COPY_MOUNT_BUFF_UID,
+                f4=1,
+                f5=-1,
+                f6=-1,
+                f9=-99,
+                f10=True,
+                f13=role,
+                f14=True,
+            ),
         )
-        self.reply(MOUNT_DATA, role + integer(2, mount.mount_id) + integer(3, mount.fashion_id) + integer(4, -1))
+        self.reply(MOUNT_DATA, command_type(MOUNT_DATA)(f1=role, f2=mount.mount_id, f3=mount.fashion_id, f4=-1))
         if appearance is not None:
-            self.reply(FASHION_ADD, blob(1, appearance) + integer(3, 1))
-            self.reply(FASHION_COLOR, integer(1, mount.fashion_id) + blob(2, appearance))
-        coords = b"".join(real(field, value) for field, value in enumerate(mount.position, 2))
-        self.reply(FORCE_POSITION, role + coords + integer(5, 0) + integer(6, -1))
-        self.reply(FACE_DIRECTION, role + real(2, mount.facing) + integer(3, 1))
+            self.reply(FASHION_ADD, command_type(FASHION_ADD)(f1=appearance, f3=True))
+            self.reply(FASHION_COLOR, command_type(FASHION_COLOR)(f1=mount.fashion_id, f2=appearance))
+        x, y, z = mount.position
+        self.reply(FORCE_POSITION, command_type(FORCE_POSITION)(f1=role, f2=x, f3=y, f4=z, f5=False, f6=-1))
+        self.reply(FACE_DIRECTION, command_type(FACE_DIRECTION)(f1=role, f2=mount.facing, f3=True))
         self.reply(
             SCENE_NOTICE,
-            integer(1, self.scene.class_id)
-            + integer(2, mount.notice_event)
-            + integer(3, 1)
-            + real(4, 0) * 3
-            + blob(5, b"")
-            + integer(6, -1),
+            command_type(SCENE_NOTICE)(f1=self.scene.class_id, f2=mount.notice_event, f3=1, f4=[0, 0, 0], f5="", f6=-1),
         )
 
     def clear_copy_mount(self):
         mount, appearance = self.copy_mount
         self.copy_mount = None
-        role = integer(1, self.role_id)
-        self.reply(BUFF_REMOVE_INFO, role + integer(3, COPY_MOUNT_BUFF_UID) + integer(4, 1))
-        self.reply(MOUNT_DATA, role + integer(2, -1))
+        self.reply(BUFF_REMOVE_INFO, command_type(BUFF_REMOVE_INFO)(f1=self.role_id, f3=COPY_MOUNT_BUFF_UID, f4=True))
+        self.reply(MOUNT_DATA, mount_data(self.role_id))
         self.reply(MOUNT_COLLECTED_FLAG, mount_collected(-1))
         if appearance is not None:
-            self.reply(FASHION_DELETE, integer(1, MOUNT_FASHION_PART) + integer(2, mount.fashion_id) + integer(3, 2))
+            self.reply(FASHION_DELETE, command_type(FASHION_DELETE)(f1=MOUNT_FASHION_PART, f2=mount.fashion_id, f3=2))
         self.reply(BUFF_CLEAR, b"")
 
     def complete_mission_interaction(self, payload):

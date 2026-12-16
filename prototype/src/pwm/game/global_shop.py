@@ -132,7 +132,7 @@ class Shop:
             for npc in scene.npcs
         )
 
-    def buy(self, database, role, bag, shop_id, offer_index, count, *, account_id, clock):
+    def buy(self, database, role, bag, shop_id, offer_index, count, *, account_id, clock, grant=add_items):
         """Settle an eligible purchase within the caller's write transaction.
 
         The write transaction serializes purchases competing for the final
@@ -147,6 +147,7 @@ class Shop:
             count: Number of bundles requested.
             account_id: Authenticated account that owns the buyer.
             clock: Callable returning Unix time in seconds.
+            grant: Deliver the entire order in the current write transaction.
 
         Returns:
             The changes to publish after commit, or None if the purchase is ineligible.
@@ -176,7 +177,7 @@ class Shop:
             purchased = counter.current(database) + count
             if purchased > offer.daily_limit:
                 return None
-        slots = add_items(database, role_id, bag, offer.item_id, count * offer.quantity)
+        slots = grant(database, role_id, bag, offer.item_id, count * offer.quantity)
         if slots is None:
             return None
         save_wallet_balance(database, role_id, currency, balance)

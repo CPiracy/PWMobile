@@ -5955,6 +5955,7 @@ class GameHandler(BaseRequestHandler):
                     role = owned_role(database, self.account.id, self.role_id)
                     if role is None:
                         return
+                    grant = self.item_delivery("purchase", "Shop")
                     result = shop.buy(
                         database,
                         role,
@@ -5962,6 +5963,7 @@ class GameHandler(BaseRequestHandler):
                         *arguments,
                         account_id=self.account.id,
                         clock=self.server.world.clock,
+                        grant=grant,
                     )
                 elif message == SHOP_SELL:
                     result = shop.sell(database, self.role_id, *arguments)
@@ -5984,6 +5986,8 @@ class GameHandler(BaseRequestHandler):
             if result.buyback_slots is not None:
                 self.publish_buyback_slots(result.buyback_slots)
             self.publish_wallet({result.currency: result.balance})
+            if message == SHOP_BUY and grant.letters:
+                self.sync_deliveries(grant.letters, grant.now)
 
     def trade_at_store(self, message, payload, sequence):
         if sequence is None or (
@@ -12760,7 +12764,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.last_ground_review = None
         self.timed_ground_items = False
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
-        grants = {"event": self.festivals, "craft": self.craft or self.item_combine}
+        grants = {"event": self.festivals, "craft": self.craft or self.item_combine, "purchase": self.shop}
         item_mail = any(
             enabled and world.settings.economy.delivery.get(key, "bag") != "bag" for key, enabled in grants.items()
         )

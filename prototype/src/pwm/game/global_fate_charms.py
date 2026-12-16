@@ -12,6 +12,7 @@ OPEN_FATE_OPERATIONS = 2136
 CHANGE_SLOT = 10134
 UPGRADE_ITEM = 11331
 GLOBAL_FATE_LEVEL = 239
+GLOBAL_FATE_COMPANION_LEVELS = {1: 259, 2: 319, 3: 339}
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,10 @@ class CharmProfile:
             slot // 8 != positions.get(slot, 0) for slot in slots
         ):
             raise ValueError("Native Fate positions require eight slots per group, numbered from zero")
+        levels = requirements("slot_levels", 2**31 - 1)
+        if native_wire:
+            for slot, group in positions.items():
+                levels[slot] = max(levels.get(slot, 1), GLOBAL_FATE_COMPANION_LEVELS[group])
         rates = config.get("companion_rates", {})
         known = {str(guid) for guid in missions or {}}
         if (
@@ -192,7 +197,7 @@ class CharmProfile:
             cost["quantity"],
             cost["strength"],
             requirements("slot_missions", global_missions.MAX_MISSION_ID),
-            requirements("slot_levels", 2**31 - 1),
+            levels,
             positions,
             {int(key): rate for key, rate in rates.items()},
             missions or {},

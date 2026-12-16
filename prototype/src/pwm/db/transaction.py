@@ -1,5 +1,6 @@
 """Own one SQLAlchemy session and one SQLite transaction per world operation."""
 
+import sqlite3
 from contextlib import contextmanager
 
 from sqlalchemy.orm import Session
@@ -34,14 +35,20 @@ def transaction(engine, *, write=False):
     """Acquire the SQLite snapshot or write lock before reading game state.
 
     Args:
-        engine: SQLAlchemy engine of the selected world.
+        engine: SQLAlchemy engine or the caller-owned connection of a standalone SQLite tool.
         write: Reserve the single writer before checking game preconditions.
 
     Yields:
         The active session. Escaping exceptions roll back the entire operation.
     """
+    begin = "BEGIN IMMEDIATE" if write else "BEGIN"
+    if isinstance(engine, sqlite3.Connection):
+        engine.execute(begin)
+        with engine:
+            yield engine
+        return
     with WorldSession(engine) as session, session.begin():
-        session.connection().exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+        session.connection().exec_driver_sql(begin)
         yield session
 
 

@@ -4,8 +4,12 @@ from dataclasses import replace
 from random import sample
 from sqlite3 import IntegrityError
 
+from pwm.db import auction as store
 from pwm.db.auction import DEFAULT_COMMISSION_BPS, MAX_BID_CREDITS, hold_delivery, initialize_bids, settlement_lot
-from pwm.db.transaction import has_transaction
+from pwm.db.auction import item_lot as item_lot
+from pwm.db.auction import sale_rows as sale_rows
+from pwm.db.roles import account_for_role, role_exists
+from pwm.db.transaction import has_transaction, transaction
 from pwm.game.global_depot import guild_storage_eligible, store_guild_reward
 from pwm.game.global_inventory import (
     MAX_BAG_GUID,
@@ -38,26 +42,6 @@ def initialize(database):
         database: Connection used to initialize the synthetic profile.
     """
     initialize_bids(database)
-    database.execute("""
-        CREATE TABLE IF NOT EXISTS lab_auction_event_shares (
-            lot_id INTEGER NOT NULL REFERENCES lab_auction_bid_deliveries (lot_id) ON DELETE CASCADE,
-            role_id INTEGER NOT NULL REFERENCES global_roles (character_id),
-            PRIMARY KEY (lot_id, role_id)
-        )
-    """)
-    database.execute("""
-        CREATE TABLE IF NOT EXISTS lab_auction_event_rewards (
-            event_key TEXT PRIMARY KEY,
-            lot_id INTEGER NOT NULL UNIQUE REFERENCES lab_auction_bid_deliveries (lot_id) ON DELETE CASCADE,
-            guild_id INTEGER NOT NULL,
-            exclusive INTEGER NOT NULL CHECK (exclusive IN (0, 1)),
-            world_duration INTEGER NOT NULL CHECK (world_duration > 0),
-            world_opens INTEGER NOT NULL,
-            guild_until INTEGER NOT NULL
-        )
-    """)
-    if "payout" not in {row[1] for row in database.execute("PRAGMA table_info(lab_auction_event_shares)")}:
-        database.execute("ALTER TABLE lab_auction_event_shares ADD COLUMN payout INTEGER CHECK (payout >= 0)")
 
 
 def create_bid_lot(
@@ -69,7 +53,7 @@ def create_bid_lot(
     transaction samples posting time and reserves the offered item.
 
     Args:
-        database: Synthetic profile connection outside a transaction.
+        database: World engine or standalone SQLite connection outside a transaction.
         owner_id: Role creating the lot.
         expires_at: Future expiration time in Unix seconds.
         clock: Callable returning Unix seconds after the write transaction begins.
@@ -83,8 +67,7 @@ def create_bid_lot(
         RuleError: The expiry, owner, or requested item is ineligible.
         sqlite3.Error: The lot could not be saved.
     """
-    database.execute("BEGIN IMMEDIATE")
-    with database:
+    with transaction(database, write=True) as database:
         now = int(clock())
         require(type(expires_at) is int and now < expires_at <= MAX_BALANCE, "invalid_auction_expiry", 400)
         _require_role(database, owner_id)
@@ -118,26 +101,14 @@ def create_bid_lot(
                 not stack.bound and stack.item_id in bag.items and resale_deadline(database, item_guid) <= now,
                 "auction_bid_item_ineligible",
             )
-        saved = database.execute(
-            """
-            INSERT INTO lab_auction_bid_lots (owner_id, expires_at, guild_id, opens_at) VALUES (?, ?, ?, ?)
-        """,
-            (owner_id, expires_at, guild_id, opens_at),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save auction bid lot")
+        lot_id = store.create_lot(database, owner_id, expires_at, guild_id, opens_at)
         if item_guid is not None:
             sack = bag.container and bag.container.native_sack_slot and stack.item_id == bag.container.item_id
-            hold_delivery(database, saved.lastrowid, stack.item_id, sack_guid=stack.guid if sack else None)
+            hold_delivery(database, lot_id, stack.item_id, sack_guid=stack.guid if sack else None)
             if event_participants:
-                recorded = database.executemany(
-                    "INSERT INTO lab_auction_event_shares (lot_id, role_id) VALUES (?, ?)",
-                    [(saved.lastrowid, role) for role in event_participants],
-                )
-                if recorded.rowcount != len(event_participants):
-                    raise IntegrityError("Incomplete auction event roster")
+                store.save_roster(database, lot_id, event_participants)
             consume_item_stack(database, owner_id, slot, stack, 1)
-    return saved.lastrowid
+    return lot_id
 
 
 def create_event_reward(
@@ -200,21 +171,9 @@ def create_event_reward(
         400,
     )
     roster = sorted(participants)
-    previous = database.execute(
-        """
-        SELECT e.lot_id, e.guild_id, e.exclusive, e.world_duration, d.item_id, e.guild_until
-        FROM lab_auction_event_rewards e JOIN lab_auction_bid_deliveries d ON d.lot_id = e.lot_id
-        WHERE e.event_key = ?
-    """,
-        (key,),
-    ).fetchone()
+    previous = store.receipt(database, key)
     if previous:
-        saved = [
-            r[0]
-            for r in database.execute(
-                "SELECT role_id FROM lab_auction_event_shares WHERE lot_id = ? ORDER BY role_id", (previous[0],)
-            )
-        ]
+        saved = store.participants(database, previous[0])
         require(
             tuple(previous[1:]) == (guild_id, exclusive, world_duration, item_id, expires_at) and roster == saved,
             "event_reward_conflict",
@@ -226,34 +185,19 @@ def create_event_reward(
     )
     for role in roster:
         _require_role(database, role)
-    lot = database.execute(
-        """
-        INSERT INTO lab_auction_bid_lots (owner_id, expires_at, guild_id, opens_at) VALUES (?, ?, ?, ?)
-    """,
-        (roster[0], expires_at, guild_id, min(expires_at, now + GUILD_LEAGUE_OPENING_SECONDS)),
+    lot_id = store.create_lot(
+        database, roster[0], expires_at, guild_id, min(expires_at, now + GUILD_LEAGUE_OPENING_SECONDS)
     )
-    if lot.rowcount != 1:
-        raise IntegrityError("Missing event lot")
-    lot_id = lot.lastrowid
     hold_delivery(
         database,
         lot_id,
         item_id,
         commission_bps=DEFAULT_COMMISSION_BPS if commission_bps is None else commission_bps,
     )
-    event = database.execute(
-        """
-        INSERT INTO lab_auction_event_rewards
-            (event_key, lot_id, guild_id, exclusive, world_duration, guild_until, world_opens)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """,
-        (key, lot_id, guild_id, exclusive, world_duration, expires_at, next_world_reset(expires_at)),
+    store.record_event(
+        database, key, lot_id, guild_id, exclusive, world_duration, expires_at, next_world_reset(expires_at)
     )
-    shares = database.executemany(
-        "INSERT INTO lab_auction_event_shares (lot_id, role_id) VALUES (?, ?)", [(lot_id, role) for role in roster]
-    )
-    if event.rowcount != 1 or shares.rowcount != len(roster):
-        raise IntegrityError("Incomplete event reward")
+    store.save_roster(database, lot_id, roster)
     return lot_id
 
 
@@ -261,36 +205,18 @@ def advance_event_rewards(database, now, *, bag=None, guild_storage_slots=None, 
     """Process unsold event rewards once using the scheduled reset, even after downtime."""
     if not has_transaction(database):
         raise IntegrityError("Event transition requires a settlement transaction")
-    due = database.execute(
-        """
-        SELECT l.id, l.guild_id, e.guild_id, e.exclusive, e.world_duration, e.world_opens, d.item_id
-        FROM lab_auction_event_rewards e JOIN lab_auction_bid_lots l ON l.id = e.lot_id
-        JOIN lab_auction_bid_deliveries d ON d.lot_id = l.id
-        WHERE l.bidder_id IS NULL AND l.closed_at IS NULL AND l.expires_at <= ?
-          AND (? IS NULL OR e.guild_id = ?) ORDER BY l.expires_at, l.id
-    """,
-        (now, guild_id, guild_id),
-    ).fetchall()
+    due = store.due_rewards(database, now, guild_id)
     for lot_id, private, owner, exclusive, duration, opens, item_id in due:
         if not exclusive:
             if private is not None:
                 if now < opens:
                     continue
-                moved = database.execute(
-                    """
-                    UPDATE lab_auction_bid_lots SET guild_id = NULL, opens_at = ?, expires_at = ? WHERE id = ?
-                """,
-                    (opens, opens + duration, lot_id),
-                )
-                if moved.rowcount != 1:
-                    raise IntegrityError("Missing event reward transition")
+                store.open_to_world(database, lot_id, opens, duration)
             if now < opens + duration or bag is None or not guild_storage_eligible(bag, item_id):
                 continue
             if not store_guild_reward(database, owner, item_id, guild_storage_slots):
                 continue
-        changed = database.execute("UPDATE lab_auction_bid_lots SET closed_at = ? WHERE id = ?", (now, lot_id))
-        if changed.rowcount != 1:
-            raise IntegrityError("Missing event reward closure")
+        store.close_lot(database, lot_id, now)
 
 
 def read_bid_lot(database, lot_id):
@@ -305,15 +231,7 @@ def read_bid_lot(database, lot_id):
     Returns:
         The lot state, or None if the identifier does not exist.
     """
-    lot = database.execute(
-        """
-        SELECT l.id, l.owner_id, l.expires_at, l.bidder_id, l.amount, l.closed_at,
-               d.item_id, d.recipient_id, d.price, l.guild_id
-        FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
-        WHERE l.id = ?
-    """,
-        (lot_id,),
-    ).fetchone()
+    lot = store.lot_state(database, lot_id)
     if lot is None:
         return None
     fields = ("lot_id", "owner_id", "expires_at", "bidder_id", "amount", "closed_at")
@@ -350,8 +268,7 @@ def read_bid_lot_for(database, lot_id, role_id, *, role_selected):
     Raises:
         RuleError: The lot is missing or outside the role's scope.
     """
-    with database:
-        database.execute("BEGIN")
+    with transaction(database) as database:
         lot = read_bid_lot(database, lot_id)
         require(
             lot is not None and _can_view(database, lot.get("guild_id"), lot["owner_id"], role_id, role_selected),
@@ -372,42 +289,7 @@ def active_guild_item_lots(database, guild_id, now):
     Returns:
         A cursor over the matching lots in creation order.
     """
-    return database.execute(
-        """
-        SELECT l.id, l.owner_id, l.expires_at, l.bidder_id, l.amount,
-               d.item_id, bidder.name AS bidder_name
-        FROM lab_auction_bid_lots AS l
-        JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
-        LEFT JOIN characters AS bidder ON bidder.id = l.bidder_id
-        WHERE l.guild_id = ? AND l.closed_at IS NULL AND l.expires_at > ?
-        ORDER BY l.id
-    """,
-        (guild_id, now),
-    )
-
-
-def item_lot(database, lot_id, guild_id):
-    """Read one item lot and its current bid or saved settlement receipt.
-
-    Args:
-        database: Connection holding the caller's current auction snapshot.
-        lot_id: Identifies one item in the authored bid ledger.
-        guild_id: Current guild ID, or None for the separate World lane.
-
-    Returns:
-        The visible lot row, or None when missing, cancelled, or outside this scope.
-    """
-    return database.execute(
-        """
-        SELECT l.id, l.owner_id, l.expires_at, l.closed_at, d.item_id,
-               bidder.id AS bidder_id, bidder.name AS bidder_name, COALESCE(d.price, l.amount) AS amount
-        FROM lab_auction_bid_lots AS l
-        JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
-        LEFT JOIN characters AS bidder ON bidder.id = CASE WHEN d.price > 0 THEN d.recipient_id ELSE l.bidder_id END
-        WHERE l.guild_id IS ? AND l.id = ? AND (l.closed_at IS NULL OR l.closed_at >= l.expires_at)
-    """,
-        (guild_id, lot_id),
-    ).fetchone()
+    return store.active_lots(database, guild_id, now)
 
 
 def active_world_item_lots(database, now):
@@ -420,18 +302,7 @@ def active_world_item_lots(database, now):
     Returns:
         A cursor over active World lots in creation order.
     """
-    return database.execute(
-        """
-        SELECT l.id, l.owner_id, l.expires_at, l.bidder_id, l.amount,
-               d.item_id, bidder.name AS bidder_name
-        FROM lab_auction_bid_lots AS l
-        JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
-        LEFT JOIN characters AS bidder ON bidder.id = l.bidder_id
-        WHERE l.guild_id IS NULL AND l.closed_at IS NULL AND l.expires_at > ?
-        ORDER BY l.id
-    """,
-        (now,),
-    )
+    return store.active_lots(database, None, now)
 
 
 def sale_history(database, role_id):
@@ -459,55 +330,9 @@ def sale_history(database, role_id):
         {key: row[field] for key, field in fields.items() if row[field] is not None}
         for row in sale_rows(database, role_id)
     ]
-    events = database.execute(
-        """
-        SELECT l.id AS lot_id, d.item_id, e.guild_id, d.price, l.closed_at,
-               CASE WHEN d.recipient_id = :role THEN 'buyer' ELSE 'participant' END AS side,
-               own.payout, d.price - (
-                   SELECT sum(s.payout) FROM lab_auction_event_shares s WHERE s.lot_id = l.id
-               ) AS fee
-        FROM lab_auction_event_rewards e
-        JOIN lab_auction_bid_lots l ON l.id = e.lot_id
-        JOIN lab_auction_bid_deliveries d ON d.lot_id = l.id
-        LEFT JOIN lab_auction_event_shares own ON own.lot_id = l.id AND own.role_id = :role
-        WHERE l.closed_at IS NOT NULL AND d.price > 0 AND (d.recipient_id = :role OR own.role_id IS NOT NULL)
-    """,
-        {"role": role_id},
-    )
-    for row in events:
+    for row in store.event_sales(database, role_id):
         history.append({k: v for k, v in dict(row).items() if v is not None} | {"currency": BID_CREDIT_CURRENCY})
     return sorted(history, key=lambda row: (row["closed_at"], row["lot_id"]), reverse=True)
-
-
-def sale_rows(database, role_id):
-    """Stream the role's completed bid sales with their counterpart information.
-
-    A receipt identifies the buyer after the active hold was cleared. Sale
-    history remains available to both participants after they leave the guild.
-
-    Args:
-        database: Connection to the authored bid ledger.
-        role_id: Role entitled to its own settlements.
-
-    Returns:
-        Bid sales from newest to oldest, excluding cancelled and unsold lots.
-    """
-    return database.execute(
-        """
-        SELECT l.id AS lot_id, d.item_id, d.price, l.closed_at AS purchased_at, l.guild_id,
-               CASE WHEN l.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side,
-               counterpart.id AS counterpart_id, counterpart.name AS counterpart_name
-        FROM lab_auction_bid_deliveries AS d
-        JOIN lab_auction_bid_lots AS l ON l.id = d.lot_id
-        JOIN characters AS counterpart
-            ON counterpart.id = CASE WHEN l.owner_id = :role_id THEN d.recipient_id ELSE l.owner_id END
-        WHERE l.closed_at IS NOT NULL AND d.price > 0
-          AND NOT EXISTS (SELECT 1 FROM lab_auction_event_rewards e WHERE e.lot_id = l.id)
-          AND (l.owner_id = :role_id OR d.recipient_id = :role_id)
-        ORDER BY l.closed_at DESC, l.id DESC
-    """,
-        {"role_id": role_id},
-    )
 
 
 def place_bid(
@@ -522,7 +347,7 @@ def place_bid(
     When enabled, the membership age uses that same time sample.
 
     Args:
-        database: Synthetic profile connection outside a transaction.
+        database: World engine or standalone SQLite connection outside a transaction.
         lot_id: Identifier of the bid lot.
         role_id: Bidder's role in the synthetic profile.
         amount: New total bid.
@@ -541,19 +366,10 @@ def place_bid(
     """
     require(positive_item_integer(amount), "invalid_auction_bid", 400)
     _require_initial_credits(initial)
-    database.execute("BEGIN IMMEDIATE")
-    with database:
+    with transaction(database, write=True) as database:
         now = int(clock())
         advance_event_rewards(database, now)
-        lot = database.execute(
-            """
-            SELECT l.owner_id, l.bidder_id, l.amount, d.item_id, l.guild_id,
-                   EXISTS(SELECT 1 FROM lab_auction_event_rewards e WHERE e.lot_id = l.id)
-            FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
-            WHERE l.id = ? AND l.closed_at IS NULL AND l.opens_at <= ? AND l.expires_at > ?
-        """,
-            (lot_id, now, now),
-        ).fetchone()
+        lot = store.current_bid(database, lot_id, now)
         require(lot is not None, "auction_lot_unavailable", 404)
         owner_id, previous_bidder, previous_amount, item_id, guild_id, event = lot
         if guild_id is not None:
@@ -577,14 +393,7 @@ def place_bid(
         save_wallet_balance(database, role_id, BID_CREDIT_CURRENCY, remaining)
         if previous_bidder is not None and previous_bidder != role_id:
             _credit_bid_wallet(database, previous_bidder, previous_amount, initial)
-        saved = database.execute(
-            """
-            UPDATE lab_auction_bid_lots SET bidder_id = ?, amount = ? WHERE id = ?
-        """,
-            (role_id, amount, lot_id),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save auction bid")
+        store.replace_leader(database, lot_id, role_id, amount)
     return remaining
 
 
@@ -628,7 +437,7 @@ def close_bid_lot(
     single unbound item remains deliverable if the catalogue drops its ID.
 
     Args:
-        database: Synthetic profile connection outside a transaction.
+        database: World engine or standalone SQLite connection outside a transaction.
         lot_id: Identifier of the bid lot.
         clock: Callable returning Unix seconds after the write transaction begins.
         initial: Profile credits for a role without a wallet row.
@@ -648,8 +457,7 @@ def close_bid_lot(
     """
     _require_initial_credits(initial)
     delivery = None
-    database.execute("BEGIN IMMEDIATE")
-    with database:
+    with transaction(database, write=True) as database:
         now = int(clock())
         lot = settlement_lot(database, lot_id, now, owner_id)
         if lot is None:
@@ -663,8 +471,7 @@ def close_bid_lot(
                 return False
         elif not _can_view(database, guild_id, seller, actor_id, role_selected):
             return False
-        event = database.execute("SELECT 1 FROM lab_auction_event_rewards WHERE lot_id = ?", (lot_id,)).fetchone()
-        if event is not None:
+        if store.is_event(database, lot_id):
             if now < expires_at:
                 return False
             if bidder_id is None:
@@ -672,23 +479,12 @@ def close_bid_lot(
                 return read_bid_lot(database, lot_id)["closed_at"] is not None
         sold = item_id is not None and bidder_id is not None and now >= expires_at
         if sold:
-            participants = [
-                row[0]
-                for row in database.execute("SELECT role_id FROM lab_auction_event_shares WHERE lot_id = ?", (lot_id,))
-            ]
+            participants = store.participants(database, lot_id)
             payouts = (
                 event_payouts(amount, participants, commission_bps=commission_bps) if participants else {seller: amount}
             )
             if participants:
-                saved = database.executemany(
-                    """
-                    UPDATE lab_auction_event_shares SET payout = ?
-                    WHERE lot_id = ? AND role_id = ? AND payout IS NULL
-                """,
-                    [(share, lot_id, role) for role, share in payouts.items()],
-                )
-                if saved.rowcount != len(participants):
-                    raise IntegrityError("Incomplete auction payout receipt")
+                store.record_payouts(database, lot_id, payouts)
             for role, share in payouts.items():
                 if share:
                     _credit_bid_wallet(database, role, share, initial)
@@ -705,27 +501,10 @@ def close_bid_lot(
                 slots = restore_sack(database, recipient, bag, item_id, sack_guid)
             require(slots is not None, "auction_bid_delivery_no_space")
             if publish_delivery is not None:
-                (account_id,) = database.execute(
-                    "SELECT account_id FROM characters WHERE id = ?", (recipient,)
-                ).fetchone()
+                account_id = account_for_role(database, recipient)
                 delivery = account_id, recipient, slots
-            delivered = database.execute(
-                """
-                UPDATE lab_auction_bid_deliveries SET recipient_id = ?, price = ?
-                WHERE lot_id = ? AND recipient_id IS NULL
-            """,
-                (recipient, amount if sold else 0, lot_id),
-            )
-            if delivered.rowcount != 1:
-                raise IntegrityError("Could not record completed auction bid delivery")
-        saved = database.execute(
-            """
-            UPDATE lab_auction_bid_lots SET bidder_id = NULL, amount = 0, closed_at = ? WHERE id = ?
-        """,
-            (now, lot_id),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not close auction bid lot")
+            store.record_delivery(database, lot_id, recipient, amount if sold else 0)
+        store.close_lot(database, lot_id, now)
     if delivery is not None:
         publish_delivery(*delivery)
     return True
@@ -781,7 +560,7 @@ def _require_role(database, role_id):
         RuleError: The role does not exist.
     """
     require(
-        database.execute("SELECT 1 FROM global_roles WHERE character_id = ?", (role_id,)).fetchone() is not None,
+        role_exists(database, role_id),
         "character_not_found",
         404,
     )

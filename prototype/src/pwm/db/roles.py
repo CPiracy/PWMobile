@@ -134,3 +134,14 @@ def character_name(database, role_id):
     """Read the public character name in the caller's snapshot."""
     row = execute(database, select(Character.name).where(Character.id == role_id)).fetchone()
     return row[0] if row is not None else None
+
+
+def role_exists(database, role_id):
+    """Check that the referenced character has entered the game."""
+    return execute(database, select(Role.character_id).where(Role.character_id == role_id)).fetchone() is not None
+
+
+def account_for_role(database, role_id):
+    """Return the account that should receive an update after the transaction commits."""
+    row = execute(database, select(Character.account_id).where(Character.id == role_id)).fetchone()
+    return row[0] if row is not None else None

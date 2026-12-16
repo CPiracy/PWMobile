@@ -42,6 +42,12 @@ def execute(database, statement):
     return database.execute(statement)
 
 
+def named(database, statement):
+    """Expose named columns on ORM results and preserve the caller's SQLite row factory."""
+    result = execute(database, statement)
+    return result if isinstance(result, sqlite3.Cursor) else result.mappings()
+
+
 def change_one(database, statement, error):
     """Abort the caller's transaction if a required write was skipped.
 

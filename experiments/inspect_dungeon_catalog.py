@@ -19,7 +19,8 @@ MODES = ('JD', 'HJ')
 PACKAGES = {'Update': 'UpdateResPackage', 'SubUpdate': 'SubResPackage', 'PufUpdate': 'PufResPackage'}
 TABLES = ('CopyScene', 'CopySceneRule', 'CopySceneOpen', 'CopySceneBonus',
           'CopySceneEnterCount', 'CountResetInfo', 'CopysceneDifficultySelect', 'SceneClass',
-          'SceneResource', 'SceneBlockArea', 'SceneBlockInfo', 'SceneRule', 'GEDMapBlock')
+          'SceneResource', 'SceneBlockArea', 'SceneBlockInfo', 'SceneRule', 'GEDMapBlock',
+          'ActivityInfo', 'TeamPlatform')
 SCENE_FIELDS = ('SceneResource', 'SceneRuleID', 'Type', 'IsOriginalWorldLoad',
                 'IsBigWorldLoad', 'IsBattleWorldLoad', 'BlockID', 'CopySceneID', 'SourceSceneClass')
 PLACEHOLDERS = ('_block_0', '_block_0_b', '_block__b')
@@ -190,11 +191,25 @@ def array_fields(column_rows, fields, count):
 
 
 def read_overlay(body, table, base):
+    """Read the selected fields of a CDN table and compare them with the APK.
+
+    Args:
+        body: UTF-8 TSV contents, including the type and option rows.
+        table: Client table name.
+        base: Binary records indexed by row ID.
+
+    Returns:
+        Parsed records and evidence of their differences from the binary table.
+    """
     stream = io.StringIO(body.decode('utf-8-sig'))
     rows = csv.DictReader(stream, delimiter='\t', quoting=csv.QUOTE_NONE)
     copy = {f for f in COPY_FIELDS if f in rows.fieldnames and 'm_' + f in next(iter(base.values()))}
     fields = {'CopyScene': sorted(copy), 'SceneClass': SCENE_FIELDS, 'CopySceneOpen': ('BeginDate', 'EndDate'),
-              'GEDMapBlock': ('SceneClassId',), 'CopysceneDifficultySelect': ()}[table]
+              'GEDMapBlock': ('SceneClassId',), 'CopysceneDifficultySelect': (),
+              'ActivityInfo': ('TeamPlateformID', 'GoBtn', 'MatchBtn'),
+              'TeamPlatform': ('SceneID', 'ShowEnterScene')}[table]
+    headers = {name.casefold(): name for name in rows.fieldnames}
+    field_headers = {field: headers[field.casefold()] for field in fields}
     arrays = {'CopySceneOpen': (('WeekBegin', 'WeekEnd', 'SingleDoubleWeek'), 7),
               'CopysceneDifficultySelect': (('LayerDifficulty', 'NpcAttrDescID', 'DropDescID', 'CombatDescID'), 4)}
     entries = {}
@@ -207,7 +222,7 @@ def read_overlay(body, table, base):
             continue
         ident = int(raw_id)
         assert ident not in entries, (table, ident)
-        row_values = {f: int(row[f]) for f in fields}
+        row_values = {field: int(row[header]) for field, header in field_headers.items()}
         if table in arrays:
             keys, count = arrays[table]
             row_values.update(array_fields(row, keys, count))
@@ -392,7 +407,53 @@ def audit_group(tables, graph, sources, embedded, built_in):
                'scene_ids': [row['scene_id'] for row in copies_by_id[missing]], 'scenes': copies_by_id[missing]}
 
 
+def activity_scene_class_aliases(tables, copy_ids_without_direct_scene):
+    """Trace activity cards whose target class shares an unrelated CopyScene ID.
+
+    Args:
+        tables: Client records keyed by table name and numeric row ID.
+        copy_ids_without_direct_scene: CopyScene IDs without a direct SceneClass reference.
+
+    Returns:
+        Static card routes with their actual CopyScene IDs and button flags.
+    """
+    orphan_ids = set(copy_ids_without_direct_scene)
+    routes = []
+    for activity_id, activity in sorted(tables['ActivityInfo'].items()):
+        platform_id = activity['m_TeamPlateformID']
+        platform = tables['TeamPlatform'].get(platform_id)
+        if platform is None:
+            continue
+        scene_id = platform['m_SceneID']
+        if scene_id not in orphan_ids or scene_id not in tables['SceneClass']:
+            continue
+        copy_id = tables['SceneClass'][scene_id]['m_CopySceneID']
+        if copy_id not in tables['CopyScene']:
+            continue
+        routes.append({
+            'activity_id': activity_id,
+            'team_platform_id': platform_id,
+            'scene_class_id': scene_id,
+            'copy_scene_id': copy_id,
+            'go_button': activity['m_GoBtn'],
+            'match_button': activity['m_MatchBtn'],
+            'show_enter_scene': platform['m_ShowEnterScene'],
+        })
+    return routes
+
+
 def group_results(rows, tables, sources, graph):
+    """Summarize geometry and static activity routes for one client dataset.
+
+    Args:
+        rows: CopyScene audit rows.
+        tables: Client records keyed by table name and numeric row ID.
+        sources: CDN index entries by canonical asset path.
+        graph: Unity manifest dependency graph.
+
+    Returns:
+        Summary counters, identifiers and examples for the report.
+    """
     scenes = [scene for row in rows for scene in row['scenes']]
     both_states = ('closed', 'closed-without-declared-poles')
     closure_stats = Counter()
@@ -410,9 +471,11 @@ def group_results(rows, tables, sources, graph):
         for scene in row['scenes']:
             if len(examples[scene['state']]) < 4:
                 examples[scene['state']].append([row['copy_id'], scene['scene_id'], scene.get('resource_name'), scene.get('poles')])
+    copy_ids_without_direct_scene = [row['copy_id'] for row in rows if not row['scenes']]
     return {'copy_count': len(tables['CopyScene']), 'scene_class_count': len(tables['SceneClass']),
             'positive_scene_class_count': len(scenes), 'copy_geometry_classes': dict(labels),
-            'copy_ids_without_direct_scene': [row['copy_id'] for row in rows if not row['scenes']],
+            'copy_ids_without_direct_scene': copy_ids_without_direct_scene,
+            'activity_scene_class_aliases': activity_scene_class_aliases(tables, copy_ids_without_direct_scene),
             'scene_classes_without_copy_definition': [row['copy_id'] for row in rows if row.get('missing_copy_definition')],
             'scene_states': dict(Counter(scene['state'] for scene in scenes)),
             'closure_counts': dict(closure_stats),

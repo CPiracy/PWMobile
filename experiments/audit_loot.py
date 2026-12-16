@@ -178,7 +178,7 @@ def _redeem_coins(database, role, bag, currency, initial):
     return spent
 
 
-def _reward_purchases(database, vendor, manifest, bag, role_id, now, source):
+def _reward_purchases(database, vendor, manifest, bag, role_id, now, source, *, redeem=True):
     """Try one independent purchase after a committed award, retaining the actual bag."""
     role = {"id": role_id, "level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for shop_id, offers in vendor.catalogs.items():
@@ -190,7 +190,7 @@ def _reward_purchases(database, vendor, manifest, bag, role_id, now, source):
             if currency not in (SILVER_COIN, GOLD_COIN) or offer.buy_price <= initial:
                 continue
             database.execute("SAVEPOINT try_offer")
-            spent = _redeem_coins(database, role, bag, currency, initial)
+            spent = _redeem_coins(database, role, bag, currency, initial) if redeem else {}
             trade = vendor.buy(database, role, bag, shop_id, index, 1, account_id="audit", clock=lambda: now)
             database.execute("ROLLBACK TO try_offer")
             database.execute("RELEASE try_offer")
@@ -256,7 +256,23 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor
                     yield {"name": f"{track} inventory: {route['name']}", "item_id": route["item_id"]}
 
 
-def _profile_sources(manifest, bag, missions, victories, daily, scene, positions):
+def _mission_purchases(vendor, manifest, bag, balance, grants, path):
+    """Try each offer from the same unspent mission history."""
+    with closing(sqlite3.connect(":memory:")) as database:
+        database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
+        database.execute("INSERT INTO global_roles VALUES (1)")
+        for schema in (BAG_SCHEMA, WALLET_SCHEMA, DAILY_PURCHASE_SCHEMA, ACCOUNT_DAILY_PURCHASE_SCHEMA):
+            database.execute(schema)
+        with database:
+            for item, amount in grants.items():
+                if add_items(database, 1, bag, item, amount) is None:
+                    return
+            save_wallet_balance(database, 1, SILVER_COIN, balance)
+        route = " -> ".join(map(str, path))
+        yield from _reward_purchases(database, vendor, manifest, bag, 1, 0, f"Mission {route}", redeem=False)
+
+
+def _profile_sources(manifest, bag, missions, victories, daily, scene, positions, *, vendor=None):
     if bag and bag.reward_box:
         box = bag.reward_box
         for item, amount in zip(box.choices, box.quantities, strict=True):
@@ -279,10 +295,11 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
         return chosen, frozenset(other for key in chosen for other in conflicts[key])
 
     histories = {}
+    starting_silver = vendor.starting_balances.get(SILVER_COIN, 0) if vendor else 0
     role = {"level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for mission in missions.values():
         copy = mission.copy_scene
-        paths = {(frozenset(), ()): ()}
+        paths = {(frozenset(), (), starting_silver): ()}
         if mission.prerequisites:
             paths = {state: path for key in mission.prerequisites for state, path in histories.get(key, {}).items()}
         name = f"Mission {mission.mission_id}"
@@ -322,31 +339,37 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
             if slots > bag.slots:
                 available = False
                 name += f" (requires {slots} bag slots, has {bag.slots})"
-        routes = {choices(visited | {mission.mission_id}) for visited, _ in paths} if available else set()
+        if available and vendor:
+            paths = {state: path for state, path in paths.items() if state[2] <= MAX_BALANCE - mission.silver}
+            available = bool(paths)
+        routes = {choices(visited | {mission.mission_id}) for visited, _, _ in paths} if available else set()
         for item in rewards:
             yield {"name": name, "item_id": item, "available": available, "mission_routes": routes}
         if not available:
             continue
         histories[mission.mission_id] = {}
-        for (visited, stored), path in paths.items():
+        for (visited, stored, balance), path in paths.items():
             if mission.mission_id in tracked:
                 visited = visited | {mission.mission_id}
-            if daily:
+            if daily or vendor:
                 path = (*path, mission.mission_id)
                 if stored is not None:
                     grants = Counter(dict(stored))
                     grants.update(rewards)
                     slots = sum(1 + (amount - 1) // bag.items[key].max_stack for key, amount in grants.items())
                     stored = tuple(sorted(grants.items())) if slots <= bag.slots else None
-                if stored is None:
-                    histories[mission.mission_id][visited, None] = path
-                    continue
-                if rewards:
+                if daily and stored is not None and rewards:
                     for source in _exchange_sources(daily, bag, grants, role["level"]):
                         route = " -> ".join(map(str, path))
                         yield {"name": f"Mission {route} -> {source['name']}", "item_id": source["item_id"],
                                "mission_routes": {choices(visited)}}
-            histories[mission.mission_id][visited, stored] = path
+            if vendor:
+                balance += mission.silver
+                if (stored is not None and mission.silver
+                        and all(missions[key].enter_scene_on_turn_in is None for key in path)):
+                    for source in _mission_purchases(vendor, manifest, bag, balance, grants, path):
+                        yield source | {"mission_routes": {choices(visited)}}
+            histories[mission.mission_id][visited, stored, balance] = path
 
 
 def _shop_sources(manifest, vendor, nearby):
@@ -590,10 +613,11 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     calendar = parse_daily_sign_in(daily_sign_in, bag)
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     event = parse_token_shop(token_shop, bag)
-    sources.extend(_profile_sources(manifest, bag, missions, victories, daily, start_scene, positions))
     vendor = parse_shop(shop, bag) if shop is not None else None
+    nearby = vendor is not None and (start_scene is None or any(vendor.nearby(start_scene, p) for p in positions))
+    sources.extend(_profile_sources(manifest, bag, missions, victories, daily, start_scene, positions,
+                                    vendor=vendor if nearby and start_scene is not None else None))
     if vendor:
-        nearby = start_scene is None or any(vendor.nearby(start_scene, point) for point in positions)
         sources.extend(_shop_sources(manifest, vendor, nearby))
         if not nearby:
             vendor = None

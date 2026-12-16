@@ -404,6 +404,59 @@ class AuditLootTest(unittest.TestCase):
             shop["npc_data_id"] = 613
             self.assertEqual(check(), 1)
 
+    def test_tellus_shop_accepts_silver_from_one_reachable_mission_history(self):
+        scene = Scene(592, (0, 0, 0), npcs=(SceneNpc(2006627, 22505, (8, 0, 0), 50, 1),))
+        ale = {"data_id": 22501, "position": [2, 0, 0], "radius": 1}
+        quests = [
+            {
+                "scene_class": 592,
+                "mission_id": mission,
+                "prerequisite_id": previous,
+                "npc": None if mission == 110 else ale,
+                "turn_in_npc": ale,
+                "start_professions": [9] if mission == 110 else [],
+                "action": {"position": [2, 0, 0], "radius": 1},
+                "silver": silver,
+                "items": [{"item_id": 20136, "quantity": 1}] if mission == 5604 else [],
+            }
+            for mission, previous, silver in (
+                (110, None, 50), (5602, 110, 103), (5603, 5602, 69), (5604, 5603, 134), (777, None, 100)
+            )
+        ]
+        offers = {"0": {"item_id": 96568, "buy_currency": 0, "buy_price": 50,
+                        "sell_currency": 0, "sell_price": 0, "profession": 9}}
+        catalogs = {"1": {"60": {"item_id": 6200, "buy_currency": 0, "buy_price": 240,
+                                  "sell_currency": 0, "sell_price": 0, "min_level": 1}}}
+        shop = {"shop_id": 8, "scene_class": 592, "npc_data_id": 22505, "radius": 5,
+                "starting_balances": {"0": 0, "1": 0}, "offers": offers, "catalogs": catalogs}
+        manifest = {"catalog": {"20136": "Gale: Amber", "96568": "River Journey", "6200": "Grass Dew"},
+                    "available_missions": [110, 5602, 5603, 5604], "available_shops": [1, 8],
+                    "profession": 9, "level": 3, "walk_routes": [[[2, 0, 0], [4, 0, 0]]]}
+        cases = (
+            ({}, {}, 2, {20136, 96568, 6200}),
+            ({"available_missions": [110, 5602, 5603]}, {}, 2, {96568}),
+            ({"available_missions": [110, 5603, 5604]}, {}, 2, {96568}),
+            ({"walk_routes": [[[2, 0, 0]]]}, {}, 2, {20136}),
+            ({"profession": 10}, {}, 2, set()),
+            ({}, {"buy_price": 357}, 2, {20136, 96568}),
+            ({"available_missions": [110, 5602, 5603, 5604, 777]}, {"buy_price": 357}, 2, {20136, 96568}),
+            ({}, {"buy_currency": 1}, 2, {20136, 96568}),
+            ({}, {"min_level": 4}, 2, {20136, 96568}),
+            ({}, {}, 1, {20136, 96568}),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for changes, offer_changes, slots, expected in cases:
+                with self.subTest(changes=changes, offer=offer_changes, slots=slots):
+                    bag = BagProfile(slots, {item: BagItem(1, True) for item in (20136, 96568, 6200)})
+                    profile = shop | {"catalogs": {"1": {"60": catalogs["1"]["60"] | offer_changes}}}
+                    report({"targets": []}, manifest | changes, output, start_scene=scene, bag=bag,
+                           missions=quests, shop=profile)
+                    rows = {row["item_id"]: row for row in json.loads(output.read_text(encoding="utf-8"))}
+                    self.assertEqual({item for item, row in rows.items() if row["status"] == "reachable"}, expected)
+                    if 6200 in expected:
+                        self.assertIn("110 -> 5602 -> 5603 -> 5604 -> Shop 1/60", rows[6200]["reason"])
+
     def test_full_bag_catalog_checks_mission_box_and_affordable_npc_offers(self):
         manifest = {
             "catalog": {"1": "Box", "2": "Silver", "3": "Stone", "4": "Ore"},

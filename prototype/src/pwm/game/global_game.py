@@ -29,6 +29,7 @@ from pwm.db import guild as guild_store
 from pwm.db import missions as mission_store
 from pwm.db import partners as partner_store
 from pwm.db import party as party_store
+from pwm.db import practice as practice_store
 from pwm.db import roles as role_store
 from pwm.db import rounds as round_store
 from pwm.db.inventory import load_receipt, save_receipt
@@ -8196,9 +8197,7 @@ class GameHandler(BaseRequestHandler):
                 if role is None or not rule.eligible(database, role):
                     return
                 if opening:
-                    database.execute(
-                        "INSERT OR IGNORE INTO global_practice_open_breakthroughs VALUES (?, ?)", (self.role_id, stage)
-                    )
+                    practice_store.open_stage(database, self.role_id, stage)
                     if not rule.opened(database, self.role_id):
                         raise sqlite3.IntegrityError("Could not open Practice breakthrough")
                     update = rule.state_payload(

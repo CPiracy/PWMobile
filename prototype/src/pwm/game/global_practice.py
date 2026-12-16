@@ -5,8 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from random import choice, randrange
-from sqlite3 import IntegrityError
 
+from pwm.db import practice as store
+from pwm.db.practice import BREAKTHROUGH_SCHEMA as BREAKTHROUGH_SCHEMA
+from pwm.db.practice import CHARGE_SCHEMA as CHARGE_SCHEMA
+from pwm.db.practice import OPEN_BREAKTHROUGH_SCHEMA as OPEN_BREAKTHROUGH_SCHEMA
+from pwm.db.practice import PRACTICE_SCHEMA as PRACTICE_SCHEMA
+from pwm.db.practice import ensure_practice_schema as ensure_practice_schema
+from pwm.db.practice import learned_nodes as learned_nodes
+from pwm.db.practice import node_rank as node_rank
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_missions import MAX_MISSION_ID, mission_is_turned_in
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
@@ -25,65 +32,7 @@ BREAKTHROUGH_UPDATE = 10481
 BREAKTHROUGH_SYNC = 10698
 BREAKTHROUGH_RESULT = 12955
 PRACTICE_BONUSES = {"max_hp", "physical_attack_min", "physical_attack_max"}
-PRACTICE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_ranks (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        node_id INTEGER NOT NULL CHECK (node_id BETWEEN 1 AND 2147483647),
-        rank INTEGER NOT NULL DEFAULT 1 CHECK (rank BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, node_id)
-    )
-"""
 PILL_MIN_LEVEL = 179
-CHARGE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_charges (
-        character_id INTEGER NOT NULL,
-        node_id INTEGER NOT NULL,
-        stage INTEGER NOT NULL,
-        chance INTEGER NOT NULL CHECK (chance BETWEEN 1 AND 100),
-        PRIMARY KEY (character_id, node_id, stage),
-        FOREIGN KEY (character_id, node_id) REFERENCES global_practice_ranks (character_id, node_id)
-            ON DELETE CASCADE
-    )
-"""
-BREAKTHROUGH_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_breakthroughs (
-        character_id INTEGER NOT NULL,
-        node_id INTEGER NOT NULL,
-        stage INTEGER NOT NULL CHECK (stage BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, node_id, stage),
-        FOREIGN KEY (character_id, node_id) REFERENCES global_practice_ranks (character_id, node_id)
-            ON DELETE CASCADE
-    )
-"""
-OPEN_BREAKTHROUGH_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_open_breakthroughs (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        stage INTEGER NOT NULL,
-        PRIMARY KEY (character_id, stage)
-    )
-"""
-
-
-def ensure_practice_schema(database):
-    """Create or migrate the Practice rank table without changing existing ranks."""
-    database.execute(PRACTICE_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_ranks)")}
-    if "rank" not in columns:
-        database.execute("""
-            ALTER TABLE global_practice_ranks ADD COLUMN rank
-            INTEGER NOT NULL DEFAULT 1 CHECK (rank BETWEEN 1 AND 2147483647)
-        """)
-
-
-def node_rank(database, role_id, node_id):
-    """Read the persisted rank, or zero for an unlearned node."""
-    row = database.execute(
-        """
-        SELECT rank FROM global_practice_ranks WHERE character_id=? AND node_id=?
-    """,
-        (role_id, node_id),
-    ).fetchone()
-    return row[0] if row else 0
 
 
 @dataclass(frozen=True)
@@ -185,14 +134,7 @@ class Breakthrough:
         Returns:
             Whether the rank and stage prerequisites are met.
         """
-        if (
-            self.previous_stage is not None
-            and database.execute(
-                "SELECT 1 FROM global_practice_breakthroughs WHERE character_id=? AND stage=?",
-                (role_id, self.previous_stage),
-            ).fetchone()
-            is None
-        ):
+        if self.previous_stage is not None and not store.completed(database, role_id, self.previous_stage):
             return False
         return (
             self.required_nodes <= ranks.keys() and all(ranks[node] >= rank for node, rank in self.required_ranks)
@@ -224,13 +166,7 @@ class Breakthrough:
 
     def opened(self, database, role_id):
         """Return whether the role has opened this stage through the client."""
-        return (
-            database.execute(
-                "SELECT 1 FROM global_practice_open_breakthroughs WHERE character_id=? AND stage=?",
-                (role_id, self.stage),
-            ).fetchone()
-            is not None
-        )
+        return store.opened(database, role_id, self.stage)
 
     def charge(self, database, role_id):
         """Read accumulated percentage points for one stage under its owning node.
@@ -243,13 +179,7 @@ class Breakthrough:
         """
         if self.pill_id is None:
             return 0
-        row = database.execute(
-            """
-            SELECT chance FROM global_practice_charges WHERE character_id=? AND node_id=? AND stage=?
-        """,
-            (role_id, self.node_id, self.stage),
-        ).fetchone()
-        return row[0] if row else 0
+        return store.charge(database, role_id, self.node_id, self.stage)
 
     def completed(self, database, role_id):
         """Check for a saved result among the candidates or under the legacy owner.
@@ -261,16 +191,7 @@ class Breakthrough:
         Returns:
             Whether the character already completed this stage.
         """
-        nodes = self.required_nodes
-        return any(
-            row[0] in nodes
-            for row in database.execute(
-                """
-            SELECT node_id FROM global_practice_breakthroughs WHERE character_id = ? AND stage = ?
-        """,
-                (role_id, self.stage),
-            )
-        )
+        return store.completed(database, role_id, self.stage, self.required_nodes)
 
     def snapshot(self, database, role_id, ranks):
         """Encode the saved stage state and whether its prerequisites are met.
@@ -334,15 +255,7 @@ class Breakthrough:
         if current == 100:
             return None
         chance = min(100, current + count * self.chance_per_pill)
-        saved = database.execute(
-            """
-            INSERT INTO global_practice_charges (character_id, node_id, stage, chance) VALUES (?, ?, ?, ?)
-            ON CONFLICT(character_id, node_id, stage) DO UPDATE SET chance=excluded.chance
-        """,
-            (role_id, self.node_id, self.stage, chance),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Missing Practice charge")
+        store.save_charge(database, role_id, self.node_id, self.stage, chance)
         return self.state_payload(learned=True, completed=False, charge=chance)
 
     def purchase(self, database, role, starting_silver):
@@ -366,14 +279,7 @@ class Breakthrough:
             chance = self.charge(database, role_id)
             if not chance:
                 return None
-            spent = database.execute(
-                """
-                DELETE FROM global_practice_charges WHERE character_id=? AND node_id=? AND stage=?
-            """,
-                (role_id, self.node_id, self.stage),
-            )
-            if spent.rowcount != 1:
-                raise IntegrityError("Missing Practice attempt")
+            store.spend_charge(database, role_id, self.node_id, self.stage)
             if randrange(100) >= chance:
                 return None, None
         else:
@@ -382,14 +288,7 @@ class Breakthrough:
                 return None
             save_wallet_balance(database, role_id, SILVER_COIN, remaining)
         chosen = choice(self.candidate_node_ids) if self.candidate_node_ids else self.node_id
-        saved = database.execute(
-            """
-            INSERT INTO global_practice_breakthroughs (character_id, node_id, stage) VALUES (?, ?, ?)
-        """,
-            (role_id, chosen, self.stage),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save Practice breakthrough")
+        store.complete(database, role_id, chosen, self.stage)
         return chosen, remaining
 
 
@@ -533,15 +432,7 @@ class Practice:
         Returns:
             Whether the rank is saved.
         """
-        return (
-            database.execute(
-                """
-            SELECT 1 FROM global_practice_ranks WHERE character_id = ? AND node_id = ?
-        """,
-                (role_id, self.node_id),
-            ).fetchone()
-            is not None
-        )
+        return node_rank(database, role_id, self.node_id) > 0
 
     @property
     def max_rank(self):
@@ -604,29 +495,7 @@ class Practice:
         if remaining < 0:
             return None
         save_wallet_balance(database, role["id"], SILVER_COIN, remaining)
-        if current:
-            saved = database.execute(
-                """
-                UPDATE global_practice_ranks SET rank=? WHERE character_id=? AND node_id=? AND rank=?
-            """,
-                (current + 1, role["id"], self.node_id, current),
-            )
-        else:
-            saved = database.execute(
-                """
-                INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)
-            """,
-                (role["id"], self.node_id),
-            )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save Practice rank")
-        if max_hp_bonus:
-            updated = database.execute(
-                "UPDATE global_role_stats SET max_hp = max_hp + ? WHERE character_id = ?",
-                (max_hp_bonus, role["id"]),
-            )
-            if updated.rowcount != 1:
-                raise IntegrityError("Could not save Practice maximum health")
+        store.advance_rank(database, role["id"], self.node_id, current, max_hp_bonus)
         return remaining
 
 
@@ -760,11 +629,6 @@ def cleared_scene_snapshot(scene_ids):
     return command_type(XIU_ZHEN_COPY_SCENE_SYNC)(
         f1=[{"f1": scene, "f2": XIU_ZHEN_COPY_SCENE_HAS_PASS} for scene in scene_ids]
     ).SerializeToString()
-
-
-def learned_nodes(database, role_id):
-    """Read all persisted ranks by node ID, including earlier profiles."""
-    return dict(database.execute("SELECT node_id, rank FROM global_practice_ranks WHERE character_id = ?", (role_id,)))
 
 
 def upgrade_node(payload, *, decoded=None):

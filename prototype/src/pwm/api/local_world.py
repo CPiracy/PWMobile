@@ -13,6 +13,8 @@ from threading import Lock, RLock
 from time import monotonic, time
 from unicodedata import normalize
 
+from pwm.config.models import Settings
+from pwm.db.accounts import Accounts
 from pwm.game import global_auction, global_battle_standings
 from pwm.game import local_campaign as campaign
 from pwm.game import local_friends as friends
@@ -1881,6 +1883,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         partnership_appointment=None,
         round_seasons=None,
         story_timing=None,
+        settings=None,
         party_follow=False,
         plot_presence=False,
     ):
@@ -1888,6 +1891,7 @@ class LocalWorldServer(ThreadingHTTPServer):
 
         Args:
             state: Path to the SQLite state file.
+            settings: Validated world rules and server settings.
             access_key: Access key for a single configured account.
             port: Port for the loopback listener.
             tls: Optional TLS context for accepted connections.
@@ -1923,6 +1927,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             if not isinstance(skip, str) or not campaign.ID_PATTERN.fullmatch(skip) or skip == story_timing["command"]:
                 raise ValueError("Invalid story timing profile: skip_command must differ from command")
         self.state = state
+        self.settings = settings if settings is not None else Settings()
         self.story_timing = story_timing.copy() if story_timing is not None else None
         self.allow_registration = allow_registration
         self.party_follow = party_follow
@@ -1951,9 +1956,10 @@ class LocalWorldServer(ThreadingHTTPServer):
             raise ValueError("Use a SQLite file instead of :memory: across multiple connections")
         super().__init__(("127.0.0.1", port), WorldHandler)
         try:
+            self.account_store = Accounts(self.state)
+            self.account_store.upgrade()
+            registered = self.account_store.identifiers()
             with closing(self.connect()) as database:
-                self.initialize_schema(database)
-                registered = {row["id"] for row in database.execute("SELECT id FROM registered_accounts")}
                 if registered.intersection(self.configured_accounts):
                     raise ValueError("An access-key account uses a registered account id")
                 if not (registered or self.configured_accounts or allow_registration):
@@ -1970,58 +1976,19 @@ class LocalWorldServer(ThreadingHTTPServer):
             self.server_close()
             raise
 
-    def initialize_schema(self, database):
-        with database:
-            database.execute("BEGIN IMMEDIATE")
-            database.execute("""
-                CREATE TABLE IF NOT EXISTS characters (
-                    id INTEGER PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    name_key TEXT NOT NULL UNIQUE,
-                    account_id TEXT NOT NULL DEFAULT 'local'
-                )
-            """)
-            columns = {row["name"] for row in database.execute("PRAGMA table_info(characters)")}
-            if "account_id" not in columns:
-                database.execute("ALTER TABLE characters ADD COLUMN account_id TEXT NOT NULL DEFAULT 'local'")
-            database.execute("CREATE INDEX IF NOT EXISTS characters_by_account ON characters (account_id, id)")
-            database.execute("""
-                CREATE TABLE IF NOT EXISTS met_guide (
-                    character_id INTEGER PRIMARY KEY REFERENCES characters (id)
-                )
-            """)
-            database.execute("""
-                CREATE TABLE IF NOT EXISTS registered_accounts (
-                    id TEXT PRIMARY KEY NOT NULL,
-                    salt BLOB NOT NULL,
-                    password_hash BLOB NOT NULL
-                )
-            """)
-
     def create_account(self, account_id, password):
         if account_id == DEFAULT_ACCOUNT or account_id in self.configured_accounts:
             return False
         salt = secrets.token_bytes(16)
         digest = password_hash(password, salt)
-        with closing(self.connect()) as database:
-            result = database.execute(
-                """
-                INSERT INTO registered_accounts (id, salt, password_hash)
-                SELECT ?, ?, ?
-                WHERE NOT EXISTS (SELECT 1 FROM characters WHERE account_id = ?)
-                ON CONFLICT(id) DO NOTHING
-            """,
-                (account_id, salt, digest, account_id),
-            )
-            return result.rowcount == 1
+        return self.account_store.register(account_id, salt, digest)
 
     def authenticate_password(self, account_id, password):
-        with closing(self.connect()) as database:
-            row = database.execute(
-                "SELECT salt, password_hash FROM registered_accounts WHERE id = ?",
-                (account_id,),
-            ).fetchone()
-        if row is None or not secrets.compare_digest(password_hash(password, row["salt"]), row["password_hash"]):
+        credentials = self.account_store.credentials(account_id)
+        if credentials is None:
+            return None
+        salt, expected = credentials
+        if not secrets.compare_digest(password_hash(password, salt), expected):
             return None
         with self.accounts_lock:
             account = self.accounts.get(account_id)

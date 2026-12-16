@@ -2,7 +2,7 @@
 
 from random import sample
 
-from pwm.protocol.global_wire import blob, integer
+from pwm.protocol.catalog import command_type
 
 REQUEST_NAMES = 12293
 NAME_SUGGESTIONS = 11972
@@ -64,4 +64,4 @@ def random_names_packet(database):
     taken = {row[0] for row in used}
     available = [name for name, key in zip(NAME_CANDIDATES, NAME_KEYS) if key not in taken]
     names = sample(available, min(len(available), 2 * SUGGESTIONS_PER_LIST))
-    return b"".join(blob(1 + index % 2, name.encode()) for index, name in enumerate(names)) + integer(3, 1)
+    return command_type(NAME_SUGGESTIONS)(f1=names[::2], f2=names[1::2], f3=True).SerializeToString()

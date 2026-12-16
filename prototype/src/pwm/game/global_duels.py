@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from pwm.game.global_inventory import positive_item_integer
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 if TYPE_CHECKING:
     from pwm.game.global_game import ScenePlayer
@@ -142,26 +142,27 @@ class Duels:
                 self.reply_deadlines[pair.recipient] = pair.deadline + REPLY_GRACE_SECONDS
 
 
-def duel_argument(message, payload):
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
+def duel_argument(message, payload, *, decoded=None):
+    if message not in (START_DUEL, DUEL_REPLY):
         return None
-    if len(fields) != 1:
+    args = unsigned_arguments(message, payload, 1, decoded=decoded)
+    if not args:
         return None
-    _, value = fields[0]
+    value = args[0]
     if (message == START_DUEL and 0 < value < 2**63) or (message == DUEL_REPLY and value in (ACCEPT, DECLINE)):
         return value
     return None
 
 
 def invitation_packet(challenger, confirmation_seconds):
-    return integer(1, challenger["id"]) + blob(2, challenger["name"].encode("utf-8")) + integer(3, confirmation_seconds)
+    return command_type(DUEL_INVITATION)(
+        f1=challenger["id"], f2=challenger["name"], f3=confirmation_seconds
+    ).SerializeToString()
 
 
 def preparation_packet(opponent_id, deadline):
-    return state_packet(SHOW_COUNTDOWN, opponent_id) + integer(3, deadline)
+    return command_type(DUEL_STATE)(f1=SHOW_COUNTDOWN, f2=opponent_id, f3=deadline).SerializeToString()
 
 
 def state_packet(state, opponent_id):
-    return integer(1, state) + integer(2, opponent_id)
+    return command_type(DUEL_STATE)(f1=state, f2=opponent_id).SerializeToString()

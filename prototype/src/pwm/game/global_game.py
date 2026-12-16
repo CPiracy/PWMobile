@@ -19,6 +19,7 @@ from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
 
 from google.protobuf.message import Message
+from google.protobuf.wrappers_pb2 import UInt64Value
 
 from pwm.config.craft import complete_craft
 from pwm.db import combat as combat_store
@@ -614,11 +615,8 @@ from pwm.protocol.global_wire import (
     LOGIN,
     LOGIN_RESULT,
     SESSION,
-    blob,
     close_game_socket,
-    integer,
     read_frame,
-    scalar_fields,
     send_frame,
     transform,
     xor_with_mask,
@@ -2180,7 +2178,7 @@ def scene_message(scene, role, *, seamless=False):
 
 
 def friend_info(role, *, online=None):
-    """Encode a role entry for Global's friendship and application lists.
+    """Build a role entry for Global's friendship and application lists.
 
     The client reads an empty reward-status entry along with the relationship.
     A character created over HTTP can lack the optional Global role attributes.
@@ -2190,11 +2188,18 @@ def friend_info(role, *, online=None):
         online: Presence of a confirmed friend, or None for an application.
 
     Returns:
-        The encoded OneFriendInfo payload.
+        Shared fields for the nested OneFriendInfo message.
     """
-    values = ((3, role["level"]), (4, role["profession"]), (6, online), (12, role["sex"]))
-    attributes = b"".join(integer(tag, value) for tag, value in values if value is not None)
-    return integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")) + attributes + blob(18, integer(1, 0))
+    fields = {"f1": role["id"], "f2": role["name"], "f18": {"f1": [0]}}
+    for tag, value in (
+        ("f3", role["level"]),
+        ("f4", role["profession"]),
+        ("f6", int(online) if online is not None else None),
+        ("f12", role["sex"]),
+    ):
+        if value is not None:
+            fields[tag] = value
+    return fields
 
 
 def confirmed_friend_roles(database, role_id):
@@ -2686,7 +2691,7 @@ class GameHandler(BaseRequestHandler):
         self.request.settimeout(8)
         try:
             with self.request.makefile("rb") as stream:
-                self.reply(SESSION, integer(1, self.nonce) + integer(2, self.server.world_id))
+                self.reply(SESSION, command_type(SESSION)(f1=self.nonce, f2=self.server.world_id))
                 if self.login(read_frame(stream)):
                     self.request.settimeout(None)
                     with self.server.connections_lock:
@@ -2781,7 +2786,7 @@ class GameHandler(BaseRequestHandler):
             return
         size = HEADER.size + len(body)
         if duel_health is not None and duel_health.before is None:
-            size += len(integer(1, duel_health.role_id) + integer(global_duels.VISIBLE_HP_FIELD, MAX_STAT))
+            size += command_type(BROADCAST_ATTRIBUTES)(f1=duel_health.role_id, f38=MAX_STAT).ByteSize()
         with self.scene_update_condition:
             if self.scene_updates_closed:
                 return
@@ -3105,7 +3110,7 @@ class GameHandler(BaseRequestHandler):
                             continue
                         if message == global_party.RECEIVE_INVITE and not self.server.present_team_invite(
                             expected_player,
-                            dict(scalar_fields(body))[3],
+                            command_type(global_party.RECEIVE_INVITE).FromString(body).f3,
                         ):
                             continue
                         if message == SCENE_BUILDING_UPDATE and expected_player is not None:
@@ -3168,10 +3173,10 @@ class GameHandler(BaseRequestHandler):
                 effect_time = self.server.world.clock()
                 if self.story_timeout_due(effect_time):
                     self.expire_story(effect_time)
-                    self.reply(HEARTBEAT, integer(1, wall_time))
+                    self.reply(HEARTBEAT, UInt64Value(value=wall_time).SerializeToString())
                     return
                 if self.copy_victory_due(effect_time) and self.finish_copy_victory(effect_time):
-                    self.reply(HEARTBEAT, integer(1, wall_time))
+                    self.reply(HEARTBEAT, UInt64Value(value=wall_time).SerializeToString())
                     return
                 if self.mission_timer_due(effect_time):
                     self.sync_missions()
@@ -3209,7 +3214,7 @@ class GameHandler(BaseRequestHandler):
                     self.server.refresh_team_invite(self)
                 if self.scene.party_ground_loot:
                     self.queue_scene_update(refresh=True)
-            self.reply(HEARTBEAT, integer(1, wall_time))
+            self.reply(HEARTBEAT, UInt64Value(value=wall_time).SerializeToString())
 
     def sync_supreme_calendar(self, now):
         """Publish the new calendar state when crossing its outer bounds.
@@ -3553,7 +3558,7 @@ class GameHandler(BaseRequestHandler):
         ticket = game_ticket(frame[1])
         principal = self.server.redeem_ticket(ticket, self.request)
         if principal is None:
-            self.reply(LOGIN_RESULT, integer(1, 1))
+            self.reply(LOGIN_RESULT, command_type(LOGIN_RESULT)(f1=1))
             record("game_login_rejected")
             return False
         self.account, self.token = principal
@@ -3849,7 +3854,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
-                self.use_mission_portal(payload)
+                self.use_mission_portal(catalog.only_argument(decoded, payload))
             return
         if message == global_practice.UPGRADE_REQUEST:
             if self.server.practice and self.scene_acknowledged and not self.role_selection_pending:
@@ -3925,7 +3930,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.recover_at_vendor(payload)
+                self.recover_at_vendor(catalog.only_argument(decoded, payload))
             return
         if (
             message in (TAKEOFF, LAND)
@@ -3964,7 +3969,7 @@ class GameHandler(BaseRequestHandler):
             return
         if self.role_id is not None and self.role_id == self.server.auto_probe_role_id:
             if message == AUTO_COMBAT_UPDATE:
-                self.journal_auto_state(payload)
+                self.journal_auto_state(catalog.single_values(message, payload, decoded=decoded))
                 return
             if message == USE_SKILL:
                 arguments = attack_arguments(catalog.single_values(message, payload, decoded=decoded))
@@ -4116,11 +4121,11 @@ class GameHandler(BaseRequestHandler):
             return
         if message == ADD_FRIEND:
             if self.scene_acknowledged:
-                self.change_friend_application(payload)
+                self.change_friend_application(payload, decoded=decoded)
             return
         if message == REMOVE_FRIEND:
             if self.scene_acknowledged:
-                self.remove_friend(payload)
+                self.remove_friend(payload, decoded=decoded)
             return
         if message in (ADD_BLACKLIST, REMOVE_BLACKLIST):
             if (
@@ -4128,7 +4133,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.change_chat_block(message, payload)
+                self.change_chat_block(message, payload, decoded=decoded)
             return
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(payload, decoded=decoded)
@@ -4172,7 +4177,7 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
             and self.scene.duel is not None
         ):
-            self.server.update_duel(self, message, payload)
+            self.server.update_duel(self, message, payload, decoded=decoded)
             return
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(payload, decoded=decoded)
@@ -4831,7 +4836,7 @@ class GameHandler(BaseRequestHandler):
             and not self.role_selection_pending
             and self.server.partnership_snapshots
         ):
-            self.change_partnership(payload)
+            self.change_partnership(payload, decoded=decoded)
         elif (
             message == ASK_WEDDING_LIST
             and not payload
@@ -4848,14 +4853,14 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
             and not self.role_selection_pending
         ):
-            self.book_free_wedding(payload)
+            self.book_free_wedding(payload, decoded=decoded)
         elif (
             message in (JOIN_WEDDING, EXIT_WEDDING)
             and self.server.wedding_route is not None
             and not self.role_selection_pending
             and self.server.active_handler(self.account, self.role_id) is self
         ):
-            self.change_wedding_scene(payload, entering=message == JOIN_WEDDING)
+            self.change_wedding_scene(payload, entering=message == JOIN_WEDDING, decoded=decoded)
         elif (
             message == MANUAL_LEVEL_UP
             and exact_arguments(decoded, payload, 0)
@@ -4988,19 +4993,15 @@ class GameHandler(BaseRequestHandler):
             cleared = shared_defeat_count(state for _, _, state in targets)
             if cleared != self.visible_copy_progress:
                 self.visible_copy_progress = cleared
-                body = (
-                    integer(1, cleared)
-                    + integer(2, len(targets))
-                    + integer(3, self.scene.class_id)
-                    + integer(4, self.scene.copy_deadline)
-                    + integer(5, 0)
+                body = command_type(COPY_SCENE_PROGRESS)(
+                    f1=cleared, f2=len(targets), f3=self.scene.class_id, f4=self.scene.copy_deadline, f5=False
                 )
                 self.write_reply(COPY_SCENE_PROGRESS, body, expected_player=player)
             won = bool(targets) and cleared == len(targets)
             if not self.copy_result_sent and (won or expired):
                 remaining_ms = self.scene.copy_deadline * 1000 - int(self.server.world.clock() * 1000)
                 remaining_ms = min(global_party.INT32_MAX, max(0, remaining_ms)) if won else 0
-                result = integer(1, won) + integer(2, self.scene.class_id) + integer(11, remaining_ms)
+                result = command_type(COPY_SCENE_RESULT)(f1=int(won), f2=self.scene.class_id, f11=remaining_ms)
                 self.write_reply(COPY_SCENE_RESULT, result, expected_player=player)
                 self.copy_result_sent = True
                 if won and self.scene.copy_reward and self.scene.copy_reward.get("grant_on_clear"):
@@ -5229,14 +5230,9 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
             self.sync_combat_skills(role)
 
-    def journal_auto_state(self, payload):
+    def journal_auto_state(self, values):
         """Record the selected probe role's reported Auto state."""
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-        except (IndexError, ValueError):
-            return
-        values = dict(fields)
-        if len(values) == len(fields) and 1 in values and all(value in (0, 1) for value in values.values()):
+        if values and 1 in values and all(value in (0, 1) for value in values.values()):
             record("game_auto_probe_state", role_id=self.role_id, active=bool(values[1]))
 
     def assign_skill_bar(self, payload, *, decoded=None):
@@ -5455,35 +5451,27 @@ class GameHandler(BaseRequestHandler):
         old_holder, old_shield = previous[4:] if previous else (None, None)
         if old_holder and (old_holder == self.role_id or old_holder in self.visible_scene_players):
             if old_shield and (old_holder != holder or old_shield != protected_until):
-                self.write_reply(BUFF_REMOVE_INFO, integer(1, old_holder) + integer(3, 4) + integer(4, 1))
+                self.write_reply(BUFF_REMOVE_INFO, command_type(BUFF_REMOVE_INFO)(f1=old_holder, f3=4, f4=True))
             if old_holder != holder:
-                self.write_reply(BUFF_REMOVE_INFO, integer(1, old_holder) + integer(3, 3) + integer(4, 1))
+                self.write_reply(BUFF_REMOVE_INFO, command_type(BUFF_REMOVE_INFO)(f1=old_holder, f3=3, f4=True))
         if not holder or (holder != self.role_id and holder not in self.visible_scene_players):
             return
-        role = integer(1, holder)
+        buff = command_type(BUFF_SYNC_INFO)
         if old_holder != holder:
-            self.write_reply(
-                BUFF_SYNC_INFO,
-                role
-                + integer(2, 99637)
-                + integer(3, 3)
-                + integer(4, 1)
-                + integer(5, -1)
-                + integer(6, -1)
-                + integer(13, holder)
-                + integer(14, 1),
-            )
+            self.write_reply(BUFF_SYNC_INFO, buff(f1=holder, f2=99637, f3=3, f4=1, f5=-1, f6=-1, f13=holder, f14=True))
         if protected_until and protected_until > now and (old_holder != holder or old_shield != protected_until):
             self.write_reply(
                 BUFF_SYNC_INFO,
-                role
-                + integer(2, 99638)
-                + integer(3, 4)
-                + integer(4, 1)
-                + integer(5, local_round.BALL_PROTECTION_SECONDS * 1000)
-                + integer(6, (protected_until - now) * 1000)
-                + integer(7, 0)
-                + integer(8, 0),
+                buff(
+                    f1=holder,
+                    f2=99638,
+                    f3=4,
+                    f4=1,
+                    f5=local_round.BALL_PROTECTION_SECONDS * 1000,
+                    f6=(protected_until - now) * 1000,
+                    f7=False,
+                    f8=False,
+                ),
             )
 
     def sync_cuju_score(self, round_id):
@@ -5529,15 +5517,15 @@ class GameHandler(BaseRequestHandler):
             for role_id, side, goals in roster:
                 if previous is None or scores[side - 1] != previous[1][side - 1]:
                     role = roles[role_id]
-                    packet = (
-                        integer(1, role_id)
-                        + integer(2, role["profession"])
-                        + blob(3, role["name"].encode())
-                        + integer(4, goals)
-                        + integer(5, side)
-                        + integer(6, red)
-                        + integer(7, blue)
-                        + integer(8, role["sex"])
+                    packet = command_type(CUJU_SCORE)(
+                        f1=role_id,
+                        f2=role["profession"],
+                        f3=role["name"],
+                        f4=goals,
+                        f5=side,
+                        f6=red,
+                        f7=blue,
+                        f8=role["sex"],
                     )
                     self.write_reply(CUJU_SCORE, packet, expected_player=player)
             self.sync_cuju_effects(previous, holder, shield, now)
@@ -5788,18 +5776,18 @@ class GameHandler(BaseRequestHandler):
             for message, payload in events:
                 peer.write_reply(message, payload, expected_player=receiver, visible_player=player)
 
-    def recover_at_vendor(self, payload):
+    def recover_at_vendor(self, vendor_id):
         """Restore a living role's resources through an opted-in nearby vendor.
 
         The fee and resource change commit together before either becomes
         visible to the client.
 
         Args:
-            payload: Unmasked request naming the selected vendor's object ID.
+            vendor_id: Requested vendor object ID or None for an invalid selection.
         """
         scene, shop = self.scene, self.server.shop
         vendor = next(
-            (npc for npc in scene.npcs if npc.recovery_silver is not None and payload == integer(1, npc.server_id)),
+            (npc for npc in scene.npcs if npc.recovery_silver is not None and vendor_id == npc.server_id),
             None,
         )
         if (
@@ -7777,16 +7765,16 @@ class GameHandler(BaseRequestHandler):
         selected = self.role_id if role_id is None else role_id
         with self.server.world.transaction() as database:
             partner = partner_store.partner_details(database, selected)
-        if partner is None:
-            body = integer(1, NO_PARTNER)
-        else:
-            body = integer(1, partner["id"]) + blob(2, partner["name"].encode("utf-8"))
+        body = command_type(PARTNERSHIP_SYNC)(f1=NO_PARTNER if partner is None else partner["id"])
+        if partner is not None:
+            body.f2 = partner["name"]
             accepted_at = partner["accepted_at"]
             if accepted_at is not None:
-                body += integer(3, accepted_at) + integer(14, accepted_at)
+                body.f3 = accepted_at
+                body.f14 = accepted_at
             if partner["profession"] is not None:
-                appearance = b"".join(integer(1, value) for value in appearance_values(partner))
-                body += blob(8, appearance) + integer(9, partner["profession"])
+                body.f8.f1.extend(appearance_values(partner))
+                body.f9 = partner["profession"]
         if role_id is None:
             self.reply(PARTNERSHIP_SYNC, body)
         else:
@@ -7827,19 +7815,17 @@ class GameHandler(BaseRequestHandler):
         """
         with self.server.world.transaction() as database:
             row = local_partners.active_ceremony(database, self.role_id, self.server.world.clock())
-        body = b""
+        body = command_type(WEDDING_LIST)()
         if row is not None and 0 < row["id"] < 2**31:
-            body = (
-                integer(1, CHINESE_WEDDING_TYPE)
-                + blob(2, row["proposer_name"].encode())
-                + blob(3, row["recipient_name"].encode())
-                + integer(4, row["proposer_id"])
-                + integer(5, row["recipient_id"])
-                + integer(6, row["id"])
-            )
+            body.f1.append(CHINESE_WEDDING_TYPE)
+            body.f2.append(row["proposer_name"])
+            body.f3.append(row["recipient_name"])
+            body.f4.append(row["proposer_id"])
+            body.f5.append(row["recipient_id"])
+            body.f6.append(row["id"])
         self.reply_to_friend_role(self.role_id, WEDDING_LIST, body)
 
-    def book_free_wedding(self, payload):
+    def book_free_wedding(self, payload, *, decoded=None):
         """Reserve the authored free Chinese wedding for a confirmed couple.
 
         Use the party lock order and the existing appointment receipt. The
@@ -7847,6 +7833,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Wedding type, spouse ID, and the known free custom selections.
+            decoded: Optional request model from the dispatcher.
         """
         source, _ = self.server.wedding_route
         guest_id = source.wedding_booking_guest_id
@@ -7854,20 +7841,16 @@ class GameHandler(BaseRequestHandler):
         if self.scene is not source or guest_id is None or slot is None:
             return
 
-        fields = {index: [] for index in (1, 2, 3, 4)}
-        try:
-            for index, value in scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}):
-                fields[index].append(value)
-        except (IndexError, ValueError):
-            return
+        fields = catalog.field_values(CREATE_WEDDING, payload, decoded=decoded)
         if (
-            fields[1] != [CHINESE_WEDDING_TYPE]
-            or len(fields[2]) != 1
-            or tuple(fields[3]) != FREE_WEDDING_CUSTOM_IDS
-            or fields[4] != [0] * len(FREE_WEDDING_CUSTOM_IDS)
+            not fields
+            or fields.get(1) != CHINESE_WEDDING_TYPE
+            or 2 not in fields
+            or fields.get(3) != FREE_WEDDING_CUSTOM_IDS
+            or fields.get(4) != (0,) * len(FREE_WEDDING_CUSTOM_IDS)
         ):
             return
-        (spouse_id,) = fields[2]
+        spouse_id = fields[2]
 
         try:
             with self.server.team_lock:
@@ -7906,7 +7889,7 @@ class GameHandler(BaseRequestHandler):
         except sqlite3.Error as error:
             record("game_wedding_booking_unavailable", role_id=self.role_id, reason=type(error).__name__)
 
-    def change_wedding_scene(self, payload, *, entering):
+    def change_wedding_scene(self, payload, *, entering, decoded=None):
         """Join the exact reserved wedding instance or leave it for its source.
 
         Check the reservation and save the scene in one transaction. The
@@ -7914,6 +7897,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Unmasked native wedding request.
+            decoded: Optional request model from the dispatcher.
             entering: Whether the request selects a wedding to join.
         """
         source, venue = self.server.wedding_route
@@ -7944,7 +7928,7 @@ class GameHandler(BaseRequestHandler):
                 destination = source
                 if entering:
                     row = local_partners.active_ceremony(database, self.role_id, self.server.world.clock())
-                    if row is None or not 0 < row["id"] < 2**31 or payload != integer(1, row["id"]):
+                    if row is None or not 0 < row["id"] < 2**31 or catalog.only_argument(decoded, payload) != row["id"]:
                         return
                     destination = replace(venue, instance=row["id"])
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
@@ -7952,7 +7936,7 @@ class GameHandler(BaseRequestHandler):
             return
         self.enter_scene(role, destination=destination)
 
-    def change_partnership(self, payload):
+    def change_partnership(self, payload, *, decoded=None):
         """Apply a native partnership proposal or recipient response.
 
         Persist the request through the HTTP relationship service's rules and
@@ -7960,16 +7944,14 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded marriage process and target role ID.
+            decoded: Optional request model from the dispatcher.
         """
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-        except (IndexError, ValueError):
+        args = catalog.unsigned_arguments(MARRIAGE_PROCESS, payload, 2, decoded=decoded)
+        if not args:
             return
-        values = dict(fields)
-        action, target = values.get(1), values.get(2)
+        action, target = args
         if (
-            len(values) != len(fields)
-            or action
+            action
             not in (
                 MARRIAGE_APPLY,
                 MARRIAGE_OK,
@@ -7978,7 +7960,6 @@ class GameHandler(BaseRequestHandler):
                 MARRIAGE_DIVORCE_OK,
                 MARRIAGE_DIVORCE_REFUSE,
             )
-            or not isinstance(target, int)
             or not 0 < target < 2**63
         ):
             return
@@ -8032,10 +8013,8 @@ class GameHandler(BaseRequestHandler):
                     proposal_notice = (
                         recipient,
                         target,
-                        (
-                            integer(1, MARRIAGE_MESSAGEBOX)
-                            + integer(2, self.role_id)
-                            + blob(3, author["name"].encode("utf-8"))
+                        command_type(MARRIAGE_PROCESS_UPDATE)(
+                            f1=MARRIAGE_MESSAGEBOX, f2=self.role_id, f3=author["name"]
                         ),
                     )
                 elif action == MARRIAGE_DIVORCE_APPLY:
@@ -8051,10 +8030,8 @@ class GameHandler(BaseRequestHandler):
                         pair["id"],
                         recipient,
                         target,
-                        (
-                            integer(1, MARRIAGE_DIVORCE_MESSAGEBOX)
-                            + integer(2, self.role_id)
-                            + blob(3, author["name"].encode("utf-8"))
+                        command_type(MARRIAGE_PROCESS_UPDATE)(
+                            f1=MARRIAGE_DIVORCE_MESSAGEBOX, f2=self.role_id, f3=author["name"]
                         ),
                     )
                 else:
@@ -9186,7 +9163,7 @@ class GameHandler(BaseRequestHandler):
             return
         role, slots, item, balances = result
         if "reward_box_guid" in role.keys():
-            self.reply(OPEN_REWARD_BOX, integer(1, role["reward_box_guid"]))
+            self.reply(OPEN_REWARD_BOX, command_type(OPEN_REWARD_BOX)(f1=role["reward_box_guid"]))
             return
         if "reputation_update" in role.keys():
             self.publish_bag_slots(slots)
@@ -9387,7 +9364,7 @@ class GameHandler(BaseRequestHandler):
                 self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
         else:
             if experience_only:
-                self.reply(GET_EXPERIENCE, integer(1, quest.experience))
+                self.reply(GET_EXPERIENCE, command_type(GET_EXPERIENCE)(f1=quest.experience))
             self.publish_bag_slots(slots)
             if follow_up is not None:
                 record(
@@ -9440,9 +9417,7 @@ class GameHandler(BaseRequestHandler):
         ]
         self.mission_function_ids = set(available)
         if snapshot or announced:
-            self.reply(
-                UNLOCK_FUNCTION, b"".join(integer(1, function_id) for function_id in announced) + integer(2, snapshot)
-            )
+            self.reply(UNLOCK_FUNCTION, command_type(UNLOCK_FUNCTION)(f1=announced, f2=bool(snapshot)))
 
     def abandon_mission(self, payload):
         """Reply to a native request to abandon a quest.
@@ -9513,7 +9488,8 @@ class GameHandler(BaseRequestHandler):
             self.leave_scene()
         elif not self.copy_result_sent:
             self.reply(
-                COPY_SCENE_RESULT, integer(1, 0) + integer(2, self.scene.class_id) + integer(11, int(remaining * 1000))
+                COPY_SCENE_RESULT,
+                command_type(COPY_SCENE_RESULT)(f1=0, f2=self.scene.class_id, f11=int(remaining * 1000)),
             )
             self.copy_result_sent = True
 
@@ -9537,8 +9513,8 @@ class GameHandler(BaseRequestHandler):
         """
         self.copy_victory = victory
         remaining = max(0, victory.until_ms - int(self.server.world.clock() * 1000))
-        self.reply(COPY_SCENE_LEFT_TIME, integer(1, victory.until_ms // 1000))
-        self.reply(COPY_SCENE_RESULT, integer(1, 1) + integer(2, self.scene.class_id) + integer(11, remaining))
+        self.reply(COPY_SCENE_LEFT_TIME, command_type(COPY_SCENE_LEFT_TIME)(f1=victory.until_ms // 1000))
+        self.reply(COPY_SCENE_RESULT, command_type(COPY_SCENE_RESULT)(f1=1, f2=self.scene.class_id, f11=remaining))
 
     def finish_copy_victory(self, now):
         """Publish the mission objective and leave after their joint commit.
@@ -9586,12 +9562,12 @@ class GameHandler(BaseRequestHandler):
         Args:
             now_ms: World clock in milliseconds.
         """
-        role = integer(1, self.role_id)
-        uid = integer(3, PRACTICE_COUNTER_BUFF_UID) + integer(4, 1)
         shown_deadline = self.next_practice_counter_buff_deadline
         if shown_deadline is not None and now_ms >= shown_deadline:
             self.next_practice_counter_buff_deadline = None
-            self.reply(BUFF_REMOVE_INFO, role + uid)
+            self.reply(
+                BUFF_REMOVE_INFO, command_type(BUFF_REMOVE_INFO)(f1=self.role_id, f3=PRACTICE_COUNTER_BUFF_UID, f4=True)
+            )
         buffs = self.account.practice_counter_buffs
         if (state := buffs.get(self.role_id)) is None:
             return
@@ -9602,13 +9578,16 @@ class GameHandler(BaseRequestHandler):
             self.next_practice_counter_buff_deadline = deadline
             self.reply(
                 BUFF_SYNC_INFO,
-                role
-                + integer(2, buff.id)
-                + uid
-                + integer(5, buff.duration_ms)
-                + integer(6, deadline - now_ms)
-                + integer(7, 0)
-                + integer(8, 0),
+                command_type(BUFF_SYNC_INFO)(
+                    f1=self.role_id,
+                    f2=buff.id,
+                    f3=PRACTICE_COUNTER_BUFF_UID,
+                    f4=1,
+                    f5=buff.duration_ms,
+                    f6=deadline - now_ms,
+                    f7=False,
+                    f8=False,
+                ),
             )
 
     def sync_missions(self, *, send_list=False):
@@ -9798,7 +9777,9 @@ class GameHandler(BaseRequestHandler):
         mission_id = interaction_mission_id(payload)
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
         if copy_quest is not None and copy_quest.mission_id == mission_id:
-            self.advance_copy_event(MISSION_STATE_REQUEST, integer(1, mission_id))
+            self.advance_copy_event(
+                MISSION_STATE_REQUEST, command_type(MISSION_STATE_REQUEST)(f1=mission_id).SerializeToString()
+            )
             return
         quest = self.server.missions.get(mission_id)
         if (
@@ -9851,7 +9832,9 @@ class GameHandler(BaseRequestHandler):
         if not self.server.show_achievement_level:
             return
         level = role["level"]
-        self.reply(ACHIEVEMENT_VALUE_INFO, integer(1, ACHIEVEMENT_LEVEL_TYPE) + integer(2, level))
+        self.reply(
+            ACHIEVEMENT_VALUE_INFO, command_type(ACHIEVEMENT_VALUE_INFO)(f1=[ACHIEVEMENT_LEVEL_TYPE], f2=[level])
+        )
         records = self.server.automatic_progression.achievement_level_records
         if not records or not self.scene_acknowledged:
             return
@@ -9992,7 +9975,7 @@ class GameHandler(BaseRequestHandler):
         self.sync_attributes(role)
         if advanced:
             self.publish_level(role)
-        self.reply(GET_EXPERIENCE, integer(1, amount))
+        self.reply(GET_EXPERIENCE, command_type(GET_EXPERIENCE)(f1=amount))
         if advanced and announce_unlocks:
             self.sync_mission_function_unlocks(role)
 
@@ -10343,27 +10326,20 @@ class GameHandler(BaseRequestHandler):
             return author
         return None
 
-    def change_friend_application(self, payload):
+    def change_friend_application(self, payload, *, decoded=None):
         """Invite a friend or respond to an incoming application.
 
         Commit the relationship change before notifying the affected characters.
 
         Args:
             payload: Encoded request containing the other role and add mode.
+            decoded: Optional request model from the dispatcher.
         """
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 2, 5: 0}))
-        except (IndexError, ValueError):
+        values = catalog.single_values(ADD_FRIEND, payload, decoded=decoded)
+        if not values:
             return
-        values = dict(fields)
         target, mode = values.get(1, 0), values.get(2)
-        if (
-            len(values) != len(fields)
-            or not 0 < target < 2**63
-            or mode not in (0, 1, 2)
-            or values.get(4, b"")
-            or values.get(5, 1) != 1
-        ):
+        if not 0 < target < 2**63 or mode not in (0, 1, 2) or values.get(4) or values.get(5, 1) != 1:
             return
         try:
             with self.server.world.transaction(write=True) as database:
@@ -10390,13 +10366,19 @@ class GameHandler(BaseRequestHandler):
             return
 
         if mode == 2:
-            self.send_friend_updates(author["id"], (FRIEND_APPLICATION_REMOVED, integer(1, target)))
+            self.send_friend_updates(
+                author["id"], (FRIEND_APPLICATION_REMOVED, command_type(FRIEND_APPLICATION_REMOVED)(f1=target))
+            )
         elif mode == 0:
-            peer.send_friend_updates(target, (FRIEND_APPLICATION, blob(1, friend_info(author))))
+            peer.send_friend_updates(
+                target, (FRIEND_APPLICATION, command_type(FRIEND_APPLICATION)(f1=friend_info(author)))
+            )
         else:
             peer = self.server.active_friend_handler(recipient["account_id"], target)
             self.send_friend_updates(
-                author["id"], (FRIEND_APPLICATION_REMOVED, integer(1, target)), accepted_friend=(1, inviter)
+                author["id"],
+                (FRIEND_APPLICATION_REMOVED, command_type(FRIEND_APPLICATION_REMOVED)(f1=target)),
+                accepted_friend=(1, inviter),
             )
             if peer is not None:
                 peer.send_friend_updates(target, accepted_friend=(3, author), covered_by_entry=True)
@@ -10425,10 +10407,10 @@ class GameHandler(BaseRequestHandler):
                         if not self.friendship_confirmed(role_id, friend["id"]):
                             return
                         online = self.server.friend_presence_handler(friend["id"]) is not None
-                        body = integer(1, mode) + blob(2, friend_info(friend, online=online))
+                        body = command_type(FRIEND_ADDED)(f1=mode, f2=friend_info(friend, online=online))
                         self.write_reply(FRIEND_ADDED, body, expected_player=self.scene_player)
 
-    def remove_friend(self, payload):
+    def remove_friend(self, payload, *, decoded=None):
         """Remove the confirmed friendship and notify both roles after commit.
 
         The native confirmation applies to an existing friend. Pending requests
@@ -10436,9 +10418,13 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Protobuf body containing the friend's character ID.
+            decoded: Optional request model from the dispatcher.
         """
         try:
-            ((_, target),) = scalar_fields(payload, wire_types={1: 0})
+            args = catalog.unsigned_arguments(REMOVE_FRIEND, payload, 1, decoded=decoded)
+            if not args:
+                return
+            target = args[0]
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None:
@@ -10459,20 +10445,19 @@ class GameHandler(BaseRequestHandler):
         if (peer := self.server.friend_presence_handler(target)) is not None:
             peer.send_friend_removal(target, role["id"])
 
-    def change_chat_block(self, message, payload):
+    def change_chat_block(self, message, payload, *, decoded=None):
         """Apply one native block or unblock and acknowledge the acting role after commit.
 
         Args:
             message: Native add or delete blacklist packet ID.
             payload: Encoded request containing the other role's ID.
+            decoded: Optional request model from the dispatcher.
         """
         adding = message == ADD_BLACKLIST
-        wire_types = {1: 0, 2: 2, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 2, 10: 0} if adding else {1: 0}
+        values = catalog.single_values(message, payload, decoded=decoded)
+        if not values:
+            return
         try:
-            fields = list(scalar_fields(payload, wire_types=wire_types))
-            values = dict(fields)
-            if len(fields) != len(values) or values.keys() - wire_types.keys():
-                return
             target = values.get(1)
             with self.server.world.transaction(write=True) as database:
                 action = "block" if adding else "unblock"
@@ -10481,9 +10466,9 @@ class GameHandler(BaseRequestHandler):
                 if adding != (other is not None):
                     raise sqlite3.IntegrityError("Could not save blacklist change")
                 response = (
-                    (BLACKLIST_ADDED, blob(1, friend_info(other)))
+                    (BLACKLIST_ADDED, command_type(BLACKLIST_ADDED)(f1=friend_info(other)))
                     if adding
-                    else (BLACKLIST_REMOVED, integer(1, target))
+                    else (BLACKLIST_REMOVED, command_type(BLACKLIST_REMOVED)(f1=target))
                 )
         except (IndexError, ValueError, RuleError):
             return
@@ -10510,7 +10495,9 @@ class GameHandler(BaseRequestHandler):
                 and self.friendship_confirmed(observer_id, friend_id) is False
             ):
                 with suppress(OSError):
-                    self.write_reply(FRIEND_REMOVED, integer(1, friend_id), expected_present_role=observer_id)
+                    self.write_reply(
+                        FRIEND_REMOVED, command_type(FRIEND_REMOVED)(f1=friend_id), expected_present_role=observer_id
+                    )
 
     def send_chat_player_info(self, payload, *, decoded=None):
         """Report an online World chat author's current party in their menu data.
@@ -10586,11 +10573,11 @@ class GameHandler(BaseRequestHandler):
             role_id: ID of the character requested by the client.
         """
         if type(role_id) is not int or not 0 < role_id < 2**31:
-            self.reply(SELECT_ROLE_RESULT, integer(1, 1))
+            self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
             return
         role = self.server.role(self.account.id, role_id)
         if role is None:
-            self.reply(SELECT_ROLE_RESULT, integer(1, 1))
+            self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
             return
         if self.role_id is not None and self.role_id != role_id:
             self.server.clear_world_chat_links_for_handler(self)
@@ -10602,13 +10589,15 @@ class GameHandler(BaseRequestHandler):
         if self.friend_presence_role != role_id:
             self.set_friend_presence(None)
         self.set_scene_player(None)
-        self.reply(SELECT_ROLE_RESULT, integer(1, 0) + integer(2, role_id))
+        self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=0, f2=role_id))
         record("game_role_selected", role_id=role_id)
         self.enter_scene(role)
         self.entry_friend_list = self.full_friend_list(role_id)
         self.reply(FULL_FRIEND_LIST, self.entry_friend_list)
         with self.server.world.transaction() as database:
-            blocked = b"".join(blob(1, friend_info(role)) for role in blocked_friend_roles(database, role_id))
+            blocked = command_type(FULL_BLACKLIST)(
+                f1=[friend_info(role) for role in blocked_friend_roles(database, role_id)]
+            )
         self.reply(FULL_BLACKLIST, blocked)
 
     def full_friend_list(self, role_id):
@@ -10622,11 +10611,11 @@ class GameHandler(BaseRequestHandler):
         """
         with self.server.world.transaction() as database:
             friends = confirmed_friend_roles(database, role_id)
-        payload = bytearray()
+        payload = command_type(FULL_FRIEND_LIST)()
         for friend in friends:
             peer = self.server.friend_presence_handler(friend["id"])
-            payload.extend(blob(1, friend_info(friend, online=peer is not None)))
-        return bytes(payload)
+            payload.f1.add(**friend_info(friend, online=peer is not None))
+        return payload.SerializeToString()
 
     def refresh_entry_friend_list(self):
         """Publish friendship changes committed while the selected role entered.
@@ -10686,7 +10675,7 @@ class GameHandler(BaseRequestHandler):
                 return
             if self.friendship_confirmed(observer_id, friend["id"]):
                 online = self.server.friend_presence_handler(friend["id"]) is not None
-                body = integer(1, 0) + blob(2, friend_info(friend, online=online))
+                body = command_type(FRIEND_LIST_UPDATE)(f1=0, f2=[friend_info(friend, online=online)])
                 with suppress(OSError):
                     self.write_reply(FRIEND_LIST_UPDATE, body, expected_present_role=observer_id)
 
@@ -10741,7 +10730,7 @@ class GameHandler(BaseRequestHandler):
                 self.scene_moves.clear()
         self.set_scene_player(None)
         self.set_friend_presence(None)
-        self.reply(QUIT_GAME_RESULT, integer(1, QUIT_TO_ROLE_LIST))
+        self.reply(QUIT_GAME_RESULT, command_type(QUIT_GAME_RESULT)(f1=QUIT_TO_ROLE_LIST))
         if had_scene_player:
             self.server.refresh_team(role_id)
         record("game_role_returned_to_list", role_id=role_id)
@@ -11138,7 +11127,7 @@ class GameHandler(BaseRequestHandler):
         except sqlite3.Error as error:
             record("game_maze_scene_write_rejected", role_id=self.role_id, reason=type(error).__name__)
 
-    def use_mission_portal(self, payload):
+    def use_mission_portal(self, portal_id):
         """Move the active role within its scene after confirming mission eligibility.
 
         Persist the destination in the same transaction that checks the
@@ -11146,10 +11135,10 @@ class GameHandler(BaseRequestHandler):
         and the next client movement serial without advancing the objective.
 
         Args:
-            payload: Unmasked request containing the portal ID.
+            portal_id: Requested portal ID or None for invalid input.
         """
         scene, role_id = self.scene, self.role_id
-        portal = next((route for route in scene.mission_portals if payload == integer(1, route.portal_id)), None)
+        portal = next((route for route in scene.mission_portals if portal_id == route.portal_id), None)
         if (
             portal is None
             or self.role_selection_pending
@@ -11252,14 +11241,14 @@ class GameHandler(BaseRequestHandler):
         Args:
             phase: Saved phase whose wall group is open.
         """
-        notice = integer(1, MAZE_SCENE_CLASS) + integer(2, phase) + integer(3, 1)
-        regions = b"".join(integer(1, region) for group in MAZE_AIRWALL_GROUPS for region in group)
-        operations = b"".join(
-            integer(2, index != phase) * len(group) for index, group in enumerate(MAZE_AIRWALL_GROUPS, start=1)
-        )
+        notice = command_type(MAZE_PHASE_NOTICE)(f1=MAZE_SCENE_CLASS, f2=phase, f3=1)
+        walls = command_type(MAZE_AIRWALL_SYNC)()
+        for index, group in enumerate(MAZE_AIRWALL_GROUPS, start=1):
+            walls.f1.extend(group)
+            walls.f2.extend([int(index != phase)] * len(group))
         with self.send_lock:
             self.write_reply(MAZE_PHASE_NOTICE, notice)
-            self.write_reply(MAZE_AIRWALL_SYNC, regions + operations)
+            self.write_reply(MAZE_AIRWALL_SYNC, walls)
 
     def board_airbus(self, payload, *, decoded=None):
         """Start the configured ride at an eligible boarding point in this scene.
@@ -11911,9 +11900,8 @@ class GameHandler(BaseRequestHandler):
         if not self.scene_acknowledged:
             return None
         correction = self.position
-        body = integer(1, self.role_id) + b"".join(
-            integer(field, round(coordinate * 100)) for field, coordinate in enumerate(correction, 2)
-        )
+        x, y, z = (round(coordinate * 100) for coordinate in correction)
+        body = command_type(UPDATE_POSITION)(f1=self.role_id, f2=x, f3=y, f4=z)
         self.reply(UPDATE_POSITION, body)
         return correction
 
@@ -13615,8 +13603,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return
         role_store.initialize_stats(database, profession, sex, stats, role_id)
 
-    def update_duel(self, handler, message, payload):
-        if (argument := global_duels.duel_argument(message, payload)) is None:
+    def update_duel(self, handler, message, payload, *, decoded=None):
+        if (argument := global_duels.duel_argument(message, payload, decoded=decoded)) is None:
             return
         with self.connections_lock:
             now = self.world.clock()

@@ -1,12 +1,13 @@
 import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
 
+from pwm.db.accounts import Accounts
 from pwm.game.global_auction import eligible_stack
 from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, add_items, load_bag, merge_stacks, split_stack
 from pwm.game.global_mail import claim, inbox, initialize_mail, send_player_attachment
@@ -23,6 +24,7 @@ from pwm.game.global_market import (
     market_for_owner,
     open_market,
     purchase,
+    purchase_from_engine,
     reserve,
 )
 from pwm.game.global_shop import BOUND_INGOTS, SILVER_COIN, WALLET_SCHEMA, save_wallet_balance, wallet_balance
@@ -78,6 +80,68 @@ class GlobalMarketTest(unittest.TestCase):
 
     def balance(self, role, currency):
         return wallet_balance(self.database, role, currency, self.profile.starting_balances.get(currency, 0))
+
+    def test_in_memory_engine_rejects_bad_requests_without_consuming_the_listing(self):
+        lot = self.reserve().lot
+        engine = Accounts(":memory:").engine
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            self.database.backup(connection.connection.driver_connection)
+            for buyer, market, quantity in ((SELLER, self.market.id, 2), (BUYER, 999, 2), (BUYER, self.market.id, 1)):
+                with self.subTest(buyer=buyer, market=market, quantity=quantity):
+                    self.assertEqual(
+                        purchase_from_engine(connection, self.profile, buyer, market, lot.guid, quantity, NOW),
+                        (None, None),
+                    )
+            owner, bought = purchase_from_engine(connection, self.profile, BUYER, self.market.id, lot.guid, 2, NOW)
+            self.assertEqual(owner, SELLER)
+            self.assertEqual(bought.balance, 400)
+
+    def test_purchase_through_server_engine_is_atomic_after_failed_delivery(self):
+        lot = self.reserve().lot
+        path = Path(self.enterContext(TemporaryDirectory())) / "sale.db"
+        engine = Accounts(path).engine
+        self.addCleanup(engine.dispose)
+        with closing(sqlite3.connect(path)) as check:
+            self.database.backup(check)
+            check.execute("""
+                CREATE TRIGGER reject_payout BEFORE INSERT ON global_mail
+                WHEN NEW.role_id = 1 BEGIN SELECT RAISE(ABORT, 'mail unavailable'); END
+            """)
+            args = (engine, self.profile, BUYER, lot.market_id, lot.guid, lot.quantity, NOW)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "mail unavailable"):
+                purchase_from_engine(*args)
+            self.assertEqual(load_lots(check, self.market.id), [lot])
+            self.assertEqual(market_for_owner(check, SELLER), self.market)
+            self.assertEqual(load_deals(check, self.market.id), [])
+            self.assertEqual(wallet_balance(check, BUYER, GOLD_INGOTS, 600), 600)
+            self.assertEqual(inbox(check, BUYER, NOW), [])
+            self.assertEqual(inbox(check, SELLER, NOW), [])
+            check.execute("DROP TRIGGER reject_payout")
+            owner, bought = purchase_from_engine(*args)
+            self.assertEqual(owner, SELLER)
+            self.assertEqual(wallet_balance(check, BUYER, GOLD_INGOTS, 600), 400)
+            self.assertEqual(inbox(check, BUYER, NOW), [bought.mail])
+            self.assertEqual(inbox(check, SELLER, NOW), [bought.payout])
+            self.assertEqual(purchase_from_engine(*args), (None, None))
+
+    def test_outer_savepoint_can_undo_an_immediate_sale_and_both_mail_deliveries(self):
+        lot = self.reserve().lot
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            self.database.execute("SAVEPOINT before_sale")
+            bought = purchase(self.database, self.profile, BUYER, lot.market_id, lot.guid, lot.quantity, NOW)
+            self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 400)
+            self.assertEqual(inbox(self.database, SELLER, NOW), [bought.payout])
+            self.assertEqual(inbox(self.database, BUYER, NOW), [bought.mail])
+            self.database.execute("ROLLBACK TO before_sale")
+            self.database.execute("RELEASE before_sale")
+        self.assertEqual(load_lots(self.database, self.market.id), [lot])
+        self.assertEqual(market_for_owner(self.database, SELLER), self.market)
+        self.assertEqual(load_deals(self.database, self.market.id), [])
+        self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 600)
+        self.assertEqual(inbox(self.database, BUYER, NOW), [])
+        self.assertEqual(inbox(self.database, SELLER, NOW), [])
 
     def test_default_approval_pays_immediately_in_purchase_transaction(self):
         lot = self.reserve().lot
@@ -403,8 +467,13 @@ class GlobalMarketTest(unittest.TestCase):
             self.database.backup(database)
         database.close()
         ready = Barrier(2, timeout=5)
+        engine = Accounts(path).engine
+        self.addCleanup(engine.dispose)
 
         def buy(buyer):
+            if buyer == OTHER:
+                ready.wait()
+                return purchase_from_engine(engine, self.profile, buyer, lot.market_id, lot.guid, 2, NOW)[1]
             database = sqlite3.connect(path)
             try:
                 ready.wait()

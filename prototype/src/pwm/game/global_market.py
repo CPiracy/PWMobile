@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
+from pwm.db.market import sale_transaction
 from pwm.game import global_resale
 from pwm.game.global_currency_exchange import GOLD_INGOT_RATE
 from pwm.game.global_inventory import Stack, positive_item_integer
@@ -315,16 +316,45 @@ def deliver_market_mail(database, lot_id, offset, recipient, content, now, *, so
     return mail
 
 
+def purchase_from_engine(engine, profile, buyer_id, market_id, lot_guid, quantity, now):
+    """Run one purchase and return the owner and outcome after commit.
+
+    Args:
+        engine: SQLite engine for the current world.
+        profile: Market rules and initial wallet balances.
+        buyer_id: Character buying the listing.
+        market_id: Market selected by the buyer.
+        lot_guid: Public listing identifier.
+        quantity: Number of units requested.
+        now: Current server timestamp.
+
+    Returns:
+        The owner and purchase, or two None values for a rejected request.
+    """
+    lot_id = lot_guid - LOT_GUID_BASE
+    if not 0 < lot_id <= MAX_BALANCE or not 0 < market_id <= MAX_BALANCE:
+        return None, None
+    with sale_transaction(engine, market_id, lot_id) as (database, listing):
+        if listing is None:
+            return None, None
+        market, lot = listing
+        result = _settle_purchase(database, profile, buyer_id, market, lot, quantity, now)
+        return (market.owner_id, result) if result is not None else (None, None)
+
+
 def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
     """Post the buyer's item and settle immediately unless the seller has a delay."""
     lot = active_lot(database, lot_guid)
-    if lot is None or lot.market_id != market_id or lot.quantity != quantity:
+    if lot is None or lot.market_id != market_id:
         return None
     row = database.execute(MARKET_COLUMNS + " WHERE id = ? AND closed = 0", (market_id,)).fetchone()
     if row is None:
         return None
-    market = Market(*row)
-    if buyer_id == market.owner_id or market.quota < lot.quota:
+    return _settle_purchase(database, profile, buyer_id, Market(*row), lot, quantity, now)
+
+
+def _settle_purchase(database, profile, buyer_id, market, lot, quantity, now):
+    if lot.quantity != quantity or buyer_id == market.owner_id or market.quota < lot.quota:
         return None
     total = lot.unit_price * quantity
     balance = wallet_balance(database, buyer_id, lot.currency, profile.starting_balances.get(lot.currency, 0))

@@ -1,22 +1,22 @@
 """Replay two measured Bottom Plane walks on the local server with user-supplied terrain."""
 
 import argparse
-from contextlib import closing
-from functools import partial
 import json
-from pathlib import Path
 import struct
 import sys
 import unittest
+from collections import deque
+from contextlib import closing
+from functools import partial
+from pathlib import Path
 
 from pwm.game.global_game import Scene
-from pwm.protocol.global_wire import integer, scalar_fields
 from pwm.game.navigation import PoleGrid
+from pwm.protocol.global_wire import integer, scalar_fields
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))
 import test_global_game as fixture
 import test_global_practice as practice
-
 
 TRACE = (Path(__file__).resolve().parents[1] / "research/screenshots/map-acceptance"
          / "rtx-20261211-bottom-plane/native-events.ndjson")
@@ -49,6 +49,51 @@ class BottomPlaneReplay(unittest.TestCase):
     def test_automatic_entry(self):
         """Wait for assignment after automatic acceptance and restore the upper layer."""
         self.replay(451, "fb_ronghuoxin", 4170, 4171, automatic=True)
+
+    def test_catalog_entry_height_matches_only_ronghuoxin(self):
+        """Check the shared catalog hint against each class's own POLE grid."""
+        entry = (162.28, 85.93, 275.04)
+        piaomiaoju = PoleGrid((self.terrain / "fb_piaomiaoju.poles").read_bytes())
+        ronghuoxin = PoleGrid((self.terrain / "fb_ronghuoxin.poles").read_bytes())
+        self.assertFalse(piaomiaoju.on_ground_or_water(entry))
+        self.assertEqual(piaomiaoju.base_surface(entry[0], entry[2]), 284.31)
+        self.assertEqual(ronghuoxin.surfaces_at(entry[0], entry[2]), (83.91, 85.93, 171.82))
+        self.assertEqual(ronghuoxin.resolve_entry(entry), entry)
+
+    def test_base_ground_does_not_connect_candidate_points(self):
+        """Find the reachable base layers using only single-cell cardinal ground steps."""
+        def center(cell, step):
+            x, z, y = cell
+            return (x + 0.5) * step, y, (z + 0.5) * step
+
+        upper = (162.28, 171.82, 275.04)
+        for map_name, start, end in (
+            ("fb_piaomiaoju", (88.89, 306.08, 109.71), (158.64, 325.05, 240.35)),
+            ("fb_ronghuoxin", (162.28, 85.93, 275.04), upper),
+            ("fb_ronghuoxin", (141.88, 88.77, 294.24), upper),
+        ):
+            with self.subTest(start=start, end=end):
+                ground = PoleGrid((self.terrain / f"{map_name}.poles").read_bytes())
+                cell_center = partial(center, step=ground.step)
+                origin = (*ground.cell_at(start[0], start[2]), start[1])
+                goal = (*ground.cell_at(end[0], end[2]), end[1])
+                self.assertTrue(ground.supports_grounded_move(start, cell_center(origin)))
+                self.assertTrue(ground.supports_grounded_move(cell_center(goal), end))
+                visited = {origin}
+                pending = deque([origin])
+                while pending and goal not in visited:
+                    current = pending.popleft()
+                    x, z, y = current
+                    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        nx, nz = x + dx, z + dz
+                        cx, _, cz = cell_center((nx, nz, y))
+                        for height in ground.surfaces_at(cx, cz):
+                            neighbor = nx, nz, height
+                            if (neighbor not in visited and abs(height - y) <= ground.step
+                                    and ground.supports_grounded_move(cell_center(current), cell_center(neighbor))):
+                                visited.add(neighbor)
+                                pending.append(neighbor)
+                self.assertNotIn(goal, visited)
 
     def test_lower_edge_accepts_both_recorded_walks(self):
         """Check the joystick detour separately from the rejected diagonal."""

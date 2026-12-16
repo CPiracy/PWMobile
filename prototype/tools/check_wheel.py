@@ -45,8 +45,19 @@ def main() -> None:
         packages = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
         version = next(package["version"] for package in packages if package["name"] == "pytest")
         subprocess.run([*install, f"pytest=={version}"], cwd=work, check=True)
-        tests = ["test_server.py", "test_startup.py", "test_config_cli.py"]
+        tests = [
+            "test_server.py",
+            "test_startup.py",
+            "test_config_cli.py",
+            "config/test_craft.py",
+            "db/test_accounts.py",
+            "protocol/test_auction_messages.py",
+            "protocol/test_mission_messages.py",
+            "protocol/test_registry.py",
+            "protocol/test_shop_messages.py",
+        ]
         for name in tests:
+            (work / name).parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "tests" / name, work / name)
         subprocess.run(
             [python, "-I", "-B", "-m", "pytest", "-q", *tests],

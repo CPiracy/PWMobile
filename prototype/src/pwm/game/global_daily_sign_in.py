@@ -1,12 +1,12 @@
 """Authored Daily Sign-In calendars for the Global lab."""
 
-import sqlite3
 from dataclasses import dataclass
 
+from pwm.db import sign_in
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.game.global_world_time import DAY_SECONDS, world_day
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type
 
 OPEN_DAILY_SIGN_IN = 49
 CLAIM_DAILY_SIGN_IN = 11934
@@ -15,20 +15,6 @@ FIRST_REWARD = 807
 FIRST_DAY = 1
 NOT_SIGNED = 1
 SIGNED = 2
-DAILY_SIGN_IN_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_first_daily_sign_in (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE
-    )
-"""
-CALENDAR_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_daily_sign_in_claims (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        starts_at INTEGER NOT NULL,
-        day INTEGER NOT NULL,
-        claimed_on_day INTEGER CHECK (claimed_on_day >= day),
-        PRIMARY KEY (character_id, starts_at, day)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -57,15 +43,7 @@ class DailySignIn:
         Args:
             database: SQLite connection in the caller's schema transaction.
         """
-        if self.starts_at is None:
-            database.execute(DAILY_SIGN_IN_SCHEMA)
-            return
-        database.execute(CALENDAR_SCHEMA)
-        columns = {row[1] for row in database.execute("PRAGMA table_info(global_daily_sign_in_claims)")}
-        if "claimed_on_day" not in columns:
-            database.execute("""
-                ALTER TABLE global_daily_sign_in_claims ADD COLUMN claimed_on_day INTEGER CHECK (claimed_on_day >= day)
-            """)
+        sign_in.initialize(database, self.starts_at)
 
     def day(self, now):
         """Find the active day in the authored calendar.
@@ -96,17 +74,7 @@ class DailySignIn:
         Returns:
             A mapping from each awarded day to the calendar day on which it was claimed.
         """
-        if self.starts_at is None:
-            rows = database.execute("SELECT 1, 1 FROM global_first_daily_sign_in WHERE character_id = ?", (role_id,))
-        else:
-            rows = database.execute(
-                """
-                SELECT day, COALESCE(claimed_on_day, day) FROM global_daily_sign_in_claims
-                WHERE character_id = ? AND starts_at = ?
-            """,
-                (role_id, self.starts_at),
-            )
-        return dict(rows)
+        return sign_in.claims(database, role_id, self.starts_at)
 
     def can_claim(self, day, selected, claims, activity_points):
         """Check whether a calendar claim is available for the selected reward.
@@ -142,45 +110,37 @@ class DailySignIn:
             The protobuf payload of the Daily Sign-In snapshot.
         """
         late = self.late_sign_in
-        fields = []
+        snapshot = command_type(SYNC_DAILY_SIGN_IN)()
         for index, reward in enumerate(self.rewards, FIRST_DAY):
-            fields.extend(
-                (
-                    (2, index),
-                    (3, SIGNED if index in claims else NOT_SIGNED),
-                    (5, 0),
-                    (6, 0),
-                    (7, reward.silver),
-                    (9, 0),
-                    (10, reward.item_id),
-                    (11, reward.quantity),
-                    (12, 0),
-                    (13, 0),
-                    (14, late.activity_points if late else 100),
-                )
-            )
+            snapshot.f2.append(index)
+            snapshot.f3.append(SIGNED if index in claims else NOT_SIGNED)
+            snapshot.f5.append(0)
+            snapshot.f6.append(0)
+            snapshot.f7.append(reward.silver)
+            snapshot.f9.append(0)
+            snapshot.f10.append(reward.item_id)
+            snapshot.f11.append(reward.quantity)
+            snapshot.f12.append(0)
+            snapshot.f13.append(0)
+            snapshot.f14.append(late.activity_points if late else 100)
         display_day = min(max(day, FIRST_DAY), len(self.rewards))
         late_days = {claimed_on for reward_day, claimed_on in claims.items() if reward_day < claimed_on}
         selected = display_day
         if late and day == display_day and day in claims and day not in late_days and len(late_days) < late.limit:
             selected = next((index for index in range(FIRST_DAY, day) if index not in claims), display_day)
-        fields.extend(
-            (
-                (15, display_day),
-                (16, 1),
-                (17, selected),
-                (18, len(claims)),
-                (19, int(day in claims)),
-                (20, len(late_days)),
-                (21, int(day in late_days)),
-                (22, 1),
-                (23, int(day == display_day)),
-                (24, late.limit if late else 0),
-            )
-        )
-        return b"".join(integer(tag, value) for tag, value in fields)
+        snapshot.f15 = display_day
+        snapshot.f16 = 1
+        snapshot.f17 = selected
+        snapshot.f18 = len(claims)
+        snapshot.f19 = int(day in claims)
+        snapshot.f20 = len(late_days)
+        snapshot.f21 = int(day in late_days)
+        snapshot.f22 = True
+        snapshot.f23 = day == display_day
+        snapshot.f24 = late.limit if late else 0
+        return snapshot.SerializeToString()
 
-    def grant(self, database, role_id, bag, day, *, claimed_on, starting_silver):
+    def grant(self, database, role_id, bag, day, *, claimed_on, starting_silver, deliver=add_items):
         """Grant the day's item or silver and write its mark in the same transaction.
 
         Args:
@@ -188,6 +148,7 @@ class DailySignIn:
             role_id: ID of the character eligible to claim.
             bag: Backpack profile for the character.
             day: Unclaimed reward day confirmed by the caller.
+            deliver: Item grant in the same transaction as the claim mark.
             claimed_on: Active calendar day on which the reward is granted.
             starting_silver: Initial silver balance for characters without a wallet row.
 
@@ -205,21 +166,10 @@ class DailySignIn:
                 return None
             save_wallet_balance(database, role_id, SILVER_COIN, balance)
         else:
-            slots = add_items(database, role_id, bag, reward.item_id, reward.quantity, bound=True)
+            slots = deliver(database, role_id, bag, reward.item_id, reward.quantity, bound=True)
             if slots is None:
                 return None
-        if self.starts_at is None:
-            mark = database.execute("INSERT INTO global_first_daily_sign_in (character_id) VALUES (?)", (role_id,))
-        else:
-            mark = database.execute(
-                """
-                INSERT INTO global_daily_sign_in_claims (character_id, starts_at, day, claimed_on_day)
-                VALUES (?, ?, ?, ?)
-            """,
-                (role_id, self.starts_at, day, claimed_on),
-            )
-        if mark.rowcount != 1:
-            raise sqlite3.IntegrityError("Daily sign-in claim marker was not inserted")
+        sign_in.mark_claimed(database, role_id, self.starts_at, day, claimed_on)
         return slots, balance
 
 

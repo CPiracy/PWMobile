@@ -103,7 +103,7 @@ class NewServerGift:
         claimed, ready = self.progress(database, role_id, day)
         return command_type(SYNC_STATUS)(f1=[VERSION], f2=[claimed], f3=[int(ready)]).SerializeToString()
 
-    def claim(self, database, role_id, day, bag, starting_silver):
+    def claim(self, database, role_id, day, bag, starting_silver, *, deliver=add_items):
         """Grant all components and advance the counter within the caller's write transaction."""
         count, eligible = self.progress(database, role_id, day)
         if not eligible:
@@ -118,7 +118,7 @@ class NewServerGift:
                         return None
                     save_wallet_balance(database, role_id, SILVER_COIN, balance)
                 else:
-                    changed = add_items(database, role_id, bag, item, quantity, bound=True)
+                    changed = deliver(database, role_id, bag, item, quantity, bound=True)
                     if changed is None:
                         rollback()
                         return None

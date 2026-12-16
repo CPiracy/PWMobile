@@ -6351,8 +6351,10 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction(write=claim) as database:
                 day = gift.day(self.server.world.clock())
                 if claim:
+                    delivery = self.item_delivery("reward", "New Server Gift")
                     grant = gift.claim(
-                        database, self.role_id, day, self.server.bag, self.server.wallet_defaults.get(SILVER_COIN, 0)
+                        database, self.role_id, day, self.server.bag, self.server.wallet_defaults.get(SILVER_COIN, 0),
+                        deliver=delivery,
                     )
                 status = gift.status(database, self.role_id, day)
         except sqlite3.Error as error:
@@ -6364,6 +6366,8 @@ class GameHandler(BaseRequestHandler):
                 self.publish_bag_slots(slots)
             if balance is not None:
                 self.publish_wallet({SILVER_COIN: balance})
+            if delivery.letters:
+                self.sync_deliveries(delivery.letters, delivery.now)
         self.reply(gifts.SYNC_STATUS, status)
         self.gift_day = day
 
@@ -6406,12 +6410,14 @@ class GameHandler(BaseRequestHandler):
                 completions, _ = activity.progress(database, self.role_id, activity.day(time()))
                 activity_points = activity.points(completions)
             if calendar.can_claim(day, selected, claims, activity_points):
+                delivery = self.item_delivery("reward", "Daily Sign-In")
                 grant = calendar.grant(
                     database,
                     self.role_id,
                     self.server.bag,
                     selected,
                     claimed_on=day,
+                    deliver=delivery,
                     starting_silver=self.server.wallet_defaults.get(SILVER_COIN, 0),
                 )
                 if grant is not None:
@@ -6422,6 +6428,8 @@ class GameHandler(BaseRequestHandler):
                 self.publish_bag_slots(slots)
             if balance is not None:
                 self.publish_wallet({SILVER_COIN: balance})
+            if delivery.letters:
+                self.sync_deliveries(delivery.letters, delivery.now)
         self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, calendar.packet(day, claims))
         self.daily_sign_in_day = day
 
@@ -12623,7 +12631,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         grants = {
             "event": self.festivals,
-            "reward": any(mission.items for mission in self.missions.values()),
+            "reward": self.daily_sign_in or self.new_server_gift or any(mission.items for mission in self.missions.values()),
             "craft": self.craft or self.item_combine or self.decomposition,
             "purchase": any(
                 (self.shop, self.limit_shop, self.common_limit_shop, self.exchange, self.mall, self.token_shop)

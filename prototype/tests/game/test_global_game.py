@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Thread, current_thread
 from time import monotonic, sleep, time
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 from protocol.examples import example_body
 from test_local_world import TEST_KEY, request
@@ -24,6 +24,7 @@ from pwm.game.global_bigworld_chat import LocalRelay
 from pwm.game.global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect, parse_skill_bars
 from pwm.game.global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from pwm.game.global_inventory import add_items
+from pwm.game.global_market import purchase_from_engine
 from pwm.game.global_mount_skins import (
     MountSkin,
     collect_mount_skin,
@@ -7693,10 +7694,10 @@ class GlobalGameTest(unittest.TestCase):
                         BEGIN SELECT RAISE(IGNORE); END
                     """)
                 engine = web.account_store.engine
-                with patch.object(engine, "connect", wraps=engine.connect) as connect:
+                with patch("pwm.game.global_game.purchase_market_item", wraps=purchase_from_engine) as buy:
                     buyer.send(11762, purchase)
                     self.assertIsNone(buyer.receive())
-                connect.assert_called_once_with()
+                buy.assert_called_once_with(engine, game.market.catalog, buyer_id, market_id, lot_guid, 2, ANY)
 
             with closing(web.connect()) as database:
                 self.assertEqual([tuple(row) for row in database.execute(wallet_query)], balances_before)
@@ -7712,10 +7713,10 @@ class GlobalGameTest(unittest.TestCase):
                 buyer.send(11634, example_body(11634, "first_owner"))
                 self.assertEqual(self.take(buyer, 10486)[9], market[20])
                 engine = web.account_store.engine
-                with patch.object(engine, "connect", wraps=engine.connect) as connect:
+                with patch("pwm.game.global_game.purchase_market_item", wraps=purchase_from_engine) as buy:
                     buyer.send(11762, purchase)
                     self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 100})
-                connect.assert_called_once_with()
+                buy.assert_called_once_with(engine, game.market.catalog, buyer_id, market_id, lot_guid, 2, ANY)
                 received = self.take(buyer, 10041)
                 self.assertEqual(dict(scalar_fields(received[16]))[1], 2301)
                 self.assertNotIn(9, self.take(buyer, 10486))

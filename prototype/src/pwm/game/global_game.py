@@ -3723,6 +3723,22 @@ class GameHandler(BaseRequestHandler):
             if self.server.eidolon_missions and self.scene_acknowledged and not self.role_selection_pending:
                 self.sync_eidolon(transform(body, self.nonce))
             return
+        if message in (global_fate_charms.CHANGE_SLOT, global_fate_charms.UPGRADE_ITEM):
+            if (
+                self.server.native_fate_operations
+                and self.scene_acknowledged
+                and not self.role_selection_pending
+                and self.server.active_handler(self.account, self.role_id) is self
+            ):
+                action = global_fate_charms.native_action(message, transform(body, self.nonce))
+                if action is not None:
+                    try:
+                        self.server.fate_charm_state(self.account, self.role_id, native=action)
+                    except RuleError:
+                        pass
+                    except sqlite3.Error as error:
+                        record("game_fate_action_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
         if message == global_fate_presets.SELECT_PRESET:
             if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
                 selected = global_fate_presets.requested_preset(transform(body, self.nonce))
@@ -11588,6 +11604,8 @@ class GameHandler(BaseRequestHandler):
                     config += integer(STARPLATE_WEEKLY_FEED_LIMIT, feed.weekly_limit)
             if self.server.fate_presets:
                 config += integer(global_fate_presets.OPEN_FATE_CHART, 1)
+            if self.server.native_fate_operations:
+                config += integer(global_fate_charms.OPEN_FATE_OPERATIONS, 1)
             if self.server.new_server_gift:
                 config += integer(gifts.OPEN_COMMON_LOGIN_REWARDS, 1)
             if self.server.daily_sign_in:
@@ -12347,6 +12365,11 @@ class GlobalGameServer(ThreadingTCPServer):
             self.fate_charms = global_fate_charms.CharmProfile.parse(fate_charms, self.bag, self.eidolon_missions)
             if any(mission not in self.missions for mission in self.fate_charms.slot_missions.values()):
                 raise ValueError("A dependent Fate slot requires a configured mission")
+        self.native_fate_operations = (
+            self.fate_charms is not None
+            and self.fate_charms.native_wire
+            and (self.fate_min_level or 0) >= global_fate_charms.GLOBAL_FATE_LEVEL
+        )
         if guild_horn_item_id is not None and (self.bag is None or guild_horn_item_id not in self.bag.items):
             raise ValueError("Paid Guild Horn item is missing from the backpack catalogue")
         if loudspeaker_item_id is not None and (self.bag is None or loudspeaker_item_id not in self.bag.items):
@@ -17652,13 +17675,14 @@ class GlobalGameServer(ThreadingTCPServer):
         record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
         return drop.obj_id
 
-    def fate_charm_state(self, account, role_id, change=None):
+    def fate_charm_state(self, account, role_id, change=None, *, native=None):
         """Read or edit the owner's selected set in a single transaction.
 
         Args:
             account: Authenticated account.
             role_id: Selected character.
             change: Optional slot or rank request.
+            native: Optional parsed request from the Global game connection.
 
         Returns:
             The current set and its contribution to displayed strength.
@@ -17667,21 +17691,26 @@ class GlobalGameServer(ThreadingTCPServer):
             RuleError: The role, profile, slot, or upgrade is unavailable.
             sqlite3.Error: The database could not read or save the set.
         """
-        if self.fate_charms is None:
+        if self.fate_charms is None or native is not None and not self.native_fate_operations:
             raise RuleError("fate_charms_unavailable", 404)
         changed_slots = {}
         fate_items = None
         with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE" if change is not None else "BEGIN")
+            database.execute("BEGIN IMMEDIATE" if change is not None or native is not None else "BEGIN")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
             if role is None:
                 raise RuleError("character_not_found", 404)
             if role["level"] < (self.fate_min_level or 1):
                 raise RuleError("fate_level_required", 409)
+            if native is not None:
+                change = self.fate_charms.owned_native_change(database, role_id, native, level=role["level"])
             if change is not None and self.fate_charms.native_wire:
                 stacks = load_bag(database, role_id)
                 before = self.fate_charms.wire_items(database, role_id, stacks.values(), level=role["level"])
-            state = self.fate_charms.state(database, role_id, change, level=role["level"], changed_slots=changed_slots)
+            state = self.fate_charms.state(
+                database, role_id, change, level=role["level"], changed_slots=changed_slots,
+                upgrade_material=native.materials if native is not None and native.action == "upgrade" else None,
+            )
             if change is not None and self.fate_charms.native_wire:
                 fate_items = self.fate_charms.wire_items(database, role_id, stacks.values(), level=role["level"])
                 changed_slots.update({

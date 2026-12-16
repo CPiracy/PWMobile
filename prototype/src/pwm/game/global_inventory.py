@@ -957,7 +957,7 @@ def consume_item_stack(database, role_id, slot, stack, count):
     return {slot: Stack(stack.item_id, stack.guid, stack.bound, remaining) if remaining else None}
 
 
-def spend_material(database, role_id, item_id, cost):
+def spend_material(database, role_id, item_id, cost, *, selected=None):
     """Spend the profile's material without committing the caller's transaction.
 
     Args:
@@ -965,6 +965,7 @@ def spend_material(database, role_id, item_id, cost):
         role_id: Character whose backpack is charged.
         item_id: Configured material identifier.
         cost: Required positive quantity.
+        selected: Optional exact backpack GUID and amount pairs to charge.
 
     Returns:
         Updated backpack slots, or None if the balance is insufficient.
@@ -972,6 +973,21 @@ def spend_material(database, role_id, item_id, cost):
     Raises:
         IntegrityError: A validated material spend was not saved.
     """
+    if selected is not None:
+        ordered = dict(selected)
+        if (len(ordered) != len(selected) or sum(ordered.values()) != cost
+                or not all(map(positive_item_integer, ordered.values()))):
+            return None
+        sources = []
+        for guid, quantity in ordered.items():
+            owned = owned_bag_stack(database, role_id, guid)
+            if owned is None or owned[1].item_id != item_id or quantity > owned[1].quantity:
+                return None
+            sources.append((*owned, quantity))
+        changed = {}
+        for slot, stack, quantity in sources:
+            changed.update(consume_item_stack(database, role_id, slot, stack, quantity))
+        return changed
     stacks = [(slot, stack) for slot, stack in load_bag(database, role_id).items() if stack.item_id == item_id]
     if sum(stack.quantity for _, stack in stacks) < cost:
         return None

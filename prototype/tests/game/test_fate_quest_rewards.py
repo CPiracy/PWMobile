@@ -172,6 +172,81 @@ class FateQuestRewardTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.assertEqual(charm_updates(self.replies(client)), {first: (1, 0, 0, 1), second: (0, 1, 0, 0)})
 
+    def test_native_fate_actions_require_level_and_spend_the_selected_material_stack(self):
+        """Apply client operations only when the role, slot and exact material match."""
+        charm, dust = 150000, 150220
+        profile = {
+            "slots": {"0": [charm]},
+            "strength": 3,
+            "resonance_strength": 5,
+            "native_wire": True,
+            "upgrade": {"item_id": dust, "quantity": 3, "strength": 7},
+        }
+        bag = {
+            "slots": 4,
+            "items": {str(charm): {"max_stack": 1, "bound": True}, str(dust): {"max_stack": 3, "bound": True}},
+        }
+        factory = partial(GlobalGameServer, fate_presets=True, fate_min_level=239, fate_charms=profile)
+        with self.serve(game_factory=factory, bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "NativeFateAction")
+                self.read_scene(client, role, config={587: 0, 2135: 1, 2136: 1})
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                for item, amount in ((charm, 1), (dust, 3), (dust, 3)):
+                    self.assertTrue(game.grant_item("local", role, item, amount))
+                self.replies(client)
+                with closing(web.connect()) as database:
+                    rows = database.execute(
+                        "SELECT slot, guid FROM global_bag WHERE character_id = ? ORDER BY slot", (role,)
+                    ).fetchall()
+                (_, guid), (left, first), (right, second) = rows
+
+                def operation(kind, item, slot):
+                    """Build the client request for the character's own group."""
+                    return integer(1, kind) + integer(2, item) + integer(3, 0) + integer(4, slot)
+
+                def changed():
+                    """Read ordinary bag updates keyed by bag slot."""
+                    return {dict(scalar_fields(body))[2]: dict(scalar_fields(dict(scalar_fields(body))[3]))
+                            for opcode, body in self.replies(client) if opcode == 10408}
+
+                client.send(10134, operation(0, guid, -1))
+                self.assertEqual(changed(), {})
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = 239 WHERE character_id = ?", (role,))
+                client.send(10134, operation(0, guid, -1))
+                self.assertEqual(changed()[0][6], 1)
+                for unsupported in (operation(1, first, 0), operation(2, guid, 0)):
+                    client.send(10134, unsupported)
+                    self.assertEqual(changed(), {})
+
+                target = integer(1, guid)
+                client.send(11331, target + integer(2, second) + integer(2, second) + integer(3, 1) + integer(3, 2))
+                self.assertEqual(changed(), {})
+                client.send(11331, target + integer(2, first) + integer(2, guid) + integer(3, 2) + integer(3, 1))
+                self.assertEqual(changed(), {})
+                upgrade = target + integer(2, second) + integer(3, 3)
+                client.send(11331, upgrade)
+                updates = changed()
+                self.assertEqual(updates[0][14], 1)
+                self.assertEqual(updates[right][4], 0)
+                self.assertNotIn(left, updates)
+                client.send(11331, upgrade)
+                self.assertEqual(changed(), {})
+
+                client.send(10134, operation(1, guid, 0))
+                self.assertEqual(changed()[0][6], 0)
+                path = f"/characters/{role}/fate-charms"
+                self.assertEqual(request(web.server_port, "GET", path, token)[1]["slots"], {})
+                with closing(web.connect()) as database:
+                    saved = database.execute(
+                        "SELECT guid, quantity FROM global_bag WHERE character_id = ? AND item_id = ?", (role, dust)
+                    )
+                    self.assertEqual([tuple(row) for row in saved], [(first, 3)])
+
     def test_turning_in_gate_mission_reactivates_saved_active_charm(self):
         """Restore a gated item's bonus on the next Stats query and after restart."""
         charm, dust, mission = 71011, 71012, 7113

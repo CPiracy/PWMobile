@@ -4,8 +4,65 @@ from dataclasses import dataclass
 
 from pwm.game import global_fate_presets as presets
 from pwm.game import global_missions
-from pwm.game.global_inventory import positive_item_integer
+from pwm.game.global_inventory import owned_bag_stack, positive_item_integer
 from pwm.game.local_rules import RuleError
+from pwm.protocol.global_wire import scalar_fields
+
+OPEN_FATE_OPERATIONS = 2136
+CHANGE_SLOT = 10134
+UPGRADE_ITEM = 11331
+GLOBAL_FATE_LEVEL = 239
+
+
+@dataclass(frozen=True)
+class NativeAction:
+    """A decoded Global Fate request that still requires ownership checks."""
+
+    action: str
+    guid: int
+    group: int = 0
+    slot: int = -1
+    materials: tuple[tuple[int, int], ...] = ()
+
+
+def native_action(message, payload):
+    """Decode the supported native operations without trusting their selections.
+
+    Args:
+        message: Global request opcode.
+        payload: Protobuf fields after removing the transport transformation.
+
+    Returns:
+        Parsed request or None for an unsupported or malformed operation.
+    """
+    try:
+        if message == CHANGE_SLOT:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
+            values = dict(fields)
+            if len(fields) != 4 or values.keys() != {1, 2, 3, 4}:
+                return None
+            operation, guid, group, slot = (values[key] for key in range(1, 5))
+            if operation not in (0, 1) or not 0 < guid < 2**63 or group not in range(4):
+                return None
+            if operation == 0 and slot == 2**64 - 1:
+                return NativeAction("equip", guid, group)
+            if slot in range(8):
+                return NativeAction("equip" if operation == 0 else "remove", guid, group, slot)
+            return None
+        if message != UPGRADE_ITEM:
+            return None
+        values = {1: [], 2: [], 3: []}
+        for field, value in scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}):
+            values[field].append(value)
+    except (IndexError, ValueError):
+        return None
+    target, materials, quantities = (values[key] for key in range(1, 4))
+    if (len(target) != 1 or not 0 < target[0] < 2**63 or not materials or len(materials) != len(quantities)
+            or len(set(materials)) != len(materials) or not all(0 < guid < 2**63 for guid in materials)
+            or not all(map(positive_item_integer, quantities))):
+        return None
+    return NativeAction("upgrade", target[0], materials=tuple(zip(materials, quantities, strict=True)))
+
 
 DEPLOYMENT_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_fate_companions (
@@ -285,7 +342,49 @@ class CharmProfile:
                 positions[guid][preset] = 100 * group + index + 1
         return {guid: (tuple(where), int(presets.upgraded(database, guid))) for guid, where in positions.items()}
 
-    def state(self, database, role_id, change=None, *, level=1, changed_slots=None):
+    def owned_native_change(self, database, role_id, action, *, level):
+        """Map a client selection to the active preset's local slot operation.
+
+        Auto-equipping uses the first compatible free position in the selected
+        group. Removal requires the named item to still occupy the named slot.
+
+        Args:
+            database: Connection in the owner's write transaction.
+            role_id: Current role requesting the operation.
+            action: Parsed native request.
+            level: Current character level.
+
+        Returns:
+            Validated operation in the authored loadout format.
+
+        Raises:
+            RuleError: The request names an unavailable item or slot.
+        """
+        if action.action == "upgrade":
+            return {"action": "upgrade", "guid": action.guid}
+        preset = presets.active_preset(database, role_id)
+        occupied = dict(database.execute(
+            "SELECT slot_id, guid FROM global_fate_preset_slots WHERE character_id = ? AND preset_id = ?",
+            (role_id, preset),
+        ))
+        slot = 8 * action.group + action.slot
+        if action.action == "remove":
+            if occupied.get(slot) != action.guid:
+                raise RuleError("fate_slot_unavailable", 409)
+            return {"action": "remove", "slot": slot, "preset": preset}
+        if action.slot == -1:
+            selected = owned_bag_stack(database, role_id, action.guid)
+            allowed = self.available_slots(database, role_id, level=level)
+            slot = next((
+                key for key in sorted(allowed)
+                if selected is not None and key // 8 == action.group and key not in occupied
+                and selected[1].item_id in allowed[key]
+            ), None)
+            if slot is None:
+                raise RuleError("fate_slot_unavailable", 409)
+        return {"action": "equip", "slot": slot, "preset": preset, "guid": action.guid}
+
+    def state(self, database, role_id, change=None, *, level=1, changed_slots=None, upgrade_material=None):
         """Apply one owned item action and derive the bonus from the current set.
 
         Args:
@@ -294,6 +393,7 @@ class CharmProfile:
             change: Optional action for the currently selected preset.
             level: Current role level from the server.
             changed_slots: Optional output for material changes to publish after commit.
+            upgrade_material: Explicit material stacks selected by the native client.
 
         Returns:
             The active set, upgraded items and total strength contribution.
@@ -324,6 +424,7 @@ class CharmProfile:
                     item_ids=set().union(*allowed_slots.values()),
                     material_id=self.material_id,
                     quantity=self.quantity,
+                    selected=upgrade_material,
                 )
                 if spent is None:
                     raise RuleError("fate_upgrade_unavailable", 409)

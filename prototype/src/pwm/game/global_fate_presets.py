@@ -279,7 +279,7 @@ def create_upgrade_schema(database):
     database.execute(DELETE_UPGRADE_ON_ITEM_CHANGE)
 
 
-def upgrade(database, role_id, guid, *, item_ids, material_id, quantity):
+def upgrade(database, role_id, guid, *, item_ids, material_id, quantity, selected=None):
     """Upgrade one eligible owned item and spend its material atomically.
 
     Args:
@@ -289,6 +289,7 @@ def upgrade(database, role_id, guid, *, item_ids, material_id, quantity):
         item_ids: Item IDs eligible for this authored upgrade.
         material_id: Item ID required for the upgrade.
         quantity: Positive quantity of material required.
+        selected: Optional exact backpack GUID and amount pairs supplied by the client.
 
     Returns:
         Changed backpack slots, or None when the upgrade was refused.
@@ -318,7 +319,7 @@ def upgrade(database, role_id, guid, *, item_ids, material_id, quantity):
     database.execute("SAVEPOINT fate_item_upgrade")
     saved = False
     try:
-        changes = spend_material(database, role_id, material_id, quantity)
+        changes = spend_material(database, role_id, material_id, quantity, selected=selected)
         if changes is not None:
             saved = (
                 database.execute("INSERT INTO global_fate_item_upgrades (guid, rank) VALUES (?, 1)", (guid,)).rowcount

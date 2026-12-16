@@ -175,6 +175,13 @@ class FateQuestRewardTest(unittest.TestCase):
 
     def test_native_fate_actions_require_level_and_spend_the_selected_material_stack(self):
         """Apply client operations only when the role, slot and exact material match."""
+        self.check_companion_preset(preset=0, rate=80, expected_strength=19)
+
+    def test_second_preset_restores_companion_charm_at_displayed_rate(self):
+        """Compare the second preset with an empty chart after restarting the world."""
+        self.check_companion_preset(preset=1, rate=60, expected_strength=16)
+
+    def check_companion_preset(self, *, preset, rate, expected_strength):
         charm, dust, mission, companion = 150000, 150220, 7115, 9201
         profile = {
             "slots": {"0": [charm], "8": [charm]},
@@ -182,7 +189,7 @@ class FateQuestRewardTest(unittest.TestCase):
             "resonance_strength": 5,
             "native_wire": True,
             "slot_companions": {"8": 1},
-            "companion_rates": {str(companion): 80},
+            "companion_rates": {str(companion): rate},
             "upgrade": {"item_id": dust, "quantity": 3, "strength": 7},
         }
         bag = {
@@ -249,8 +256,10 @@ class FateQuestRewardTest(unittest.TestCase):
                 self.assertEqual(changed(), {})
                 with closing(web.connect()) as database, database:
                     database.execute("UPDATE global_role_stats SET level = 239 WHERE character_id = ?", (role,))
+                client.send(12723, integer(1, preset))
+                self.assertEqual(self.take(client, 10525)[5], preset)
                 client.send(10134, operation(0, guid, -1))
-                self.assertEqual(changed()[0][6], 1)
+                self.assertEqual(changed()[0][6 + preset], 1)
                 for unsupported in (operation(1, first, 0), operation(2, guid, 0)):
                     client.send(10134, unsupported)
                     self.assertEqual(changed(), {})
@@ -270,7 +279,7 @@ class FateQuestRewardTest(unittest.TestCase):
                 self.assertEqual(changed(), {})
 
                 client.send(10134, operation(1, guid, 0))
-                self.assertEqual(changed()[0][6], 0)
+                self.assertEqual(changed()[0][6 + preset], 0)
                 path = f"/characters/{role}/fate-charms"
                 self.assertEqual(request(web.server_port, "GET", path, token)[1]["slots"], {})
                 with closing(web.connect()) as database:
@@ -289,10 +298,10 @@ class FateQuestRewardTest(unittest.TestCase):
                 with closing(web.connect()) as database, database:
                     database.execute("UPDATE global_role_stats SET level = 259 WHERE character_id = ?", (role,))
                 client.send(10134, companion_slot)
-                self.assertEqual(changed()[0][6], 101)
+                self.assertEqual(changed()[0][6 + preset], 101)
                 client.send(12356)
                 stats = dict(scalar_fields(self.take(client, 10333)[1]))
-                self.assertEqual(stats[13], 19)
+                self.assertEqual(stats[13], expected_strength)
 
         with serve() as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)
@@ -306,9 +315,19 @@ class FateQuestRewardTest(unittest.TestCase):
                 codes = [opcode for opcode, _ in packets]
                 self.assertLess(codes.index(11652), codes.index(10306))
                 self.assertEqual(formation_slots(dict(packets)[10306]), [companion, empty, empty])
+                self.assertEqual(dict(scalar_fields(dict(packets)[10525]))[5], preset)
+                items = [dict(scalar_fields(dict(scalar_fields(body))[3])) for op, body in packets if op == 10408]
+                (restored,) = [item for item in items if item[2] == guid]
+                self.assertEqual([restored[k] for k in (6, 7, 8)], [101 if k == preset else 0 for k in range(3)])
+                self.assertEqual(restored[14], 1)
+                for choice, strength in ((1 - preset, 7), (preset, expected_strength)):
+                    client.send(12723, integer(1, choice))
+                    self.assertEqual(self.take(client, 10525)[5], choice)
+                    client.send(12356)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[13], strength)
                 self.assertEqual(request(web.server_port, "POST", path, token, deploy | {"guid": None})[0], 200)
                 self.assertEqual(formation_slots(self.take_body(client, 10306)), [empty, empty, empty])
-                self.assertEqual(changed()[0][6], 0)
+                self.assertEqual(changed()[0][6 + preset], 0)
 
     def test_turning_in_gate_mission_reactivates_saved_active_charm(self):
         """Restore a gated item's bonus on the next Stats query and after restart."""

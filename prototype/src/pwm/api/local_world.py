@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the local world prototype over its loopback JSON API."""
+"""Run the local world over its loopback JSON API."""
 
 import json
 import re
@@ -177,12 +177,27 @@ class WorldHandler(BaseHTTPRequestHandler):
         """Allow room for one-second Base64 voice clips on audio routes."""
         return 12_288 if self.path in ("/world/friends/inbox", *GROUP_CHAT_ROUTES) else BODY_LIMIT
 
-    def discard_denied_body(self):
-        """Consume a bounded JSON POST before closing with an authorization denial.
+    def handle_one_request(self):
+        """Finish replying before draining a small oversized request.
+
+        Closing a socket with an upload in flight can discard the 413 response.
+        Drain only after the route has released its account lock. A client that
+        sent headers alone can already read the error and close the connection.
+        """
+        self.too_large = False
+        super().handle_one_request()
+        if self.too_large:
+            self.discard_denied_body(limit=2 * self.body_limit)
+
+    def discard_denied_body(self, *, limit=None):
+        """Consume a bounded rejected JSON POST before closing the connection.
 
         A connection may reset during close when the client is still sending
         a valid body. Use the existing socket timeout and skip bodies whose
         length is invalid or whose sender expects a response before sending.
+
+        Args:
+            limit: Maximum bytes to drain. Defaults to the route's normal size limit.
         """
         if (
             self.command != "POST"
@@ -193,11 +208,11 @@ class WorldHandler(BaseHTTPRequestHandler):
         ):
             return
         size = self.declared_body_size()
-        if size is not None and 0 < size <= self.body_limit:
-            try:
+        if limit is None:
+            limit = self.body_limit
+        if size is not None and 0 < size <= limit:
+            with suppress(TimeoutError, ConnectionError):
                 self.rfile.read(size)
-            except TimeoutError:
-                pass
 
     def read_body(self):
         """Read a bounded JSON object for a local world action.
@@ -210,6 +225,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(400, {"error": "invalid_length"})
             return None
         if size > self.body_limit:
+            self.too_large = True
             self.reply(413, {"error": "request_too_large"})
             return None
         if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":

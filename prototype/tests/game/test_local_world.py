@@ -222,6 +222,28 @@ class LocalWorldTest(unittest.TestCase):
                 self.assertEqual(response.status, 413)
                 self.assertEqual(json.loads(response.read()), {"error": "request_too_large"})
 
+    def test_oversized_json_reply_precedes_bounded_cleanup_of_incoming_data(self):
+        """Send 413 first and consume a small in-flight body before closing the connection."""
+        for size, expect, consumed in ((4097, False, 4097), (4097, True, 0), (1_000_000, False, 0)):
+            with self.subTest(size=size, expect=expect):
+                header = b"POST /session HTTP/1.0\r\nContent-Type: application/json\r\n"
+                if expect:
+                    header += b"Expect: 100-continue\r\n"
+                header += f"Content-Length: {size}\r\n\r\n".encode()
+                handler = object.__new__(WorldHandler)
+                handler.rfile = BytesIO(header + b"x" * 4097)
+                handler.wfile = BytesIO()
+
+                def check_reply(status, value):
+                    """Check the wire response before reading any of the rejected body."""
+                    self.assertEqual(handler.rfile.tell(), len(header))
+                    WorldHandler.reply(handler, status, value)
+
+                handler.reply = check_reply
+                handler.handle_one_request()
+                self.assertIn(b" 413 ", handler.wfile.getvalue())
+                self.assertEqual(handler.rfile.tell() - len(header), consumed)
+
     def test_parser_rejects_incomplete_body(self):
         handler = object.__new__(WorldHandler)
         handler.path = "/characters"

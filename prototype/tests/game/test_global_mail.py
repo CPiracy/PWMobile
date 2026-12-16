@@ -122,8 +122,24 @@ class MailStateTest(unittest.TestCase):
         """Keep a claimed legacy letter when adding the ingot and favorite columns."""
         m, db = global_mail, self.database
         db.execute("DROP TABLE global_mail")
-        legacy_schema = m.MAIL_SCHEMA.rsplit(",\n", 3)[0] + ")"
-        db.execute(legacy_schema)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS global_mail (
+                guid INTEGER PRIMARY KEY,
+                role_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+                writer TEXT NOT NULL,
+                content TEXT NOT NULL,
+                sent_at INTEGER NOT NULL,
+                item_id INTEGER,
+                quantity INTEGER NOT NULL DEFAULT 0,
+                silver INTEGER NOT NULL DEFAULT 0,
+                read_at INTEGER NOT NULL DEFAULT 0,
+                claimed INTEGER NOT NULL DEFAULT 0,
+                expires_at INTEGER,
+                bound INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                source_guid INTEGER
+            )
+        """)
         db.execute("""
             INSERT INTO global_mail (guid, role_id, writer, content, sent_at, silver, read_at, claimed)
             VALUES (100, 7, 'Lab', 'Original delivery', 100, 5, 110, 1)

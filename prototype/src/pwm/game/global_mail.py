@@ -5,7 +5,13 @@ import secrets
 from dataclasses import dataclass, replace
 from sqlite3 import IntegrityError
 
-from pwm.game import global_resale
+from pwm.db import mail as store
+from pwm.db import resale as global_resale
+from pwm.db.mail import AUCTION_MAIL_BASE as AUCTION_MAIL_BASE
+from pwm.db.mail import MAIL_SCHEMA as MAIL_SCHEMA
+from pwm.db.mail import MARKET_MAIL_BASE as MARKET_MAIL_BASE
+from pwm.db.mail import PLAYER_SEND_SCHEMA as PLAYER_SEND_SCHEMA
+from pwm.db.mail import initialize_mail as initialize_mail
 from pwm.game.global_inventory import (
     MAX_BAG_GUID,
     Stack,
@@ -19,8 +25,6 @@ from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, YUANBAO
 from pwm.game.local_rules import require
 from pwm.protocol.global_wire import MAX_FRAME, blob, integer, scalar_fields
 
-AUCTION_MAIL_BASE = 2**42
-MARKET_MAIL_BASE = 2**48
 MAIL_OPERATION = 10210
 MAIL_UPDATE = 10041
 MAIL_DELETE = 12524
@@ -31,45 +35,6 @@ READ = 2
 STORE = 3
 MAIL_RETENTION_THRESHOLD = 50
 DAY = 86400
-MAIL_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_mail (
-        guid INTEGER PRIMARY KEY,
-        role_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        writer TEXT NOT NULL,
-        content TEXT NOT NULL,
-        sent_at INTEGER NOT NULL,
-        item_id INTEGER,
-        quantity INTEGER NOT NULL DEFAULT 0,
-        silver INTEGER NOT NULL DEFAULT 0,
-        read_at INTEGER NOT NULL DEFAULT 0,
-        claimed INTEGER NOT NULL DEFAULT 0,
-        expires_at INTEGER,
-        bound INTEGER NOT NULL DEFAULT 0,
-        deleted INTEGER NOT NULL DEFAULT 0,
-        source_guid INTEGER,
-        bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0),
-        favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
-        unbound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (unbound_ingots >= 0)
-    )
-"""
-MAIL_COLUMNS = """
-    SELECT guid, role_id, writer, content, sent_at, item_id, quantity, silver, read_at, claimed, expires_at, bound,
-           bound_ingots, favorite, unbound_ingots
-    FROM global_mail
-    WHERE role_id = ? AND deleted = 0 AND sent_at <= ? AND (expires_at IS NULL OR expires_at > ?)
-"""
-PLAYER_SEND_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_player_mail (
-        sender_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        request_id TEXT NOT NULL,
-        recipient_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        stack_guid INTEGER NOT NULL,
-        content TEXT NOT NULL,
-        mail_guid INTEGER NOT NULL REFERENCES global_mail (guid) ON DELETE CASCADE,
-        quantity INTEGER NOT NULL,
-        PRIMARY KEY (sender_id, request_id)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -125,70 +90,6 @@ class MailClaim:
     mail: Mail
     slots: dict[int, Stack]
     balances: dict[int, int]
-
-
-def _recover_transfer_sources(database):
-    """Match unclaimed legacy attachments to their existing transfer receipts."""
-    tables = {name for (name,) in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    database.execute("""
-        UPDATE global_mail AS mail SET source_guid = receipt.stack_guid
-        FROM lab_player_mail AS receipt
-        WHERE mail.claimed = 0 AND mail.deleted = 0 AND mail.item_id IS NOT NULL
-          AND receipt.mail_guid = mail.guid AND receipt.recipient_id = mail.role_id
-          AND receipt.quantity = mail.quantity
-    """)
-    if {"global_auction_lots", "lab_auction_sales"} <= tables:
-        database.execute(
-            """
-            UPDATE global_mail AS mail SET source_guid = lot.source_guid
-            FROM global_auction_lots AS lot LEFT JOIN lab_auction_sales AS sale ON sale.lot_id = lot.id
-            WHERE mail.guid = ? + lot.id AND mail.item_id = lot.item_id AND mail.quantity = lot.quantity
-              AND mail.claimed = 0 AND mail.deleted = 0
-              AND ((lot.cancelled_at IS NOT NULL AND mail.role_id = lot.owner_id AND mail.writer = 'World Auction')
-                OR (mail.role_id = sale.buyer_id AND mail.writer = 'Local auction'))
-        """,
-            (AUCTION_MAIL_BASE,),
-        )
-    if {"global_market_lots", "global_market_deals", "global_markets"} <= tables:
-        database.execute(
-            """
-            UPDATE global_mail AS mail SET source_guid = lot.source_guid
-            FROM global_market_lots AS lot JOIN global_markets AS shop ON shop.id = lot.market_id
-            LEFT JOIN global_market_deals AS deal ON deal.lot_id = lot.id
-            WHERE mail.writer = 'Riverside Market' AND mail.item_id = lot.item_id AND mail.quantity = lot.quantity
-              AND mail.claimed = 0 AND mail.deleted = 0 AND lot.listed = 0
-              AND ((mail.guid = ?1 + 3 * lot.id AND mail.role_id = deal.buyer_id)
-                OR (mail.guid = ?1 + 3 * lot.id + 2 AND deal.id IS NULL AND mail.role_id = shop.owner_id))
-        """,
-            (MARKET_MAIL_BASE,),
-        )
-
-
-def initialize_mail(database):
-    """Create the mailbox and add missing columns without rewriting existing letters.
-
-    Args:
-        database: SQLite connection used for schema initialization.
-    """
-    database.execute(MAIL_SCHEMA)
-    database.execute(PLAYER_SEND_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_mail)")}
-    if "source_guid" not in columns:
-        database.execute("ALTER TABLE global_mail ADD COLUMN source_guid INTEGER")
-        _recover_transfer_sources(database)
-    if "bound_ingots" not in columns:
-        database.execute("""
-            ALTER TABLE global_mail ADD COLUMN bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0)
-        """)
-    if "favorite" not in columns:
-        database.execute("""
-            ALTER TABLE global_mail ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
-        """)
-    if "unbound_ingots" not in columns:
-        database.execute("""
-            ALTER TABLE global_mail ADD COLUMN unbound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (unbound_ingots >= 0)
-        """)
-    database.execute("CREATE INDEX IF NOT EXISTS global_mail_by_role ON global_mail (role_id)")
 
 
 def parse_mail(config, bag, now):
@@ -298,49 +199,25 @@ def deliver(database, mail, *, source_guid=None):
         mail.unbound_ingots,
         source_guid,
     )
-    previous = database.execute(
-        """
-        SELECT role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots, source_guid
-        FROM global_mail WHERE guid = ?
-    """,
-        (mail.guid,),
-    ).fetchone()
+    previous = store.existing_delivery(database, mail.guid)
     if previous is not None:
         if tuple(previous) != delivery:
             raise ValueError(f"Mail GUID {mail.guid} already belongs to a different delivery")
         return False
 
-    count = database.execute(
-        """
-        SELECT COUNT(*) FROM global_mail
-        WHERE role_id = ? AND deleted = 0 AND sent_at <= ?
-          AND (expires_at IS NULL OR expires_at > ?)
-    """,
-        (mail.role_id, mail.sent_at, mail.sent_at),
-    ).fetchone()[0]
+    count = store.visible_count(database, mail.role_id, mail.sent_at)
     expires_at = None
     if count >= MAIL_RETENTION_THRESHOLD:
         retention = 21 if mail.bound_ingots or mail.unbound_ingots else (10 if mail.has_attachment else 4)
         expires_at = mail.sent_at + retention * DAY
-    saved = database.execute(
-        """
-        INSERT INTO global_mail (
-            guid, role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots,
-            source_guid, expires_at, bound
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """,
-        (mail.guid, *delivery, expires_at, mail.bound),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save mail delivery")
+    store.save_letter(database, mail, source_guid, expires_at)
     return True
 
 
 def allocate_mail_guid(database):
     """Choose an unused delivery ID inside the caller's write transaction."""
     mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
-    while database.execute("SELECT 1 FROM global_mail WHERE guid = ?", (mail_guid,)).fetchone() is not None:
+    while store.guid_in_use(database, mail_guid):
         mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
     return mail_guid
 
@@ -391,42 +268,27 @@ def send_player_attachment(database, account_id, role_id, bag, body, now, *, sta
     )
     require(is_currency or bag is not None, "mail_unavailable", 404)
     guid, silver = (0, amount) if is_currency else (amount, 0)
-    sender = database.execute(
-        """
-        SELECT characters.name FROM characters JOIN global_roles ON global_roles.character_id = characters.id
-        WHERE characters.id = ? AND account_id = ?
-    """,
-        (role_id, account_id),
-    ).fetchone()
+    sender = store.sender_name(database, role_id, account_id)
     require(sender is not None, "character_not_found", 404)
-    previous = database.execute(
-        """
-        SELECT sent.recipient_id, sent.stack_guid, sent.content, letter.silver, sent.mail_guid, sent.quantity
-        FROM lab_player_mail AS sent JOIN global_mail AS letter ON letter.guid = sent.mail_guid
-        WHERE sent.sender_id = ? AND sent.request_id = ?
-    """,
-        (role_id, request_id),
-    ).fetchone()
+    previous = store.prior_transfer(database, role_id, request_id)
     if previous is not None:
         require(tuple(previous)[:4] == (recipient_id, guid, content, silver), "mail_request_conflict")
         return (
-            {"recipient_id": recipient_id, "mail_guid": previous["mail_guid"], receipt_key: previous[receipt_key]},
+            {
+                "recipient_id": recipient_id,
+                "mail_guid": previous[4],
+                receipt_key: previous[3] if is_currency else previous[5],
+            },
             {},
             {},
             None,
             None,
         )
     require(recipient_id != role_id, "mail_recipient_unavailable")
-    recipient = database.execute(
-        """
-        SELECT account_id FROM characters JOIN global_roles ON global_roles.character_id = characters.id
-        WHERE characters.id = ?
-    """,
-        (recipient_id,),
-    ).fetchone()
+    recipient = store.recipient_account(database, recipient_id)
     require(recipient is not None, "mail_recipient_unavailable", 404)
     mail_guid = allocate_mail_guid(database)
-    mail = Mail(mail_guid, recipient_id, sender["name"], content, now, silver=silver)
+    mail = Mail(mail_guid, recipient_id, sender, content, now, silver=silver)
     slots, balances = {}, {}
     if is_currency:
         remaining = wallet_balance(database, role_id, SILVER_COIN, starting_silver) - silver
@@ -446,31 +308,21 @@ def send_player_attachment(database, account_id, role_id, bag, body, now, *, sta
         until = global_resale.deadline(database, guid)
         if until > now:
             global_resale.restrict(database, mail_guid, until, kind="mail")
-    saved = database.execute(
-        """
-        INSERT INTO lab_player_mail (sender_id, request_id, recipient_id, stack_guid, content, mail_guid, quantity)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """,
-        (role_id, request_id, recipient_id, guid, content, mail_guid, mail.quantity),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save player mail receipt")
+    store.save_transfer(database, role_id, request_id, guid, mail)
     receipt = {
         "recipient_id": recipient_id,
         "mail_guid": mail_guid,
         receipt_key: silver if is_currency else mail.quantity,
     }
-    return receipt, slots, balances, mail, recipient[0]
+    return receipt, slots, balances, mail, recipient
 
 
 def inbox(database, role_id, now):
-    return [
-        Mail(*row) for row in database.execute(MAIL_COLUMNS + " ORDER BY sent_at DESC, guid DESC", (role_id, now, now))
-    ]
+    return [Mail(*row) for row in store.inbox(database, role_id, now)]
 
 
 def find_mail(database, role_id, guid, now):
-    row = database.execute(MAIL_COLUMNS + " AND guid = ?", (role_id, now, now, guid)).fetchone()
+    row = store.find(database, role_id, guid, now)
     return Mail(*row) if row is not None else None
 
 
@@ -495,9 +347,7 @@ def read(database, role_id, guid, now):
     mail = find_mail(database, role_id, guid, now)
     if mail is None or mail.read_at:
         return mail
-    updated = database.execute("UPDATE global_mail SET read_at = ? WHERE guid = ?", (now, guid))
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not save mail read time")
+    store.mark_read(database, guid, now)
     return replace(mail, read_at=now)
 
 
@@ -523,9 +373,7 @@ def toggle_favorite(database, role_id, guid, now):
     if mail is None:
         return None
     favorite = not mail.favorite
-    updated = database.execute("UPDATE global_mail SET favorite = ? WHERE guid = ?", (favorite, guid))
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not save mail favorite mark")
+    store.mark_favorite(database, guid, favorite)
     return replace(mail, favorite=favorite)
 
 
@@ -547,9 +395,7 @@ def delete(database, role_id, guid, now):
     mail = find_mail(database, role_id, guid, now)
     if mail is None or (mail.has_attachment and not mail.claimed):
         return False
-    updated = database.execute("UPDATE global_mail SET deleted = 1 WHERE guid = ? AND deleted = 0", (guid,))
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not record mail deletion")
+    store.mark_deleted(database, guid)
     return True
 
 
@@ -592,7 +438,7 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
     if mail.item_id is not None:
         if bag is None or mail.item_id not in bag.items:
             return None
-        (source_guid,) = database.execute("SELECT source_guid FROM global_mail WHERE guid = ?", (guid,)).fetchone()
+        source_guid = store.source_stack(database, guid)
         if (
             source_guid is not None
             and bag.container
@@ -612,7 +458,5 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
                 global_resale.restrict(database, stack.guid, until)
     for currency, balance in balances.items():
         save_wallet_balance(database, role_id, currency, balance)
-    updated = database.execute("UPDATE global_mail SET claimed = 1 WHERE guid = ? AND claimed = 0", (guid,))
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not record the mail attachment claim")
+    store.mark_claimed(database, guid)
     return MailClaim(replace(mail, claimed=True), slots, balances)

@@ -6652,7 +6652,7 @@ class GameHandler(BaseRequestHandler):
         clock = self.server.world.clock
         now = int(clock())
         try:
-            with closing(self.server.world.connect()) as database, database:
+            with self.server.world.transaction() as database:
                 member = local_guild.membership(database, self.role_id) if guild_auction else None
                 if guild_auction and member is None:
                     return
@@ -6660,20 +6660,20 @@ class GameHandler(BaseRequestHandler):
                 lot = local_auction_bid.item_lot(database, lot_id, guild_id)
                 if lot is None:
                     return
-                if lot["closed_at"] is None and lot["expires_at"] <= now:
-                    local_auction_bid.close_bid_lot(
-                        database,
-                        lot_id,
-                        clock,
-                        initial=self.server.test_bid_credits,
-                        viewer_id=self.role_id,
-                        bag=self.server.bag,
-                        required_guild_id=guild_id,
-                        role_selected=self.account.character_id == self.role_id,
-                        guild_storage_slots=self.server.guild_storage_slots,
-                        publish_delivery=self.server.publish_bid_delivery,
-                    )
-                database.execute("BEGIN")
+            if lot["closed_at"] is None and lot["expires_at"] <= now:
+                local_auction_bid.close_bid_lot(
+                    self.server.world.account_store.engine,
+                    lot_id,
+                    clock,
+                    initial=self.server.test_bid_credits,
+                    viewer_id=self.role_id,
+                    bag=self.server.bag,
+                    required_guild_id=guild_id,
+                    role_selected=self.account.character_id == self.role_id,
+                    guild_storage_slots=self.server.guild_storage_slots,
+                    publish_delivery=self.server.publish_bid_delivery,
+                )
+            with self.server.world.transaction() as database:
                 if guild_auction:
                     member = local_guild.membership(database, self.role_id)
                     if member is None or member["id"] != guild_id:
@@ -6720,7 +6720,7 @@ class GameHandler(BaseRequestHandler):
             return
         now = int(self.server.world.clock())
         try:
-            with closing(self.server.world.connect()) as database:
+            with self.server.world.transaction() as database:
                 membership = local_guild.membership(database, self.role_id)
                 if membership is None:
                     return
@@ -6735,18 +6735,17 @@ class GameHandler(BaseRequestHandler):
                 )
                 if lot is None or lot["item_id"] != request[5]:
                     return
-            with closing(self.server.world.connect()) as database:
-                local_auction_bid.place_bid(
-                    database,
-                    lot_id,
-                    self.role_id,
-                    request[3],
-                    self.server.world.clock,
-                    initial=self.server.test_bid_credits,
-                    bag=self.server.bag,
-                    role_selected=self.account.character_id == self.role_id,
-                    guild_membership_24h=self.server.test_guild_auction_membership_24h,
-                )
+            local_auction_bid.place_bid(
+                self.server.world.account_store.engine,
+                lot_id,
+                self.role_id,
+                request[3],
+                self.server.world.clock,
+                initial=self.server.test_bid_credits,
+                bag=self.server.bag,
+                role_selected=self.account.character_id == self.role_id,
+                guild_membership_24h=self.server.test_guild_auction_membership_24h,
+            )
             now = int(self.server.world.clock())
             with self.server.world.transaction() as database:
                 membership = local_guild.membership(database, self.role_id)
@@ -6780,33 +6779,31 @@ class GameHandler(BaseRequestHandler):
         role_selected = self.account.character_id == self.role_id
         now = int(self.server.world.clock())
         try:
-            with closing(self.server.world.connect()) as database:
-                lot = local_auction_bid.read_bid_lot_for(
-                    database,
-                    lot_id,
-                    self.role_id,
-                    role_selected=role_selected,
-                )
-                delivery = lot.get("delivery")
-                if (
-                    lot.get("guild_id") is not None
-                    or lot["closed_at"] is not None
-                    or lot["expires_at"] <= now
-                    or delivery is None
-                    or delivery["item_id"] != item_id
-                ):
-                    return
-            with closing(self.server.world.connect()) as database:
-                local_auction_bid.place_bid(
-                    database,
-                    lot_id,
-                    self.role_id,
-                    amount,
-                    self.server.world.clock,
-                    initial=self.server.test_bid_credits,
-                    bag=self.server.bag,
-                    role_selected=role_selected,
-                )
+            lot = local_auction_bid.read_bid_lot_for(
+                self.server.world.account_store.engine,
+                lot_id,
+                self.role_id,
+                role_selected=role_selected,
+            )
+            delivery = lot.get("delivery")
+            if (
+                lot.get("guild_id") is not None
+                or lot["closed_at"] is not None
+                or lot["expires_at"] <= now
+                or delivery is None
+                or delivery["item_id"] != item_id
+            ):
+                return
+            local_auction_bid.place_bid(
+                self.server.world.account_store.engine,
+                lot_id,
+                self.role_id,
+                amount,
+                self.server.world.clock,
+                initial=self.server.test_bid_credits,
+                bag=self.server.bag,
+                role_selected=role_selected,
+            )
         except RuleError:
             return
         except sqlite3.Error as error:
@@ -17261,67 +17258,68 @@ class GlobalGameServer(ThreadingTCPServer):
         role_selected = account.character_id == role_id
         clock = self.world.clock
         initial = self.test_bid_credits
-        with closing(self.world.connect()) as database:
-            if action == "balance":
-                available = wallet_balance(database, role_id, local_auction_bid.BID_CREDIT_CURRENCY, initial)
-                return {"available": available}
-            if action == "history":
+        if action in ("balance", "history"):
+            with self.world.transaction() as database:
+                if action == "balance":
+                    available = wallet_balance(database, role_id, local_auction_bid.BID_CREDIT_CURRENCY, initial)
+                    return {"available": available}
                 return {"sales": local_auction_bid.sale_history(database, role_id)}
-            if action == "create":
-                guild_only = body.get("guild_only", False)
-                require(not guild_only or role_selected, "enter_world_first")
-                lot = local_auction_bid.create_bid_lot(
-                    database,
-                    role_id,
-                    body["expires_at"],
-                    clock,
-                    bag=self.bag,
-                    item_guid=body.get("item_guid"),
-                    guild_only=guild_only,
-                )
-                return {"lot_id": lot}
-            if action == "read":
-                lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
-                if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
-                    local_auction_bid.close_bid_lot(
-                        database,
-                        lot_id,
-                        clock,
-                        initial=initial,
-                        viewer_id=role_id,
-                        bag=self.bag,
-                        role_selected=role_selected,
-                        guild_storage_slots=self.guild_storage_slots,
-                        publish_delivery=self.publish_bid_delivery,
-                    )
-                    lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
-                return lot
-            if action == "bid":
-                amount = body["amount"]
-                balance = local_auction_bid.place_bid(
-                    database,
+        engine = self.world.account_store.engine
+        if action == "create":
+            guild_only = body.get("guild_only", False)
+            require(not guild_only or role_selected, "enter_world_first")
+            lot = local_auction_bid.create_bid_lot(
+                engine,
+                role_id,
+                body["expires_at"],
+                clock,
+                bag=self.bag,
+                item_guid=body.get("item_guid"),
+                guild_only=guild_only,
+            )
+            return {"lot_id": lot}
+        if action == "read":
+            lot = local_auction_bid.read_bid_lot_for(engine, lot_id, role_id, role_selected=role_selected)
+            if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
+                local_auction_bid.close_bid_lot(
+                    engine,
                     lot_id,
-                    role_id,
-                    amount,
                     clock,
                     initial=initial,
+                    viewer_id=role_id,
                     bag=self.bag,
                     role_selected=role_selected,
-                    guild_membership_24h=self.test_guild_auction_membership_24h,
+                    guild_storage_slots=self.guild_storage_slots,
+                    publish_delivery=self.publish_bid_delivery,
                 )
-                return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
-            closed = local_auction_bid.close_bid_lot(
-                database,
+                lot = local_auction_bid.read_bid_lot_for(engine, lot_id, role_id, role_selected=role_selected)
+            return lot
+        if action == "bid":
+            amount = body["amount"]
+            balance = local_auction_bid.place_bid(
+                engine,
                 lot_id,
+                role_id,
+                amount,
                 clock,
                 initial=initial,
-                owner_id=role_id,
                 bag=self.bag,
                 role_selected=role_selected,
-                guild_storage_slots=self.guild_storage_slots,
-                publish_delivery=self.publish_bid_delivery,
+                guild_membership_24h=self.test_guild_auction_membership_24h,
             )
-            return {"lot_id": lot_id, "closed": closed}
+            return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
+        closed = local_auction_bid.close_bid_lot(
+            engine,
+            lot_id,
+            clock,
+            initial=initial,
+            owner_id=role_id,
+            bag=self.bag,
+            role_selected=role_selected,
+            guild_storage_slots=self.guild_storage_slots,
+            publish_delivery=self.publish_bid_delivery,
+        )
+        return {"lot_id": lot_id, "closed": closed}
 
     def publish_bid_delivery(self, account_id, role_id, slots):
         """Publish the committed item to the auction recipient's live backpack.

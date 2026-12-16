@@ -40,7 +40,15 @@ def test_full_catalog_exit_status_keeps_report(tmp_path, monkeypatch, state, exp
         audit = tmp_path / f"{i}.json"
         audit.write_text(json.dumps([{"item_id": i, "status": status, "reason": "test"}]), encoding="utf-8")
         args.extend(["--audit-report", f"path{i}", str(audit)])
+    reserve = tmp_path / "reserve.json"
+    reserve.write_text(
+        json.dumps([{"item_id": 2, "status": "reachable", "reason": "Pavilion", "source_type": "reserve"}]),
+        encoding="utf-8",
+    )
+    args.extend(["--audit-report", "arbitrary-label", str(reserve)])
     monkeypatch.setattr(sys, "argv", args)
     assert catalog.main() == expected
     result = json.loads(output.read_bytes())
     assert result["items"][-1]["availability"]["status"] == state
+    assert result["items"][-1]["reserve"][0]["reason"] == "Pavilion"
+    assert result["summary"]["reserve_only"] == int(state in ("missing", "unreviewed"))

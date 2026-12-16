@@ -93,7 +93,7 @@ def replay(scene, combat, manifest, bag, vendor, shop, material):
                 fields = list(scalar_fields(shop.snapshot(db, role, PAVILION_SHOP_TYPE, now)))
                 shown = dict(zip([v for t, v in fields if t == 7], [v for t, v in fields if t == 2], strict=True))
             if shown.get(index) != index:
-                yield {"item_id": index, "status": "missing", "reason": "Offer not displayed"}
+                yield {"item_id": index, "source_type": "reserve", "status": "missing", "reason": "Offer not displayed"}
             else:
                 prices[offer.price].append((index, page, now))
         for price, candidates in prices.items():
@@ -110,7 +110,7 @@ def replay(scene, combat, manifest, bag, vendor, shop, material):
                 ok = bool(trade and paid and len(stacks) == 1 and stacks[0].item_id == index and stacks[0].quantity == 1)
                 db.execute("ROLLBACK TO candidate")
                 db.execute("RELEASE candidate")
-                yield {"item_id": index, "status": "reachable" if ok else "missing",
+                yield {"item_id": index, "source_type": "reserve", "status": "reachable" if ok else "missing",
                        "reason": f"{evidence} -> Pavilion page {page + 1}, item {index}, price {price}" if ok
                                  else "Purchase, debit or inventory check failed"}
 

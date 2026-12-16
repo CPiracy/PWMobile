@@ -368,7 +368,7 @@ def classify(items, tables):
 def apply_profile_audits(report, profiles):
     """Attach audited acquisition paths without changing the table evidence."""
     indexed = {row["item_id"]: row for row in report["items"]}
-    by_item = defaultdict(list)
+    by_item, reserve = defaultdict(list), defaultdict(list)
     for label, audit in sorted(profiles.items()):
         seen = set()
         if not label.strip() or not isinstance(audit, list):
@@ -382,9 +382,14 @@ def apply_profile_audits(report, profiles):
                 raise ValueError(f"Invalid or duplicate audit row for {item!r} in {label}")
             seen.add(item)
             if status != "unreviewed":
-                by_item[item].append({"profile": label, "status": status, "reason": reason})
+                source = row.get("source_type", "ordinary")
+                if source not in ("ordinary", "reserve"):
+                    raise ValueError(f"Unknown acquisition route {source!r}")
+                grouped = reserve if source == "reserve" else by_item
+                grouped[item].append({"profile": label, "status": status, "reason": reason})
     counts = Counter(dict.fromkeys(AUDIT_STATUSES, 0))
     by_evidence = defaultdict(Counter)
+    reserve_only = 0
     for item, row in indexed.items():
         details = by_item.get(item, [])
         statuses = {detail["status"] for detail in details}
@@ -394,7 +399,12 @@ def apply_profile_audits(report, profiles):
         row["availability"] = {"status": status}
         if details:
             row["availability"]["profiles"] = details
-    report["summary"].update(availability_counts=dict(counts), availability_by_evidence=dict(by_evidence))
+        if item in reserve:
+            row["reserve"] = reserve[item]
+            if status in ("missing", "unreviewed") and any(r["status"] == "reachable" for r in reserve[item]):
+                reserve_only += 1
+    report["summary"].update(availability_counts=dict(counts), availability_by_evidence=dict(by_evidence),
+                             reserve_only=reserve_only)
 
 
 def _quest_blockers(limit, level, profession, race, completed, started):
@@ -518,6 +528,7 @@ def main():
     if args.require_coverage:
         counts = report["summary"]["availability_counts"]
         print(" ".join(f"{key}={counts[key]}" for key in AUDIT_STATUSES))
+        print("reserve_only=", report["summary"]["reserve_only"], sep="")
         return int(bool(counts["missing"] or counts["unreviewed"]))
     return 0
 

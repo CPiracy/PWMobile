@@ -32,5 +32,8 @@ def test_catalog_bag_probes_independent_grants_and_reports_profile_membership():
 def test_catalog_bag_rejects_duplicate_id():
     """Detect duplicate catalog IDs independently of their row status."""
     catalog = StringIO("Id\tMaxStackSize\n42\t1\n33\t1\n42\t0\n")
-    with closing(sqlite3.connect(":memory:")) as database, pytest.raises(ValueError, match="Duplicate CommonItem ID 42"):
+    with (
+        closing(sqlite3.connect(":memory:")) as database,
+        pytest.raises(ValueError, match="Duplicate CommonItem ID 42"),
+    ):
         list(audit_catalog(catalog, database))

@@ -1,8 +1,12 @@
-"""Keep a separate army table for completed practice battles."""
+"""Record practice battle results and report competition standings."""
 
 from sqlite3 import IntegrityError
 
 from pwm.game.local_round import active_season
+
+GUILD_LEAGUE_SCENE = 147
+SUPREME_LEAGUE_SCENES = ("516", "3542")
+WEEK_SECONDS = 7 * 24 * 60 * 60
 
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_battle_standings (
@@ -188,3 +192,49 @@ def season_guilds(database, seasons, at):
         entry = dict(row)
         boards.setdefault(str(entry.pop("mode")), []).append(entry)
     return boards
+
+
+def competition_boards(database, season, at, guilds_by_scene):
+    """Build the Guild League history and the Supreme League season table."""
+    boards = {}
+    guild_ranking = guilds_by_scene.get(str(GUILD_LEAGUE_SCENE))
+    if guild_ranking:
+        boards["guild_league"] = {
+            "ranking": guild_ranking,
+            "weekly_history": guild_league_history(database, season, at),
+        }
+
+    totals = {}
+    for mode in SUPREME_LEAGUE_SCENES:
+        for entry in guilds_by_scene.get(mode, ()):
+            guild_id = entry["guild_id"]
+            total = totals.setdefault(guild_id, {"guild_id": guild_id, "wins": 0, "losses": 0, "draws": 0})
+            for result in ("wins", "losses", "draws"):
+                total[result] += entry[result]
+    if totals:
+        ranking = sorted(totals.values(), key=lambda row: (-row["wins"], row["guild_id"]))
+        ranks = {wins: rank for rank, wins in enumerate(sorted({row["wins"] for row in ranking}, reverse=True), 1)}
+        boards["supreme_league"] = {"season_ranking": [row | {"rank": ranks[row["wins"]]} for row in ranking]}
+    return boards
+
+
+def guild_league_history(database, season, at):
+    """Group final Guild League matches by seven-day windows from the season start."""
+    weeks = {}
+    for match in database.execute(
+        """
+        SELECT scene_instance, start_at, first_guild, second_guild,
+               CASE winner WHEN first_army THEN first_guild WHEN second_army THEN second_guild END AS winner_guild
+        FROM global_battle_standings JOIN global_battle_guilds USING (scene_class, scene_instance, start_at)
+        WHERE scene_class = ? AND start_at >= ? AND start_at < ? AND start_at <= ?
+        ORDER BY start_at DESC, scene_instance
+        """,
+        (GUILD_LEAGUE_SCENE, season.starts_at, season.ends_at, at),
+    ):
+        number = (match["start_at"] - season.starts_at) // WEEK_SECONDS
+        start = season.starts_at + number * WEEK_SECONDS
+        week = weeks.setdefault(
+            start, {"starts_at": start, "ends_at": min(start + WEEK_SECONDS, season.ends_at), "matches": []}
+        )
+        week["matches"].append(dict(match))
+    return list(weeks.values())

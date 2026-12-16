@@ -967,6 +967,63 @@ class LocalRoundTest(unittest.TestCase):
             self.now = 10_100
             self.assertIsNone(self.call("GET", route, self.tokens["first"])["current"])
 
+    def test_competition_boards_keep_weekly_guild_history_and_supreme_seasons_separate(self):
+        windows = [{"starts_at": 10_000, "ends_at": 614_803}, {"starts_at": 614_803, "ends_at": 1_300_000}]
+        route = f"{ROUTE}/leaderboard"
+        with self.serve(round_seasons=windows):
+            first = self.enter("first")
+            empty = self.call("GET", route, self.tokens["first"])["current"]
+            self.assertNotIn("guild_league", empty)
+            self.assertNotIn("supreme_league", empty)
+            matches = (
+                (147, 614_799, 1, 10, 20),
+                (147, 614_800, None, 10, 20),
+                (147, 614_802, 1, 10, 20),
+                (147, 614_803, 2, 10, 20),
+                (147, 614_804, 1, 50, 60),
+                (516, 614_801, 2, 30, 40),
+                (3542, 614_802, 1, 40, 30),
+                (3542, 614_803, 1, 30, 40),
+                (800, 614_801, 1, 70, 80),
+                (3512, 614_801, 1, 90, 100),
+            )
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute(global_battle_standings.SCHEMA)
+                database.execute(global_battle_standings.GUILD_SCHEMA)
+                database.executemany(
+                    "INSERT INTO global_battle_standings VALUES (?, 1, ?, 1, 2, ?)",
+                    ((mode, start, winner) for mode, start, winner, _, _ in matches),
+                )
+                database.executemany(
+                    "INSERT INTO global_battle_guilds VALUES (?, 1, ?, ?, ?)",
+                    ((mode, start, first_guild, second_guild) for mode, start, _, first_guild, second_guild in matches),
+                )
+            self.now = 614_802
+            old = self.call("GET", route, self.tokens["first"])["current"]
+            guild = old["guild_league"]
+            self.assertEqual([(r["guild_id"], r["wins"]) for r in guild["ranking"]], [(10, 2), (20, 0)])
+            self.assertEqual(old["supreme_league"]["season_ranking"][0]["guild_id"], 40)
+            self.assertEqual(old["supreme_league"]["season_ranking"][0]["wins"], 2)
+            self.assertEqual(
+                [
+                    (week["starts_at"], week["ends_at"], [(r["start_at"], r["winner_guild"]) for r in week["matches"]])
+                    for week in guild["weekly_history"]
+                ],
+                [(614_800, 614_803, [(614_802, 10), (614_800, None)]), (10_000, 614_800, [(614_799, 10)])],
+            )
+        self.now = 614_803
+        with self.serve(round_seasons=windows):
+            self.enter("first", first)
+            self.enter("second")
+            for account in ("first", "second"):
+                result = self.call("GET", route, self.tokens[account])
+                self.assertEqual(result["last_finished"], old)
+                current = result["current"]
+                guild = current["guild_league"]
+                self.assertEqual([r["guild_id"] for r in guild["ranking"]], [20, 10])
+                self.assertEqual(guild["weekly_history"][0]["starts_at"], 614_803)
+                self.assertEqual(current["supreme_league"]["season_ranking"][0]["guild_id"], 30)
+
     def test_leaderboard_changes_seasons_without_mixing_their_finished_rounds(self):
         """Publish the same current and completed standings across independent sessions."""
         windows = [{"starts_at": 9_900, "ends_at": 10_005}, {"starts_at": 10_005, "ends_at": 10_100}]

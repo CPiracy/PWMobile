@@ -1618,23 +1618,28 @@ class WorldHandler(BaseHTTPRequestHandler):
                     seasons = self.server.round_seasons
                     if self.path == "/world/round/leaderboard":
                         campaign.require(bool(seasons), "round_season_unavailable", 404)
+                        active = rounds.active_season(seasons, now)
                         latest = next((season for season in reversed(seasons) if season.ends_at <= now), None)
                         status, result = (
                             200,
                             {
-                                "current": rounds.season_standings(database, rounds.active_season(seasons, now), now),
+                                "current": rounds.season_standings(database, active, now),
                                 "last_finished": rounds.season_standings(database, latest, now),
                             },
                         )
-                        for board in result.values():
-                            if board is not None:
-                                at = min(now, board["ends_at"] - 1)
+                        for period, season in (("current", active), ("last_finished", latest)):
+                            if season is not None:
+                                board = result[period]
+                                at = min(now, season.ends_at - 1)
                                 armies = global_battle_standings.season_armies(database, seasons, at)
                                 if armies:
                                     board["armies"] = armies
                                 guilds = global_battle_standings.season_guilds(database, seasons, at)
                                 if guilds:
                                     board["guilds"] = guilds
+                                    board.update(
+                                        global_battle_standings.competition_boards(database, season, at, guilds)
+                                    )
                     elif body is None:
                         status, result = 200, rounds.snapshot(database, character_id, now, seasons)
                     else:

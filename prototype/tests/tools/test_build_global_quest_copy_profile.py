@@ -8,10 +8,9 @@ import unittest
 from pathlib import Path
 
 import build_global_quest_reward_profile as builder
-from verify_cdn_cache import CATALOGS
-
 from pwm.game.global_game import load_scene
 from pwm.game.global_missions import parse_missions
+from verify_cdn_cache import CATALOGS
 
 SOURCE_NPC = (0.25, 2.43, 0.25)
 ARRIVAL = (0.75, 2.47, 0.25)
@@ -223,6 +222,30 @@ class GlobalQuestCopyProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "client event"):
             builder.copy_scene_profile(713, tables, self.resources)
 
+    def test_inspects_scripted_entry_without_emitting_a_playable_profile(self):
+        tables = quest_tables()
+        tables["CDN MisBase"][713]["ScriptID"] = "4730"
+        tables["SceneNpc"].clear()
+        tables["SceneClass"][185].update(xyz("Entry", (0.75, 3.49, 0.25)))
+        tables["ClientNpc"] = {
+            4: {"m_SceneID": 11, "m_DataID": 5657, **xyz("Pos", SOURCE_NPC)},
+            38: {"m_SceneID": 185, "m_DataID": 14516, "m_CreateMisId": 713, "m_CreateMisState": 1},
+            39: {"m_SceneID": 185, "m_DataID": 14516, "m_CreateMisId": 945, "m_CreateMisState": 1},
+        }
+        evidence = builder.inspect_copy_scene_entry(713, tables, self.resources)
+        self.assertEqual(evidence["server_script_id"], 4730)
+        self.assertEqual(evidence["source"]["client_npc_ids"], [4])
+        self.assertEqual(evidence["source"]["static_npc_ids"], [])
+        self.assertEqual(evidence["source"]["ground"]["resolved_position"], list(SOURCE_NPC))
+        self.assertEqual(evidence["destination"]["mission_client_npc_ids"], [38])
+        self.assertEqual(evidence["destination"]["ground"]["base_surfaces"], [2.43])
+        self.assertFalse(evidence["destination"]["ground"]["on_surface"])
+        self.assertIn("more than one grid step", evidence["destination"]["ground"]["reason"])
+        self.assertNotIn("mission", evidence)
+        self.assertNotIn("destination_scene", evidence)
+        with self.assertRaisesRegex(ValueError, "ScriptID 4730"):
+            builder.copy_scene_profile(713, tables, self.resources)
+
     def test_rejects_poles_that_do_not_match_the_catalog(self):
         self.pole_path.write_bytes(b"wrong file")
         with self.assertRaisesRegex(ValueError, "POLE size or MD5 mismatch"):
@@ -237,6 +260,7 @@ class GlobalQuestCopyProfileTests(unittest.TestCase):
         )
         self.assertIn("--quest-profile", result.stdout)
         self.assertIn("--copy-scene-mission", result.stdout)
+        self.assertIn("--inspect-copy-scene-mission", result.stdout)
 
 
 if __name__ == "__main__":

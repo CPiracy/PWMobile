@@ -46,6 +46,39 @@ class ZoneReplay(unittest.TestCase):
         self.assertEqual(set(entries), set(classes))
         return city, entries
 
+    def test_recorded_structure_approaches(self):
+        """Replay accepted steps and corrections against the local terrain.
+
+        A correction must keep the last accepted position as the start of
+        the next attempt, even if the player repeats the same blocked step.
+        """
+        captures = Path(__file__).resolve().parents[1] / "research/screenshots"
+        for scene, terrain, trace, steps, corrections in (
+            (698, "fb_huanggujindi", "structure-1216/route.ndjson", 239, 18),
+            (3505, "fb_hongmengjing", "structure-3505-1216/route3505.ndjson", 95, 0),
+        ):
+            with self.subTest(scene=scene):
+                grid = PoleGrid((self.terrain / f"{terrain}.poles").read_bytes())
+                records = list(map(json.loads, (captures / trace).read_text(encoding="utf-8").splitlines()))
+                self.assertEqual({scene}, {record["scene"] for record in records})
+                self.assertEqual(records[0]["event"], "game_scene_assigned")
+                current = records[0]["position"]
+                self.assertTrue(grid.on_surface(current))
+                accepted = rejected = 0
+                for record in records[1:]:
+                    target = record["position"]
+                    if record["event"] == "game_position_rejected":
+                        self.assertEqual(record["corrected_to"], current)
+                        self.assertFalse(grid.supports_grounded_move(current, target), record)
+                        rejected += 1
+                    else:
+                        self.assertEqual(record["event"], "game_position_saved")
+                        self.assertTrue(grid.supports_grounded_move(current, target), record)
+                        self.assertTrue(grid.on_surface(target), record)
+                        current = target
+                        accepted += 1
+                self.assertEqual((accepted, rejected), (steps, corrections))
+
     def test_return_after_zone_walk(self):
         """Check each environment, walk, reconnect, leave and reconnect outside."""
         grid = PoleGrid((self.terrain / "fb_anyingkuangchao.poles").read_bytes())

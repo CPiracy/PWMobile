@@ -8,10 +8,11 @@ from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, positive_item
 from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
 from pwm.game.global_world_time import world_week_start
 from pwm.game.local_rules import require
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, only_argument, request, single_values
 
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 OPEN_WEEKLY_REWARD = 1082
+RECHARGE_REQUEST = 12151
 CLAIM_WEEKLY_REWARD = 12869
 SYNC_WEEKLY_REWARD = 11476
 SYNC_ACCOUNT_RECHARGES = 10705
@@ -59,22 +60,19 @@ class TestRechargeCatalog:
     weekly_bonus: WeeklyBonus | None = None
 
 
-def is_ordinary_recharge_request(payload):
+def is_ordinary_recharge_request(payload, *, decoded=None):
     """Recognize a well-formed ordinary Recharge catalog selection.
 
     Args:
         payload: Protobuf fields for the product type, ID, count and optional parameter.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Whether the selection names a positive product and count of type zero.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-    except (IndexError, ValueError):
-        return False
-    values = dict(fields)
+    values = single_values(RECHARGE_REQUEST, payload, decoded=decoded)
     return (
-        len(values) == len(fields)
+        values is not None
         and values.get(1) == 0
         and positive_item_integer(values.get(2))
         and positive_item_integer(values.get(3))
@@ -200,10 +198,10 @@ def weekly_snapshot(database, account_id, week):
 def weekly_packet(snapshot):
     """Encode claimed tab and weekly credit for the authored Global profile."""
     tab_id, _, credit = snapshot
-    return integer(1, tab_id) + integer(2, credit)
+    return command_type(SYNC_WEEKLY_REWARD)(f1=tab_id, f2=credit).SerializeToString()
 
 
-def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload):
+def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload, *, decoded=None):
     """Grant the selected item and record one claim per account in the same transaction.
 
     Args:
@@ -214,6 +212,7 @@ def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload)
         bonus: Configured test tab, charge thresholds, and reward item.
         bag: Backpack catalog for the configured reward item.
         payload: Protobuf request containing the selected test tab ID.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The changed backpack slots and the current weekly snapshot.
@@ -222,7 +221,15 @@ def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload)
         IntegrityError: A reward item or claim record could not be saved.
     """
     claimed, total, credit = weekly_snapshot(database, account_id, week)
-    if claimed or total < bonus.total_charge or credit < bonus.week_charge or payload != integer(1, bonus.tab_id):
+    if decoded is None:
+        decoded = request(CLAIM_WEEKLY_REWARD, payload)
+    if (
+        claimed
+        or total < bonus.total_charge
+        or credit < bonus.week_charge
+        or decoded is None
+        or only_argument(decoded, payload) != bonus.tab_id
+    ):
         return {}, (claimed, total, credit)
     slots = add_items(database, role_id, bag, bonus.item_id, bonus.quantity)
     if slots is None:

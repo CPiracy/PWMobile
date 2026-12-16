@@ -1,7 +1,7 @@
 """Announce the Normal Tower window and track authored first-floor admissions."""
 
 from pwm.game.global_world_time import world_day
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type
 
 CHALLENGE = 12497
 SYNC = 12628
@@ -29,7 +29,7 @@ def snapshot(database, role_id, now):
         (role_id, world_day(now)),
     ).fetchone()
     remaining = max(0, DAILY_ATTEMPTS - row[0]) if row else DAILY_ATTEMPTS
-    return integer(1, FIRST_FLOOR) + integer(2, remaining)
+    return command_type(SYNC)(f1=FIRST_FLOOR, f2=remaining).SerializeToString()
 
 
 def admit(database, role_id, now):

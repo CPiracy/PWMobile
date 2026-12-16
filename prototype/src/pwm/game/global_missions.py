@@ -7,7 +7,7 @@ from time import time
 
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type
 from pwm.protocol.messages import message_type, varint_request
 
 Mission = message_type("Mission")
@@ -582,16 +582,23 @@ def parse_copy_events(config, mission_id):
             ):
                 raise ValueError("Mission copy interactions must have separate areas")
             interactions.append(interaction)
-            request, start = (MISSION_STATE_REQUEST, integer(1, mission_id)), None
+            request, start = (
+                (MISSION_STATE_REQUEST, command_type(MISSION_STATE_REQUEST)(f1=mission_id).SerializeToString()),
+                None,
+            )
         else:
             values = event[kind] if kind == "trigger" else [event[kind]]
             count = 2 if kind == "trigger" else 1
             if not isinstance(values, list) or len(values) != count or not all(map(positive_item_integer, values)):
                 raise ValueError("Invalid mission copy event values")
-            body = b"".join(integer(field, value) for field, value in enumerate(values, 1))
             request_id, start_id = COPY_SCENE_EVENTS[kind]
-            request = request_id, body
-            start = (start_id, body) if start_id is not None else None
+            body = command_type(request_id)(f1=values[0])
+            if count == 2:
+                body.f2 = values[1]
+            request = request_id, body.SerializeToString()
+            start = (
+                (start_id, command_type(start_id)(f1=values[0]).SerializeToString()) if start_id is not None else None
+            )
             if request in requests:
                 raise ValueError("Duplicate mission copy event request")
             requests.add(request)

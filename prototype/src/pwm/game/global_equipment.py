@@ -6,7 +6,7 @@ from pwm.db.equipment import EQUIPMENT_SCHEMA as EQUIPMENT_SCHEMA
 from pwm.db.equipment import EQUIPPED_CONTAINER_SCHEMA as EQUIPPED_CONTAINER_SCHEMA
 from pwm.db.equipment import MAX_EQUIPMENT_SLOT as MAX_EQUIPMENT_SLOT
 from pwm.game.global_inventory import EQUIPPED_CONTAINER_SLOT, Stack, load_bag, owned_bag_stack, positive_item_integer
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values, unsigned_arguments
 
 EQUIP_ITEM = 11816
 UNEQUIP_ITEM = 10657
@@ -76,22 +76,20 @@ def move_container_stack(database, profile, role_id, container_guid, guid, *, de
     return {slot: None} if deposit else {free_slot: stack}
 
 
-def kit_pack_transfer(payload):
+def kit_pack_transfer(payload, *, command=PUT_KIT_PACK, decoded=None):
     """Decode the shared payload for KitPack deposit and withdrawal.
 
     Args:
         payload: Protobuf body carrying the stack GUID and whole-stack count.
+        command: Deposit or withdrawal operation.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The GUID and quantity, or None if either field is absent or invalid.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == 2 and values.keys() == {1, 2} and 0 < values[1] < 2**63 and positive_item_integer(values[2]):
-        return values[1], values[2]
+    args = unsigned_arguments(command, payload, 2, decoded=decoded)
+    if args and 0 < args[0] < 2**63 and positive_item_integer(args[1]):
+        return args
     return None
 
 
@@ -109,21 +107,18 @@ def kit_pack_message(capacity, contents):
         The serialized snapshot with all item and lock positions.
     """
     empty = Stack(-1, 0, False, 0)
-    items = b"".join(blob(2, contents.get(slot, empty).packet()) for slot in range(KIT_PACK_SLOTS))
-    locks = b"".join(integer(3, slot >= capacity) for slot in range(KIT_PACK_SLOTS))
-    return integer(1, capacity) + items + locks
+    snapshot = command_type(SYNC_KIT_PACK)(f1=capacity)
+    for slot in range(KIT_PACK_SLOTS):
+        snapshot.f2.add(**contents.get(slot, empty).item_fields())
+        snapshot.f3.append(slot >= capacity)
+    return snapshot.SerializeToString()
 
 
-def equipment_guid(payload, *, equip):
-    """Read an ordinary equip or unequip request without emblem transfer."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0} if equip else {1: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    guid = values.get(1, 0)
-    if len(values) == len(fields) and 0 < guid < 2**63 and values.get(2, 0) == 0:
-        return guid
+def equipment_guid(payload, *, command, decoded=None):
+    """Read an ordinary equip, unequip or open-container request without emblem transfer."""
+    values = single_values(command, payload, decoded=decoded)
+    if values and 0 < values.get(1, 0) < 2**63 and not values.get(2, False):
+        return values[1]
     return None
 
 

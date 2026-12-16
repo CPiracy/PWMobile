@@ -194,7 +194,6 @@ from pwm.game.global_craft import (
     advance_craft_rank,
     contribution_balance,
     craft_ranks,
-    craft_request,
     craft_state,
     gather_once,
     initialize_craft,
@@ -860,7 +859,7 @@ SELF_ROLE_VIEW = 10333
 SYNC_ATTRIBUTES = 12432
 RECHARGE_CATALOG_REQUEST = 10792
 RECHARGE_CATALOG_VISIBILITY = 10289
-RECHARGE_REQUEST = 12151
+RECHARGE_REQUEST = lab_test_recharges.RECHARGE_REQUEST
 CENTRE_NOTICE = 10006
 SYNC_RECHARGE_DATA = 12229
 MANUAL_LEVEL_UP = 10381
@@ -4329,14 +4328,14 @@ class GameHandler(BaseRequestHandler):
                 self.sync_limit_shop()
             return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
-            self.use_life_skill(message, payload, sequence)
+            self.use_life_skill(message, payload, sequence, decoded=decoded)
             return
         if message == global_decompose.ITEM_DECOMPOSE:
             if self.server.decomposition and self.scene_acknowledged and not self.role_selection_pending:
                 self.decompose_bag_items(payload, decoded, sequence)
             return
         if message == ITEM_COMBINE and self.server.item_combine and self.scene_acknowledged:
-            self.combine_bag_items(payload, sequence)
+            self.combine_bag_items(payload, sequence, decoded=decoded)
             return
         if message == global_sacred_books.COMPOSE_BOOK:
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
@@ -4398,11 +4397,11 @@ class GameHandler(BaseRequestHandler):
             and self.server.daily_sign_in
             and self.scene_acknowledged
         ):
-            self.claim_daily_sign_in(payload)
+            self.claim_daily_sign_in(catalog.only_argument(decoded, payload))
             return
         if message == lab_test_recharges.CLAIM_WEEKLY_REWARD:
             if self.server.weekly_recharge is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.claim_weekly_recharge(payload)
+                self.claim_weekly_recharge(payload, decoded=decoded)
             return
         if message == RECHARGE_CATALOG_REQUEST and self.scene_acknowledged:
             if not payload:
@@ -4416,7 +4415,7 @@ class GameHandler(BaseRequestHandler):
                 self.server.recharge_catalog
                 and self.scene_acknowledged
                 and not self.role_selection_pending
-                and lab_test_recharges.is_ordinary_recharge_request(payload)
+                and lab_test_recharges.is_ordinary_recharge_request(payload, decoded=decoded)
             ):
                 self.reply(CENTRE_NOTICE, command_type(CENTRE_NOTICE)(f1="#{154533}"))
             return
@@ -4938,19 +4937,19 @@ class GameHandler(BaseRequestHandler):
         elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.pickup_item(payload, decoded=decoded)
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
-            self.change_equipment(payload, equip=message == EQUIP_ITEM)
+            self.change_equipment(payload, equip=message == EQUIP_ITEM, decoded=decoded)
         elif (
             message in (START_KIT_PACK, PUT_KIT_PACK, TAKE_KIT_PACK)
             and self.scene_acknowledged
             and self.server.bag is not None
         ):
-            self.handle_kit_pack(message, payload)
+            self.handle_kit_pack(message, payload, decoded=decoded)
         elif message == lab_refinement.REFINE_EQUIPMENT and self.scene_acknowledged and self.server.bag is not None:
-            self.refine_equipment(payload, sequence)
+            self.refine_equipment(payload, sequence, decoded=decoded)
         elif message == lab_refinement.INHERIT_REFINEMENT and self.scene_acknowledged and self.server.bag is not None:
-            self.inherit_refinement(payload)
+            self.inherit_refinement(payload, decoded=decoded)
         elif message == lab_gem_socket.OPERATE_GEM and self.scene_acknowledged and self.server.native_role_socket:
-            self.inlay_role_gem(payload)
+            self.inlay_role_gem(payload, decoded=decoded)
 
     def publish_scene_npcs(self, *, npc_ids=None):
         """Publish the current scene's NPCs with their saved combat state.
@@ -5968,7 +5967,7 @@ class GameHandler(BaseRequestHandler):
             ):
                 self.reply(CREATE_GATHER, source.spawn_packet())
 
-    def use_life_skill(self, message, payload, sequence):
+    def use_life_skill(self, message, payload, sequence, *, decoded=None):
         if (
             sequence is None
             or self.craft_sequence is not None
@@ -5978,14 +5977,14 @@ class GameHandler(BaseRequestHandler):
         self.craft_sequence = sequence
         profile = self.server.craft
         if message == LIFE_SKILL_LEVEL_UP:
-            arguments = craft_request(payload, 1)
+            arguments = catalog.unsigned_arguments(message, payload, 1, decoded=decoded)
             if profile.rank_up is not None and arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,)):
                 self.raise_life_skill(arguments[0])
             return
         source = profile.source
         recipe = profile.recipe
         gather = message == GATHER
-        arguments = craft_request(payload, 2 if gather else 3)
+        arguments = catalog.unsigned_arguments(message, payload, 2 if gather else 3, decoded=decoded)
         if arguments is None:
             return
         if gather:
@@ -6041,7 +6040,9 @@ class GameHandler(BaseRequestHandler):
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: vigor - cost}))
             self.reply(
                 LIFE_SKILL_COUNT,
-                integer(1, GATHER_COUNT if gather else MAKE_COUNT) + integer(2, gathered if gather else made),
+                command_type(LIFE_SKILL_COUNT)(
+                    f1=GATHER_COUNT if gather else MAKE_COUNT, f2=gathered if gather else made
+                ),
             )
             if gather:
                 self.server.broadcast_gather_removed(self.scene, source)
@@ -6401,15 +6402,14 @@ class GameHandler(BaseRequestHandler):
         self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, calendar.packet(day, claims))
         self.daily_sign_in_day = day
 
-    def claim_daily_sign_in(self, payload):
+    def claim_daily_sign_in(self, selected):
         """Publish an eligible reward after the reward and claim mark commit.
 
         Args:
-            payload: Protobuf request carrying a calendar day index.
+            selected: Requested calendar day index, or None for invalid input.
         """
         calendar = self.server.daily_sign_in
-        selected = next((index for index in range(1, len(calendar.rewards) + 1) if payload == integer(1, index)), None)
-        if selected is None:
+        if selected not in range(1, len(calendar.rewards) + 1):
             return
         grant = None
         with self.server.world.transaction(write=True) as database:
@@ -6463,15 +6463,19 @@ class GameHandler(BaseRequestHandler):
             return
         with self.server.world.transaction() as database:
             snapshot = lab_test_recharges.weekly_snapshot(database, self.account.id, week)
-        self.reply(lab_test_recharges.SYNC_ACCOUNT_RECHARGES, integer(2, snapshot[1]))
+        self.reply(
+            lab_test_recharges.SYNC_ACCOUNT_RECHARGES,
+            command_type(lab_test_recharges.SYNC_ACCOUNT_RECHARGES)(f2=snapshot[1]),
+        )
         self.reply(lab_test_recharges.SYNC_WEEKLY_REWARD, lab_test_recharges.weekly_packet(snapshot))
         self.weekly_recharge_start = week
 
-    def claim_weekly_recharge(self, payload):
+    def claim_weekly_recharge(self, payload, *, decoded=None):
         """Send the bag and weekly progress only after a test bonus claim commits.
 
         Args:
             payload: Protobuf request containing the chosen weekly reward tab.
+            decoded: Optional request model from the dispatcher.
         """
         now = self.server.world.clock()
         week = lab_test_recharges.week_start(now)
@@ -6485,6 +6489,7 @@ class GameHandler(BaseRequestHandler):
                     self.server.weekly_recharge,
                     self.server.bag,
                     payload,
+                    decoded=decoded,
                 )
         except sqlite3.IntegrityError:
             self.sync_weekly_recharge(now, force=True)
@@ -7166,7 +7171,7 @@ class GameHandler(BaseRequestHandler):
             return kit_pack_message(0, {})
         return kit_pack_message(rule.slots, load_equipped_container(database, sack.guid))
 
-    def handle_kit_pack(self, message, payload):
+    def handle_kit_pack(self, message, payload, *, decoded=None):
         """Open the equipped Sack or move a whole stack between both packs.
 
         All actions use the active character's equipped item. Publish the bag
@@ -7175,16 +7180,17 @@ class GameHandler(BaseRequestHandler):
         Args:
             message: Opcode for opening the pack, depositing, or withdrawing.
             payload: Encoded container GUID or transfer GUID and quantity.
+            decoded: Optional request model from the dispatcher.
         """
         profile = self.server.bag
         if (rule := self.native_kit_pack_rule()) is None:
             return
         if message == START_KIT_PACK:
-            guid, quantity = equipment_guid(payload, equip=False), None
+            guid, quantity = equipment_guid(payload, command=message, decoded=decoded), None
             if guid is None:
                 return
         else:
-            request = kit_pack_transfer(payload)
+            request = kit_pack_transfer(payload, command=message, decoded=decoded)
             if request is None:
                 return
             guid, quantity = request
@@ -7336,14 +7342,15 @@ class GameHandler(BaseRequestHandler):
             else:
                 self.buyback_slots.add(slot)
 
-    def change_equipment(self, payload, *, equip):
+    def change_equipment(self, payload, *, equip, decoded=None):
         """Move an instance between the backpack and equipment and publish the saved slots.
 
         Args:
             payload: Encoded request containing the existing item GUID.
+            decoded: Optional request model from the dispatcher.
             equip: Whether to equip rather than unequip the item.
         """
-        if (guid := equipment_guid(payload, equip=equip)) is None:
+        if (guid := equipment_guid(payload, command=EQUIP_ITEM if equip else UNEQUIP_ITEM, decoded=decoded)) is None:
             return
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
@@ -7405,7 +7412,7 @@ class GameHandler(BaseRequestHandler):
             if (role := self.server.role(self.account.id, self.role_id)) is not None:
                 self.sync_starplate(role)
 
-    def refine_equipment(self, payload, sequence):
+    def refine_equipment(self, payload, sequence, *, decoded=None):
         """Handle an authored refinement step at its configured NPC.
 
         Require the selected refiner or one unambiguous nearby refiner for
@@ -7413,10 +7420,15 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded request containing the NPC and item identifiers.
+            decoded: Optional request model from the dispatcher.
             sequence: Client frame sequence used to reject repeated operations.
         """
         rule = self.server.bag.refinement
-        if rule is None or rule.npc_data_id is None or (request := lab_refinement.refine_request(payload)) is None:
+        if (
+            rule is None
+            or rule.npc_data_id is None
+            or (request := lab_refinement.refine_request(payload, decoded=decoded)) is None
+        ):
             return
         refiners = [
             npc
@@ -7436,7 +7448,7 @@ class GameHandler(BaseRequestHandler):
         with suppress(RuleError):
             self.server.item_refinement(self.account, self.role_id, request.guid, improve=True, request=request)
 
-    def inherit_refinement(self, payload):
+    def inherit_refinement(self, payload, *, decoded=None):
         """Publish both backpack ranks after an authored transfer commits.
 
         The request has no receipt identifier. Repeating the same request
@@ -7444,9 +7456,14 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded backpack destination and source GUIDs.
+            decoded: Optional request model from the dispatcher.
         """
         rule = self.server.bag.refinement
-        if rule is None or not rule.allow_transfer or (request := lab_refinement.inherit_request(payload)) is None:
+        if (
+            rule is None
+            or not rule.allow_transfer
+            or (request := lab_refinement.inherit_request(payload, decoded=decoded)) is None
+        ):
             return
         source, destination = request
         try:
@@ -7462,13 +7479,14 @@ class GameHandler(BaseRequestHandler):
             return
         self.publish_bag_slots(slots, refinement_levels={source: 0, destination: level})
 
-    def inlay_role_gem(self, payload):
+    def inlay_role_gem(self, payload, *, decoded=None):
         """Publish the new weapon gem only after its material and slot commit together.
 
         Args:
             payload: Encoded client order selecting the role slot and stone GUID.
+            decoded: Optional request model from the dispatcher.
         """
-        gem_guid = lab_gem_socket.role_socket_gem_guid(payload)
+        gem_guid = lab_gem_socket.role_socket_gem_guid(payload, decoded=decoded)
         if gem_guid is None:
             return
         try:
@@ -7486,7 +7504,10 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(changes)
         self.reply(lab_gem_socket.SYNC_GEM_SLOTS, slots)
         self.sync_attributes(role)
-        self.reply(lab_gem_socket.OPERATE_GEM_RESULT, integer(1, lab_gem_socket.INLAY_GEM))
+        self.reply(
+            lab_gem_socket.OPERATE_GEM_RESULT,
+            command_type(lab_gem_socket.OPERATE_GEM_RESULT)(f1=lab_gem_socket.INLAY_GEM),
+        )
         record("game_role_gem_inlaid", role_id=self.role_id, gem_guid=gem_guid, gem_slot=lab_gem_socket.WEAPON_GEM_SLOT)
 
     def equip_artifact(self, payload, *, decoded=None):
@@ -8753,11 +8774,12 @@ class GameHandler(BaseRequestHandler):
         if grant.letters:
             self.sync_deliveries(grant.letters, grant.now)
 
-    def combine_bag_items(self, payload, sequence):
+    def combine_bag_items(self, payload, sequence, *, decoded=None):
         """Commit a configured Combine cycle and publish the resulting slots.
 
         Args:
             payload: Encoded Combine request.
+            decoded: Optional request model from the dispatcher.
             sequence: The client's current sequence, or None if absent.
         """
         if (
@@ -8766,7 +8788,7 @@ class GameHandler(BaseRequestHandler):
             and not 0 < (sequence - self.item_combine_sequence) % (2**32) < 2**31
         ):
             return
-        if (request := item_combine_request(payload)) is None:
+        if (request := item_combine_request(payload, decoded=decoded)) is None:
             return
         recipe_id, non_bound_only = request
         if (recipe := self.server.item_combine.get(recipe_id)) is None:
@@ -18079,7 +18101,9 @@ class GlobalGameServer(ThreadingTCPServer):
             level = state["level"]
             with suppress(OSError) if request is None else nullcontext():
                 if request is not None:
-                    handler.reply(lab_refinement.REFINE_RESULT, integer(1, 1) + integer(2, level))
+                    handler.reply(
+                        lab_refinement.REFINE_RESULT, command_type(lab_refinement.REFINE_RESULT)(f1=1, f2=level)
+                    )
                 if pack == EQUIPMENT_PACK:
                     handler.publish_bag_slots(changes)
                     handler.publish_equipment_slot(slot, stack, refinement_level=level)

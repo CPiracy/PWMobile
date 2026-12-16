@@ -13,7 +13,7 @@ from pwm.db.craft import save_craft_state as save_craft_state
 from pwm.db.craft import source_available as source_available
 from pwm.game.global_inventory import add_items, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type
 
 GATHER = 12377
 MAKE = 12125
@@ -49,16 +49,13 @@ class GatherSource:
     respawn_seconds: int | None = None
 
     def spawn_packet(self):
-        return (
-            integer(1, self.pos_id)
-            + integer(2, 0) * self.index
-            + integer(2, self.rich)
-            + integer(3, 0) * self.index
-            + integer(3, 1)
-        )
+        preceding = [False] * self.index
+        return command_type(CREATE_GATHER)(
+            f1=self.pos_id, f2=[*preceding, self.rich], f3=[*preceding, True]
+        ).SerializeToString()
 
     def point_packet(self):
-        return integer(1, self.pos_id) + integer(2, self.index)
+        return command_type(DELETE_GATHER)(f1=self.pos_id, f2=self.index).SerializeToString()
 
 
 @dataclass(frozen=True)
@@ -246,16 +243,6 @@ def parse_craft(config, bag):
         rank_up=parse_rank_up(profile.rank_up),
         ap_caps=parse_ap_caps(profile.ap_caps),
     )
-
-
-def craft_request(payload, fields):
-    try:
-        values = list(scalar_fields(payload, wire_types={tag: 0 for tag in range(1, fields + 1)}))
-    except (IndexError, ValueError):
-        return None
-    parsed = dict(values)
-    if len(values) == fields and parsed.keys() == set(range(1, fields + 1)):
-        return tuple(parsed[tag] for tag in range(1, fields + 1))
 
 
 def craft_ranks(database, role_id, profile):

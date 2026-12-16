@@ -11,7 +11,7 @@ from pwm.db.refinement import refinement_levels as refinement_levels
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, MAX_BAG_GUID, Stack, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.local_rules import RuleError, require
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.catalog import single_values
 
 REFINE_EQUIPMENT = 10180
 REFINE_RESULT = 10171
@@ -27,7 +27,7 @@ class RefineRequest:
     npc_id: int | None
 
 
-def refine_request(payload):
+def refine_request(payload, *, decoded=None):
     """Decode a basic refinement request and its optional NPC selection.
 
     The authored rule covers a player refining their own item with a selected
@@ -37,29 +37,27 @@ def refine_request(payload):
 
     Args:
         payload: Protobuf fields from the client request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The requested item, material and NPC, or None for an unsupported form.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types=dict.fromkeys(range(1, 8), 0)))
-    except (IndexError, ValueError):
+    values = single_values(REFINE_EQUIPMENT, payload, decoded=decoded)
+    if not values:
         return None
-    values = dict(fields)
     npc_id = values.get(7)
     if (
-        len(values) != len(fields)
-        or values.get(1) not in (BACKPACK, EQUIPMENT_PACK)
+        values.get(1) not in (BACKPACK, EQUIPMENT_PACK)
         or not all(0 < values.get(tag, 0) <= MAX_BAG_GUID for tag in (2, 3))
         or values.get(4, 0) not in (0, UNSPECIFIED_SELECTION)
         or any(values.get(tag, 0) for tag in (5, 6))
-        or (npc_id != UNSPECIFIED_SELECTION and not positive_item_integer(npc_id))
+        or (npc_id != -1 and not positive_item_integer(npc_id))
     ):
         return None
-    return RefineRequest(values[1], values[2], values[3], None if npc_id == UNSPECIFIED_SELECTION else npc_id)
+    return RefineRequest(values[1], values[2], values[3], None if npc_id == -1 else npc_id)
 
 
-def inherit_request(payload):
+def inherit_request(payload, *, decoded=None):
     """Read the supported backpack-to-backpack inheritance request.
 
     The wire form identifies the destination first. The local profile only
@@ -67,18 +65,16 @@ def inherit_request(payload):
 
     Args:
         payload: Protobuf fields from the client request.
+        decoded: Optional request model from the dispatcher.
     Returns:
         Source and destination GUIDs, or None for an unsupported form.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-    except (IndexError, ValueError):
+    values = single_values(INHERIT_REFINEMENT, payload, decoded=decoded)
+    if not values:
         return None
-    values = dict(fields)
     destination, source = values.get(2, 0), values.get(3, 0)
     if (
-        len(fields) == len(values)
-        and values.get(1) == BACKPACK
+        values.get(1) == BACKPACK
         and values.get(4, 0) == 0
         and 0 < source <= MAX_BAG_GUID
         and 0 < destination <= MAX_BAG_GUID

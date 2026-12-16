@@ -4,7 +4,7 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import MAX_BAG_GUID, consume_item_stack, owned_bag_stack
 from pwm.game.local_rules import require
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, unsigned_arguments
 
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS lab_item_gem_sockets (
@@ -34,25 +34,19 @@ GEM_SLOT_COUNT = 96
 BLADEMASTER = 4
 
 
-def role_socket_gem_guid(payload):
+def role_socket_gem_guid(payload, *, decoded=None):
     """Return a valid source GUID from a native weapon-slot inlay order.
 
     Args:
         payload: Encoded operation, role slot, and stone stack identifier.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The requested stack GUID or None for an unsupported order.
     """
-    try:
-        fields = list(scalar_fields(payload))
-    except (ValueError, IndexError):
-        return None
-    if sorted(tag for tag, _ in fields) != [1, 2, 3]:
-        return None
-    fields = dict(fields)
-    guid = fields[3]
-    if (fields[1], fields[2]) == (INLAY_GEM, WEAPON_GEM_SLOT) and type(guid) is int and 0 < guid <= MAX_BAG_GUID:
-        return guid
+    args = unsigned_arguments(OPERATE_GEM, payload, 3, decoded=decoded)
+    if args and args[:2] == (INLAY_GEM, WEAPON_GEM_SLOT) and 0 < args[2] <= MAX_BAG_GUID:
+        return args[2]
     return None
 
 
@@ -67,10 +61,10 @@ def role_gem_slots(database, role_id):
         The slot list containing the saved stone ID or -1 in each empty slot.
     """
     row = database.execute("SELECT gem_item_id FROM lab_role_gem_slots WHERE character_id = ?", (role_id,)).fetchone()
-    return b"".join(
-        blob(1, integer(1, slot) + integer(2, row[0] if row and slot == WEAPON_GEM_SLOT else -1))
-        for slot in range(GEM_SLOT_COUNT)
-    )
+    slots = command_type(SYNC_GEM_SLOTS)()
+    for slot in range(GEM_SLOT_COUNT):
+        slots.f1.add(f1=slot, f2=row[0] if row and slot == WEAPON_GEM_SLOT else -1)
+    return slots.SerializeToString()
 
 
 def inlay_role_gem(database, role, rule, gem_guid):

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from pwm.game.global_inventory import add_items, consume_item_stack, load_bag, positive_item_integer
-from pwm.protocol.global_wire import scalar_fields
+from pwm.protocol.catalog import unsigned_arguments
 
 ITEM_COMBINE = 12104
 
@@ -47,22 +47,19 @@ def parse_item_combine(config, bag):
     return recipes
 
 
-def item_combine_request(payload):
+def item_combine_request(payload, *, decoded=None):
     """Read one Combine cycle and its explicit binding mode.
 
     Args:
         payload: Encoded request containing a recipe ID, cycle count and binding mode.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The recipe ID and non-bound-only flag, or None for an unsupported request.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == len(values) == 3 and values[2] == 1 and values[3] in (0, 1) and positive_item_integer(values[1]):
-        return values[1], bool(values[3])
+    args = unsigned_arguments(ITEM_COMBINE, payload, 3, decoded=decoded)
+    if args and args[1] == 1 and args[2] in (0, 1) and positive_item_integer(args[0]):
+        return args[0], bool(args[2])
     return None
 
 

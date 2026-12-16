@@ -68,9 +68,23 @@ def list_roles(engine, account_id):
         return [dict(row) for row in session.execute(query).mappings()]
 
 
+def owned_role(database, account_id, role_id):
+    """Read the selected role from its owner's current transaction.
+
+    Args:
+        database: Active session of the operation reading or updating the role.
+        account_id: Expected owner of the saved role.
+        role_id: Selected character identifier.
+
+    Returns:
+        A detached snapshot or None if this account cannot select the role.
+    """
+    query = _ROLES.where(Character.account_id == account_id, Character.id == role_id)
+    row = database.execute(query).mappings().one_or_none()
+    return dict(row) if row is not None else None
+
+
 def get_role(engine, account_id, role_id):
     """Return a saved role or None if absent or owned by another account."""
-    query = _ROLES.where(Character.account_id == account_id, Character.id == role_id)
     with Session(engine) as session:
-        row = session.execute(query).mappings().one_or_none()
-        return dict(row) if row is not None else None
+        return owned_role(session, account_id, role_id)

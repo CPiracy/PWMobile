@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import dist
 from sqlite3 import IntegrityError
 
+from pwm.db.wallet import WALLET_SCHEMA, exceeds_limit, save_wallet_balance, wallet_balance
 from pwm.game.global_inventory import BACKPACK, Stack, add_items, load_bag, positive_item_integer
 from pwm.game.global_world_time import DAY_SECONDS, world_day, world_week_start
 from pwm.protocol.messages import message_type, varint_request
@@ -51,14 +52,6 @@ CURRENCY_BALANCE_LIMITS = dict.fromkeys(
 )
 CURRENCY_IDS = {str(currency) for currency in range(GLORY_COIN + 1)}
 OFFER_INDICES = {str(index) for index in range(80)}
-WALLET_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_wallet (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        currency_type INTEGER NOT NULL,
-        balance INTEGER NOT NULL CHECK (balance >= 0),
-        PRIMARY KEY (character_id, currency_type)
-    )
-"""
 BUYBACK_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_shop_buyback (
         sale_id INTEGER PRIMARY KEY,
@@ -94,14 +87,10 @@ ACCOUNT_DAILY_PURCHASE_SCHEMA = """
 
 
 def initialize_wallet(database, starting_balances):
+    """Ensure all saved currencies fit this profile's client fields."""
     database.execute(WALLET_SCHEMA)
     for currency in starting_balances.keys() & CURRENCY_BALANCE_LIMITS.keys():
-        if database.execute(
-            """
-            SELECT 1 FROM global_wallet WHERE currency_type = ? AND balance > ? LIMIT 1
-        """,
-            (currency, CURRENCY_BALANCE_LIMITS[currency]),
-        ).fetchone():
+        if exceeds_limit(database, currency, CURRENCY_BALANCE_LIMITS[currency]):
             name = {
                 GED_COIN: "GEDCoin",
                 GLORY_COIN: "GloryCoins",
@@ -111,39 +100,6 @@ def initialize_wallet(database, starting_balances):
                 ZHENBAO_COIN: "ZhenBaoCoin",
             }[currency]
             raise ValueError(f"Stored {name} balance exceeds the client field range")
-
-
-def wallet_balance(database, role_id, currency, default):
-    row = database.execute(
-        """
-        SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = ?
-    """,
-        (role_id, currency),
-    ).fetchone()
-    return row[0] if row is not None else default
-
-
-def save_wallet_balance(database, role_id, currency, balance):
-    """Store a balance as part of the caller's write transaction.
-
-    Args:
-        database: SQLite connection used for the transaction.
-        role_id: Character whose wallet is changing.
-        currency: Wallet currency type.
-        balance: Balance to store after the transaction.
-
-    Raises:
-        IntegrityError: The wallet row was not written.
-    """
-    saved = database.execute(
-        """
-        INSERT INTO global_wallet (character_id, currency_type, balance) VALUES (?, ?, ?)
-        ON CONFLICT (character_id, currency_type) DO UPDATE SET balance = excluded.balance
-    """,
-        (role_id, currency, balance),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save wallet balance")
 
 
 def load_buyback(database, role_id):

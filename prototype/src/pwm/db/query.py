@@ -1,0 +1,49 @@
+"""Run mapped statements for the world and for stand-alone SQLite profile tools."""
+
+import sqlite3
+
+from sqlalchemy.dialects import sqlite
+from sqlalchemy.schema import CreateTable
+
+_DIALECT = sqlite.dialect(paramstyle="named")
+
+
+def create_table(model):
+    """Produce the same SQLite DDL for the world and isolated profile fixtures."""
+    return str(CreateTable(model.__table__, if_not_exists=True).compile(dialect=_DIALECT))
+
+
+def execute(database, statement):
+    """Run a mapped statement without acquiring a new connection.
+
+    Args:
+        database: World session or an existing SQLite connection owned by an offline tool.
+        statement: SQLAlchemy statement with values bound by the repository.
+
+    Returns:
+        A result supporting iteration and fetchone, or a write result with its row count.
+    """
+    if isinstance(database, sqlite3.Connection):
+        compiled = statement.compile(dialect=_DIALECT, compile_kwargs={"render_postcompile": True})
+        return database.execute(compiled.string, compiled.params)
+    return database.execute(statement)
+
+
+def change_one(database, statement, error):
+    """Abort the caller's transaction if a required write was skipped.
+
+    Args:
+        database: Current unit of work.
+        statement: Insert, update or delete expected to affect one record.
+        error: Operation-specific explanation for a failed write.
+
+    Returns:
+        Write result including the generated row ID for inserts.
+
+    Raises:
+        sqlite3.IntegrityError: The number of affected rows differs from one.
+    """
+    result = execute(database, statement)
+    if result.rowcount != 1:
+        raise sqlite3.IntegrityError(error)
+    return result

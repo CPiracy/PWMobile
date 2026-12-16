@@ -3,11 +3,10 @@
 from contextlib import contextmanager
 
 from sqlalchemy import select
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column
 
-
-class Base(DeclarativeBase):
-    """Read mappings for tables still created by initialize_market."""
+from pwm.db.accounts import Base
+from pwm.db.transaction import transaction
 
 
 class MarketRecord(Base):
@@ -47,12 +46,10 @@ def sale_transaction(engine, market_id, lot_id):
         lot_id: Database identifier of the requested listing.
 
     Yields:
-        The borrowed DBAPI connection and the active market and listing, if found.
+        The transaction session and the active market and listing, if found.
         The caller must not close or commit the borrowed connection.
     """
-    with Session(engine) as session, session.begin():
-        connection = session.connection()
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    with transaction(engine, write=True) as session:
         listing = session.execute(
             select(MarketRecord, LotRecord)
             .join(LotRecord, MarketRecord.id == LotRecord.market_id)
@@ -63,4 +60,4 @@ def sale_transaction(engine, market_id, lot_id):
                 LotRecord.listed == 1,
             )
         ).one_or_none()
-        yield connection.connection.driver_connection, listing
+        yield session, listing

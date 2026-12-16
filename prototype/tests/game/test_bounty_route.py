@@ -93,7 +93,8 @@ class BountyRouteTest(unittest.TestCase):
         """Collect eighteen posters and exchange them for Bounty Orders.
 
         Respawn updates reach the client asynchronously. Each attack must target
-        the generation the player has already seen.
+        the generation the player has already seen. Finish the last respawn
+        before advancing the shop calendar.
 
         Args:
             client: Connected TCP client in the bounty scene.
@@ -104,16 +105,15 @@ class BountyRouteTest(unittest.TestCase):
         """
         with db:
             db.execute("UPDATE global_role_stats SET level=100 WHERE character_id=?", (role,))
-        for previous_kills in range(18):
-            if previous_kills:
-                clock.return_value += 61
-                game.advance_shared_respawns()
-                respawn = dict(scalar_fields(self.take(client, 10870)[1]))
-                self.assertEqual((respawn[1], respawn[12]), (301, 1))
+        for _ in range(18):
             client.send(12890, integer(1, 41) + integer(2, 301))
             drop = dict(scalar_fields(dict(self.replies(client))[11292]))
             client.send(10483, integer(1, drop[1]))
             self.assertEqual(dict(scalar_fields(dict(self.replies(client))[12749]))[2], 0)
+            clock.return_value += 61
+            game.advance_shared_respawns()
+            respawn = dict(scalar_fields(self.take(client, 10870)[1]))
+            self.assertEqual((respawn[1], respawn[12]), (301, 1))
         self.assertEqual([(s.item_id, s.quantity) for s in load_bag(db, role).values()], [(1257, 18)])
         client.send(10562, integer(1, 0) + integer(2, 1) + integer(3, 8) + integer(4, 0))
         self.assertEqual(dict(scalar_fields(dict(self.replies(client))[12432]))[80], 3600)

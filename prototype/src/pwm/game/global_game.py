@@ -14473,7 +14473,8 @@ class GlobalGameServer(ThreadingTCPServer):
     def update_team(self, handler, message, payload):
         """Apply a native team request and publish the resulting updates.
 
-        The auto-team stop request withdraws only an unmatched waiting entry.
+        The auto-team stop request withdraws only an unmatched waiting entry
+        and clears the requesting client's visible wait state.
 
         Args:
             handler: Connection sending the request for its current role.
@@ -14490,6 +14491,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     queue = self.world.matchmaking_queue
                     if (entry := queue.get(role_id)) is not None and entry.proposal_id is None:
                         local_party.cancel_matchmaking(queue, role_id)
+                        handler.write_reply(
+                            global_party.AUTO_TEAM_RESULT,
+                            integer(1, 0) + integer(2, global_party.NO_TARGET),
+                            expected_player=peers[role_id][1],
+                        )
                 return
             try:
                 target = global_party.invite_target(payload) if message == global_party.INVITE else None

@@ -34416,8 +34416,10 @@ class GlobalGameTest(unittest.TestCase):
                     replacement.send(10628, stop)
                     self.flush_commands(replacement)
                     self.assertEqual(request(web.server_port, "GET", route, owner_token), waiting)
+                    self.assertEqual(self.take(other, 10528), {1: owner_id})
                     replacement.send(10276, integer(1, 1))
                     self.take(replacement, 12507)
+                    self.take(other, 12507)
                     self.flush_commands(replacement)
 
                     with account.lock:
@@ -34427,9 +34429,12 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(old_handler.role_id, owner_id)
                         old_handler.dispatch(10628, transform(stop, old_handler.nonce))
                     self.assertEqual(request(web.server_port, "GET", route, owner_token), waiting)
-                    for _ in range(2):
+                    for first_cancel in (True, False):
                         replacement.send(10628, stop)
+                        if first_cancel:
+                            self.assertEqual(self.take(replacement, 11938), {1: 0, 2: 2**64 - 1})
                         self.flush_commands(replacement)
+                        self.flush_commands(other)
                         self.assertEqual(request(web.server_port, "GET", route, owner_token), idle)
 
                     self.assertEqual(request(web.server_port, "POST", route, owner_token, join), waiting)

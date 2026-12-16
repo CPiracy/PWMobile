@@ -17,6 +17,21 @@ class ItemDelivery:
     content: str = "Item delivery"
     letters: list[Mail] = field(default_factory=list, init=False)
 
+    @classmethod
+    def for_world(cls, world, action, source):
+        """Use the configured delivery channel and retain the original inventory default.
+
+        Args:
+            world: World whose clock timestamps outgoing letters.
+            action: Delivery key in the economy settings.
+            source: Sender name for this operation.
+
+        Returns:
+            A collector for one transaction.
+        """
+        policy = world.settings.economy.delivery.get(action, "bag")
+        return cls(policy, source, int(world.clock()) if policy != "bag" else 0)
+
     def __call__(self, database, role_id, bag, item_id, quantity, *, bound=None):
         """Grant all units and return changed slots, or None if the caller must roll back.
 

@@ -56,7 +56,6 @@ def test_reject_unsupported_pickup_policy(tmp_path):
 @pytest.mark.parametrize(
     ("key", "value"),
     [
-        ("economy.delivery.reward", '"mail"'),
         ("quests.1.rewards", "[{items=[{id=1,quantity=1}]}]"),
     ],
 )

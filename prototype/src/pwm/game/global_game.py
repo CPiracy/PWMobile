@@ -6071,8 +6071,7 @@ class GameHandler(BaseRequestHandler):
 
     def item_delivery(self, action, source):
         """Start an item grant for one game operation, with bag delivery as the legacy default."""
-        policy = self.server.world.settings.economy.delivery.get(action, "bag")
-        return ItemDelivery(policy, source, int(self.server.world.clock()) if policy != "bag" else 0)
+        return ItemDelivery.for_world(self.server.world, action, source)
 
     def raise_life_skill(self, skill):
         profile = self.server.craft
@@ -9385,7 +9384,7 @@ class GameHandler(BaseRequestHandler):
         """
         mission_id = quest.mission_id
         response = CommitMissionResult(mission_id=mission_id, result=1).SerializeToString()
-        role, slots, balances, follow_up, advanced, title_acquired_at = result
+        role, slots, balances, follow_up, advanced, title_acquired_at, grant = result
         experience_only = quest.experience and not advanced
         sends_full_attributes = advanced or (experience_only and quest.auto_accept_next is None)
         if title_acquired_at is not None:
@@ -9426,6 +9425,8 @@ class GameHandler(BaseRequestHandler):
             if attributes:
                 self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
             self.reply(MISSION_COMMIT_RESULT, response)
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
         formation = self.server.card_formation
         if formation is not None and formation.role_id == self.role_id and formation.reward_mission_id == mission_id:
             self.sync_card_formation()
@@ -12735,6 +12736,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         grants = {
             "event": self.festivals,
+            "reward": any(mission.items for mission in self.missions.values()),
             "craft": self.craft or self.item_combine or self.decomposition,
             "purchase": any(
                 (self.shop, self.limit_shop, self.common_limit_shop, self.exchange, self.mall, self.token_shop)
@@ -17556,8 +17558,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             previous_level = role["level"]
             slots = {}
+            grant = ItemDelivery.for_world(self.world, "reward", "Mission")
             for item_id, quantity in quest.items:
-                updated = add_items(database, role_id, self.bag, item_id, quantity)
+                updated = grant(database, role_id, self.bag, item_id, quantity)
                 if updated is None:
                     database.rollback()
                     return None
@@ -17591,7 +17594,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 follow_up = None
             if quest.enter_scene_on_turn_in is not None:
                 role = self.save_copy_position(database, account_id, role, self.scenes[quest.enter_scene_on_turn_in])
-            return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at
+            return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at, grant
 
     def automatic_level_rule(self, role):
         automatic = self.automatic_progression

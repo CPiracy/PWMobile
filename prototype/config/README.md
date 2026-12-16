@@ -156,7 +156,11 @@ event coins, resale, buyback and player trades keep their own rules.
 the whole stack keeps its GUID. Use `bag_or_mail` to fall back to a
 letter when there is no empty slot. The original delivery receipt survives
 policy changes. Cancellations, expired listings and bid settlements keep
-their existing rules. The `reward` delivery key remains editor-only.
+their existing rules.
+
+`delivery.reward` controls mission item rewards. It defaults to `bag`.
+A full backpack blocks turn-in unless the policy allows mail. Currency,
+experience, titles and follow-up missions stay in the same transaction.
 
 ### loot.toml
 

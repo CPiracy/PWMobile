@@ -44,7 +44,7 @@ def serve(
     except (OSError, ValueError) as error:
         raise typer.BadParameter(str(error), param_hint="--config") from error
     for path, source in files.owners.items():
-        if path[0] == "quests" or path == ("economy", "delivery", "reward"):
+        if path[0] == "quests":
             raise typer.BadParameter(f"{source.name}: {'.'.join(path)} is editor-only.", param_hint="--config")
     if files.model.game.pickup_protection_seconds is not None:
         raise typer.BadParameter("game.pickup_protection_seconds is not supported yet.", param_hint="--config")

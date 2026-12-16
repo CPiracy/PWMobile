@@ -22,6 +22,7 @@ from google.protobuf.message import Message
 
 from pwm.config.craft import complete_craft
 from pwm.db import friends as friend_store
+from pwm.db import partners as partner_store
 from pwm.db import roles as role_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
@@ -7756,18 +7757,7 @@ class GameHandler(BaseRequestHandler):
         """
         selected = self.role_id if role_id is None else role_id
         with self.server.world.transaction() as database:
-            partner = database.execute(
-                """
-                SELECT other.id, other.name, pair.accepted_at, model.profession, model.appearance
-                FROM local_partnerships AS pair
-                JOIN characters AS other ON other.id = CASE
-                    WHEN pair.proposer_id = ?1 THEN pair.recipient_id ELSE pair.proposer_id
-                END
-                LEFT JOIN global_roles AS model ON model.character_id = other.id
-                WHERE pair.accepted = 1 AND ?1 IN (pair.proposer_id, pair.recipient_id)
-            """,
-                (selected,),
-            ).fetchone()
+            partner = partner_store.partner_details(database, selected)
         if partner is None:
             body = integer(1, NO_PARTNER)
         else:
@@ -8009,11 +7999,8 @@ class GameHandler(BaseRequestHandler):
                 if author is None:
                     return
                 if action == MARRIAGE_APPLY:
-                    recipient = database.execute(
-                        "SELECT account_id FROM characters WHERE id = ?",
-                        (target,),
-                    ).fetchone()
-                    if recipient is None or self.server.active_friend_handler(recipient["account_id"], target) is None:
+                    recipient = role_store.account_for_role(database, target)
+                    if recipient is None or self.server.active_friend_handler(recipient, target) is None:
                         return
                     local_partners.propose(
                         database,
@@ -8024,7 +8011,7 @@ class GameHandler(BaseRequestHandler):
                         self.server.world.partnership_proposal_seconds,
                     )
                     proposal_notice = (
-                        recipient["account_id"],
+                        recipient,
                         target,
                         (
                             integer(1, MARRIAGE_MESSAGEBOX)
@@ -8033,27 +8020,17 @@ class GameHandler(BaseRequestHandler):
                         ),
                     )
                 elif action == MARRIAGE_DIVORCE_APPLY:
-                    pair = database.execute(
-                        """
-                        SELECT id FROM local_partnerships
-                        WHERE accepted = 1 AND ((proposer_id = ? AND recipient_id = ?)
-                                                OR (proposer_id = ? AND recipient_id = ?))
-                    """,
-                        (self.role_id, target, target, self.role_id),
-                    ).fetchone()
-                    recipient = database.execute(
-                        "SELECT account_id FROM characters WHERE id = ?",
-                        (target,),
-                    ).fetchone()
+                    pair = partner_store.confirmed_pair(database, self.role_id, target)
+                    recipient = role_store.account_for_role(database, target)
                     if (
                         pair is None
                         or recipient is None
-                        or self.server.active_friend_handler(recipient["account_id"], target) is None
+                        or self.server.active_friend_handler(recipient, target) is None
                     ):
                         return
                     divorce_notice = (
                         pair["id"],
-                        recipient["account_id"],
+                        recipient,
                         target,
                         (
                             integer(1, MARRIAGE_DIVORCE_MESSAGEBOX)
@@ -8062,15 +8039,7 @@ class GameHandler(BaseRequestHandler):
                         ),
                     )
                 else:
-                    proposal = database.execute(
-                        """
-                        SELECT id FROM local_partnerships
-                        WHERE proposer_id = ? AND recipient_id = ? AND accepted = 0
-                          AND (expires_at IS NULL OR expires_at > ?)
-                        ORDER BY id DESC LIMIT 1
-                    """,
-                        (target, self.role_id, now),
-                    ).fetchone()
+                    proposal = partner_store.incoming(database, target, self.role_id, now)
                     if proposal is None:
                         return
                     if action == MARRIAGE_REFUSE:
@@ -8091,10 +8060,7 @@ class GameHandler(BaseRequestHandler):
                         now,
                         self.server.world.partnership_proposal_seconds,
                     )
-                    accepted_partner_account = database.execute(
-                        "SELECT account_id FROM characters WHERE id = ?",
-                        (target,),
-                    ).fetchone()["account_id"]
+                    accepted_partner_account = role_store.account_for_role(database, target)
         except RuleError:
             return
         except sqlite3.Error as error:
@@ -17006,21 +16972,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             with self.world.transaction(write=True) as database:
                 author = owned_role(database, account_id, role_id)
-                pair = database.execute(
-                    """
-                    SELECT proposer_id, recipient_id FROM local_partnerships
-                    WHERE id = ? AND accepted = 1
-                      AND ((proposer_id = ? AND recipient_id = ?) OR (proposer_id = ? AND recipient_id = ?))
-                """,
-                    (partnership_id, requester_id, recipient_id, recipient_id, requester_id),
-                ).fetchone()
+                pair = partner_store.confirmed_pair(database, requester_id, recipient_id, partnership_id)
                 if author is None or pair is None:
                     del self.partnership_divorce_requests[key]
                     return None
-                partner_account = database.execute(
-                    "SELECT account_id FROM characters WHERE id = ?",
-                    (target_id,),
-                ).fetchone()["account_id"]
+                partner_account = role_store.account_for_role(database, target_id)
                 if accept:
                     local_partners.apply(
                         database,

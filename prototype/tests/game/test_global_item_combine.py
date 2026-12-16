@@ -19,10 +19,25 @@ class ItemCombineTest(unittest.TestCase):
             with self.subTest(material=material):
                 self.assertEqual(combine_chains(rows, [material], include_two_materials=True), {})
         profile = item_combine_profile(rows, [1304, 1305], include_two_materials=True)
-        self.assertEqual(profile, {
-            "1304": {"material": 7604, "quantity": 3, "product": 7605, "second_material": 7800, "second_quantity": 1},
-            "1305": {"material": 7605, "quantity": 2, "product": 7606, "second_material": 7800, "second_quantity": 2},
-        })
+        self.assertEqual(
+            profile,
+            {
+                "1304": {
+                    "material": 7604,
+                    "quantity": 3,
+                    "product": 7605,
+                    "second_material": 7800,
+                    "second_quantity": 1,
+                },
+                "1305": {
+                    "material": 7605,
+                    "quantity": 2,
+                    "product": 7606,
+                    "second_material": 7800,
+                    "second_quantity": 2,
+                },
+            },
+        )
         self.assertEqual(combine_chains(rows, [7604, 7800], include_two_materials=True), profile)
         for field in ("m_Stuff", "m_StuffCount"):
             with self.subTest(field=field), self.assertRaises(ValueError):

@@ -564,21 +564,68 @@ def _activity_sources(activity, scene, victories, bag, manifest, daily, vendor):
             database.rollback()
 
 
-def _replay_recipe(database, bag, recipes, route, material, amount):
-    """Load complete pickups into an empty bag and retain all surplus until the final cycle."""
+def _pickup_batches(drops, bag, item, required):
+    """Yield the full quantity, batch size and evidence for each repeatable pickup.
+
+    Args:
+        drops: Accessible repeatable drops grouped by item and stack size.
+        bag: Backpack profile with pickup binding and stack limits.
+        item: Required material ID.
+        required: Total units consumed by the proposed recipe sequence.
+
+    Yields:
+        The actual stock, single pickup size and source including the number of pickups.
+    """
+    material = bag.items[item]
+    if material.pickup_bound is None:
+        return
+    for size, source in drops.get(item, {}).items():
+        if 0 < size <= material.max_stack:
+            count = (required + size - 1) // size
+            yield count * size, size, f"{source} ({count} pickups of {item})"
+
+
+def _replay_recipe(database, bag, recipes, route, material, amount, drops):
+    """Replay all stages with full pickups, retaining leftover materials.
+
+    Args:
+        database: Isolated database rolled back after every attempt.
+        bag: Profile defining pickup binding and available slots.
+        recipes: Formulas by ID.
+        route: Formula IDs ordered from raw material to final product.
+        material: Primary resource at the start of the chain.
+        amount: Full primary pickups including surplus.
+        drops: Repeatable sources for secondary ingredients.
+
+    Returns:
+        A list of steps as text, or None if the recipe cannot be replayed.
+    """
     cycles = []
+    secondary = Counter()
     needed = 1
     for key in reversed(route):
+        recipe = recipes[key]
         cycles.append((key, needed))
-        needed *= recipes[key].quantity
+        if recipe.second_material is not None:
+            secondary[recipe.second_material] += needed * recipe.second_quantity
+        needed *= recipe.quantity
+    supplies = []
     try:
         if add_items(database, 1, bag, material, amount, bound=bag.items[material].pickup_bound) is None:
             return None
+        for item, required in secondary.items():
+            choice = min(_pickup_batches(drops, bag, item, required), default=None)
+            if choice is None:
+                return None
+            total, _, source = choice
+            if add_items(database, 1, bag, item, total, bound=bag.items[item].pickup_bound) is None:
+                return None
+            supplies.append(source)
         for key, count in reversed(cycles):
             for _ in range(count):
                 if combine_items(database, 1, bag, recipes[key], non_bound_only=False) is None:
                     return None
-        return " -> ".join(f"Combine {key} x{count}" for key, count in reversed(cycles))
+        return " -> ".join([*supplies, *(f"Combine {key} x{count}" for key, count in reversed(cycles))])
     finally:
         database.rollback()
 
@@ -591,7 +638,7 @@ def _staged_recipe(database, bag, recipes, route, pickup):
     from one repeatable source with a single binding, without leftovers.
     """
     base = recipes[route[0]].material
-    if len(route) < 2 or recipes[route[0]].quantity % pickup:
+    if len(route) < 2 or recipes[route[0]].quantity % pickup or any(recipes[k].second_material for k in route):
         return None
     if len({base, *(recipes[key].product for key in route)}) != len(route) + 1:
         return None
@@ -623,17 +670,13 @@ def _combine_sources(recipes, drops, bag):
     """Check each final formula using the cheapest material route per repeatable base."""
     if not recipes:
         return
-    routes = recipe_routes({k: (r.material, r.quantity, r.product) for k, r in recipes.items()}, drops)
+    routes = recipe_routes({k: (r.material, r.quantity, r.product) for k, r in recipes.items()
+                            if r.second_material is None or r.second_material in drops}, drops)
 
     def candidates(recipe):
         for base, (cost, path) in routes.get(recipe.material, {}).items():
-            material = bag.items[base]
-            if material.pickup_bound is None:
-                continue
-            for quantity, target in drops[base].items():
-                if 0 < quantity <= material.max_stack:
-                    count = (recipe.quantity * cost + quantity - 1) // quantity
-                    yield path, base, count * quantity, quantity, f"{target} ({count} pickups of {base})"
+            for batch in _pickup_batches(drops, bag, base, recipe.quantity * cost):
+                yield path, base, *batch
 
     with closing(sqlite3.connect(":memory:")) as database:
         database.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
@@ -645,7 +688,7 @@ def _combine_sources(recipes, drops, bag):
                 if key in path:
                     continue
                 route = (*path, key)
-                steps = _replay_recipe(database, bag, recipes, route, base, amount)
+                steps = _replay_recipe(database, bag, recipes, route, base, amount, drops)
                 if not steps:
                     steps = _staged_recipe(database, bag, recipes, route, pickup)
                 if steps:

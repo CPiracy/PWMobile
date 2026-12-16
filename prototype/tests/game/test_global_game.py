@@ -11037,10 +11037,13 @@ class GlobalGameTest(unittest.TestCase):
 
         def contents(web, role):
             with closing(web.connect()) as database:
-                return [tuple(row) for row in database.execute(
-                    "SELECT slot, guid, item_id, bound, quantity FROM global_bag WHERE character_id=? ORDER BY slot",
-                    (role,),
-                )]
+                return [
+                    tuple(row)
+                    for row in database.execute(
+                        "SELECT slot, guid, item_id, bound, quantity FROM global_bag WHERE character_id=? ORDER BY slot",
+                        (role,),
+                    )
+                ]
 
         for case, (materials, mode, product_binding) in cases.items():
             with self.subTest(case=case):
@@ -11081,8 +11084,10 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(remaining, {1: 7604, 2: original[0][1], 3: 0, 4: 3})
                         self.assertEqual(product, {1: 7605, 2: product[2], 3: product_binding, 4: 1})
                         self.flush_commands(client)
-                        self.assertEqual(contents(web, role),
-                                         [(0, original[0][1], 7604, 0, 3), (1, product[2], 7605, product_binding, 1)])
+                        self.assertEqual(
+                            contents(web, role),
+                            [(0, original[0][1], 7604, 0, 3), (1, product[2], 7605, product_binding, 1)],
+                        )
 
     def test_prepared_knapsack_slots_use_the_backpack_tail_and_keep_their_guid(self):
         from gzip import open as open_gzip

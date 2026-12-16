@@ -1,8 +1,10 @@
 """Sequential gifts for a character signing in to an authored world."""
 
-import sqlite3
 from dataclasses import dataclass
 
+from pwm.db import gifts
+from pwm.db.gifts import SCHEMA as SCHEMA
+from pwm.db.transaction import savepoint
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.game.global_world_time import world_day
@@ -15,13 +17,6 @@ ASK_STATUS = 11829
 SYNC_INFO = 10636
 SYNC_STATUS = 12128
 VERSION = 1
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_new_server_gifts (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        claimed INTEGER NOT NULL,
-        last_day INTEGER NOT NULL
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -93,12 +88,7 @@ class NewServerGift:
 
     def progress(self, database, role_id, day):
         """Read the count and eligibility for the next unclaimed bundle."""
-        row = database.execute(
-            """
-            SELECT claimed, last_day FROM global_new_server_gifts WHERE character_id = ?
-        """,
-            (role_id,),
-        ).fetchone()
+        row = gifts.progress(database, role_id)
         if row is None:
             return 0, True
         claimed, last_day = row
@@ -114,27 +104,20 @@ class NewServerGift:
         count, eligible = self.progress(database, role_id, day)
         if not eligible:
             return None
-        slots, balance = {}, None
-        for item, quantity in self.rewards[count]:
-            if item == SILVER_COIN:
-                balance = wallet_balance(database, role_id, SILVER_COIN, starting_silver) + quantity
-                if balance > MAX_BALANCE:
-                    database.rollback()
-                    return None
-                save_wallet_balance(database, role_id, SILVER_COIN, balance)
-            else:
-                changed = add_items(database, role_id, bag, item, quantity, bound=True)
-                if changed is None:
-                    database.rollback()
-                    return None
-                slots.update(changed)
-        mark = database.execute(
-            """
-            INSERT INTO global_new_server_gifts (character_id, claimed, last_day) VALUES (?, ?, ?)
-            ON CONFLICT(character_id) DO UPDATE SET claimed = excluded.claimed, last_day = excluded.last_day
-        """,
-            (role_id, count + 1, day),
-        )
-        if mark.rowcount != 1:
-            raise sqlite3.IntegrityError("Could not save new server gift progress")
-        return slots, balance
+        with savepoint(database) as rollback:
+            slots, balance = {}, None
+            for item, quantity in self.rewards[count]:
+                if item == SILVER_COIN:
+                    balance = wallet_balance(database, role_id, SILVER_COIN, starting_silver) + quantity
+                    if balance > MAX_BALANCE:
+                        rollback()
+                        return None
+                    save_wallet_balance(database, role_id, SILVER_COIN, balance)
+                else:
+                    changed = add_items(database, role_id, bag, item, quantity, bound=True)
+                    if changed is None:
+                        rollback()
+                        return None
+                    slots.update(changed)
+            gifts.mark_claimed(database, role_id, count + 1, day)
+            return slots, balance

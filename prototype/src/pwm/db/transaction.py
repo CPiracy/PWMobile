@@ -43,3 +43,30 @@ def transaction(engine, *, write=False):
     with WorldSession(engine) as session, session.begin():
         session.connection().exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
         yield session
+
+
+@contextmanager
+def savepoint(database):
+    """Allow a rejected sub-operation to leave the surrounding transaction usable.
+
+    Args:
+        database: Active world session or offline SQLite connection.
+
+    Yields:
+        A callback that discards just the work since the savepoint.
+    """
+    if isinstance(database, Session):
+        with database.begin_nested() as nested:
+            yield nested.rollback
+        return
+
+    database.execute("SAVEPOINT world_operation")
+    try:
+        yield lambda: database.execute("ROLLBACK TO world_operation")
+    except BaseException:
+        if database.in_transaction:
+            database.execute("ROLLBACK TO world_operation")
+        raise
+    finally:
+        if database.in_transaction:
+            database.execute("RELEASE world_operation")

@@ -56,8 +56,10 @@ public final class Exercise extends Instrumentation {
         runOnMainSync(() -> lab.menu(locale));
         check(lab.ui.getString(server).equals(locale == Locale.ENGLISH ? "Select server" : "Выбор сервера"), "locale");
         int label = lab.getApplicationInfo().labelRes;
-        check(label != 0 && lab.ui.getString(label).equals(locale == Locale.ENGLISH ? "PWM Lab" : "PWM Лаб"),
+        check(label != 0 && lab.ui.getString(label).equals(locale == Locale.ENGLISH ? "Offline practice" : "Учебный режим"),
                 "localized launcher label");
+        check(lab.getApplicationInfo().icon != 0
+                && lab.getApplicationInfo().loadIcon(lab.getPackageManager()) != null, "launcher icon");
         for (int id : new int[]{first, changed, returned}) {
             begin(id);
             stage(TRUST, id == changed ? changed : 0);
@@ -164,7 +166,8 @@ public final class Exercise extends Instrumentation {
     @Override public void onStart() {
         Bundle output = new Bundle();
         try {
-            Intent entry = getTargetContext().getPackageManager().getLaunchIntentForPackage("lab.pwm.dialog");
+            var context = getTargetContext();
+            Intent entry = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
             if (entry == null || !entry.getComponent().getClassName().equals(Lab.class.getName())) {
                 throw new AssertionError("The launcher must resolve to the patched dialog activity");
             }

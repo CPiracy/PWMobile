@@ -1,4 +1,4 @@
-"""Check the label-only patch on a locally built APK."""
+"""Check an isolated package and icon on a locally built APK."""
 
 import hashlib
 import re
@@ -26,39 +26,77 @@ def content(path):
         }
 
 
-def verify(aapt, source, output):
-    """Compare executable inputs and check both launcher labels.
+def verify_manifest(original, patched, source_id, target_id):
+    """Compare the complete Global manifest apart from build line numbers."""
+    expected = []
+    observed = re.sub(r" \(line=\d+\)", "", patched).splitlines()
+    for line in re.sub(r" \(line=\d+\)", "", original).splitlines():
+        if "A: package=" in line or "android:authorities(" in line or (
+            "android:name(" in line and f'"{source_id}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"' in line
+        ):
+            line = line.replace(f'"{source_id}.', f'"{target_id}.').replace(f'"{source_id}"', f'"{target_id}"')
+        expected.append(line)
+
+    def without_icon(lines):
+        return [re.sub(r"(:icon\(0x01010002\)=@)0x[0-9a-f]+", r"\1", line) for line in lines]
+
+    if without_icon(expected) != without_icon(observed):
+        raise ValueError("Unexpected manifest change")
+
+
+def verify(aapt, source, output, expected_package):
+    """Check that the only new resource is the launcher icon.
 
     Args:
         aapt: Build Tools aapt2 executable.
         source: Original APK.
         output: Test-signed copy.
+        expected_package: Application ID required by the exercise.
 
     Raises:
-        ValueError: Unexpected files, version, permissions or labels.
+        ValueError: Unexpected files, version, permissions, icon or labels.
     """
     before, after = content(source), content(output)
+    icon = "res/drawable/pwm_lab_icon.xml"
     changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
-    if changed != {"AndroidManifest.xml", "resources.arsc"}:
+    if changed != {"AndroidManifest.xml", "resources.arsc", icon} or icon in before or icon not in after:
         raise ValueError(f"Unexpected changes: {sorted(changed)}")
+
     reports = [subprocess.check_output([aapt, "dump", "badging", path], encoding="utf-8") for path in (source, output)]
     original, patched = reports
-    if original.splitlines()[0] != patched.splitlines()[0]:
-        raise ValueError("Package or version changed")
-    for line in ("application-label:'PWM Lab'", "application-label-ru:'PWM Лаб'"):
-        if line not in patched.splitlines():
-            raise ValueError(f"Missing {line}")
+    package = original.splitlines()[0]
+    source_id = re.match(r"package: name='([^']+)'", package).group(1)
+    expected_header = package.replace(f"'{source_id}'", f"'{expected_package}'", 1)
+    if source_id == expected_package or expected_header != patched.splitlines()[0]:
+        raise ValueError("Unexpected package or version")
+    labels = [[line for line in report.splitlines() if line.startswith("application-label")] for report in reports]
+    if not labels[0] or labels[0] != labels[1]:
+        raise ValueError("Launcher labels changed")
+    icons = re.findall(r"^application-icon-\d+:'([^']+)'", patched, re.MULTILINE)
+    if set(icons) != {icon} or f"icon='{icon}'" not in patched:
+        raise ValueError("Unexpected icon")
     permissions = [{line for line in report.splitlines() if line.startswith("uses-permission")} for report in reports]
-    if permissions[0] != permissions[1] or ("name='lab.pwm.dialog'" in patched and permissions[1]):
+    permission = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'"
+    permissions[0] = {
+        line.replace(f"'{source_id}{permission}", f"'{expected_package}{permission}") for line in permissions[0]
+    }
+    if permissions[0] != permissions[1] or (source_id == "lab.pwm.dialog" and permissions[1]):
         raise ValueError("Unexpected permissions")
     launchers = [re.findall(r"^launchable-activity: name='([^']+)'", report, re.MULTILINE) for report in reports]
-    expected = [["lab.pwm.dialog.Intro"], ["lab.pwm.dialog.Lab"]]
-    if "name='lab.pwm.dialog'" in patched:
-        if launchers != expected:
+    if source_id == "lab.pwm.dialog":
+        if launchers != [["lab.pwm.dialog.Intro"], ["lab.pwm.dialog.Lab"]]:
             raise ValueError(f"Unexpected practice launcher: {launchers}")
     elif not launchers[0] or launchers[0] != launchers[1]:
         raise ValueError(f"Unexpected change of launcher: {launchers}")
-    print(patched.splitlines()[0], "labels and payload OK")
+    else:
+        manifests = [
+            subprocess.check_output(
+                [aapt, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], encoding="utf-8"
+            )
+            for apk in (source, output)
+        ]
+        verify_manifest(*manifests, source_id, expected_package)
+    print(patched.splitlines()[0], len(labels[0]), "unchanged labels, icon and payload OK")
 
 
 if __name__ == "__main__":

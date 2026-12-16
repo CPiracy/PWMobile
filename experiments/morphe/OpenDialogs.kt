@@ -21,7 +21,7 @@ val openDialogs = patch(
     )
     execute {
         resourceXml("AndroidManifest.xml").use { manifest ->
-            check(manifest.root.attribute("package") == "lab.pwm.dialog")
+            check(manifest.root.attribute("package") in setOf("lab.pwm.dialog", "lab.pwm.practice"))
             val launcher = manifest.elements("activity").single()
             check(launcher.attribute("android:name") in setOf(".Intro", "lab.pwm.dialog.Intro"))
             launcher.setAttribute("android:name", "lab.pwm.dialog.Lab")

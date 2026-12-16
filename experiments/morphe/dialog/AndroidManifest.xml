@@ -1,12 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="lab.pwm.dialog">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <application android:allowBackup="false" android:label="@string/lab" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <activity android:name=".Intro" android:exported="true">
+        <activity android:name="lab.pwm.dialog.Intro" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
     </application>
-    <instrumentation android:name=".Exercise" android:targetPackage="lab.pwm.dialog" />
+    <instrumentation android:name="lab.pwm.dialog.Exercise" android:targetPackage="lab.pwm.dialog" />
 </manifest>

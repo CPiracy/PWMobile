@@ -24,13 +24,13 @@ git clone --quiet --no-local "${MORPHE_TEMPLATE:-https://github.com/MorpheApp/mo
     patches=patches/src/main/kotlin/app/template/patches
     mv "$patches/example" "$work/example"
     mkdir "$patches/lab"
-    cp "$src/LabLabel.kt" "$src/OpenDialogs.kt" "$patches/lab/"
+    cp "$src/LabIdentity.kt" "$src/OpenDialogs.kt" "$patches/lab/"
     if [[ -n ${GRADLE_BIN:-} ]]; then
         "$GRADLE_BIN" --offline clean buildAndroid --no-build-cache
     else
         bash gradlew clean buildAndroid --no-build-cache
     fi
-    cp patches/build/libs/patches-1.0.0.mpp "$out/label.mpp"
+    cp patches/build/libs/patches-1.0.0.mpp "$out/identity.mpp"
 )
 
 mkdir "$work/classes" "$work/gen"
@@ -47,14 +47,14 @@ keytool -genkeypair -keystore "$work/test.p12" -storepass:env LAB_PASSWORD -keya
     -alias lab -dname CN=OfflineLab -validity 1
 
 apply_patches() {
-    local name=$1 source=$2
+    local name=$1 source=$2 target=$3
     local apk=$out/$name.apk
     source=$(realpath "$source")
     (
         cd "$work"
-        java -jar "$desktop" patch --unsigned -p "$out/label.mpp" -o "$name-patched.apk" "$source"
+        java -jar "$desktop" patch --unsigned -p "$out/identity.mpp" -o "$name-patched.apk" "$source"
     ) >"$out/$name.log" 2>&1
-    grep -F 'Applied: Lab label' "$out/$name.log"
+    grep -F 'Applied: Lab identity' "$out/$name.log"
     if [[ $name == dialog ]]; then
         grep -F 'Applied: Open offline dialogs' "$out/$name.log"
     elif grep -F 'Applied: Open offline dialogs' "$out/$name.log"; then
@@ -64,13 +64,25 @@ apply_patches() {
     "$tools/apksigner" sign --ks "$work/test.p12" --ks-pass env:LAB_PASSWORD --out "$apk" "$work/$name-aligned.apk"
     "$tools/apksigner" verify "$apk"
     "$tools/zipalign" -c -P 16 4 "$apk"
-    python3 "$src/check.py" "$tools/aapt2" "$source" "$apk"
+    python3 "$src/check.py" "$tools/aapt2" "$source" "$apk" "$target"
 }
 
 "$tools/zipalign" -P 16 4 "$work/dialog.apk" "$work/baseline.apk"
 "$tools/apksigner" sign --ks "$work/test.p12" --ks-pass env:LAB_PASSWORD --out "$out/baseline.apk" "$work/baseline.apk"
 "$tools/apksigner" verify "$out/baseline.apk"
-apply_patches dialog "$work/dialog.apk"
+apply_patches dialog "$work/dialog.apk" lab.pwm.practice
+
+"$tools/aapt2" link -I "$api" --manifest "$src/dialog/AndroidManifest.xml" \
+    --version-name 1.1 --version-code 2 -o "$work/newer.apk" "$work/res.zip"
+jar uf "$work/newer.apk" -C "$work" classes.dex
+(
+    cd "$work"
+    java -jar "$desktop" patch --unsigned -p "$out/identity.mpp" -o skipped.apk newer.apk
+) >"$out/newer.log" 2>&1
+grep -F 'Skipping "Lab identity": incompatible with lab.pwm.dialog 1.1' "$out/newer.log"
+grep -F 'Skipping "Open offline dialogs": incompatible with lab.pwm.dialog 1.1' "$out/newer.log"
+grep -F 'Applying 0 patches' "$out/newer.log"
+
 if [[ $# == 2 ]]; then
-    apply_patches global "$2"
+    apply_patches global "$2" local.pwrd.pwm
 fi

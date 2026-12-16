@@ -3813,7 +3813,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (spirit.ASK_PACK, spirit.SET_BATTLE):
             if self.server.mount_spirit_mission and self.scene_acknowledged and not self.role_selection_pending:
-                self.sync_mount_spirit(message, payload)
+                self.sync_mount_spirit(message, payload, decoded=decoded)
             return
         if message in (global_eidolons.LEARN, spirit.LEARN, spirit.REPLACE):
             profile = (
@@ -3826,7 +3826,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.learn_companion_skill(message, payload)
+                self.learn_companion_skill(message, payload, decoded=decoded)
             return
         if message == global_pneuma.REQUEST_OPERATION:
             if (
@@ -3849,7 +3849,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_eidolons.SELECT:
             if self.server.eidolon_missions and self.scene_acknowledged and not self.role_selection_pending:
-                self.sync_eidolon(payload)
+                self.sync_eidolon(payload, decoded=decoded)
             return
         if message in (global_fate_charms.CHANGE_SLOT, global_fate_charms.UPGRADE_ITEM):
             if (
@@ -7668,17 +7668,20 @@ class GameHandler(BaseRequestHandler):
         if accepted and self.mission_list_sent:
             self.publish_mission_acceptance(quest)
 
-    def sync_mount_spirit(self, message=None, payload=b""):
+    def sync_mount_spirit(self, message=None, payload=b"", *, decoded=None):
         """Publish the Fairy roster or the committed Fight selection.
 
         Args:
             message: Request ID or None at scene entry or quest turn-in.
             payload: Decoded request from the current character.
+            decoded: Optional request model from the dispatcher.
         """
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE" if message == spirit.SET_BATTLE else "BEGIN")
-                replies = spirit.packets(database, self.role_id, self.server.mount_spirit_mission, message, payload)
+                replies = spirit.packets(
+                    database, self.role_id, self.server.mount_spirit_mission, message, payload, decoded=decoded
+                )
         except sqlite3.Error as error:
             record("game_mount_spirit_sync_failed", role_id=self.role_id, reason=type(error).__name__)
             return
@@ -7712,12 +7715,13 @@ class GameHandler(BaseRequestHandler):
         if result is not None:
             self.reply(global_pneuma.SYNC_PNEUMA, result)
 
-    def learn_companion_skill(self, message, payload):
+    def learn_companion_skill(self, message, payload, *, decoded=None):
         """Publish the new skill only after saving both the book and companion.
 
         Args:
             message: Fairy or Eidolon learning command.
             payload: Skill book request from the active character.
+            decoded: Optional request model from the dispatcher.
         """
         try:
             with closing(self.server.world.connect()) as database, database:
@@ -7729,11 +7733,17 @@ class GameHandler(BaseRequestHandler):
                         self.server.mount_spirit_mission,
                         payload,
                         replace=message == spirit.REPLACE,
+                        decoded=decoded,
                     )
                     reply = spirit.SYNC_PACK
                 else:
                     result = global_eidolons.learn(
-                        database, self.role_id, self.server.eidolon_missions, self.server.eidolon_roster, payload
+                        database,
+                        self.role_id,
+                        self.server.eidolon_missions,
+                        self.server.eidolon_roster,
+                        payload,
+                        decoded=decoded,
                     )
                     reply = global_eidolons.LEARNED
         except sqlite3.Error as error:
@@ -7760,16 +7770,19 @@ class GameHandler(BaseRequestHandler):
         if pack is not None:
             self.reply(global_eidolons.SYNC_PACK, pack)
 
-    def sync_eidolon(self, payload=None):
+    def sync_eidolon(self, payload=None, *, decoded=None):
         """Publish the active quest companion only after the selection commits.
 
         Args:
             payload: Choice received from this role or None at scene entry.
+            decoded: Optional request model from the dispatcher.
         """
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN" if payload is None else "BEGIN IMMEDIATE")
-                snapshot = global_eidolons.selection(database, self.role_id, self.server.eidolon_missions, payload)
+                snapshot = global_eidolons.selection(
+                    database, self.role_id, self.server.eidolon_missions, payload, decoded=decoded
+                )
         except sqlite3.Error as error:
             record("game_eidolon_sync_failed", role_id=self.role_id, reason=type(error).__name__)
             return

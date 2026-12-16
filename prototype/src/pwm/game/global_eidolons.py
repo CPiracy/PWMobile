@@ -5,7 +5,7 @@ from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import positive_item_integer, spend_material
 from pwm.game.global_missions import mission_is_turned_in
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 REQUEST_PACK = 12770
 OPEN_SKILL_FIELD = 1963
@@ -111,8 +111,8 @@ def fate_formation(deployed):
     Returns:
         The selected plan and its three positions as a formation snapshot.
     """
-    plan = integer(1, 0) + b"".join(integer(2, deployed.get(index, 2**64 - 1)) for index in range(1, 4))
-    return integer(1, 0) + blob(2, plan)
+    positions = [deployed.get(index, 2**64 - 1) for index in range(1, 4)]
+    return command_type(SYNC_FORMATION)(f1=0, f2=[{"f1": 0, "f2": positions}]).SerializeToString()
 
 
 def pack(database, role_id, missions, roster, *, open_ui=False):
@@ -128,16 +128,14 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
     Returns:
         Encoded pack, or None when no unsolicited update is needed.
     """
-    indices = bytearray()
-    companions = bytearray()
+    packet = command_type(SYNC_PACK)(f1=len(roster), f4=open_ui)
     for slot, guid in enumerate(sorted(roster)):
         mission = missions[guid]
         if not mission_is_turned_in(database, role_id, mission):
             continue
         companion = roster[guid]
-        entry = integer(1, guid) + integer(2, companion.data_id) + integer(6, 1)
-        if companion.variant_level is not None:
-            entry += integer(7, companion.variant_level)
+        packet.f2.append(slot)
+        entry = packet.f3.add(f1=guid, f2=companion.data_id, f6=1, f7=companion.variant_level)
         skills = database.execute(
             """
             SELECT skill_id FROM global_eidolon_skills
@@ -146,12 +144,10 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
             (role_id, str(guid), mission),
         )
         for (skill,) in skills:
-            tag = 41 if skill == MOON_SHIFT and companion.data_id == MOON_DEITY else 42
-            entry += blob(tag, integer(1, skill) + integer(2, 1))
-        indices.extend(integer(2, slot))
-        companions.extend(blob(3, entry))
-    if companions or open_ui:
-        return integer(1, len(roster)) + indices + companions + integer(4, int(open_ui))
+            traits = entry.f41 if skill == MOON_SHIFT and companion.data_id == MOON_DEITY else entry.f42
+            traits.add(f1=skill, f2=1)
+    if packet.f3 or open_ui:
+        return packet.SerializeToString()
 
 
 def active_guid(database, role_id, missions):
@@ -175,7 +171,7 @@ def active_guid(database, role_id, missions):
         return guid
 
 
-def selection(database, role_id, missions, payload=None):
+def selection(database, role_id, missions, payload=None, *, decoded=None):
     """Restore or select a companion whose quest this role has turned in.
 
     The caller holds a transaction. SQLite uses signed integers, so the saved
@@ -186,20 +182,18 @@ def selection(database, role_id, missions, payload=None):
         role_id: Current role.
         missions: Validated GUID to quest mapping.
         payload: Single GUID field, or None to restore the previous selection.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Active GUID sync body, or None if no valid selection exists.
     """
     if payload is None:
         guid = active_guid(database, role_id, missions)
-        return None if guid is None else integer(1, 0) + integer(2, guid)
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (ValueError, IndexError):
+        return None if guid is None else command_type(SYNC)(f1=0, f2=guid).SerializeToString()
+    values = single_values(SELECT, payload, decoded=decoded)
+    if not values or values.keys() != {1}:
         return None
-    if len(fields) != 1:
-        return None
-    guid = fields[0][1]
+    guid = values[1]
     mission = missions.get(guid)
     if mission is None or not mission_is_turned_in(database, role_id, mission):
         return None
@@ -210,10 +204,10 @@ def selection(database, role_id, missions, payload=None):
     """,
         (role_id, str(guid), mission),
     )
-    return integer(1, 0) + integer(2, guid)
+    return command_type(SYNC)(f1=0, f2=guid).SerializeToString()
 
 
-def learn(database, role_id, missions, roster, payload):
+def learn(database, role_id, missions, roster, payload, *, decoded=None):
     """Teach a selected quest companion a supported core or general trait.
 
     Args:
@@ -222,16 +216,13 @@ def learn(database, role_id, missions, roster, payload):
         missions: Configured companion GUID to quest mapping.
         roster: Species and mutation status by GUID.
         payload: Companion GUID, skill ID and learning type.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Changed inventory slots and the learning result, or None on refusal.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (ValueError, IndexError):
-        return None
-    values = dict(fields)
-    if len(fields) != 3 or values.keys() != {1, 2, 3}:
+    values = single_values(LEARN, payload, decoded=decoded)
+    if not values or values.keys() != {1, 2, 3}:
         return None
     guid, skill, kind = values[1], values[2], values[3]
     book = SKILL_BOOKS.get((skill, kind))
@@ -266,4 +257,4 @@ def learn(database, role_id, missions, roster, payload):
     )
     if saved.rowcount != 1:
         raise IntegrityError("Eidolon skill was not saved")
-    return slots, integer(1, guid) + integer(2, skill) + integer(3, kind)
+    return slots, command_type(LEARNED)(f1=guid, f2=skill, f3=kind).SerializeToString()

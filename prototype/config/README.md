@@ -2,9 +2,9 @@
 
 The standalone reader validates TOML without starting a world, opening a
 database or loading client resources. The examples below use invented IDs
-and prices. They illustrate the schema. Each game subsystem must connect its
-reader before a rule affects the running world. Keep existing JSON test
-profiles until the corresponding game adapter has passed its regression tests.
+and prices. They illustrate individual settings. Load the corresponding
+catalogs and fixtures before using these rules in a world. The optional
+quest example belongs to the standalone editor only.
 
 See [scenario migration](scenario.md) for all 87 original command options,
 local JSON references, explicit conversion, and the standalone validator.
@@ -161,12 +161,14 @@ With mail the server sends all bundles of one purchase as a single
 attachment. The charge, limit and attachment commit together. Buying
 event coins, resale, buyback and player trades keep their own rules.
 
-`delivery.auction` controls purchases at a fixed buyout price. They use
-`mail` by default. Direct `bag` delivery requires one empty slot so that
+`delivery.auction` controls fixed-price purchases and winning bids. The
+fixed-price default is `mail`. Direct buyout delivery requires one empty slot so that
 the whole stack keeps its GUID. Use `bag_or_mail` to fall back to a
 letter when there is no empty slot. The original delivery receipt survives
-policy changes. Cancellations, expired listings and bid settlements keep
-their existing rules.
+policy changes. Winning bids default to `bag`. A mailed sack keeps its
+original GUID. If the catalog drops the item after the winning bid, settlement
+uses the backpack because mail can only be claimed with a known item.
+Cancellations, unsold items and transfers to guild storage keep their existing rules.
 
 `delivery.reward` controls items from missions, group instance clears, Daily
 Sign-In and New Server Gifts. It defaults to `bag`.
@@ -224,7 +226,7 @@ items = [
     { id = 101, quantity = 1 }, # Ore
 ]
 
-[craft.produce.6] # Refining
+[craft.produce.102] # Crystal
 items = [
     { id = 102, quantity = 1 }, # Crystal
 ]

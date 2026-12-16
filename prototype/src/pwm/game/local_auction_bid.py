@@ -8,6 +8,7 @@ from pwm.db import auction as store
 from pwm.db.auction import DEFAULT_COMMISSION_BPS, MAX_BID_CREDITS, hold_delivery, initialize_bids, settlement_lot
 from pwm.db.auction import item_lot as item_lot
 from pwm.db.auction import sale_rows as sale_rows
+from pwm.db.inventory import stored_elsewhere
 from pwm.db.roles import account_for_role, role_exists
 from pwm.db.transaction import has_transaction, transaction
 from pwm.game.global_depot import guild_storage_eligible, store_guild_reward
@@ -20,6 +21,7 @@ from pwm.game.global_inventory import (
     positive_item_integer,
     restore_sack,
 )
+from pwm.game.global_mail import Mail, allocate_mail_guid, deliver
 from pwm.game.global_resale import deadline as resale_deadline
 from pwm.game.global_shop import MAX_BALANCE, save_wallet_balance, wallet_balance
 from pwm.game.global_world_time import DAY_SECONDS, next_world_reset
@@ -414,6 +416,32 @@ def event_payouts(amount, participants, *, commission_bps=DEFAULT_COMMISSION_BPS
     return {role: base + (role in winners) for role in participants}
 
 
+def _deliver_item(database, recipient, bag, item_id, sack_guid, policy, now):
+    """Move a held item to its recipient without replacing a physical sack."""
+    if policy != "mail":
+        if sack_guid is None:
+            slots = add_items(database, recipient, bag, item_id, 1, bound=False)
+        else:
+            slots = restore_sack(database, recipient, bag, item_id, sack_guid)
+        if slots is not None:
+            return slots
+        require(policy == "bag_or_mail", "auction_bid_delivery_no_space")
+    if sack_guid is not None:
+        require(
+            bag.container
+            and bag.container.native_sack_slot
+            and bag.container.item_id == item_id
+            and not stored_elsewhere(database, sack_guid),
+            "auction_bid_delivery_unavailable",
+        )
+    letter = Mail(
+        allocate_mail_guid(database), recipient, "Local auction", "Winning bid", now, item_id=item_id, quantity=1
+    )
+    if not deliver(database, letter, source_guid=sack_guid):
+        raise IntegrityError("Could not save bid delivery letter")
+    return letter
+
+
 def close_bid_lot(
     database,
     lot_id,
@@ -427,6 +455,7 @@ def close_bid_lot(
     required_guild_id=None,
     publish_delivery=None,
     guild_storage_slots=None,
+    sale_delivery="bag",
 ):
     """Close a synthetic lot, settling delivery or releasing the hold once.
 
@@ -448,7 +477,8 @@ def close_bid_lot(
         required_guild_id: Require current membership in this guild for a native refresh.
         guild_storage_slots: Capacity for unsold public event rewards.
         publish_delivery: Optional callback receiving the owner account, recipient role and changed
-            backpack slots after the item delivery commits.
+            backpack slots or a letter after the item delivery commits.
+        sale_delivery: Destination for winning bids. Returns still use the seller's bag.
     Returns:
         Whether the lot was closed by this call.
     Raises:
@@ -494,15 +524,14 @@ def close_bid_lot(
             recipient = bidder_id if sold else seller
             require(bag is not None, "auction_bid_delivery_unavailable")
             if item_id not in bag.items:
+                sale_delivery = "bag"
                 bag = replace(bag, items=bag.items | {item_id: BagItem(max_stack=1, bound=False)})
-            if sack_guid is None:
-                slots = add_items(database, recipient, bag, item_id, 1, bound=False)
-            else:
-                slots = restore_sack(database, recipient, bag, item_id, sack_guid)
-            require(slots is not None, "auction_bid_delivery_no_space")
+            delivered = _deliver_item(
+                database, recipient, bag, item_id, sack_guid, sale_delivery if sold else "bag", now
+            )
             if publish_delivery is not None:
                 account_id = account_for_role(database, recipient)
-                delivery = account_id, recipient, slots
+                delivery = account_id, recipient, delivered
             store.record_delivery(database, lot_id, recipient, amount if sold else 0)
         store.close_lot(database, lot_id, now)
     if delivery is not None:

@@ -544,7 +544,15 @@ class LocalAuctionBidTest(unittest.TestCase):
                 self.assertEqual(self.balances(), (before[0] - 20 if sold else before[0], before[1]))
                 closed_at = 200 if sold else 110
                 self.assertTrue(
-                    close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=changed_bag)
+                    close_bid_lot(
+                        self.database,
+                        lot,
+                        lambda: closed_at,
+                        owner_id=1,
+                        initial=0,
+                        bag=changed_bag,
+                        sale_delivery="mail",
+                    )
                 )
                 self.assertFalse(
                     close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=changed_bag)

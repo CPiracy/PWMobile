@@ -6665,6 +6665,7 @@ class GameHandler(BaseRequestHandler):
                     role_selected=self.account.character_id == self.role_id,
                     guild_storage_slots=self.server.guild_storage_slots,
                     publish_delivery=self.server.publish_bid_delivery,
+                    sale_delivery=self.server.world.settings.economy.delivery.get("auction", "bag"),
                 )
             with self.server.world.transaction() as database:
                 if guild_auction:
@@ -12664,6 +12665,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         profiles = (scene, *extra_scenes)
         grants = {
+            "auction": self.test_bid_credits is not None and self.bag is not None,
             "event": self.festivals,
             "reward": self.daily_sign_in
             or self.new_server_gift
@@ -17114,6 +17116,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     role_selected=role_selected,
                     guild_storage_slots=self.guild_storage_slots,
                     publish_delivery=self.publish_bid_delivery,
+                    sale_delivery=self.world.settings.economy.delivery.get("auction", "bag"),
                 )
                 lot = local_auction_bid.read_bid_lot_for(engine, lot_id, role_id, role_selected=role_selected)
             return lot
@@ -17141,24 +17144,28 @@ class GlobalGameServer(ThreadingTCPServer):
             role_selected=role_selected,
             guild_storage_slots=self.guild_storage_slots,
             publish_delivery=self.publish_bid_delivery,
+            sale_delivery=self.world.settings.economy.delivery.get("auction", "bag"),
         )
         return {"lot_id": lot_id, "closed": closed}
 
-    def publish_bid_delivery(self, account_id, role_id, slots):
-        """Publish the committed item to the auction recipient's live backpack.
+    def publish_bid_delivery(self, account_id, role_id, delivered):
+        """Notify the winning bidder or seller after settlement commits.
 
         The player who refreshed the lot can differ from the recipient.
-        Offline recipients receive the saved backpack on their next login.
+        Offline recipients receive the saved inventory or mail on their next login.
 
         Args:
             account_id: Account owning the recipient's character.
             role_id: Exact role receiving the item.
-            slots: Changed backpack slots from the committed delivery.
+            delivered: Changed backpack slots or a committed letter.
         """
         account = self.world.account_for_session(account_id)
         if account is not None and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
-                handler.publish_bag_slots(slots, recipient_id=role_id)
+                if isinstance(delivered, Mail):
+                    handler.sync_deliveries([delivered], delivered.sent_at)
+                else:
+                    handler.publish_bag_slots(delivered, recipient_id=role_id)
 
     def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):
         """Commit a local auction buyout and publish both roles' updates.

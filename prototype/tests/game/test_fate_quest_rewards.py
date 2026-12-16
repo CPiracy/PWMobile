@@ -105,6 +105,73 @@ class FateQuestRewardTest(unittest.TestCase):
             )
             self.assertEqual(game.role_with_display_stats(game.role("local", role))["strength"], 25)
 
+    def test_native_fate_item_fields_survive_reentry_and_clear_replaced_slot(self):
+        """Project every saved preset and the item rank onto ordinary bag updates."""
+        charm, dust = 150000, 150220
+        profile = {
+            "slots": {"0": [charm]},
+            "strength": 3,
+            "resonance_strength": 5,
+            "native_wire": True,
+            "upgrade": {"item_id": dust, "quantity": 3, "strength": 7},
+        }
+        bag = {
+            "slots": 4,
+            "items": {str(charm): {"max_stack": 1, "bound": True}, str(dust): {"max_stack": 99, "bound": True}},
+        }
+        factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile)
+        serve = partial(self.serve, game_factory=factory, bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+
+        def charm_updates(packets):
+            """Decode the item data indexed by the GUID sent to the client."""
+            projected = {}
+            for message, payload in packets:
+                if message == 10408:
+                    item = dict(scalar_fields(dict(scalar_fields(payload))[3]))
+                    if item[1] == charm:
+                        projected[item[2]] = tuple(item[field] for field in (6, 7, 8, 14))
+            return projected
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "NativeCharm")
+                self.read_scene(client, role, config={587: 0, 2135: 1})
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                path = f"/characters/{role}/fate-charms"
+                for item, amount in ((charm, 1), (charm, 1), (dust, 3)):
+                    self.assertTrue(game.grant_item("local", role, item, amount))
+                first, second = sorted(charm_updates(self.replies(client)))
+
+                def equip(guid, preset):
+                    """Equip one instance through the authored operation."""
+                    change = {"action": "equip", "slot": 0, "preset": preset, "guid": guid}
+                    self.assertEqual(request(web.server_port, "POST", path, token, change)[0], 200)
+
+                equip(first, 0)
+                self.assertEqual(charm_updates(self.replies(client)), {first: (1, 0, 0, 0)})
+                client.send(12723, integer(1, 1))
+                self.take(client, 10525)
+                equip(first, 1)
+                self.assertEqual(charm_updates(self.replies(client)), {first: (1, 1, 0, 0)})
+                upgrade = {"action": "upgrade", "guid": first}
+                self.assertEqual(request(web.server_port, "POST", path, token, upgrade)[0], 200)
+                self.assertEqual(charm_updates(self.replies(client)), {first: (1, 1, 0, 1)})
+                equip(second, 1)
+                self.assertEqual(charm_updates(self.replies(client)), {first: (1, 0, 0, 1), second: (0, 1, 0, 0)})
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, config={587: 0, 2135: 1})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(charm_updates(self.replies(client)), {first: (1, 0, 0, 1), second: (0, 1, 0, 0)})
+
     def test_turning_in_gate_mission_reactivates_saved_active_charm(self):
         """Restore a gated item's bonus on the next Stats query and after restart."""
         charm, dust, mission = 71011, 71012, 7113

@@ -6904,6 +6904,7 @@ class GameHandler(BaseRequestHandler):
             study = global_study_bag.snapshot(database, self.role_id)
             equipment = load_equipment(database, self.role_id)
             refinement_levels = self.refinement_levels(chain(slots.values(), equipment.values()), database=database)
+            fate_items = self.fate_bag_items(slots.values(), database=database)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
             drops = load_ground_drops(database, self.role_id, self.scene)
             if self.server.shop is not None and self.server.shop.buyback:
@@ -6923,7 +6924,7 @@ class GameHandler(BaseRequestHandler):
         if kitbag is not None:
             self.reply(RESIZE_BAG, resize_message(KITBAG_SLOTS, pack_type=KITBAG))
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
-        self.publish_bag_slots(slots, refinement_levels=refinement_levels)
+        self.publish_bag_slots(slots, refinement_levels=refinement_levels, fate_items=fate_items)
         if kitbag is not None:
             kitbag.update(dict.fromkeys(self.kitbag_slots - kitbag.keys()))
             self.publish_bag_slots(kitbag, kitbag=True)
@@ -6970,7 +6971,26 @@ class GameHandler(BaseRequestHandler):
         with nullcontext(database) if database is not None else closing(self.server.world.connect()) as reader:
             return lab_refinement.refinement_levels(reader, self.role_id, rule.item_id)
 
-    def publish_bag_slots(self, slots, *, kitbag=False, refinement_levels=None, recipient_id=None):
+    def fate_bag_items(self, stacks, *, database=None):
+        """Read presentation fields for eligible native charms in the bag.
+
+        Args:
+            stacks: Backpack stacks about to be sent.
+            database: An existing connection for a consistent entry snapshot.
+
+        Returns:
+            The saved Fate data keyed by item GUID.
+        """
+        rule = self.server.fate_charms
+        if rule is None or not rule.native_wire:
+            return {}
+        with nullcontext(database) if database is not None else closing(self.server.world.connect()) as reader:
+            role = reader.execute(
+                "SELECT level FROM global_role_stats WHERE character_id = ?", (self.role_id,)
+            ).fetchone()
+            return rule.wire_items(reader, self.role_id, stacks, level=role[0] if role else 1)
+
+    def publish_bag_slots(self, slots, *, kitbag=False, refinement_levels=None, recipient_id=None, fate_items=None):
         """Send changed slots from the selected role's backpack or Knapsack.
 
         Args:
@@ -6978,9 +6998,12 @@ class GameHandler(BaseRequestHandler):
             kitbag: Whether these slots belong to Knapsack.
             refinement_levels: Previously read refinement ranks by GUID for the main backpack.
             recipient_id: When publishing for another session, the exact role that may receive these slots.
+            fate_items: Native Fate data read in the inventory transaction.
         """
         if refinement_levels is None:
             refinement_levels = {} if kitbag else self.refinement_levels(slots.values())
+        if fate_items is None:
+            fate_items = {} if kitbag else self.fate_bag_items(slots.values())
         with self.send_lock if recipient_id is not None else nullcontext():
             player = None
             if recipient_id is not None:
@@ -6999,7 +7022,10 @@ class GameHandler(BaseRequestHandler):
             offset = self.bag_capacity if kitbag else 0
             for slot, stack in sorted(slots.items()):
                 level = refinement_levels.get(stack.guid) if stack is not None else None
-                body = item_message(offset + slot, stack, refinement_level=level)
+                positions = None
+                if stack is not None and stack.guid in fate_items:
+                    positions, level = fate_items[stack.guid]
+                body = item_message(offset + slot, stack, refinement_level=level, fate_positions=positions)
                 if recipient_id is None:
                     self.reply(UPDATE_ITEM, body)
                 else:
@@ -17644,6 +17670,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.fate_charms is None:
             raise RuleError("fate_charms_unavailable", 404)
         changed_slots = {}
+        fate_items = None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE" if change is not None else "BEGIN")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
@@ -17651,10 +17678,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise RuleError("character_not_found", 404)
             if role["level"] < (self.fate_min_level or 1):
                 raise RuleError("fate_level_required", 409)
+            if change is not None and self.fate_charms.native_wire:
+                stacks = load_bag(database, role_id)
+                before = self.fate_charms.wire_items(database, role_id, stacks.values(), level=role["level"])
             state = self.fate_charms.state(database, role_id, change, level=role["level"], changed_slots=changed_slots)
+            if change is not None and self.fate_charms.native_wire:
+                fate_items = self.fate_charms.wire_items(database, role_id, stacks.values(), level=role["level"])
+                changed_slots.update({
+                    slot: stack for slot, stack in stacks.items() if before.get(stack.guid) != fate_items.get(stack.guid)
+                })
         if changed_slots and (handler := self.active_handler(account, role_id)):
             with suppress(OSError):
-                handler.publish_bag_slots(changed_slots, recipient_id=role_id)
+                handler.publish_bag_slots(changed_slots, recipient_id=role_id, fate_items=fate_items)
         return state
 
     def card_formation_state(self, account, role_id, *, upgrade=False):

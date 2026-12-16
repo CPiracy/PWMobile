@@ -31,6 +31,7 @@ class CharmProfile:
     slot_companions: dict[int, int]
     companion_rates: dict[int, int]
     companion_missions: dict[int, int]
+    native_wire: bool
 
     @classmethod
     def parse(cls, config, bag, missions=None):
@@ -52,7 +53,9 @@ class CharmProfile:
             bag is None
             or not isinstance(config, dict)
             or not required.issubset(config)
-            or config.keys() - required - {"slot_missions", "slot_levels", "slot_companions", "companion_rates"}
+            or config.keys() - required - {
+                "slot_missions", "slot_levels", "slot_companions", "companion_rates", "native_wire"
+            }
             or not isinstance(config["slots"], dict)
             or not config["slots"]
         ):
@@ -111,6 +114,11 @@ class CharmProfile:
             return {int(key): value for key, value in values.items()}
 
         positions = requirements("slot_companions", 3)
+        native_wire = config.get("native_wire", False)
+        if type(native_wire) is not bool or native_wire and any(
+            slot // 8 != positions.get(slot, 0) for slot in slots
+        ):
+            raise ValueError("Native Fate positions require eight slots per group, numbered from zero")
         rates = config.get("companion_rates", {})
         known = {str(guid) for guid in missions or {}}
         if (
@@ -131,6 +139,7 @@ class CharmProfile:
             positions,
             {int(key): rate for key, rate in rates.items()},
             missions or {},
+            native_wire,
         )
 
     def _deploy(self, database, role_id, position, guid):
@@ -246,6 +255,35 @@ class CharmProfile:
                 or global_missions.mission_is_turned_in(database, role_id, self.slot_missions[slot_id])
             )
         }
+
+    def wire_items(self, database, role_id, stacks, *, level):
+        """Read the three preset positions and rank of each native charm.
+
+        Closed slots retain their saved selection but are omitted from the
+        item data until the role becomes eligible for them again.
+
+        Args:
+            database: Connection holding the current inventory and loadouts.
+            role_id: Owner of the items.
+            stacks: Backpack stacks, including any cleared slots.
+            level: Current character level.
+
+        Returns:
+            Encoded positions and rank indexed by each native charm GUID.
+        """
+        item_ids = set().union(*self.slots.values())
+        items = {stack.guid: stack.item_id for stack in stacks if stack is not None and stack.item_id in item_ids}
+        if not items:
+            return {}
+        positions = {guid: [0, 0, 0] for guid in items}
+        allowed = self.available_slots(database, role_id, level=level)
+        for preset, slot, guid in database.execute(
+            "SELECT preset_id, slot_id, guid FROM global_fate_preset_slots WHERE character_id = ?", (role_id,)
+        ):
+            if guid in items and items[guid] in allowed.get(slot, ()):
+                group, index = divmod(slot, 8)
+                positions[guid][preset] = 100 * group + index + 1
+        return {guid: (tuple(where), int(presets.upgraded(database, guid))) for guid, where in positions.items()}
 
     def state(self, database, role_id, change=None, *, level=1, changed_slots=None):
         """Apply one owned item action and derive the bonus from the current set.

@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 
-from pwm.protocol.global_wire import blob, integer, real, scalar_fields
+from google.protobuf.unknown_fields import UnknownFieldSet
+
+from pwm.protocol.catalog import command_type, request
 
 REQUEST = 12933
 SYNC = 10044
@@ -84,41 +86,34 @@ class SoloFloor:
     def season_snapshot(self, level):
         """Describe a fresh local challenge with empty current and best records."""
         rank_group = min(level // 100 + 1, 8)
-        empty = integer(1, 0)
-        return (
-            integer(1, 18)
-            + blob(2, empty)
-            + blob(3, empty)
-            + integer(4, self.season_id)
-            + integer(5, rank_group)
-            + integer(6, 0)
-        )
+        return command_type(SYNC)(
+            f1=18, f2={"f1": 0}, f3={"f1": 0}, f4=self.season_id, f5=rank_group, f6=0
+        ).SerializeToString()
 
     def sync(self):
         """Encode the current layer and region on initial entry and reconnect."""
-        return integer(1, 1) + blob(2, integer(1, self.layer) + integer(3, self.region))
+        return command_type(SYNC)(f1=1, f2={"f1": self.layer, "f3": self.region}).SerializeToString()
 
     def choices(self, scenes):
         """Advertise each destination region with its source-side object and position."""
-        payload = bytearray()
-        for index, door in enumerate(self.doors, 1):
-            region = scenes[door.scene_class].solo_floor.region
-            coords = b"".join(real(tag, value) for tag, value in enumerate(door.position, 3))
-            payload.extend(blob(index, integer(1, region) + integer(2, door.object_id) + coords))
-        return bytes(payload)
+        if not self.doors:
+            return b""
+        packet = command_type(DOORS)()
+        for target, door in zip((packet.f1, packet.f2), self.doors, strict=True):
+            target.f1 = scenes[door.scene_class].solo_floor.region
+            target.f2 = door.object_id
+            target.f3, target.f4, target.f5 = door.position
+        return packet.SerializeToString()
 
-    def choose(self, payload):
-        """Accept exactly one door index, including a packed one-element list."""
-        try:
-            fields = list(scalar_fields(payload))
-        except (IndexError, ValueError):
+    def choose(self, payload, *, decoded=None):
+        """Accept a single door. Packing a one-byte index adds exactly one length byte."""
+        if decoded is None:
+            decoded = request(REQUEST, payload)
+        if decoded is None or UnknownFieldSet(decoded) or len(payload) > decoded.ByteSize() + 1:
             return None
-        values = dict(fields)
-        if len(fields) != 2 or values.get(1) != 1 or 2 not in values:
+        values = {field.number: value for field, value in decoded.ListFields()}
+        indexes = values.get(2, ())
+        if values.get(1) != 1 or len(indexes) != 1:
             return None
-        index = values[2]
-        if isinstance(index, bytes):
-            if len(index) != 1:
-                return None
-            index = index[0]
-        return self.doors[index] if index < len(self.doors) else None
+        index = indexes[0]
+        return self.doors[index] if 0 <= index < len(self.doors) else None

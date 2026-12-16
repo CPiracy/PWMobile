@@ -3,7 +3,9 @@
 import json
 from sqlite3 import IntegrityError
 
-from pwm.protocol.global_wire import blob, integer
+from pwm.protocol.catalog import command_type
+
+GUILD_LEAGUE_MEMBER = 12487
 
 MATCH_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_battle_matches (
@@ -199,15 +201,17 @@ def member_results(database, admission, players, scorers):
         army = admission.battle.armies[admission.side_index(role_id)]
         role = profiles[role_id]
         rows.append(
-            integer(1, role_id)
-            + integer(2, 0)
-            + integer(3, 0)
-            + integer(4, int(role_id in scorers))
-            + integer(5, 0)
-            + integer(6, role["profession"])
-            + blob(7, role["name"].encode())
-            + integer(8, army.id)
-            + integer(9, 0)
-            + integer(10, role["sex"])
+            command_type(GUILD_LEAGUE_MEMBER)(
+                f1=role_id,
+                f2=0,
+                f3=0,
+                f4=int(role_id in scorers),
+                f5=0,
+                f6=role["profession"],
+                f7=role["name"],
+                f8=army.id,
+                f9=False,
+                f10=role["sex"],
+            ).SerializeToString()
         )
     return rows

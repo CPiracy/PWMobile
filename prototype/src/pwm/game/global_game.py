@@ -126,6 +126,7 @@ from pwm.game.global_combat import (
     GROUPED_COMBAT_COOLDOWN_SCHEMA,
     NORMAL_FINISH,
     NORMAL_SKILL_ID_RADIX,
+    PRACTICE_RECOVERY_REQUEST,
     PRACTICE_SKILL_LEARN_SCHEMA,
     PRACTICE_SKILL_RANK_SCHEMA,
     PRACTICE_SKILL_UPGRADE,
@@ -705,12 +706,11 @@ CUJU_SIGNUP = 10120
 CUJU_SCORE = 13041
 CUJU_RESULT = 10068
 PRACTICE_BATTLE_START = 11155
-GUILD_LEAGUE_MEMBER = 12487
+GUILD_LEAGUE_MEMBER = global_practice_battle.GUILD_LEAGUE_MEMBER
 PRACTICE_BATTLE_SCORE = 13057
 PRACTICE_BATTLE_RESULT = 10943
 PRACTICE_BATTLE_NO_WINNER = -1
 PRACTICE_BATTLE_SECONDS = 900
-PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_SILVER = 500
 PRACTICE_RECOVERY_RESULT = 12643
 NPC_RECOVERY_REQUEST = 10531
@@ -1356,15 +1356,22 @@ class PracticeBattle:
             The battle-start payload with each side's identity and home position.
         """
         first, second = reversed(self.armies) if second_side_first else self.armies
-        return (
-            integer(1, first.id)
-            + integer(2, second.id)
-            + integer(3, self.start_at)
-            + integer(4, now)
-            + blob(5, first.name.encode("utf-8"))
-            + blob(6, second.name.encode("utf-8"))
-            + b"".join(real(tag, value) for tag, value in enumerate((*first.home, *second.home), 7))
-        )
+        x1, y1, z1 = first.home
+        x2, y2, z2 = second.home
+        return command_type(PRACTICE_BATTLE_START)(
+            f1=first.id,
+            f2=second.id,
+            f3=self.start_at,
+            f4=now,
+            f5=first.name,
+            f6=second.name,
+            f7=x1,
+            f8=y1,
+            f9=z1,
+            f10=x2,
+            f11=y2,
+            f12=z2,
+        ).SerializeToString()
 
 
 @dataclass(frozen=True)
@@ -2865,7 +2872,7 @@ class GameHandler(BaseRequestHandler):
                 if previous is not None:
                     if self.active_practice_pet is not None and self in self.server.connections:
                         pet = self.active_practice_pet
-                        self.write_reply(DELETE_OBJECT, integer(1, pet.object_id))
+                        self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=pet.object_id))
                     if (duel := self.server.duels.detach(previous)) is not None:
                         self.server.publish_duel_state_locked(duel, global_duels.END_FIGHT, departed=previous)
                 self.active_practice_pet = None
@@ -2929,7 +2936,7 @@ class GameHandler(BaseRequestHandler):
                     with self.scene_update_condition:
                         del self.visible_scene_players[role_id]
                         self.scene_moves.pop(role_id, None)
-                    self.write_reply(DELETE_OBJECT, integer(1, role_id))
+                    self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=role_id))
             if room[0] in self.server.shared_targets:
                 recipient = self.sync_shared_targets_locked(peers.keys() | {self.role_id})
             if self.scene.party_ground_loot:
@@ -3010,7 +3017,7 @@ class GameHandler(BaseRequestHandler):
         if self.visible_practice_pet is not None:
             _, pet = self.visible_practice_pet
             self.visible_practice_pet = None
-            self.write_reply(DELETE_OBJECT, integer(1, pet.object_id))
+            self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=pet.object_id))
 
     def queue_scene_update(self, *, refresh=False, tick=False, move=None):
         with self.scene_update_condition:
@@ -3502,7 +3509,7 @@ class GameHandler(BaseRequestHandler):
             if summoned:
                 self.write_reply(CREATE_PET, pet.packet(player.role["name"], self.position), expected_player=player)
             else:
-                self.write_reply(DELETE_OBJECT, integer(1, pet.object_id), expected_player=player)
+                self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=pet.object_id), expected_player=player)
             self.write_reply(
                 PET_SUMMON_RESULT, integer(1, summoned) + integer(2, pet.object_id), expected_player=player
             )
@@ -3895,7 +3902,7 @@ class GameHandler(BaseRequestHandler):
         if message == global_solo_floor.REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending:
                 if self.scene.solo_floor:
-                    self.choose_floor_door(payload)
+                    self.choose_floor_door(payload, decoded=decoded)
                 elif exact_arguments(decoded, payload, 0):
                     self.enter_solo_floor(self.active_solo_floor(), global_solo_floor.MIN_LEVEL, message)
             return
@@ -3905,15 +3912,15 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_practice.UPGRADE_REQUEST:
             if self.server.practice and self.scene_acknowledged and not self.role_selection_pending:
-                self.upgrade_practice(payload)
+                self.upgrade_practice(payload, decoded=decoded)
             return
         if message == global_practice.BREAKTHROUGH_REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending and self.server.practice_breakthroughs:
-                self.break_practice(payload)
+                self.break_practice(payload, decoded=decoded)
             return
         if message in (global_practice.BREAKTHROUGH_OPEN, global_practice.BREAKTHROUGH_CHARGE):
             if self.scene_acknowledged and not self.role_selection_pending and self.server.practice_breakthroughs:
-                self.prepare_practice_breakthrough(message, payload)
+                self.prepare_practice_breakthrough(message, payload, decoded=decoded)
             return
         if (
             message in (global_meridians.ACTIVATE, global_meridians.MANUAL_OPERATION)
@@ -3953,7 +3960,7 @@ class GameHandler(BaseRequestHandler):
         if message == PRACTICE_RECOVERY_REQUEST:
             if not (self.scene_acknowledged and not self.role_selection_pending and self.scene.practice_recovery):
                 return
-            mode = recovery_type(payload)
+            mode = recovery_type(payload, decoded=decoded)
             if mode is None:
                 return
             onsite = mode == 0
@@ -4019,7 +4026,7 @@ class GameHandler(BaseRequestHandler):
                 self.journal_auto_state(payload)
                 return
             if message == USE_SKILL:
-                arguments = attack_arguments(payload)
+                arguments = attack_arguments(catalog.single_values(message, payload, decoded=decoded))
                 record(
                     "game_auto_probe_attack_attempt",
                     role_id=self.role_id,
@@ -4448,14 +4455,14 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
             and (self.server.attacks or self.server.has_practice_tames or self.scene.ball_round_id is not None)
         ):
-            self.use_skill(payload, sequence)
+            self.use_skill(catalog.single_values(message, payload, decoded=decoded), sequence)
             return
         if message == BREAK_CURRENT_SKILL and self.scene_acknowledged:
             if not body and (cast := self.clear_pending_cast()) is not None:
                 self.publish_cast_break(cast.skill_id)
             return
         if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
-            self.assign_skill_bar(payload)
+            self.assign_skill_bar(payload, decoded=decoded)
             return
         if message == global_starplate.STARPLATE_ACTION and self.server.starplate is not None:
             if (
@@ -4466,7 +4473,7 @@ class GameHandler(BaseRequestHandler):
                 self.apply_starplate_action(payload, decoded=decoded)
             return
         if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
-            self.upgrade_practice_skill(payload)
+            self.upgrade_practice_skill(payload, decoded=decoded)
             return
         if message == RESET_PRACTICE_SKILLS and self.server.has_practice_upgrades:
             if (
@@ -5021,13 +5028,13 @@ class GameHandler(BaseRequestHandler):
             visible = current.visible and wire_id is not None and wire_id not in occupied_ids
             same_life = previous is not None and previous_id == wire_id and previous.generation == current.generation
             if previous is not None and (not same_life or not visible):
-                self.write_reply(DELETE_OBJECT, integer(1, previous_id), expected_player=player)
+                self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=previous_id), expected_player=player)
             if not visible:
                 self.visible_shared_targets.pop(npc.server_id, None)
                 continue
             if same_life:
                 if previous != current:
-                    state = integer(1, wire_id) + integer(2, current.hp)
+                    state = command_type(TARGET_HP)(f1=wire_id, f2=current.hp).SerializeToString()
                     self.write_reply(TARGET_HP, state, expected_player=player)
             else:
                 state = npc_message(replace(npc, server_id=wire_id), hp=current.hp, max_hp=current.max_hp)
@@ -5073,7 +5080,7 @@ class GameHandler(BaseRequestHandler):
             drops = load_ground_drops(database, self.role_id, self.scene, party=True, now=self.server.world.clock())
         current = {drop.obj_id for drop in drops}
         for obj_id in sorted(self.visible_party_drops - current):
-            self.write_reply(DELETE_OBJECT, integer(1, obj_id), expected_player=player)
+            self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=obj_id), expected_player=player)
         for drop in drops:
             if drop.obj_id not in self.visible_party_drops:
                 self.write_reply(DROP_ITEM_INFO, drop.packet(), expected_player=player)
@@ -5140,7 +5147,7 @@ class GameHandler(BaseRequestHandler):
         """
         if role["id"] == self.server.empty_probe_skills_role_id:
             self.reply(SYNC_SKILLS, b"")
-            self.reply(SYNC_SKILL_BAR, integer(1, -1) * SKILL_BAR_SIZE)
+            self.reply(SYNC_SKILL_BAR, command_type(SYNC_SKILL_BAR)(f1=[-1] * SKILL_BAR_SIZE))
             return
         if self.scene.ball_round_id is not None and self.scene.shoot_at_opposing_goal:
             slots = [-1] * SKILL_BAR_SIZE
@@ -5165,7 +5172,7 @@ class GameHandler(BaseRequestHandler):
         if profile is None:
             if attack is not None:
                 self.reply(SYNC_SKILLS, known_skill_message(attack.skill_id, 0))
-                self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
+                self.reply(SYNC_SKILL_BAR, command_type(SYNC_SKILL_BAR)(f1=[attack.skill_id]))
             return
         known_skills = ((basic_skill, 1),) if basic_skill > 0 else ()
         known_skills += tuple((profile.skill_id_at_rank(skill, level), level) for skill, level in levels.items())
@@ -5175,7 +5182,7 @@ class GameHandler(BaseRequestHandler):
         )
         self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
 
-    def upgrade_practice_skill(self, payload):
+    def upgrade_practice_skill(self, payload, *, decoded=None):
         """Learn or upgrade an explicitly configured local skill.
 
         The rank and its configured costs are saved before publishing either
@@ -5183,11 +5190,12 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded request containing the skill ID and active form.
+            decoded: Optional request model from the dispatcher.
 
         Raises:
             sqlite3.IntegrityError: A balance or the new rank could not be saved.
         """
-        skill = practice_skill_upgrade_argument(payload)
+        skill = practice_skill_upgrade_argument(payload, decoded=decoded)
         if skill is None or self.role_id == self.server.empty_probe_skills_role_id:
             return
         with self.server.world.transaction(write=True) as database:
@@ -5281,7 +5289,7 @@ class GameHandler(BaseRequestHandler):
         if len(values) == len(fields) and 1 in values and all(value in (0, 1) for value in values.values()):
             record("game_auto_probe_state", role_id=self.role_id, active=bool(values[1]))
 
-    def assign_skill_bar(self, payload):
+    def assign_skill_bar(self, payload, *, decoded=None):
         """Update a single slot or restore the profile's default skill layout.
 
         Replace hidden saved assignments in the same transaction so the
@@ -5292,6 +5300,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Protobuf body containing the requested slot and skill.
+            decoded: Optional request model from the dispatcher.
 
         Raises:
             sqlite3.IntegrityError: The new assignment was not saved.
@@ -5300,7 +5309,7 @@ class GameHandler(BaseRequestHandler):
             self.scene.ball_round_id is not None and self.scene.shoot_at_opposing_goal
         ):
             return
-        arguments = skill_bar_arguments(payload)
+        arguments = skill_bar_arguments(payload, decoded=decoded)
         if arguments is None:
             return
         role = self.server.role(self.account.id, self.role_id)
@@ -5399,14 +5408,14 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
         self.reply(global_starplate.SYNC_STARPLATE, packet)
 
-    def use_skill(self, payload, sequence):
+    def use_skill(self, values, sequence):
         """Resolve one attack or an opted-in scene skill.
 
         A bound Cuju round and the selected companion handle native casts
         without a target. Spar handles its visible player targets before NPC combat.
 
         Args:
-            payload: Encoded attack arguments from the acting role.
+            values: Validated attack arguments from the acting role.
             sequence: The client's current attack sequence, or None if absent.
         """
         if sequence is None or (
@@ -5416,16 +5425,16 @@ class GameHandler(BaseRequestHandler):
         self.attack_sequence = sequence
         if self.pending_cast is not None:
             return
-        if self.scene.ball_round_id is not None and (action := ball_skill_action(payload)) is not None:
+        if self.scene.ball_round_id is not None and (action := ball_skill_action(values)) is not None:
             self.use_ball_skill(action)
             return
         if (
             self.scene.practice_pet is not None
-            and target_free_skill_id(payload, allow_selected_target=True) == PRACTICE_SUMMON_SKILL
+            and target_free_skill_id(values, allow_selected_target=True) == PRACTICE_SUMMON_SKILL
         ):
             self.handle_pet_request(integer(1, 1), requires_selection=True)
             return
-        if (arguments := attack_arguments(payload)) is None:
+        if (arguments := attack_arguments(values)) is None:
             return
         skill_id, target_id = arguments
         if (
@@ -5697,7 +5706,9 @@ class GameHandler(BaseRequestHandler):
         Args:
             skill_id: Outward rank-encoded skill ID of the interrupted cast.
         """
-        body = integer(1, self.role_id) + integer(2, BREAK_FINISH) + integer(3, skill_id // NORMAL_SKILL_ID_RADIX)
+        body = command_type(SKILL_FINISH)(
+            f1=self.role_id, f2=BREAK_FINISH, f3=skill_id // NORMAL_SKILL_ID_RADIX
+        ).SerializeToString()
         self.reply(SKILL_FINISH, body)
         self.publish_skill_animation((SKILL_FINISH, body))
 
@@ -5750,9 +5761,9 @@ class GameHandler(BaseRequestHandler):
             if npc.server_id in shared:
                 changed_shared = True
             else:
-                self.reply(TARGET_HP, integer(1, wire_id) + integer(2, hp))
-            self.reply(SHOW_DAMAGE, integer(1, wire_id) + integer(2, TARGET_DAMAGE_FROM_PLAYER) + integer(3, damage))
-        completed = integer(1, self.role_id) + integer(2, NORMAL_FINISH) + integer(3, skill_id)
+                self.reply(TARGET_HP, command_type(TARGET_HP)(f1=wire_id, f2=hp))
+            self.reply(SHOW_DAMAGE, command_type(SHOW_DAMAGE)(f1=wire_id, f2=TARGET_DAMAGE_FROM_PLAYER, f3=damage))
+        completed = command_type(SKILL_FINISH)(f1=self.role_id, f2=NORMAL_FINISH, f3=skill_id).SerializeToString()
         self.reply(SKILL_FINISH, completed)
         self.publish_skill_animation(*events, (SKILL_FINISH, completed))
         if changed_shared:
@@ -5760,7 +5771,7 @@ class GameHandler(BaseRequestHandler):
         for npc, hp, _, _ in impacts:
             if hp == 0 and npc.server_id not in shared:
                 self.reply(BROADCAST_ATTRIBUTES, command_type(BROADCAST_ATTRIBUTES)(f1=npc.server_id, f6=1))
-                self.reply(DELETE_OBJECT, integer(1, npc.server_id))
+                self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=npc.server_id))
         for mission_id, mission_count, stage in progress:
             if mission_count is not None:
                 self.reply(MISSION_PARAM, mission_parameter(mission_id, mission_count))
@@ -8180,7 +8191,7 @@ class GameHandler(BaseRequestHandler):
         if role is not None and (attributes := self.server.role_live_attributes(role)) is not None:
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
 
-    def upgrade_practice(self, payload):
+    def upgrade_practice(self, payload, *, decoded=None):
         """Buy the requested Practice rank and publish its committed changes.
 
         A health rank changes the saved maximum, so the live update must read
@@ -8188,8 +8199,9 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded request containing the selected Practice node.
+            decoded: Optional request model from the dispatcher.
         """
-        practice = self.server.practice.get(global_practice.upgrade_node(payload))
+        practice = self.server.practice.get(global_practice.upgrade_node(payload, decoded=decoded))
         if practice is None:
             return
         try:
@@ -8219,22 +8231,21 @@ class GameHandler(BaseRequestHandler):
         if update:
             self.reply(global_practice.BREAKTHROUGH_UPDATE, update)
 
-    def prepare_practice_breakthrough(self, message, payload):
+    def prepare_practice_breakthrough(self, message, payload, *, decoded=None):
         """Apply the client's explicit Open or Charge Power to a native stage.
 
         Args:
             message: Native opening or charge command.
             payload: Cultivation stage and, for charging, optional batch count.
+            decoded: Optional request model from the dispatcher.
         """
         opening = message == global_practice.BREAKTHROUGH_OPEN
-        try:
-            fields = list(scalar_fields(payload, wire_types={1: 0} if opening else {1: 0, 2: 0}))
-        except (IndexError, ValueError):
+        arguments = catalog.single_values(message, payload, decoded=decoded)
+        if not arguments:
             return
-        arguments = dict(fields)
         stage = arguments.get(1)
         count = arguments.get(2, 0)
-        if stage is None or len(arguments) != len(fields) or not 0 <= count <= 2**31 - 1:
+        if stage is None or not 0 <= count <= 2**31 - 1:
             return
         rule = self.server.practice_breakthroughs.get(stage)
         if rule is None or not rule.native:
@@ -8278,16 +8289,24 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
         self.reply(global_practice.BREAKTHROUGH_UPDATE, update)
         if not opening:
-            self.reply(global_practice.BREAKTHROUGH_RESULT, integer(1, stage) + integer(2, 1) + integer(3, 0))
+            self.reply(
+                global_practice.BREAKTHROUGH_RESULT,
+                command_type(global_practice.BREAKTHROUGH_RESULT)(f1=stage, f2=1, f3=0),
+            )
 
-    def break_practice(self, payload):
+    def break_practice(self, payload, *, decoded=None):
         """Complete an eligible Practice stage and publish the chosen node.
 
         Args:
             payload: Encoded request containing the selected cultivation stage.
+            decoded: Optional request model from the dispatcher.
         """
-        breakthrough = self.server.practice_breakthroughs.get(global_practice.upgrade_node(payload))
-        if breakthrough is None or payload != integer(1, breakthrough.stage):
+        if decoded is None:
+            decoded = catalog.request(global_practice.BREAKTHROUGH_REQUEST, payload)
+        if decoded is None:
+            return
+        breakthrough = self.server.practice_breakthroughs.get(first_argument(decoded))
+        if breakthrough is None or not exact_arguments(decoded, payload, breakthrough.stage):
             return
         try:
             with self.server.world.transaction(write=True) as database:
@@ -9711,7 +9730,7 @@ class GameHandler(BaseRequestHandler):
             self.publish_scene_npcs(npc_ids=new_npc_ids)
         for npc_id in previous_npc_ids:
             if npc_id not in npc_ids:
-                self.reply(DELETE_OBJECT, integer(1, npc_id))
+                self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=npc_id))
         if include_start and phase < len(copy.events) and (start := copy.events[phase].start) is not None:
             self.reply(*start)
 
@@ -11104,9 +11123,9 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
         self.enter_scene(role, destination=destination)
 
-    def choose_floor_door(self, payload):
+    def choose_floor_door(self, payload, *, decoded=None):
         """Commit a personal route after checking the active instance and boss in one transaction."""
-        door = self.scene.solo_floor.choose(payload)
+        door = self.scene.solo_floor.choose(payload, decoded=decoded)
         if door is None:
             return
         destination = self.server.scenes[door.scene_class]
@@ -11669,7 +11688,7 @@ class GameHandler(BaseRequestHandler):
                 self.visible_scene_players.clear()
                 self.scene_moves.clear()
             for peer_id in previous_peers:
-                self.write_reply(DELETE_OBJECT, integer(1, peer_id))
+                self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=peer_id))
             self.exchange_day = None
             self.activeness_day = None
             self.daily_sign_in_day = None
@@ -11743,11 +11762,13 @@ class GameHandler(BaseRequestHandler):
                 frame = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
             if practice:
                 ranks = global_practice.learned_nodes(database, self.role_id)
-                practice_state = b"".join(
-                    blob(1, node.rank_payload(ranks[node.node_id]))
-                    for node in practice.values()
-                    if node.node_id in ranks
-                )
+                practice_state = command_type(global_practice.SYNC_PRACTICE)(
+                    f1=[
+                        {"f1": node.node_id, "f2": ranks[node.node_id]}
+                        for node in practice.values()
+                        if node.node_id in ranks
+                    ]
+                ).SerializeToString()
                 breakthrough_state = b"".join(
                     rule.snapshot(database, self.role_id, ranks) for rule in self.server.practice_breakthroughs.values()
                 )
@@ -13731,7 +13752,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if opened:
                     peer.publish_market_stall(market)
                 else:
-                    peer.reply(DELETE_OBJECT, integer(1, MARKET_OBJECT_GROUP + market.id))
+                    peer.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=MARKET_OBJECT_GROUP + market.id))
             except OSError:
                 pass
 
@@ -14149,7 +14170,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 new_entry = previous is None or previous[0] is not player
                 reverse = admission.second_side_first(role_id)
                 (first, own_points), (second, rival_points) = reversed(sides) if reverse else sides
-                body = integer(1, first.id) + integer(2, own_points) + integer(3, second.id) + integer(4, rival_points)
+                body = command_type(PRACTICE_BATTLE_SCORE)(
+                    f1=first.id, f2=own_points, f3=second.id, f4=rival_points
+                ).SerializeToString()
                 if new_entry:
                     start = admission.battle.packet(now, second_side_first=reverse)
                     peer.write_reply(PRACTICE_BATTLE_START, start, expected_player=player)
@@ -14160,7 +14183,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     result = PRACTICE_BATTLE_NO_WINNER if winner is None else winner.id
                     for row in member_rows:
                         peer.write_reply(GUILD_LEAGUE_MEMBER, row, expected_player=player)
-                    peer.write_reply(PRACTICE_BATTLE_RESULT, integer(1, result), expected_player=player)
+                    peer.write_reply(
+                        PRACTICE_BATTLE_RESULT,
+                        command_type(PRACTICE_BATTLE_RESULT)(f1=result).SerializeToString(),
+                        expected_player=player,
+                    )
                     peer.practice_result_player = player
                 if reward_slots is not None and role_id == winner_role:
                     peer.publish_bag_slots(reward_slots)
@@ -15362,7 +15389,9 @@ class GlobalGameServer(ThreadingTCPServer):
                             and peer.scene_acknowledged
                             and (peer.scene.class_id, peer.scene.instance) == (scene_class, instance)
                         ):
-                            peer.write_reply(DELETE_OBJECT, integer(1, obj_id), expected_player=peer.scene_player)
+                            peer.write_reply(
+                                DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=obj_id), expected_player=peer.scene_player
+                            )
                 except OSError:
                     pass
         self.refresh_shared_rooms(rooms)

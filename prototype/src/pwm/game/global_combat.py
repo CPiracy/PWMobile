@@ -9,7 +9,7 @@ from pwm.config.models import Loot
 from pwm.db.transaction import has_transaction
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
-from pwm.protocol.global_wire import integer, real, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 USE_SKILL = 12890
 BREAK_CURRENT_SKILL = 10177
@@ -26,7 +26,8 @@ DELETE_OBJECT = 10528
 TARGET_DAMAGE_FROM_PLAYER = 7
 BREAK_FINISH = 1
 NORMAL_FINISH = 2
-ATTACK_FIELDS = {1: 0, 2: 0} | dict.fromkeys(range(3, 13), 5)
+ATTACK_FIELDS = set(range(1, 13))
+PRACTICE_RECOVERY_REQUEST = 12399
 NORMAL_SKILL_BAR_SLOTS = range(1, 14)
 SKILL_BAR_SIZE = 28
 NORMAL_SKILL_ID_RADIX = 100
@@ -760,7 +761,7 @@ def parse_skill_bars(entries, attacks, missions):
     return bars
 
 
-def skill_bar_arguments(payload):
+def skill_bar_arguments(payload, *, decoded=None):
     """Decode a single assignment or a full-layout request.
 
     Quick Config uses the empty skill ID with the full-layout flag. The
@@ -769,47 +770,37 @@ def skill_bar_arguments(payload):
 
     Args:
         payload: Protobuf body of the panel request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The requested slot, skill ID and full-layout flag, or None if malformed.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) != len(values) or 1 not in values or 2 not in values:
+    values = single_values(ASSIGN_SKILL_BAR, payload, decoded=decoded)
+    if not values or not {1, 2} <= values.keys() <= {1, 2, 3}:
         return None
     slot, skill, change_all = values[1], values[2], values.get(3, 0)
-    if change_all == 0 or (change_all == 1 and skill == 2**64 - 1 and slot in (0, 2**64 - 1)):
+    if (not change_all and skill >= 0 and slot >= 0) or (change_all and skill == -1 and slot in (0, -1)):
         return slot, skill, bool(change_all)
 
 
-def recovery_type(payload):
+def recovery_type(payload, *, decoded=None):
     """Read an ordinary practice revival with an absent or false impact flag.
 
     Args:
         payload: Encoded recovery request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The recovery type, or None for unsupported modes or invalid fields.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == len(values) and values.get(1) in (0, 2, 5) and values.get(2, 0) == 0:
+    values = single_values(PRACTICE_RECOVERY_REQUEST, payload, decoded=decoded)
+    if values and values.keys() <= {1, 2} and values.get(1) in (0, 2, 5) and not values.get(2):
         return values[1]
 
 
-def practice_skill_upgrade_argument(payload):
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == len(values) == 2 and values.get(2) == 0 and positive_item_integer(values.get(1)):
+def practice_skill_upgrade_argument(payload, *, decoded=None):
+    values = single_values(PRACTICE_SKILL_UPGRADE, payload, decoded=decoded)
+    if values and values.keys() == {1, 2} and values[2] == 0 and positive_item_integer(values[1]):
         return values[1]
 
 
@@ -973,44 +964,38 @@ def skill_bar_message(slots, active_ids):
         The encoded panel payload, including unchanged basic and empty positions.
     """
     outward_ids = {canonical: active for active, canonical in active_ids.items()}
-    return b"".join(integer(1, outward_ids.get(skill, skill)) for skill in slots)
+    return command_type(SYNC_SKILL_BAR)(f1=[outward_ids.get(skill, skill) for skill in slots]).SerializeToString()
 
 
-def attack_arguments(payload):
-    try:
-        fields = list(scalar_fields(payload, wire_types=ATTACK_FIELDS))
-    except (IndexError, ValueError):
+def attack_arguments(values):
+    if not values or not values.keys() <= ATTACK_FIELDS:
         return None
-    values = dict(fields)
     skill_id, target_id = values.get(1), values.get(2)
-    if len(fields) == len(values) and all(map(positive_item_integer, (skill_id, target_id))):
+    if all(map(positive_item_integer, (skill_id, target_id))):
         return skill_id, target_id
     return None
 
 
-def target_free_skill_id(payload, *, allow_selected_target=False):
+def target_free_skill_id(values, *, allow_selected_target=False):
     """Read a self-directed action from a native cast.
 
     Some self-directed skills keep the selected actor in the outgoing cast.
     Accept that field only for callers whose action ignores the actor.
 
     Args:
-        payload: Encoded skill request with its native coordinate fields.
+        values: Validated skill request with its native coordinate fields.
         allow_selected_target: Whether a positive selected actor may be present.
 
     Returns:
         The positive skill ID, or None if the cast lacks the native fields.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types=ATTACK_FIELDS))
-    except (IndexError, ValueError):
+    if not values:
         return None
-    values = dict(fields)
-    if len(fields) != len(values):
-        return None
-    if allow_selected_target and 2 in values and not positive_item_integer(values.pop(2)):
-        return None
-    if values.keys() == ATTACK_FIELDS.keys() - {2} and positive_item_integer(values[1]):
+    if allow_selected_target and 2 in values:
+        if not positive_item_integer(values[2]):
+            return None
+        values = {tag: value for tag, value in values.items() if tag != 2}
+    if values.keys() == ATTACK_FIELDS - {2} and positive_item_integer(values[1]):
         return values[1]
     return None
 
@@ -1018,38 +1003,30 @@ def target_free_skill_id(payload, *, allow_selected_target=False):
 BALL_SKILLS = {911901: "shoot_ball", 912001: "protect_ball", 912101: "snatch_ball"}
 
 
-def ball_skill_action(payload):
+def ball_skill_action(values):
     """Match a target-free cast to its authored round action.
 
     Args:
-        payload: Encoded skill request with its native coordinate fields.
+        values: Validated skill request with its native coordinate fields.
 
     Returns:
         The authored round action, or None for any other skill request.
     """
-    return BALL_SKILLS.get(target_free_skill_id(payload))
+    return BALL_SKILLS.get(target_free_skill_id(values))
 
 
 def known_skill_message(skill_id, index, level=1):
-    return (
-        integer(1, skill_id)
-        + integer(2, index)
-        + integer(7, level)
-        + integer(8, 0)
-        + integer(11, level)
-        + integer(12, 1)
-        + integer(13, 1)
-    )
+    return command_type(SYNC_SKILLS)(
+        f1=[skill_id], f2=[index], f7=[level], f8=[0], f11=[level], f12=[True], f13=[True]
+    ).SerializeToString()
 
 
 def skill_result_message(skill_id, role_id, target_id, direction, position):
-    return (
-        integer(1, skill_id)
-        + integer(2, role_id)
-        + integer(3, target_id)
-        + b"".join(real(field, value) for field, value in enumerate((*direction, *position), 4))
-        + integer(10, 0)
-    )
+    dx, dy, dz = direction
+    x, y, z = position
+    return command_type(USE_SKILL_RESULT)(
+        f1=skill_id, f2=role_id, f3=target_id, f4=dx, f5=dy, f6=dz, f7=x, f8=y, f9=z, f10=False
+    ).SerializeToString()
 
 
 def load_target_health(database, role_id, scene):

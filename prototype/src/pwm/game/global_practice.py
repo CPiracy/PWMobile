@@ -10,7 +10,7 @@ from sqlite3 import IntegrityError
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_missions import MAX_MISSION_ID, mission_is_turned_in
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 UPGRADE_REQUEST = 11710
 UPGRADE_RESPONSE = 10377
@@ -302,9 +302,8 @@ class Breakthrough:
         """
         success_rate = (100 if self.pill_id is None else charge) if learned and not completed else 0
         break_level = (2 if completed else int(learned)) if self.native else int(completed)
-        return blob(
-            1, integer(1, self.stage) + integer(2, learned) + integer(3, break_level) + integer(4, success_rate)
-        )
+        stage = {"f1": self.stage, "f2": bool(learned), "f3": break_level, "f4": success_rate}
+        return command_type(BREAKTHROUGH_UPDATE)(f1=[stage]).SerializeToString()
 
     def result_payload(self, node_id):
         """Encode a successful ordinary breakthrough result.
@@ -314,7 +313,7 @@ class Breakthrough:
         Returns:
             The protobuf result for the ordinary breakthrough operation.
         """
-        return integer(1, self.stage) + integer(2, 2) + integer(3, 0) + integer(4, node_id)
+        return command_type(BREAKTHROUGH_RESULT)(f1=self.stage, f2=2, f3=0, f4=node_id).SerializeToString()
 
     def charge_with_pill(self, database, role, count=1):
         """Add charge in the same transaction that consumes backpack pills.
@@ -569,7 +568,7 @@ class Practice:
         Returns:
             The protobuf body shared by the purchase response and entry snapshot.
         """
-        return integer(1, self.node_id) + integer(2, rank)
+        return command_type(UPGRADE_RESPONSE)(f1=self.node_id, f2=rank).SerializeToString()
 
     def purchase(self, database, role, starting_silver):
         """Buy the rank within the caller's immediate transaction.
@@ -758,7 +757,9 @@ def cleared_scene_snapshot(scene_ids):
     Returns:
         A list of scene IDs and their completed states in wire format.
     """
-    return b"".join(blob(1, integer(1, scene) + integer(2, XIU_ZHEN_COPY_SCENE_HAS_PASS)) for scene in scene_ids)
+    return command_type(XIU_ZHEN_COPY_SCENE_SYNC)(
+        f1=[{"f1": scene, "f2": XIU_ZHEN_COPY_SCENE_HAS_PASS} for scene in scene_ids]
+    ).SerializeToString()
 
 
 def learned_nodes(database, role_id):
@@ -766,17 +767,18 @@ def learned_nodes(database, role_id):
     return dict(database.execute("SELECT node_id, rank FROM global_practice_ranks WHERE character_id = ?", (role_id,)))
 
 
-def upgrade_node(payload):
+def upgrade_node(payload, *, decoded=None):
     """Decode a single positive Practice node ID.
 
     Args:
         payload: Protobuf body of the upgrade request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The requested node ID, or None if the body is malformed.
     """
-    try:
-        ((_, node_id),) = scalar_fields(payload, wire_types={1: 0})
-    except (IndexError, ValueError):
+    fields = single_values(UPGRADE_REQUEST, payload, decoded=decoded)
+    if not fields or fields.keys() != {1}:
         return None
+    node_id = fields[1]
     return node_id if positive_item_integer(node_id) else None

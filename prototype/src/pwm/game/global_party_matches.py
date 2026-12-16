@@ -92,8 +92,7 @@ class PartyMatches:
         with ExitStack() as locks:
             for peer in sorted(handlers, key=lambda value: value.account.id):
                 locks.enter_context(peer.account.lock)
-            with server.team_lock, closing(server.world.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
+            with server.team_lock, server.world.transaction(write=True) as database:
                 if monotonic() >= first.deadline:
                     return False
                 current = server.team_peers()

@@ -7,7 +7,17 @@ import test_global_game as fixture
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.db.roles import list_roles
-from pwm.game.global_game import ROLE_COLUMNS, GlobalGameServer, Scene
+from pwm.game.global_game import GlobalGameServer, Scene
+
+ROLE_COLUMNS = """
+SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance,
+       g.ground_profile, g.scene_class, g.scene_instance, g.skill_soul, g.divinity,
+       COALESCE(s.level, 1) AS level, s.hp, s.max_hp, s.mp, s.max_mp, s.experience,
+       s.strength, s.dexterity, s.vitality, s.magic, s.luck
+FROM characters c JOIN global_roles g ON c.id = g.character_id
+LEFT JOIN global_role_stats s ON c.id = s.character_id
+WHERE c.account_id = ?
+"""
 
 
 @pytest.mark.parametrize("stats", [None, fixture.LAB_STARTING_STATS])

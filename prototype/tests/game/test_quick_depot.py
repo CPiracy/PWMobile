@@ -2,12 +2,15 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from protocol.examples import example_body
 
+from pwm.db.accounts import Accounts
+from pwm.db.transaction import transaction
 from pwm.game.global_depot import (
     DEPOT_FLAGS_SCHEMA,
     DEPOT_SCHEMA,
@@ -152,7 +155,7 @@ class QuickDepotTest(unittest.TestCase):
             depot=DepotProfile(
                 2, self.depot.storable_items, {3419: 2}, self.depot.group_levels, self.depot.item_groups
             ),
-            world=SimpleNamespace(connect=connect),
+            world=SimpleNamespace(connect=connect, transaction=partial(transaction, Accounts(self.path).engine)),
             bag=self.bag,
             kitbag_items={5000},
             auto_probe_role_id=None,
@@ -167,9 +170,7 @@ class QuickDepotTest(unittest.TestCase):
         handler.reply = Mock()
         handler.publish_bag_slots = Mock()
         handler.publish_depot_slot = Mock()
-        role_query = "SELECT 10 AS level FROM (SELECT character_id AS id FROM global_roles) c WHERE ? = 'local'"
-
-        with patch("pwm.game.global_game.ROLE_COLUMNS", role_query):
+        with patch("pwm.game.global_game.owned_role", return_value={"level": 10}):
             depot = handler.server.depot
             for unavailable in (None, DepotProfile(2, self.depot.storable_items, {})):
                 handler.server.depot = unavailable

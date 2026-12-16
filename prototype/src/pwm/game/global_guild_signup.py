@@ -181,13 +181,12 @@ def admit(server, poll):
         for peer in sorted(handlers, key=lambda member: member.account.id):
             locks.enter_context(peer.account.lock)
         try:
-            with server.team_lock, closing(server.world.connect()) as database, database:
+            with server.team_lock, server.world.transaction(write=True) as database:
                 if server.guild_signups.get(poll.team) is not poll:
                     return
                 del server.guild_signups[poll.team]
                 if destination is None or destination.exit_to != poll.players[0].scene.class_id:
                     return
-                database.execute("BEGIN IMMEDIATE")
                 leader = handlers[0].role_id
                 party = local_party.party_for(database, leader)
                 if (

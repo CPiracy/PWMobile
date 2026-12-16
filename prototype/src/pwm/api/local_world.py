@@ -14,6 +14,7 @@ from time import monotonic, time
 
 from pwm.config.models import Settings
 from pwm.db.accounts import Accounts
+from pwm.db.transaction import transaction
 from pwm.game import global_auction, global_battle_standings, global_world_time
 from pwm.game import local_campaign as campaign
 from pwm.game import local_friends as friends
@@ -1952,7 +1953,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             raise ValueError("Use a SQLite file instead of :memory: across multiple connections")
         super().__init__(("127.0.0.1", port), WorldHandler)
         try:
-            self.account_store = Accounts(self.state)
+            self.account_store = Accounts(self.state, creator=lambda: self.connect())
             self.account_store.upgrade()
             registered = self.account_store.identifiers()
             with closing(self.connect()) as database:
@@ -2175,7 +2176,12 @@ class LocalWorldServer(ThreadingHTTPServer):
                 if account.character_id is not None and now < account.deadline
             }
 
+    def transaction(self, *, write=False):
+        """Keep all reads and writes of one world action on the same connection."""
+        return transaction(self.account_store.engine, write=write)
+
     def connect(self):
+        """Provide a single SQLite connection to the world engine or maintenance tools."""
         database = sqlite3.connect(self.state, timeout=1, isolation_level=None)
         database.row_factory = sqlite3.Row
         database.execute("PRAGMA foreign_keys=ON")

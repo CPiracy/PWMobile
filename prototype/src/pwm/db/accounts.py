@@ -87,10 +87,11 @@ def _validate_schema(connection):
 class Accounts:
     """Open a fresh SQLite connection per operation and release it on exit."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, creator=None):
         """Configure a file-backed SQLite engine without opening the database."""
         url = URL.create("sqlite", database=str(path))
-        self.engine = create_engine(url, poolclass=NullPool, connect_args={"timeout": 1})
+        options = {"creator": creator} if creator is not None else {}
+        self.engine = create_engine(url, poolclass=NullPool, connect_args={"timeout": 1}, **options)
         event.listen(self.engine, "connect", _foreign_keys)
         event.listen(self.engine, "handle_error", _storage_error)
 

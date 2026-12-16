@@ -262,7 +262,13 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
         for item, amount in zip(box.choices, box.quantities, strict=True):
             yield {"name": f"Box {box.item_id}", "item_id": item, "requires": [box.item_id],
                    "available": amount <= bag.slots * bag.items[item].max_stack}
-    exclusions = {key: set(m.copy_scene.excluded_missions) for key, m in missions.items() if m.copy_scene}
+    exclusions = {}
+    for key, mission in missions.items():
+        blocked = set(mission.excluded_missions)
+        if mission.copy_scene:
+            blocked.update(mission.copy_scene.excluded_missions)
+        if blocked:
+            exclusions[key] = blocked
     tracked = {other for others in exclusions.values() for other in others}
     conflicts = {key: {other for other in others if key in exclusions.get(other, ())}
                  for key, others in exclusions.items()}
@@ -280,10 +286,11 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
         if mission.prerequisites:
             paths = {state: path for key in mission.prerequisites for state, path in histories.get(key, {}).items()}
         name = f"Mission {mission.mission_id}"
-        if copy and copy.excluded_missions and paths:
-            paths = {state: path for state, path in paths.items() if state[0].isdisjoint(copy.excluded_missions)}
+        blocked = exclusions.get(mission.mission_id)
+        if blocked and paths:
+            paths = {state: path for state, path in paths.items() if state[0].isdisjoint(blocked)}
             if not paths:
-                name += f" (all prerequisite paths conflict with {copy.excluded_missions})"
+                name += f" (all prerequisite paths conflict with {tuple(sorted(blocked))})"
         available = (bool(paths) and mission.mission_id in manifest.get("available_missions", [])
                      and (not mission.start_professions or role["profession"] in mission.start_professions)
                      and (not mission.client_accept or mission.client_accept.admits(role))

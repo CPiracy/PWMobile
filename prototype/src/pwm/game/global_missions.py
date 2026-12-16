@@ -261,6 +261,7 @@ class MissionProfile:
     turn_in_on_interaction: bool = False
     enter_scene_on_turn_in: int | None = None
     prerequisite_any_of: tuple[int, ...] = ()
+    excluded_missions: tuple[int, ...] = ()
 
     @property
     def prerequisites(self):
@@ -279,10 +280,31 @@ class MissionProfile:
         unused = blob(3, integer(1, 0) + integer(2, 0) * 5)
         return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
 
+    def exclusions_clear(self, database, role_id):
+        """Check whether the role has any active or completed excluded missions.
+
+        Args:
+            database: Connection holding the current mission state.
+            role_id: Character whose quest eligibility is being checked.
+
+        Returns:
+            Whether every excluded mission is absent from the role's history.
+        """
+        return not any(mission_stage(database, role_id, key) is not None for key in self.excluded_missions)
+
     def prerequisite_met(self, database, role_id):
+        """Check the positive prerequisites and mission exclusions.
+
+        Args:
+            database: Connection holding the current mission state.
+            role_id: Character whose quest eligibility is being checked.
+
+        Returns:
+            Whether a required precursor is turned in and all exclusions are clear.
+        """
         prerequisites = self.prerequisites
-        return not prerequisites or any(
-            mission_is_turned_in(database, role_id, mission_id) for mission_id in prerequisites
+        return self.exclusions_clear(database, role_id) and (
+            not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
         )
 
     def accept(self, database, role_id, *, now=None):
@@ -597,6 +619,7 @@ def parse_mission(profile, previous_mission_id):
         "silver",
         "prerequisite_id",
         "prerequisite_any_of",
+        "excluded_missions",
         "auto_accept_next",
         "start_professions",
         "title_id",
@@ -624,6 +647,14 @@ def parse_mission(profile, previous_mission_id):
     if prerequisite_id is not None and (type(prerequisite_id) is not int or not 1 <= prerequisite_id <= MAX_MISSION_ID):
         raise ValueError("Invalid mission prerequisite ID")
     prerequisites = (prerequisite_id,) if prerequisite_id is not None else tuple(alternatives)
+    excluded_missions = profile.get("excluded_missions", [])
+    if (
+        not isinstance(excluded_missions, list)
+        or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in excluded_missions)
+        or len(excluded_missions) != len(set(excluded_missions))
+        or any(value == mission_id or value in prerequisites for value in excluded_missions)
+    ):
+        raise ValueError("Invalid excluded mission IDs")
     can_abandon = profile.get("can_abandon", False)
     if type(can_abandon) is not bool:
         raise ValueError("Mission can_abandon must be a boolean")
@@ -843,4 +874,5 @@ def parse_mission(profile, previous_mission_id):
         turn_in_on_interaction=turn_in_on_interaction,
         enter_scene_on_turn_in=arrival_scene,
         prerequisite_any_of=tuple(alternatives),
+        excluded_missions=tuple(excluded_missions),
     )

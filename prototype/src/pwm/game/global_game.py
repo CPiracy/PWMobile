@@ -3632,12 +3632,16 @@ class GameHandler(BaseRequestHandler):
         request_league_guild_info = (
             message == global_guild_training.REQUEST_GUILD_INFO and self.server.league_ranking_ui
         )
-        request_guild_training = self.server.guild_training is not None and message in (
+        training_message = message in (
             global_guild_training.SET_GUILD_ADDITION,
             global_guild_training.LEVEL_UP,
             global_guild_training.REQUEST_GUILD_INFO,
         )
-        if request_alliance_info or request_league_guild_info or request_guild_training:
+        if (
+            request_alliance_info
+            or request_league_guild_info
+            or (training_message and self.server.guild_training is not None)
+        ):
             if (
                 self.scene_acknowledged
                 and not self.role_selection_pending

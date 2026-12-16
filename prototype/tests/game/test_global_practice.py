@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_global_game as fixture
-
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import BagItem, BagProfile, load_bag
 from pwm.game.global_practice import Breakthrough, ensure_practice_schema, node_rank, parse_nodes
@@ -565,6 +564,125 @@ class GlobalPracticeTest(unittest.TestCase):
                     self.assertIsNone(
                         db.execute("SELECT 1 FROM global_wallet WHERE character_id=?", (role,)).fetchone()
                     )
+
+    def test_native_first_breakthrough_opens_charges_and_restores_its_result(self):
+        """Exercise Open, Charge Power and Promote with their separate packets."""
+        stage = integer(1, 19)
+        charge = stage + integer(2, 0)
+        previous = PROFILE | {
+            "node_id": NODE - 1,
+            "breakthrough": {"stage": 17, "pill_id": 2075, "required_mission": 4212, "native": True},
+        }
+        oneness = PROFILE | {
+            "breakthrough": {
+                "stage": 19,
+                "pill_id": 2075,
+                "required_mission": 4212,
+                "native": True,
+                "previous_stage": 17,
+            },
+        }
+        quest = {
+            "mission_id": 4212,
+            "scene_class": 11,
+            "npc": {"data_id": 123, "position": list(fixture.SPAWN), "radius": 2},
+            "action": {"complete_on_accept": True},
+            "unlock_function": 130,
+            "unlock_function_min_level": 179,
+        }
+        bag = {"slots": 2, "items": {"2075": {"max_stack": 10, "bound": True}}}
+        serve = partial(
+            self.serve,
+            game_factory=partial(GlobalGameServer, practice=[previous, oneness]),
+            bag=bag,
+            quest=quest,
+            starting_stats=STATS,
+        )
+
+        def state(opened, level, chance):
+            """Encode the expected Open flag, breakthrough level and chance."""
+            return blob(1, stage + integer(2, opened) + integer(3, level) + integer(4, chance))
+
+        previous_state = blob(1, integer(1, 17) + integer(2, 1) + integer(3, 2) + integer(4, 0))
+
+        def setup_role(game, database):
+            """Prepare the branch after the ordinary rank and the feature quest."""
+            role = game.create_role("local", "NativeBreak", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, 2075, 2))
+            with database:
+                database.execute("UPDATE global_role_stats SET level=179 WHERE character_id=?", (role,))
+                database.executemany(
+                    "INSERT INTO global_practice_ranks (character_id, node_id) VALUES (?, ?)",
+                    ((role, NODE - 1), (role, NODE)),
+                )
+                database.execute("INSERT INTO global_practice_breakthroughs VALUES (?, ?, 17)", (role, NODE - 1))
+                database.execute(
+                    "INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 4212, 3)", (role,)
+                )
+            return role
+
+        for expected in (state(0, 0, 0), state(1, 1, 0), state(1, 2, 0)):
+            with (
+                serve() as (web, game),
+                closing(web.connect()) as db,
+                self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+            ):
+                if expected == state(0, 0, 0):
+                    role = setup_role(game, db)
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(dict(self.replies(client))[10698], previous_state + expected)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10433])), {1: 130, 2: 1})
+                if expected == state(0, 0, 0):
+                    with db:
+                        db.execute(
+                            "UPDATE global_missions SET stage=2 WHERE character_id=? AND mission_id=4212", (role,)
+                        )
+                    client.send(12018, stage)
+                    self.assertEqual(self.replies(client), [])
+                    with db:
+                        db.execute(
+                            "UPDATE global_missions SET stage=3 WHERE character_id=? AND mission_id=4212", (role,)
+                        )
+                        db.execute(
+                            "DELETE FROM global_practice_breakthroughs WHERE character_id=? AND stage=17", (role,)
+                        )
+                    client.send(12018, stage)
+                    self.assertEqual(self.replies(client), [])
+                    with db:
+                        db.execute("INSERT INTO global_practice_breakthroughs VALUES (?, ?, 17)", (role, NODE - 1))
+                    client.send(10508, charge)
+                    self.assertEqual(self.replies(client), [])
+                    client.send(12018, stage)
+                    self.assertEqual(dict(self.replies(client))[10481], state(1, 1, 0))
+                    self.assertEqual(load_bag(db, role)[0].quantity, 2)
+                elif expected == state(1, 1, 0):
+                    use = integer(1, 0) + integer(2, load_bag(db, role)[0].guid) + integer(3, 1)
+                    client.send(10894, use)
+                    self.assertEqual(self.replies(client), [])
+                    with db:
+                        db.execute(
+                            "CREATE TRIGGER reject_native_charge BEFORE UPDATE ON global_bag "
+                            "BEGIN SELECT RAISE(IGNORE); END"
+                        )
+                    client.send(10508, charge)
+                    self.assertEqual(self.replies(client), [])
+                    self.assertEqual(load_bag(db, role)[0].quantity, 2)
+                    with db:
+                        db.execute("DROP TRIGGER reject_native_charge")
+                    client.send(10508, stage + integer(2, 99))
+                    packets = dict(self.replies(client))
+                    self.assertEqual(packets[10481], state(1, 1, 100))
+                    self.assertEqual(dict(scalar_fields(packets[12955])), {1: 19, 2: 1, 3: 0})
+                    client.send(10393, stage)
+                    packets = dict(self.replies(client))
+                    self.assertEqual(packets[10481], state(1, 2, 0))
+                    self.assertEqual(dict(scalar_fields(packets[12955])), {1: 19, 2: 2, 3: 0, 4: NODE})
+                else:
+                    client.send(10393, stage)
+                    self.assertEqual(self.replies(client), [])
+                    self.assertEqual(load_bag(db, role)[0].quantity, 1)
 
     def test_pill_breakthrough_selects_a_configured_node_and_opens_next_stage(self):
         """Keep ordered stage completion and its selected node across entry."""

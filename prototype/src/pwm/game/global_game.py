@@ -3807,6 +3807,10 @@ class GameHandler(BaseRequestHandler):
             if self.scene_acknowledged and not self.role_selection_pending and self.server.practice_breakthroughs:
                 self.break_practice(transform(body, self.nonce))
             return
+        if message in (global_practice.BREAKTHROUGH_OPEN, global_practice.BREAKTHROUGH_CHARGE):
+            if self.scene_acknowledged and not self.role_selection_pending and self.server.practice_breakthroughs:
+                self.prepare_practice_breakthrough(message, transform(body, self.nonce))
+            return
         if (
             message in (global_meridians.ACTIVATE, global_meridians.MANUAL_OPERATION)
             and self.server.meridians is not None
@@ -8081,6 +8085,68 @@ class GameHandler(BaseRequestHandler):
         self.sync_attributes(role)
         if update:
             self.reply(global_practice.BREAKTHROUGH_UPDATE, update)
+
+    def prepare_practice_breakthrough(self, message, payload):
+        """Apply the client's explicit Open or Charge Power to a native stage.
+
+        Args:
+            message: Native opening or charge command.
+            payload: Cultivation stage and, for charging, optional batch count.
+        """
+        opening = message == global_practice.BREAKTHROUGH_OPEN
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0} if opening else {1: 0, 2: 0}))
+        except (IndexError, ValueError):
+            return
+        arguments = dict(fields)
+        stage = arguments.get(1)
+        count = arguments.get(2, 0)
+        if stage is None or len(arguments) != len(fields) or not 0 <= count <= 2**31 - 1:
+            return
+        rule = self.server.practice_breakthroughs.get(stage)
+        if rule is None or not rule.native:
+            return
+        slots = {}
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or not rule.eligible(database, role):
+                    return
+                if opening:
+                    database.execute(
+                        "INSERT OR IGNORE INTO global_practice_open_breakthroughs VALUES (?, ?)", (self.role_id, stage)
+                    )
+                    if not rule.opened(database, self.role_id):
+                        raise sqlite3.IntegrityError("Could not open Practice breakthrough")
+                    update = rule.state_payload(
+                        learned=True, completed=False, charge=rule.charge(database, self.role_id)
+                    )
+                else:
+                    if not rule.opened(database, self.role_id):
+                        return
+                    remaining = 100 - rule.charge(database, self.role_id)
+                    needed = (remaining + rule.chance_per_pill - 1) // rule.chance_per_pill
+                    available = sum(
+                        stack.quantity
+                        for stack in load_bag(database, self.role_id).values()
+                        if stack.item_id == rule.pill_id
+                    )
+                    quantity = min(count or 1, needed, available)
+                    if not quantity:
+                        return
+                    slots = spend_material(database, self.role_id, rule.pill_id, quantity)
+                    update = rule.charge_with_pill(database, role, quantity)
+                    if not slots or update is None:
+                        raise sqlite3.IntegrityError("Could not save Practice charge and pill spend")
+        except sqlite3.Error:
+            record("game_practice_breakthrough_write_rejected", role_id=self.role_id)
+            return
+        if slots:
+            self.publish_bag_slots(slots)
+        self.reply(global_practice.BREAKTHROUGH_UPDATE, update)
+        if not opening:
+            self.reply(global_practice.BREAKTHROUGH_RESULT, integer(1, stage) + integer(2, 1) + integer(3, 0))
 
     def break_practice(self, payload):
         """Complete an eligible Practice stage and publish the chosen node.
@@ -13188,6 +13254,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(global_practice.BREAKTHROUGH_SCHEMA)
                     if self.practice_pills:
                         database.execute(global_practice.CHARGE_SCHEMA)
+                    if any(rule.native for rule in self.practice_breakthroughs.values()):
+                        database.execute(global_practice.OPEN_BREAKTHROUGH_SCHEMA)
             if self.test_bid_credits is not None:
                 local_auction_bid.initialize(database)
             if self.vouchers is not None:
@@ -18248,6 +18316,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             slot, stack, item = prepared
             if rule := self.practice_pills.get(stack.item_id):
+                if rule.native:
+                    return None
                 try:
                     update = rule.charge_with_pill(database, role)
                     if update is None:

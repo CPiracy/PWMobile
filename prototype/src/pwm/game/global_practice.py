@@ -17,6 +17,8 @@ UPGRADE_RESPONSE = 10377
 SYNC_PRACTICE = 11515
 XIU_ZHEN_LEVEL_FIELD = 43
 BREAKTHROUGH_REQUEST = 10393
+BREAKTHROUGH_OPEN = 12018
+BREAKTHROUGH_CHARGE = 10508
 BREAKTHROUGH_UPDATE = 10481
 BREAKTHROUGH_SYNC = 10698
 BREAKTHROUGH_RESULT = 12955
@@ -49,6 +51,13 @@ BREAKTHROUGH_SCHEMA = """
         PRIMARY KEY (character_id, node_id, stage),
         FOREIGN KEY (character_id, node_id) REFERENCES global_practice_ranks (character_id, node_id)
             ON DELETE CASCADE
+    )
+"""
+OPEN_BREAKTHROUGH_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_open_breakthroughs (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        stage INTEGER NOT NULL,
+        PRIMARY KEY (character_id, stage)
     )
 """
 
@@ -85,6 +94,8 @@ class Breakthrough:
     pill_id: int | None = None
     chance_per_pill: int = 100
     required_mission: int | None = None
+    native: bool = False
+    previous_stage: int | None = None
     candidate_node_ids: tuple[int, ...] = ()
     node_id: int = 0
     min_level: int = 0
@@ -123,8 +134,25 @@ class Breakthrough:
         if "pill_id" in options:
             chance = options.get("chance_per_pill", 100)
             mission = options.get("required_mission")
+            previous = options.get("previous_stage")
             if (
-                options.keys() - {"stage", "luck_bonus", "pill_id", "chance_per_pill", "required_mission"}
+                options.keys()
+                - {
+                    "stage",
+                    "luck_bonus",
+                    "pill_id",
+                    "chance_per_pill",
+                    "required_mission",
+                    "native",
+                    "previous_stage",
+                }
+                or type(options.get("native", False)) is not bool
+                or (
+                    "previous_stage" in options
+                    and (
+                        not options.get("native") or not positive_item_integer(previous) or previous >= options["stage"]
+                    )
+                )
                 or ("required_mission" in options and (not positive_item_integer(mission) or mission > MAX_MISSION_ID))
                 or not positive_item_integer(options["pill_id"])
                 or type(chance) is not int
@@ -155,6 +183,15 @@ class Breakthrough:
         Returns:
             Whether the rank and stage prerequisites are met.
         """
+        if (
+            self.previous_stage is not None
+            and database.execute(
+                "SELECT 1 FROM global_practice_breakthroughs WHERE character_id=? AND stage=?",
+                (role_id, self.previous_stage),
+            ).fetchone()
+            is None
+        ):
+            return False
         return (
             self.required_nodes <= ranks.keys() and all(ranks[node] >= rank for node, rank in self.required_ranks)
         ) and (self.previous is None or self.previous.completed(database, role_id))
@@ -181,6 +218,16 @@ class Breakthrough:
         """Check the level and optional turn-in independently of the ordinary rank."""
         return role["level"] >= PILL_MIN_LEVEL and (
             self.required_mission is None or mission_is_turned_in(database, role["id"], self.required_mission)
+        )
+
+    def opened(self, database, role_id):
+        """Return whether the role has opened this stage through the client."""
+        return (
+            database.execute(
+                "SELECT 1 FROM global_practice_open_breakthroughs WHERE character_id=? AND stage=?",
+                (role_id, self.stage),
+            ).fetchone()
+            is not None
         )
 
     def charge(self, database, role_id):
@@ -235,7 +282,8 @@ class Breakthrough:
         """
         completed = self.completed(database, role_id)
         return self.state_payload(
-            learned=completed or self.unlocked(database, role_id, ranks),
+            learned=completed
+            or (self.opened(database, role_id) if self.native else self.unlocked(database, role_id, ranks)),
             completed=completed,
             charge=self.charge(database, role_id),
         )
@@ -244,14 +292,17 @@ class Breakthrough:
         """Encode one breakthrough row for the full snapshot or update.
 
         Args:
-            learned: Whether the character has the ordinary Practice rank.
+            learned: Whether the native stage is open or the legacy rank condition is met.
             completed: Whether the character has completed this breakthrough.
             charge: Saved percentage points for a pill-funded attempt.
         Returns:
             The protobuf list containing the stage's breakthrough state.
         """
         success_rate = (100 if self.pill_id is None else charge) if learned and not completed else 0
-        return blob(1, integer(1, self.stage) + integer(2, learned) + integer(3, completed) + integer(4, success_rate))
+        break_level = (2 if completed else int(learned)) if self.native else int(completed)
+        return blob(
+            1, integer(1, self.stage) + integer(2, learned) + integer(3, break_level) + integer(4, success_rate)
+        )
 
     def result_payload(self, node_id):
         """Encode a successful ordinary breakthrough result.
@@ -263,12 +314,13 @@ class Breakthrough:
         """
         return integer(1, self.stage) + integer(2, 2) + integer(3, 0) + integer(4, node_id)
 
-    def charge_with_pill(self, database, role):
-        """Add one pill in the same transaction that consumes its backpack stack.
+    def charge_with_pill(self, database, role, count=1):
+        """Add charge in the same transaction that consumes backpack pills.
 
         Args:
             database: Connection holding the game database write transaction.
             role: Authenticated character read in the current transaction.
+            count: Number of pills to charge with.
         Returns:
             The encoded stage update, or None when no charge was added.
         Raises:
@@ -280,7 +332,7 @@ class Breakthrough:
         current = self.charge(database, role_id)
         if current == 100:
             return None
-        chance = min(100, current + self.chance_per_pill)
+        chance = min(100, current + count * self.chance_per_pill)
         saved = database.execute(
             """
             INSERT INTO global_practice_charges (character_id, node_id, stage, chance) VALUES (?, ?, ?, ?)
@@ -305,7 +357,7 @@ class Breakthrough:
         Raises:
             IntegrityError: A charge, wallet or breakthrough write was rejected.
         """
-        if not self.eligible(database, role):
+        if not self.eligible(database, role) or (self.native and not self.opened(database, role["id"])):
             return None
         role_id = role["id"]
         remaining = None
@@ -578,7 +630,11 @@ class Practice:
 
 
 def pill_rules(rules, items, reserved):
-    """Reject ambiguous pill routing and backpack items with another use effect."""
+    """Reserve pills without ambiguous backpack use or another item effect.
+
+    Native stage requests carry the destination stage, so those profiles may
+    share a pill. Backpack use only needs to recognize the item in that case.
+    """
     pills = {}
     for rule in rules:
         pill = rule.pill_id
@@ -587,7 +643,7 @@ def pill_rules(rules, items, reserved):
         item = items.get(pill)
         if (
             item is None
-            or pill in pills
+            or (pill in pills and not (rule.native and pills[pill].native))
             or pill in reserved
             or item.wallet_credit is not None
             or item.restore_resource is not None
@@ -634,6 +690,13 @@ def parse_nodes(config):
         raise ValueError("Missing Practice node or prerequisite")
     if any(not rule.required_nodes <= nodes.keys() for node in nodes.values() for rule in node.breakthroughs):
         raise ValueError("Missing Practice breakthrough candidate")
+    native_stages = {rule.stage for node in nodes.values() for rule in node.breakthroughs if rule.native}
+    if any(
+        rule.previous_stage is not None and rule.previous_stage not in native_stages
+        for node in nodes.values()
+        for rule in node.breakthroughs
+    ):
+        raise ValueError("Missing previous native Practice breakthrough stage")
     for node in nodes.values():
         if node.prerequisite_id is not None and node.prerequisite_rank > nodes[node.prerequisite_id].max_rank:
             raise ValueError("Unreachable Practice prerequisite rank")

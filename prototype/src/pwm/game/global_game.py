@@ -89,11 +89,8 @@ from pwm.game.global_activeness import (
 )
 from pwm.game.global_airbus import (
     AIRBUS_DATA,
-    AIRBUS_INDEX_FIELD,
-    AIRBUS_LINE_FIELD,
     BEGIN_AIRBUS,
     REQUEST_SEAMLESS_SCENE,
-    SERVER_SEAMLESS_FIELD,
     AirBusRide,
     airbus_message,
     airbus_progress,
@@ -487,7 +484,6 @@ from pwm.game.global_mount_skins import (
     fashion_sync,
     load_mount_skins,
     mark_owned_mount,
-    mount_appearance,
     mount_collected,
     mount_data,
     riding_mount_id,
@@ -879,7 +875,6 @@ DEFAULT_FACE_VISUAL = 71
 PROFESSION_BODY_VISUAL = -1
 NO_WEAPON_VISUAL = -2
 NO_TRANSFORMATION = -1
-CREATE_PLAYER_AIRCRAFT_FIELD = 47
 NO_TEAM_BIND_PARENT = -1
 SKILL_SOUL_FIELD = 15
 DIVINITY_FIELD = 125
@@ -2186,10 +2181,6 @@ def parse_scene(profile, *, directory=Path(".")):
         raise ValueError("Invalid fields in scene profile") from error
 
 
-def world_position(role, first):
-    return b"".join(real(first + index, role[axis]) for index, axis in enumerate(("x", "y", "z")))
-
-
 def appearance_values(role):
     return (value for (value,) in struct.iter_unpack("<I", role["appearance"]))
 
@@ -2203,28 +2194,31 @@ def visual_ids(role):
 
 def login_roles(roles, *, weapon_visuals=None):
     """Encode a successful GC_LOGIN_RET for the local home world."""
-    body = bytearray(integer(1, 0))
+    login = command_type(LOGIN_RESULT)
+    parts = [login(f1=0).SerializeToString()]
     weapon_visuals = weapon_visuals or {}
     for role in roles:
         hair, face, outfit = visual_ids(role)
-        body.extend(integer(6, role["id"]) + blob(7, role["name"].encode("utf-8")))
-        for field_id, value in (
-            (8, role["profession"]),
-            (9, role["level"]),
-            (10, role["sex"]),
-            (11, hair),
-            (12, face),
-            (13, weapon_visuals.get(role["id"], NO_WEAPON_VISUAL)),
-            (14, outfit),
-            (15, 0),
-        ):
-            body.extend(integer(field_id, value))
-        body.extend(blob(21, b"".join(integer(1, value) for value in appearance_values(role))) + blob(22, b""))
-    body.extend(integer(38, 1))
-    return body
+        entry = login(
+            f6=[role["id"]],
+            f7=[role["name"]],
+            f8=[role["profession"]],
+            f9=[role["level"]],
+            f10=[role["sex"]],
+            f11=[hair],
+            f12=[face],
+            f13=[weapon_visuals.get(role["id"], NO_WEAPON_VISUAL)],
+            f14=[outfit],
+            f15=[0],
+        )
+        entry.f21.add(f1=list(appearance_values(role)))
+        entry.f22.add()
+        parts.append(entry.SerializeToString())
+    parts.append(login(f38=True).SerializeToString())
+    return b"".join(parts)
 
 
-def scene_message(scene, role):
+def scene_message(scene, role, *, seamless=False):
     """Encode a scene assignment with the profile's advertised phase.
 
     Global accepts instance zero in its public world. Publish activation
@@ -2233,21 +2227,26 @@ def scene_message(scene, role):
     Args:
         scene: Scene being assigned to the role.
         role: Saved role with the entry coordinates.
+        seamless: Keep the active airbus transfer across scene boundaries.
 
     Returns:
         The encoded GC_ENTER_SCENE payload.
     """
-    activation = b"".join(integer(4, value) for value in scene.scene_activation)
-    level = b"" if scene.open_dynamic_level is None else integer(11, scene.open_dynamic_level)
-    return (
-        integer(1, scene.class_id)
-        + integer(2, scene.instance)
-        + integer(3, 1)
-        + activation
-        + integer(5, role["id"])
-        + world_position(role, 6)
-        + level
+    assignment = command_type(ENTER_SCENE)(
+        f1=scene.class_id,
+        f2=scene.instance,
+        f3=1,
+        f4=scene.scene_activation,
+        f5=role["id"],
+        f6=role["x"],
+        f7=role["y"],
+        f8=role["z"],
     )
+    if seamless:
+        assignment.f10 = 1
+    if scene.open_dynamic_level is not None:
+        assignment.f11 = scene.open_dynamic_level
+    return assignment.SerializeToString()
 
 
 def friend_info(role, *, online=None):
@@ -2331,6 +2330,9 @@ def player_message(
     mount_skin=None,
     costume_visual=None,
     costume_color=None,
+    airbus_ride=None,
+    clear_aircraft=False,
+    world_id=None,
 ):
     """Encode a role's initial scene object.
 
@@ -2346,6 +2348,9 @@ def player_message(
         mount_skin: Current visible mount skin, if any.
         costume_visual: Authored visual ID of the equipped body costume, if any.
         costume_color: Saved color index of the visible costume, if dyed.
+        airbus_ride: Active transfer with line and stop numbers.
+        clear_aircraft: Explicitly clear any previously visible aircraft.
+        world_id: World of an already visible player, when requested.
 
     Returns:
         The encoded GC_CREATE_PLAYER payload.
@@ -2353,48 +2358,59 @@ def player_message(
     hair, face, body = visual_ids(role)
     if costume_visual is not None:
         body = costume_visual
-    attributes = (
-        integer(1, role["id"])
-        + world_position(role, 3)
-        + blob(7, role["name"].encode("utf-8"))
-        + integer(11, role["level"])
+    team_id = membership["id"] if membership is not None else global_party.NO_TEAM
+    player = command_type(CREATE_PLAYER)(
+        f2=scene.instance,
+        f3=scene.class_id,
+        f4=role["id"],
+        f5=role["profession"],
+        f10=role["sex"],
+        f11=body,
+        f12=weapon_visual,
+        f13=face,
+        f21=NO_TRANSFORMATION,
+        f22=NO_TEAM_BIND_PARENT,
+        f29=hair,
+        f35=team_id,
+        f44=list(appearance_values(role)),
+        f45=NO_TRANSFORMATION,
+        f46=NO_TRANSFORMATION,
+        f52=global_party.NO_ARMY,
     )
+    base = player.f1
+    base.f1 = role["id"]
+    base.f3, base.f4, base.f5 = role["x"], role["y"], role["z"]
+    base.f7 = role["name"]
+    base.f11 = role["level"]
     data_id = scene.player_data_ids.get(f"{role['profession']}:{role['sex']}")
     if data_id is not None:
-        attributes += integer(2, data_id)
+        base.f2 = data_id
     if scene.move_speed is not None:
-        attributes += real(10, scene.move_speed)
-    title = integer(8, title_id) if title_id is not None else b""
-    team_id = membership["id"] if membership is not None else global_party.NO_TEAM
-    army_id = team_id if membership is not None and membership["is_group"] else global_party.NO_ARMY
-    team = integer(22, NO_TEAM_BIND_PARENT) + integer(35, team_id)
+        base.f10 = scene.move_speed
+    if title_id is not None:
+        player.f8 = title_id
     if membership is not None:
-        leader = membership["leader_id"] == role["id"]
-        team += integer(36, leader)
+        player.f36 = membership["leader_id"] == role["id"]
         if membership["is_group"]:
-            team += integer(53, leader)
-    return (
-        blob(1, attributes)
-        + integer(2, scene.instance)
-        + integer(3, scene.class_id)
-        + integer(4, role["id"])
-        + integer(5, role["profession"])
-        + title
-        + integer(10, role["sex"])
-        + integer(11, body)
-        + integer(12, weapon_visual)
-        + integer(13, face)
-        + integer(29, hair)
-        + team
-        + integer(21, NO_TRANSFORMATION)
-        + integer(45, NO_TRANSFORMATION)
-        + integer(46, NO_TRANSFORMATION)
-        + integer(52, army_id)
-        + b"".join(integer(44, value) for value in appearance_values(role))
-        + mount_appearance(mount_skin)
-        + (integer(global_costumes.CREATE_BODY_FASHION_VISUAL, costume_visual) if costume_visual is not None else b"")
-        + (integer(global_costumes.CREATE_BODY_FASHION_COLOR, costume_color) if costume_color is not None else b"")
-    )
+            player.f52 = team_id
+            player.f53 = player.f36
+    if mount_skin is not None:
+        if mount_skin.riding:
+            player.f7 = mount_skin.auto_mount_id
+        player.f58 = mount_skin.fashion_id
+        player.f59 = mount_skin.color_compose
+    if costume_visual is not None:
+        player.f54 = costume_visual
+    if costume_color is not None:
+        player.f55 = costume_color
+    if airbus_ride is not None:
+        player.f71 = airbus_ride.line_id
+        player.f72 = airbus_ride.next_index
+    elif clear_aircraft:
+        player.f47 = -1
+    if world_id is not None:
+        player.f43 = world_id
+    return player.SerializeToString()
 
 
 @dataclass(frozen=True, eq=False)
@@ -2441,7 +2457,8 @@ class ScenePlayer:
             mount_skin=mount_skin,
             costume_visual=costume_visual,
             costume_color=costume_color,
-        ) + integer(43, world_id)
+            world_id=world_id,
+        )
 
 
 def attribute_values(role, fields):
@@ -2455,19 +2472,18 @@ def encode_attributes(values):
 
 
 def npc_message(npc, *, hp=None, max_hp=None, name=None, owner_id=None):
-    attributes = (
-        integer(1, npc.server_id)
-        + integer(2, npc.data_id)
-        + b"".join(real(field, value) for field, value in enumerate(npc.position, 3))
-        + integer(6, npc.force)
-        + integer(11, npc.level)
-    )
+    packet = command_type(CREATE_NPC)()
+    base = packet.f1
+    base.f1, base.f2 = npc.server_id, npc.data_id
+    base.f3, base.f4, base.f5 = npc.position
+    base.f6, base.f11 = npc.force, npc.level
     if name is not None:
-        attributes += blob(7, name.encode())
+        base.f7 = name
     if hp is not None:
-        attributes += integer(12, hp) + integer(15, max_hp)
-    packet = blob(1, attributes)
-    return packet if owner_id is None else packet + integer(14, owner_id)
+        base.f12, base.f15 = hp, max_hp
+    if owner_id is not None:
+        packet.f14 = owner_id
+    return packet.SerializeToString()
 
 
 def live_attributes(role, limits):
@@ -11723,139 +11739,132 @@ class GameHandler(BaseRequestHandler):
                 if current_copy_event(database, role["id"], copy_quest.mission_id) == 0:
                     early_event = copy_quest.copy_scene.events[0].start
         if destination is None:
-            config = integer(OPEN_ZHIBO, 0)
+            options = {OPEN_ZHIBO: 0}
+            extension = b""
             if self.server.mount_spirit_mission:
-                config += integer(spirit.OPEN_FAIRY, 1)
+                options[spirit.OPEN_FAIRY] = 1
             if self.server.eidolon_roster:
-                config += integer(global_eidolons.OPEN_SKILL_FIELD, 1)
+                options[global_eidolons.OPEN_SKILL_FIELD] = 1
             if self.server.sacred_books:
-                config += integer(OPEN_TIANSHU, 1)
+                options[OPEN_TIANSHU] = 1
                 if self.server.sacred_book_first_slot_level is not None:
-                    config += integer(TIANSHU_FIRST_SLOT_LEVEL, self.server.sacred_book_first_slot_level)
+                    options[TIANSHU_FIRST_SLOT_LEVEL] = self.server.sacred_book_first_slot_level
             if self.server.meridians is not None:
-                config += (
-                    integer(global_meridians.OPEN_MANUAL, 1)
-                    + integer(global_meridians.OPEN_MERIDIANS, 1)
-                    + integer(global_meridians.OPEN_MERIDIAN_OPERATION, 1)
-                )
+                options[global_meridians.OPEN_MERIDIAN_OPERATION] = 1
+                options[global_meridians.OPEN_MANUAL] = 1
+                options[global_meridians.OPEN_MERIDIANS] = 1
             if self.server.constellation is not None:
-                config += integer(OPEN_PLANET, 1)
+                options[OPEN_PLANET] = 1
             if (formation := self.server.card_formation) is not None:
-                config += integer(global_card_formation.OPEN_CARD_FIELD, role["id"] == formation.role_id)
+                options[global_card_formation.OPEN_CARD_FIELD] = role["id"] == formation.role_id
             if (starplate := self.server.starplate) is not None:
-                config += integer(OPEN_STARPLATE, 1)
+                options[OPEN_STARPLATE] = 1
                 if (feed := starplate.experience_feed) is not None and feed.weekly_limit is not None:
-                    config += integer(STARPLATE_WEEKLY_FEED_LIMIT, feed.weekly_limit)
+                    options[STARPLATE_WEEKLY_FEED_LIMIT] = feed.weekly_limit
             if self.server.fate_presets:
-                config += integer(global_fate_presets.OPEN_FATE_CHART, 1)
+                options[global_fate_presets.OPEN_FATE_CHART] = 1
             if self.server.native_fate_operations:
-                config += integer(global_fate_charms.OPEN_FATE_OPERATIONS, 1)
+                options[global_fate_charms.OPEN_FATE_OPERATIONS] = 1
             if self.server.new_server_gift:
-                config += integer(gifts.OPEN_COMMON_LOGIN_REWARDS, 1)
+                options[gifts.OPEN_COMMON_LOGIN_REWARDS] = 1
             if self.server.daily_sign_in:
-                config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
+                options[global_daily_sign_in.OPEN_DAILY_SIGN_IN] = 1
             if self.server.weekly_recharge is not None:
-                config += integer(lab_test_recharges.OPEN_WEEKLY_REWARD, 1)
+                options[lab_test_recharges.OPEN_WEEKLY_REWARD] = 1
             if self.server.partnership_share:
-                config += integer(OPEN_PARTNERSHIP_SHARE, 1)
+                options[OPEN_PARTNERSHIP_SHARE] = 1
             if self.server.show_achievement_level:
-                config += integer(OPEN_ACHIEVEMENT, 1)
+                options[OPEN_ACHIEVEMENT] = 1
             if self.server.wardrobe_enabled:
-                config += integer(OPEN_FASHION, 1)
+                options[OPEN_FASHION] = 1
             if (artifacts := self.server.artifacts) is not None:
-                config += integer(OPEN_GOD_WEAPON, 1)
+                options[OPEN_GOD_WEAPON] = 1
                 if any(artifact.initial_sync_level is not None for artifact in artifacts.artifacts.values()):
-                    config += integer(OPEN_GOD_WEAPON_SYNC, 1)
+                    options[OPEN_GOD_WEAPON_SYNC] = 1
             if self.server.kitbag_items is not None:
-                config += integer(OPEN_KITBAG, 1)
+                options[OPEN_KITBAG] = 1
             if (bag := self.server.bag) is not None and bag.container is not None and bag.container.advertise_kitpack:
-                config += integer(OPEN_KITPACK, 1)
+                options[OPEN_KITPACK] = 1
             if self.server.world_chat_cooldown is not None:
-                config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
-                config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
+                options[OPEN_WORLD_CHAT] = 1
+                options[WORLD_CHAT_ENERGY_COST] = 0
+                options[WORLD_CHAT_COOLDOWN] = self.server.world_chat_cooldown
             if (bigworld := self.server.bigworld_chat) is not None:
-                config += bigworld.config_packet()
+                extension = bigworld.config_packet()
             if self.server.nearby_chat_radius is not None:
-                config += integer(OPEN_NEARBY_CHAT, 1)
+                options[OPEN_NEARBY_CHAT] = 1
             if self.server.voice_input:
-                config += integer(OPEN_VOICE_CHAT, 1)
+                options[OPEN_VOICE_CHAT] = 1
             if self.server.currency_exchange is not None:
-                config += integer(OPEN_CURRENCY_EXCHANGE, 1) + integer(OPEN_SILVER_COIN_EXCHANGE, 1)
+                options[OPEN_CURRENCY_EXCHANGE] = 1
+                options[OPEN_SILVER_COIN_EXCHANGE] = 1
             if self.server.chat_frame:
-                config += integer(global_chat_frames.OPEN_CHAT_FRAME, 1)
+                options[global_chat_frames.OPEN_CHAT_FRAME] = 1
             if self.server.pneuma:
-                config += integer(global_pneuma.OPEN_PNEUMA, 1)
+                options[global_pneuma.OPEN_PNEUMA] = 1
             if (gate := self.server.level_gate) is not None:
-                config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
+                options[SEASON_PREPARE_START_LEVEL] = gate.season_prepare_start_level
             if (shop := self.server.token_shop) is not None:
-                config += integer(OPEN_TOKEN_SHOP, shop.enabled)
+                options[OPEN_TOKEN_SHOP] = shop.enabled
             if (daily := self.server.limit_shop) is not None and any(
                 offer.shop_type == global_limit_shop.ORDINARY_SHOP_TYPE for offer in daily.offers.values()
             ):
-                config += integer(global_limit_shop.OPEN_LIMIT_SHOP_FIELD, 1)
+                options[global_limit_shop.OPEN_LIMIT_SHOP_FIELD] = 1
             if (limited := self.server.common_limit_shop) is not None and any(
                 offer.shop_type == limited_shop.PAVILION_SHOP_TYPE for offer in limited.offers.values()
             ):
-                config += integer(limited_shop.OPEN_PAVILION_FIELD, 1)
+                options[limited_shop.OPEN_PAVILION_FIELD] = 1
             guild_training = self.server.guild_training is not None
             guild_alliance = self.server.guild_alliance_propose and self.server.guild_alliance_accept
             if guild_training or guild_alliance or self.server.league_ranking_ui:
-                config += integer(OPEN_GUILD, 1)
+                options[OPEN_GUILD] = 1
             if self.server.league_ranking_ui:
-                config += integer(global_league_ranking.OPEN_RANK_FIELD, 1)
-                config += integer(
-                    global_league_ranking.GUILD_CREATE_LEVEL_FIELD, global_league_ranking.GUILD_LEVEL_REQUIREMENT
-                )
-                config += integer(
-                    global_league_ranking.GUILD_WAR_OPEN_TYPE_FIELD, global_league_ranking.NORMAL_GUILD_WAR
-                )
+                options[global_league_ranking.OPEN_RANK_FIELD] = 1
+                options[global_league_ranking.GUILD_CREATE_LEVEL_FIELD] = global_league_ranking.GUILD_LEVEL_REQUIREMENT
+                options[global_league_ranking.GUILD_WAR_OPEN_TYPE_FIELD] = global_league_ranking.NORMAL_GUILD_WAR
             if guild_training:
-                config += integer(global_guild_training.OPEN_GUILD_TRAINING, 1)
+                options[global_guild_training.OPEN_GUILD_TRAINING] = 1
             if guild_alliance:
-                config += integer(OPEN_GUILD_ALLIANCE, 1)
+                options[OPEN_GUILD_ALLIANCE] = 1
             if self.server.test_guild_auction:
-                config += integer(global_auction.OPEN_GUILD_AUCTION, 1)
+                options[global_auction.OPEN_GUILD_AUCTION] = 1
             if self.server.auction is not None:
-                config += integer(global_auction.OPEN_WORLD_AUCTION, 1)
+                options[global_auction.OPEN_WORLD_AUCTION] = 1
             if self.server.mail is not None:
-                config += integer(OPEN_MAIL_STORE, 1)
+                options[OPEN_MAIL_STORE] = 1
             if self.server.has_duels:
-                config += integer(global_duels.OPEN_DUEL_FIELD, 1) + integer(
-                    global_duels.OPEN_DUEL_LEVEL_FIELD, global_duels.OPEN_DUEL_LEVEL
-                )
+                options[global_duels.OPEN_DUEL_FIELD] = 1
+                options[global_duels.OPEN_DUEL_LEVEL_FIELD] = global_duels.OPEN_DUEL_LEVEL
             if self.server.abyssal_ticket_item is not None:
-                config += integer(OPEN_ABYSSAL_FIELD, 1) + integer(
-                    ABYSSAL_TICKET_ITEM_FIELD, self.server.abyssal_ticket_item
-                )
+                options[OPEN_ABYSSAL_FIELD] = 1
+                options[ABYSSAL_TICKET_ITEM_FIELD] = self.server.abyssal_ticket_item
             if self.server.heavenfall_tower is not None:
-                config += integer(global_heavenfall.OPEN_FIELD, 1)
+                options[global_heavenfall.OPEN_FIELD] = 1
             if (craft := self.server.craft) is not None:
-                config += b"".join(
-                    integer(field, limit)
-                    for field, limit in (
-                        (GATHER_LIMIT_FIELD, craft.gather_limit),
-                        (MAKE_LIMIT_FIELD, craft.make_limit),
-                    )
-                    if limit is not None
-                )
+                if craft.gather_limit is not None:
+                    options[GATHER_LIMIT_FIELD] = craft.gather_limit
+                if craft.make_limit is not None:
+                    options[MAKE_LIMIT_FIELD] = craft.make_limit
             if self.server.homestead_map or self.server.home_scene is not None:
-                config += integer(OPEN_HOME_FIELD, 1) + integer(OPEN_HOME_LEVEL_FIELD, self.server.home_min_level)
+                options[OPEN_HOME_FIELD] = 1
+                options[OPEN_HOME_LEVEL_FIELD] = self.server.home_min_level
             if self.server.native_role_socket:
-                config += integer(lab_gem_socket.OPEN_GEM, 1) + integer(
-                    lab_gem_socket.GEM_MIN_LEVEL, self.server.gem_socket.min_level
-                )
+                options[lab_gem_socket.OPEN_GEM] = 1
+                options[lab_gem_socket.GEM_MIN_LEVEL] = self.server.gem_socket.min_level
             if self.server.has_practice_tames:
-                config += integer(PET_TAME_SKILL_BASE_FIELD, PET_TAME_SKILL_BASE) + integer(
-                    PET_SUMMON_SKILL_BASE_FIELD, PET_SUMMON_SKILL_BASE
-                )
+                options[PET_TAME_SKILL_BASE_FIELD] = PET_TAME_SKILL_BASE
+                options[PET_SUMMON_SKILL_BASE_FIELD] = PET_SUMMON_SKILL_BASE
             if (home := self.server.home_scene) is not None:
                 if home.home_furniture_id is not None or home.home_workshop:
                     types = {home.home_furniture_id, REDWOOD_STOOL if home.home_workshop else None} - {None}
-                    config += integer(DECORATION_TYPE_LIMIT_FIELD, len(types)) + integer(
-                        DECORATION_COUNT_LIMIT_FIELD, 8
-                    )
+                    options[DECORATION_TYPE_LIMIT_FIELD] = len(types)
+                    options[DECORATION_COUNT_LIMIT_FIELD] = 8
                 if home.home_workshop:
-                    config += integer(WORKSHOP_OPEN_FIELD, 1)
+                    options[WORKSHOP_OPEN_FIELD] = 1
+            config = (
+                command_type(GAME_CONFIG)(**{f"f{tag}": value for tag, value in options.items()}).SerializeToString()
+                + extension
+            )
             self.supreme_calendar_config = None
             if self.server.league_ranking_ui:
                 world = self.server.world
@@ -11872,7 +11881,7 @@ class GameHandler(BaseRequestHandler):
                 with closing(self.server.world.connect()) as database:
                     self.reply(lab_gem_socket.SYNC_GEM_SLOTS, lab_gem_socket.role_gem_slots(database, role["id"]))
             if self.server.homestead_map:
-                self.reply(FREE_SETTLEMENT, integer(1, home_can_settle))
+                self.reply(FREE_SETTLEMENT, command_type(FREE_SETTLEMENT)(f1=home_can_settle))
             if home_guid is not None:
                 self.reply(SYNC_HOME_DATA, personal_home_message(home_guid, role["id"]))
             if titles or self.server.has_title_rewards:
@@ -11884,8 +11893,7 @@ class GameHandler(BaseRequestHandler):
                 self.reply(global_practice.XIU_ZHEN_COPY_SCENE_SYNC, cleared_scenes)
         if breakthrough_state:
             self.reply(global_practice.BREAKTHROUGH_SYNC, breakthrough_state)
-        seamless = integer(SERVER_SEAMLESS_FIELD, 1) if airbus_ride is not None else b""
-        self.reply(ENTER_SCENE, scene_message(scene, role) + seamless)
+        self.reply(ENTER_SCENE, scene_message(scene, role, seamless=airbus_ride is not None))
         visual = self.server.weapon_visual(role["id"])
         player = player_message(
             scene,
@@ -11896,17 +11904,14 @@ class GameHandler(BaseRequestHandler):
             mount_skin=self.selected_mount_skin,
             costume_visual=self.costume_visual,
             costume_color=self.costume_color,
+            airbus_ride=airbus_ride,
+            clear_aircraft=aircraft is None
+            and (
+                scene.jump_landing is not None
+                or scene.mount_min_level is not None
+                or ((profile := scene.practice_flight) is not None and role["profession"] == profile.profession)
+            ),
         )
-        if airbus_ride is not None:
-            player += integer(AIRBUS_LINE_FIELD, airbus_ride.line_id) + integer(
-                AIRBUS_INDEX_FIELD, airbus_ride.next_index
-            )
-        elif aircraft is None and (
-            scene.jump_landing is not None
-            or scene.mount_min_level is not None
-            or ((profile := scene.practice_flight) is not None and role["profession"] == profile.profession)
-        ):
-            player += integer(CREATE_PLAYER_AIRCRAFT_FIELD, -1)
         self.reply(CREATE_PLAYER, player)
         if self.server.has_practice_tames:
             self.sync_practice_pet_roster()

@@ -29,6 +29,7 @@ from pwm.db import missions as mission_store
 from pwm.db import partners as partner_store
 from pwm.db import party as party_store
 from pwm.db import roles as role_store
+from pwm.db import rounds as round_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
@@ -641,13 +642,6 @@ TOURNAMENT_LOTTERY_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_tournament_lottery (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
         stone_id INTEGER NOT NULL
-    )
-"""
-CUJU_ENTRY_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_cuju_entries (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        round_id INTEGER NOT NULL REFERENCES local_rounds (id) ON DELETE CASCADE,
-        lobby_class INTEGER NOT NULL
     )
 """
 PRACTICE_MATCH_ENTRY_SCHEMA = """
@@ -12160,19 +12154,6 @@ PRACTICE_TAME_SCHEMA = """
 """
 
 
-def save_cuju_entry(database, role_id, round_id, lobby_class):
-    """Bind the character's next reconnect to this exact round and source lobby."""
-    saved = database.execute(
-        """
-        INSERT INTO global_cuju_entries (character_id, round_id, lobby_class) VALUES (?, ?, ?)
-        ON CONFLICT (character_id) DO UPDATE SET round_id = excluded.round_id, lobby_class = excluded.lobby_class
-    """,
-        (role_id, round_id, lobby_class),
-    )
-    if saved.rowcount != 1:
-        raise sqlite3.IntegrityError("Could not save Cuju entry")
-
-
 def grow_role(role, rule, *, restore=False):
     needed, increases = rule
     if role["experience"] < needed:
@@ -13248,7 +13229,7 @@ class GlobalGameServer(ThreadingTCPServer):
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             database.execute(role_store.ROLE_SCHEMA)
-            database.execute(CUJU_ENTRY_SCHEMA)
+            database.execute(round_store.CUJU_ENTRY_SCHEMA)
             database.execute(PRACTICE_MATCH_ENTRY_SCHEMA)
             database.execute(global_party.TARGET_SCHEMA)
             entry_columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_match_entries)")}
@@ -16236,27 +16217,13 @@ class GlobalGameServer(ThreadingTCPServer):
         lobbies = self.match_lobbies[arena.class_id]
         with self.world.transaction() as database:
             if arena.class_id == CUJU_SCENE and self.cuju_lobby is not None:
-                saved = database.execute(
-                    """
-                    SELECT r.id FROM global_cuju_entries e JOIN local_rounds r ON r.id = e.round_id
-                    LEFT JOIN local_round_members m ON m.round_id = r.id AND m.character_id = e.character_id
-                    WHERE e.character_id = ? AND e.lobby_class = ?
-                      AND (m.departed = 0 OR (m.character_id IS NULL AND e.character_id IN (r.first_id, r.second_id)))
-                      AND r.ball_version IS NOT NULL AND r.deadline IS NOT NULL AND r.id BETWEEN 1 AND 2147483647
-                """,
-                    (role_id, self.cuju_lobby.class_id),
-                ).fetchone()
+                saved = round_store.restore_cuju(database, role_id, self.cuju_lobby.class_id)
                 if saved is None:
                     return self.cuju_lobby
-                return replace(arena, instance=saved[0], ball_round_id=saved[0])
+                return replace(arena, instance=saved, ball_round_id=saved)
             if arena.class_id == CUJU_SCENE and arena.ball_round_id is not None:
                 key = arena.ball_round_id
-                entry = database.execute(
-                    """
-                    SELECT round_id, lobby_class FROM global_cuju_entries WHERE character_id = ?
-                """,
-                    (role_id,),
-                ).fetchone()
+                entry = round_store.cuju_entry(database, role_id)
             else:
                 key = self.practice_battles[arena.class_id].battle_entry_key(arena)
                 entry = database.execute(
@@ -16341,7 +16308,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 practice_lobby = next(iter(self.match_lobbies[scene.class_id].values()))
             if practice_lobby is not None:
                 if scene.class_id == CUJU_SCENE and scene.ball_round_id is not None:
-                    save_cuju_entry(database, role["id"], scene.ball_round_id, practice_lobby.class_id)
+                    round_store.save_cuju_entry(database, role["id"], scene.ball_round_id, practice_lobby.class_id)
                 elif admission.battle is not None:
                     saved = database.execute(
                         """
@@ -16362,20 +16329,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     if saved.rowcount != 1:
                         raise sqlite3.IntegrityError("Could not save practice match entry")
             if leaving_cuju:
-                entry = database.execute(
-                    "SELECT round_id FROM global_cuju_entries WHERE character_id = ?",
-                    (role["id"],),
-                ).fetchone()
+                entry = round_store.cuju_entry(database, role["id"])
                 if entry is not None:
-                    if (
-                        explicit_leave
-                        and not database.execute(
-                            """
-                        SELECT 1 FROM local_round_members WHERE round_id = ? AND character_id = ? AND departed = 1
-                    """,
-                            (entry[0], role["id"]),
-                        ).fetchone()
-                    ):
+                    if explicit_leave and not round_store.departed(database, entry[0], role["id"]):
                         leaving_cuju_round_id = entry[0]
                         local_round.apply(
                             database,
@@ -16384,9 +16340,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             int(self.world.clock()),
                             {"action": "leave", "round_id": leaving_cuju_round_id},
                         )
-                    cleared = database.execute("DELETE FROM global_cuju_entries WHERE character_id = ?", (role["id"],))
-                    if cleared.rowcount != 1:
-                        raise sqlite3.IntegrityError("Could not clear Cuju entry")
+                    round_store.clear_cuju(database, role["id"])
             if role["scene_class"] != scene.class_id:
                 database.execute(
                     """
@@ -17512,7 +17466,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, handler.role_id)
             if role is None or role["scene_class"] != self.cuju_lobby.class_id or role["hp"] == 0:
                 raise sqlite3.IntegrityError("Party member unavailable for admission")
-            save_cuju_entry(database, role["id"], destination.ball_round_id, self.cuju_lobby.class_id)
+            round_store.save_cuju_entry(database, role["id"], destination.ball_round_id, self.cuju_lobby.class_id)
             roles.append(self.save_copy_position(database, account_id, role, destination))
         return roles
 

@@ -5,16 +5,18 @@ from collections import defaultdict
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
+from pwm.db import rounds as store
+from pwm.db.roles import account_for_role
+from pwm.db.rounds import BALL_EDGE, BALL_POSITION_SQL, MAX_PREPARATION_SECONDS
+from pwm.db.rounds import active_ball_round as active_ball_round
+from pwm.db.rounds import has_active_round as has_active_round
 from pwm.game import local_campaign as campaign
 from pwm.game.local_rules import require
 
 ROUND_SECONDS = 30
 TEAM_GOAL_TARGET = 3
-MAX_PREPARATION_SECONDS = 30
-BALL_EDGE = 3
 BALL_PROTECTION_SECONDS = 5
 BALL_CAST_COOLDOWN_SECONDS = 10
-BALL_POSITION_SQL = f"INTEGER NOT NULL DEFAULT 0 CHECK (ball_position BETWEEN {1 - BALL_EDGE} AND {BALL_EDGE - 1})"
 
 
 @dataclass(frozen=True)
@@ -126,56 +128,7 @@ def initialize(database):
     Args:
         database: SQLite connection used to initialize the local world.
     """
-    database.executescript(f"""
-        CREATE TABLE IF NOT EXISTS local_rounds (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            first_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            second_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            deadline INTEGER,
-            preparation_seconds INTEGER NOT NULL DEFAULT 0
-                CHECK (preparation_seconds BETWEEN 0 AND {MAX_PREPARATION_SECONDS}),
-            starts_at INTEGER,
-            first_score INTEGER NOT NULL DEFAULT 0 CHECK (first_score IN (0, 1)),
-            second_score INTEGER NOT NULL DEFAULT 0 CHECK (second_score IN (0, 1)),
-            finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1)),
-            finish_on_marker INTEGER NOT NULL DEFAULT 0 CHECK (finish_on_marker IN (0, 1)),
-            left_by INTEGER CHECK (left_by IS NULL OR (finished = 1 AND left_by IN (first_id, second_id))),
-            season_id TEXT,
-            ball_version INTEGER CHECK (ball_version >= 0),
-            ball_holder_id INTEGER,
-            ball_position {BALL_POSITION_SQL},
-            ball_protected_until INTEGER,
-            ball_goals TEXT,
-            match_profile TEXT,
-            CHECK (first_id <> second_id),
-            CHECK (deadline IS NOT NULL OR (first_score = 0 AND second_score = 0 AND finished = 0))
-        );
-        CREATE INDEX IF NOT EXISTS local_rounds_by_first ON local_rounds (first_id);
-        CREATE INDEX IF NOT EXISTS local_rounds_by_second ON local_rounds (second_id);
-        CREATE TABLE IF NOT EXISTS local_round_members (
-            round_id INTEGER NOT NULL REFERENCES local_rounds (id) ON DELETE CASCADE,
-            character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            side INTEGER NOT NULL CHECK (side IN (1, 2)),
-            goals INTEGER NOT NULL DEFAULT 0 CHECK (goals >= 0),
-            departed INTEGER NOT NULL DEFAULT 0 CHECK (departed IN (0, 1)),
-            PRIMARY KEY (round_id, character_id)
-        );
-        CREATE INDEX IF NOT EXISTS local_round_members_by_character ON local_round_members (character_id);
-        CREATE TABLE IF NOT EXISTS local_round_ball_casts (
-            round_id INTEGER NOT NULL REFERENCES local_rounds (id) ON DELETE CASCADE,
-            character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            action TEXT NOT NULL,
-            ready_at INTEGER NOT NULL,
-            PRIMARY KEY (round_id, character_id, action)
-        );
-        CREATE TABLE IF NOT EXISTS local_round_season_receipts (
-            season_id TEXT NOT NULL,
-            character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            item TEXT NOT NULL,
-            quantity INTEGER NOT NULL CHECK (quantity > 0),
-            PRIMARY KEY (season_id, character_id)
-        );
-    """)
+    database.executescript(store.SCHEMA)
     with database:
         database.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in database.execute("PRAGMA table_info(local_rounds)")}
@@ -212,34 +165,6 @@ def initialize(database):
             database.execute("ALTER TABLE local_rounds ADD COLUMN starts_at INTEGER")
 
 
-def has_active_round(database, roles, now):
-    """Check whether any supplied role has a current or preparing round.
-
-    Args:
-        database: SQLite connection holding the admission transaction.
-        roles: Character IDs to check across private and team rounds.
-        now: Current server time in seconds.
-
-    Returns:
-        Whether at least one role still participates in an accepted round.
-    """
-    placeholders = ", ".join("?" for _ in roles)
-    return (
-        database.execute(
-            f"""
-        SELECT 1 FROM local_rounds
-        WHERE finished = 0 AND deadline > ? AND (
-            (ball_holder_id IS NULL AND (first_id IN ({placeholders}) OR second_id IN ({placeholders})))
-            OR EXISTS (SELECT 1 FROM local_round_members
-                       WHERE round_id = local_rounds.id AND departed = 0 AND character_id IN ({placeholders}))
-        ) LIMIT 1
-    """,
-            (now, *roles, *roles, *roles),
-        ).fetchone()
-        is not None
-    )
-
-
 def start_team_round(database, first, second, now):
     """Start a timed local ball round with two three-player teams.
 
@@ -265,30 +190,12 @@ def start_team_round(database, first, second, now):
         400,
     )
     require(
-        database.execute("SELECT count(*) FROM characters WHERE id IN (?, ?, ?, ?, ?, ?)", roles).fetchone()[0] == 6,
+        store.count_characters(database, roles) == 6,
         "character_not_found",
         404,
     )
     require(not has_active_round(database, roles, now), "round_already_active")
-    saved = database.execute(
-        """
-        INSERT INTO local_rounds (first_id, second_id, deadline, ball_version, ball_holder_id, ball_goals)
-        VALUES (?, ?, ?, 0, ?, ?)
-    """,
-        (first[0], second[0], now + ROUND_SECONDS, first[0], json.dumps([TEAM_GOAL_TARGET, 0, 0])),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save team round")
-    round_id = saved.lastrowid
-    members = database.executemany(
-        """
-        INSERT INTO local_round_members (round_id, character_id, side) VALUES (?, ?, ?)
-    """,
-        ((round_id, role, side) for side, team in enumerate((first, second), 1) for role in team),
-    )
-    if members.rowcount != 6:
-        raise IntegrityError("Could not save team round roster")
-    return round_id
+    return store.create_team(database, first, second, now + ROUND_SECONDS, json.dumps([TEAM_GOAL_TARGET, 0, 0]))
 
 
 def ball_roster(database, row):
@@ -305,16 +212,7 @@ def ball_roster(database, row):
     if row["ball_holder_id"] is None:
         _, first, second = ball_scores(row)
         return [(row["first_id"], 1, first), (row["second_id"], 2, second)]
-    return [
-        tuple(member)
-        for member in database.execute(
-            """
-        SELECT character_id, side, goals FROM local_round_members
-        WHERE round_id = ? ORDER BY side, character_id NOT IN (?, ?), character_id
-    """,
-            (row["id"], row["first_id"], row["second_id"]),
-        )
-    ]
+    return store.roster(database, row)
 
 
 def ball_side(database, row, character_id):
@@ -334,14 +232,9 @@ def ball_side(database, row, character_id):
     if row["ball_holder_id"] is None:
         require(character_id in (row["first_id"], row["second_id"]), "round_not_found", 404)
         return 1 if character_id == row["first_id"] else 2
-    member = database.execute(
-        """
-        SELECT side FROM local_round_members WHERE round_id = ? AND character_id = ? AND departed = 0
-    """,
-        (row["id"], character_id),
-    ).fetchone()
-    require(member is not None, "round_not_found", 404)
-    return member["side"]
+    side = store.side(database, row["id"], character_id)
+    require(side is not None, "round_not_found", 404)
+    return side
 
 
 def team_holders(database, row, side):
@@ -356,16 +249,7 @@ def team_holders(database, row, side):
         Active character IDs in leader-first order, then by ID.
     """
     leader = row["first_id"] if side == 1 else row["second_id"]
-    return [
-        member[0]
-        for member in database.execute(
-            """
-        SELECT character_id FROM local_round_members WHERE round_id = ? AND side = ? AND departed = 0
-        ORDER BY character_id <> ?, character_id
-    """,
-            (row["id"], side, leader),
-        )
-    ]
+    return store.holders(database, row["id"], side, leader)
 
 
 def ball_turn(row):
@@ -533,25 +417,7 @@ def snapshot(database, character_id, now, seasons=()):
     Raises:
         IntegrityError: A due round was not saved as finished.
     """
-    database.execute(
-        """
-        UPDATE local_rounds SET finished = 1
-        WHERE finished = 0 AND deadline <= ? AND (
-            ? IN (first_id, second_id) OR EXISTS (SELECT 1 FROM local_round_members
-                                                  WHERE round_id = local_rounds.id AND character_id = ?)
-        )
-    """,
-        (now, character_id, character_id),
-    )
-    rows = database.execute(
-        """
-        SELECT * FROM local_rounds WHERE (ball_holder_id IS NULL AND ? IN (first_id, second_id))
-           OR EXISTS (SELECT 1 FROM local_round_members WHERE round_id = local_rounds.id AND character_id = ?
-                      AND (departed = 0 OR local_rounds.finished = 1))
-        ORDER BY id
-    """,
-        (character_id, character_id),
-    )
+    rows = store.history(database, character_id, now)
     rounds = []
     for row in rows:
         if not row["finished"] and row["deadline"] is not None and row["deadline"] <= now:
@@ -586,18 +452,7 @@ def season_standings(database, season, now):
     """
     if season is None:
         return None
-    database.execute(
-        """
-        UPDATE local_rounds SET finished = 1 WHERE season_id = ? AND finished = 0 AND deadline <= ?
-    """,
-        (season.id, now),
-    )
-    records = database.execute(
-        """
-        SELECT * FROM local_rounds WHERE season_id = ? AND (finished = 1 OR deadline <= ?)
-    """,
-        (season.id, now),
-    )
+    records = store.season_results(database, season.id, now)
     totals = defaultdict(lambda: {"wins": 0, "losses": 0, "draws": 0})
     for row in records:
         if not row["finished"]:
@@ -635,43 +490,9 @@ def owned_round(database, character_id, round_id):
     Raises:
         local_rules.RuleError: The actor does not participate in this round.
     """
-    row = database.execute(
-        """
-        SELECT * FROM local_rounds WHERE id = ? AND (
-            (ball_holder_id IS NULL AND ? IN (first_id, second_id))
-            OR EXISTS (SELECT 1 FROM local_round_members
-                       WHERE round_id = local_rounds.id AND character_id = ? AND departed = 0)
-        )
-    """,
-        (round_id, character_id, character_id),
-    ).fetchone()
+    row = store.find(database, round_id, participant=character_id)
     require(row is not None, "round_not_found", 404)
     return row
-
-
-def active_ball_round(database, character_id, now):
-    """Find a single playable ball round without guessing between invitations.
-
-    Args:
-        database: Connection holding the admission snapshot.
-        character_id: Character asking to enter the arena.
-        now: World time in seconds.
-
-    Returns:
-        The unique active round ID or None when no unambiguous choice exists.
-    """
-    matches = database.execute(
-        """
-        SELECT id FROM local_rounds
-        WHERE ball_version IS NOT NULL AND finished = 0 AND deadline > ? AND (starts_at IS NULL OR starts_at <= ?)
-          AND ((ball_holder_id IS NULL AND ? IN (first_id, second_id))
-               OR EXISTS (SELECT 1 FROM local_round_members
-                          WHERE round_id = local_rounds.id AND character_id = ? AND departed = 0))
-        LIMIT 2
-    """,
-        (now, now, character_id, character_id),
-    ).fetchall()
-    return matches[0][0] if len(matches) == 1 else None
 
 
 def active(database, row, now):
@@ -695,9 +516,7 @@ def active(database, row, now):
     require(row["starts_at"] is None or now >= row["starts_at"], "round_not_started")
     if now < row["deadline"]:
         return True
-    updated = database.execute("UPDATE local_rounds SET finished = 1 WHERE id = ? AND finished = 0", (row["id"],))
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not finalize due round")
+    store.finish(database, row["id"])
     return False
 
 
@@ -745,14 +564,7 @@ def move_ball(database, row, character_id, now, body):
         available = team_holders(database, row, 3 - side)
         holder = available[((version + 1) // 2) % len(available)]
         if first_score and side == 1 or second_score and side == 2:
-            scored = database.execute(
-                """
-                UPDATE local_round_members SET goals = goals + 1 WHERE round_id = ? AND character_id = ?
-            """,
-                (row["id"], character_id),
-            )
-            if scored.rowcount != 1:
-                raise IntegrityError("Could not save personal ball goal")
+            store.add_goal(database, row["id"], character_id)
     target_score, first, second = ball_scores(row)
     ball_goals, finished = None, goal
     if target_score is not None:
@@ -761,42 +573,26 @@ def move_ball(database, row, character_id, now, body):
         ball_goals = json.dumps([target_score, first, second])
         finished = max(first, second) >= target_score
         first_score, second_score = 0, 0
-    saved = database.execute(
-        """
-        UPDATE local_rounds
-        SET ball_version = ?, ball_position = ?, ball_protected_until = NULL,
-            first_score = ?, second_score = ?, finished = ?, ball_goals = ?, ball_holder_id = ?
-        WHERE id = ? AND ball_version = ? AND finished = 0
-    """,
-        (
-            version + 1,
-            0 if goal else position,
-            first_score,
-            second_score,
-            finished,
-            ball_goals,
-            holder,
-            row["id"],
-            version,
-        ),
+    store.save_ball(
+        database,
+        row["id"],
+        version,
+        ball_version=version + 1,
+        ball_position=0 if goal else position,
+        ball_protected_until=None,
+        first_score=first_score,
+        second_score=second_score,
+        finished=finished,
+        ball_goals=ball_goals,
+        ball_holder_id=holder,
     )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save ball move")
     return True
 
 
 def reserve_ball_cast(database, row, character_id, action, now, seconds):
     """Reserve an independent cooldown in the same transaction as the action."""
-    reserved = database.execute(
-        """
-        INSERT INTO local_round_ball_casts (round_id, character_id, action, ready_at)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT (round_id, character_id, action) DO UPDATE SET ready_at = excluded.ready_at
-        WHERE local_round_ball_casts.ready_at <= ?
-    """,
-        (row["id"], character_id, action, now + seconds, now),
-    )
-    require(reserved.rowcount == 1, "round_ball_cooldown")
+    reserved = store.reserve_cast(database, row["id"], character_id, action, now, now + seconds)
+    require(reserved, "round_ball_cooldown")
 
 
 def shoot_ball(database, row, character_id, now):
@@ -874,15 +670,9 @@ def contest_ball(database, row, character_id, now, action, version, *, native_co
             holder = character_id
     if native_cooldown:
         reserve_ball_cast(database, row, character_id, action, now, BALL_CAST_COOLDOWN_SECONDS)
-    saved = database.execute(
-        """
-        UPDATE local_rounds SET ball_version = ?, ball_protected_until = ?, ball_holder_id = ?
-        WHERE id = ? AND ball_version = ? AND finished = 0
-    """,
-        (next_version, next_until, holder, row["id"], version),
+    store.save_ball(
+        database, row["id"], version, ball_version=next_version, ball_protected_until=next_until, ball_holder_id=holder
     )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save ball control")
     return True
 
 
@@ -899,32 +689,13 @@ def depart_team_round(database, row, character_id):
         IntegrityError: The departure or possession change was not saved.
     """
     side = ball_side(database, row, character_id)
-    departed = database.execute(
-        """
-        UPDATE local_round_members SET departed = 1 WHERE round_id = ? AND character_id = ? AND departed = 0
-    """,
-        (row["id"], character_id),
-    )
-    if departed.rowcount != 1:
-        raise IntegrityError("Could not save team round departure")
+    store.depart(database, row["id"], character_id)
     remaining = team_holders(database, row, side)
     if not remaining:
         forfeiting_leader = row["first_id"] if side == 1 else row["second_id"]
-        updated = database.execute(
-            "UPDATE local_rounds SET finished = 1, left_by = ? WHERE id = ?", (forfeiting_leader, row["id"])
-        )
+        store.finish(database, row["id"], left_by=forfeiting_leader)
     elif row["ball_holder_id"] == character_id:
-        updated = database.execute(
-            """
-            UPDATE local_rounds SET ball_holder_id = ?, ball_version = ball_version + 1, ball_protected_until = NULL
-            WHERE id = ?
-        """,
-            (remaining[0], row["id"]),
-        )
-    else:
-        return
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not save round state after team departure")
+        store.reassign(database, row["id"], remaining[0])
 
 
 def score(database, row, character_id, now, body):
@@ -955,19 +726,13 @@ def score(database, row, character_id, now, body):
     require(body["marker"] == f"marker-{row['id']}", "round_marker_not_found", 404)
     is_first = character_id == row["first_id"]
     require(not row["first_score" if is_first else "second_score"], "round_already_scored")
-    updated = database.execute(
-        """
-        UPDATE local_rounds SET first_score = ?, second_score = ?, finished = ? WHERE id = ?
-    """,
-        (
-            1 if is_first else row["first_score"],
-            row["second_score"] if is_first else 1,
-            row["finish_on_marker"],
-            row["id"],
-        ),
+    store.score(
+        database,
+        row["id"],
+        1 if is_first else row["first_score"],
+        row["second_score"] if is_first else 1,
+        row["finish_on_marker"],
     )
-    if updated.rowcount != 1:
-        raise IntegrityError("Could not save round score")
     return True
 
 
@@ -994,12 +759,7 @@ def claim_season_reward(database, character_id, now, season_id, seasons):
         local_rules.RuleError: The season has not ended or does not offer a reward.
         IntegrityError: A required write did not affect one row.
     """
-    receipt = database.execute(
-        """
-        SELECT item, quantity FROM local_round_season_receipts WHERE season_id = ? AND character_id = ?
-    """,
-        (season_id, character_id),
-    ).fetchone()
+    receipt = store.receipt(database, season_id, character_id)
     if receipt is not None:
         return 200, {"reward": {"season_id": season_id, "character_id": character_id, **dict(receipt)}}
 
@@ -1012,15 +772,7 @@ def claim_season_reward(database, character_id, now, season_id, seasons):
     game = campaign.load(database, character_id, now)
     game.change_item(season.reward, 1)
     campaign.save(database, character_id, game)
-    saved = database.execute(
-        """
-        INSERT INTO local_round_season_receipts (season_id, character_id, item, quantity)
-        VALUES (?, ?, ?, 1)
-    """,
-        (season_id, character_id, season.reward),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save round season receipt")
+    store.save_receipt(database, season_id, character_id, season.reward)
     return 201, {"reward": {"season_id": season_id, "character_id": character_id, "item": season.reward, "quantity": 1}}
 
 
@@ -1079,30 +831,21 @@ def apply(database, character_id, account_id, now, body, seasons=()):
             400,
         )
         require(type(target) is int and 0 < target < 2**63 and target != character_id, "invalid_round_target", 400)
-        other = database.execute(
-            "SELECT 1 FROM characters WHERE id = ? AND account_id <> ?", (target, account_id)
-        ).fetchone()
-        require(other is not None, "character_not_found", 404)
+        other = account_for_role(database, target)
+        require(other is not None and other != account_id, "character_not_found", 404)
         season = active_season(seasons, now) if seasonal else None
         require(not seasonal or season is not None, "round_season_unavailable")
-        round_id = database.execute(
-            """
-            INSERT INTO local_rounds
-                (first_id, second_id, finish_on_marker, season_id, ball_version, ball_goals, preparation_seconds,
-                 match_profile)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-            (
-                character_id,
-                target,
-                finish_on_marker,
-                season.id if season is not None else None,
-                0 if mode == "ball" else None,
-                json.dumps([target_score, 0, 0]) if target_score is not None else None,
-                preparation,
-                json.dumps(match_profile) if match_profile is not None else None,
-            ),
-        ).lastrowid
+        round_id = store.invite(
+            database,
+            character_id,
+            target,
+            finish_on_marker=finish_on_marker,
+            season_id=season.id if season is not None else None,
+            ball_version=0 if mode == "ball" else None,
+            ball_goals=json.dumps([target_score, 0, 0]) if target_score is not None else None,
+            preparation_seconds=preparation,
+            match_profile=json.dumps(match_profile) if match_profile is not None else None,
+        )
         return 201, {"round": view(database, owned_round(database, character_id, round_id), now)}
 
     round_id = body.get("round_id")
@@ -1111,14 +854,7 @@ def apply(database, character_id, account_id, now, body, seasons=()):
     if action == "accept":
         require(row["second_id"] == character_id and row["deadline"] is None, "round_invitation_not_found", 404)
         require(
-            database.execute(
-                """
-            SELECT 1 FROM local_round_members AS m JOIN local_rounds AS r ON r.id = m.round_id
-            WHERE m.character_id IN (?, ?) AND m.departed = 0 AND r.finished = 0 AND r.deadline > ? LIMIT 1
-        """,
-                (row["first_id"], row["second_id"], now),
-            ).fetchone()
-            is None,
+            not has_active_round(database, (row["first_id"], row["second_id"]), now, team_only=True),
             "round_already_active",
         )
         preparation = row["preparation_seconds"]
@@ -1131,28 +867,16 @@ def apply(database, character_id, account_id, now, body, seasons=()):
                 "round_season_unavailable",
             )
             deadline = min(deadline, season.ends_at)
-        saved = database.execute(
-            "UPDATE local_rounds SET deadline = ?, starts_at = ? WHERE id = ?",
-            (deadline, starts_at if preparation else None, round_id),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save round timing")
+        store.schedule(database, round_id, deadline, starts_at if preparation else None)
     elif action == "leave":
         require(body.keys() == {"action", "round_id"}, "invalid_round_event", 400)
         if not active(database, row, now):
             return 409, {"error": "round_finished"}
         if row["ball_holder_id"] is not None:
             depart_team_round(database, row, character_id)
-            saved = database.execute("SELECT * FROM local_rounds WHERE id = ?", (round_id,)).fetchone()
+            saved = store.find(database, round_id)
             return 200, {"round": view(database, saved, now)}
-        updated = database.execute(
-            """
-            UPDATE local_rounds SET finished = 1, left_by = ? WHERE id = ? AND finished = 0
-        """,
-            (character_id, round_id),
-        )
-        if updated.rowcount != 1:
-            raise IntegrityError("Could not save round departure")
+        store.finish(database, round_id, left_by=character_id)
     else:
         if action in ("protect_ball", "snatch_ball"):
             version = body.get("version")

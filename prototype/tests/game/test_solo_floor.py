@@ -315,11 +315,11 @@ class SoloFloorTest(unittest.TestCase):
                 self.assertEqual(load_bag(db, role)[0].quantity, 1)
 
     def test_explored_abyssal_floor_restores_its_event_and_accepts_a_free_repeat(self):
-        """Publish the same opened floor after Leave and server restart without a new key."""
+        """Restore the opened floor after a rejected Leave and retry without a new key."""
         city = Scene(6, fixture.SPAWN)
         floor = Scene(
             3501,
-            fixture.SPAWN,
+            (48, 12, 64),
             instance=72,
             exit_to=6,
             abyssal_start=True,
@@ -346,7 +346,7 @@ class SoloFloorTest(unittest.TestCase):
                 self.assertNotIn(4, fields)
 
         role = None
-        for expected in (city, city, floor):
+        for expected, retry_leave in ((city, False), (floor, True), (city, False), (floor, False)):
             with (
                 serve() as (web, game),
                 self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
@@ -359,12 +359,20 @@ class SoloFloorTest(unittest.TestCase):
                 else:
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)
-                self.read_scene(
+                position = self.read_scene(
                     client, role, 1 if fresh else 99, class_id=expected.class_id, config={587: 0, 1911: 1, 1912: 2111}
                 )
                 acknowledge(client, active=expected is floor, explored=not fresh)
                 if expected is floor:
                     self.assertEqual(game.role("local", role)["scene_instance"], 72)
+                    self.assertEqual(position, floor.spawn)
+                    if retry_leave:
+                        with closing(web.connect()) as db, db:
+                            db.execute("DROP TRIGGER reject_phase_leave")
+                        client.send(10449, b"")
+                        entry = dict(scalar_fields(dict(self.replies(client))[10954]))
+                        self.assertEqual((entry[1], entry[2]), (6, 1))
+                        acknowledge(client, explored=True)
                     continue
                 if not fresh:
                     with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as other:
@@ -398,10 +406,17 @@ class SoloFloorTest(unittest.TestCase):
                 with closing(web.connect()) as db:
                     self.assertFalse(load_bag(db, role))
                 if fresh:
+                    with closing(web.connect()) as db, db:
+                        db.execute("""CREATE TRIGGER reject_phase_leave BEFORE UPDATE OF scene_class ON global_roles
+                                      WHEN OLD.scene_class = 3501 AND NEW.scene_class = 6
+                                      BEGIN SELECT RAISE(ABORT, 'busy'); END""")
                     client.send(10449, b"")
-                    entry = dict(scalar_fields(dict(self.replies(client))[10954]))
-                    self.assertEqual((entry[1], entry[2]), (6, 1))
-                    acknowledge(client, explored=True)
+                    self.assertTrue({10408, 10606, 10954}.isdisjoint(dict(self.replies(client))))
+                    saved = game.role("local", role)
+                    self.assertEqual((saved["scene_class"], saved["scene_instance"]), (3501, 72))
+                    self.assertEqual(tuple(saved[axis] for axis in "xyz"), floor.spawn)
+                    with closing(web.connect()) as db:
+                        self.assertFalse(load_bag(db, role))
 
     def test_enter_from_city_checks_level_deadline_and_personal_assignment(self):
         """Start at the authored first floor and reopen only while the event is active."""

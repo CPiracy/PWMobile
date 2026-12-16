@@ -77,3 +77,26 @@ def test_short_budget_is_not_a_proof_of_unreachable_terrain(courtyard):
     """Report the search limit separately from running out of candidates."""
     with pytest.raises(ValueError, match="budget"):
         _walk_to(courtyard, courtyard.spawn, (4.5, 2, 0.5), 1, limit=1)
+
+
+def test_wire_rounding_cannot_move_a_waypoint_into_empty_space(courtyard):
+    """Reject the rounded TCP coordinate when it lands across the cell boundary."""
+    edge = [1.999999999, 2, 0.5]
+    assert courtyard.accepts_move((1.5, 2, 0.5), edge)
+    assert not courtyard.accepts_move((1.5, 2, 0.5), (2, 2, 0.5))
+    with pytest.raises(ValueError, match="route"):
+        _walk_positions(courtyard, {"walk_waypoints": [{"position": edge, "radius": 0}]})
+    assert _walk_positions(courtyard, {"walk_routes": [[edge]]}) == [courtyard.spawn]
+
+
+def test_an_oversized_integer_is_not_a_valid_interaction_radius(courtyard):
+    """Reject arbitrary-precision JSON integers before float conversion."""
+    with pytest.raises(ValueError, match="waypoint"):
+        _walk_positions(courtyard, {"walk_waypoints": [{"position": courtyard.spawn, "radius": 10**400}]})
+
+
+def test_interaction_radius_can_reach_across_the_edge_of_a_cell(courtyard):
+    """Stop on solid ground when the NPC centre is over an empty cell."""
+    steps = _walk_to(courtyard, courtyard.spawn, (2.1, 2, 0.5), 0.15)
+    assert 1.95 <= steps[-1][0] < 2
+    assert all(courtyard.accepts_move(a, b) for a, b in zip([courtyard.spawn, *steps], steps))

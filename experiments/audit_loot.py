@@ -9,9 +9,10 @@ from graphlib import TopologicalSorter
 import json
 from heapq import heappop, heappush
 from itertools import product
-from math import dist, isfinite
+from math import dist
 from pathlib import Path
 import sqlite3
+from struct import Struct
 
 from pwm.game.global_activeness import ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness
 from pwm.game.global_combat import VictoryDropPool, parse_combat
@@ -388,6 +389,41 @@ def _shop_sources(manifest, vendor, nearby):
             yield {"name": name, "item_id": offer.item_id, "available": available}
 
 
+_MOVEMENT = Struct("<3f")
+
+
+def _wire_position(position):
+    """Round three coordinates as transmitted in a game movement packet."""
+    return _MOVEMENT.unpack(_MOVEMENT.pack(*position))
+
+
+def _approach_step(scene, here, target, radius):
+    """Check a short final step towards a target, including the edge of its interaction area.
+
+    Args:
+        scene: Scene used to validate ground contact.
+        here: Accepted position within one grid step of the interaction centre.
+        target: Centre that may lie outside the walkable area.
+        radius: Maximum interaction distance.
+
+    Returns:
+        An accepted movement coordinate or None if the segment has no verified approach.
+    """
+    inside, outside = here, _wire_position(target)
+    if scene.accepts_move(here, outside):
+        return outside if dist(outside, target) <= radius else None
+    while True:
+        midpoint = _wire_position((a + b) / 2 for a, b in zip(inside, outside, strict=True))
+        if midpoint in (inside, outside):
+            return None
+        if scene.accepts_move(here, midpoint):
+            if dist(midpoint, target) <= radius:
+                return midpoint
+            inside = midpoint
+        else:
+            outside = midpoint
+
+
 def _walk_to(scene, start, target, radius, *, limit=100_000):
     """Find a grounded approach to one interaction using A* on POLE cell centres.
 
@@ -413,8 +449,11 @@ def _walk_to(scene, start, target, radius, *, limit=100_000):
         if length != costs[here]:
             continue
         distance = dist(here, target)
-        if distance <= radius or (distance <= terrain.step and scene.accepts_move(here, target)):
-            path = [] if distance <= radius else [tuple(target)]
+        end = None
+        if radius < distance <= terrain.step:
+            end = _approach_step(scene, here, target, radius)
+        if distance <= radius or end is not None:
+            path = [] if end is None else [end]
             while here != start:
                 path.append(here)
                 here = parents[here]
@@ -427,7 +466,7 @@ def _walk_to(scene, start, target, radius, *, limit=100_000):
             px = (x + dx + 0.5) * terrain.step
             pz = (z + dz + 0.5) * terrain.step
             for height in terrain.surfaces_at(px, pz):
-                point = (px, height, pz)
+                point = _wire_position((px, height, pz))
                 cost = length + dist(here, point)
                 if cost < costs.get(point, float("inf")) and scene.accepts_move(here, point):
                     parents[point] = here
@@ -446,7 +485,7 @@ def _walk_positions(scene, manifest):
         if not isinstance(goal, dict):
             raise ValueError("Invalid walk waypoint")
         target, radius = goal.get("position"), goal.get("radius")
-        if not valid_position(target) or type(radius) not in (int, float) or not isfinite(radius) or radius < 0:
+        if not valid_position(target) or type(radius) not in (int, float) or not 0 <= radius <= 1e7:
             raise ValueError("Invalid walk waypoint")
         positions.extend(_walk_to(scene, tuple(positions[-1]), target, radius))
     for route in manifest.get("walk_routes", []):
@@ -454,6 +493,7 @@ def _walk_positions(scene, manifest):
         for position in route:
             if not valid_position(position):
                 raise ValueError("Invalid walk route position")
+            position = _wire_position(position)
             if not scene.accepts_move(current, position):
                 break
             positions.append(position)

@@ -7,6 +7,34 @@ from catalog_source_hints import apply_profile_audits, classify, quest_frontier,
 
 
 class CatalogSourceHintsTest(unittest.TestCase):
+    def test_forge_preview_is_only_a_lead_and_craft_outputs_are_not_paths(self):
+        """Keep a forge preview separate from a named craft output."""
+        items = {i: {"name": str(i), "class_id": 1, "subclass_id": 2, "source_id": -1} for i in [51, 52, 53, 54]}
+        tables = {
+            name: {}
+            for name in (
+                "MisBase",
+                "MisBonus",
+                "MisDictionary",
+                "MisLootItem",
+                "StaticSystemshop",
+                "ItemSource",
+                "ItemSourceLogic",
+            )
+        }
+        tables["CraftsmanForgeFormula"] = {1: {"m_ShowItemId": 51, "m_StuffId": [52], "m_StuffCount": [3]}}
+        tables["LifeSkillMaking"] = {53: {"m_MaterialID": 52, "m_MaterialNum": 2, "m_ConconmitantID": 54}}
+        report = classify(items, tables)
+        rows = {r["item_id"]: r for r in report["items"]}
+        self.assertEqual(rows[51]["status"], "hint_only")
+        self.assertEqual(rows[51]["hints"][0]["kind"], "forge_preview")
+        self.assertEqual(rows[51]["references"], [])
+        self.assertEqual(rows[52]["status"], "unresolved")
+        self.assertEqual(rows[53]["references"][0]["kind"], "life_skill_craft")
+        self.assertEqual(rows[54]["references"][0]["kind"], "life_skill_byproduct")
+        apply_profile_audits(report, {})
+        self.assertTrue(all(row["availability"]["status"] == "unreviewed" for row in rows.values()))
+
     def test_box_choices_keep_limits_and_require_an_existing_parent(self):
         """Keep valid choices separate from actual acquisition paths."""
         items = {

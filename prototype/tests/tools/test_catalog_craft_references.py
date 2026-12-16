@@ -44,34 +44,54 @@ def test_catalog_keeps_forge_preview_and_life_skill_results_distinct(craft_table
     items = dict.fromkeys((4, 5, 6, 10, 11, 12))
     refs, summary = craft_references(items, craft_tables)
     assert refs == {
-        10: [{
-            "kind": "forge_preview", "formula_id": 90, "notice_item_id": 10,
-            "materials": [{"item_id": 4, "quantity": 2}, {"item_id": 5, "quantity": 1}],
-            "enhancement_material": {"item_id": 6, "quantity": 3},
-            "conditions": {"m_MoneyType": 0, "m_MoneyCount": 10000, "m_PlayerLevel": 29,
-                           "m_ProfessionLimit": -1, "m_RateOfSuccess": 0},
-        }],
-        11: [{
-            "kind": "life_skill_craft", "recipe_id": 11, "materials": [{"item_id": 4, "quantity": 5}],
-            "conditions": {"m_BelongTypeID": 11, "m_SubTypeID": 2, "m_NeedSkillLevel": 1, "m_CostActiveValue": 5},
-        }],
-        12: [{
-            "kind": "life_skill_byproduct", "recipe_id": 11, "product_item_id": 11,
-            "materials": [{"item_id": 4, "quantity": 5}],
-            "conditions": {"m_BelongTypeID": 11, "m_SubTypeID": 2, "m_NeedSkillLevel": 1, "m_CostActiveValue": 5},
-        }],
+        10: [
+            {
+                "kind": "forge_preview",
+                "formula_id": 90,
+                "notice_item_id": 10,
+                "materials": [{"item_id": 4, "quantity": 2}, {"item_id": 5, "quantity": 1}],
+                "enhancement_material": {"item_id": 6, "quantity": 3},
+                "conditions": {
+                    "m_MoneyType": 0,
+                    "m_MoneyCount": 10000,
+                    "m_PlayerLevel": 29,
+                    "m_ProfessionLimit": -1,
+                    "m_RateOfSuccess": 0,
+                },
+            }
+        ],
+        11: [
+            {
+                "kind": "life_skill_craft",
+                "recipe_id": 11,
+                "materials": [{"item_id": 4, "quantity": 5}],
+                "conditions": {"m_BelongTypeID": 11, "m_SubTypeID": 2, "m_NeedSkillLevel": 1, "m_CostActiveValue": 5},
+            }
+        ],
+        12: [
+            {
+                "kind": "life_skill_byproduct",
+                "recipe_id": 11,
+                "product_item_id": 11,
+                "materials": [{"item_id": 4, "quantity": 5}],
+                "conditions": {"m_BelongTypeID": 11, "m_SubTypeID": 2, "m_NeedSkillLevel": 1, "m_CostActiveValue": 5},
+            }
+        ],
     }
     assert summary["rows"] == {"CraftsmanForgeFormula": 1, "LifeSkillMaking": 1}
     assert summary["links"] == {"forge_preview": 1, "life_skill_byproduct": 1, "life_skill_craft": 1}
     assert summary["issues"] == {}
 
 
-@pytest.mark.parametrize(("field", "value", "issue"), [
-    ("m_StuffCount", [2, 1], "misaligned_materials"),
-    ("m_StuffCount", [2, -1, -1, -1], "invalid_material"),
-    ("m_StuffId", [70, 5, -1, -1], "unknown_material"),
-    ("m_ShowItemId", 80, "unknown_result"),
-])
+@pytest.mark.parametrize(
+    ("field", "value", "issue"),
+    [
+        ("m_StuffCount", [2, 1], "misaligned_materials"),
+        ("m_StuffCount", [2, -1, -1, -1], "invalid_material"),
+        ("m_StuffId", [70, 5, -1, -1], "unknown_material"),
+        ("m_ShowItemId", 80, "unknown_result"),
+    ],
+)
 def test_bad_forge_rows_stay_out_of_catalog_references(craft_tables, field, value, issue):
     """Report malformed or missing IDs under the source table and row ID."""
     tables = deepcopy(craft_tables)
@@ -97,6 +117,7 @@ def test_unknown_byproduct_does_not_hide_primary_product(craft_tables):
     refs, summary = craft_references({4: "", 11: ""}, {"LifeSkillMaking": craft_tables["LifeSkillMaking"]})
     assert set(refs) == {11}
     assert summary["issues"] == {"LifeSkillMaking": {"unknown_byproduct": [11]}}
+
 
 def test_enhancement_with_unknown_material_preserves_ordinary_preview(craft_tables):
     """Report the unsupported enhancement while retaining regular ingredients."""

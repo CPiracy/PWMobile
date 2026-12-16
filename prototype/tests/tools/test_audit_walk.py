@@ -124,15 +124,28 @@ def test_audit_reports_silver_shortfall_from_one_reachable_mission_history(
         "offers": {"62": {"item_id": 4, "buy_currency": 0, "buy_price": 100, "sell_currency": 0, "sell_price": 1}},
     }
     missions = [
-        {"scene_class": 41, "mission_id": key, "prerequisite_id": prerequisite,
-         "npc": {"data_id": 612, "position": [4.5, 2, 0.5], "radius": 1},
-         "action": {"position": [4.5, 2, 0.5], "radius": 1}, "silver": reward}
+        {
+            "scene_class": 41,
+            "mission_id": key,
+            "prerequisite_id": prerequisite,
+            "npc": {"data_id": 612, "position": [4.5, 2, 0.5], "radius": 1},
+            "action": {"position": [4.5, 2, 0.5], "radius": 1},
+            "silver": reward,
+        }
         for key, prerequisite, reward in ((101, None, 70), (102, None, 60), (103, 101, 20))
     ]
-    assert report(
-        {"targets": []}, manifest, output, start_scene=courtyard, bag=BagProfile(1, {4: BagItem(1, True)}),
-        missions=missions, shop=shop,
-    ) == 1
+    assert (
+        report(
+            {"targets": []},
+            manifest,
+            output,
+            start_scene=courtyard,
+            bag=BagProfile(1, {4: BagItem(1, True)}),
+            missions=missions,
+            shop=shop,
+        )
+        == 1
+    )
     row = json.loads(output.read_text(encoding="utf-8"))[0]
     assert row["status"] == "missing"
     assert f"needs 100 silver, has {available_silver} on a verified mission path" in row["reason"]

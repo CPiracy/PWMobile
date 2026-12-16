@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from zipfile import ZipFile
 
+from catalog_craft_references import craft_references
 from inspect_dungeon_catalog import read_table
 from probe_resources import BUNDLE_PATH, cache_table, sha256
 from pwm.game.global_inventory import positive_item_integer
@@ -25,7 +26,7 @@ SHOP_TABLES = {
 TOKEN_VERSION_COLUMNS = ("StartTime", "EndTime", "PlayerLevelLimit", "TokenItemId", "TokenMaxCount",
                          "CoinCostCurrencyType", "CoinPrice", "MaxBuyCount")
 BUNDLE_TABLES = ("MisBonus", "MisLimit", "MisLootItem", "StaticSystemshop", "ItemSource", "ItemSourceLogic",
-                 "CompoundFormula", "ChooseRewardItemBox")
+                 "CompoundFormula", "ChooseRewardItemBox", "CraftsmanForgeFormula", "LifeSkillMaking")
 AUDIT_STATUSES = ("reachable", "missing", "excluded", "unreviewed")
 
 
@@ -276,6 +277,7 @@ def classify(items, tables):
     combine_prior_status, combine_overlaps = Counter(), Counter()
     boxes, box_summary = _choice_references(items, tables.get("UsableItem", {}), tables.get("ChooseRewardItemBox", {}))
     box_prior = Counter()
+    craft, craft_summary = craft_references(items, tables)
     quest_hints, objectives = _quest_hints(items, tables)
     groups = _catalog_groups(tables["ItemSource"], tables["ItemSourceLogic"])
     counts, group_counts, by_kind = Counter(), Counter(), Counter()
@@ -299,6 +301,16 @@ def classify(items, tables):
             box_prior[status] += 1
             direct = [*direct, *options]
             status = "referenced"
+        if item in craft:
+            leads, direct = list(leads), list(direct)
+        for link in craft.get(item, ()):
+            if link["kind"] == "forge_preview":
+                leads.append(link)
+                if status == "unresolved":
+                    status = "hint_only"
+            else:
+                direct.append(link)
+                status = "referenced"
         counts[status] += 1
         by_class[metadata["class_id"]][status] += 1
         kinds = {row["kind"] for row in (*direct, *leads)}
@@ -321,6 +333,7 @@ def classify(items, tables):
             "counts": dict(counts), "group_counts": dict(group_counts), "items_by_kind": dict(by_kind),
             "counts_by_class": {str(key): dict(counter) for key, counter in sorted(by_class.items())},
             "outside_catalog": {kind: sorted(ids) for kind, ids in sorted(outside.items())},
+            "craft": craft_summary,
             "choice_boxes": box_summary | {"rewards_by_prior_status": dict(box_prior)},
             "combine": {
                 "formulas": dict(formula_counts),

@@ -67,3 +67,64 @@ def test_character_owner_and_creation_boundary(tmp_path):
     with pytest.raises(sqlite3.IntegrityError), store.new_character("first", "mAgE"):
         pytest.fail("A duplicate name reached the role initializer")
     assert store.characters("first") == []
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        "CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE TABLE characters(id INTEGER, name TEXT, name_key TEXT UNIQUE)",
+        "CREATE TABLE characters(id INT PRIMARY KEY, name TEXT, name_key TEXT UNIQUE)",
+        "CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT, name_key TEXT UNIQUE) WITHOUT ROWID",
+        "CREATE TABLE characters(id INTEGER PRIMARY KEY DESC, name TEXT, name_key TEXT UNIQUE)",
+        "CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT, name_key TEXT)",
+        """
+        CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT, name_key TEXT);
+        CREATE UNIQUE INDEX names ON characters(name_key) WHERE id < 10;
+        """,
+        "CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT, name_key TEXT, UNIQUE(name_key, name))",
+        "CREATE TABLE registered_accounts(id TEXT PRIMARY KEY)",
+        "CREATE TABLE registered_accounts(id TEXT, salt BLOB, password_hash BLOB)",
+        "CREATE TABLE met_guide(character_id INTEGER)",
+    ],
+)
+def test_incompatible_tables_roll_back_version_and_schema(tmp_path, schema):
+    path = tmp_path / "incompatible.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(schema)
+        before = list(db.iterdump())
+    with pytest.raises(sqlite3.OperationalError, match="Incompatible"):
+        Accounts(path).upgrade()
+    with closing(sqlite3.connect(path)) as db:
+        assert list(db.iterdump()) == before
+
+
+def test_recheck_existing_revision_and_explicit_unique_index(tmp_path):
+    path = tmp_path / "current.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT, name_key TEXT);
+            CREATE UNIQUE INDEX owners ON characters(name_key);
+            INSERT INTO characters VALUES (7, 'Archer', 'archer');
+        """)
+    Accounts(path).upgrade()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("DROP INDEX owners")
+    with pytest.raises(sqlite3.OperationalError, match="name_key"):
+        Accounts(path).upgrade()
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT id, account_id FROM characters").fetchall() == [(7, "local")]
+
+
+def test_unknown_revision_is_a_startup_error_without_changing_database(tmp_path):
+    path = tmp_path / "newer.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            CREATE TABLE alembic_version(version_num VARCHAR(32) PRIMARY KEY);
+            INSERT INTO alembic_version VALUES ('0002_newer');
+        """)
+        before = list(db.iterdump())
+    with pytest.raises(sqlite3.OperationalError, match="0002_newer"):
+        Accounts(path).upgrade()
+    with closing(sqlite3.connect(path)) as db:
+        assert list(db.iterdump()) == before

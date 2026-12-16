@@ -8,6 +8,7 @@ from unicodedata import normalize
 
 from alembic import command
 from alembic.config import Config
+from alembic.util import CommandError
 from sqlalchemy import URL, create_engine, event, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from sqlalchemy.pool import NullPool
@@ -51,6 +52,35 @@ def _storage_error(context):
         raise context.original_exception from None
 
 
+def _validate_schema(connection):
+    """Check legacy and previously stamped files before committing any changes."""
+    for table, key, required in (
+        ("characters", "id", set(Character.__table__.columns.keys())),
+        ("registered_accounts", "id", set(Account.__table__.columns.keys())),
+        ("met_guide", "character_id", {"character_id"}),
+    ):
+        columns = connection.exec_driver_sql("SELECT name, pk, type FROM pragma_table_info(?)", (table,)).all()
+        missing = required.difference(column.name for column in columns)
+        if missing:
+            raise sqlite3.OperationalError(f"Incompatible {table}: missing {', '.join(sorted(missing))}")
+        primary = [column for column in columns if column.pk]
+        if len(primary) != 1 or primary[0].name != key:
+            raise sqlite3.OperationalError(f"Incompatible {table}: expected primary key {key}")
+        if table == "characters" and primary[0].type.upper() != "INTEGER":
+            raise sqlite3.OperationalError("Incompatible characters: expected INTEGER PRIMARY KEY")
+
+    indexes = connection.exec_driver_sql(
+        """SELECT name, origin FROM pragma_index_list('characters') WHERE "unique" = 1 AND partial = 0"""
+    ).all()
+    if any(index.origin == "pk" for index in indexes):
+        raise sqlite3.OperationalError("Incompatible characters: id must be an alias for rowid")
+    for name, _ in indexes:
+        keys = connection.exec_driver_sql("SELECT name FROM pragma_index_info(?)", (name,)).scalars()
+        if list(keys) == ["name_key"]:
+            return
+    raise sqlite3.OperationalError("Incompatible characters: expected unique name_key")
+
+
 class Accounts:
     """Open a fresh SQLite connection per operation and release it on exit."""
 
@@ -68,7 +98,11 @@ class Accounts:
         with _MIGRATION_LOCK, self.engine.begin() as connection:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
             config.attributes["connection"] = connection
-            command.upgrade(config, "head")
+            try:
+                command.upgrade(config, "head")
+            except CommandError as error:
+                raise sqlite3.OperationalError(f"Cannot upgrade world database: {error}") from error
+            _validate_schema(connection)
 
     def identifiers(self):
         """Return registered IDs for startup checks against provisioned accounts."""

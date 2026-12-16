@@ -90,11 +90,26 @@ class BountyRouteTest(unittest.TestCase):
             self.assertEqual(check(), {1257, 2033})
 
     def earn_stone_budget(self, client, game, clock, db, role):
+        """Collect eighteen posters and exchange them for Bounty Orders.
+
+        Respawn updates reach the client asynchronously. Each attack must target
+        the generation the player has already seen.
+
+        Args:
+            client: Connected TCP client in the bounty scene.
+            game: Server that advances shared respawns.
+            clock: Adjustable time source shared by combat and the world.
+            db: Connection used to set the level and verify the inventory.
+            role: Character receiving the posters.
+        """
         with db:
             db.execute("UPDATE global_role_stats SET level=100 WHERE character_id=?", (role,))
-        for _ in range(18):
-            clock.return_value += 61
-            game.advance_shared_respawns()
+        for previous_kills in range(18):
+            if previous_kills:
+                clock.return_value += 61
+                game.advance_shared_respawns()
+                respawn = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((respawn[1], respawn[12]), (301, 1))
             client.send(12890, integer(1, 41) + integer(2, 301))
             drop = dict(scalar_fields(dict(self.replies(client))[11292]))
             client.send(10483, integer(1, drop[1]))

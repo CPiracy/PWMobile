@@ -25,7 +25,7 @@ SHOP_TABLES = {
 TOKEN_VERSION_COLUMNS = ("StartTime", "EndTime", "PlayerLevelLimit", "TokenItemId", "TokenMaxCount",
                          "CoinCostCurrencyType", "CoinPrice", "MaxBuyCount")
 BUNDLE_TABLES = ("MisBonus", "MisLimit", "MisLootItem", "StaticSystemshop", "ItemSource", "ItemSourceLogic",
-                 "CompoundFormula")
+                 "CompoundFormula", "ChooseRewardItemBox")
 AUDIT_STATUSES = ("reachable", "missing", "excluded", "unreviewed")
 
 
@@ -164,6 +164,45 @@ def _combine_references(formulas, items):
     return references, counts, issues
 
 
+def _choice_references(items, uses, choices):
+    """Index explicit single-choice box links without granting their contents.
+
+    Args:
+        items: Known item IDs in the catalog.
+        uses: Cached UsableItem rows keyed by parent item.
+        choices: ChooseRewardItemBox definitions keyed by selection ID.
+
+    Returns:
+        Links by child ID and diagnostics for unsupported or incomplete rows.
+    """
+    links = defaultdict(list)
+    missing, unsupported = set(), []
+    errors = Counter()
+    fields = ("ItemID", "ItemNum", "LowerLevelLimit", "UpperLevelLimit", "NeedSeason", "ServerOpenDay")
+    for parent, use in sorted(uses.items()):
+        if use["ScriptId"] != "270" or parent not in items:
+            continue
+        if use["UseParamB"] != "1" or not use["UseParamA"].isdecimal():
+            unsupported.append(parent)
+            continue
+        choice = int(use["UseParamA"])
+        if choice not in choices:
+            missing.add(choice)
+            continue
+        columns = [choices[choice]["m_" + field] for field in fields]
+        for index, (child, quantity, low, high, season, day) in enumerate(zip(*columns, strict=True)):
+            if (child, quantity) == (-1, -1):
+                continue
+            if child not in items or not positive_item_integer(quantity) or child == parent:
+                errors[choice] += 1
+                continue
+            links[child].append({"kind": "choice_box", "box_id": parent, "choice_id": choice,
+                                 "index": index, "quantity": quantity, "lower_level": low,
+                                 "upper_level": high, "season": season, "server_open_day": day})
+    return links, {"missing_choices": sorted(missing), "unsupported_boxes": unsupported,
+                   "invalid_links_by_choice": dict(errors)}
+
+
 def _catalog_groups(groups, logic):
     """Resolve source groups through their own IDs before looking up logic rows.
 
@@ -235,6 +274,8 @@ def classify(items, tables):
     references, issues = _direct_references(tables)
     combine, formula_counts, formula_issues = _combine_references(tables.get("CompoundFormula", {}), items)
     combine_prior_status, combine_overlaps = Counter(), Counter()
+    boxes, box_summary = _choice_references(items, tables.get("UsableItem", {}), tables.get("ChooseRewardItemBox", {}))
+    box_prior = Counter()
     quest_hints, objectives = _quest_hints(items, tables)
     groups = _catalog_groups(tables["ItemSource"], tables["ItemSourceLogic"])
     counts, group_counts, by_kind = Counter(), Counter(), Counter()
@@ -253,6 +294,10 @@ def classify(items, tables):
             combine_prior_status[status] += 1
             combine_overlaps.update({reference["kind"] for reference in direct})
             direct = [*direct, *recipes]
+            status = "referenced"
+        if options := boxes.get(item):
+            box_prior[status] += 1
+            direct = [*direct, *options]
             status = "referenced"
         counts[status] += 1
         by_class[metadata["class_id"]][status] += 1
@@ -276,6 +321,7 @@ def classify(items, tables):
             "counts": dict(counts), "group_counts": dict(group_counts), "items_by_kind": dict(by_kind),
             "counts_by_class": {str(key): dict(counter) for key, counter in sorted(by_class.items())},
             "outside_catalog": {kind: sorted(ids) for kind, ids in sorted(outside.items())},
+            "choice_boxes": box_summary | {"rewards_by_prior_status": dict(box_prior)},
             "combine": {
                 "formulas": dict(formula_counts),
                 "issues": dict(formula_issues),
@@ -416,7 +462,7 @@ def main():
     with catalog.open(encoding="utf-8-sig", newline="") as stream:
         items = read_catalog(stream)
     inputs = {catalog.name: sha256(catalog.read_bytes()), "bundle": sha256(payload), "schema": sha256(schema)}
-    for name in ("MisBase", "MisDictionary", "TokenExchangeShopVersion", *SHOP_TABLES):
+    for name in ("MisBase", "MisDictionary", "UsableItem", "TokenExchangeShopVersion", *SHOP_TABLES):
         path = args.tables / f"{name}_JD.txt"
         tables[name], _, metadata = cache_table(path)
         inputs[path.name] = metadata["sha256"]

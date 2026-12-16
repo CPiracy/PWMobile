@@ -7,6 +7,63 @@ from catalog_source_hints import apply_profile_audits, classify, quest_frontier,
 
 
 class CatalogSourceHintsTest(unittest.TestCase):
+    def test_box_choices_keep_limits_and_require_an_existing_parent(self):
+        """Keep valid choices separate from actual acquisition paths."""
+        items = {
+            i: {"name": str(i), "class_id": 6, "subclass_id": 0, "source_id": -1}
+            for i in [4775, 4776, 4777, 38000, 38100, 38101]
+        }
+        tables = {
+            name: {}
+            for name in (
+                "MisBase",
+                "MisBonus",
+                "MisDictionary",
+                "MisLootItem",
+                "StaticSystemshop",
+                "ItemSource",
+                "ItemSourceLogic",
+            )
+        }
+        tables["UsableItem"] = {
+            4775: {"ScriptId": "270", "UseParamA": "146", "UseParamB": "1"},
+            4776: {"ScriptId": "270", "UseParamA": "147", "UseParamB": "2"},
+            4777: {"ScriptId": "270", "UseParamA": "148", "UseParamB": "1"},
+            9999: {"ScriptId": "270", "UseParamA": "147", "UseParamB": "1"},
+        }
+        choice = {
+            "m_ItemID": [38000, 38100, 38101, -1],
+            "m_ItemNum": [1, 3, 0, -1],
+            "m_LowerLevelLimit": [-1, 15, -1, -1],
+            "m_UpperLevelLimit": [-1, 99, -1, -1],
+            "m_NeedSeason": [-1, 2, -1, -1],
+            "m_ServerOpenDay": [0, 3, 0, 0],
+        }
+        tables["ChooseRewardItemBox"] = {146: choice, 147: choice | {"m_ItemID": [38101, -1, -1, -1]}}
+        report = classify(items, tables)
+        rows = {r["item_id"]: r for r in report["items"]}
+        self.assertEqual(
+            rows[38100]["references"],
+            [
+                {
+                    "kind": "choice_box",
+                    "box_id": 4775,
+                    "choice_id": 146,
+                    "index": 1,
+                    "quantity": 3,
+                    "lower_level": 15,
+                    "upper_level": 99,
+                    "season": 2,
+                    "server_open_day": 3,
+                }
+            ],
+        )
+        self.assertEqual(rows[38000]["status"], "referenced")
+        self.assertEqual(rows[38101]["status"], "unresolved")
+        self.assertEqual(report["summary"]["choice_boxes"]["missing_choices"], [148])
+        apply_profile_audits(report, {"start": [{"item_id": 4775, "status": "reachable", "reason": "Gift"}]})
+        self.assertEqual(rows[38100]["availability"]["status"], "unreviewed")
+
     def test_combine_links_distinct_products_without_proving_acquisition(self):
         items = {
             item: {"name": str(item), "class_id": 6, "subclass_id": 0, "source_id": 42 if item == 13 else -1}

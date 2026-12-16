@@ -1,9 +1,16 @@
 """One ordinary gather and recipe profile for the Global lab client."""
 
 import random
-import sqlite3
 from dataclasses import dataclass, field, replace
 
+from pwm.db import craft
+from pwm.db.craft import contribution_balance as contribution_balance
+from pwm.db.craft import craft_state as craft_state
+from pwm.db.craft import initialize_craft as initialize_craft
+from pwm.db.craft import initialize_craft_ranks as initialize_craft_ranks
+from pwm.db.craft import save_craft_contribution as save_craft_contribution
+from pwm.db.craft import save_craft_state as save_craft_state
+from pwm.db.craft import source_available as source_available
 from pwm.game.global_inventory import add_items, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.protocol.global_wire import integer, scalar_fields
@@ -251,78 +258,6 @@ def craft_request(payload, fields):
         return tuple(parsed[tag] for tag in range(1, fields + 1))
 
 
-def initialize_craft(database):
-    database.execute("""
-        CREATE TABLE IF NOT EXISTS global_craft_roles (
-            role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-            vigor INTEGER NOT NULL CHECK (vigor >= 0),
-            gathered INTEGER NOT NULL CHECK (gathered >= 0),
-            made INTEGER NOT NULL CHECK (made >= 0)
-        )
-    """)
-    database.execute("""
-        CREATE TABLE IF NOT EXISTS global_gather_depleted (
-            scene_class INTEGER NOT NULL, instance INTEGER NOT NULL, pos_id INTEGER NOT NULL, point_index INTEGER NOT NULL,
-            ready_at REAL,
-            PRIMARY KEY (scene_class, instance, pos_id, point_index)
-        )
-    """)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_gather_depleted)")}
-    if "ready_at" not in columns:
-        database.execute("ALTER TABLE global_gather_depleted ADD COLUMN ready_at REAL")
-    initialize_craft_ranks(database)
-
-
-def initialize_craft_ranks(database):
-    """Prepare the shared Contribution store and its legacy craft rank rows.
-
-    Args:
-        database: Connection in the schema initialization transaction.
-    """
-    database.execute("""
-        CREATE TABLE IF NOT EXISTS global_craft_ranks (
-            role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-            gathering INTEGER NOT NULL CHECK (gathering BETWEEN 0 AND 999),
-            cooking INTEGER NOT NULL CHECK (cooking BETWEEN 0 AND 999),
-            contribution INTEGER NOT NULL CHECK (contribution >= 0),
-            product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)
-        )
-    """)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_craft_ranks)")}
-    if "product_drug" not in columns:
-        database.execute(
-            "ALTER TABLE global_craft_ranks ADD COLUMN product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)"
-        )
-    database.execute("""
-        CREATE TABLE IF NOT EXISTS global_craft_contribution (
-            role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-            contribution INTEGER NOT NULL CHECK (contribution >= 0)
-        )
-    """)
-
-
-def contribution_balance(database, role_id, default):
-    """Read the shared Contribution balance, preferring the craft rank row.
-
-    Args:
-        database: Open local world connection.
-        role_id: Character whose balance is being queried.
-        default: Starting balance for a character without any saved entry.
-
-    Returns:
-        Current Contribution amount.
-    """
-    return database.execute(
-        """
-        SELECT COALESCE(
-            (SELECT contribution FROM global_craft_ranks WHERE role_id = :role_id),
-            (SELECT contribution FROM global_craft_contribution WHERE role_id = :role_id), :default
-        )
-    """,
-        {"role_id": role_id, "default": default},
-    ).fetchone()[0]
-
-
 def craft_ranks(database, role_id, profile):
     """Read saved craft levels and the shared Contribution balance.
 
@@ -337,9 +272,7 @@ def craft_ranks(database, role_id, profile):
     levels = {HERB_GATHERING: profile.gather_level, COOKING: profile.cooking_level, PRODUCT_DRUG: profile.potion_level}
     if profile.rank_up is None:
         return levels, 0
-    state = database.execute(
-        "SELECT gathering,cooking,product_drug,contribution FROM global_craft_ranks WHERE role_id=?", (role_id,)
-    ).fetchone()
+    state = craft.load_ranks(database, role_id)
     if state is None:
         return levels, contribution_balance(database, role_id, profile.rank_up.starting_contribution)
     gathering, cooking, potion, contribution = state
@@ -349,43 +282,9 @@ def craft_ranks(database, role_id, profile):
     return levels, contribution
 
 
-def save_craft_contribution(database, role_id, contribution):
-    """Write Contribution to the current storage row inside a transaction.
-
-    Args:
-        database: Connection in the caller's write transaction.
-        role_id: Character whose balance changes.
-        contribution: New shared balance.
-
-    Raises:
-        sqlite3.IntegrityError: The balance could not be saved.
-    """
-    if database.execute("SELECT 1 FROM global_craft_ranks WHERE role_id=?", (role_id,)).fetchone() is not None:
-        saved = database.execute(
-            "UPDATE global_craft_ranks SET contribution=? WHERE role_id=?", (contribution, role_id)
-        )
-    else:
-        saved = database.execute(
-            """
-            INSERT INTO global_craft_contribution (role_id, contribution) VALUES (?,?)
-            ON CONFLICT(role_id) DO UPDATE SET contribution=excluded.contribution
-        """,
-            (role_id, contribution),
-        )
-    if saved.rowcount != 1:
-        raise sqlite3.IntegrityError("Could not save Contribution balance")
-
-
 def save_craft_ranks(database, role_id, levels, contribution):
-    database.execute(
-        """
-        INSERT INTO global_craft_ranks (role_id,gathering,cooking,contribution,product_drug) VALUES (?,?,?,?,?)
-        ON CONFLICT(role_id) DO UPDATE SET gathering=excluded.gathering,cooking=excluded.cooking,
-            contribution=excluded.contribution,product_drug=excluded.product_drug
-    """,
-        (role_id, levels[HERB_GATHERING], levels[COOKING], contribution, levels[PRODUCT_DRUG]),
-    )
-    database.execute("DELETE FROM global_craft_contribution WHERE role_id=?", (role_id,))
+    """Persist the three independent life skills and their shared Contribution balance."""
+    craft.save_ranks(database, role_id, levels[HERB_GATHERING], levels[COOKING], levels[PRODUCT_DRUG], contribution)
 
 
 def advance_craft_rank(database, role, profile, skill, starting_silver):
@@ -408,38 +307,6 @@ def advance_craft_rank(database, role, profile, skill, starting_silver):
     return level, contribution, silver
 
 
-def craft_state(database, role_id, starting_vigor):
-    state = database.execute(
-        "SELECT vigor,gathered,made FROM global_craft_roles WHERE role_id=?", (role_id,)
-    ).fetchone()
-    return tuple(state) if state is not None else (starting_vigor, 0, 0)
-
-
-def save_craft_state(database, role_id, state):
-    saved = database.execute(
-        """
-        INSERT INTO global_craft_roles (role_id,vigor,gathered,made) VALUES (?,?,?,?)
-        ON CONFLICT(role_id) DO UPDATE SET vigor=excluded.vigor,gathered=excluded.gathered,made=excluded.made
-    """,
-        (role_id, *state),
-    )
-    if saved.rowcount != 1:
-        raise sqlite3.IntegrityError("Could not save craft state")
-
-
-def source_available(database, source, instance, now):
-    return (
-        database.execute(
-            """
-        SELECT 1 FROM global_gather_depleted WHERE scene_class=? AND instance=? AND pos_id=? AND point_index=?
-        AND (ready_at IS NULL OR ready_at > ?)
-    """,
-            (source.scene_class, instance, source.pos_id, source.index, now),
-        ).fetchone()
-        is None
-    )
-
-
 def gather_once(database, role_id, bag, source, instance, now):
     if not source_available(database, source, instance, now):
         return None
@@ -447,15 +314,7 @@ def gather_once(database, role_id, bag, source, instance, now):
     if slots is None:
         return None
     ready_at = None if source.respawn_seconds is None else now + source.respawn_seconds
-    saved = database.execute(
-        """
-        INSERT INTO global_gather_depleted (scene_class,instance,pos_id,point_index,ready_at) VALUES (?,?,?,?,?)
-        ON CONFLICT(scene_class,instance,pos_id,point_index) DO UPDATE SET ready_at=excluded.ready_at
-    """,
-        (source.scene_class, instance, source.pos_id, source.index, ready_at),
-    )
-    if saved.rowcount != 1:
-        raise sqlite3.IntegrityError("Could not save gather depletion")
+    craft.deplete_source(database, source, instance, ready_at)
     return slots
 
 

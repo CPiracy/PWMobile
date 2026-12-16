@@ -11948,8 +11948,9 @@ def pack_view(capacity, slots):
 
 
 class GlobalGameServer(ThreadingTCPServer):
+    """Wait for session cleanup before releasing the world database on shutdown."""
+
     allow_reuse_address = True
-    daemon_threads = True
 
     def __init__(
         self,

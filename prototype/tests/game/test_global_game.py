@@ -2782,6 +2782,36 @@ class GlobalGameTest(unittest.TestCase):
                     finally:
                         resume.set()
 
+    def test_game_close_waits_for_disconnected_session_to_release_database(self):
+        """Keep the world database alive until disconnected players finish their updates."""
+        leaving, release, finished = Event(), Event(), Event()
+        update_presence = GameHandler.set_friend_presence
+
+        def hold_logout(handler, role_id):
+            """Pause the final session update while SQLite is still open."""
+            if role_id is None:
+                with closing(handler.server.world.connect()) as database:
+                    database.execute("SELECT 1")
+                    leaving.set()
+                    release.wait(5)
+                finished.set()
+            update_presence(handler, role_id)
+
+        with self.serve() as (web, game), patch.object(GameHandler, "set_friend_presence", hold_logout):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+            self.assertTrue(leaving.wait(3))
+            game.shutdown()
+            with ThreadPoolExecutor(1) as pool:
+                closed = pool.submit(game.server_close)
+                try:
+                    with self.assertRaises(TimeoutError):
+                        closed.result(timeout=0.2)
+                finally:
+                    release.set()
+                closed.result(timeout=3)
+                self.assertTrue(finished.is_set())
+
     def test_scene_update_worker_stops_on_replacement_write_failure_and_server_close(self):
         factory = partial(GlobalGameServer, scene_players=True)
         blocked = Event()
@@ -33663,10 +33693,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in stats], [(5, 61, 0), (36, 61, 0), (49, 61, 0)])
 
     def test_native_duel_invites_require_consent_and_prepare_only_the_two_peers(self):
-        """Check that consent only starts preparation for the invited peers.
-
-        Join client handlers before the fixture removes its SQLite directory.
-        """
+        """Check that consent only starts preparation for the invited peers."""
         third_key = "third-account-key-for-native-duel"
         accounts = ACCOUNTS | {"third": third_key}
         options = {"confirm_seconds": 12, "prepare_seconds": 3}
@@ -33679,7 +33706,6 @@ class GlobalGameTest(unittest.TestCase):
             web,
             game,
         ):
-            game.daemon_threads = False
             clock = Mock(return_value=1000)
             web.clock = clock
             tickets = [self.ticket(web, key)[1] for key in (TEST_KEY, OTHER_KEY, third_key)]

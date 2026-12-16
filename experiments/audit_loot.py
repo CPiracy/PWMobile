@@ -309,7 +309,25 @@ def _box_pickup_sources(bag, level, quantity, name):
                    "item_id": reward, "available": available}
 
 
-def _profile_sources(manifest, bag, missions, victories, daily, scene, positions, *, vendor=None):
+def _profile_sources(manifest, bag, missions, victories, daily, scene, positions, *, vendor=None, nearby=False):
+    """Replay verified mission histories and report their affordable purchases.
+
+    Args:
+        manifest: Catalog audit inputs, including role state and accessible IDs.
+        bag: Backpack profile for replaying rewards and purchases.
+        missions: Parsed missions to consider in prerequisite order.
+        victories: Confirmed personal victories, or None without a start scene.
+        daily: Optional daily exchange profile.
+        scene: Optional starting scene.
+        positions: Verified positions reachable in the start scene.
+        vendor: Optional shop profile.
+        nearby: Whether any verified position can reach the vendor.
+
+    Yields:
+        Mission and shop sources for the catalog audit.
+    """
+    mission_vendor = vendor if nearby and scene is not None else None
+    mission_silver = None
     if bag and bag.reward_box and not bag.reward_box.allow_stack:
         box = bag.reward_box
         for item, amount in zip(box.choices, box.quantities, strict=True):
@@ -332,7 +350,7 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
         return chosen, frozenset(other for key in chosen for other in conflicts[key])
 
     histories = {}
-    starting_silver = vendor.starting_balances.get(SILVER_COIN, 0) if vendor else 0
+    starting_silver = mission_vendor.starting_balances.get(SILVER_COIN, 0) if mission_vendor else 0
     role = {"level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for mission in missions.values():
         copy = mission.copy_scene
@@ -376,7 +394,7 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
             if slots > bag.slots:
                 available = False
                 name += f" (requires {slots} bag slots, has {bag.slots})"
-        if available and vendor:
+        if available and mission_vendor:
             paths = {state: path for state, path in paths.items() if state[2] <= MAX_BALANCE - mission.silver}
             available = bool(paths)
         routes = {choices(visited | {mission.mission_id}) for visited, _, _ in paths} if available else set()
@@ -388,7 +406,7 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
         for (visited, stored, balance), path in paths.items():
             if mission.mission_id in tracked:
                 visited = visited | {mission.mission_id}
-            if daily or vendor:
+            if daily or mission_vendor:
                 path = (*path, mission.mission_id)
                 if stored is not None:
                     grants = Counter(dict(stored))
@@ -400,26 +418,42 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
                         route = " -> ".join(map(str, path))
                         yield {"name": f"Mission {route} -> {source['name']}", "item_id": source["item_id"],
                                "mission_routes": {choices(visited)}}
-            if vendor:
+            if mission_vendor:
                 balance += mission.silver
                 if (stored is not None and mission.silver
                         and all(missions[key].enter_scene_on_turn_in is None for key in path)):
-                    for source in _mission_purchases(vendor, manifest, bag, balance, grants, path):
+                    mission_silver = max(mission_silver or 0, balance)
+                    for source in _mission_purchases(mission_vendor, manifest, bag, balance, grants, path):
                         yield source | {"mission_routes": {choices(visited)}}
             histories[mission.mission_id][visited, stored, balance] = path
+    if vendor:
+        yield from _shop_sources(manifest, vendor, nearby, mission_silver)
 
 
-def _shop_sources(manifest, vendor, nearby):
-    """Check the same NPC range as a live purchase when an explicit route is supplied."""
+def _shop_sources(manifest, vendor, nearby, mission_silver):
+    """Check purchased item sources and explain verified silver shortfalls.
+
+    Args:
+        manifest: Catalog audit inputs, including role state and shop IDs.
+        vendor: Parsed shop and its offers.
+        nearby: Whether the entry point or walking route reaches the vendor.
+        mission_silver: Highest silver balance replayed along one mission path, or None.
+
+    Yields:
+        One result per offer before reward-funded purchases are considered.
+    """
     for shop_id, offers in vendor.catalogs.items():
         for index, offer in offers.items():
-            available = (nearby and shop_id in manifest.get("available_shops", [])
-                         and vendor.starting_balances[offer.buy_currency] >= offer.buy_price
-                         and manifest.get("level", 1) >= offer.min_level
-                         and offer.profession in (-1, manifest.get("profession")))
+            eligible = (nearby and shop_id in manifest.get("available_shops", [])
+                        and manifest.get("level", 1) >= offer.min_level
+                        and offer.profession in (-1, manifest.get("profession")))
+            available = eligible and vendor.starting_balances[offer.buy_currency] >= offer.buy_price
             name = f"Shop {shop_id}/{index}"
             if not nearby:
                 name += f" (NPC {vendor.npc_data_id} out of reach)"
+            elif (eligible and offer.buy_currency == SILVER_COIN
+                  and mission_silver is not None and mission_silver < offer.buy_price):
+                name += f" (needs {offer.buy_price} silver, has {mission_silver} on a verified mission path)"
             yield {"name": name, "item_id": offer.item_id, "available": available}
 
 
@@ -795,11 +829,9 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     vendor = parse_shop(shop, bag) if shop is not None else None
     nearby = vendor is not None and (start_scene is None or any(vendor.nearby(start_scene, p) for p in positions))
     sources.extend(_profile_sources(manifest, bag, missions, victories, daily, start_scene, positions,
-                                    vendor=vendor if nearby and start_scene is not None else None))
-    if vendor:
-        sources.extend(_shop_sources(manifest, vendor, nearby))
-        if not nearby:
-            vendor = None
+                                    vendor=vendor, nearby=nearby))
+    if not nearby:
+        vendor = None
     if activity:
         sources.extend(_activity_sources(activity, start_scene, victories, bag, manifest, daily, vendor))
     if craft is not None:

@@ -100,3 +100,39 @@ def test_interaction_radius_can_reach_across_the_edge_of_a_cell(courtyard):
     steps = _walk_to(courtyard, courtyard.spawn, (2.1, 2, 0.5), 0.15)
     assert 1.95 <= steps[-1][0] < 2
     assert all(courtyard.accepts_move(a, b) for a, b in zip([courtyard.spawn, *steps], steps))
+
+
+@pytest.mark.parametrize(("available_missions", "available_silver"), [([101, 102, 103], 90), ([101, 102], 70)])
+def test_audit_reports_silver_shortfall_from_one_reachable_mission_history(
+    courtyard, tmp_path, available_missions, available_silver
+):
+    """Report the best wallet from one eligible chain, with independent alternatives."""
+    output = tmp_path / "report.json"
+    manifest = {
+        "catalog": {"4": "Ore"},
+        "profession": 1,
+        "available_shops": [91],
+        "available_missions": available_missions,
+        "walk_waypoints": [{"position": [4.5, 2, 0.5], "radius": 1}],
+    }
+    shop = {
+        "shop_id": 91,
+        "scene_class": 41,
+        "npc_data_id": 612,
+        "radius": 1,
+        "starting_balances": {"0": 0},
+        "offers": {"62": {"item_id": 4, "buy_currency": 0, "buy_price": 100, "sell_currency": 0, "sell_price": 1}},
+    }
+    missions = [
+        {"scene_class": 41, "mission_id": key, "prerequisite_id": prerequisite,
+         "npc": {"data_id": 612, "position": [4.5, 2, 0.5], "radius": 1},
+         "action": {"position": [4.5, 2, 0.5], "radius": 1}, "silver": reward}
+        for key, prerequisite, reward in ((101, None, 70), (102, None, 60), (103, 101, 20))
+    ]
+    assert report(
+        {"targets": []}, manifest, output, start_scene=courtyard, bag=BagProfile(1, {4: BagItem(1, True)}),
+        missions=missions, shop=shop,
+    ) == 1
+    row = json.loads(output.read_text(encoding="utf-8"))[0]
+    assert row["status"] == "missing"
+    assert f"needs 100 silver, has {available_silver} on a verified mission path" in row["reason"]

@@ -150,9 +150,9 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
 
             self.assertEqual(read(first, 11369, 11279, b""), [(1, 1), (2, b"Cedar"), (3, 1)])
             self.assertEqual(read(second, 11369, 11279, b""), [(1, 2), (2, b"River"), (3, 2)])
-            for instant, guild_first, supreme_first, result, score, places in (
-                (boundary - 1, b"Cedar", b"River", 0, 1, [1]),
-                (boundary, b"River", b"Cedar", 2, 0, [2, 1]),
+            for instant, guild_first, supreme_first, result, score, history_indices in (
+                (boundary - 1, b"Cedar", b"River", 0, 1, [0]),
+                (boundary, b"River", b"Cedar", 2, 0, [1, 0]),
             ):
                 now = instant
                 self.assertEqual(table(first, 16), [[guild_first, supreme_first], [1, 0], [1, 2]])
@@ -164,7 +164,7 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
                 self.assertIn((2, b"RiverRole"), battles)
                 self.assertIn((4, result), battles)
                 ranks = read(first, 11600, 10378, integer(1, 0))
-                self.assertEqual([value for field, value in ranks if field == 2], places)
+                self.assertEqual([value for field, value in ranks if field == 2], history_indices)
 
     def test_season_calendar_gates_only_new_guild_league_entries(self):
         """Keep new entries in the match's season while old participants receive their result."""

@@ -161,14 +161,14 @@ def guild_matches(week, guild_id):
 
 
 def rank_history_fields(database, weeks, guild_id):
-    """Encode place and timestamp for each week in which the guild played."""
+    """Encode each week's zero-based place and start time for the Guild History tab."""
     entries = []
     for week in weeks:
         if guild_matches(week, guild_id):
             last_start = week["matches"][0]["start_at"]
             board = standings.guilds_between(database, week["starts_at"], last_start)[str(standings.GUILD_LEAGUE_SCENE)]
             row = next(row for row in board if row["guild_id"] == guild_id)
-            entries.append(integer(2, row["rank"]) + integer(3, week["starts_at"]))
+            entries.append(integer(2, row["rank"] - 1) + integer(3, week["starts_at"]))
     return entries
 
 

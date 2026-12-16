@@ -24,6 +24,7 @@ from pwm.config.craft import complete_craft
 from pwm.db import friends as friend_store
 from pwm.db import ground_items as ground_store
 from pwm.db import partners as partner_store
+from pwm.db import party as party_store
 from pwm.db import roles as role_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
@@ -14653,7 +14654,7 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 return []
             team_id = membership["id"]
-            database.execute("UPDATE parties SET is_group = 1 WHERE id = ?", (team_id,))
+            party_store.group(database, team_id)
             return self.team_updates(database, team_id, peers)
         if message == global_party.INVITE:
             membership = local_party.party_for(database, role_id)
@@ -14668,7 +14669,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return []
             team_members = local_party.members(database, membership["id"])
             team_id = local_party.kick_member(database, role_id, target_id)
-            local_campaign.clear_party_follow(database, (member[0] for member in team_members), target_id)
+            local_campaign.clear_party_follow(database, (member["id"] for member in team_members), target_id)
             return [
                 (target_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
                 (
@@ -15308,16 +15309,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return {}
         roster = self.copy_rosters.get(visitor.scene.class_id)
         admitted = {}
-        for role_id, membership_id in database.execute(
-            """
-                SELECT p.character_id, p.membership_id FROM party_members AS p
-                JOIN global_roles AS g ON g.character_id = p.character_id
-                LEFT JOIN global_role_stats AS s ON s.character_id = p.character_id
-                WHERE p.party_id = ? AND g.scene_class = ? AND g.scene_instance = ?
-                AND COALESCE(s.hp, 1) > 0
-        """,
-            (party_id, *visitor.room),
-        ):
+        for role_id, membership_id in party_store.present(database, party_id, *visitor.room):
             if role_id in peers and (roster is None or role_id in roster):
                 handler, player = peers[role_id]
                 if player.room == visitor.room and handler.owns_scene_player(player):

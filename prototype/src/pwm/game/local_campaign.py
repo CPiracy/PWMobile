@@ -6,8 +6,10 @@ import secrets
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
-from sqlite3 import IntegrityError
 
+from pwm.db import campaign as store
+from pwm.db import tames
+from pwm.db.roles import account_for_role
 from pwm.game import local_guild as guild
 from pwm.game import local_shared_instance as shared_instance
 from pwm.game import local_skill_bar as skill_bar
@@ -106,36 +108,16 @@ def learn_practice_pet_skill(database, character_id, target):
         "companion_book_not_found",
         404,
     )
-    tables = {
-        row[0]
-        for row in database.execute(
-            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('global_practice_tames', 'global_bag')"
-        )
-    }
-    require(tables == {"global_practice_tames", "global_bag"}, "practice_pet_not_available")
+    require(tames.available(database), "practice_pet_not_available")
     pet = practice_pet_skill_view(database, character_id, book["pet_data_id"])
     if pet is None:
         require(practice_pet_skill_view(database, character_id) is not None, "companion_not_owned")
         raise RuleError("companion_book_incompatible")
     require(pet["skill"] is None, "companion_skill_slot_occupied")
-    item = database.execute(
-        """
-        SELECT slot, item_id, guid, bound, quantity FROM global_bag
-        WHERE character_id = ? AND item_id = ? ORDER BY slot LIMIT 1
-    """,
-        (character_id, book["item_id"]),
-    ).fetchone()
+    item = tames.skill_book(database, character_id, book["item_id"])
     require(item is not None, "companion_book_missing")
     bag_slots = consume_item_stack(database, character_id, item[0], Stack(*item[1:]), 1)
-    saved = database.execute(
-        """
-        UPDATE global_practice_tames SET skill_id = ?, skill_slot = ?
-        WHERE character_id = ? AND data_id = ? AND skill_id IS NULL AND skill_slot IS NULL
-    """,
-        (book["skill_id"], book["slot"], character_id, book["pet_data_id"]),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save the practice pet skill")
+    tames.teach(database, character_id, book["pet_data_id"], book["skill_id"], book["slot"])
     return pet | {"skill": {"id": book["skill_id"], "slot": book["slot"]}}, bag_slots
 
 
@@ -151,19 +133,9 @@ def practice_pet_skill_view(database, character_id, data_id=None):
         The requested pet, or the selected pet and otherwise the first owned
         pet for the legacy view. Returns None if no match exists.
     """
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
-    if not {"skill_id", "skill_slot"} <= columns:
-        return None
     if data_id is not None and (type(data_id) is not int or not 0 < data_id < 2**31):
         return None
-    order = "ORDER BY battle_selected DESC, pet_guid" if "pet_guid" in columns else ""
-    pet = database.execute(
-        f"""
-        SELECT data_id, name, skill_id, skill_slot FROM global_practice_tames
-        WHERE character_id = ? AND (? IS NULL OR data_id = ?) {order} LIMIT 1
-    """,
-        (character_id, data_id, data_id),
-    ).fetchone()
+    pet = tames.skill_view(database, character_id, data_id)
     if pet is None:
         return None
     skill = {"id": pet["skill_id"], "slot": pet["skill_slot"]} if pet["skill_id"] is not None else None
@@ -2708,23 +2680,7 @@ def initialize(database):
                 )
             ):
                 raise ValueError(f"Quest {quest_id}: choices require configured items and positive quantities")
-    database.executescript("""
-        CREATE TABLE IF NOT EXISTS campaign_state (
-            character_id INTEGER PRIMARY KEY REFERENCES characters (id),
-            state TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS campaign_public_parcel_claims (
-            parcel_id TEXT PRIMARY KEY NOT NULL,
-            account_id TEXT NOT NULL UNIQUE
-        );
-        CREATE TABLE IF NOT EXISTS campaign_requests (
-            character_id INTEGER NOT NULL REFERENCES characters (id),
-            request_id TEXT NOT NULL,
-            command TEXT NOT NULL,
-            response TEXT NOT NULL,
-            PRIMARY KEY (character_id, request_id)
-        );
-    """)
+    database.executescript(store.SCHEMA)
 
 
 def load(database, character_id, now, *, story_timing=None):
@@ -2739,9 +2695,8 @@ def load(database, character_id, now, *, story_timing=None):
     Returns:
         The restored campaign or a new campaign when no state exists.
     """
-    row = database.execute("SELECT state FROM campaign_state WHERE character_id = ?", (character_id,)).fetchone()
-    guided = database.execute("SELECT 1 FROM met_guide WHERE character_id = ?", (character_id,)).fetchone()
-    return Campaign(now, json.loads(row["state"]) if row else None, bool(guided), story_timing=story_timing)
+    state, guided = store.load(database, character_id)
+    return Campaign(now, json.loads(state) if state is not None else None, bool(guided), story_timing=story_timing)
 
 
 def save(database, character_id, campaign):
@@ -2756,17 +2711,7 @@ def save(database, character_id, campaign):
         IntegrityError: The state row was not written.
     """
     campaign.data["state_version"] = campaign.state_version + 1
-    saved = database.execute(
-        """
-        INSERT INTO campaign_state (character_id, state) VALUES (?, ?)
-        ON CONFLICT (character_id) DO UPDATE SET state = excluded.state
-    """,
-        (character_id, json.dumps(campaign.data)),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save campaign state")
-    if campaign.guided:
-        database.execute("INSERT OR IGNORE INTO met_guide (character_id) VALUES (?)", (character_id,))
+    store.save(database, character_id, json.dumps(campaign.data), campaign.guided)
 
 
 def clear_party_follow(database, role_ids, removed_role_id):
@@ -2780,13 +2725,7 @@ def clear_party_follow(database, role_ids, removed_role_id):
     Raises:
         IntegrityError: A changed follow selection could not be saved.
     """
-    role_ids = tuple(role_ids)
-    placeholders = ", ".join("?" for _ in role_ids)
-    rows = database.execute(
-        f"SELECT character_id, state FROM campaign_state WHERE character_id IN ({placeholders})",
-        role_ids,
-    ).fetchall()
-    for row in rows:
+    for row in store.party_states(database, role_ids):
         state = json.loads(row["state"])
         selection = state.get("party_follow")
         if "party_follow" not in state or (
@@ -2795,11 +2734,7 @@ def clear_party_follow(database, role_ids, removed_role_id):
         ):
             continue
         state.pop("party_follow")
-        saved = database.execute(
-            "UPDATE campaign_state SET state = ? WHERE character_id = ?", (json.dumps(state), row["character_id"])
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not clear the removed party member's follow selection")
+        store.clear_follow(database, row["character_id"], json.dumps(state))
 
 
 def refresh(database, character_id, now, *, story_timing=None):
@@ -3140,12 +3075,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     if action == "plot_enter":
         owner = load(database, target, now)
         owner.plot_view(target, character_id)
-    receipt = database.execute(
-        """
-        SELECT command, response FROM campaign_requests WHERE character_id = ? AND request_id = ?
-    """,
-        (character_id, key),
-    ).fetchone()
+    receipt = store.receipt(database, character_id, key)
     if receipt is not None:
         require(receipt["command"] == command, "request_id_reused")
         response = json.loads(receipt["response"])
@@ -3195,7 +3125,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
             guest_id, allowed = target
             require(guest_id != character_id, "plot_guest_is_owner")
             require(
-                database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone() is not None,
+                account_for_role(database, guest_id) is not None,
                 "character_not_found",
                 404,
             )
@@ -3251,14 +3181,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         response["trade"] = trade_result
     if stock is not None and event == action:
         response["guild_storage"] = stock
-    recorded = database.execute(
-        """
-        INSERT INTO campaign_requests (character_id, request_id, command, response) VALUES (?, ?, ?, ?)
-    """,
-        (character_id, key, command, json.dumps(response)),
-    )
-    if recorded.rowcount != 1:
-        raise IntegrityError("Could not save campaign action receipt")
+    store.save_receipt(database, character_id, key, command, json.dumps(response))
     return response, bag_slots
 
 
@@ -3273,15 +3196,7 @@ def _owns_public_parcel(database, account_id, parcel_id):
     Returns:
         True when the player's claim exists.
     """
-    return (
-        database.execute(
-            """
-        SELECT 1 FROM campaign_public_parcel_claims WHERE parcel_id = ? AND account_id = ?
-    """,
-            (parcel_id, account_id),
-        ).fetchone()
-        is not None
-    )
+    return store.owns_parcel(database, account_id, parcel_id)
 
 
 def claim_public_parcel(database, account_id, parcel_id):
@@ -3303,13 +3218,7 @@ def claim_public_parcel(database, account_id, parcel_id):
         RuleError: The parcel is unavailable or the player already has a claim.
     """
     require(parcel_id in CONTENT.get("public_parcels", ()), "public_parcel_not_found", 404)
-    database.execute(
-        """
-        INSERT INTO campaign_public_parcel_claims (parcel_id, account_id) VALUES (?, ?)
-        ON CONFLICT DO NOTHING
-    """,
-        (parcel_id, account_id),
-    )
+    store.claim_parcel(database, account_id, parcel_id)
     require(_owns_public_parcel(database, account_id, parcel_id), "public_parcel_unavailable")
     return {"parcel_id": parcel_id}
 

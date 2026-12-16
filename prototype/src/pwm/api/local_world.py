@@ -13,6 +13,7 @@ from threading import Lock, RLock
 from time import monotonic, time
 
 from pwm.config.models import Settings
+from pwm.db import party as party_store
 from pwm.db.accounts import Accounts
 from pwm.db.transaction import transaction
 from pwm.game import global_auction, global_battle_standings, global_world_time
@@ -1355,10 +1356,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                             message["id"] = secrets.token_hex(16)
                         if in_party:
                             audience = {
-                                row[0]
-                                for row in database.execute(
-                                    "SELECT membership_id FROM party_members WHERE party_id = ?", (membership["id"],)
-                                )
+                                member for _, member in party_store.member_ids(database, membership["id"])
                             }
                         history.append((audience, message))
                         result = {"message": message}
@@ -2086,12 +2084,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             members = self.game.copy_signal_members(database, peers, account.character_id, membership["id"])
             campaign.require(account.character_id in members, "active_party_instance_required")
         else:
-            members = dict(
-                database.execute(
-                    "SELECT character_id, membership_id FROM party_members WHERE party_id = ?",
-                    (membership["id"],),
-                )
-            )
+            members = dict(party_store.member_ids(database, membership["id"]).fetchall())
             if route == INSTANCE_SIGNAL_ROUTE:
                 members = self.instance_signal_members(database, account.character_id, membership["id"], members)
         if samples is not None:

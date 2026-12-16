@@ -1,12 +1,13 @@
 """Match two confirmed parties in the same local lobby."""
 
 import sqlite3
-from contextlib import ExitStack, closing, suppress
+from contextlib import ExitStack, suppress
 from dataclasses import replace
 from socket import SHUT_RDWR
 from threading import Lock
 from time import monotonic
 
+from pwm.db.party import match_roster
 from pwm.events import record
 from pwm.game import local_round
 from pwm.game.local_match_queue import MatchQueue, PartyEntry
@@ -19,14 +20,7 @@ def snapshot(database, leader, peers, lobby):
     party = party_for(database, leader)
     if party is None or party["leader_id"] != leader or party["is_group"]:
         return None
-    roster = database.execute(
-        """
-        SELECT m.character_id, m.membership_id, s.hp FROM party_members m
-        LEFT JOIN global_role_stats s ON s.character_id = m.character_id
-        WHERE m.party_id = ? ORDER BY m.character_id != ?, m.character_id
-    """,
-        (party["id"], leader),
-    ).fetchall()
+    roster = match_roster(database, party["id"], leader)
     if len(roster) != 3 or roster[0][0] != leader:
         return None
     for role, membership, hp in roster:
@@ -63,22 +57,22 @@ class PartyMatches:
                 lobby = peers[handler.role_id][1].room
                 if lobby[0] != server.cuju_lobby.class_id:
                     return
-                with closing(server.world.connect()) as database:
+                with server.world.transaction() as database:
                     entry = snapshot(database, handler.role_id, peers, lobby)
-                    if entry is None:
-                        return
+                if entry is None:
+                    return
 
-                    def valid(candidate):
-                        """Check the waiting snapshot against the current roster."""
-                        return snapshot(
-                            database, candidate.role_ids[0], peers, candidate.lobby
-                        ) == candidate and not local_round.has_active_round(
-                            database, candidate.role_ids, server.world.clock()
+                def valid(candidate):
+                    """Re-read the roster and its round state together before opening the admission writer."""
+                    with server.world.transaction() as reader:
+                        current = snapshot(reader, candidate.role_ids[0], peers, candidate.lobby)
+                        return current == candidate and not local_round.has_active_round(
+                            reader, candidate.role_ids, server.world.clock()
                         )
 
-                    self.queue.offer(
-                        entry, monotonic(), valid, lambda first, second: self.admit(server, peers, first, second)
-                    )
+                self.queue.offer(
+                    entry, monotonic(), valid, lambda first, second: self.admit(server, peers, first, second)
+                )
             except (sqlite3.Error, RuleError) as error:
                 record("party_match_unavailable", role_id=handler.role_id, reason=type(error).__name__)
 

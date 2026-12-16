@@ -1,13 +1,16 @@
 """Manage local campaign parties and their matchmaking queue."""
 
-import json
 import re
 import secrets
-import sqlite3
 from collections import Counter
 from dataclasses import dataclass, replace
 from itertools import count
 
+from pwm.db import party as store
+from pwm.db import party_instances
+from pwm.db.party import members as members
+from pwm.db.party import party_for as party_for
+from pwm.db.roles import account_for_role
 from pwm.game.local_rules import require
 
 MATCH_WAIT_SECONDS = 60
@@ -39,52 +42,14 @@ def initialize(database):
     Args:
         database: SQLite connection used to initialize the local world.
     """
-    database.executescript("""
-        CREATE TABLE IF NOT EXISTS parties (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            leader_id INTEGER NOT NULL REFERENCES characters (id),
-            match_destination TEXT,
-            leadership_revision INTEGER NOT NULL DEFAULT 0,
-            is_group INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS party_members (
-            character_id INTEGER PRIMARY KEY REFERENCES characters (id),
-            party_id INTEGER NOT NULL REFERENCES parties (id) ON DELETE CASCADE,
-            membership_id TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS members_by_party ON party_members (party_id, character_id);
-        CREATE TABLE IF NOT EXISTS party_invites (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            party_id INTEGER NOT NULL REFERENCES parties (id) ON DELETE CASCADE,
-            invitee_id INTEGER NOT NULL REFERENCES characters (id),
-            expires_at INTEGER NOT NULL,
-            UNIQUE (invitee_id, party_id)
-        );
-        CREATE TABLE IF NOT EXISTS party_join_requests (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            party_id INTEGER NOT NULL REFERENCES parties (id) ON DELETE CASCADE,
-            applicant_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
-            expires_at INTEGER NOT NULL,
-            UNIQUE (party_id, applicant_id)
-        );
-        CREATE INDEX IF NOT EXISTS party_join_requests_by_applicant ON party_join_requests (applicant_id);
-        CREATE TABLE IF NOT EXISTS party_rallies (
-            party_id INTEGER PRIMARY KEY REFERENCES parties (id) ON DELETE CASCADE,
-            leader_membership_id TEXT NOT NULL,
-            scene TEXT NOT NULL,
-            instance_id TEXT,
-            x INTEGER NOT NULL,
-            z INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL
-        );
-    """)
+    database.executescript(store.SCHEMA)
     with database:
         database.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in database.execute("PRAGMA table_info(party_members)")}
         if "membership_id" not in columns:
             database.execute("ALTER TABLE party_members ADD COLUMN membership_id TEXT NOT NULL DEFAULT ''")
-            database.execute("UPDATE party_members SET membership_id = lower(hex(randomblob(16)))")
-        database.execute("CREATE UNIQUE INDEX IF NOT EXISTS memberships_by_id ON party_members (membership_id)")
+            store.migrate_memberships(database)
+        database.execute(store.MEMBERSHIP_INDEX)
         database.execute("DROP TABLE IF EXISTS main.party_match_queue")
         party_columns = {row["name"] for row in database.execute("PRAGMA table_info(parties)")}
         if "match_destination" not in party_columns:
@@ -93,37 +58,6 @@ def initialize(database):
             database.execute("ALTER TABLE parties ADD COLUMN leadership_revision INTEGER NOT NULL DEFAULT 0")
         if "is_group" not in party_columns:
             database.execute("ALTER TABLE parties ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0")
-
-
-def party_for(database, character_id):
-    """Read the character's membership and the party's leadership revision.
-
-    Args:
-        database: SQLite connection used for the lookup.
-        character_id: Character whose membership is requested.
-    Returns:
-        The membership row with its party metadata, or None if absent.
-    """
-    return database.execute(
-        """
-        SELECT parties.id, parties.leader_id, party_members.membership_id, parties.match_destination,
-               parties.leadership_revision, parties.is_group
-        FROM party_members JOIN parties ON parties.id = party_members.party_id
-        WHERE party_members.character_id = ?
-    """,
-        (character_id,),
-    ).fetchone()
-
-
-def members(database, party_id):
-    return database.execute(
-        """
-        SELECT characters.id, characters.name
-        FROM party_members JOIN characters ON characters.id = party_members.character_id
-        WHERE party_members.party_id = ? ORDER BY characters.id
-    """,
-        (party_id,),
-    ).fetchall()
 
 
 def snapshot(database, character_id, now):
@@ -140,15 +74,7 @@ def snapshot(database, character_id, now):
         when the character submitted them or leads their party.
     """
     party = party_for(database, character_id)
-    invitations = database.execute(
-        """
-        SELECT party_invites.id, party_invites.party_id, parties.leader_id, party_invites.expires_at
-        FROM party_invites JOIN parties ON parties.id = party_invites.party_id
-        WHERE party_invites.invitee_id = ? AND party_invites.expires_at > ?
-        ORDER BY party_invites.id
-    """,
-        (character_id, now),
-    )
+    invitations = store.incoming(database, character_id, now)
     result = {"party": None, "invitations": [dict(row) for row in invitations]}
     led_party_id = None
     if party is not None:
@@ -162,27 +88,8 @@ def snapshot(database, character_id, now):
         result["party"] = {**party, "members": [dict(row) for row in members(database, party["id"])]}
         if party["leader_id"] == character_id:
             led_party_id = party["id"]
-            result["outgoing_invitations"] = [
-                dict(row)
-                for row in database.execute(
-                    """
-                SELECT id, invitee_id, expires_at FROM party_invites
-                WHERE party_id = ? AND expires_at > ?
-                ORDER BY id
-            """,
-                    (led_party_id, now),
-                )
-            ]
-    requests = [
-        dict(row)
-        for row in database.execute(
-            """
-        SELECT id, party_id, applicant_id, expires_at FROM party_join_requests
-        WHERE (applicant_id = ? OR party_id = ?) AND expires_at > ? ORDER BY id
-    """,
-            (character_id, led_party_id, now),
-        )
-    ]
+            result["outgoing_invitations"] = [dict(row) for row in store.outgoing(database, led_party_id, now)]
+    requests = [dict(row) for row in store.applicants(database, character_id, led_party_id, now)]
     if requests:
         result["join_requests"] = requests
     return result
@@ -199,15 +106,7 @@ def join(database, character_id, party_id):
     Raises:
         sqlite3.IntegrityError: The membership was not written.
     """
-    joined = database.execute(
-        """
-        INSERT INTO party_members (character_id, party_id, membership_id) VALUES (?, ?, ?)
-    """,
-        (character_id, party_id, secrets.token_hex(16)),
-    )
-    if joined.rowcount != 1:
-        raise sqlite3.IntegrityError("Could not save party membership")
-    database.execute("DELETE FROM party_join_requests WHERE applicant_id = ?", (character_id,))
+    store.join(database, character_id, party_id, secrets.token_hex(16))
 
 
 def rally_location(database, game):
@@ -228,16 +127,7 @@ def rally_location(database, game):
         return game.data["scene"], None
     if instance["status"] != "active" or instance["deadline"] <= game.now:
         return None
-    if (
-        "party_id" in instance
-        and database.execute(
-            """
-        SELECT 1 FROM party_instances WHERE id = ? AND party_id = ? AND status = 'active' AND deadline > ?
-    """,
-            (instance["id"], instance["party_id"], game.now),
-        ).fetchone()
-        is None
-    ):
+    if "party_id" in instance and not party_instances.active(database, instance["id"], instance["party_id"], game.now):
         return None
     return game.data["scene"], instance["id"]
 
@@ -263,18 +153,7 @@ def publish_rally(database, character_id, game):
     require(location is not None, "rally_location_unavailable")
     scene, instance_id = location
     x, z = game.data["position"]
-    saved = database.execute(
-        """
-        INSERT INTO party_rallies (party_id, leader_membership_id, scene, instance_id, x, z, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (party_id) DO UPDATE SET leader_membership_id = excluded.leader_membership_id,
-            scene = excluded.scene, instance_id = excluded.instance_id,
-            x = excluded.x, z = excluded.z, expires_at = excluded.expires_at
-    """,
-        (party["id"], party["membership_id"], scene, instance_id, x, z, game.now + RALLY_SECONDS),
-    )
-    if saved.rowcount != 1:
-        raise sqlite3.IntegrityError("Could not save the party rally")
+    store.publish(database, party["id"], party["membership_id"], scene, instance_id, x, z, game.now + RALLY_SECONDS)
 
 
 def active_rally(database, party_id, now):
@@ -288,15 +167,7 @@ def active_rally(database, party_id, now):
     Returns:
         The rally point and expiry, or None when no current point exists.
     """
-    row = database.execute(
-        """
-        SELECT parties.leader_id, rally.scene, rally.instance_id, rally.x, rally.z, rally.expires_at
-        FROM party_rallies AS rally JOIN parties ON parties.id = rally.party_id
-        JOIN party_members AS leader ON leader.party_id = rally.party_id AND leader.character_id = parties.leader_id
-        WHERE rally.party_id = ? AND leader.membership_id = rally.leader_membership_id AND rally.expires_at > ?
-    """,
-        (party_id, now),
-    ).fetchone()
+    row = store.active_rally(database, party_id, now)
     if row is None:
         return None
     point = dict(row)
@@ -306,11 +177,9 @@ def active_rally(database, party_id, now):
 
 def create(database, leader_id, *, match_destination=None):
     """Create a party and preserve its optional matchmaking destination."""
-    party_id = database.execute(
-        "INSERT INTO parties (leader_id, match_destination) VALUES (?, ?)", (leader_id, match_destination)
-    ).lastrowid
+    party_id = store.create(database, leader_id, match_destination)
     join(database, leader_id, party_id)
-    database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (leader_id,))
+    store.clear_invitations(database, leader_id)
     return party_id
 
 
@@ -343,7 +212,7 @@ def create_matched_party(database, queue, roster, destination):
     party_id = create(database, roster[0], match_destination=destination)
     for member in roster[1:]:
         join(database, member, party_id)
-        database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (member,))
+        store.clear_invitations(database, member)
     for role in roster:
         del queue[role]
     return party_id
@@ -386,20 +255,7 @@ def _matchmaking_professions(database, roles):
     Returns:
         Professions indexed by role ID. Roles without a native profile are omitted.
     """
-    if (
-        database.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'global_roles'").fetchone()
-        is None
-    ):
-        return {}
-    return dict(
-        database.execute(
-            """
-        SELECT character_id, profession FROM global_roles
-        WHERE character_id IN (SELECT value FROM json_each(?))
-    """,
-            (json.dumps(list(roles)),),
-        )
-    )
+    return store.professions(database, roles)
 
 
 def _profession_roster(database, candidates, character_id, size, minima):
@@ -611,7 +467,7 @@ def matchmaking_status(database, queue, character_id, now):
 def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):
     require(inviter_id != invitee_id, "self_invitation")
     require(
-        database.execute("SELECT 1 FROM characters WHERE id = ?", (invitee_id,)).fetchone() is not None,
+        account_for_role(database, invitee_id) is not None,
         "character_not_found",
         404,
     )
@@ -622,31 +478,19 @@ def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):
     else:
         require(party["leader_id"] == inviter_id, "leader_required")
         party_id = party["id"]
-    database.execute("DELETE FROM party_invites WHERE invitee_id = ? AND expires_at <= ?", (invitee_id, now))
-    database.execute(
-        """
-        INSERT INTO party_invites (party_id, invitee_id, expires_at) VALUES (?, ?, ?)
-        ON CONFLICT (invitee_id, party_id) DO NOTHING
-    """,
-        (party_id, invitee_id, now + lifetime),
-    )
+    store.invite(database, party_id, invitee_id, now, lifetime)
     return party_id
 
 
 def respond(database, player_id, invite_id, now, accept):
-    invitation = database.execute(
-        """
-        SELECT party_id FROM party_invites WHERE id = ? AND invitee_id = ? AND expires_at > ?
-    """,
-        (invite_id, player_id, now),
-    ).fetchone()
+    invitation = store.invitation(database, invite_id, player_id, now)
     require(invitation is not None, "invitation_not_pending")
     if accept:
         require(party_for(database, player_id) is None, "already_in_party")
         join(database, player_id, invitation["party_id"])
-        database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (player_id,))
+        store.clear_invitations(database, player_id)
     else:
-        database.execute("DELETE FROM party_invites WHERE id = ?", (invite_id,))
+        store.decline(database, invite_id)
 
 
 def cancel_invite(database, leader_id, invite_id, now):
@@ -664,13 +508,7 @@ def cancel_invite(database, leader_id, invite_id, now):
     """
     party = party_for(database, leader_id)
     require(party is not None and party["leader_id"] == leader_id, "leader_required")
-    cancelled = database.execute(
-        """
-        DELETE FROM party_invites WHERE id = ? AND party_id = ? AND expires_at > ?
-    """,
-        (invite_id, party["id"], now),
-    )
-    require(cancelled.rowcount == 1, "invitation_not_pending")
+    require(store.cancel(database, invite_id, party["id"], now), "invitation_not_pending")
 
 
 def request_join(database, character_id, party_id, now):
@@ -688,19 +526,8 @@ def request_join(database, character_id, party_id, now):
             the requested party does not exist.
     """
     require(party_for(database, character_id) is None, "already_in_party")
-    require(
-        database.execute("SELECT 1 FROM parties WHERE id = ?", (party_id,)).fetchone() is not None,
-        "party_not_found",
-        404,
-    )
-    database.execute("DELETE FROM party_join_requests WHERE applicant_id = ? AND expires_at <= ?", (character_id, now))
-    database.execute(
-        """
-        INSERT INTO party_join_requests (party_id, applicant_id, expires_at) VALUES (?, ?, ?)
-        ON CONFLICT (party_id, applicant_id) DO NOTHING
-    """,
-        (party_id, character_id, now + INVITE_SECONDS),
-    )
+    require(store.exists(database, party_id), "party_not_found", 404)
+    store.apply(database, party_id, character_id, now, INVITE_SECONDS)
 
 
 def respond_to_join_request(database, leader_id, request_id, now, accept):
@@ -718,20 +545,15 @@ def respond_to_join_request(database, leader_id, request_id, now, accept):
     """
     party = party_for(database, leader_id)
     require(party is not None and party["leader_id"] == leader_id, "leader_required")
-    application = database.execute(
-        """
-        SELECT applicant_id FROM party_join_requests WHERE id = ? AND party_id = ? AND expires_at > ?
-    """,
-        (request_id, party["id"], now),
-    ).fetchone()
+    application = store.application(database, request_id, party["id"], now)
     require(application is not None, "join_request_not_pending")
     if accept:
         applicant_id = application["applicant_id"]
         require(party_for(database, applicant_id) is None, "already_in_party")
         join(database, applicant_id, party["id"])
-        database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (applicant_id,))
+        store.clear_invitations(database, applicant_id)
     else:
-        database.execute("DELETE FROM party_join_requests WHERE id = ?", (request_id,))
+        store.reject(database, request_id)
 
 
 def change_leader(database, party_id, leader_id):
@@ -750,26 +572,7 @@ def change_leader(database, party_id, leader_id):
     Raises:
         sqlite3.IntegrityError: The leadership change or revocation was not stored.
     """
-    if (
-        database.execute(
-            """
-        UPDATE parties SET leader_id = ?, leadership_revision = leadership_revision + 1 WHERE id = ?
-    """,
-            (leader_id, party_id),
-        ).rowcount
-        != 1
-    ):
-        raise sqlite3.IntegrityError("Party leadership transfer did not update its party row")
-    database.execute("DELETE FROM party_invites WHERE party_id = ?", (party_id,))
-    database.execute("DELETE FROM party_rallies WHERE party_id = ?", (party_id,))
-    if database.execute(
-        """
-        SELECT 1 FROM party_invites WHERE party_id = ?
-        UNION ALL SELECT 1 FROM party_rallies WHERE party_id = ? LIMIT 1
-    """,
-        (party_id, party_id),
-    ).fetchone():
-        raise sqlite3.IntegrityError("Could not revoke the previous leader's invitations and rally")
+    store.change_leader(database, party_id, leader_id)
 
 
 def transfer_leadership(database, leader_id, target_id, membership_id):
@@ -818,15 +621,13 @@ def leave(database, character_id, party_id, membership_id):
     )
     party = party_for(database, character_id)
     require(party is not None and party["id"] == party_id and party["membership_id"] == membership_id, "party_changed")
-    removed = database.execute("DELETE FROM party_members WHERE character_id = ?", (character_id,))
-    if removed.rowcount != 1:
-        raise sqlite3.IntegrityError("Could not remove the current party membership")
+    store.remove_member(database, character_id)
     if party["leader_id"] == character_id:
         remaining = members(database, party_id)
         if remaining:
             change_leader(database, party_id, remaining[0]["id"])
-        elif database.execute("DELETE FROM parties WHERE id = ?", (party_id,)).rowcount != 1:
-            raise sqlite3.IntegrityError("Could not disband the empty party")
+        else:
+            store.disband(database, party_id)
 
 
 def kick_member(database, leader_id, target_id):

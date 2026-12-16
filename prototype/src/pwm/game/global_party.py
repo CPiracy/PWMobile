@@ -1,7 +1,6 @@
 """Ordinary party packets and shared membership operations for Global 1.799.0."""
 
-from sqlite3 import IntegrityError
-
+from pwm.db import party as store
 from pwm.game import local_party
 from pwm.protocol.catalog import command_type, single_values
 
@@ -40,14 +39,7 @@ TeamRoster = command_type(SYNC_TEAM)
 Membership = command_type(10716)
 CANCEL_AUTO_TEAM = AutoTeamRequest(f1=NO_TARGET).SerializeToString()
 CANCEL_AUTO_TEAM_REQUESTS = (CANCEL_AUTO_TEAM, AutoTeamRequest(f1=NO_TARGET, f9=False).SerializeToString())
-TARGET_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_party_targets (
-        party_id INTEGER PRIMARY KEY REFERENCES parties (id) ON DELETE CASCADE,
-        target_id INTEGER NOT NULL,
-        min_level INTEGER NOT NULL CHECK (min_level > 0),
-        max_level INTEGER NOT NULL CHECK (max_level >= min_level)
-    )
-"""
+TARGET_SCHEMA = store.TARGET_SCHEMA
 TEAM_ORIENTATIONS = TeamRoster(f21=[0], f22=[0]).SerializeToString() * TEAM_SIZE
 CLEAR_ROSTER = (
     TeamRoster(f1=NO_TEAM).SerializeToString() + TEAM_ORIENTATIONS + TeamRoster(f26=NO_ARMY).SerializeToString()
@@ -85,15 +77,7 @@ def change_target(database, role_id, payload, *, decoded=None):
     if party is None or party["leader_id"] != role_id or party["is_group"]:
         return []
     team_id = party["id"]
-    result = database.execute(
-        """
-        INSERT INTO global_party_targets (party_id, target_id, min_level, max_level) VALUES (?, ?, ?, ?)
-        ON CONFLICT(party_id) DO UPDATE SET
-            target_id = excluded.target_id, min_level = excluded.min_level, max_level = excluded.max_level
-        """,
-        (team_id, target, low, high),
-    )
-    if result.rowcount != 1:
+    if not store.change_target(database, team_id, target, low, high):
         return []
     body = command_type(TARGET_UPDATE)(f1=team_id, f2=target, f3=low, f4=high, f5=NO_ARMY).SerializeToString()
     return [(member["id"], TARGET_UPDATE, body) for member in local_party.members(database, team_id)]
@@ -154,15 +138,7 @@ def join_request_prompt(database, applicant_id, room):
     Returns:
         The prompt body, or None if the selected character is unavailable.
     """
-    applicant = database.execute(
-        """
-        SELECT c.name, COALESCE(s.level, 1) AS level, g.profession
-        FROM characters c JOIN global_roles g ON c.id = g.character_id
-        LEFT JOIN global_role_stats s ON c.id = s.character_id
-        WHERE c.id = ?
-    """,
-        (applicant_id,),
-    ).fetchone()
+    applicant = store.applicant(database, applicant_id)
     if applicant is None:
         return None
     return command_type(JOIN_REQUEST_PROMPT)(
@@ -225,22 +201,7 @@ def invite_message(inviter, sign, room):
 
 def team_members(database, team_id):
     """Read Global character details in the roster order expected by the client."""
-    return database.execute(
-        """
-        SELECT p.is_group, m.membership_id, c.id, c.name, g.sex, g.profession, g.scene_class, g.x, g.y, g.z,
-               COALESCE(t.target_id, ?) AS target_id, COALESCE(t.min_level, 1) AS min_level,
-               COALESCE(t.max_level, ?) AS max_level,
-               COALESCE(s.level, 1) AS level, COALESCE(s.hp, 1) AS hp, COALESCE(s.max_hp, 1) AS max_hp
-        FROM party_members m JOIN parties p ON m.party_id = p.id
-        JOIN characters c ON m.character_id = c.id
-        JOIN global_roles g ON c.id = g.character_id
-        LEFT JOIN global_role_stats s ON c.id = s.character_id
-        LEFT JOIN global_party_targets t ON p.id = t.party_id AND p.is_group = 0
-        WHERE m.party_id = ?
-        ORDER BY c.id != p.leader_id, c.id
-    """,
-        (NO_TARGET, INT32_MAX, team_id),
-    ).fetchall()
+    return store.roster(database, team_id, NO_TARGET, INT32_MAX)
 
 
 def membership_attributes(role_id, team_id=NO_TEAM, *, leader=False, group=False):
@@ -389,7 +350,5 @@ def accept_invite(database, invitee_id, inviter_id, team_id, membership_id, lead
     ):
         return False
     local_party.join(database, invitee_id, team_id)
-    database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (invitee_id,))
-    if database.execute("SELECT 1 FROM party_invites WHERE invitee_id = ?", (invitee_id,)).fetchone():
-        raise IntegrityError("Could not remove the recipient's party invitations")
+    store.clear_invitations(database, invitee_id)
     return True

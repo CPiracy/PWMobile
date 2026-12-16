@@ -6,7 +6,7 @@ from sqlite3 import IntegrityError
 from pwm.game import global_mail
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, can_allocate_bag_guids, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type
 
 CLAIM_ACHIEVEMENT_RECORD_REWARD = 10346
 CLAIM_ACHIEVEMENT_POINT_REWARD = 12191
@@ -121,7 +121,7 @@ def parse_point_rewards(config, records):
         config: JSON mapping from reward IDs to point thresholds and item grants.
         records: Configured level achievement records.
     Returns:
-        The reward definitions keyed by their encoded request bodies.
+        The reward definitions keyed by reward ID.
     Raises:
         ValueError: A reward has invalid fields or its threshold is unreachable.
     """
@@ -153,7 +153,7 @@ def parse_point_rewards(config, records):
             )
         ):
             raise ValueError("Invalid achievement point threshold or items")
-        rewards[integer(1, reward_id)] = PointReward(
+        rewards[reward_id] = PointReward(
             reward_id,
             minimum,
             tuple((item["item_id"], item["quantity"]) for item in items),
@@ -183,15 +183,11 @@ def point_reward_snapshot(database, role_id):
     Returns:
         The repeated reward ID field of the ordinary reward snapshot.
     """
-    return b"".join(
-        integer(1, reward_id)
-        for (reward_id,) in database.execute(
-            """
-        SELECT reward_id FROM global_achievement_point_claims WHERE character_id = ? ORDER BY reward_id
-    """,
-            (role_id,),
-        )
+    rows = database.execute(
+        "SELECT reward_id FROM global_achievement_point_claims WHERE character_id = ? ORDER BY reward_id",
+        (role_id,),
     )
+    return command_type(SYNC_ACHIEVEMENT_POINT_REWARDS)(f1=[reward_id for (reward_id,) in rows]).SerializeToString()
 
 
 def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
@@ -339,11 +335,13 @@ def level_snapshot(records, level, claimed):
     Returns:
         Matching arrays of record IDs, completion flags and claim flags.
     """
-    return (
-        b"".join(integer(1, record.record_id) for record in records)
-        + b"".join(integer(2, level >= record.min_level or record.record_id in claimed) for record in records)
-        + b"".join(integer(3, record.record_id in claimed) for record in records)
-    )
+    packet = command_type(SYNC_ACHIEVEMENT_INFO)()
+    for record in records:
+        awarded = record.record_id in claimed
+        packet.f1.append(record.record_id)
+        packet.f2.append(int(level >= record.min_level or awarded))
+        packet.f3.append(int(awarded))
+    return packet.SerializeToString()
 
 
 def record_update(record_id, *, claimed):
@@ -355,7 +353,7 @@ def record_update(record_id, *, claimed):
     Returns:
         The ordinary achievement update payload.
     """
-    return integer(1, record_id) + integer(2, 1) + integer(3, claimed)
+    return command_type(UPDATE_ACHIEVEMENT_INFO)(f1=record_id, f2=1, f3=int(claimed)).SerializeToString()
 
 
 def level_updates(records, previous, current, claimed):

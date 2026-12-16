@@ -8,7 +8,7 @@ from pwm.db.transaction import savepoint
 from pwm.game.global_inventory import add_items, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.game.global_world_time import world_day
-from pwm.protocol.global_wire import blob, integer
+from pwm.protocol.catalog import command_type
 
 OPEN_COMMON_LOGIN_REWARDS = 1696
 CLAIM = 10031
@@ -80,11 +80,15 @@ class NewServerGift:
 
     def info(self):
         """Encode the ordered award list for the common login-gift tab."""
-        body = bytearray(integer(1, VERSION) + blob(2, b"New Server Gift") + integer(7, len(self.rewards)))
+        packet = command_type(SYNC_INFO)(f1=VERSION, f2="New Server Gift", f7=len(self.rewards))
         for index, bundle in enumerate(self.rewards, 1):
-            pack = b"".join(integer(1, item) + integer(2, count) + integer(3, 0) for item, count in bundle)
-            body.extend(integer(10, index) + blob(11, pack))
-        return bytes(body)
+            packet.f10.append(index)
+            pack = packet.f11.add()
+            for item, count in bundle:
+                pack.f1.append(item)
+                pack.f2.append(count)
+                pack.f3.append(0)
+        return packet.SerializeToString()
 
     def progress(self, database, role_id, day):
         """Read the count and eligibility for the next unclaimed bundle."""
@@ -97,7 +101,7 @@ class NewServerGift:
     def status(self, database, role_id, day):
         """Encode one role's current login gift state."""
         claimed, ready = self.progress(database, role_id, day)
-        return integer(1, VERSION) + integer(2, claimed) + integer(3, ready)
+        return command_type(SYNC_STATUS)(f1=[VERSION], f2=[claimed], f3=[int(ready)]).SerializeToString()
 
     def claim(self, database, role_id, day, bag, starting_silver):
         """Grant all components and advance the counter within the caller's write transaction."""

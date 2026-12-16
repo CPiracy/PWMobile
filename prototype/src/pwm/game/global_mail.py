@@ -23,7 +23,8 @@ from pwm.game.global_inventory import (
 )
 from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from pwm.game.local_rules import require
-from pwm.protocol.global_wire import MAX_FRAME, blob, integer, scalar_fields
+from pwm.protocol.catalog import command_type, field_values
+from pwm.protocol.global_wire import MAX_FRAME
 
 MAIL_OPERATION = 10210
 MAIL_UPDATE = 10041
@@ -62,26 +63,26 @@ class Mail:
 
     def packet(self):
         """Encode a complete GC_MAIL_UPDATE; a partial update resets client attachments."""
-        payload = (
-            integer(1, self.guid)
-            + integer(2, 0)
-            + blob(4, self.writer.encode())
-            + integer(5, self.sent_at)
-            + integer(6, self.role_id)
-            + integer(7, self.read_at)
-            + blob(8, self.content.encode())
-            + integer(19, self.claimed)
-            + integer(20, self.favorite)
-        )
-        if self.silver:
-            payload += integer(9, self.silver)
-        if self.unbound_ingots:
-            payload += integer(11, self.unbound_ingots)
-        if self.bound_ingots:
-            payload += integer(12, self.bound_ingots)
-        if self.item_id is not None:
-            stack = Stack(self.item_id, self.guid, self.bound, self.quantity)
-            payload += blob(16, stack.packet() + integer(5, self.sent_at))
+        message = command_type(MAIL_UPDATE)
+        payload = message(
+            f1=self.guid,
+            f2=0,
+            f4=self.writer,
+            f5=self.sent_at,
+            f6=self.role_id,
+            f7=self.read_at,
+            f8=self.content,
+            f19=self.claimed,
+            f20=self.favorite,
+        ).SerializeToString()
+        if self.has_attachment:
+            item = None
+            if self.item_id is not None:
+                stack = Stack(self.item_id, self.guid, self.bound, self.quantity)
+                item = stack.item_fields() | {"f5": self.sent_at}
+            payload += message(
+                f9=self.silver or None, f11=self.unbound_ingots or None, f12=self.bound_ingots or None, f16=item
+            ).SerializeToString()
         return payload
 
 
@@ -154,22 +155,14 @@ def parse_mail(config, bag, now):
     return tuple(sorted(deliveries.values(), key=lambda mail: (mail.sent_at, mail.guid)))
 
 
-def mail_arguments(payload):
-    operation = None
-    guids = []
-    try:
-        for field, value in scalar_fields(payload, wire_types={1: 0, 2: 0}):
-            if field == 1:
-                if operation is not None or value not in (DELETE, CLAIM, READ, STORE):
-                    return None
-                operation = value
-            elif 0 < value <= MAX_BALANCE:
-                guids.append(value)
-            else:
-                return None
-    except (IndexError, ValueError):
+def mail_arguments(payload, *, decoded=None):
+    """Validate the operation once and retain the original order of distinct letters."""
+    values = field_values(MAIL_OPERATION, payload, decoded=decoded)
+    if not values or values.keys() != {1, 2} or values[1] not in (DELETE, CLAIM, READ, STORE):
         return None
-    return (operation, tuple(dict.fromkeys(guids))) if operation is not None and guids else None
+    if not all(0 < guid <= MAX_BALANCE for guid in values[2]):
+        return None
+    return values[1], tuple(dict.fromkeys(values[2]))
 
 
 def deliver(database, mail, *, source_guid=None):

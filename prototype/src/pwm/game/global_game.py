@@ -1115,7 +1115,7 @@ class AutomaticProgression:
     rules: dict
     show_achievement_level: bool = False
     achievement_level_records: tuple[global_achievements.LevelRecord, ...] = ()
-    achievement_point_rewards: dict[bytes, global_achievements.PointReward] = field(default_factory=dict)
+    achievement_point_rewards: dict[int, global_achievements.PointReward] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, config):
@@ -4245,7 +4245,10 @@ class GameHandler(BaseRequestHandler):
                 self.shift_constellation(message, payload)
             return
         if message in (EQUIP_TITLE, UNEQUIP_TITLE):
-            if self.scene_acknowledged and (choice := title_choice_request(message, payload)) is not None:
+            if (
+                self.scene_acknowledged
+                and (choice := title_choice_request(message, payload, decoded=decoded)) is not None
+            ):
                 with suppress(RuleError):
                     self.server.role_title_state(self.account, self.role_id, choice)
             return
@@ -4383,7 +4386,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_achievements.CLAIM_ACHIEVEMENT_RECORD_REWARD:
             if self.server.achievement_reward_requests and self.scene_acknowledged and not self.role_selection_pending:
-                self.claim_achievement_reward(payload)
+                self.claim_achievement_reward(catalog.only_argument(decoded, payload))
             return
         if message == global_achievements.CLAIM_ACHIEVEMENT_POINT_REWARD:
             if (
@@ -4392,7 +4395,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.claim_achievement_point_reward(payload)
+                self.claim_achievement_point_reward(catalog.only_argument(decoded, payload))
             return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
             if not payload:
@@ -4406,7 +4409,7 @@ class GameHandler(BaseRequestHandler):
             if message == ACTIVENESS_REQUEST and not payload:
                 self.sync_activeness(time(), force=True)
             elif message == ACTIVENESS_CLAIM:
-                self.claim_activeness(payload)
+                self.claim_activeness(catalog.only_argument(decoded, payload))
             return
         if message in (gifts.CLAIM, gifts.ASK_INFO, gifts.ASK_STATUS):
             if (
@@ -4448,7 +4451,7 @@ class GameHandler(BaseRequestHandler):
                 self.reply(CENTRE_NOTICE, command_type(CENTRE_NOTICE)(f1="#{154533}"))
             return
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
-            self.update_mailbox(payload)
+            self.update_mailbox(payload, decoded=decoded)
             return
         if (
             message == USE_SKILL
@@ -6365,9 +6368,9 @@ class GameHandler(BaseRequestHandler):
         self.reply(ACTIVENESS_UPDATE, activity.packet(*state))
         self.activeness_day = day
 
-    def claim_activeness(self, payload):
+    def claim_activeness(self, claim_id):
         activity = self.server.activeness
-        reward = activity.claim_for_payload(payload)
+        reward = activity.claim_by_id(claim_id)
         if reward is None:
             return
         with self.server.world.transaction(write=True) as database:
@@ -6990,11 +6993,11 @@ class GameHandler(BaseRequestHandler):
     def expire_mail(self, now):
         for guid, expires_at in tuple(self.mail_expirations.items()):
             if now >= expires_at:
-                self.reply(MAIL_DELETE, integer(1, guid))
+                self.reply(MAIL_DELETE, command_type(MAIL_DELETE)(f1=guid))
                 del self.mail_expirations[guid]
 
-    def update_mailbox(self, payload):
-        args = mail_arguments(payload)
+    def update_mailbox(self, payload, *, decoded=None):
+        args = mail_arguments(payload, decoded=decoded)
         if args is None or self.role_id is None:
             return
         operation, guids = args
@@ -7023,7 +7026,7 @@ class GameHandler(BaseRequestHandler):
                     self.publish_wallet(update.balances)
                 self.reply(MAIL_UPDATE, update.mail.packet())
             else:
-                self.reply(MAIL_DELETE, integer(1, update))
+                self.reply(MAIL_DELETE, command_type(MAIL_DELETE)(f1=update))
                 self.mail_expirations.pop(update, None)
 
     def sync_bag(self):
@@ -9928,13 +9931,13 @@ class GameHandler(BaseRequestHandler):
             self.reply(global_achievements.SYNC_ACHIEVEMENT_POINT_REWARDS, point_rewards)
         self.achievement_level_seen = role["id"], level
 
-    def claim_achievement_reward(self, payload):
+    def claim_achievement_reward(self, claim_id):
         """Publish the recorded claim and its rewards after the grant commits.
 
         Args:
-            payload: Request with the authored achievement record ID in field 1.
+            claim_id: Authored achievement record ID.
         """
-        entry = self.server.achievement_reward_requests.get(payload)
+        entry = self.server.achievement_reward_requests.get(claim_id)
         if entry is None:
             return
         try:
@@ -9965,16 +9968,16 @@ class GameHandler(BaseRequestHandler):
             global_achievements.record_update(entry.record_id, claimed=True),
         )
 
-    def claim_achievement_point_reward(self, payload):
+    def claim_achievement_point_reward(self, claim_id):
         """Publish the backpack and milestone snapshot after the grant commits.
 
         Read the earned points and save the selected reward in one write
         transaction, independently of any individual record's item grant.
 
         Args:
-            payload: Request with the authored point reward ID in field 1.
+            claim_id: Authored point reward ID.
         """
-        entry = self.server.achievement_point_rewards.get(payload)
+        entry = self.server.achievement_point_rewards.get(claim_id)
         if entry is None:
             return
         records = self.server.automatic_progression.achievement_level_records
@@ -12599,9 +12602,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.automatic_progression.achievement_level_records if self.automatic_progression is not None else ()
         )
         self.achievement_reward_requests = {
-            integer(1, entry.record_id): entry
-            for entry in achievement_level_records
-            if entry.reward is not None or entry.silver
+            entry.record_id: entry for entry in achievement_level_records if entry.reward is not None or entry.silver
         }
         self.achievement_point_rewards = (
             self.automatic_progression.achievement_point_rewards if self.automatic_progression is not None else {}

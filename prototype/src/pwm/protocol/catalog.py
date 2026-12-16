@@ -155,6 +155,12 @@ def first_argument(message):
     return fields[0][1] if fields and fields[0][0].number == 1 else None
 
 
+def only_argument(decoded, payload):
+    """Read a canonical, explicitly supplied field 1 with no other arguments."""
+    value = first_argument(decoded)
+    return value if value is not None and exact_arguments(decoded, payload, value) else None
+
+
 def response(number, message):
     """Serialize a server model only when its class agrees with the frame opcode."""
     if type(message) is not command_type(number) or not message.DESCRIPTOR.name.startswith("GC_"):

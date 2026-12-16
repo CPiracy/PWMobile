@@ -3,7 +3,7 @@
 from sqlite3 import IntegrityError
 
 from pwm.game.local_rules import require
-from pwm.protocol.global_wire import integer, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 SYNC_TITLE_INFO = 11489
 UPDATE_TITLE = 12951
@@ -75,11 +75,11 @@ def award_title(database, role_id, title_id, acquired_at):
 
 
 def title_update(title_id, acquired_at):
-    return integer(1, 0) + integer(3, title_id) + integer(4, acquired_at) + integer(5, 1) + integer(8, 0)
+    return command_type(UPDATE_TITLE)(f1=0, f3=title_id, f4=acquired_at, f5=1, f8=0).SerializeToString()
 
 
 def current_title(role_id, title_id):
-    return integer(1, role_id) + integer(2, title_id)
+    return command_type(BROADCAST_CURRENT_TITLE)(f1=role_id, f2=title_id).SerializeToString()
 
 
 def load_titles(database, role_id):
@@ -112,24 +112,22 @@ def selected_title(database, role_id, titles=()):
     return titles[-1][0] if titles else None
 
 
-def title_choice_request(message, payload):
+def title_choice_request(message, payload, *, decoded=None):
     """Read a native request to select or hide a displayed title.
 
     Args:
         message: Equip or unequip request ID.
         payload: Unmasked request body.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The choice accepted by the shared title operation, or None for malformed input.
     """
     if message == UNEQUIP_TITLE:
         return {"title_id": None} if not payload else None
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) == 1 and fields[0][1] > 0:
-        return {"title_id": fields[0][1]}
+    fields = single_values(message, payload, decoded=decoded)
+    if fields and fields.keys() == {1} and fields[1] > 0:
+        return {"title_id": fields[1]}
     return None
 
 
@@ -196,10 +194,12 @@ def title_info(titles, title_id=None):
     Returns:
         Encoded title information for the local game connection.
     """
-    fields = b"".join(integer(1, earned) for earned, _ in titles)
-    fields += b"".join(integer(2, acquired_at) for _, acquired_at in titles)
     if title_id is None and titles:
         title_id = titles[-1][0]
-    if title_id is not None:
-        fields += integer(7, title_id)
-    return fields + integer(8, 0) + integer(9, 0) * len(titles)
+    return command_type(SYNC_TITLE_INFO)(
+        f1=[earned for earned, _ in titles],
+        f2=[acquired for _, acquired in titles],
+        f7=title_id,
+        f8=0,
+        f9=[0] * len(titles),
+    ).SerializeToString()

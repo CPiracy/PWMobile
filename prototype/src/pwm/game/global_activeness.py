@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
 from pwm.game.global_world_time import reset_hour_override, world_day
-from pwm.protocol.global_wire import integer
+from pwm.protocol.catalog import command_type
 
 ACTIVENESS_REQUEST = 10147
 ACTIVENESS_CLAIM = 11174
@@ -90,11 +90,8 @@ class Activeness:
     def packet(self, defeats, flags):
         if flags >= 2**31:
             flags -= 2**32
-        return (
-            integer(1, self.points(defeats))
-            + integer(2, flags)
-            + b"".join(integer(3, defeats if slot == self.rule.activity_id else 0) for slot in range(COUNTER_SLOTS))
-        )
+        counters = [defeats if slot == self.rule.activity_id else 0 for slot in range(COUNTER_SLOTS)]
+        return command_type(ACTIVENESS_UPDATE)(f1=self.points(defeats), f2=flags, f3=counters).SerializeToString()
 
     def award_defeat(self, database, role, day, npc_data_id):
         """Count a matching authored NPC defeat."""
@@ -139,9 +136,9 @@ class Activeness:
             raise sqlite3.IntegrityError("Activeness objective did not update its progress row")
         return self.packet(defeats + 1, flags)
 
-    def claim_for_payload(self, payload):
+    def claim_by_id(self, claim_id):
         return next(
-            (reward for reward in (self.reward, *self.additional_rewards) if payload == integer(1, reward.claim_id)),
+            (reward for reward in (self.reward, *self.additional_rewards) if claim_id == reward.claim_id),
             None,
         )
 

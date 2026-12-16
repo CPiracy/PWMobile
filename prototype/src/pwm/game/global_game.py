@@ -865,7 +865,7 @@ ACHIEVEMENT_VALUE_INFO = 12428
 ACHIEVEMENT_LEVEL_TYPE = 0
 BROADCAST_WEAPON_VISUAL = 9
 GET_EXPERIENCE = 11468
-MOVE = 13032
+MOVE = global_jump.MOVE
 PLAYER_MOVE = 11542
 MAX_PENDING_SCENE_MOVES = 64
 MAX_PENDING_SCENE_REPLIES = 1024
@@ -3263,12 +3263,10 @@ class GameHandler(BaseRequestHandler):
             return
         role_id = player.role["id"]
         self.scene_move_serial = (self.scene_move_serial + 1) & 0x7FFFFFFF
-        body = (
-            integer(1, role_id)
-            + integer(2, 1)
-            + integer(3, self.scene_move_serial)
-            + b"".join(real(field, value) for field, value in enumerate(self.position, 4))
-        )
+        x, y, z = self.position
+        body = command_type(PLAYER_MOVE)(
+            f1=role_id, f2=1, f3=[self.scene_move_serial], f4=[x], f5=[y], f6=[z]
+        ).SerializeToString()
         with self.server.connections_lock:
             listeners = [
                 peer
@@ -3278,7 +3276,7 @@ class GameHandler(BaseRequestHandler):
         for peer in listeners:
             peer.queue_scene_update(move=(player, body))
 
-    def handle_jump_report(self, payload):
+    def handle_jump_report(self, payload, *, decoded=None):
         """Publish the supported jump start to the actor and visible scene peers.
 
         Send the event against exact scene-player identities. Ordinary ground
@@ -3286,6 +3284,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Unmasked native jump report.
+            decoded: Optional request model from the dispatcher.
         """
         player = self.scene_player
         if (
@@ -3297,7 +3296,7 @@ class GameHandler(BaseRequestHandler):
         ):
             return
         role_id = player.role["id"]
-        report = global_jump.decode_report(payload)
+        report = global_jump.decode_report(payload, decoded=decoded)
         if report is None:
             self.jump_attempt = None
             return
@@ -3368,11 +3367,11 @@ class GameHandler(BaseRequestHandler):
         with self.server.world.transaction() as database:
             return mission_is_turned_in(database, self.role_id, profile.mission_id)
 
-    def jump_landing_position(self, attempt, payload, position):
+    def jump_landing_position(self, attempt, payload, position, *, decoded=None):
         """Return the verified ground position for the consumed jump attempt."""
         if (
             self.position != attempt.origin
-            or not attempt.matches_move(payload, position, self.client_move_serial, monotonic())
+            or not attempt.matches_move(payload, position, self.client_move_serial, monotonic(), decoded=decoded)
             or not self.owns_scene_player(self.scene_player)
             or self.role_selection_pending
             or self.airbus_ride is not None
@@ -3968,7 +3967,7 @@ class GameHandler(BaseRequestHandler):
             and self.server.has_practice_flight
             and self.scene.practice_flight is not None
         ):
-            self.change_practice_flight(message, payload)
+            self.change_practice_flight(message, payload, decoded=decoded)
             return
         if message == AIRCRAFT_MARK:
             if (
@@ -3977,7 +3976,7 @@ class GameHandler(BaseRequestHandler):
                 and self.server.has_practice_flight
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.mark_practice_aircraft(payload)
+                self.mark_practice_aircraft(payload, decoded=decoded)
             return
         if message == CLAIM_FLIGHT_TUTORIAL_REWARD:
             if (
@@ -3994,7 +3993,7 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.change_fast_flight(payload)
+                self.change_fast_flight(payload, decoded=decoded)
             return
         if self.role_id is not None and self.role_id == self.server.auto_probe_role_id:
             if message == AUTO_COMBAT_UPDATE:
@@ -4464,13 +4463,13 @@ class GameHandler(BaseRequestHandler):
             return
         if message == REQUEST_SEAMLESS_SCENE:
             if self.scene_acknowledged and (ride := self.airbus_ride) is not None:
-                self.request_airbus_transfer(ride, payload)
+                self.request_airbus_transfer(ride, payload, decoded=decoded)
             return
         if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
             if self.airbus_ride is None:
-                self.board_airbus(payload)
+                self.board_airbus(payload, decoded=decoded)
             elif self.airbus_ride.arrival is not None:
-                self.advance_airbus(self.airbus_ride, payload)
+                self.advance_airbus(self.airbus_ride, payload, decoded=decoded)
             return
         if message == REQUEST_TOURNAMENT_LOTTERY and self.server.tournament_lottery is not None:
             if (
@@ -4558,7 +4557,7 @@ class GameHandler(BaseRequestHandler):
                 self.enter_home(payload, decoded=decoded)
             return
         if message == global_jump.REPORT:
-            self.handle_jump_report(payload)
+            self.handle_jump_report(payload, decoded=decoded)
             return
         if message not in (
             SELECT_ROLE,
@@ -4904,7 +4903,7 @@ class GameHandler(BaseRequestHandler):
                 if self.server.level_gate is not None:
                     self.send_role_view(role)
         elif message == MOVE and self.role_id is not None and (self.scene_acknowledged or len(self.server.scenes) == 1):
-            self.move(payload)
+            self.move(payload, decoded=decoded)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.missions:
             self.mission_request(message, payload)
         elif message == MISSION_ABANDON and self.server.missions:
@@ -4941,7 +4940,7 @@ class GameHandler(BaseRequestHandler):
         ):
             self.exchange_reward_box(payload, sequence, decoded=decoded)
         elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
-            self.pickup_item(payload)
+            self.pickup_item(payload, decoded=decoded)
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
             self.change_equipment(payload, equip=message == EQUIP_ITEM)
         elif (
@@ -8932,7 +8931,7 @@ class GameHandler(BaseRequestHandler):
         if self.server.resolve_equip_bonus and role["profession"] == global_sacred_books.BLADEMASTER:
             self.sync_attributes(role)
 
-    def pickup_item(self, payload):
+    def pickup_item(self, payload, *, decoded=None):
         """Claim a ground item for the selected role if pickup is available.
 
         Roles defeated in a practice recovery scene must recover before
@@ -8940,11 +8939,12 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded request containing the ground object ID.
+            decoded: Optional request model from the dispatcher.
 
         Raises:
             sqlite3.Error: A validated pickup could not be saved.
         """
-        if (obj_id := pickup_object_id(payload)) is None:
+        if (obj_id := pickup_object_id(payload, decoded=decoded)) is None:
             return
         pickup = None
         peers = {}
@@ -8974,7 +8974,7 @@ class GameHandler(BaseRequestHandler):
                     now=self.server.world.clock(),
                 )
         if pickup is None:
-            self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, 1))
+            self.reply(PICKUP_RESULT, command_type(PICKUP_RESULT)(f1=obj_id, f2=1))
             return
         owner, slots, kitbag, party, remainder = pickup
         record(
@@ -8993,7 +8993,7 @@ class GameHandler(BaseRequestHandler):
                 peer.publish_bag_slots(slots, kitbag=kitbag, recipient_id=owner)
             if remainder is not None:
                 peer.write_reply(DROP_ITEM_INFO, remainder.packet(), expected_player=player)
-        self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, 0))
+        self.reply(PICKUP_RESULT, command_type(PICKUP_RESULT)(f1=obj_id, f2=0))
         if party:
             self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
             if remainder is not None and owner == self.role_id:
@@ -11236,15 +11236,17 @@ class GameHandler(BaseRequestHandler):
         self.position = portal.destination
         self.client_move_serial = self.client_move_serial % MAX_STAT + 1
         self.jump_attempt = None
-        coordinates = b"".join(real(field, value) for field, value in enumerate(self.position, 2))
+        x, y, z = self.position
         with self.send_lock:
             self.write_reply(
                 FORCE_POSITION,
-                integer(1, role_id) + coordinates + integer(5, 0) + integer(6, -1),
+                command_type(FORCE_POSITION)(f1=role_id, f2=x, f3=y, f4=z, f5=False, f6=-1),
                 expected_player=self.scene_player,
             )
             self.write_reply(
-                SYNC_CLIENT_MOVE_SERIAL, integer(1, self.client_move_serial), expected_player=self.scene_player
+                SYNC_CLIENT_MOVE_SERIAL,
+                command_type(SYNC_CLIENT_MOVE_SERIAL)(f1=self.client_move_serial),
+                expected_player=self.scene_player,
             )
         self.publish_scene_movement()
         record(
@@ -11306,13 +11308,14 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(MAZE_PHASE_NOTICE, notice)
             self.write_reply(MAZE_AIRWALL_SYNC, regions + operations)
 
-    def board_airbus(self, payload):
+    def board_airbus(self, payload, *, decoded=None):
         """Start the configured ride at an eligible boarding point in this scene.
 
         Args:
             payload: Encoded boarding request from the current socket.
+            decoded: Optional request model from the dispatcher.
         """
-        if (line_id := boarding_line(payload)) is None:
+        if (line_id := boarding_line(payload, decoded=decoded)) is None:
             return
         points = self.server.airbus.get((self.scene.class_id, line_id), ())
         nearby = [point for point in points if point.area.contains(self.position)]
@@ -11333,18 +11336,19 @@ class GameHandler(BaseRequestHandler):
             position=self.position,
         )
 
-    def request_airbus_transfer(self, ride, payload):
+    def request_airbus_transfer(self, ride, payload, *, decoded=None):
         """Record the client request for the active route's next scene.
 
         Args:
             ride: Current socket's ride.
             payload: Encoded client destination selector.
+            decoded: Optional request model from the dispatcher.
         """
         transfer = ride.transfer
         if (
             transfer is None
             or transfer.scene_class == self.scene.class_id
-            or requested_seamless_scene(payload) != transfer.scene_class
+            or requested_seamless_scene(payload, decoded=decoded) != transfer.scene_class
         ):
             return
         ride.transfer_requested = True
@@ -11382,7 +11386,7 @@ class GameHandler(BaseRequestHandler):
                 ride.early_ack = None
                 self.dispatch(ENTER_SCENE_OK, ack)
 
-    def advance_airbus(self, ride, payload):
+    def advance_airbus(self, ride, payload, *, decoded=None):
         """Track an opted-in ride and land at the authored point after completion.
 
         Reports at the authored boundary may precede or follow the request to
@@ -11392,8 +11396,9 @@ class GameHandler(BaseRequestHandler):
         Args:
             ride: Current scene's ride with an authored arrival rule.
             payload: Encoded progress or terminal request from the rider.
+            decoded: Optional request model from the dispatcher.
         """
-        progress = airbus_progress(payload)
+        progress = airbus_progress(payload, decoded=decoded)
         if progress is None:
             return
         line_id, next_index, position = progress
@@ -11959,13 +11964,14 @@ class GameHandler(BaseRequestHandler):
         self.reply(UPDATE_POSITION, body)
         return correction
 
-    def change_fast_flight(self, payload):
+    def change_fast_flight(self, payload, *, decoded=None):
         """Acknowledge the manual speed mode for the active pilot.
 
         Args:
             payload: Encoded manual fast flight request.
+            decoded: Optional request model from the dispatcher.
         """
-        requested = fast_flight_request(payload)
+        requested = fast_flight_request(payload, decoded=decoded)
         if requested is None:
             return
         profile = self.scene.practice_flight
@@ -11975,9 +11981,9 @@ class GameHandler(BaseRequestHandler):
             and profile.fast_step_limit is not None
             and self.practice_aircraft == profile.aircraft_id
         )
-        self.reply(FAST_FLIGHT_RESULT, integer(1, int(self.practice_fast_flight)))
+        self.reply(FAST_FLIGHT_RESULT, command_type(FAST_FLIGHT_RESULT)(f1=int(self.practice_fast_flight)))
 
-    def change_practice_flight(self, message, payload):
+    def change_practice_flight(self, message, payload, *, decoded=None):
         """Publish the committed flight state to the pilot and current observers.
 
         Use the room lock when updating the socket state so an observer entering
@@ -11986,8 +11992,9 @@ class GameHandler(BaseRequestHandler):
         Args:
             message: Takeoff or landing message identifier.
             payload: Proposed position and current aircraft from the pilot.
+            decoded: Optional request model from the dispatcher.
         """
-        request = flight_request(payload)
+        request = flight_request(payload, command=message, decoded=decoded)
         if request is None:
             return
         aircraft, requested_position = request
@@ -12020,9 +12027,9 @@ class GameHandler(BaseRequestHandler):
                         peer.write_reply(FLIGHT_DATA, update, expected_player=receiver, visible_player=pilot)
         self.reply(FLIGHT_DATA, update)
         if was_fast:
-            self.reply(FAST_FLIGHT_RESULT, integer(1, 0))
+            self.reply(FAST_FLIGHT_RESULT, command_type(FAST_FLIGHT_RESULT)(f1=0))
 
-    def mark_practice_aircraft(self, payload):
+    def mark_practice_aircraft(self, payload, *, decoded=None):
         """Acknowledge only the aircraft authorized by the current practice profile.
 
         The authored scene provides one aircraft for an eligible profession.
@@ -12030,8 +12037,9 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Protobuf request from the wardrobe aircraft selector.
+            decoded: Optional request model from the dispatcher.
         """
-        aircraft = aircraft_mark_request(payload)
+        aircraft = aircraft_mark_request(payload, decoded=decoded)
         profile = self.scene.practice_flight
         if aircraft is None or profile is None or aircraft != profile.aircraft_id:
             return
@@ -12042,7 +12050,7 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction() as database:
                 if not flight_reward_allows_aircraft(database, self.role_id, profile.tutorial_reward):
                     return
-        self.reply(AIRCRAFT_MARK_RESULT, integer(1, aircraft))
+        self.reply(AIRCRAFT_MARK_RESULT, command_type(AIRCRAFT_MARK_RESULT)(f1=aircraft))
 
     def claim_flight_tutorial_reward(self):
         """Publish the tutorial reward and completion flag after one durable grant.
@@ -12071,9 +12079,9 @@ class GameHandler(BaseRequestHandler):
             return
         if slots is not None:
             self.publish_bag_slots(slots)
-            self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, integer(1, True))
+            self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, command_type(SYNC_FLIGHT_TUTORIAL_REWARD)(f1=True))
 
-    def move(self, payload):
+    def move(self, payload, *, decoded=None):
         """Save valid movement before updating the player and notifying peers.
 
         A busy database leaves the position unchanged and allows the client to
@@ -12082,6 +12090,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Unmasked movement request containing the proposed coordinates.
+            decoded: Optional request model from the dispatcher.
 
         Raises:
             sqlite3.Error: The move could not be saved for a reason other than contention.
@@ -12094,15 +12103,20 @@ class GameHandler(BaseRequestHandler):
             if role is not None and role["hp"] == 0:
                 self.send_position_correction()
                 return
-        fields = dict(scalar_fields(payload))
-        encoded = tuple(fields.get(field) for field in (1, 2, 3))
-        if not all(isinstance(value, bytes) and len(value) == 4 for value in encoded):
+        if decoded is None:
+            decoded = catalog.request(MOVE, payload)
+        if decoded is None:
             return
-        position = tuple(struct.unpack("<f", value)[0] for value in encoded)
+        fields = {field.number: value for field, value in decoded.ListFields()}
+        if not {1, 2, 3} <= fields.keys():
+            return
+        position = fields[1], fields[2], fields[3]
         if not all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
             return
         scene = self.scene
-        landing = self.jump_landing_position(attempt, payload, position) if attempt is not None else None
+        landing = (
+            self.jump_landing_position(attempt, payload, position, decoded=decoded) if attempt is not None else None
+        )
         if landing is not None:
             position, allowed = landing, True
         elif self.practice_aircraft is not None:

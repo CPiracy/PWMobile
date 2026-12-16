@@ -7,7 +7,7 @@ from sqlite3 import IntegrityError
 from time import time
 
 from pwm.game.global_inventory import add_items, load_bag, positive_item_integer, store_items
-from pwm.protocol.global_wire import integer, real, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 PICKUP_ITEM = 10483
 DROP_ITEM_INFO = 11292
@@ -45,25 +45,27 @@ class GroundDrop:
     expires_at: float | None = None
 
     def packet(self):
-        return (
-            integer(1, self.obj_id)
-            + integer(2, self.role_id)
-            + integer(3, self.item_id)
-            + b"".join(real(field, value) for field, value in enumerate(self.position, 4))
-            + integer(7, ITEM_DROP_TYPE)
-            + integer(8, self.quantity)
-            + b"".join(real(field, value) for field, value in enumerate(self.position, 9))
-        )
+        x, y, z = self.position
+        return command_type(DROP_ITEM_INFO)(
+            f1=self.obj_id,
+            f2=self.role_id,
+            f3=self.item_id,
+            f4=x,
+            f5=y,
+            f6=z,
+            f7=ITEM_DROP_TYPE,
+            f8=self.quantity,
+            f9=x,
+            f10=y,
+            f11=z,
+        ).SerializeToString()
 
 
-def pickup_object_id(payload):
+def pickup_object_id(payload, *, decoded=None):
     """Read the scene object ID from a single pickup request."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) == 1 and positive_item_integer(obj_id := fields[0][1]):
-        return obj_id
+    values = single_values(PICKUP_ITEM, payload, decoded=decoded)
+    if values and values.keys() == {1} and positive_item_integer(values[1]):
+        return values[1]
     return None
 
 

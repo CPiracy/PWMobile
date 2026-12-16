@@ -1,12 +1,11 @@
 """Author-owned flight rules for the local TCP practice scene."""
 
-import struct
 from dataclasses import dataclass
 from math import ceil, dist, isfinite
 from sqlite3 import IntegrityError
 
 from pwm.game.global_inventory import add_items, positive_item_integer
-from pwm.protocol.global_wire import integer, real, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 TAKEOFF = 10285
 LAND = 10944
@@ -213,36 +212,30 @@ def save_flight_tutorial_reward(database, role_id, bag, reward):
     return slots
 
 
-def flight_request(payload):
+def flight_request(payload, *, command=TAKEOFF, decoded=None):
     """Read the three confirmed coordinates and selected aircraft ID."""
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 5, 2: 5, 3: 5, 4: 0}))
-    except (IndexError, ValueError):
+    values = single_values(command, payload, decoded=decoded)
+    if not values or values.keys() != {1, 2, 3, 4} or not positive_item_integer(values[4]):
         return None
-    values = dict(fields)
-    if len(fields) != 4 or values.keys() != {1, 2, 3, 4} or not positive_item_integer(values[4]):
-        return None
-    position = tuple(struct.unpack("<f", values[tag])[0] for tag in (1, 2, 3))
+    position = values[1], values[2], values[3]
     if all(isfinite(coordinate) and abs(coordinate) <= 1e7 for coordinate in position):
         return values[4], position
 
 
-def aircraft_mark_request(payload):
+def aircraft_mark_request(payload, *, decoded=None):
     """Read the single aircraft ID sent by the wardrobe selection.
 
     Args:
         payload: Protobuf body carrying the requested aircraft ID.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The requested positive ID, or None for a malformed request.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) != 1 or not positive_item_integer(fields[0][1]):
-        return None
-    return fields[0][1]
+    fields = single_values(AIRCRAFT_MARK, payload, decoded=decoded)
+    if fields and fields.keys() == {1} and positive_item_integer(fields[1]):
+        return fields[1]
+    return None
 
 
 def flight_data(role_id, flying, position, aircraft):
@@ -261,30 +254,24 @@ def flight_data(role_id, flying, position, aircraft):
     Returns:
         The serialized 10721 flight state payload.
     """
-    return (
-        integer(1, role_id)
-        + integer(2, flying)
-        + b"".join(real(tag, value) for tag, value in enumerate(position, 3))
-        + integer(6, aircraft if flying else -1)
-    )
+    x, y, z = position
+    return command_type(FLIGHT_DATA)(
+        f1=role_id, f2=flying, f3=x, f4=y, f5=z, f6=aircraft if flying else -1
+    ).SerializeToString()
 
 
-def fast_flight_request(payload):
+def fast_flight_request(payload, *, decoded=None):
     """Read the manual speed button's single operation field.
 
     Args:
         payload: Encoded request from the manual speed button.
+        decoded: Optional request model from the dispatcher.
     Returns:
         The requested enabled state, or None for an unsupported form.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if fields == [(1, 0)]:
-        return False
-    if fields == [(1, 1)]:
-        return True
+    fields = single_values(TOGGLE_FAST_FLIGHT, payload, decoded=decoded)
+    if fields and fields.keys() == {1} and fields[1] in (0, 1):
+        return bool(fields[1])
     return None
 
 

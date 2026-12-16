@@ -1,7 +1,7 @@
 """Board and finish configured AirBus routes in the local Global game server."""
 
-import struct
 from dataclasses import dataclass
+from math import copysign
 
 from pwm.game.global_missions import (
     COMPLETED,
@@ -12,7 +12,7 @@ from pwm.game.global_missions import (
     mission_stage,
     parse_area,
 )
-from pwm.protocol.global_wire import integer, real, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 BEGIN_AIRBUS = 12343
 AIRBUS_DATA = 11348
@@ -21,7 +21,6 @@ SERVER_SEAMLESS_FIELD = 10
 AIRBUS_LINE_FIELD = 71
 AIRBUS_INDEX_FIELD = 72
 MAX_LINE_ID = 2**31 - 1
-STOP_VALUE = 2**64 - 1
 
 
 @dataclass(frozen=True)
@@ -195,75 +194,69 @@ def parse_airbus_transfer(settings, source_scene, scenes, admission_scenes):
     return AirBusTransfer(scene_class, source, destination, settings["next_index"], settings["min_travel_ms"])
 
 
-def requested_seamless_scene(payload):
+def requested_seamless_scene(payload, *, decoded=None):
     """Read the scene ID from the ordinary client-initiated boundary request.
 
     Args:
         payload: Encoded request containing only the destination class.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         The requested class, or None for malformed or unsupported operations.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0}))
-    except (IndexError, ValueError):
-        return None
-    if len(fields) == 1 and 0 < fields[0][1] <= MAX_LINE_ID:
-        return fields[0][1]
+    fields = single_values(REQUEST_SEAMLESS_SCENE, payload, decoded=decoded)
+    if fields and fields.keys() == {1} and 0 < fields[1] <= MAX_LINE_ID:
+        return fields[1]
     return None
 
 
-def airbus_fields(payload):
+def airbus_fields(payload, *, decoded=None):
     """Read all five request fields, rejecting extra, missing or duplicate tags.
 
     Args:
         payload: Encoded AirBus request.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
-        Unsigned line and index fields with the raw float fields, or None.
+        Signed line and index with three position coordinates, or None.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 5, 3: 5, 4: 5, 5: 0}))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    return values if len(fields) == len(values) == 5 else None
+    fields = single_values(BEGIN_AIRBUS, payload, decoded=decoded)
+    return fields if fields and fields.keys() == {1, 2, 3, 4, 5} else None
 
 
-def boarding_line(payload):
+def boarding_line(payload, *, decoded=None):
     """Read the line of a boarding request with zero position and index.
 
     Args:
         payload: Encoded request received before boarding.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Configurable line ID, or None for any other request.
     """
-    if (values := airbus_fields(payload)) is not None:
-        line = values.pop(1)
-        zero = b"\x00" * 4
-        if line <= MAX_LINE_ID and values == {2: zero, 3: zero, 4: zero, 5: 0}:
-            return line
+    if (values := airbus_fields(payload, decoded=decoded)) is not None:
+        zero = all(values[i] == 0 and copysign(1, values[i]) == 1 for i in (2, 3, 4))
+        if zero and values[5] == 0 and 0 <= values[1] <= MAX_LINE_ID:
+            return values[1]
     return None
 
 
-def airbus_progress(payload):
+def airbus_progress(payload, *, decoded=None):
     """Read a position report or the native signed terminal pair.
 
     Args:
         payload: Encoded request received during a ride.
+        decoded: Optional request model from the dispatcher.
 
     Returns:
         Line, next path index and finite position, or None for invalid input.
     """
-    if (values := airbus_fields(payload)) is None:
+    if (values := airbus_fields(payload, decoded=decoded)) is None:
         return None
     line, index = values[1], values[5]
-    if line == index == STOP_VALUE:
-        line = index = -1
-    elif line > MAX_LINE_ID or index > MAX_LINE_ID:
+    if not (line == index == -1 or 0 <= line <= MAX_LINE_ID and 0 <= index <= MAX_LINE_ID):
         return None
-    position = struct.unpack("<3f", values[2] + values[3] + values[4])
+    position = values[2], values[3], values[4]
     if all(-1e7 <= value <= 1e7 for value in position):
         return line, index, position
     return None
@@ -281,10 +274,7 @@ def airbus_message(role_id, line_id, position):
         The outgoing AirBus state body.
     """
     active = line_id >= 0
-    return (
-        integer(1, role_id)
-        + integer(2, int(active))
-        + integer(3, line_id)
-        + integer(4, 0 if active else -1)
-        + b"".join(real(tag, value) for tag, value in enumerate(position, 5))
-    )
+    x, y, z = position
+    return command_type(AIRBUS_DATA)(
+        f1=role_id, f2=active, f3=line_id, f4=0 if active else -1, f5=x, f6=y, f7=z
+    ).SerializeToString()

@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from pwm.game.global_flight import practice_surface
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_missions import MAX_MISSION_ID, MissionArea, parse_area
-from pwm.protocol.global_wire import integer, real, scalar_fields
+from pwm.protocol.catalog import command_type, single_values
 
 REPORT = 12027
 NOTIFY = 11101
-REPORT_FIELDS = {tag: 0 if tag in (1, 6) else 5 for tag in range(1, 11)}
+MOVE = 13032
 PHASES = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
 REPORT_TIMEOUT = 0.6
 LANDING_TIMEOUT = 0.4
@@ -100,25 +100,29 @@ class Report:
     def notification(self, server_id, point=None):
         """Encode a confirmed report using the actor's public scene ID."""
         xyz = self.position if point is None else point
-        return (
-            integer(1, server_id)
-            + integer(2, self.phase[0])
-            + b"".join(real(tag, value) for tag, value in enumerate((*xyz, self.timestamp), 3))
-            + integer(7, self.phase[1])
-            + b"".join(real(tag, value) for tag, value in enumerate(self.motion, 8))
-        )
+        x, y, z = xyz
+        dx, dy, dz, delta = self.motion
+        return command_type(NOTIFY)(
+            f1=server_id,
+            f2=self.phase[0],
+            f3=x,
+            f4=y,
+            f5=z,
+            f6=self.timestamp,
+            f7=self.phase[1],
+            f8=dx,
+            f9=dy,
+            f10=dz,
+            f11=delta,
+        ).SerializeToString()
 
 
-def decode_report(payload):
+def decode_report(payload, *, decoded=None):
     """Read exactly one of each native field and bound the reported motion."""
-    try:
-        pairs = list(scalar_fields(payload, wire_types=REPORT_FIELDS))
-    except (IndexError, ValueError):
+    fields = single_values(REPORT, payload, decoded=decoded)
+    if not fields or fields.keys() != set(range(1, 11)):
         return None
-    fields = dict(pairs)
-    if len(pairs) != 10 or len(fields) != 10:
-        return None
-    values = tuple(struct.unpack("<f", fields[tag])[0] for tag in (2, 3, 4, 5, 7, 8, 9, 10))
+    values = tuple(fields[tag] for tag in (2, 3, 4, 5, 7, 8, 9, 10))
     if not all(map(math.isfinite, values)):
         return None
     x, y, z, timestamp, dx, dy, dz, delta = values
@@ -190,7 +194,7 @@ class JumpAttempt:
         self.report, self.received = report, now
         return True
 
-    def matches_move(self, payload, position, serial, now):
+    def matches_move(self, payload, position, serial, now, *, decoded=None):
         """Match one exact terminal movement request before its short lease expires."""
         if (
             self.report.phase != PHASES[-1]
@@ -199,14 +203,8 @@ class JumpAttempt:
             or position != self.report.position
         ):
             return False
-        try:
-            pairs = list(scalar_fields(payload, wire_types={1: 5, 2: 5, 3: 5, 4: 0, 5: 0, 6: 0}))
-        except (IndexError, ValueError):
-            return False
-        fields = dict(pairs)
-        return (
-            len(pairs) == len(fields) and fields.get(4) in (0, 1) and fields.get(5, 0) == 0 and fields.get(6) == serial
-        )
+        fields = single_values(MOVE, payload, decoded=decoded)
+        return fields is not None and fields.get(4) in (0, 1) and fields.get(5, 0) == 0 and fields.get(6) == serial
 
 
 def start_notification(report, server_id, ground, start):

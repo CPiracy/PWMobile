@@ -1,0 +1,276 @@
+"""Classify acquisition evidence for every item in the local Global JD catalog."""
+
+import argparse
+import csv
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+from zipfile import ZipFile
+
+from inspect_dungeon_catalog import read_table
+from probe_resources import BUNDLE_PATH, cache_table, sha256
+from quest_loot_hints import hints
+
+SHOP_TABLES = {
+    "ExchangeShop": ("TabIndex", "Cost", "ReqLevel", "FuncOpenLevel", "SellStart", "SellEnd",
+                     "LimitCount", "RefreshType", "Season", "SeasonType"),
+    "TokenExchangeShop": ("ShopVersion", "Price", "Stack", "LevelReq", "SellStart", "SellEnd",
+                          "IsSell", "LimitCount", "SeasonType"),
+    "ActivenessShop": ("AwardIndex", "ItemNum", "NeedActiveness", "MinLevel", "MaxLevel",
+                       "ExAwardStartTime", "ExAwardEndTime"),
+    "YuanBaoShop": ("TabIndex", "Stack", "Price", "CurrencyType", "SellStart", "SellEnd",
+                   "IsSell", "ServerLv", "SeasonType"),
+}
+TOKEN_VERSION_COLUMNS = ("StartTime", "EndTime", "PlayerLevelLimit", "TokenItemId", "TokenMaxCount",
+                         "CoinCostCurrencyType", "CoinPrice", "MaxBuyCount")
+BUNDLE_TABLES = ("MisBonus", "MisLimit", "MisLootItem", "StaticSystemshop", "ItemSource", "ItemSourceLogic")
+
+
+def read_catalog(stream):
+    """Read the fields needed for source classification without retaining table assets.
+
+    Args:
+        stream: Open CommonItem TSV, with integer and comment metadata rows.
+
+    Returns:
+        Item names, classes, annotations and source group IDs indexed by item ID.
+
+    Raises:
+        ValueError: A catalog ID or required column is invalid.
+    """
+    rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+    fields = rows.fieldnames or ()
+    if len(set(fields)) != len(fields) or not {"Id", "Name", "ClassID", "SubClassID", "SourceId", "Desc"} <= set(fields):
+        raise ValueError("Invalid CommonItem columns")
+    items = {}
+    for row in rows:
+        key = row["Id"]
+        if key == "INT" or key.startswith("#"):
+            continue
+        if not key.isascii() or not key.isdecimal() or int(key) in items:
+            raise ValueError(f"Invalid or duplicate CommonItem ID {key}")
+        items[int(key)] = {
+            "name": row["Name"], "class_id": int(row["ClassID"]),
+            "subclass_id": int(row["SubClassID"]), "source_id": int(row["SourceId"] or -1),
+            "annotation": row["Desc"],
+        }
+    if not items:
+        raise ValueError("Empty CommonItem catalog")
+    return items
+
+
+def _direct_references(tables):
+    """Index structured quest and shop item references without assuming access.
+
+    Args:
+        tables: Decoded JD tables by name and row ID.
+
+    Returns:
+        A list of references by output item ID and a count of unresolved reward rows.
+    """
+    references = defaultdict(list)
+    issues = Counter()
+    for quest, row in sorted(tables["MisBase"].items()):
+        bonus_id = int(row["BonusID"])
+        bonus = tables["MisBonus"].get(bonus_id)
+        if not bonus:
+            if bonus_id > 0:
+                issues["missing_bonus"] += 1
+            continue
+        limit_id = int(row.get("LimitID", -1))
+        limit = tables.get("MisLimit", {}).get(limit_id)
+        mission = {}
+        if limit is not None:
+            mission["conditions"] = {
+                name: [item for item in value if item > 0] if isinstance(value, list) else value
+                for name, value in limit.items() if name != "m_Id"
+            }
+        elif limit_id > 0:
+            issues["missing_limit"] += 1
+        for field in ("m_ChoosedID", "m_GoldIssueRandomId"):
+            if bonus.get(field, -1) > 0:
+                issues[field] += 1
+        for kind, id_key, qty_key in (("reward", "m_ItemID", "m_ItemNum"), ("tool", "m_ToolID", "m_ToolNum"),
+                                      ("profession", "m_ProItemID", "m_ProNum")):
+            for index, (item, quantity) in enumerate(zip(bonus.get(id_key, ()), bonus.get(qty_key, ()), strict=True)):
+                if (item > 0) != (quantity > 0):
+                    issues["invalid_reward_pairs"] += 1
+                elif item > 0:
+                    candidate = {"kind": "quest_reward", "quest_id": quest, "bonus_id": bonus_id,
+                                 "reward_type": kind, "quantity": quantity, **mission}
+                    if kind == "profession":
+                        candidate["profession_index"] = index
+                    references[item].append(candidate)
+    for shop, row in sorted(tables["StaticSystemshop"].items()):
+        for slot, (item, currency, price, level) in enumerate(zip(
+            row["m_Pid"], row["m_MoneyType"], row["m_Price"], row["m_Level"], strict=True
+        )):
+            if item > 0:
+                references[item].append({"kind": "static_shop", "shop_id": shop, "slot": slot,
+                                         "open_flag": row["m_IsOpen"], "currency": currency,
+                                         "price": price, "min_level": level})
+    versions = defaultdict(list)
+    for key, row in sorted(tables.get("TokenExchangeShopVersion", {}).items()):
+        versions[row["ShopVersion"]].append({
+            "row_id": key, **{column: row[column] for column in TOKEN_VERSION_COLUMNS if column in row}
+        })
+    for table, columns in SHOP_TABLES.items():
+        for key, row in sorted(tables.get(table, {}).items()):
+            item = int(row["ItemId"])
+            if item > 0:
+                candidate = {"kind": table, "offer_id": key,
+                             **{column: row[column] for column in columns if column in row}}
+                if table == "TokenExchangeShop":
+                    candidate["versions"] = versions.get(row["ShopVersion"], [])
+                references[item].append(candidate)
+    return references, dict(sorted(issues.items()))
+
+
+def _catalog_groups(groups, logic):
+    """Resolve source groups through their own IDs before looking up logic rows.
+
+    Args:
+        groups: ItemSource rows keyed by source group ID.
+        logic: ItemSourceLogic rows keyed by logic table row ID.
+
+    Returns:
+        Group diagnostics, including listings that cannot be joined to logic.
+    """
+    result = {}
+    for key, row in groups.items():
+        advertised = {value for value in (*row["m_Source"], *row["m_LimitSource"]) if value > 0}
+        resolved = advertised & logic.keys()
+        missing = advertised - resolved
+        if resolved:
+            state = "partial" if missing else "resolved"
+        else:
+            state = "missing_logic" if missing else "no_logic"
+        result[key] = {"id": key, "state": state, "logic_ids": sorted(resolved), "missing_logic_ids": sorted(missing)}
+        if {"m_StartTime", "m_EndTime"} <= row.keys():
+            limited = [{"logic_id": value, "start": start, "end": end}
+                       for value, start, end in zip(row["m_LimitSource"], row["m_StartTime"], row["m_EndTime"], strict=True)
+                       if value > 0]
+            if limited:
+                result[key]["limited"] = limited
+    return result
+
+
+def _quest_hints(items, tables):
+    """Attach text and annotation leads while preserving ambiguity.
+
+    Args:
+        items: Catalog entries keyed by item ID.
+        tables: Decoded JD tables.
+
+    Returns:
+        Candidate quest objectives by item ID and the objective diagnostics.
+    """
+    names, annotations = defaultdict(list), defaultdict(list)
+    for key, row in items.items():
+        if row["class_id"] == 6 and (name := row["name"].strip().casefold()):
+            names[name].append(key)
+            if note := row.get("annotation"):
+                annotations[note].append(key)
+    by_item = defaultdict(list)
+    objectives = list(hints(tables["MisBase"], tables["MisDictionary"], tables["MisLootItem"], names, annotations))
+    for row in objectives:
+        text = set(row["candidates"])
+        annotated = set(row["note_candidates"])
+        for key in text | annotated:
+            by_item[key].append({"kind": "quest_objective", "quest_id": row["quest"], "objective": row["objective"],
+                                 "npc_id": row["npc"], "count": row["count"], "target": row["target"],
+                                 "candidate_count": len(text | annotated),
+                                 "match": row["evidence"] if key in text else "annotation"})
+    return by_item, objectives
+
+
+def classify(items, tables):
+    """Classify every catalog ID before a game profile is available.
+
+    Args:
+        items: The full local item catalog as returned by read_catalog.
+        tables: Saved JD tables used for static source references and leads.
+
+    Returns:
+        A complete ordered catalog, diagnostics and counts by evidence class.
+    """
+    references, issues = _direct_references(tables)
+    quest_hints, objectives = _quest_hints(items, tables)
+    groups = _catalog_groups(tables["ItemSource"], tables["ItemSourceLogic"])
+    counts, group_counts, by_kind = Counter(), Counter(), Counter()
+    rows, outside, by_class = [], defaultdict(set), defaultdict(Counter)
+    for item, metadata in sorted(items.items()):
+        group_id = metadata["source_id"]
+        group = groups.get(group_id)
+        if group is None and group_id > 0:
+            group = {"id": group_id, "state": "missing_group", "logic_ids": [], "missing_logic_ids": []}
+        group_counts[group["state"] if group else "no_group"] += 1
+        leads = quest_hints.get(item, [])
+        direct = references.get(item, [])
+        has_hint = bool(leads or group and group["logic_ids"])
+        status = "referenced" if direct else "hint_only" if has_hint else "unresolved"
+        counts[status] += 1
+        by_class[metadata["class_id"]][status] += 1
+        kinds = {row["kind"] for row in (*direct, *leads)}
+        if group and group["logic_ids"]:
+            kinds.add("item_source")
+        by_kind.update(kinds)
+        row = {key: metadata[key] for key in ("name", "class_id", "subclass_id")}
+        row.update(item_id=item, status=status, references=direct, hints=leads)
+        if group is not None:
+            row["source_group"] = group
+        if status == "unresolved":
+            row["reason"] = group["state"] if group else "no_reference_in_checked_tables"
+        rows.append(row)
+    for item in references.keys() - items.keys():
+        for ref in references[item]:
+            outside[ref["kind"]].add(item)
+    return {
+        "summary": {
+            "counts": dict(counts), "group_counts": dict(group_counts), "items_by_kind": dict(by_kind),
+            "counts_by_class": {str(key): dict(counter) for key, counter in sorted(by_class.items())},
+            "outside_catalog": {kind: sorted(ids) for kind, ids in sorted(outside.items())},
+            "quest_reward_issues": issues, "quest_objective_count": len(objectives),
+            "quest_objectives_without_candidates": sum(
+                not row["candidates"] and not row["note_candidates"] for row in objectives
+            ),
+        },
+        "source_logic": {key: {"logic_id": row["m_LogicId"], "title": row.get("m_Title", "")}
+                         for key, row in sorted(tables["ItemSourceLogic"].items())},
+        "items": rows,
+    }
+
+
+def main():
+    """Write a reproducible classification from local Global JD inputs."""
+    import UnityPy
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apk", type=Path, required=True, help="Global AppGallery APK")
+    parser.add_argument("--schema", type=Path, required=True, help="Matching IL2CPP dump.cs")
+    parser.add_argument("--tables", type=Path, required=True, help="Saved ResData/EN/Table directory")
+    parser.add_argument("--output", type=Path, required=True, help="New local JSON report")
+    args = parser.parse_args()
+    with ZipFile(args.apk) as apk:
+        payload = apk.read(BUNDLE_PATH)
+    archive = UnityPy.load(payload)
+    schema = args.schema.read_bytes()
+    decoded_schema = schema.decode("utf-8-sig")
+    tables = {name: read_table(archive, decoded_schema, name, "JD")[0] for name in BUNDLE_TABLES}
+    catalog = args.tables / "CommonItem_JD.txt"
+    with catalog.open(encoding="utf-8-sig", newline="") as stream:
+        items = read_catalog(stream)
+    inputs = {catalog.name: sha256(catalog.read_bytes()), "bundle": sha256(payload), "schema": sha256(schema)}
+    for name in ("MisBase", "MisDictionary", "TokenExchangeShopVersion", *SHOP_TABLES):
+        path = args.tables / f"{name}_JD.txt"
+        tables[name], _, metadata = cache_table(path)
+        inputs[path.name] = metadata["sha256"]
+    report = classify(items, tables)
+    report["inputs_sha256"] = inputs
+    with args.output.open("x", encoding="utf-8", newline="\n") as output:
+        json.dump(report, output, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        output.write("\n")
+
+
+if __name__ == "__main__":
+    main()

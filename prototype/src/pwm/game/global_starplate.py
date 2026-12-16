@@ -1,8 +1,13 @@
 """Configured trait selection for the local game's equipment panel."""
 
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
+from pwm.db import stars as store
+from pwm.db.stars import STARPLATE_EXPERIENCE_SCHEMA as STARPLATE_EXPERIENCE_SCHEMA
+from pwm.db.stars import STARPLATE_SCHEMA as STARPLATE_SCHEMA
+from pwm.db.stars import STARPLATE_STARGAZE_SCHEMA as STARPLATE_STARGAZE_SCHEMA
+from pwm.db.stars import STARPLATE_WEEKLY_FEED_SCHEMA as STARPLATE_WEEKLY_FEED_SCHEMA
+from pwm.db.stars import create_experience_schema as create_experience_schema
 from pwm.game.global_equipment import STARPLATE_SLOT
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_world_time import world_week_start as week_started_at
@@ -27,50 +32,6 @@ EXPERIENCE_CHANGED = 2
 ACTIVATE_TRAIT = 2
 CANCEL_TRAIT = 3
 TRAIT_CHANGED = 3
-STARPLATE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_starplate_traits (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        star_id INTEGER NOT NULL CHECK (star_id > 0)
-    )
-"""
-STARPLATE_EXPERIENCE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_starplate_experience (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        star_id INTEGER NOT NULL CHECK (star_id > 0),
-        experience INTEGER NOT NULL CHECK (experience > 0),
-        level INTEGER CHECK (level BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, star_id)
-    )
-"""
-STARPLATE_STARGAZE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_starplate_stargaze_levels (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        star_id INTEGER NOT NULL CHECK (star_id > 0),
-        level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, star_id)
-    )
-"""
-STARPLATE_WEEKLY_FEED_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_starplate_weekly_feeds (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        week_start INTEGER NOT NULL,
-        used INTEGER NOT NULL CHECK (used > 0)
-    )
-"""
-
-
-def create_experience_schema(database):
-    """Prepare Starplate experience storage and keep earlier experience rows.
-
-    Args:
-        database: SQLite connection to the world state.
-    """
-    database.execute(STARPLATE_EXPERIENCE_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_starplate_experience)")}
-    if "level" not in columns:
-        database.execute("""
-            ALTER TABLE global_starplate_experience ADD COLUMN level INTEGER CHECK (level BETWEEN 1 AND 2147483647)
-        """)
 
 
 def action_fields(payload, *, decoded=None):
@@ -190,22 +151,12 @@ class Starplate:
 
     def equipped(self, database, role_id):
         """Return whether the selected role is wearing the configured item."""
-        return (
-            database.execute(
-                """
-            SELECT 1 FROM global_equipment WHERE character_id = ? AND slot = ? AND item_id = ?
-        """,
-                (role_id, STARPLATE_SLOT, self.item_id),
-            ).fetchone()
-            is not None
-        )
+        return store.equipped(database, role_id, STARPLATE_SLOT, self.item_id)
 
     def selected(self, database, role_id):
         """Return the eligible saved selection or zero for an inactive trait."""
-        result = database.execute(
-            "SELECT star_id FROM global_starplate_traits WHERE character_id = ?", (role_id,)
-        ).fetchone()
-        return result[0] if result and self.star_level(database, role_id, result[0]) >= self.min_star_level else 0
+        selected = store.selected(database, role_id)
+        return selected if selected and self.star_level(database, role_id, selected) >= self.min_star_level else 0
 
     def star_level(self, database, role_id, star):
         """Return the configured or earned level of a star in this profile.
@@ -219,13 +170,8 @@ class Starplate:
         """
         if star not in self.stars:
             return 0
-        row = database.execute(
-            """
-            SELECT level FROM global_starplate_experience WHERE character_id = ? AND star_id = ?
-        """,
-            (role_id, star),
-        ).fetchone()
-        return max(self.stars[star], row[0] or 0) if row is not None else self.stars[star]
+        row = store.experience(database, role_id, star)
+        return max(self.stars[star], row[1] or 0) if row is not None else self.stars[star]
 
     def change_selection(self, database, role_id, star, operation):
         """Commit a valid activation or cancellation in the caller's transaction.
@@ -251,18 +197,10 @@ class Starplate:
         if operation == CANCEL_TRAIT:
             if active != star:
                 return None
-            removed = database.execute("DELETE FROM global_starplate_traits WHERE character_id = ?", (role_id,))
-            return 0 if removed.rowcount == 1 else None
+            return store.select_trait(database, role_id, 0)
         if active == star:
             return active
-        saved = database.execute(
-            """
-            INSERT INTO global_starplate_traits (character_id, star_id) VALUES (?, ?)
-            ON CONFLICT (character_id) DO UPDATE SET star_id = excluded.star_id
-        """,
-            (role_id, star),
-        )
-        return star if saved.rowcount == 1 else None
+        return store.select_trait(database, role_id, star)
 
     def balance_level(self, database, role_id):
         """Read the saved Balance rank, falling back to the profile's starting level.
@@ -274,13 +212,7 @@ class Starplate:
         Returns:
             The current Balance rank.
         """
-        row = database.execute(
-            """
-            SELECT level FROM global_starplate_stargaze_levels WHERE character_id = ? AND star_id = ?
-        """,
-            (role_id, BALANCE_STAR),
-        ).fetchone()
-        return row[0] if row is not None else self.stars[BALANCE_STAR]
+        return store.balance_level(database, role_id, BALANCE_STAR) or self.stars[BALANCE_STAR]
 
     def upgrade_balance(self, database, role_id, star):
         """Spend one Five-Colored Stone and save the next Balance rank.
@@ -315,14 +247,7 @@ class Starplate:
             return None
         slot, stack = material
         slots = consume_item_stack(database, role_id, slot, stack, 1)
-        saved = database.execute(
-            """
-            INSERT INTO global_starplate_stargaze_levels (character_id, star_id, level) VALUES (?, ?, ?)
-        """,
-            (role_id, star, 2),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save Starplate Balance rank")
+        store.save_balance(database, role_id, star, 2)
         return slots
 
     def add_experience(self, database, role_id, star, *, now, gain_level=False):
@@ -347,12 +272,7 @@ class Starplate:
         week_start = week_started_at(now)
         if feed.weekly_limit is not None and self.weekly_feeds_used(database, role_id, week_start) >= feed.weekly_limit:
             return None
-        row = database.execute(
-            """
-            SELECT experience, level FROM global_starplate_experience WHERE character_id = ? AND star_id = ?
-        """,
-            (role_id, star),
-        ).fetchone()
+        row = store.experience(database, role_id, star)
         previous, level = row if row is not None else (0, None)
         experience = previous + feed.points
         if experience > feed.limit:
@@ -369,28 +289,9 @@ class Starplate:
             return None
         slot, stack = material
         slots = consume_item_stack(database, role_id, slot, stack, 1)
-        saved = database.execute(
-            """
-            INSERT INTO global_starplate_experience (character_id, star_id, experience, level) VALUES (?, ?, ?, ?)
-            ON CONFLICT (character_id, star_id) DO UPDATE SET experience = excluded.experience, level = excluded.level
-        """,
-            (role_id, star, experience, level),
+        store.save_feed(
+            database, role_id, star, experience, level, week_start=week_start if feed.weekly_limit is not None else None
         )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save Starplate experience")
-        if feed.weekly_limit is not None:
-            saved_quota = database.execute(
-                """
-                INSERT INTO global_starplate_weekly_feeds (character_id, week_start, used) VALUES (?, ?, 1)
-                ON CONFLICT (character_id) DO UPDATE SET
-                    week_start = excluded.week_start,
-                    used = CASE WHEN global_starplate_weekly_feeds.week_start = excluded.week_start
-                                THEN global_starplate_weekly_feeds.used + 1 ELSE 1 END
-            """,
-                (role_id, week_start),
-            )
-            if saved_quota.rowcount != 1:
-                raise IntegrityError("Could not save Starplate weekly feed quota")
         return slots
 
     def weekly_feeds_used(self, database, role_id, week_start):
@@ -403,13 +304,7 @@ class Starplate:
         Returns:
             The number of successful feeds this week or zero for an earlier window.
         """
-        row = database.execute(
-            """
-            SELECT used FROM global_starplate_weekly_feeds WHERE character_id = ? AND week_start = ?
-        """,
-            (role_id, week_start),
-        ).fetchone()
-        return row[0] if row is not None else 0
+        return store.feed_count(database, role_id, week_start)
 
     def packet(self, database, role_id, profession, *, now, sync_type=0):
         """Serialize the current stars, selection, and weekly usage for their owner.
@@ -429,15 +324,7 @@ class Starplate:
         feed = self.experience_feed
         if opened:
             active = self.selected(database, role_id)
-            progress = {
-                star: (points, level)
-                for star, points, level in database.execute(
-                    """
-                SELECT star_id, experience, level FROM global_starplate_experience WHERE character_id = ?
-            """,
-                    (role_id,),
-                )
-            }
+            progress = store.progress(database, role_id)
             for star, initial in sorted(self.stars.items()):
                 points, level = progress.get(star, (0, None))
                 current = max(initial, level or 0)

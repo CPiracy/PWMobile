@@ -1,26 +1,15 @@
 """Proposal and persistence for one authored Constellation Star Shift."""
 
-from dataclasses import astuple, dataclass
-from sqlite3 import IntegrityError
+from dataclasses import asdict, dataclass
 
+from pwm.db import stars
+from pwm.db.stars import STAR_SHIFT_SCHEMA as STAR_SHIFT_SCHEMA
 from pwm.game.global_inventory import positive_item_integer, spend_material
 from pwm.protocol.catalog import command_type, unsigned_arguments
 
 REQUEST_STAR_SHIFT = 12493
 CONFIRM_STAR_SHIFT = 12905
 STAR_SHIFT_PREVIEW = 10621
-STAR_SHIFT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_constellation_shifts (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        planet_id INTEGER NOT NULL,
-        slot_id INTEGER NOT NULL,
-        element_id INTEGER NOT NULL,
-        element_value INTEGER NOT NULL,
-        base_id INTEGER NOT NULL,
-        base_value INTEGER NOT NULL,
-        PRIMARY KEY (character_id, planet_id, slot_id)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -106,13 +95,7 @@ class StarShift:
         Returns:
             The slot's current properties.
         """
-        row = database.execute(
-            """
-            SELECT element_id, element_value, base_id, base_value
-            FROM global_constellation_shifts WHERE character_id = ? AND planet_id = ? AND slot_id = ?
-        """,
-            (role_id, planet_id, self.slot_id),
-        ).fetchone()
+        row = stars.shift(database, role_id, planet_id, self.slot_id)
         return ShiftProperties(*row) if row is not None else self.initial
 
     def preview(self):
@@ -143,17 +126,7 @@ class StarShift:
             changes = spend_material(database, role_id, self.material.item_id, self.material.quantity)
             if changes is None:
                 return None
-        saved = database.execute(
-            """
-            INSERT INTO global_constellation_shifts VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (character_id, planet_id, slot_id) DO UPDATE SET
-                element_id = excluded.element_id, element_value = excluded.element_value,
-                base_id = excluded.base_id, base_value = excluded.base_value
-        """,
-            (role_id, planet_id, self.slot_id, *astuple(properties)),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save the checked Star Shift replacement")
+        stars.save_shift(database, role_id, planet_id, self.slot_id, asdict(properties))
         return changes
 
 

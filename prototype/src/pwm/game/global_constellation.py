@@ -1,8 +1,10 @@
 """Constellation slot upgrades for an authored Global profile."""
 
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
+from pwm.db import stars
+from pwm.db.stars import SLOT_SCHEMA as SLOT_SCHEMA
+from pwm.db.stars import initialize_slots as initialize_slots
 from pwm.game.global_inventory import positive_item_integer, spend_material
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.game.global_star_shift import StarShift
@@ -12,29 +14,6 @@ UPGRADE_SLOT = 12411
 UPGRADE_RESULT = 10444
 PLANET_INFO = 11138
 PLANET_UNLOCKED = 1
-SLOT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_constellation_slots (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        planet_id INTEGER NOT NULL,
-        slot_id INTEGER NOT NULL,
-        rank INTEGER NOT NULL DEFAULT 1 CHECK (rank > 0),
-        PRIMARY KEY (character_id, planet_id, slot_id)
-    )
-"""
-
-
-def initialize_slots(database):
-    """Create the rank table or migrate committed first ranks in place.
-
-    Args:
-        database: Connection in the server's schema initialization transaction.
-    """
-    database.execute(SLOT_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_constellation_slots)")}
-    if "rank" not in columns:
-        database.execute(
-            "ALTER TABLE global_constellation_slots ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank > 0)"
-        )
 
 
 @dataclass(frozen=True)
@@ -115,14 +94,7 @@ class Constellation:
         Returns:
             A mapping from upgraded slot IDs to their stored ranks.
         """
-        return dict(
-            database.execute(
-                """
-            SELECT slot_id, rank FROM global_constellation_slots WHERE character_id = ? AND planet_id = ?
-        """,
-                (role_id, self.planet_id),
-            )
-        )
+        return stars.slot_ranks(database, role_id, self.planet_id)
 
     def unlocked(self, level, slot_id, ranks):
         """Check the minimum role level and the preceding slot's required rank.
@@ -195,15 +167,7 @@ class Constellation:
         if silver is not None:
             save_wallet_balance(database, role_id, SILVER_COIN, silver)
 
-        saved = database.execute(
-            """
-            INSERT INTO global_constellation_slots (character_id, planet_id, slot_id, rank) VALUES (?, ?, ?, ?)
-            ON CONFLICT(character_id, planet_id, slot_id) DO UPDATE SET rank = excluded.rank
-        """,
-            (role_id, self.planet_id, slot_id, rank),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save the validated Constellation upgrade")
+        stars.save_slot(database, role_id, self.planet_id, slot_id, rank)
         ranks[slot_id] = rank
         return rank, changes, self.snapshot(database, role, ranks), silver
 

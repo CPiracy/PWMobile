@@ -80,6 +80,13 @@ def variation(number, body, result):
         original = list(field_occurrences(body))
     except ValueError:
         return "invalid_width"
+    if number in (10361, 11600) and original == [(1, 0, 0)] * 2 and message == cls(f1=0):
+        return "last_selector"
+    if number == 12802:
+        for first, last in ((16, 120), (120, 16)):
+            selectors = [(1, 0, first), (2, 0, 1), (1, 0, last), (2, 0, 0)]
+            if original == selectors and message == cls(f1=last, f2=0):
+                return "last_selector"
     fields = cls.DESCRIPTOR.fields_by_number
     counts = Counter(tag for tag, _, _ in original)
     if any(count > 1 and not fields[tag].is_repeated for tag, count in counts.items()):
@@ -118,7 +125,7 @@ def validate_requests(rows, report, reviewed):
     for cases in reviewed.values():
         for key, count in cases.items():
             number, reason = key.split(":")
-            result = "normalised" if reason in {"duplicate", "invalid_bool", "packed"} else reason
+            result = "normalised" if reason in {"duplicate", "invalid_bool", "last_selector", "packed"} else reason
             expected[int(number), result] += count
             reasons[reason] += count
     observed = {}

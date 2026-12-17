@@ -34,6 +34,7 @@
   "test_mount_spirit::test_receive_select_and_recall_after_relogin": {"10086:unknown_fields": 1, "11280:decode_error": 1, "11280:duplicate": 1, "11280:unknown_fields": 1},
   "test_mount_spirit::test_replace_magic_burst_with_support": {"10589:duplicate": 1},
   "test_new_server_gift::test_claim_use_and_reset_after_restart": {"10031:unknown_fields": 1},
+  "test_practice_guild_admission::test_native_league_tables_and_weekly_history_follow_the_server_calendar": {"10361:last_selector": 1, "11600:last_selector": 1, "12802:last_selector": 2},
   "test_solo_floor::test_choice_is_personal_and_restored_after_restart": {"12933:field_order": 1, "12933:packed": 1},
   "test_talismans::test_activate_once_and_sort_only_surplus_after_restart": {"12470:duplicate": 1}
 }

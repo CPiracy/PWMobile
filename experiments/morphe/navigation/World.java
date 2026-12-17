@@ -60,6 +60,7 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
 
     private void show() {
         String title = "", ok = "", back = "Назад";
+        String[] digest = {"", "", "", ""};
         String[] row = {"", "", "", "", ""};
         boolean field = false, second = false, tick = false;
         String error = f.error == null ? "" : "[CC2020]" + f.error + "[-]";
@@ -85,7 +86,7 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
             case PRINT -> {
                 title = "SHA-256"; ok = "Копировать";
                 String hex = f.index == 0 ? OLD : NEW;
-                for (int j=0;j<4;j++) row[j] = hex.substring(16*j,16*j+16).replaceAll("(..)(?!$)", "$1 ");
+                for (int j=0;j<4;j++) digest[j] = hex.substring(16*j,16*j+16).replaceAll("(..)(?!$)", "$1 ");
             }
             case LOGIN -> {
                 title = "Вход"; ok = "Войти";
@@ -123,6 +124,7 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
         visible(2340,f.canClose()); visible(2350,f.canClose());
         visible(2500,field); visible(2510,field); visible(2520,second); visible(2530,second);
         visible(2600,tick); visible(2610,tick && f.remembered());
+        for (int j=0;j<digest.length;j++) text("Hex"+j,digest[j]);
         text("Title", title);
         text("Single",link("connect",ok));
         text("Next",link("connect",ok));

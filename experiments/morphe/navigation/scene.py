@@ -110,8 +110,8 @@ def sprite(i, title, x, y, atlas, s, w, h, depth, sliced=0):
     )
 
 
-def label(i, title, x, y, w, h, txt):
-    node(i, title, x, y, [i + 2, i + 3, i + 4])
+def label(i, title, x, y, w, h, txt, *, interactive=True):
+    node(i, title, x, y, [i + 2, i + 3, i + 4] if interactive else [i + 2])
     r = o[2112].data
     clone(
         i + 2,
@@ -123,6 +123,8 @@ def label(i, title, x, y, w, h, txt):
         + string(txt)
         + r[196 + len(string("Server address")) :],
     )
+    if not interactive:
+        return
     clone(
         i + 3,
         2113,
@@ -141,11 +143,11 @@ def switch(target):
 
 move(1288, 0, 0)
 move(1310, 0, 0)
-put(1626, 136, "ii", 640, 420)
-move(1378, 0, 165)
-move(1322, 0, -151)
+put(1626, 136, "ii", 574, 360)
+move(1378, 0, 146)
+move(1322, 0, -132)
 active(1193, False)
-move(1247, -144, 0)
+move(1247, -134, 0)
 for i in [1581, 1717]:
     put(i, 136, "i", 252)
 for i in [1442, 1443]:
@@ -153,9 +155,9 @@ for i in [1442, 1443]:
 for i in [1654, 1708]:
     put(i, 136, "i", 248)
 for i in [1545, 1620]:
-    put(i, 136, "i", 104)
-move(1245, 185, 0)
-move(1306, -370, 0)
+    put(i, 136, "i", 78)
+move(1245, 172, 0)
+move(1306, -344, 0)
 for j in [1486, 1488]:
     put(j, 12, "i", 0)
 for j, text in [
@@ -165,13 +167,13 @@ for j, text in [
     raw = o[j].data
     length = unpack_from("<i", raw, 196)[0]
     o[j].set_raw_data(raw[:196] + string(text) + raw[200 + ((length + 3) // 4) * 4 :])
-sprite(2320, "Gold", 0, -151, 74, "tongyong_btn_anniu02", 254, 56, 12, 1)
-label(2330, "Single", 0, -151, 250, 50, "")
-sprite(2340, "Cross", 269, 165, 74, "common_x_button_close_01", 52, 52, 15)
-label(2350, "Close", 269, 165, 52, 50, "")
-for j, y in enumerate([104, 52, 0, -52, -96]):
+sprite(2320, "Gold", 0, -132, 74, "tongyong_btn_anniu02", 254, 56, 12, 1)
+label(2330, "Single", 0, -132, 250, 50, "")
+sprite(2340, "Cross", 246, 146, 74, "common_x_button_close_01", 52, 52, 15)
+label(2350, "Close", 246, 146, 52, 50, "")
+for j, y in enumerate([90, 44, 0, -44, -81]):
     label(2400 + j * 10, "Row" + str(j), 0, y, 534, 40, "")
-for j, y in enumerate([52, 0, -52]):
+for j, y in enumerate([44, 0, -44]):
     for k in range(2):
         i = 2500 + j * 20 + k * 10
         sprite(
@@ -182,32 +184,34 @@ for j, y in enumerate([52, 0, -52]):
             75,
             "Chat_bg_input_xinxi",
             444 - k * 4,
-            42 - k * 4,
+            38 - k * 4,
             30 + k,
             1,
         )
         if k == 0:
             put(i + 2, 116, "3f", 0.54, 0.46, 0.61)
-sprite(2700, "Action", 144, -151, 74, "tongyong_btn_anniu02", 252, 56, 16, 1)
+sprite(2700, "Action", 134, -132, 74, "tongyong_btn_anniu02", 252, 56, 16, 1)
 for k in range(2):
     sprite(
         2710 + 10 * k,
         "Digest" + str(k),
         0,
-        26,
+        11,
         75,
         "Chat_bg_input_xinxi",
-        444 - k * 4,
-        204 - k * 4,
+        364 - k * 4,
+        140 - k * 4,
         30 + k,
         1,
     )
 put(2712, 116, "3f", 0.54, 0.46, 0.61)
-label(2730, "Host", 0, 125, 480, 26, "")
-label(2740, "Error", 0, 93, 480, 26, "")
-sprite(2600, "Box", -173, -52, 74, "common_x_toggle_02", 32, 32, 40)
-sprite(2610, "Tick", -173, -52, 74, "common_x_toggle_01", 28, 21, 42)
-move(1246, 144, 0)
+for j in range(4):
+    label(2800 + j * 10, f"Hex{j}", 0, 53 - j * 28, 350, 28, "", interactive=False)
+label(2730, "Host", 0, 109, 480, 26, "", interactive=False)
+label(2740, "Error", 0, 80, 480, 26, "", interactive=False)
+sprite(2600, "Box", -168, -44, 74, "common_x_toggle_02", 32, 32, 40)
+sprite(2610, "Tick", -168, -44, 74, "common_x_toggle_01", 28, 21, 42)
+move(1246, 134, 0)
 for i in [
     1036,
     1037,

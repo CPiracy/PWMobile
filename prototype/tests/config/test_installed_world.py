@@ -2,7 +2,10 @@
 
 import json
 import socket
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
 
 from pwm.config.documents import ConfigFiles
 
@@ -66,7 +69,7 @@ def probe(installed_world, paths):
         installed_world: Launch the installed pwm command and return listening URLs.
         paths: TOML files passed to the command in this order.
     """
-    with installed_world(paths, cdn=True) as (cdn, api, game):
+    with installed_world(paths, listeners=3) as (cdn, api, game):
         assert cdn.startswith("http://localhost:") and api.startswith("http://localhost:")
         assert game.startswith("tcp://127.0.0.1:")
         with urlopen(f"{api}/bootstrap", timeout=5) as response:
@@ -119,3 +122,29 @@ def test_installed_world_after_edits(tmp_path, installed_world):
     assert ConfigFiles.load(reversed(paths)).model == files.model
     probe(installed_world, reversed(paths))
     assert (world / "second.db").stat().st_size > 0
+
+
+def test_first_registration_is_scoped_to_one_installed_command(tmp_path, installed_world):
+    """Start a new API-only world and reopen it with registration closed.
+
+    Args:
+        tmp_path: Isolated directory containing the TOML file and database.
+        installed_world: Launch the installed command with a temporary override.
+    """
+    config = tmp_path / "local.toml"
+    original = b'[server]\ndatabase="data.db"\napi_port=0\nallow_registration=false\n'
+    config.write_bytes(original)
+    account = json.dumps({"account_id": "explorer", "password": "winter-at-the-harbor"}).encode()
+    headers = {"Content-Type": "application/json"}
+    with installed_world([config], listeners=1, options=["--allow-registration"]) as (api,):
+        with urlopen(Request(f"{api}/accounts", account, headers), timeout=5) as response:
+            assert response.status == 201
+    assert config.read_bytes() == original
+    with installed_world([config], listeners=1) as (api,):
+        with urlopen(f"{api}/bootstrap", timeout=5) as response:
+            assert json.load(response)["world"] == "lab"
+        with pytest.raises(HTTPError) as failure:
+            urlopen(Request(f"{api}/accounts", account, headers), timeout=5)
+        with failure.value as response:
+            assert response.code == 404
+    assert config.read_bytes() == original

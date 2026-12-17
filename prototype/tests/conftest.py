@@ -13,7 +13,7 @@ import pytest
 
 @pytest.fixture
 def installed_world(tmp_path):
-    """Provide an isolated launcher for a world exposing API and game ports.
+    """Provide an isolated launcher for worlds with one or more listeners.
 
     Args:
         tmp_path: Working directory for the installed command and test inputs.
@@ -23,12 +23,13 @@ def installed_world(tmp_path):
     """
 
     @contextmanager
-    def launch(paths, *, cdn=False, **inputs):
+    def launch(paths, *, listeners=2, options=(), **inputs):
         """Read the listener addresses and stop the process even if a probe fails.
 
         Args:
             paths: Documents inside the test directory in CLI order.
-            cdn: Expect a resource listener before the other two addresses.
+            listeners: Number of expected API, game and resource addresses.
+            options: Additional command-line settings for this invocation.
             **inputs: Disposable input paths for this child only.
 
         Yields:
@@ -38,6 +39,7 @@ def installed_world(tmp_path):
         command = [executable]
         for path in paths:
             command.extend(["--config", path.relative_to(tmp_path)])
+        command.extend(options)
         env = os.environ.copy()
         for name in ("PWM_LAB_ACCESS_KEY", "PWM_CLIENT_CA_FILE", "PWM_CLIENT_FACTORS_FILE", "PYTHONPATH"):
             env.pop(name, None)
@@ -46,11 +48,14 @@ def installed_world(tmp_path):
             ready = Queue()
 
             def read_addresses():
-                """Report early EOF as a missing listener without blocking the test."""
-                ready.put([process.stdout.readline().strip() for _ in range(3 if cdn else 2)])
+                """Read until EOF because the Windows launcher can exit before the server."""
+                ready.put([process.stdout.readline().strip() for _ in range(listeners)])
+                for _ in process.stdout:
+                    pass
 
+            reader = Thread(target=read_addresses, daemon=True)
+            reader.start()
             try:
-                Thread(target=read_addresses, daemon=True).start()
                 try:
                     addresses = ready.get(timeout=30)
                 except Empty:
@@ -63,5 +68,7 @@ def installed_world(tmp_path):
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     process.kill()
+                reader.join(timeout=5)
+                assert not reader.is_alive(), "The installed server did not close its output"
 
     return launch

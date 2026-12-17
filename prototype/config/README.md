@@ -147,13 +147,14 @@ option enables a mailbox for configured festivals. The attachment keeps
 the item's binding. The same request ID returns the recorded response
 without sending another letter.
 
-`delivery.craft` applies to recipes, their byproducts and ordinary Combine
+`delivery.craft` applies to gathering, recipes, their byproducts and ordinary Combine
 operations. It accepts the same three options and defaults to `bag`. With
 `bag_or_mail` each complete output goes to the bag if it fits. The server
 can put the main product in the bag and send the bonus by mail. A mail
 write failure rolls back the materials and both outputs. A grant that
 cannot fit even in an empty bag is refused. Combine keeps the binding
-inherited from its ingredients. Gathering still requires bag space.
+inherited from its ingredients. Collect mailed resources before using them
+as ingredients.
 
 Use `delivery.purchase` for direct NPC purchases, both limited shops,
 daily exchanges, Mall and Token Shop items. The default is `bag`.

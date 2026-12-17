@@ -294,10 +294,11 @@ def advance_craft_rank(database, role, profile, skill, starting_silver):
     return level, contribution, silver
 
 
-def gather_once(database, role_id, bag, source, instance, now):
+def gather_once(database, role_id, bag, source, instance, now, *, grant=add_items):
+    """Deliver a resource and deplete its source in the caller's transaction."""
     if not source_available(database, source, instance, now):
         return None
-    slots = add_items(database, role_id, bag, source.item_id, source.quantity)
+    slots = grant(database, role_id, bag, source.item_id, source.quantity)
     if slots is None:
         return None
     ready_at = None if source.respawn_seconds is None else now + source.respawn_seconds

@@ -5860,13 +5860,19 @@ class GameHandler(BaseRequestHandler):
                 )
                 if vigor < cost or levels[skill] < requirement:
                     return
+                grant = self.item_delivery("craft", "Gathering" if gather else "Craft")
                 if gather:
                     slots = gather_once(
-                        database, self.role_id, self.server.bag, source, self.scene.instance, self.server.world.clock()
+                        database,
+                        self.role_id,
+                        self.server.bag,
+                        source,
+                        self.scene.instance,
+                        self.server.world.clock(),
+                        grant=grant,
                     )
                     gathered += 1
                 else:
-                    grant = self.item_delivery("craft", "Craft")
                     slots = make_recipe(database, self.role_id, self.server.bag, recipe, grant=grant)
                     made += 1
                 if slots is None:
@@ -5881,7 +5887,8 @@ class GameHandler(BaseRequestHandler):
                 quantity=operation.quantity,
                 vigor=vigor - cost,
             )
-            self.publish_bag_slots(slots)
+            if slots:
+                self.publish_bag_slots(slots)
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: vigor - cost}))
             self.reply(
                 LIFE_SKILL_COUNT,
@@ -5891,7 +5898,7 @@ class GameHandler(BaseRequestHandler):
             )
             if gather:
                 self.server.broadcast_gather_removed(self.scene, source)
-            elif grant.letters:
+            if grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
 
     def item_delivery(self, action, source):

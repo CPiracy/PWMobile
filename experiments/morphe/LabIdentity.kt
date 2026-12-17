@@ -57,9 +57,13 @@ val labIdentity = patch(
                 }
                 for (provider in xml.elements("provider")) {
                     val authority = provider.attribute("android:authorities") ?: continue
-                    if (authority.startsWith("$original.")) {
-                        provider.setAttribute("android:authorities", result + authority.removePrefix(original))
+                    val updated = when {
+                        authority.startsWith("$original.") -> result + authority.removePrefix(original)
+                        authority == "com.facebook.app.FacebookContentProvider435293627219396" ->
+                            "$result.FacebookContentProvider"
+                        else -> continue
                     }
+                    provider.setAttribute("android:authorities", updated)
                 }
             }
             xml.root.setAttribute("package", result)

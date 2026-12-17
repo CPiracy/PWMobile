@@ -89,3 +89,16 @@ A: android:icon(0x01010002)=@0x7f0800a1"""
         ):
             with self.subTest(report=report), self.assertRaisesRegex(ValueError, "manifest"):
                 verify_manifest(original, report, "test.owner", TARGET)
+
+    def test_global_provider(self):
+        """Require the conflicting authority to move without changing the provider class."""
+        authority = "com.facebook.app.FacebookContentProvider435293627219396"
+        original = (
+            'A: android:name(0x01010003)="com.facebook.FacebookContentProvider"\n'
+            f'A: android:authorities(0x01010018)="{authority}"'
+        )
+        patched = original.replace(authority, "local.pwrd.pwm.FacebookContentProvider")
+        verify_manifest(original, patched, "com.pwrd.pwm", "local.pwrd.pwm")
+        for bad in (original, patched.replace("com.facebook.", "local.pwrd.pwm.")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "manifest"):
+                verify_manifest(original, bad, "com.pwrd.pwm", "local.pwrd.pwm")

@@ -37,6 +37,10 @@ def verify_manifest(original, patched, source_id, target_id):
             or ("android:name(" in line and f'"{source_id}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"' in line)
         ):
             line = line.replace(f'"{source_id}.', f'"{target_id}.').replace(f'"{source_id}"', f'"{target_id}"')
+        if "android:authorities(" in line:
+            line = line.replace(
+                "com.facebook.app.FacebookContentProvider435293627219396", f"{target_id}.FacebookContentProvider"
+            )
         expected.append(line)
 
     def without_icon(lines):
@@ -54,7 +58,7 @@ def verify_manifest(original, patched, source_id, target_id):
         raise ValueError("Unexpected manifest change")
 
 
-def verify(aapt, source, output, expected_package):
+def verify(aapt, source, output, expected_package, patch=None):
     """Check that the only new resource is the launcher icon.
 
     Args:
@@ -62,12 +66,19 @@ def verify(aapt, source, output, expected_package):
         source: Original APK.
         output: Test-signed copy.
         expected_package: Application ID required by the exercise.
+        patch: Optional expansion file whose assets must be in the resulting APK.
 
     Raises:
         ValueError: Unexpected files, version, permissions, icon or labels.
     """
     before, after = content(source), content(output)
     icon = "res/drawable/pwm_lab_icon.xml"
+    if patch is not None:
+        assets = content(patch)
+        assets.pop("unity_obb_guid", None)
+        if len(assets) != 32881 or before.keys() & assets.keys() or any(not k.startswith("assets/") for k in assets):
+            raise ValueError("Unexpected patch contents")
+        before.update(assets)
     changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
     if changed != {"AndroidManifest.xml", "resources.arsc", icon} or icon in before or icon not in after:
         raise ValueError(f"Unexpected changes: {sorted(changed)}")

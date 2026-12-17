@@ -1,6 +1,7 @@
-"""Exercise battle aggregation on a standard Session without the SQLite adapter."""
+"""Exercise battle aggregation on a standard Session and offline SQLite."""
 
-from sqlite3 import IntegrityError
+from contextlib import closing
+from sqlite3 import IntegrityError, connect
 from types import SimpleNamespace
 
 import pytest
@@ -8,8 +9,33 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from pwm.db import standings as store
-from pwm.db.query import run_ddl
+from pwm.db.query import run_ddl, table_exists, table_names
 from pwm.game import global_battle_standings as standings
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_optional_rankings(offline):
+    """Read standings without installing absent tables in an older world.
+
+    Args:
+        offline: Use an existing SQLite connection instead of a world session.
+    """
+    season = SimpleNamespace(starts_at=99, ends_at=200)
+    source = closing(connect(":memory:")) if offline else Session(create_engine("sqlite://"))
+    with source as database:
+        assert standings.season_armies(database, [season], 120) == {}
+        assert standings.guilds_between(database, 99, 120) == {}
+        assert standings.guild_league_history(database, season, 120) == []
+        assert not table_names(database)
+
+        run_ddl(database, store.SCHEMA)
+        assert table_exists(database, store.BattleResult)
+        assert not table_exists(database, store.BattleGuilds)
+        assert store.record(database, (147, 1, 100), (1, 2, 1), None)
+        assert list(store.modes(database, 99, 120))[0][0] == 147
+        assert standings.guilds_between(database, 99, 120) == {}
+        assert standings.guild_league_history(database, season, 120) == []
+        assert table_names(database) == {store.BattleResult.__tablename__}
 
 
 def test_replay_rank_and_rollback():

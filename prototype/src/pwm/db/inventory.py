@@ -259,7 +259,8 @@ def start_cooldown(database, role_id, cooldown_id, now_ms, duration):
 
 
 def stored_elsewhere(database, guid, *, excluding=None):
-    """Avoid restoring a second copy of a transferred item in any enabled storage."""
+    """Check for a duplicate stack outside the source model or legacy table name."""
+    excluding = getattr(excluding, "__tablename__", excluding)
     locations = {
         "global_bag",
         "global_equipment",

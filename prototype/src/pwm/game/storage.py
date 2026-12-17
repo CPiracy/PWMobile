@@ -161,7 +161,7 @@ def _initialize_combat(server, database):
         ensure_tables(database, flight.Appearance)
     if server.has_practice_tames:
         tames.initialize(database)
-    server.has_flight_table = table_exists(database, flight.Flight.__tablename__)
+    server.has_flight_table = table_exists(database, flight.Flight)
 
 
 def _initialize_backpack(server, database):
@@ -350,7 +350,7 @@ def _initialize_companions(server, database):
             global_fate_presets.create_slot_schema(database)
             if server.fate_charms.slot_companions:
                 ensure_tables(database, fate.Companion)
-    if server.fate_charms is not None or table_exists(database, fate.Upgrade.__tablename__):
+    if server.fate_charms is not None or table_exists(database, fate.Upgrade):
         global_fate_presets.create_upgrade_schema(database)
     if server.card_formation is not None:
         global_card_formation.initialize(

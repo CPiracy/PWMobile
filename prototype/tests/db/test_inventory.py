@@ -60,6 +60,8 @@ def test_reserved_guid_survives_empty_bag_and_legacy_knapsack(tmp_path):
         connection.exec_driver_sql("INSERT INTO global_kitbag VALUES(31, 1, 0, 7, 0, 1)")
         assert stored_elsewhere(db, 31)
         assert not stored_elsewhere(db, 31, excluding="global_kitbag")
+        assert not stored_elsewhere(db, 31, excluding=KitbagStack)
+        assert stored_elsewhere(db, 31, excluding=BagStack)
         assert list(reserve_bag_guids(db, 1)) == [32]
     with Session(engine) as db, db.begin():
         assert list(reserve_bag_guids(db, 2)) == [33, 34]

@@ -381,7 +381,7 @@ def _move_stack(database, source, destination, guid, capacity, *, eligible):
     if not eligible(stack):
         return None
 
-    if stored_elsewhere(database, guid, excluding=source[0].__tablename__):
+    if stored_elsewhere(database, guid, excluding=source[0]):
         return None
 
     destination_slot = depot.free_slot(database, *destination, capacity)

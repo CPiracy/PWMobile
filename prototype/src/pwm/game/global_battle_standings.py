@@ -1,7 +1,6 @@
 """Record practice battle results and report competition standings."""
 
 from pwm.db import standings as store
-from pwm.db.query import table_exists
 from pwm.db.standings import GUILD_SCHEMA as GUILD_SCHEMA
 from pwm.db.standings import SCHEMA as SCHEMA
 from pwm.game.local_round import active_season
@@ -53,8 +52,6 @@ def leaders(database, *, scene_class, seasons=None, at=None):
 
 def season_armies(database, seasons, at):
     """Report each active mode separately, without creating tables on a read."""
-    if not table_exists(database, store.BattleResult.__tablename__):
-        return {}
     season = active_season(seasons, at)
     if season is None:
         return {}
@@ -70,8 +67,6 @@ def season_guilds(database, seasons, at):
 
 def guilds_between(database, start, at):
     """Rank recorded guilds by scene between two inclusive start times."""
-    if not table_exists(database, store.BattleGuilds.__tablename__):
-        return {}
     boards = {}
     for row in store.rankings(database, start, at):
         entry = dict(row)

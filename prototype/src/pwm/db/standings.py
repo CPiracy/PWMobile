@@ -6,7 +6,7 @@ from sqlalchemy import CheckConstraint, ForeignKeyConstraint, case, func, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, named
+from pwm.db.query import change_one, create_table, execute, named, table_exists
 
 
 class BattleResult(Base):
@@ -83,7 +83,9 @@ def record(database, key, result, guilds):
 
 
 def modes(database, start, end):
-    """List modes with a completed match in the inclusive season interval."""
+    """List completed match modes, including an empty result before the first installation."""
+    if not table_exists(database, BattleResult):
+        return ()
     result = BattleResult
     return execute(
         database,
@@ -97,6 +99,8 @@ def rankings(database, start, end, *, scene_class=None):
     matches = select(result.scene_class, result.first_army, result.second_army, result.winner)
     guilds = scene_class is None
     if guilds:
+        if not table_exists(database, BattleGuilds):
+            return ()
         matches = matches.add_columns(BattleGuilds.first_guild, BattleGuilds.second_guild).join_from(
             result, BattleGuilds
         )
@@ -130,7 +134,9 @@ def rankings(database, start, end, *, scene_class=None):
 
 
 def guild_history(database, scene, season, at):
-    """Return guild results before the season boundary, newest first."""
+    """Return guild results newest first, or no rows for an army-only world."""
+    if not table_exists(database, BattleGuilds):
+        return ()
     result, guilds = BattleResult, BattleGuilds
     winner = case(
         (result.winner == result.first_army, guilds.first_guild),

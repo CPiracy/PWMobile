@@ -4,9 +4,9 @@ from datetime import UTC, datetime, timedelta
 from zlib import crc32
 
 from pwm.db import guild as guild_store
-from pwm.db.query import table_exists
 from pwm.game import global_battle_standings as standings
 from pwm.game import local_guild
+from pwm.game.global_battle_standings import guild_league_history as guild_weeks
 from pwm.game.local_round import active_season
 from pwm.protocol.catalog import command_type, single_values
 from pwm.protocol.global_wire import GAME_CONFIG
@@ -145,13 +145,6 @@ def history_packet(database, seasons, season, now, guild, message):
     checksum = crc32(data) & 0x7FFFFFFF
     trailer = packet(f5=checksum) if battles else packet(f4=checksum)
     return reply, data + trailer.SerializeToString()
-
-
-def guild_weeks(database, season, at):
-    """Read match weeks only when the persisted guild table exists."""
-    if not table_exists(database, "global_battle_guilds"):
-        return ()
-    return standings.guild_league_history(database, season, at)
 
 
 def guild_matches(week, guild_id):

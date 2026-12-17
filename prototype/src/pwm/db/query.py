@@ -51,7 +51,8 @@ def table_columns(database, name):
 
 
 def table_exists(database, name):
-    """Check optional data stores on the current connection."""
+    """Check for a mapped model or a legacy table name on this connection."""
+    name = getattr(name, "__tablename__", name)
     return execute(database, _TABLES.where(_SCHEMA.c.name == name)).fetchone() is not None
 
 

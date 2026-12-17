@@ -311,6 +311,8 @@ files.save()
 ```
 
 Saving keeps comments, unchanged values and the original file boundaries.
+Relative document paths are anchored when you load or create the file.
+Changing the working directory later leaves the save location intact.
 Reorder, add or delete rows in an existing `rewards` or `items` list.
 Keep the original objects for retained rows. Make a separate object for
 each new draw, even when two draws use the same item. The editor keeps

@@ -144,6 +144,8 @@ def test_relay_directory_remains_relative_to_original_working_directory(tmp_path
     ]
     output = target / "settings.toml"
     convert_legacy(output, flags, inline=["bigworld_chat"])
+    loaded = ConfigFiles.load([output.relative_to(tmp_path)])
     monkeypatch.chdir(source)
     values = resolve_scenario(ConfigFiles.load([output]))
+    assert resolve_scenario(loaded) == values
     assert Path(values["game_bigworld_chat"]["relay_directory"]) == tmp_path / "peers"

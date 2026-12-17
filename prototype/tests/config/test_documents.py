@@ -566,3 +566,43 @@ def test_invalid_loot_roll_count(rolls):
     """Match the bounds of the existing victory drop pool."""
     with pytest.raises(ValueError, match="rolls"):
         Settings(loot={1: {"rolls": rolls, "items": [{"id": 4, "quantity": 1}]}})
+
+
+@pytest.mark.parametrize("create", [False, True])
+def test_save_keeps_the_original_directory(tmp_path, monkeypatch, create):
+    """Update the source even when another directory holds an identical document.
+
+    Args:
+        tmp_path: Isolated parent of both settings directories.
+        monkeypatch: Restore the original process directory after the edit.
+        create: Obtain the document from a new model or an existing file.
+    """
+    monkeypatch.chdir(tmp_path)
+    source = Path("settings.toml")
+    if create:
+        settings = Settings.model_validate({"server": {"api_port": 8060}})
+        files = ConfigFiles.create(source, settings)
+    else:
+        files = ConfigFiles.load([write(source, "server.api_port = 8060  # API\r\n")])
+    raw = source.read_bytes()
+    other = tmp_path / "copy"
+    other.mkdir()
+    (other / source).write_bytes(raw)
+    monkeypatch.chdir(other)
+    files.model.server.api_port = 8443
+    files.save()
+    assert (tmp_path / source).read_bytes() == raw.replace(b"8060", b"8443")
+    assert (other / source).read_bytes() == raw
+
+
+def test_repeated_relative_and_absolute_file(tmp_path, monkeypatch):
+    """Reject duplicate input names even for a document containing only comments.
+
+    Args:
+        tmp_path: Directory for the single input file.
+        monkeypatch: Enter the document directory during the test.
+    """
+    monkeypatch.chdir(tmp_path)
+    source = write(Path("notes.toml"), "# Reserved for world settings\n")
+    with pytest.raises(ValueError, match="Duplicate configuration file"):
+        ConfigFiles.load([source, tmp_path / source])

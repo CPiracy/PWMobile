@@ -442,6 +442,9 @@ class ConfigFiles:
     def load(cls, paths: Iterable[Path]):
         """Read one or more files, independent of names and order.
 
+        Bind relative paths on opening so later edits and profile lookups keep
+        using the same documents even if the caller changes directories.
+
         Args:
             paths: Configuration files.
 
@@ -452,7 +455,8 @@ class ConfigFiles:
             ValueError: For repeated files, invalid TOML, overlapping keys or invalid settings.
         """
         sources = {}
-        for file in map(Path, paths):
+        for path in paths:
+            file = Path(path).absolute()
             if file in sources:
                 raise ValueError(f"{file.name}: Duplicate configuration file: {file}")
             sources[file] = file.read_bytes()
@@ -474,6 +478,7 @@ class ConfigFiles:
         if labels and any("\n" in label or "\r" in label for label in labels.values()):
             raise ValueError("Comments must be a single line")
         raw = _document(data, labels or {}).as_string().encode()
+        path = path.absolute()
         files = cls({path: raw})
         if files.model != model:
             raise ValueError("Generated TOML did not reproduce the settings")

@@ -22,6 +22,63 @@ from pwm.game.global_token_shop import parse_token_shop
 from pwm.game.lab_test_recharges import parse_test_recharges
 
 
+@pytest.mark.parametrize("percent", [0, 1, 29, 99])
+def test_stall_commission_matches_market(percent):
+    """Match the original integer rate and keep the independent listing tax unchanged.
+
+    Args:
+        percent: Whole percent of proceeds withheld from the seller.
+    """
+    bag = BagProfile(4, {9: BagItem(99, False)})
+    profile = TRADE["market"] | {"listing_tax": 100, "deal_tax": percent}
+    legacy = parse_market_lab(Profiles(market=profile).market.model_dump(exclude_none=True), bag)
+    del profile["deal_tax"]
+    rate = Settings(economy={"stall_commission": percent / 100}).economy.stall_commission
+    assert parse_market_lab(profile, bag, stall_commission=rate) == legacy
+    assert legacy.catalog.deal_tax == percent
+
+
+@pytest.mark.parametrize("value", ["-0.01", "0.001", "0.29000000000001", "1.0", "1.01", "true"])
+def test_invalid_stall_commission(tmp_path, value):
+    """Report the actual source even if the market and rate are in other files.
+
+    Args:
+        tmp_path: Temporary document directory.
+        value: Invalid TOML literal for the fraction.
+    """
+    fee = tmp_path / "custom.toml"
+    fee.write_text(f"economy.stall_commission = {value}\n")
+    world = tmp_path / "world.toml"
+    profile = TRADE["market"].copy()
+    del profile["deal_tax"]
+    ConfigFiles.create(world, Settings(economy={"silver_per_ingot": 5}, scenario={"profiles": {"market": profile}}))
+    for paths in ([fee, world], [world, fee]):
+        with pytest.raises(ValueError, match=r"custom\.toml.*economy\.stall_commission"):
+            ConfigFiles.load(paths)
+    with pytest.raises(ValueError, match="stall_commission"):
+        parse_market_lab(
+            profile, BagProfile(4, {9: BagItem(99, False)}), stall_commission=True if value == "true" else float(value)
+        )
+
+
+def test_invalid_inline_deal_tax(tmp_path):
+    """Reject a full seller deduction at the original scenario key.
+
+    Args:
+        tmp_path: Directory for independent profile and charge files.
+    """
+    profile = TRADE["market"].copy()
+    del profile["deal_tax"]
+    world = tmp_path / "profile.toml"
+    ConfigFiles.create(world, Settings(scenario={"profiles": {"market": profile}}))
+    fee = tmp_path / "rates.toml"
+    fee.write_text("scenario.profiles.market.deal_tax = 100\n")
+    with pytest.raises(ValueError, match=r"rates\.toml.*scenario\.profiles\.market\.deal_tax"):
+        ConfigFiles.load([world, fee])
+    with pytest.raises(ValueError):
+        parse_market_lab(profile | {"deal_tax": 100}, BagProfile(4, {9: BagItem(99, False)}))
+
+
 @pytest.mark.parametrize("key", TRADE)
 def test_unknown_trade_field(key):
     """Reject typos rather than forwarding unrecognized options to the world."""

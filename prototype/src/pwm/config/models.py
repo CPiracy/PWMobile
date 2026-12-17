@@ -19,6 +19,7 @@ from pydantic import (
 
 from pwm.config.base import Model, Name
 from pwm.config.scenario import Scenario
+from pwm.config.trade import stall_percent
 
 
 def _numeric_key(value):
@@ -202,6 +203,14 @@ class Economy(Model):
     auction_commission: Probability | None = None
     stall_commission: Probability | None = None
     delivery: dict[Literal["purchase", "craft", "auction", "reward", "event"], Delivery] = Field(default_factory=dict)
+
+    @field_validator("stall_commission")
+    @classmethod
+    def validate_stall_precision(cls, fraction):
+        """Keep the original fraction after checking it against the market percentage."""
+        if fraction is not None:
+            stall_percent(fraction)
+        return fraction
 
     @field_validator("auction_commission")
     @classmethod

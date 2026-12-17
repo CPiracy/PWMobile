@@ -1,5 +1,6 @@
 """Typed trade and milestone inputs, before item resolution and world checks."""
 
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import Field, NonNegativeInt, PositiveInt
@@ -172,6 +173,25 @@ class Exchange(Model):
     day_start_hour_utc: Hour | None = None
 
 
+def stall_percent(fraction):
+    """Convert the stall commission without rounding a fractional percentage.
+
+    Args:
+        fraction: Share of a sale retained by the stall.
+
+    Returns:
+        The whole percentage used by the market.
+
+    Raises:
+        ValueError: The rate cannot be represented or leaves the seller nothing.
+    """
+    if type(fraction) in (float, int) and 0 <= fraction < 1:
+        percent = Decimal(str(fraction)) * 100
+        if percent == int(percent):
+            return int(percent)
+    raise ValueError("economy.stall_commission must represent a whole percent below 100%")
+
+
 class MarketItem(Model):
     """Player stall price and capacity limits."""
 
@@ -191,7 +211,7 @@ class Market(Vendor):
     items: dict[IdKey, MarketItem]
     slots: Id
     listing_tax: Count
-    deal_tax: Count | None = None
+    deal_tax: Annotated[Count, Field(lt=100)] | None = None
     approval_delay_seconds: NonNegativeInt | None = None
     resale_cooldown_seconds: NonNegativeInt | None = None
 

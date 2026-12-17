@@ -28,19 +28,20 @@ def labels():
 class Launcher:
     """Observe and drive the visible activity of an isolated lesson, without reading app storage."""
 
-    def __init__(self, adb):
+    def __init__(self, adb, profile="PwmApi278"):
         """Check the target before making any change.
 
         Args:
             adb: ADB command prefix for the isolated emulator.
+            profile: Expected single-device or twin exercise profile.
 
         Raises:
             RuntimeError: Profile isolation checks failed.
         """
-        check_avd(adb)
+        check_avd(adb, profile)
         self.adb = adb
         self.labels = labels()
-        self.connected = False
+        self.connected = []
 
     def command(self, *args):
         """Invoke a fixed ADB command without emitting its output.
@@ -57,33 +58,42 @@ class Launcher:
         return subprocess.check_output([*self.adb, *args], encoding="utf-8", timeout=25)
 
     def route(self, enabled):
-        """Change only this lesson's own reverse mapping.
+        """Change only this lesson's HTTPS and game mappings.
 
         Args:
             enabled: True to forward the test port, False to close it.
         """
-        if self.connected != enabled:
-            args = ["--no-rebind", PORT, PORT] if enabled else ["--remove", PORT]
-            self.command("reverse", *args)
-            self.connected = enabled
+        if enabled:
+            for endpoint in (PORT, "tcp:19546"):
+                if endpoint not in self.connected:
+                    self.command("reverse", "--no-rebind", endpoint, endpoint)
+                    self.connected.append(endpoint)
+        else:
+            while self.connected:
+                self.command("reverse", "--remove", self.connected[-1])
+                self.connected.pop()
 
-    def launch(self):
-        """Stop the lesson process and start its launcher intent.
+    def launch(self, *, cold=True):
+        """Open the launcher component, optionally stopping the previous process.
+
+        Args:
+            cold: Require a cold restart. Otherwise bring the current task to the foreground.
 
         Raises:
             RuntimeError: The original process did not stop.
         """
-        self.command("shell", "am", "force-stop", PACKAGE)
-        if PACKAGE in self.command("shell", "ps", "-A", "-o", "NAME").splitlines():
-            raise RuntimeError("Process still present")
+        if cold:
+            self.command("shell", "am", "force-stop", PACKAGE)
+            if PACKAGE in self.command("shell", "ps", "-A", "-o", "NAME").splitlines():
+                raise RuntimeError("Process still present")
         intent = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"]
         component = PACKAGE + "/lab.pwm.dialog.Lab"
         selected = self.command("shell", "cmd", "package", "resolve-activity", "--brief", *intent, "-p", PACKAGE)
         if component not in selected.splitlines():
             raise RuntimeError("Unexpected launcher")
-        result = self.command("shell", "am", "start", "-W", *intent, "-n", component)
-        if "Status: ok" not in result or "LaunchState: COLD" not in result:
-            raise RuntimeError("Expected cold launcher start")
+        result = self.command("shell", "am", "start", "-W", *intent, "-f", "0x10200000", "-n", component)
+        if "Status: ok" not in result or ("LaunchState: COLD" in result) != cold:
+            raise RuntimeError("Unexpected launch state")
 
     def find(self, key, *, tap=False):
         """Check a localized label and optionally press its visible control.
@@ -106,9 +116,14 @@ class Launcher:
             nodes = [node.attrib for node in tree.iter("node") if node.get("package") == PACKAGE]
             if any(item["class"] == "android.widget.EditText" for item in nodes):
                 raise RuntimeError("Unexpected text input")
+            count = sum(item["text"].casefold() in self.labels["play"] for item in nodes)
+            if count > 1:
+                raise RuntimeError("Multiple Play controls")
             for item in nodes:
                 if item["text"].casefold() not in self.labels[key]:
                     continue
+                if key in {"ready", "remember_lesson"} and count:
+                    raise RuntimeError("Unexpected Play control")
                 if not tap:
                     return
                 if item["clickable"] == "true" and item["enabled"] == "true":
@@ -174,9 +189,10 @@ class Launcher:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
+    parser.add_argument("--profile", default="PwmApi278", choices=("PwmApi278", "PwmApi278A"))
     parser.add_argument("--phase", required=True, choices=["wrong-root", "plain", "totp", "prepare", "revoked"])
     args = parser.parse_args()
-    launcher = Launcher([args.adb, "-P", "5193", "-s", "emulator-5756"])
+    launcher = Launcher([args.adb, "-P", "5193", "-s", "emulator-5756"], args.profile)
     try:
         launcher.exercise(args.phase)
     finally:

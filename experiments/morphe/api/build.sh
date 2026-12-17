@@ -27,15 +27,18 @@ openssl x509 -in "$ca" -out res/raw/lesson_ca.pem
 openssl x509 -in res/raw/lesson_ca.pem -noout -ext basicConstraints | grep -q 'CA:TRUE'
 openssl verify -CAfile res/raw/lesson_ca.pem res/raw/lesson_ca.pem
 cp "$src/lesson.xml" res/xml/
+bash "$src/../messages/build.sh" "$work/messages"
+messages="$work/messages/lesson-messages.jar"
+runtime="$work/messages/protobuf-javalite-3.25.5.jar"
 bash "$src/../build.sh" "$work/control" > "$out/build.log" 2>&1
 "$tools/aapt2" compile --dir "$src/../dialog/res" -o strings.zip
 cp -r "$src/res/." res/
 "$tools/aapt2" compile --dir res -o network.zip
 "$tools/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" --java gen \
     --version-name 1.0 --version-code 1 -o original.apk strings.zip network.zip
-javac --release 17 -encoding UTF-8 -classpath "$api" -d classes "$src"/*.java \
+javac --release 17 -encoding UTF-8 -classpath "$api:$messages:$runtime" -d classes "$src"/*.java \
     "$src/../dialog/Lab.java" "$src/../dialog/Intro.java" gen/lab/pwm/dialog/R.java
-"$tools/d8" --min-api 34 --lib "$api" --output . classes/lab/pwm/dialog/*.class
+"$tools/d8" --min-api 34 --lib "$api" --output . classes/lab/pwm/dialog/*.class "$messages" "$runtime"
 jar uf original.apk classes.dex
 java -jar "$desktop" patch --unsigned -p control/identity.mpp -o lesson.apk original.apk > "$out/patch.log" 2>&1
 grep -F 'Applied: Lab identity' "$out/patch.log"

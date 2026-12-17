@@ -8,11 +8,12 @@ PORT = "tcp:19545"
 PACKAGE = "lab.pwm.practice"
 
 
-def check_avd(adb):
+def check_avd(adb, profile="PwmApi278"):
     """Refuse devices outside the isolated lesson.
 
     Args:
         adb: Command prefix for the designated emulator.
+        profile: Exact name of the single or paired disposable profile.
 
     Raises:
         RuntimeError: Profile, routes or installed packages differ from the fixture.
@@ -30,7 +31,9 @@ def check_avd(adb):
         """
         return subprocess.check_output([*adb, *args], encoding="utf-8", timeout=20).strip()
 
-    if read("emu", "avd", "name").splitlines()[0] != "PwmApi278":
+    if profile not in {"PwmApi278", "PwmApi278A", "PwmApi278B"}:
+        raise RuntimeError("Unknown lab profile")
+    if read("emu", "avd", "name").splitlines()[0] != profile:
         raise RuntimeError("Wrong AVD")
     if read("shell", "getprop", "sys.boot_completed") != "1":
         raise RuntimeError("Boot incomplete")
@@ -46,12 +49,13 @@ def check_avd(adb):
             raise RuntimeError("Unexpected routes")
 
 
-def run(adb, mode, outage):
+def run(adb, mode, outage, profile="PwmApi278"):
     """Forward only the lab port and follow the instrumentation's two route signals.
 
     Args:
         adb: Command prefix for the designated emulator.
         mode: Server fixture, plain or totp, or wrong-root for TLS rejection.
+        profile: Exact profile expected on emulator-5756.
         outage: Disconnect the loopback route before renewal and then restore it.
 
     Raises:
@@ -61,7 +65,7 @@ def run(adb, mode, outage):
     """
     if mode == "wrong-root" and outage:
         raise ValueError("Offline renewal requires a trusted server")
-    check_avd(adb)
+    check_avd(adb, profile)
     connected = False
 
     def connect(enabled):
@@ -109,7 +113,8 @@ def run(adb, mode, outage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
+    parser.add_argument("--profile", default="PwmApi278", choices=("PwmApi278", "PwmApi278A"))
     parser.add_argument("--mode", required=True, choices=["plain", "totp", "wrong-root"])
     parser.add_argument("--outage", action="store_true")
     args = parser.parse_args()
-    run([args.adb, "-P", "5193", "-s", "emulator-5756"], args.mode, args.outage)
+    run([args.adb, "-P", "5193", "-s", "emulator-5756"], args.mode, args.outage, args.profile)

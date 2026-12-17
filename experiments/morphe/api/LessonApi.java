@@ -134,10 +134,10 @@ final class LessonApi {
         return true;
     }
 
-    void ticket() throws Exception {
+    String ticket() throws Exception {
         JSONObject reply = exchange("POST", "/session/ticket", null, true, 201);
         expires(reply);
-        text(reply, "ticket");
+        return text(reply, "ticket");
     }
 
     void logout() throws Exception {

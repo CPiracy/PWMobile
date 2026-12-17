@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.app.Application;
 import android.widget.CheckBox;
 import android.widget.TextView;
+import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.SSLException;
@@ -31,6 +32,8 @@ public final class ApiApp extends Application implements Lab.Entry {
         private final TextView message;
         private LessonApi api = new LessonApi();
         private String display = LessonApi.ADDRESS;
+        private LessonGame active;
+        private boolean busy;
 
         Flow(Lab activity) {
             lab = activity;
@@ -46,6 +49,7 @@ public final class ApiApp extends Application implements Lab.Entry {
                 default -> throw new AssertionError("Unexpected action");
             });
             lab.onBack = this::cancel;
+            lab.onFinish = this::leave;
         }
 
         void start() {
@@ -63,6 +67,7 @@ public final class ApiApp extends Application implements Lab.Entry {
 
         private void show(Lab.Screen screen, int error) {
             if (lab.isFinishing() || lab.isDestroyed()) return;
+            busy = false;
             message.setText(lesson);
             lab.host = screen == SERVER ? LessonApi.ADDRESS : display;
             lab.show(screen, error);
@@ -81,11 +86,13 @@ public final class ApiApp extends Application implements Lab.Entry {
             lab.runOnUiThread(() -> show(screen, error));
         }
 
-        private void offerPlay() {
+        private void offerPlay(int warning) {
             if (lab.isFinishing() || lab.isDestroyed()) return;
+            busy = false;
+            if (lab.current != null) lab.current.dismiss();
             message.setText(lesson);
             lab.current = new AlertDialog.Builder(lab)
-                    .setTitle(signed_in)
+                    .setTitle(warning == 0 ? signed_in : warning)
                     .setMessage(display)
                     .setPositiveButton(play, (dialog, id) -> submit(Action.PLAY))
                     .setNegativeButton(sign_out, (dialog, id) -> submit(Action.LOGOUT))
@@ -93,10 +100,41 @@ public final class ApiApp extends Application implements Lab.Entry {
                     .show();
         }
 
+        private void leave() {
+            LessonGame game = active;
+            active = null;
+            if (game != null) worker.execute(game::close);
+        }
+
+        private void playing(LessonGame game) {
+            if (lab.isFinishing() || lab.isDestroyed()) {
+                worker.execute(game::close);
+                return;
+            }
+            active = game;
+            show(DONE, 0);
+            new Thread(() -> {
+                try {
+                    game.awaitDisconnect();
+                } catch (IOException closed) {
+                    game.close();
+                }
+                lab.runOnUiThread(() -> {
+                    if (active == game) {
+                        leave();
+                        offerPlay(disconnected);
+                    }
+                });
+            }, "lesson-disconnect").start();
+        }
+
         private void submit(Action action) {
+            if (busy || lab.isFinishing() || lab.isDestroyed()) return;
+            busy = true;
+            if (action == Action.LOGOUT) leave();
             message.setText(waiting);
             boolean remember = lab.rememberSignIn;
-            Lab.Screen retry = action == Action.LOGOUT || action == Action.PLAY ? DONE : SERVER;
+            Lab.Screen retry = action == Action.LOGOUT ? DONE : SERVER;
             worker.execute(() -> {
                 try {
                     advance(action, remember);
@@ -145,8 +183,12 @@ public final class ApiApp extends Application implements Lab.Entry {
                 }
                 case CODE -> api.code(false);
                 case PLAY -> {
-                    api.ticket();
-                    post(DONE, 0);
+                    try {
+                        LessonGame game = LessonGame.enter(api.ticket());
+                        lab.runOnUiThread(() -> playing(game));
+                    } catch (IOException failure) {
+                        lab.runOnUiThread(() -> offerPlay(disconnected));
+                    }
                     return;
                 }
                 case LOGOUT -> {
@@ -158,7 +200,7 @@ public final class ApiApp extends Application implements Lab.Entry {
                 default -> throw new AssertionError("Unexpected action");
             }
             if (api.renewal() != null) saved.save(api.renewal());
-            lab.runOnUiThread(this::offerPlay);
+            lab.runOnUiThread(() -> offerPlay(0));
         }
     }
 }

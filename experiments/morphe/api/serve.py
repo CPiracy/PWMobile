@@ -41,7 +41,7 @@ def run(folder, mode):
             if mode == "totp":
                 world.clock = lambda: 59
             with GlobalGameServer(
-                world, 0, Scene(11, (206.42, 323.463, 201.0)), send_mask=b"local-lesson-only"
+                world, 19546, Scene(11, (206.42, 323.463, 201.0)), send_mask=b"local-lesson-only"
             ) as game:
                 world.game = game
                 listener = Thread(target=game.serve_forever, kwargs={"poll_interval": 0.1})

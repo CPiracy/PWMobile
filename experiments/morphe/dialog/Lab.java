@@ -28,6 +28,7 @@ public final class Lab extends Activity {
     }
 
     Runnable onBack;
+    Runnable onFinish;
     enum Screen { SERVER, TRUST, LOGIN, CODE, DONE }
     String host;
     static final String OLD = "71AC45EDF2C14FD026AB03A89D935FBB5E64BD0F56CAA06E1F7B1F7E5F4C9DAC";
@@ -258,6 +259,7 @@ public final class Lab extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (onFinish != null) onFinish.run();
         if (details != null) details.dismiss();
         if (current != null) current.dismiss();
         super.onDestroy();

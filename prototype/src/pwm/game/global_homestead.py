@@ -3,6 +3,12 @@
 from dataclasses import dataclass
 from math import floor, isfinite
 
+from pwm.db import homestead as store
+from pwm.db.homestead import HOME_SETTLEMENT_SCHEMA as HOME_SETTLEMENT_SCHEMA
+from pwm.db.homestead import PERSONAL_HOME_SCHEMA as PERSONAL_HOME_SCHEMA
+from pwm.db.homestead import free_home_settlement as free_home_settlement
+from pwm.db.homestead import personal_home as personal_home
+from pwm.db.homestead import personal_home_owner as personal_home_owner
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.local_campaign import CONTENT, load
 from pwm.game.local_rules import RuleError
@@ -44,20 +50,6 @@ PLOTS_PER_REGION = 20
 NO_HOME_GUID = 2**64 - 1
 MAP_REQUESTS = (REGION_HOME_COUNTS_REQUEST, REGION_CHANNELS_REQUEST, CHANNEL_MAP_REQUEST)
 MAX_HOME_STAT = 2**31 - 1
-PERSONAL_HOME_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_personal_homes (
-        home_guid INTEGER PRIMARY KEY AUTOINCREMENT,
-        character_id INTEGER NOT NULL UNIQUE REFERENCES global_roles (character_id) ON DELETE CASCADE
-    )
-"""
-HOME_SETTLEMENT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_home_settlements (
-        home_guid INTEGER PRIMARY KEY REFERENCES global_personal_homes (home_guid) ON DELETE CASCADE,
-        region INTEGER NOT NULL CHECK (region >= 0),
-        plot INTEGER NOT NULL CHECK (plot >= 0),
-        UNIQUE (region, plot)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -179,38 +171,6 @@ def requested_home_function(payload, *, decoded=None):
     return None
 
 
-def personal_home(database, role_id):
-    """Find the permanent home GUID for the selected role.
-
-    Args:
-        database: Open local world connection.
-        role_id: Character GUID.
-
-    Returns:
-        Assigned home GUID or None before assignment.
-    """
-    row = database.execute("SELECT home_guid FROM global_personal_homes WHERE character_id = ?", (role_id,)).fetchone()
-    return row[0] if row is not None else None
-
-
-def personal_home_owner(database, home_guid):
-    """Find the owner of the requested authored home.
-
-    Args:
-        database: Open local world connection.
-        home_guid: Unsigned client identifier for the home.
-
-    Returns:
-        Character ID of the owner or None for an unassigned home GUID.
-    """
-    if home_guid > 2**63 - 1:
-        return None
-    row = database.execute(
-        "SELECT character_id FROM global_personal_homes WHERE home_guid = ?", (home_guid,)
-    ).fetchone()
-    return row[0] if row is not None else None
-
-
 def can_visit_home(database, owner_id, role_id, now):
     """Check admission using the owner's authored plot permission.
 
@@ -248,12 +208,7 @@ def prepare_personal_home(database, role_id, *, eligible):
     """
     guid = personal_home(database, role_id)
     if guid is None and eligible:
-        database.execute(
-            """
-            INSERT INTO global_personal_homes (character_id) VALUES (?) ON CONFLICT (character_id) DO NOTHING
-        """,
-            (role_id,),
-        )
+        store.assign(database, role_id)
         guid = personal_home(database, role_id)
     return guid
 
@@ -564,20 +519,6 @@ def move_home_building(payload, home_guid, owner_id, campaign, grid_origin, *, d
     ).SerializeToString()
 
 
-def free_home_settlement(database, home_guid):
-    """Check whether an assigned personal home still has its free plot claim.
-
-    Args:
-        database: Open world connection.
-        home_guid: The current role's assigned home identifier.
-
-    Returns:
-        True when the assigned home has no settled plot.
-    """
-    occupied = database.execute("SELECT 1 FROM global_home_settlements WHERE home_guid = ?", (home_guid,)).fetchone()
-    return occupied is None
-
-
 def settle_home(database, role_id, payload, *, decoded=None):
     """Assign a free plot to the current role's already issued home.
 
@@ -599,15 +540,7 @@ def settle_home(database, role_id, payload, *, decoded=None):
     region, channel, plot, cost = (values[tag] for tag in range(1, 5))
     if not (region in range(REGION_COUNT) and channel == 0 and plot in range(PLOTS_PER_REGION) and cost == 0):
         return False
-    inserted = database.execute(
-        """
-        INSERT INTO global_home_settlements (home_guid, region, plot)
-        SELECT home_guid, ?, ? FROM global_personal_homes WHERE character_id = ?
-        ON CONFLICT DO NOTHING
-    """,
-        (region, plot, role_id),
-    )
-    return inserted.rowcount == 1
+    return store.settle(database, role_id, region, plot)
 
 
 def map_reply(message, payload, database=None, *, decoded=None):
@@ -625,9 +558,7 @@ def map_reply(message, payload, database=None, *, decoded=None):
     if message == REGION_HOME_COUNTS_REQUEST:
         if payload:
             return None
-        counts = {}
-        if database is not None:
-            counts = dict(database.execute("SELECT region, COUNT(*) FROM global_home_settlements GROUP BY region"))
+        counts = store.counts(database) if database is not None else {}
         regions = command_type(REGION_HOME_COUNTS)(f1=[counts.get(region, 0) for region in range(REGION_COUNT)])
         return REGION_HOME_COUNTS, regions.SerializeToString()
     values = single_values(message, payload, decoded=decoded)
@@ -641,16 +572,7 @@ def map_reply(message, payload, database=None, *, decoded=None):
         channel = command_type(CHANNEL_MAP)
         snapshot = channel(f1=region, f2=0, f6=NO_HOME_GUID).SerializeToString()
         if database is not None:
-            for plot, home_guid, profession, sex in database.execute(
-                """
-                SELECT s.plot, s.home_guid, r.profession, r.sex
-                FROM global_home_settlements AS s
-                JOIN global_personal_homes AS h USING (home_guid)
-                JOIN global_roles AS r USING (character_id)
-                WHERE s.region = ? ORDER BY s.plot
-            """,
-                (region,),
-            ):
+            for plot, home_guid, profession, sex in store.occupied(database, region):
                 snapshot += channel(
                     f3=[plot], f4=[home_guid], f5=[1], f7=[0], f8=[profession], f9=[sex], f10=[{}]
                 ).SerializeToString()

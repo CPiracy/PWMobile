@@ -1,20 +1,12 @@
 """Persist and announce the authored first floor of Abyssal Realm."""
 
-from sqlite3 import IntegrityError
-
+from pwm.db import floors
 from pwm.game.global_inventory import spend_material
 from pwm.protocol.catalog import command_type
 
 SYNC = 10606
 FIRST_LAYER = 1
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_abyssal_first_floors (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        scene_class INTEGER NOT NULL,
-        scene_instance INTEGER NOT NULL,
-        event_id INTEGER NOT NULL
-    )
-"""
+SCHEMA = floors.ABYSSAL_SCHEMA
 
 
 def explored(database, role_id, room):
@@ -30,16 +22,7 @@ def explored(database, role_id, room):
     """
     if room is None or room.abyssal_event_id is None:
         return False
-    return (
-        database.execute(
-            """
-            SELECT 1 FROM global_abyssal_first_floors
-            WHERE character_id=? AND scene_class=? AND scene_instance=? AND event_id=?
-            """,
-            (role_id, room.class_id, room.instance, room.abyssal_event_id),
-        ).fetchone()
-        is not None
-    )
+    return floors.explored(database, role_id, room.class_id, room.instance, room.abyssal_event_id)
 
 
 def admit(database, role_id, room):
@@ -61,17 +44,7 @@ def admit(database, role_id, room):
         return {}
     slots = spend_material(database, role_id, room.abyssal_ticket_item, 1)
     if slots is not None and room.abyssal_event_id is not None:
-        write = database.execute(
-            """
-            INSERT INTO global_abyssal_first_floors (character_id, scene_class, scene_instance, event_id)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(character_id) DO UPDATE SET
-                scene_class=excluded.scene_class, scene_instance=excluded.scene_instance, event_id=excluded.event_id
-            """,
-            (role_id, room.class_id, room.instance, room.abyssal_event_id),
-        )
-        if write.rowcount != 1:
-            raise IntegrityError("Could not save the opened Abyssal floor")
+        floors.open_floor(database, role_id, room.class_id, room.instance, room.abyssal_event_id)
     return slots
 
 

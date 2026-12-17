@@ -23,7 +23,8 @@ from google.protobuf.wrappers_pb2 import UInt64Value
 
 from pwm.config.craft import complete_craft
 from pwm.db import combat as combat_store
-from pwm.db import copy_rewards
+from pwm.db import copy_rewards, floors
+from pwm.db import flight as flight_store
 from pwm.db import friends as friend_store
 from pwm.db import ground_items as ground_store
 from pwm.db import guild as guild_store
@@ -37,6 +38,7 @@ from pwm.db import rounds as round_store
 from pwm.db import tames as tame_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
+from pwm.db.query import run_ddl, table_exists
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
 from pwm.db.shop import clear_buyback
 from pwm.events import record
@@ -717,12 +719,7 @@ MAZE_START_TRIGGER = 312
 MAZE_PHASE_NOTICE = 10111
 MAZE_AIRWALL_SYNC = 12456
 MAZE_AIRWALL_GROUPS = ((311, 312, 321, 322), (421, 422, 411, 412))
-MAZE_PHASE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_maze_phase (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        phase INTEGER NOT NULL CHECK (phase IN (1, 2))
-    )
-"""
+MAZE_PHASE_SCHEMA = floors.MAZE_PHASE_SCHEMA
 
 
 OPEN_GUILD = 40
@@ -11148,25 +11145,20 @@ class GameHandler(BaseRequestHandler):
             return
         try:
             with self.server.world.transaction(write=True) as database:
-                saved = database.execute(
-                    "INSERT OR IGNORE INTO global_maze_phase (character_id, phase) VALUES (?, 1)",
-                    (self.role_id,),
-                )
+                saved = floors.start_maze(database, self.role_id)
         except sqlite3.Error as error:
             record("game_maze_phase_write_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
-        if saved.rowcount == 1:
+        if saved:
             self.publish_maze_phase(1)
 
     def sync_maze_phase(self):
         if self.scene.maze_phase_checkpoint is None or self.scene.class_id != MAZE_SCENE_CLASS:
             return
         with self.server.world.transaction() as database:
-            row = database.execute(
-                "SELECT phase FROM global_maze_phase WHERE character_id = ?", (self.role_id,)
-            ).fetchone()
-        if row is not None:
-            self.publish_maze_phase(row[0])
+            phase = floors.maze_phase(database, self.role_id)
+        if phase is not None:
+            self.publish_maze_phase(phase)
 
     def publish_maze_phase(self, phase):
         """Send the committed maze layout and its matching collision state.
@@ -13134,11 +13126,11 @@ class GlobalGameServer(ThreadingTCPServer):
             for scene_class, admission in self.practice_battles.items():
                 admission.restore_entry_roles(database, self.scenes[scene_class])
             if self.maze_phase_checkpoint is not None:
-                database.execute(MAZE_PHASE_SCHEMA)
+                run_ddl(database, MAZE_PHASE_SCHEMA)
             if self.home_scene is not None:
-                database.execute(PERSONAL_HOME_SCHEMA)
+                run_ddl(database, PERSONAL_HOME_SCHEMA)
                 if self.homestead_map:
-                    database.execute(HOME_SETTLEMENT_SCHEMA)
+                    run_ddl(database, HOME_SETTLEMENT_SCHEMA)
             database.execute(role_store.STATS_SCHEMA)
             for profession, sex in self.starting_stats:
                 self.initialize_missing_stats(database, profession, sex)
@@ -13176,9 +13168,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if any(profile.copy_reward is not None for profile in self.scenes.values()):
                 database.execute(copy_rewards.SCHEMA)
             if self.abyssal_origins:
-                database.execute(global_abyssal.SCHEMA)
+                run_ddl(database, global_abyssal.SCHEMA)
             if self.heavenfall_tower is not None:
-                database.execute(global_heavenfall.SCHEMA)
+                run_ddl(database, global_heavenfall.SCHEMA)
             if self.skill_bars:
                 database.execute(SKILL_BAR_SCHEMA)
             if self.has_practice_upgrades:
@@ -13186,11 +13178,11 @@ class GlobalGameServer(ThreadingTCPServer):
             if any(bar.learning_skills for bar in self.skill_bars.values()):
                 database.execute(PRACTICE_SKILL_LEARN_SCHEMA)
             if self.has_practice_flight:
-                database.execute(FLIGHT_SCHEMA)
+                run_ddl(database, FLIGHT_SCHEMA)
             if self.has_flight_tutorial:
-                database.execute(FLIGHT_TUTORIAL_SCHEMA)
+                run_ddl(database, FLIGHT_TUTORIAL_SCHEMA)
             if self.flight_activations:
-                database.execute(FLIGHT_WARDROBE_SCHEMA)
+                run_ddl(database, FLIGHT_WARDROBE_SCHEMA)
             if self.has_practice_tames:
                 database.execute(PRACTICE_TAME_SCHEMA)
                 columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
@@ -13220,12 +13212,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     """)
                     database.execute("DROP TABLE single_tames")
                     database.execute("RELEASE migrate_tames")
-            self.has_flight_table = (
-                database.execute(
-                    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_practice_flights'"
-                ).fetchone()
-                is not None
-            )
+            self.has_flight_table = table_exists(database, flight_store.Flight.__tablename__)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
                 if self.festivals:
@@ -15922,17 +15909,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 x, y, z = surface
                 destination = (x, y + 2, z)
-                state = database.execute(
-                    "INSERT INTO global_practice_flights VALUES (?, ?, ?)", (role_id, scene.class_id, aircraft)
-                )
+                flight_store.takeoff(database, role_id, scene.class_id, aircraft)
             else:
                 if not practice_air_position(scene.ground, position):
                     return None
                 destination = surface
-                state = database.execute("DELETE FROM global_practice_flights WHERE character_id = ?", (role_id,))
+                flight_store.land(database, role_id)
             if (
-                state.rowcount != 1
-                or role_store.update_role_position(
+                role_store.update_role_position(
                     database,
                     account_id,
                     role_id,
@@ -16137,16 +16121,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 if updated != 1:
                     raise sqlite3.IntegrityError("Could not save scene position")
             if clear_flight:
-                deleted = database.execute(
-                    "DELETE FROM global_practice_flights WHERE character_id = ?",
-                    (role["id"],),
-                )
-                if deleted.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not clear practice flight")
+                flight_store.land(database, role["id"])
             if reset_story is not None and reset_story.copy_scene.time_limit_seconds is not None:
                 mission_store.reset_attempt(database, role["id"], reset_story.mission_id)
             if clear_maze_phase:
-                database.execute("DELETE FROM global_maze_phase WHERE character_id = ?", (role["id"],))
+                floors.clear_maze(database, role["id"])
             selected_mount_skin = self.restore_mount(database, role, scene)
         return selected_mount_skin, leaving_cuju_round_id
 
@@ -18463,13 +18442,8 @@ class GlobalGameServer(ThreadingTCPServer):
             updated = role_store.update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if updated != 1:
                 raise sqlite3.IntegrityError("Could not save role position")
-            if crossed_maze_checkpoint:
-                changed = database.execute(
-                    "UPDATE global_maze_phase SET phase = 2 WHERE character_id = ? AND phase = 1",
-                    (role_id,),
-                )
-                if changed.rowcount == 1:
-                    maze_event = 2
+            if crossed_maze_checkpoint and floors.advance_maze(database, role_id):
+                maze_event = 2
             completed = tuple(
                 quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED)
             )

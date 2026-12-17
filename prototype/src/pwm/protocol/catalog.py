@@ -64,6 +64,8 @@ def request(number, payload, *, registry=None, strict=False):
         return None
     try:
         message = cls.FromString(payload)
+        if not message.IsInitialized():
+            return None
         return message if not strict or _known_fields(message) else None
     except (DecodeError, UnicodeError, ValueError):
         return None

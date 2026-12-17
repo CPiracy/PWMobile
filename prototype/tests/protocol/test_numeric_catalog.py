@@ -33,6 +33,9 @@ def test_all_packaged_fields_match_wire_boundaries_and_fixtures():
     assert report["packed_inputs"] == 1840
     comparison = compare_package(schema, commands, PACKETS, message_type)
     assert comparison["differences"] == []
+    assert comparison["required_differences"] == [
+        f"pwmobile.global17990.PneumaOperation.{field}" for field in ("card_id", "operation", "param0", "param1")
+    ]
     assert comparison["absent_from_package"] == 0
 
 

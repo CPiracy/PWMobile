@@ -42,6 +42,8 @@ def varint_request(cls, payload):
     """
     try:
         request = cls.FromString(payload)
+        if not request.IsInitialized():
+            return None
         request.DiscardUnknownFields()
         canonical = request.SerializeToString()
         if canonical == payload:

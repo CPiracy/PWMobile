@@ -131,6 +131,7 @@ def compare_package(schema, commands, examples, message_type):
     pool.Add(schema)
     visited = set()
     differences = []
+    presence = []
     compared = missing = 0
 
     def visit(known, recovered):
@@ -143,6 +144,8 @@ def compare_package(schema, commands, examples, message_type):
         for field in known.fields:
             compared += 1
             other = recovered.fields_by_number.get(field.number)
+            if other is not None and field.is_required != other.is_required:
+                presence.append(field.full_name)
             if other is None or (field.type, field.is_repeated, field.is_packed) != (
                 other.type,
                 other.is_repeated,
@@ -163,6 +166,7 @@ def compare_package(schema, commands, examples, message_type):
         "compared": compared,
         "absent_from_package": missing,
         "differences": sorted(differences),
+        "required_differences": sorted(presence),
     }
 
 

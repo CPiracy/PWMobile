@@ -23,11 +23,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         """Apply one empty request to the board or return HTTP 400 for malformed input."""
         step = re.fullmatch(r"/([AB])/(code|play|accept|resume|logout)", self.path)
-        if (
-            not step
-            or self.headers.get("Content-Length", "0") != "0"
-            or "Transfer-Encoding" in self.headers
-        ):
+        if not step or self.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in self.headers:
             self.send_error(400)
             return
         screen, player, day = self.server.board.apply(*step.groups())
@@ -87,12 +83,8 @@ class Device:
         self.seat = seat
         self.command = [adb, "-P", "5187", "-s", serial]
         self.check()
-        if self.adb("shell", "pm", "list", "packages", "-3") or self.adb(
-            "reverse", "--list"
-        ):
-            raise ValueError(
-                "Expected a clean AVD without third-party packages or tunnels"
-            )
+        if self.adb("shell", "pm", "list", "packages", "-3") or self.adb("reverse", "--list"):
+            raise ValueError("Expected a clean AVD without third-party packages or tunnels")
 
     def adb(self, *args):
         """Run one command against this seat only.
@@ -106,9 +98,7 @@ class Device:
         Raises:
             subprocess.SubprocessError: The command failed or timed out.
         """
-        return subprocess.check_output(
-            self.command + list(args), timeout=45, encoding="utf-8"
-        ).strip()
+        return subprocess.check_output(self.command + list(args), timeout=45, encoding="utf-8").strip()
 
     def check(self):
         """Check the emulator name, boot state and external routes.
@@ -121,9 +111,7 @@ class Device:
             raise ValueError("Wrong lab profile")
         if self.adb("shell", "getprop", "sys.boot_completed") != "1":
             raise ValueError("Boot incomplete")
-        if "Active default network: none" not in self.adb(
-            "shell", "dumpsys", "connectivity"
-        ):
+        if "Active default network: none" not in self.adb("shell", "dumpsys", "connectivity"):
             raise ValueError("External network active")
         for family in ("-4", "-6"):
             routes = self.adb("shell", "ip", family, "route", "show", "table", "all")
@@ -163,10 +151,7 @@ class Device:
                 continue
             if count > before:
                 self.check()
-                if (
-                    self.adb("shell", "pm", "list", "packages", "-3")
-                    != "package:" + PACKAGE
-                ):
+                if self.adb("shell", "pm", "list", "packages", "-3") != "package:" + PACKAGE:
                     raise RuntimeError("Unexpected installation after reboot")
                 print(f"BOOT {self.seat} {before} -> {count}", flush=True)
                 return
@@ -242,16 +227,9 @@ class Device:
         }
         if steps:
             values["steps"] = steps
-        flags = [
-            value for key, item in values.items() for value in ("-e", key, str(item))
-        ]
-        result = self.adb(
-            "shell", "am", "instrument", "-w", *flags, PACKAGE + "/.Verify"
-        )
-        if (
-            f"PASS {self.seat} {screen}" not in result
-            or "INSTRUMENTATION_CODE: -1" not in result
-        ):
+        flags = [value for key, item in values.items() for value in ("-e", key, str(item))]
+        result = self.adb("shell", "am", "instrument", "-w", *flags, PACKAGE + "/.Verify")
+        if f"PASS {self.seat} {screen}" not in result or "INSTRUMENTATION_CODE: -1" not in result:
             raise AssertionError(result)
         print("PASS", values, flush=True)
 

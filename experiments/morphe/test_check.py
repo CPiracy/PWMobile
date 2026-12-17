@@ -16,7 +16,9 @@ INTRO = "launchable-activity: name='lab.pwm.dialog.Intro'\n"
 FORMS = "launchable-activity: name='lab.pwm.dialog.Lab'\n"
 ORIGINAL = PACKAGE + LABELS + INTRO
 PATCHED = (
-    PACKAGE.replace("lab.pwm.dialog", TARGET) + LABELS + FORMS
+    PACKAGE.replace("lab.pwm.dialog", TARGET)
+    + LABELS
+    + FORMS
     + f"application-icon-160:'{ICON}'\napplication: label='Offline practice' icon='{ICON}'\n"
 )
 

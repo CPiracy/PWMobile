@@ -31,8 +31,10 @@ def verify_manifest(original, patched, source_id, target_id):
     expected = []
     observed = re.sub(r" \(line=\d+\)", "", patched).splitlines()
     for line in re.sub(r" \(line=\d+\)", "", original).splitlines():
-        if "A: package=" in line or "android:authorities(" in line or (
-            "android:name(" in line and f'"{source_id}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"' in line
+        if (
+            "A: package=" in line
+            or "android:authorities(" in line
+            or ("android:name(" in line and f'"{source_id}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"' in line)
         ):
             line = line.replace(f'"{source_id}.', f'"{target_id}.').replace(f'"{source_id}"', f'"{target_id}"')
         expected.append(line)
@@ -98,9 +100,7 @@ def verify(aapt, source, output, expected_package):
         raise ValueError(f"Unexpected change of launcher: {launchers}")
     else:
         manifests = [
-            subprocess.check_output(
-                [aapt, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], encoding="utf-8"
-            )
+            subprocess.check_output([aapt, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], encoding="utf-8")
             for apk in (source, output)
         ]
         verify_manifest(*manifests, source_id, expected_package)

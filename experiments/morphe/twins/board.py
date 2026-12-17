@@ -18,16 +18,10 @@ class Board:
         """
         self.path = path
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS world (id INTEGER PRIMARY KEY, day INTEGER, player TEXT)"
-            )
+            db.execute("CREATE TABLE IF NOT EXISTS world (id INTEGER PRIMARY KEY, day INTEGER, player TEXT)")
             db.execute("INSERT OR IGNORE INTO world VALUES (1, 0, '-')")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS seats (name TEXT PRIMARY KEY, deadline INTEGER, state TEXT)"
-            )
-            db.executemany(
-                "INSERT OR IGNORE INTO seats VALUES (?, 0, 'login')", [("A",), ("B",)]
-            )
+            db.execute("CREATE TABLE IF NOT EXISTS seats (name TEXT PRIMARY KEY, deadline INTEGER, state TEXT)")
+            db.executemany("INSERT OR IGNORE INTO seats VALUES (?, 0, 'login')", [("A",), ("B",)])
 
     def advance(self):
         """Advance the board by two days without touching the device clocks."""
@@ -59,9 +53,7 @@ class Board:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             day, owner = db.execute("SELECT day, player FROM world").fetchone()
-            deadline, state = db.execute(
-                "SELECT deadline, state FROM seats WHERE name = ?", (seat,)
-            ).fetchone()
+            deadline, state = db.execute("SELECT deadline, state FROM seats WHERE name = ?", (seat,)).fetchone()
             if action == "code":
                 deadline = day + 3
             if day >= deadline or action == "logout":

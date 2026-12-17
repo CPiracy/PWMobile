@@ -186,3 +186,20 @@
 | `showQuit(String ignored)`, 5861 | Строка не используется; `void` | Собирает системный `AlertDialog` из строк `exit_title`, `exit_info`, `exit_ok`, `exit_cancel`, ставит обработчики `$7` и `$8`, показывает окно. Действия обработчиков ещё не извлечены. |
 
 Эти функции не являются авторизацией. Для требований к приватности важны фактические вызовы `CheckMyPerssion` и чтение MediaStore, а для интерфейса — сообщения Unity и поведение кнопок диалога; контракты вложенных классов требуют отдельной сверки.
+
+## Фото, галерея и загрузка изображений
+
+| Метод, строка | Вход и ответ | Наблюдаемое действие |
+|---|---|---|
+| `buildTransaction(String prefix)`, 2398 | Префикс либо `null`; строка | Добавляет к префиксу текущее время в миллисекундах; при `null` возвращает только число времени. |
+| `pickImage(String name)`, 2814 | Основа имени; `void` | Записывает `name + ".jpg"` в `UnityPlayerActivity.TMP_PATH`, затем вызывает `startAlbum`. |
+| `pickImageOnly(String name)`, 2840 | Основа имени; `void` | Так же записывает `TMP_PATH`, затем вызывает `startPickImage`. |
+| `startAlbum()`, 5991 | Нет аргументов; `void` | Открывает Android `ACTION_PICK` для `image/*` с request code `0x64`. Исключение печатает. |
+| `startPickImage()`, 6111 | Нет аргументов; `void` | Открывает тот же `ACTION_PICK` с request code `0x190`. При отсутствии обработчика печатает исключение. |
+| `startCapture()`, 6032 | Нет аргументов; `void` | Открывает `IMAGE_CAPTURE`, передаёт `output` как файловый URI для `filesDir/TMP_PATH`, request code `0xc8`. Ошибку печатает. |
+| `DoScanMediaPath(Context context, String path)`, 144 | Контекст и путь изображения; `void` | Декодирует файл и сохраняет копию в галерею. На API 29+ создаёт запись MediaStore в `Pictures/`; раньше проверяет разрешение хранилища, пишет файл и посылает broadcast сканеру. На нескольких путях отправляет пустую строку в `PlatformListener.OnScanMediaPathComplete`. |
+| `SaveImageToGallery(Context context, String path)`, 3406 | Контекст и путь изображения; `void` | Практически тот же путь сохранения, но Unity-адрес — `PlatformListener.OnSaveImageToGallery`. При отказе разрешения старой ветки только пишет журнал. |
+| `UTDlePic(String a, String b, String c, String auth)`, 2102 | Четыре строки; `void` | Создаёт Tencent `UploadManager` для типа Photo, `FileDeleteTask` с `c` и `b`, устанавливает `auth` и отправляет команду удаления. Значения `a`, `b`, `c` передаются SDK позиционно; их предметные имена по одному телу метода не подтверждены. |
+| `UTUpdloadPic(String a, String path, String bucket, String fileId, String auth)`, 2136 | Пять строк; `void` | Создаёт Tencent `UploadManager`, `PhotoUploadTask(path)`, задаёт bucket, file ID и auth, вызывает `upload`. Результат вызова не проверяет. |
+
+Оба метода сохранения на API 29+ объявляют изображение как `.jpg` и `image/jpeg`, а фактически кодируют `Bitmap.CompressFormat.PNG`. Unity получает пустую строку в нескольких ветках успеха и исключения, поэтому её нельзя трактовать как надёжный признак успешного сохранения. Ответы `ACTION_PICK` и камеры обрабатывает `UnityPlayerActivity.onActivityResult`, а не `SDKService`; Activity перед своей обработкой также вызывает `GlobalSDKGamePlatform.onActivityResult`. Загрузка и удаление через Tencent являются прямыми внешними операциями, их нельзя оставлять в режиме «только наш сервер» без отдельного решения.

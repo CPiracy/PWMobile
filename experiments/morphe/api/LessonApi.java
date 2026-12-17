@@ -6,22 +6,37 @@ import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocketFactory;
 import org.json.JSONObject;
 
 /** Fixed loopback contract for the two disposable server fixtures. No user-supplied values. */
 final class LessonApi {
     static final String ADDRESS = "127.0.0.1:19545";
+    private final SSLSocketFactory sockets;
     private String challenge;
     private String access;
     private String refresh;
     private boolean remember;
     private int status;
 
+    LessonApi() {
+        this(null);
+    }
+
+    LessonApi(SSLSocketFactory sockets) {
+        this.sockets = sockets;
+    }
+
+    LessonApi withoutSession() {
+        return new LessonApi(sockets);
+    }
+
     private JSONObject exchange(String method, String path, JSONObject body, boolean authorized, int... expected)
             throws Exception {
         URL url = new URL("https://" + ADDRESS + path);
         HttpsURLConnection http = (HttpsURLConnection) url.openConnection(Proxy.NO_PROXY);
         try {
+            if (sockets != null) http.setSSLSocketFactory(sockets);
             http.setConnectTimeout(2500);
             http.setReadTimeout(3500);
             http.setInstanceFollowRedirects(false);

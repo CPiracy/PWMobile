@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 2 ]]; then
-    echo "Usage: bash api/build.sh NEW_OUTPUT_DIR LESSON_CA_PEM" >&2
+if [[ $# != 2 && ( $# != 3 || ${3:-} != --first-contact ) ]]; then
+    echo "Usage: bash api/build.sh NEW_OUTPUT_DIR LESSON_CA_PEM [--first-contact]" >&2
     exit 2
 fi
 umask 077
@@ -26,7 +26,16 @@ mkdir -p gen classes res/xml res/raw
 openssl x509 -in "$ca" -out res/raw/lesson_ca.pem
 openssl x509 -in res/raw/lesson_ca.pem -noout -ext basicConstraints | grep -q 'CA:TRUE'
 openssl verify -CAfile res/raw/lesson_ca.pem res/raw/lesson_ca.pem
-cp "$src/lesson.xml" res/xml/
+mkdir res/values
+first=false
+if [[ ${3:-} == --first-contact ]]; then
+    first=true
+    printf '%s\n' '<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors>' \
+        '<certificates src="system" /></trust-anchors></base-config></network-security-config>' > res/xml/lesson.xml
+else
+    cp "$src/lesson.xml" res/xml/
+fi
+printf '<resources><bool name="first_contact">%s</bool></resources>\n' "$first" > res/values/approval.xml
 bash "$src/../messages/build.sh" "$work/messages"
 messages="$work/messages/lesson-messages.jar"
 runtime="$work/messages/protobuf-javalite-3.25.5.jar"
@@ -37,8 +46,8 @@ cp -r "$src/res/." res/
 "$tools/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" --java gen \
     --version-name 1.0 --version-code 1 -o original.apk strings.zip network.zip
 javac --release 17 -encoding UTF-8 -classpath "$api:$messages:$runtime" -d classes "$src"/*.java \
-    "$src/../dialog/Lab.java" "$src/../dialog/Intro.java" gen/lab/pwm/dialog/R.java
-"$tools/d8" --min-api 34 --lib "$api" --output . classes/lab/pwm/dialog/*.class "$messages" "$runtime"
+    "$src/../dialog/Lab.java" "$src/../dialog/Intro.java" "$src/../trust/PeerTrust.java" gen/lab/pwm/dialog/R.java
+"$tools/d8" --min-api 34 --lib "$api" --output . classes/lab/pwm/dialog/*.class classes/lab/pwm/trust/*.class "$messages" "$runtime"
 jar uf original.apk classes.dex
 java -jar "$desktop" patch --unsigned -p control/identity.mpp -o lesson.apk original.apk > "$out/patch.log" 2>&1
 grep -F 'Applied: Lab identity' "$out/patch.log"
@@ -56,6 +65,16 @@ keytool -genkeypair -keystore test.p12 -storepass:env LAB_PASSWORD -keyalg RSA \
 grep -Fq "package: name='lab.pwm.practice'" "$out/badging.txt"
 grep -Fq "launchable-activity: name='lab.pwm.dialog.Lab'" "$out/badging.txt"
 "$tools/aapt2" dump xmltree "$out/api.apk" --file AndroidManifest.xml > "$out/manifest.txt"
+"$tools/aapt2" dump xmltree "$out/api.apk" --file res/xml/lesson.xml > "$out/security.txt"
+if [[ $first == true ]]; then
+    grep -F 'src="system"' "$out/security.txt"
+    if grep -Fq 'src=@' "$out/security.txt"; then
+        echo "Unexpected app trust anchor" >&2
+        exit 1
+    fi
+else
+    grep -F 'src=@' "$out/security.txt"
+fi
 grep 'targetPackage' "$out/manifest.txt" | grep -F 'lab.pwm.practice'
 "$tools/aapt2" dump permissions "$out/api.apk" > "$out/permissions.txt"
 test "$(grep -c '^uses-permission' "$out/permissions.txt")" -eq 1

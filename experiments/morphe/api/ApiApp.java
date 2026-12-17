@@ -7,9 +7,12 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.TextView;
 import java.io.IOException;
+import java.security.cert.X509Certificate;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import lab.pwm.trust.PeerTrust;
 
 import static android.content.DialogInterface.BUTTON_POSITIVE;
 import static lab.pwm.dialog.Lab.Screen.*;
@@ -26,14 +29,16 @@ public final class ApiApp extends Application implements Lab.Entry {
         return true;
     }
 
-    private enum Action { OPEN, CONNECT, LOGIN, CODE, PLAY, LOGOUT }
+    private enum Action { OPEN, CONNECT, APPROVE, LOGIN, CODE, PLAY, LOGOUT }
 
     private final class Flow {
+        private static final String APPROVED = "approved:" + LessonApi.ADDRESS;
         private final Lab lab;
         private final Renewal saved = new Renewal(ApiApp.this);
         private final SharedPreferences servers = getSharedPreferences("lesson-server", MODE_PRIVATE);
         private final TextView message;
         private LessonApi api = new LessonApi();
+        private X509Certificate pending;
         private String display = LessonApi.ADDRESS;
         private LessonGame active;
         private boolean busy;
@@ -47,6 +52,7 @@ public final class ApiApp extends Application implements Lab.Entry {
             lab.rememberHost = servers.getBoolean(LessonApi.ADDRESS, false);
             lab.onAction = screen -> submit(switch (screen) {
                 case SERVER -> Action.CONNECT;
+                case TRUST -> Action.APPROVE;
                 case LOGIN -> Action.LOGIN;
                 case CODE -> Action.CODE;
                 case DONE -> Action.LOGOUT;
@@ -65,7 +71,8 @@ public final class ApiApp extends Application implements Lab.Entry {
                 lab.finish();
                 return;
             }
-            api = new LessonApi();
+            pending = null;
+            api = api.withoutSession();
             show(lab.screen == CODE ? LOGIN : SERVER, 0);
         }
 
@@ -73,7 +80,7 @@ public final class ApiApp extends Application implements Lab.Entry {
             if (lab.isFinishing() || lab.isDestroyed()) return;
             busy = false;
             message.setText(lesson);
-            lab.host = screen == SERVER ? LessonApi.ADDRESS : display;
+            lab.host = screen == SERVER || screen == TRUST ? LessonApi.ADDRESS : display;
             lab.show(screen, error);
             if (screen == LOGIN) {
                 CheckBox choice = (CheckBox) lab.fields.getChildAt(lab.fields.getChildCount() - 1);
@@ -198,19 +205,62 @@ public final class ApiApp extends Application implements Lab.Entry {
             }
         }
 
+        private String fingerprint(X509Certificate certificate) throws Exception {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded());
+            return java.util.HexFormat.of().withUpperCase().formatHex(digest);
+        }
+
+        private boolean discover(Action action, boolean rememberServer) throws Exception {
+            X509Certificate root = pending;
+            pending = null;
+            if (action == Action.APPROVE) {
+                if (root == null) throw new SSLException("No pending certificate");
+            } else if (getResources().getBoolean(R.bool.first_contact)) {
+                PeerTrust observer = new PeerTrust(null);
+                api = new LessonApi(observer.factory());
+                try {
+                    acceptServer(api.serverName(), null, rememberServer);
+                    return true;
+                } catch (SSLHandshakeException failure) {
+                    try (var reference = getResources().openRawResource(R.raw.lesson_ca)) {
+                        root = observer.verifiedRoot(failure, reference);
+                    }
+                }
+                String digest = fingerprint(root);
+                if (!digest.equals(servers.getString(APPROVED, null))) {
+                    pending = root;
+                    lab.runOnUiThread(() -> {
+                        lab.scenario = first;
+                        lab.presented = digest;
+                        show(TRUST, 0);
+                    });
+                    return false;
+                }
+            } else {
+                root = null;
+            }
+            api = root == null ? new LessonApi() : new LessonApi(new PeerTrust(root).factory());
+            acceptServer(api.serverName(), root, rememberServer);
+            return true;
+        }
+
+        private void acceptServer(String name, X509Certificate root, boolean rememberServer) throws Exception {
+            if (!"Offline Lab".equals(name)) throw new IOException("Unexpected lesson server");
+            display = name + " · " + LessonApi.ADDRESS;
+            String digest = root == null ? null : fingerprint(root);
+            if (!servers.edit().putString(APPROVED, digest).putBoolean(LessonApi.ADDRESS, rememberServer).commit()) {
+                throw new IOException("Unable to save the server choice");
+            }
+        }
+
         private void advance(Action action, boolean remember, boolean rememberServer) throws Exception {
             switch (action) {
-                case OPEN, CONNECT -> {
+                case OPEN, CONNECT, APPROVE -> {
                     if (action == Action.OPEN && !rememberServer) {
                         post(SERVER, 0);
                         return;
                     }
-                    api = new LessonApi();
-                    display = api.serverName() + " · " + LessonApi.ADDRESS;
-                    if (action == Action.CONNECT
-                            && !servers.edit().putBoolean(LessonApi.ADDRESS, rememberServer).commit()) {
-                        throw new IOException("Unable to save the server choice");
-                    }
+                    if (!discover(action, rememberServer)) return;
                     String previous;
                     try {
                         previous = saved.read();
@@ -241,7 +291,7 @@ public final class ApiApp extends Application implements Lab.Entry {
                     try {
                         authorized(action);
                     } catch (LessonApi.SessionRequired denied) {
-                        api = new LessonApi();
+                        api = api.withoutSession();
                         post(LOGIN, expired);
                     }
                     return;

@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
 ACCEPTED = 1
@@ -35,24 +35,30 @@ MISSION_SCHEMA = create_table(Progress)
 
 def initialize_missions(database):
     """Upgrade prior saves without resetting progress or deadlines."""
-    database.execute(MISSION_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_missions)")}
+    run_ddl(database, MISSION_SCHEMA)
+    columns = table_columns(database, Progress.__tablename__)
     if "loot_count" not in columns:
-        database.execute("""
+        run_ddl(
+            database,
+            """
             ALTER TABLE global_missions ADD COLUMN loot_count INTEGER NOT NULL DEFAULT 0
             CHECK (loot_count BETWEEN 0 AND 2147483647)
-        """)
+        """,
+        )
     if "copy_event" not in columns:
-        database.execute("""
+        run_ddl(
+            database,
+            """
             ALTER TABLE global_missions ADD COLUMN copy_event INTEGER NOT NULL DEFAULT 0
             CHECK (copy_event >= 0)
-        """)
+        """,
+        )
     if "timer_deadline" not in columns:
-        database.execute("ALTER TABLE global_missions ADD COLUMN timer_deadline REAL")
+        run_ddl(database, "ALTER TABLE global_missions ADD COLUMN timer_deadline REAL")
     if "copy_deadline" not in columns:
-        database.execute("ALTER TABLE global_missions ADD COLUMN copy_deadline INTEGER")
+        run_ddl(database, "ALTER TABLE global_missions ADD COLUMN copy_deadline INTEGER")
     if "copy_result_until" not in columns:
-        database.execute("ALTER TABLE global_missions ADD COLUMN copy_result_until INTEGER")
+        run_ddl(database, "ALTER TABLE global_missions ADD COLUMN copy_result_until INTEGER")
 
 
 def _key(role_id, mission_id):

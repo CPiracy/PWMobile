@@ -4,7 +4,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, func, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -34,14 +34,17 @@ CALENDAR_SCHEMA = create_table(CalendarClaim)
 def initialize(database, starts_at):
     """Upgrade prior marks in place without inventing a late claim date."""
     if starts_at is None:
-        database.execute(DAILY_SIGN_IN_SCHEMA)
+        run_ddl(database, DAILY_SIGN_IN_SCHEMA)
         return
-    database.execute(CALENDAR_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_daily_sign_in_claims)")}
+    run_ddl(database, CALENDAR_SCHEMA)
+    columns = table_columns(database, CalendarClaim.__tablename__)
     if "claimed_on_day" not in columns:
-        database.execute("""
+        run_ddl(
+            database,
+            """
             ALTER TABLE global_daily_sign_in_claims ADD COLUMN claimed_on_day INTEGER CHECK (claimed_on_day >= day)
-        """)
+        """,
+        )
 
 
 def claims(database, role_id, starts_at):

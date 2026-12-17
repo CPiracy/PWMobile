@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base
 from pwm.db.combat import SharedSpawn
 from pwm.db.party import Member, Party
-from pwm.db.query import change_one, create_index, create_table, execute
+from pwm.db.query import change_one, create_index, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role, Stats
 
 
@@ -92,29 +92,30 @@ _SEQUENCE = table("sqlite_sequence", column("name"), column("seq"))
 
 def initialize_ground_drops(database):
     """Upgrade prior saves without assigning a party or deadline to existing objects."""
-    database.execute(GROUND_DROP_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_ground_drops)")}
+    run_ddl(database, GROUND_DROP_SCHEMA)
+    columns = table_columns(database, Drop.__tablename__)
     if "party_id" not in columns:
-        database.execute(
-            "ALTER TABLE global_ground_drops ADD COLUMN party_id INTEGER REFERENCES parties (id) ON DELETE CASCADE"
+        run_ddl(
+            database,
+            "ALTER TABLE global_ground_drops ADD COLUMN party_id INTEGER REFERENCES parties (id) ON DELETE CASCADE",
         )
     if "expires_at" not in columns:
-        database.execute("ALTER TABLE global_ground_drops ADD COLUMN expires_at REAL")
+        run_ddl(database, "ALTER TABLE global_ground_drops ADD COLUMN expires_at REAL")
     if "public_at" not in columns:
-        database.execute("ALTER TABLE global_ground_drops ADD COLUMN public_at REAL")
+        run_ddl(database, "ALTER TABLE global_ground_drops ADD COLUMN public_at REAL")
     if "source_guid" not in columns:
-        database.execute("ALTER TABLE global_ground_drops ADD COLUMN source_guid INTEGER")
-    database.execute(_DEADLINES)
-    database.execute(_PUBLIC)
-    database.execute(_SOURCES)
+        run_ddl(database, "ALTER TABLE global_ground_drops ADD COLUMN source_guid INTEGER")
+    run_ddl(database, _DEADLINES)
+    run_ddl(database, _PUBLIC)
+    run_ddl(database, _SOURCES)
 
 
 def initialize_contributions(database):
     """Allow existing shared targets to keep their previous score."""
-    database.execute(_CONTRIBUTION_SCHEMA)
-    if not any(row[1] == "opening_bonus" for row in database.execute("PRAGMA table_info(global_drop_contributions)")):
-        database.execute("ALTER TABLE global_drop_contributions ADD COLUMN opening_bonus INTEGER NOT NULL DEFAULT 0")
-    database.execute(_CONTRIBUTOR)
+    run_ddl(database, _CONTRIBUTION_SCHEMA)
+    if "opening_bonus" not in table_columns(database, Contribution.__tablename__):
+        run_ddl(database, "ALTER TABLE global_drop_contributions ADD COLUMN opening_bonus INTEGER NOT NULL DEFAULT 0")
+    run_ddl(database, _CONTRIBUTOR)
 
 
 def has_expiration(database):

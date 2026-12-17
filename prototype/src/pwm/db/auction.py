@@ -6,7 +6,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, and_, bindparam, case, exist
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, execute_many, named
+from pwm.db.query import change_one, create_table, execute, execute_many, named, run_ddl, table_columns
 from pwm.db.roles import Role
 
 DEFAULT_COMMISSION_BPS = 1000
@@ -136,26 +136,27 @@ def initialize_bids(database):
     """Create missing bid tables and retain historical terms for pending lots.
 
     Args:
-        database: Existing SQLite connection during world initialization.
+        database: Current session or connection during world initialization.
     """
     for ddl in _TABLES:
-        database.execute(ddl)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_auction_bid_lots)")}
+        run_ddl(database, ddl)
+    columns = table_columns(database, BidLot.__tablename__)
     if "guild_id" not in columns:
-        database.execute("ALTER TABLE lab_auction_bid_lots ADD COLUMN guild_id INTEGER CHECK (guild_id > 0)")
+        run_ddl(database, "ALTER TABLE lab_auction_bid_lots ADD COLUMN guild_id INTEGER CHECK (guild_id > 0)")
     if "opens_at" not in columns:
-        database.execute("ALTER TABLE lab_auction_bid_lots ADD COLUMN opens_at INTEGER NOT NULL DEFAULT 0")
-    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_auction_bid_deliveries)")}
+        run_ddl(database, "ALTER TABLE lab_auction_bid_lots ADD COLUMN opens_at INTEGER NOT NULL DEFAULT 0")
+    columns = table_columns(database, BidDelivery.__tablename__)
     if "sack_guid" not in columns:
-        database.execute("ALTER TABLE lab_auction_bid_deliveries ADD COLUMN sack_guid INTEGER")
+        run_ddl(database, "ALTER TABLE lab_auction_bid_deliveries ADD COLUMN sack_guid INTEGER")
     if "commission_bps" not in columns:
-        database.execute(
+        run_ddl(
+            database,
             "ALTER TABLE lab_auction_bid_deliveries ADD COLUMN commission_bps INTEGER NOT NULL "
-            f"DEFAULT {DEFAULT_COMMISSION_BPS} CHECK (commission_bps BETWEEN 0 AND 10000)"
+            f"DEFAULT {DEFAULT_COMMISSION_BPS} CHECK (commission_bps BETWEEN 0 AND 10000)",
         )
 
-    if "payout" not in {row[1] for row in database.execute("PRAGMA table_info(lab_auction_event_shares)")}:
-        database.execute("ALTER TABLE lab_auction_event_shares ADD COLUMN payout INTEGER CHECK (payout >= 0)")
+    if "payout" not in table_columns(database, EventShare.__tablename__):
+        run_ddl(database, "ALTER TABLE lab_auction_event_shares ADD COLUMN payout INTEGER CHECK (payout >= 0)")
 
 
 def create_lot(database, owner_id, expires_at, guild_id, opens_at):

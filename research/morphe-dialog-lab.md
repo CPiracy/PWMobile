@@ -82,7 +82,8 @@ python -B -m unittest -v test_two_devices
 Сначала пройди [урок 3а](morphe-learning-plan.md#урок-3а-повторяем-из-исходников-проекта) из корня клона PWMobile. Для сборки только учебного приложения не передавай второй параметр в `build.sh`. Убедись, что команда ниже показывает только имя пакета и не запрашивает разрешений.
 
 ```bash
-"$ANDROID_HOME/build-tools/36.0.0/aapt2" dump permissions "$run/first/dialog.apk"
+practice_apk="$run/first/dialog.apk"
+"$ANDROID_HOME/build-tools/36.0.0/aapt2" dump permissions "$practice_apk"
 ```
 
 Запусти отдельный чистый Android 14 AVD с отключённой сетью в режиме `-read-only -no-snapshot`. Сверь имя и серийный номер, убедись, что это одноразовый профиль без сторонних пакетов. Никогда не направляй команды установки и удаления на пользовательское устройство. Ниже `SERIAL` — серийный номер учебного эмулятора.
@@ -90,7 +91,7 @@ python -B -m unittest -v test_two_devices
 ```bash
 adb -s "$SERIAL" emu avd name
 adb -s "$SERIAL" shell pm list packages -3
-adb -s "$SERIAL" install "$run/first/dialog.apk"
+adb -s "$SERIAL" install "$practice_apk"
 adb -s "$SERIAL" shell am instrument -w lab.pwm.practice/lab.pwm.dialog.Exercise
 ```
 
@@ -114,43 +115,54 @@ sha256sum "$markers/main" "$markers/patch"
 | `main` | `d1d7a267c53e41a2365447964a9329ac4d8351b568c148920cb3a14646738c57` |
 | `patch` | `1dbf53d4fae41aca11e2c8adf4f51671b474c796191d1dacbb940e10ea544b32` |
 
-Перед отправкой убедись, что первая проверка сообщает `REJECT main=missing patch=missing`. Если обнаружены файлы, остановись и выбери чистый профиль.
+Для эталона оставь `practice_apk="$run/first/dialog.apk"` из раздела сборки. Если проходишь [курс](morphe-course.md#5-проверяем-четыре-окна-на-android), используй заданный при установке путь `practice_apk="$lab/three/dialog.apk"`. Выполняй блок целиком в Bash на том же проверенном одноразовом эмуляторе. Он проверит APK и пустое начальное состояние, затем положит две метки и переустановит только `lab.pwm.practice` для проверки отсутствия `main`.
 
 ```bash
-dir=/sdcard/Android/obb/lab.pwm.practice
-main="$dir/main.1.lab.pwm.practice.obb"
-patch="$dir/patch.1.lab.pwm.practice.obb"
-check_pair() {
-    adb -s "$SERIAL" shell am instrument -w -e obb yes lab.pwm.practice/lab.pwm.dialog.Exercise
-}
-check_pair
+(
+    set -euo pipefail
+    test -r "$practice_apk"
+    [[ $SERIAL == emulator-* ]]
+    "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$practice_apk" > "$markers/report.txt"
+    grep -F "package: name='lab.pwm.practice' versionCode='1'" "$markers/report.txt"
+    "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$practice_apk"
+    dir=/sdcard/Android/obb/lab.pwm.practice
+    main="$dir/main.1.lab.pwm.practice.obb"
+    patch="$dir/patch.1.lab.pwm.practice.obb"
+    check_pair() {
+        local outcome=REJECT code=1
+        if [[ $1 == ok && $2 == ok ]]; then
+            outcome=PASS
+            code=-1
+        fi
+        adb -s "$SERIAL" shell am instrument -w -e obb yes lab.pwm.practice/lab.pwm.dialog.Exercise \
+            | tr -d '\r' > "$markers/reply.txt"
+        grep -Fx "INSTRUMENTATION_RESULT: result=$outcome main=$1 patch=$2" "$markers/reply.txt"
+        grep -Fx "INSTRUMENTATION_CODE: $code" "$markers/reply.txt"
+    }
+    check_pair missing missing
+    adb -s "$SERIAL" push "$markers/main" "$main"
+    check_pair ok missing
+    adb -s "$SERIAL" push "$markers/patch" "$patch"
+    check_pair ok ok
+    adb -s "$SERIAL" push "$markers/patch" "$main"
+    check_pair invalid ok
+    adb -s "$SERIAL" push "$markers/main" "$main"
+    adb -s "$SERIAL" push "$markers/main" "$patch"
+    check_pair ok invalid
+    adb -s "$SERIAL" push "$markers/patch" "$patch"
+    check_pair ok ok
+    adb -s "$SERIAL" uninstall lab.pwm.practice
+    adb -s "$SERIAL" install "$practice_apk"
+    check_pair missing missing
+    adb -s "$SERIAL" push "$markers/patch" "$patch"
+    check_pair missing ok
+    adb -s "$SERIAL" push "$markers/main" "$main"
+    check_pair ok ok
+    echo "PASS all 9 OBB checks"
+)
 ```
 
-```bash
-adb -s "$SERIAL" push "$markers/main" "$main"
-check_pair
-adb -s "$SERIAL" push "$markers/patch" "$patch"
-check_pair
-adb -s "$SERIAL" push "$markers/patch" "$main"
-check_pair
-adb -s "$SERIAL" push "$markers/main" "$main"
-adb -s "$SERIAL" push "$markers/main" "$patch"
-check_pair
-adb -s "$SERIAL" push "$markers/patch" "$patch"
-check_pair
-```
-
-Проверь отсутствие `main` отдельно. Удали учебное приложение из этого одноразового профиля, повторно установи тот же APK, проверь пустой каталог и отправь сначала `patch`.
-
-```bash
-adb -s "$SERIAL" uninstall lab.pwm.practice
-adb -s "$SERIAL" install "$run/first/dialog.apk"
-check_pair
-adb -s "$SERIAL" push "$markers/patch" "$patch"
-check_pair
-adb -s "$SERIAL" push "$markers/main" "$main"
-check_pair
-```
+Первая проверка должна дать `REJECT main=missing patch=missing`. Если обнаружены файлы, остановись и выбери чистый профиль. Если блок прервался позже, сравни ожидаемые значения в последнем вызове `check_pair` с файлом `$markers/reply.txt`. Состояние `missing` означает отсутствие файла. Состояние `invalid` означает несовпадение содержимого.
 
 На одноразовом AVD Android 14 API 34 после применения `Lab identity` и `Open offline dialogs` 17 декабря 2026 года получено девять ожидаемых результатов. Три проверки полной пары дали `PASS main=ok patch=ok` и код `-1`. При первом запуске и после переустановки оба файла отсутствовали. Отдельно проверены отсутствие каждой метки и подмена каждой содержимым соседней. Все шесть отрицательных проверок дали `REJECT` с кодом `1`. На той же сборке обычный прогон без `-e obb yes` прошёл 887 проверок диалогов.
 

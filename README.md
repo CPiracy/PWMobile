@@ -2,6 +2,8 @@
 
 Экспериментальный локальный сервер для исследования Global AppGallery 1.799.0 (17990).
 
+[Практикум Morphe](research/morphe-course.md) · [Условия проверки Android](research/morphe-learning-plan.md)
+
 ## Сервер
 
 [Установка, запуск и проверка сервера](prototype/README.md) · [Сценарии стенда](experiments/README.md#локальный-сервер-global)

@@ -8,7 +8,7 @@
 
 ## Подготовка. Получи контрольный APK
 
-В Linux или Pengwin подготовь [JDK, SDK и Morphe Desktop по инструкции](morphe-learning-plan.md#подготовка). Нужны также Bash, Git, Python 3 и OpenSSL. Присвой `MORPHE_DESKTOP` абсолютный путь к проверенному файлу `desktop.jar`. Команды выполняй в одной отдельной сессии Bash, начиная из корня PWMobile. Команда `set -eu` останавливает сеанс при ошибке. Запиши показанный путь `lab`, чтобы сохранить работу между занятиями. При первом запуске понадобятся шаблон и зависимости из сети. С локальным клоном шаблона и прогретым кешем можно указать абсолютные пути `MORPHE_TEMPLATE` и `GRADLE_BIN` для автономной сборки.
+В Linux или Pengwin подготовь [JDK, SDK и Morphe Desktop по инструкции](morphe-learning-plan.md#подготовка). Нужны также Bash, Git, Python 3 и OpenSSL. Присвой `MORPHE_DESKTOP` абсолютный путь к проверенному файлу `desktop.jar`. Команды выполняй в одной отдельной сессии Bash, начиная из корня PWMobile. Для подготовки включи остановку при ошибке. Проверки отдельных шагов выполняй в дочерней оболочке. Тогда после ошибки можно исправить файл и повторить только этот шаг. Запиши показанный путь `lab`, чтобы сохранить работу между занятиями. При первом запуске понадобятся шаблон и зависимости из сети. С локальным клоном шаблона и прогретым кешем можно указать абсолютные пути `MORPHE_TEMPLATE` и `GRADLE_BIN` для автономной сборки.
 
 ```bash
 set -eu
@@ -36,9 +36,10 @@ mkdir "$pkg/lab"
 file=$pkg/lab/Practice.kt
 ```
 
-Определи один раз функцию проверки. Каждое имя шага должно быть новым. Каталог шага хранит исходник, MPP, журнал, неподписанный APK и отчёт Android. В отдельном каталоге `cd` действует до закрывающей скобки. Входом всегда служит один исходный APK. Если проверка не прошла, загляни в `apply.log`, исправь файл и дай новой попытке другое имя, например `one_retry`.
+Определи один раз функцию проверки. Каждое имя шага должно быть новым. Каталог шага хранит исходник, MPP, журнал, неподписанный APK и отчёт Android. Входом всегда служит один исходный APK. После подготовки выполни `set +e` один раз во внешней оболочке. Внутри скобок останется `set -eu`. Запускай каждый блок отдельно и переходи к следующему только после проверки результата. При ошибке Gradle прочитай вывод сборки. Если ошибка возникла позже, посмотри `apply.log` в каталоге шага. Исправь файл и дай повтору новое имя. Например, замени `one` на `one_retry` в вызове `test_step`, путях проверки и отката.
 
 ```bash
+set +e
 test_step() (
     set -eu
     step=$lab/$1
@@ -102,11 +103,14 @@ val practice = patch(
 - `single()` проверяет, что в нашем приложении ровно один тестовый компонент. Записываем его цель, затем идентификатор приложения. Java-классы сохраняют полные имена.
 
 ```bash
-test_step one
-grep -F "package: name='lab.pwm.practice'" "$lab/one/report.txt"
-grep -Fx "application-label:'Offline practice'" "$lab/one/report.txt"
-grep -Fx "application-label-ru:'Учебный режим'" "$lab/one/report.txt"
-grep -F "launchable-activity: name='lab.pwm.dialog.Intro'" "$lab/one/report.txt"
+(
+    set -eu
+    test_step one
+    grep -F "package: name='lab.pwm.practice'" "$lab/one/report.txt"
+    grep -Fx "application-label:'Offline practice'" "$lab/one/report.txt"
+    grep -Fx "application-label-ru:'Учебный режим'" "$lab/one/report.txt"
+    grep -F "launchable-activity: name='lab.pwm.dialog.Intro'" "$lab/one/report.txt"
+)
 ```
 
 Вопрос. Почему имя класса по-прежнему начинается с `lab.pwm.dialog`? Декларации классов не менялись. В [манифесте](../experiments/morphe/dialog/AndroidManifest.xml) они указаны полностью. На этом шаге новый идентификатор есть, новой иконки ещё нет. Обе локализованные подписи остались прежними. Если результат другой, вернись к `$base`, исходник приложения не менялся.
@@ -146,19 +150,25 @@ grep -F "launchable-activity: name='lab.pwm.dialog.Intro'" "$lab/one/report.txt"
 Первая строка ищет единственный элемент приложения. Вторая указывает ссылку на новый рисунок. Ссылку `android:label` и ресурсы переводов не трогай.
 
 ```bash
-test_step two
-grep -Fx "application-icon-160:'res/drawable/pwm_lab_icon.xml'" "$lab/two/report.txt"
-grep -F "launchable-activity: name='lab.pwm.dialog.Intro'" "$lab/two/report.txt"
+(
+    set -eu
+    test_step two
+    grep -Fx "application-icon-160:'res/drawable/pwm_lab_icon.xml'" "$lab/two/report.txt"
+    grep -F "launchable-activity: name='lab.pwm.dialog.Intro'" "$lab/two/report.txt"
+)
 ```
 
 Вопрос. Можно ли по новой картинке понять, что формы уже откроются? Нет. Запуск всё ещё ведёт в `Intro`. Для отрицательной проверки запусти финальный тест на текущем APK. Здесь ожидается строго определённый отказ.
 
 ```bash
-if python3 "$repo/check.py" "$tools/aapt2" "$base" "$lab/two/result.apk" lab.pwm.practice 2>"$lab/two/error.txt"; then
-    echo "Unexpected acceptance"
-    exit 1
-fi
-grep -F 'ValueError: Unexpected practice launcher' "$lab/two/error.txt"
+(
+    set -eu
+    if python3 "$repo/check.py" "$tools/aapt2" "$base" "$lab/two/result.apk" lab.pwm.practice 2>"$lab/two/error.txt"; then
+        echo "Unexpected acceptance"
+        exit 1
+    fi
+    grep -F 'ValueError: Unexpected practice launcher' "$lab/two/error.txt"
+)
 ```
 
 Откат — `cp "$lab/one/Practice.kt" "$file"`. Для продолжения оставь вариант второго шага.
@@ -194,9 +204,12 @@ val openDialogs = patch(
 Фильтр повторяется, потому что Morphe выбирает каждый патч по отдельности. Проверка внутри XML принимает только исходный или уже переименованный учебный пакет. Порядок применения двух патчей не важен. `single()` требует единственную Activity. Проверяем краткую и полную запись имени `Intro`. Только после этого меняем имя на класс `Lab`, уже входящий в наше приложение. Его окна написаны на Java, патч только выбирает первую Activity.
 
 ```bash
-test_step three
-grep -F 'Applied: Open offline dialogs' "$lab/three/apply.log"
-python3 "$repo/check.py" "$tools/aapt2" "$base" "$lab/three/result.apk" lab.pwm.practice
+(
+    set -eu
+    test_step three
+    grep -F 'Applied: Open offline dialogs' "$lab/three/apply.log"
+    python3 "$repo/check.py" "$tools/aapt2" "$base" "$lab/three/result.apk" lab.pwm.practice
+)
 ```
 
 Вопрос. Изменился ли `classes.dex`? Должны появиться две записи `Applied`, стартовый класс `lab.pwm.dialog.Lab` и итог `unchanged labels, icon and payload OK`. [Проверка](../experiments/morphe/check.py) сравнивает содержимое всех файлов APK, кроме записей подписи. Допускает изменения только манифеста, таблицы ресурсов и нового значка. Отрицательная проверка уже выполнена на предыдущем шаге. Для отката восстанови `cp "$lab/two/Practice.kt" "$file"`.
@@ -209,6 +222,11 @@ python3 "$repo/check.py" "$tools/aapt2" "$base" "$lab/three/result.apk" lab.pwm.
 (
     set -eu
     cd "$lab/three"
+    if "$tools/apksigner" verify result.apk >unsigned.log 2>&1; then
+        echo "Unexpected signature on result.apk"
+        exit 1
+    fi
+    grep -F 'DOES NOT VERIFY' unsigned.log
     "$tools/zipalign" -P 16 4 result.apk aligned.apk
     LAB_PASSWORD=$(openssl rand -hex 18)
     export LAB_PASSWORD
@@ -236,13 +254,14 @@ adb -s "$SERIAL" shell pm list packages -3
 
 ```bash
 adb -s "$SERIAL" install "$base"
-adb -s "$SERIAL" install "$lab/three/dialog.apk"
+practice_apk="$lab/three/dialog.apk"
+adb -s "$SERIAL" install "$practice_apk"
 adb -s "$SERIAL" shell am instrument -w lab.pwm.practice/lab.pwm.dialog.Exercise
 ```
 
 Сверь результат с [практикумом по диалогам](morphe-dialog-lab.md). Убедись, что в меню два одинаковых названия. Открой значок с бирюзовым треугольником. Пройди выбор адреса, доверие, вход, код. Повтори на другом языке через меню сценариев. Откажись при замене отпечатка и открой тот же адрес повторно. Старый отпечаток должен сохраниться.
 
-До отката проверь [пути двух учебных OBB](morphe-dialog-lab.md#проверь-путь-и-содержимое-двух-учебных-obb). В команде повторной установки используй текущую сборку `$lab/three/dialog.apk`. Проверь, что приложение отклоняет подмену каждой метки по отдельности и принимает восстановленную пару. Исходные OBB из XAPK оставь в стороне.
+До отката проверь [пути двух учебных OBB](morphe-dialog-lab.md#проверь-путь-и-содержимое-двух-учебных-obb). Оставь значение `practice_apk` из блока установки. Оно будет использовано повторно. Проверь, что приложение отклоняет подмену каждой метки по отдельности и принимает восстановленную пару. Исходные OBB из XAPK оставь в стороне.
 
 Откат — `adb -s "$SERIAL" uninstall lab.pwm.practice`. Для оставшегося приложения запусти `adb -s "$SERIAL" shell am instrument -w lab.pwm.dialog/.Exercise`. Ожидается `The launcher must resolve to the patched dialog activity`. Инструкция должна снова открываться с иконки. Удали учебное приложение командой `adb -s "$SERIAL" uninstall lab.pwm.dialog`, проверь пустой список и останови одноразовый AVD. После занятия удали только созданные тобой временные файлы с тестовым ключом. Ученический Kotlin можно сохранить отдельно.
 
@@ -256,7 +275,7 @@ adb -s "$SERIAL" shell am instrument -w lab.pwm.practice/lab.pwm.dialog.Exercise
 set -euo pipefail
 out=$(mktemp -d)
 mkdir "$out/src"
-git archive deee890a:experiments/morphe | tar -xf - -C "$out/src"
+git archive 224dccb5:experiments/morphe | tar -xf - -C "$out/src"
 (
     cd "$out/src"
     python3 -B -m unittest -v test_check
@@ -266,9 +285,9 @@ git archive deee890a:experiments/morphe | tar -xf - -C "$out/src"
 )
 ```
 
-17 декабря 2026 года из этого архива прошли четыре проверки файлов и 13 сценариев модели. Эталонный и ученический APK на Android 14 каждый прошли 887 проверок. Изменение идентификатора на `local.pwrd.pwm` применялось отдельно к локальной копии Global. В ней остались прежними 95 строк названий, исходная Activity, код и файлы заставки. Среди новых ресурсов появился только `res/drawable/pwm_lab_icon.xml`. Ограничение параллельной установки из-за имени стороннего провайдера описано [в отчёте](morphe-learning-plan.md#global-на-отдельном-android-14-avd). Четыре диалога в Global не добавлялись.
+Ранний прогон `deee890a` 17 декабря 2026 года прошёл четыре проверки файлов и 13 сценариев модели. Эталонный и ученический APK на Android 14 каждый прошли 887 проверок. Изменение идентификатора на `local.pwrd.pwm` применялось отдельно к локальной копии Global. В ней остались прежними 95 строк названий, исходная Activity, код и файлы заставки. Среди новых ресурсов появился только `res/drawable/pwm_lab_icon.xml`. Ограничение параллельной установки из-за имени стороннего провайдера описано [в отчёте](morphe-learning-plan.md#global-на-отдельном-android-14-avd). Четыре диалога в Global не добавлялись.
 
-Архив содержит исходную проверку 29 локальных обменов TLS. Для проверки тех же окон с локальным HTTPS и проверки системного доверия возьми актуальную версию [следующего практикума](morphe-trust-lab.md). Эти два опыта добавлены после указанного снимка.
+В `deee890a` была проверка 29 локальных обменов TLS. Проверка учебных OBB там ещё отсутствовала. Для повторения команд выше выбран `224dccb5`, где уже есть этот режим, две локализации и [практикум доверия](morphe-trust-lab.md). Сборка APK сама по себе не запускает тест на Android.
 
 ## 7. Проверяем имена провайдеров на этапе сборки своего приложения
 

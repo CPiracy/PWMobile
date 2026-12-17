@@ -40,7 +40,6 @@ from pwm.db import rounds as round_store
 from pwm.db import tames as tame_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
-from pwm.db.query import run_ddl, table_exists
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
 from pwm.db.shop import clear_buyback
 from pwm.events import record
@@ -97,6 +96,7 @@ from pwm.game import (
     local_partners,
     local_party,
     local_round,
+    storage,
 )
 from pwm.game import global_common_limit_shop as limited_shop
 from pwm.game import global_mount_spirit as spirit
@@ -104,9 +104,7 @@ from pwm.game import global_new_server_gift as gifts
 from pwm.game.global_activeness import (
     ACTIVENESS_CLAIM,
     ACTIVENESS_REQUEST,
-    ACTIVENESS_SCHEMA,
     ACTIVENESS_UPDATE,
-    ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA,
     parse_activeness,
 )
 from pwm.game.global_airbus import (
@@ -128,7 +126,6 @@ from pwm.game.global_artifacts import (
     UPGRADE_ARTIFACT,
     UPGRADE_ARTIFACT_SYNC,
     ArtifactPack,
-    initialize_artifacts,
     pack_position_request,
     reconcile_artifact_health,
     sync_request,
@@ -138,19 +135,13 @@ from pwm.game.global_combat import (
     BALL_SKILLS,
     BREAK_CURRENT_SKILL,
     BREAK_FINISH,
-    COMBAT_COOLDOWN_SCHEMA,
-    COMBAT_TARGET_SCHEMA,
     DELETE_OBJECT,
-    GROUPED_COMBAT_COOLDOWN_SCHEMA,
     NORMAL_FINISH,
     NORMAL_SKILL_ID_RADIX,
     PRACTICE_RECOVERY_REQUEST,
-    PRACTICE_SKILL_LEARN_SCHEMA,
-    PRACTICE_SKILL_RANK_SCHEMA,
     PRACTICE_SKILL_UPGRADE,
     RESET_PRACTICE_SKILLS,
     SHOW_DAMAGE,
-    SKILL_BAR_SCHEMA,
     SKILL_BAR_SIZE,
     SKILL_FINISH,
     SYNC_SKILL_BAR,
@@ -165,7 +156,6 @@ from pwm.game.global_combat import (
     attack_arguments,
     attack_is_ready,
     ball_skill_action,
-    initialize_shared_spawns,
     known_skill_message,
     load_practice_skill_ranks,
     load_shared_spawns,
@@ -209,8 +199,6 @@ from pwm.game.global_craft import (
     craft_ranks,
     craft_state,
     gather_once,
-    initialize_craft,
-    initialize_craft_ranks,
     make_recipe,
     parse_craft,
     save_craft_contribution,
@@ -219,10 +207,7 @@ from pwm.game.global_craft import (
 )
 from pwm.game.global_delivery import ItemDelivery, exchange_festival_item
 from pwm.game.global_depot import (
-    ACCOUNT_STORAGE_SCHEMA,
-    DEPOT_FLAGS_SCHEMA,
     DEPOT_PACK,
-    DEPOT_SCHEMA,
     PUT_DEPOT_ITEM,
     QUICK_DEPOT_DEPOSIT,
     SET_DEPOT_FLAG,
@@ -241,8 +226,6 @@ from pwm.game.global_depot import (
 from pwm.game.global_equipment import (
     EQUIP_ITEM,
     EQUIPMENT_PACK,
-    EQUIPMENT_SCHEMA,
-    EQUIPPED_CONTAINER_SCHEMA,
     KIT_PACK_SLOTS,
     PUT_KIT_PACK,
     SACK_CLIENT_SLOT,
@@ -263,7 +246,6 @@ from pwm.game.global_equipment import (
 from pwm.game.global_exchange import (
     EXCHANGE_BUY,
     EXCHANGE_COUNT,
-    create_exchange_schema,
     exchange_count_message,
     parse_exchange,
 )
@@ -274,9 +256,6 @@ from pwm.game.global_flight import (
     CLAIM_FLIGHT_TUTORIAL_REWARD,
     FAST_FLIGHT_RESULT,
     FLIGHT_DATA,
-    FLIGHT_SCHEMA,
-    FLIGHT_TUTORIAL_SCHEMA,
-    FLIGHT_WARDROBE_SCHEMA,
     LAND,
     SYNC_FLIGHT_TUTORIAL_REWARD,
     TAKEOFF,
@@ -302,8 +281,6 @@ from pwm.game.global_ground_items import (
     PICKUP_RESULT,
     claim_ground_drop,
     expire_ground_drops,
-    initialize_contributions,
-    initialize_ground_drops,
     load_ground_drops,
     pickup_object_id,
     place_ground_drop,
@@ -317,14 +294,12 @@ from pwm.game.global_homestead import (
     ENTER_HOME,
     FREE_SETTLEMENT,
     HOME_FUNCTION_UPGRADED,
-    HOME_SETTLEMENT_SCHEMA,
     MAP_REQUESTS,
     OPEN_DECORATION,
     OPEN_HOME_FIELD,
     OPEN_HOME_LEVEL,
     OPEN_HOME_LEVEL_FIELD,
     OPERATE_SCENE_BUILDING,
-    PERSONAL_HOME_SCHEMA,
     REDWOOD_STOOL,
     SCENE_BUILDING_UPDATE,
     SETTLE_HOME,
@@ -368,14 +343,10 @@ from pwm.game.global_inventory import (
     AUTO_USE_SILVER,
     AUTO_USE_SPIRIT,
     AUTO_USE_TALISMAN_SHARDS,
-    BAG_SCHEMA,
-    BAG_SPLIT_RECEIPTS_SCHEMA,
-    COOLDOWN_SCHEMA,
     DEFAULT_BACKPACK_SLOTS,
     DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT,
     EXCHANGE_REWARD_BOX,
-    FESTIVAL_SCHEMA,
     KITBAG,
     KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG,
@@ -422,7 +393,6 @@ from pwm.game.global_mail import (
     OPEN_MAIL_STORE,
     Mail,
     find_mail,
-    initialize_mail,
     mail_arguments,
     parse_mail,
     send_player_attachment,
@@ -432,7 +402,6 @@ from pwm.game.global_mail import READ as READ_MAIL
 from pwm.game.global_mail import STORE as STORE_MAIL
 from pwm.game.global_mail import claim as claim_mail
 from pwm.game.global_mail import delete as delete_mail
-from pwm.game.global_mail import deliver as deliver_mail
 from pwm.game.global_mail import inbox as mail_inbox
 from pwm.game.global_mail import read as read_mail
 from pwm.game.global_mall import MALL_BUY, mall_arguments, parse_mall
@@ -441,7 +410,6 @@ from pwm.game.global_market import cancel as cancel_market_listing
 from pwm.game.global_market import (
     close_market,
     due_deals,
-    initialize_market,
     load_lots,
     market_for_owner,
     market_quota,
@@ -473,7 +441,6 @@ from pwm.game.global_missions import (
     MissionArea,
     MissionProfile,
     current_copy_event,
-    initialize_missions,
     interaction_mission_id,
     mission_is_turned_in,
     mission_parameter,
@@ -501,7 +468,6 @@ from pwm.game.global_mount_skins import (
     SYNC_CHARM,
     charm_sync,
     collect_mount_skin,
-    create_mount_skin_schema,
     fashion_sync,
     load_mount_skins,
     mark_owned_mount,
@@ -524,13 +490,10 @@ from pwm.game.global_personal_chat import (
     tell_chat_request,
 )
 from pwm.game.global_shop import (
-    ACCOUNT_DAILY_PURCHASE_SCHEMA,
     BOUND_INGOTS,
     BOUNTY_ORDERS,
     BUYBACK_PACK,
-    BUYBACK_SCHEMA,
     CURRENCY_BALANCE_LIMITS,
-    DAILY_PURCHASE_SCHEMA,
     GED_COIN,
     GLORY_COIN,
     GOLD_COIN,
@@ -545,7 +508,6 @@ from pwm.game.global_shop import (
     WALLET_FIELDS,
     YUANBAO,
     ZHENBAO_COIN,
-    initialize_wallet,
     load_buyback,
     parse_shop,
     save_wallet_balance,
@@ -556,15 +518,12 @@ from pwm.game.global_star_shift import (
     CONFIRM_STAR_SHIFT,
     REQUEST_STAR_SHIFT,
     STAR_SHIFT_PREVIEW,
-    STAR_SHIFT_SCHEMA,
     shift_request,
 )
 from pwm.game.global_titles import (
     BROADCAST_CURRENT_TITLE,
     EQUIP_TITLE,
     SYNC_TITLE_INFO,
-    TITLE_SCHEMA,
-    TITLE_SELECTION_SCHEMA,
     UNEQUIP_TITLE,
     UPDATE_TITLE,
     award_title,
@@ -579,12 +538,10 @@ from pwm.game.global_titles import (
 )
 from pwm.game.global_token_shop import (
     OPEN_TOKEN_SHOP,
-    TOKEN_COUNT_SCHEMA,
     TOKEN_SHOP_BUY,
     TOKEN_SHOP_BUY_COINS,
     TOKEN_SHOP_REQUEST,
     TOKEN_SHOP_STATE,
-    TOKEN_WALLET_SCHEMA,
     parse_token_shop,
     token_shop_arguments,
 )
@@ -13114,254 +13071,11 @@ class GlobalGameServer(ThreadingTCPServer):
             profile = self.bigworld_chat
             if profile and profile.relay_directory and profile.server_level >= profile.minimum_server_level:
                 self.chat_relay = global_bigworld_chat.LocalRelay(profile.relay_directory, world_id, profile.peers)
-            self._initialize_storage()
+            with self.world.transaction(write=True) as database:
+                storage.initialize_game(self, database)
         except BaseException:
             self.server_close()
             raise
-
-    def _initialize_storage(self):
-        """Apply schema and startup deliveries in one transaction after binding the game port."""
-        with self.world.transaction(write=True) as database:
-            run_ddl(database, role_store.ROLE_SCHEMA)
-            run_ddl(database, round_store.CUJU_ENTRY_SCHEMA)
-            run_ddl(database, PRACTICE_MATCH_ENTRY_SCHEMA)
-            run_ddl(database, global_party.TARGET_SCHEMA)
-            battle_store.ensure_observer_column(database)
-            for scene_class, admission in self.practice_battles.items():
-                admission.restore_entry_roles(database, self.scenes[scene_class])
-            if self.maze_phase_checkpoint is not None:
-                run_ddl(database, MAZE_PHASE_SCHEMA)
-            if self.home_scene is not None:
-                run_ddl(database, PERSONAL_HOME_SCHEMA)
-                if self.homestead_map:
-                    run_ddl(database, HOME_SETTLEMENT_SCHEMA)
-            run_ddl(database, role_store.STATS_SCHEMA)
-            for profession, sex in self.starting_stats:
-                self.initialize_missing_stats(database, profession, sex)
-            if (
-                self.missions
-                or any(node.mission_id is not None for node in self.practice.values())
-                or any(rule.required_mission for rule in self.practice_pills.values())
-            ):
-                initialize_missions(database)
-            if self.talismans:
-                run_ddl(database, global_talismans.SCHEMA)
-            initialize_artifacts(database, self.artifacts)
-            if self.pneuma:
-                global_pneuma.create_schema(database)
-            if self.reputation:
-                run_ddl(database, global_reputation.SCHEMA)
-            run_ddl(database, TITLE_SCHEMA)
-            run_ddl(database, TITLE_SELECTION_SCHEMA)
-            if self.chat_frame:
-                run_ddl(database, global_chat_frames.CHAT_FRAME_SCHEMA)
-            if self.sacred_books:
-                global_sacred_books.initialize_books(
-                    database,
-                    self.sacred_books,
-                    first_slot=self.sacred_book_first_slot_level is not None,
-                )
-            if self.attacks:
-                run_ddl(database, COMBAT_TARGET_SCHEMA)
-                run_ddl(database, COMBAT_COOLDOWN_SCHEMA)
-                run_ddl(database, GROUPED_COMBAT_COOLDOWN_SCHEMA)
-            if self.shared_targets:
-                initialize_shared_spawns(database)
-                if any(profile.party_ground_loot or profile.share_experience for profile in self.scenes.values()):
-                    initialize_contributions(database)
-            if any(profile.copy_reward is not None for profile in self.scenes.values()):
-                run_ddl(database, copy_rewards.SCHEMA)
-            if self.abyssal_origins:
-                run_ddl(database, global_abyssal.SCHEMA)
-            if self.heavenfall_tower is not None:
-                run_ddl(database, global_heavenfall.SCHEMA)
-            if self.skill_bars:
-                run_ddl(database, SKILL_BAR_SCHEMA)
-            if self.has_practice_upgrades:
-                run_ddl(database, PRACTICE_SKILL_RANK_SCHEMA)
-            if any(bar.learning_skills for bar in self.skill_bars.values()):
-                run_ddl(database, PRACTICE_SKILL_LEARN_SCHEMA)
-            if self.has_practice_flight:
-                run_ddl(database, FLIGHT_SCHEMA)
-            if self.has_flight_tutorial:
-                run_ddl(database, FLIGHT_TUTORIAL_SCHEMA)
-            if self.flight_activations:
-                run_ddl(database, FLIGHT_WARDROBE_SCHEMA)
-            if self.has_practice_tames:
-                tame_store.initialize(database)
-            self.has_flight_table = table_exists(database, flight_store.Flight.__tablename__)
-            if self.bag is not None:
-                run_ddl(database, BAG_SCHEMA)
-                if self.festivals:
-                    run_ddl(database, FESTIVAL_SCHEMA)
-                run_ddl(database, global_auto_sell.SCHEMA)
-                run_ddl(database, global_study_bag.SCHEMA)
-                if self.constellation is not None:
-                    global_constellation.initialize_slots(database)
-                    if self.constellation.star_shift is not None:
-                        run_ddl(database, STAR_SHIFT_SCHEMA)
-                run_ddl(database, BAG_SPLIT_RECEIPTS_SCHEMA)
-                run_ddl(database, COOLDOWN_SCHEMA)
-                initialize_ground_drops(database)
-                self.timed_ground_items = (
-                    self.public_ground_items
-                    or self.world.settings.game.ground_seconds is not None
-                    or ground_store.has_expiration(database)
-                )
-                run_ddl(database, EQUIPMENT_SCHEMA)
-                run_ddl(database, EQUIPPED_CONTAINER_SCHEMA)
-                if self.bag.refinement is not None:
-                    lab_refinement.create_refinement_schema(database)
-                if self.gem_socket is not None:
-                    run_ddl(database, lab_gem_socket.ROLE_SCHEMA if self.native_role_socket else lab_gem_socket.SCHEMA)
-                if self.bag.mount_skins_enabled:
-                    create_mount_skin_schema(database)
-                if self.costumes_enabled:
-                    run_ddl(database, global_costumes.COSTUME_SCHEMA)
-                    run_ddl(database, global_costumes.COSTUME_SELECTION_SCHEMA)
-                    run_ddl(database, global_costumes.COSTUME_HIDDEN_SCHEMA)
-                    run_ddl(database, global_costumes.COSTUME_DYE_SCHEMA)
-            if self.starplate is not None:
-                run_ddl(database, global_starplate.STARPLATE_SCHEMA)
-                global_starplate.create_experience_schema(database)
-                if self.starplate.balance_upgrade:
-                    run_ddl(database, global_starplate.STARPLATE_STARGAZE_SCHEMA)
-                if (
-                    self.starplate.experience_feed is not None
-                    and self.starplate.experience_feed.weekly_limit is not None
-                ):
-                    run_ddl(database, global_starplate.STARPLATE_WEEKLY_FEED_SCHEMA)
-            if self.meridians is not None:
-                run_ddl(database, global_meridians.SCHEMA)
-                if self.meridians.page_item_id is not None:
-                    run_ddl(database, global_meridians.PAGE_SCHEMA)
-                if (
-                    self.meridians.page_item_id is not None
-                    or self.meridians.upgrade_cost is not None
-                    or self.meridians.learn_material_id is not None
-                ):
-                    run_ddl(database, global_meridians.MANUAL_RANK_SCHEMA)
-                if self.meridians.learn_material_id is not None or self.meridians.page_item_id is not None:
-                    run_ddl(database, global_meridians.MANUAL_LEARNING_SCHEMA)
-            if self.kitbag_items is not None:
-                bag_store.initialize_kitbag(
-                    database, MAX_BACKPACK_SLOTS_WITH_KITBAG, self.kitbag_items & self.bag.items.keys()
-                )
-            if self.wallet_defaults or self.test_bid_credits is not None:
-                initialize_wallet(database, self.wallet_defaults)
-            if self.common_limit_shop is not None:
-                run_ddl(database, limited_shop.PURCHASE_SCHEMA)
-                if self.common_limit_shop.weekly_quota:
-                    run_ddl(database, limited_shop.WEEKLY_PURCHASE_SCHEMA)
-            if self.limit_shop is not None:
-                run_ddl(database, global_limit_shop.PURCHASE_SCHEMA)
-            if self.practice:
-                global_practice.ensure_practice_schema(database)
-                if self.practice_breakthroughs:
-                    run_ddl(database, global_practice.BREAKTHROUGH_SCHEMA)
-                    if self.practice_pills:
-                        run_ddl(database, global_practice.CHARGE_SCHEMA)
-                    if any(rule.native for rule in self.practice_breakthroughs.values()):
-                        run_ddl(database, global_practice.OPEN_BREAKTHROUGH_SCHEMA)
-            if self.test_bid_credits is not None:
-                local_auction_bid.initialize(database)
-            if self.vouchers is not None:
-                run_ddl(database, lab_vouchers.VOUCHER_SCHEMA)
-            if self.test_recharges is not None:
-                lab_test_recharges.create_test_recharge_schema(database)
-            if self.weekly_recharge is not None:
-                run_ddl(database, lab_test_recharges.WEEKLY_REWARD_SCHEMA)
-            if self.depot is not None:
-                run_ddl(database, DEPOT_SCHEMA)
-                if self.depot.group_levels:
-                    run_ddl(database, DEPOT_FLAGS_SCHEMA)
-            if self.tournament_lottery is not None:
-                run_ddl(database, TOURNAMENT_LOTTERY_SCHEMA)
-            if self.practice_scoring:
-                run_ddl(database, COMBAT_TARGET_SCHEMA)
-                run_ddl(database, PRACTICE_BATTLE_REWARD_SCHEMA)
-                run_ddl(database, global_battle_standings.SCHEMA)
-                run_ddl(database, global_battle_standings.GUILD_SCHEMA)
-                run_ddl(database, PRACTICE_BATTLE_RESULT_SCHEMA)
-                run_ddl(database, global_practice_battle.MATCH_SCHEMA)
-                run_ddl(database, global_practice_battle.TARGET_SCHEMA)
-                run_ddl(database, global_practice_battle.UPGRADE_SCHEMA)
-                self.practice_battle_conflicts.update(
-                    scene_class
-                    for scene_class, admission in self.practice_scoring.items()
-                    if not global_practice_battle.prepare(database, self.scenes[scene_class], admission)
-                )
-            if self.account_storage_slots is not None:
-                run_ddl(database, ACCOUNT_STORAGE_SCHEMA)
-            if self.shop is not None:
-                if self.shop.buyback:
-                    run_ddl(database, BUYBACK_SCHEMA)
-                daily_limit_scopes = {
-                    offer.daily_limit_scope
-                    for catalog in self.shop.catalogs.values()
-                    for offer in catalog.values()
-                    if offer.daily_limit is not None
-                }
-                if "role" in daily_limit_scopes:
-                    run_ddl(database, DAILY_PURCHASE_SCHEMA)
-                if "account" in daily_limit_scopes:
-                    run_ddl(database, ACCOUNT_DAILY_PURCHASE_SCHEMA)
-            if self.exchange is not None:
-                create_exchange_schema(database)
-            if self.daily_sign_in:
-                self.daily_sign_in.create_schema(database)
-            if self.new_server_gift:
-                run_ddl(database, gifts.SCHEMA)
-            if self.automatic_progression is not None and self.automatic_progression.achievement_level_records:
-                run_ddl(database, global_achievements.CLAIMS_SCHEMA)
-            if self.achievement_point_rewards:
-                run_ddl(database, global_achievements.POINT_CLAIMS_SCHEMA)
-            if self.activeness is not None:
-                run_ddl(database, ACTIVENESS_SCHEMA)
-                if self.activeness.additional_rewards:
-                    run_ddl(database, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA)
-            if self.token_shop is not None:
-                run_ddl(database, TOKEN_WALLET_SCHEMA)
-                run_ddl(database, TOKEN_COUNT_SCHEMA)
-            if self.mail is not None:
-                initialize_mail(database)
-                if any(not role_store.role_exists(database, mail.role_id) for mail in self.mail):
-                    raise ValueError("Mail recipient is missing from the game database")
-                for mail in self.mail:
-                    deliver_mail(database, mail)
-            if self.market is not None:
-                initialize_market(database)
-            if self.auction is not None:
-                global_auction.initialize_auction(database)
-            if self.craft is not None:
-                if self.craft.source.scene_class not in self.scenes:
-                    raise ValueError("Gather source scene is missing from the game profile")
-                initialize_craft(database)
-            elif self.guild_training is not None:
-                initialize_craft_ranks(database)
-            if self.guild_training is not None:
-                run_ddl(database, global_guild_training.SCHEMA)
-                run_ddl(database, global_guild_training.ADDITION_SCHEMA)
-            if self.mount_spirit_mission:
-                run_ddl(database, spirit.SCHEMA)
-                run_ddl(database, spirit.SKILL_SCHEMA)
-            if self.eidolon_missions:
-                run_ddl(database, global_eidolons.SCHEMA)
-                run_ddl(database, global_eidolons.SKILL_SCHEMA)
-            if self.fate_presets:
-                run_ddl(database, global_fate_presets.SCHEMA)
-                if self.fate_charms is not None:
-                    global_fate_presets.create_slot_schema(database)
-                    if self.fate_charms.slot_companions:
-                        run_ddl(database, global_fate_charms.DEPLOYMENT_SCHEMA)
-            if self.fate_charms is not None or table_exists(database, "global_fate_item_upgrades"):
-                global_fate_presets.create_upgrade_schema(database)
-            if self.card_formation is not None:
-                global_card_formation.initialize(
-                    database,
-                    ranks=self.card_formation.upgrade_material_id is not None
-                    or self.card_formation.rank_material_guid is not None,
-                )
 
     def publish_cuju_score(self, round_id):
         """Refresh authorized scene entries after the local ball action commits."""

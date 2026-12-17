@@ -14,7 +14,7 @@ from pwm.api import local_world
 from pwm.db import roles
 from pwm.db.accounts import Character
 from pwm.db.query import table_exists
-from pwm.game import global_game
+from pwm.game import global_game, storage
 
 
 def test_http_startup_rolls_back_earlier_features_when_last_migration_fails(tmp_path, monkeypatch):
@@ -54,7 +54,7 @@ def test_game_startup_can_use_the_orm_before_publishing_the_listener(tmp_path, m
 
     with local_world.LocalWorldServer(path, port=0, accounts=fixture.ACCOUNTS) as world:
         with monkeypatch.context() as context:
-            context.setattr(global_game, "initialize_artifacts", reject)
+            context.setattr(storage, "initialize_artifacts", reject)
             with pytest.raises(RuntimeError, match="invalid active item"):
                 global_game.GlobalGameServer(
                     world, 0, global_game.Scene(11, fixture.SPAWN), send_mask=fixture.SERVER_MASK

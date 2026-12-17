@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from math import dist
 
 from pwm.db import inventory, shop
-from pwm.db.query import run_ddl
+from pwm.db.schema import ensure_tables
 from pwm.db.shop import ACCOUNT_DAILY_PURCHASE_SCHEMA as ACCOUNT_DAILY_PURCHASE_SCHEMA
 from pwm.db.shop import BUYBACK_CAPACITY
 from pwm.db.shop import BUYBACK_SCHEMA as BUYBACK_SCHEMA
 from pwm.db.shop import DAILY_PURCHASE_SCHEMA as DAILY_PURCHASE_SCHEMA
-from pwm.db.wallet import WALLET_SCHEMA, exceeds_limit, save_wallet_balance, wallet_balance
+from pwm.db.wallet import WALLET_SCHEMA as WALLET_SCHEMA
+from pwm.db.wallet import Wallet, exceeds_limit, save_wallet_balance, wallet_balance
 from pwm.game.global_inventory import BACKPACK, Stack, add_items, load_bag, positive_item_integer
 from pwm.game.global_world_time import DAY_SECONDS, world_day, world_week_start
 from pwm.protocol.messages import message_type, varint_request
@@ -60,7 +61,7 @@ OFFER_INDICES = {str(index) for index in range(80)}
 
 def initialize_wallet(database, starting_balances):
     """Ensure all saved currencies fit this profile's client fields."""
-    run_ddl(database, WALLET_SCHEMA)
+    ensure_tables(database, Wallet)
     for currency in starting_balances.keys() & CURRENCY_BALANCE_LIMITS.keys():
         if exceeds_limit(database, currency, CURRENCY_BALANCE_LIMITS[currency]):
             name = {

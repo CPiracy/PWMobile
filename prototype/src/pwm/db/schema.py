@@ -4,8 +4,19 @@ from contextlib import contextmanager
 
 from sqlalchemy.orm import Session
 
-from pwm.db.query import run_ddl
+from pwm.db.query import create_table, run_ddl
 from pwm.db.transaction import has_transaction, transaction
+
+
+def ensure_tables(database, *models):
+    """Create the selected mapped tables in declaration order on the caller's connection.
+
+    Args:
+        database: Current world session or the connection of a standalone profile tool.
+        *models: SQLAlchemy mappings for enabled features, ordered by dependency.
+    """
+    for model in models:
+        run_ddl(database, create_table(model))
 
 
 @contextmanager

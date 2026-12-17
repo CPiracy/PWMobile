@@ -21,6 +21,9 @@ def test_routes_do_not_execute_sql_or_open_sqlite(package):
     for path in sources:
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "pwm.db.query":
+                if any(name.name == "run_ddl" for name in node.names):
+                    violations.append((path.name, node.lineno, "run_ddl"))
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue
             if node.func.attr in {"execute", "executemany", "executescript", "exec_driver_sql"} or (
@@ -35,3 +38,20 @@ def test_world_session_requires_an_explicit_statement(tmp_path):
     with transaction(Accounts(tmp_path / "world.db").engine) as session:
         with pytest.raises(ArgumentError):
             session.execute("SELECT 1")
+
+
+def test_repositories_do_not_depend_on_listeners_or_gameplay():
+    """Keep storage migrations usable without loading application profiles."""
+    hits = []
+    for path in Path(pwm.db.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
+            if isinstance(node, ast.ImportFrom):
+                names = [f"{node.module}.{item.name}" for item in node.names]
+            elif isinstance(node, ast.Import):
+                names = [name.name for name in node.names]
+            else:
+                continue
+            for name in names:
+                if name.startswith(("pwm.game", "pwm.api", "pwm.protocol")):
+                    hits.append((path.name, node.lineno, name))
+    assert hits == []

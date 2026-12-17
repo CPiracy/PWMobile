@@ -1,7 +1,11 @@
 """Earned titles and a role's saved display choice."""
 
-from sqlite3 import IntegrityError
-
+from pwm.db import titles as store
+from pwm.db.roles import owns_role
+from pwm.db.titles import TITLE_SCHEMA as TITLE_SCHEMA
+from pwm.db.titles import TITLE_SELECTION_SCHEMA as TITLE_SELECTION_SCHEMA
+from pwm.db.titles import award_title as award_title
+from pwm.db.titles import load_titles as load_titles
 from pwm.game.local_rules import require
 from pwm.protocol.catalog import command_type, single_values
 
@@ -10,22 +14,6 @@ UPDATE_TITLE = 12951
 BROADCAST_CURRENT_TITLE = 10574
 EQUIP_TITLE = 11173
 UNEQUIP_TITLE = 11849
-
-TITLE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_role_titles (
-        acquisition_id INTEGER PRIMARY KEY,
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        title_id INTEGER NOT NULL CHECK (title_id > 0),
-        acquired_at INTEGER NOT NULL CHECK (acquired_at > 0),
-        UNIQUE (character_id, title_id)
-    )
-"""
-TITLE_SELECTION_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS lab_title_selection (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        title_id INTEGER NOT NULL CHECK (title_id >= 0)
-    )
-"""
 
 
 def parse_title_luck_bonuses(profile, maximum):
@@ -62,34 +50,12 @@ def parse_title_luck_bonuses(profile, maximum):
     return bonuses
 
 
-def award_title(database, role_id, title_id, acquired_at):
-    return bool(
-        database.execute(
-            """
-        INSERT INTO global_role_titles (character_id, title_id, acquired_at) VALUES (?, ?, ?)
-        ON CONFLICT (character_id, title_id) DO NOTHING
-    """,
-            (role_id, title_id, acquired_at),
-        ).rowcount
-    )
-
-
 def title_update(title_id, acquired_at):
     return command_type(UPDATE_TITLE)(f1=0, f3=title_id, f4=acquired_at, f5=1, f8=0).SerializeToString()
 
 
 def current_title(role_id, title_id):
     return command_type(BROADCAST_CURRENT_TITLE)(f1=role_id, f2=title_id).SerializeToString()
-
-
-def load_titles(database, role_id):
-    return database.execute(
-        """
-        SELECT title_id, acquired_at FROM global_role_titles
-        WHERE character_id = ? ORDER BY acquisition_id
-    """,
-        (role_id,),
-    ).fetchall()
 
 
 def selected_title(database, role_id, titles=()):
@@ -106,9 +72,9 @@ def selected_title(database, role_id, titles=()):
     Returns:
         The visible title ID, zero for an explicit hide, or None if absent.
     """
-    row = database.execute("SELECT title_id FROM lab_title_selection WHERE character_id = ?", (role_id,)).fetchone()
-    if row is not None:
-        return row[0]
+    selected = store.choice(database, role_id)
+    if selected is not None:
+        return selected
     return titles[-1][0] if titles else None
 
 
@@ -150,35 +116,21 @@ def title_state(database, account_id, role_id, body):
         RuleError: The role, selection or title cannot be used.
         IntegrityError: The display choice could not be saved.
     """
-    owned = database.execute(
-        """
-        SELECT 1 FROM characters JOIN global_roles ON global_roles.character_id = characters.id
-        WHERE characters.id = ? AND account_id = ?
-    """,
-        (role_id, account_id),
-    ).fetchone()
-    require(owned is not None, "character_not_found", 404)
+    require(owns_role(database, account_id, role_id), "character_not_found", 404)
     titles = load_titles(database, role_id)
     old_title = selected_title(database, role_id, titles)
+    earned = [{"title_id": key, "acquired_at": at} for key, at in titles]
     if body is None:
-        return {"active_title": old_title or None, "titles": [dict(row) for row in titles]}, False
+        return {"active_title": old_title or None, "titles": earned}, False
     title_id = body.get("title_id")
     require(
         body.keys() == {"title_id"} and (title_id is None or (type(title_id) is int and title_id > 0)),
         "invalid_title_selection",
         400,
     )
-    require(title_id is None or any(row["title_id"] == title_id for row in titles), "title_not_owned")
-    saved = database.execute(
-        """
-        INSERT INTO lab_title_selection (character_id, title_id) VALUES (?, ?)
-        ON CONFLICT (character_id) DO UPDATE SET title_id = excluded.title_id
-    """,
-        (role_id, title_id or 0),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not save title selection")
-    return {"active_title": title_id, "titles": [dict(row) for row in titles]}, (old_title or None) != title_id
+    require(title_id is None or any(key == title_id for key, _ in titles), "title_not_owned")
+    store.choose(database, role_id, title_id or 0)
+    return {"active_title": title_id, "titles": earned}, (old_title or None) != title_id
 
 
 def title_info(titles, title_id=None):

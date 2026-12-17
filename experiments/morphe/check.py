@@ -38,6 +38,14 @@ def verify_manifest(original, patched, source_id, target_id):
         expected.append(line)
 
     def without_icon(lines):
+        """Normalize only the numeric icon reference before comparing manifests.
+
+        Args:
+            lines: Output of aapt2 with build-specific line numbers removed.
+
+        Returns:
+            Manifest lines with icon resource numbers removed.
+        """
         return [re.sub(r"(:icon\(0x01010002\)=@)0x[0-9a-f]+", r"\1", line) for line in lines]
 
     if without_icon(expected) != without_icon(observed):

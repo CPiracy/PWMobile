@@ -1,6 +1,7 @@
 """Check legacy lot migration and receipt preservation with SQLAlchemy."""
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 from sqlalchemy import column, select, table
@@ -56,3 +57,66 @@ def test_relisting_failure_preserves_original_tables(tmp_path):
         run_ddl(db, "DROP TABLE temp.saved_lots")
         resale.allow_relisting(db, "lots", "sales")
         run_ddl(db, "INSERT INTO lots(source_guid) VALUES(42)")
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "source_guid integer NOT NULL UNIQUE",
+        "source_guid INTEGER NOT NULL  UNIQUE",
+        "[source_guid] INTEGER NOT NULL UNIQUE",
+        "`source_guid` INTEGER NOT NULL UNIQUE",
+        '"source_guid" INTEGER\n    NOT NULL unique',
+        "source_guid INTEGER NOT NULL UNIQUE",
+    ],
+)
+def test_relisting_preserves_other_constraints_and_defaults(tmp_path, definition):
+    """Limit a legacy table rebuild to the declared source column.
+
+    Args:
+        tmp_path: Temporary database directory.
+        definition: A legacy column declaration with different SQL formatting.
+    """
+    engine = Accounts(tmp_path / "listing.db").engine
+    with Session(engine) as db, db.begin():
+        run_ddl(
+            db,
+            f"""CREATE TABLE lots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                previous_source_guid INTEGER NOT NULL UNIQUE,
+                {definition},
+                note TEXT DEFAULT 'source_guid INTEGER NOT NULL UNIQUE'
+            )""",
+        )
+        run_ddl(db, "CREATE TABLE sales (id INTEGER PRIMARY KEY REFERENCES lots(id))")
+        run_ddl(db, "INSERT INTO lots(previous_source_guid, source_guid) VALUES(7, 42)")
+        run_ddl(db, "INSERT INTO sales VALUES(1)")
+        resale.allow_relisting(db, "lots", "sales")
+        run_ddl(db, "INSERT INTO lots(previous_source_guid, source_guid) VALUES(8, 42)")
+        lots = table("lots", column("id"), column("note"))
+        assert db.scalars(select(lots.c.note).order_by(lots.c.id)).all() == ["source_guid INTEGER NOT NULL UNIQUE"] * 2
+        with pytest.raises(sqlite3.IntegrityError):
+            run_ddl(db, "INSERT INTO lots(previous_source_guid, source_guid) VALUES(7, 43)")
+        assert db.scalar(select(table("sales", column("id")).c.id)) == 1
+
+
+def test_relisting_ignores_a_declaration_inside_a_literal_or_comment(tmp_path):
+    """Leave a current lot table intact even when notes describe the old column.
+
+    Args:
+        tmp_path: Temporary database directory.
+    """
+    with closing(sqlite3.connect(tmp_path / "notes.db")) as db:
+        db.execute(
+            """CREATE TABLE lots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_guid INTEGER NOT NULL,
+                note TEXT DEFAULT 'old (source_guid INTEGER NOT NULL UNIQUE)',
+                [info (source_guid INTEGER NOT NULL UNIQUE)] TEXT,
+                `info2 (source_guid INTEGER NOT NULL UNIQUE)` TEXT,
+                batch INTEGER /* prior (source_guid INTEGER NOT NULL UNIQUE) */
+            )"""
+        )
+        before = table_sql(db, "lots")
+        resale.allow_relisting(db, "lots", "sales")
+        assert table_sql(db, "lots") == before

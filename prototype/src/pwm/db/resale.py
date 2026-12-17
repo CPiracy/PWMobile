@@ -1,5 +1,6 @@
 """Prevent resale until restrictions on the transferred stack or mail expire."""
 
+import re
 from sqlite3 import IntegrityError
 
 from sqlalchemy import CheckConstraint, column, delete, func, select, table
@@ -47,6 +48,12 @@ def restrict(database, guid, available_at, *, kind="stack"):
 
 _SCHEMA = table("sqlite_schema", column("tbl_name"), column("type"), column("sql"))
 _SEQUENCE = table("sqlite_sequence", column("name"), column("seq"))
+_SOURCE_CONSTRAINT = re.compile(
+    r"""'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^]]*\]|--[^\n]*|/\*[\s\S]*?\*/"""
+    r'|(?P<column>[(,]\s*(?:source_guid|"source_guid"|`source_guid`|\[source_guid\])'
+    r"\s+INTEGER\s+NOT\s+NULL)\s+UNIQUE(?=\s*[,)])",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 def _restore(database, name, ddl, saved):
@@ -59,9 +66,22 @@ def _restore(database, name, ddl, saved):
 
 
 def allow_relisting(database, lots, sales):
-    """Remove lifetime uniqueness of source item IDs while retaining completed sales."""
-    original = table_sql(database, lots)
-    if not original or "source_guid INTEGER NOT NULL UNIQUE" not in original:
+    """Remove the legacy inline uniqueness constraint on the source item.
+
+    Keep the original table definition so extension columns survive. Matching
+    entire literals and comments first prevents rewriting their contents.
+
+    Args:
+        database: Current world transaction or standalone SQLite connection.
+        lots: Listing table to upgrade.
+        sales: Receipt table referencing the listings.
+
+    Raises:
+        IntegrityError: Missing sale history or a foreign key violation after copying.
+    """
+    original = table_sql(database, lots) or ""
+    updated = _SOURCE_CONSTRAINT.sub(lambda match: match["column"] or match[0], original)
+    if updated == original:
         return
     receipt = table_sql(database, sales)
     if not receipt or not lots.isidentifier() or not sales.isidentifier():
@@ -78,7 +98,6 @@ def allow_relisting(database, lots, sales):
         run_ddl(database, f"CREATE TEMP TABLE saved_lots AS SELECT * FROM {lots}")
         run_ddl(database, f"DROP TABLE {sales}")
         run_ddl(database, f"DROP TABLE {lots}")
-        updated = original.replace("source_guid INTEGER NOT NULL UNIQUE", "source_guid INTEGER NOT NULL")
         _restore(database, lots, updated, "saved_lots")
         _restore(database, sales, receipt, "saved_sales")
         for (ddl,) in definitions:

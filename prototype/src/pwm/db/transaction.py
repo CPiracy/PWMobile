@@ -6,6 +6,21 @@ from contextlib import contextmanager
 from sqlalchemy.orm import Session
 
 
+def write_contention(error, *, include_locked=True):
+    """Recognize transient write conflicts even when SQLite reports an extended code.
+
+    Args:
+        error: Operation failure raised by the storage driver.
+        include_locked: Treat conflicts on the same connection or a shared cache as
+            recoverable. Movement retries only contention with a different connection.
+
+    Returns:
+        True if this operation can handle the reported lock conflict.
+    """
+    primary = getattr(error, "sqlite_errorcode", 0) & 0xFF
+    return primary == sqlite3.SQLITE_BUSY or (include_locked and primary == sqlite3.SQLITE_LOCKED)
+
+
 def has_transaction(database):
     """Check whether SQLite has actually opened a transaction on this connection."""
     if isinstance(database, Session):

@@ -42,6 +42,7 @@ from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
 from pwm.db.shop import clear_buyback
+from pwm.db.transaction import write_contention
 from pwm.events import record
 from pwm.game import (
     global_abyssal,
@@ -5288,11 +5289,7 @@ class GameHandler(BaseRequestHandler):
                 self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen
             )
         except sqlite3.OperationalError as error:
-            primary_code = getattr(error, "sqlite_errorcode", 0) & 0xFF
-            if self.scene.class_id not in self.server.practice_scoring or primary_code not in (
-                sqlite3.SQLITE_BUSY,
-                sqlite3.SQLITE_LOCKED,
-            ):
+            if self.scene.class_id not in self.server.practice_scoring or not write_contention(error):
                 raise
             record("game_practice_attack_busy", role_id=self.role_id, skill_id=skill_id)
             return
@@ -11974,7 +11971,7 @@ class GameHandler(BaseRequestHandler):
                     maze_walk=landing is None and self.scene_acknowledged and moved and fields.get(5, 0) == 0,
                 )
         except sqlite3.OperationalError as error:
-            if (getattr(error, "sqlite_errorcode", 0) & 0xFF) != sqlite3.SQLITE_BUSY:
+            if not write_contention(error, include_locked=False):
                 raise
             correction = self.send_position_correction()
             record(
@@ -14695,7 +14692,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     continue
             except sqlite3.OperationalError as error:
-                if getattr(error, "sqlite_errorcode", 0) & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                if not write_contention(error):
                     raise
                 continue
             if self.scene_players:

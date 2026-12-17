@@ -8,7 +8,7 @@ from sqlalchemy import insert, update
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.db.roles import Role, Stats, owned_role
-from pwm.db.transaction import transaction
+from pwm.db.transaction import transaction, write_contention
 from pwm.game.global_game import GlobalGameServer, Scene
 
 
@@ -57,3 +57,30 @@ def test_create_role_in_joined_session(tmp_path):
             assert owned_role(session, "local", role["id"])["level"] == 1
             assert world.account_store.characters("local") == []
         assert world.account_store.characters("local") == [role]
+
+
+@pytest.mark.parametrize(
+    ("code", "other_connection", "shared_or_external"),
+    [
+        (sqlite3.SQLITE_BUSY, True, True),
+        (sqlite3.SQLITE_BUSY_SNAPSHOT, True, True),
+        (sqlite3.SQLITE_LOCKED, False, True),
+        (sqlite3.SQLITE_LOCKED_SHAREDCACHE, False, True),
+        (sqlite3.SQLITE_READONLY, False, False),
+        (sqlite3.SQLITE_IOERR, False, False),
+        (None, False, False),
+    ],
+)
+def test_write_contention_keeps_movement_and_timer_policies_distinct(code, other_connection, shared_or_external):
+    """Match extended SQLite error codes without suppressing unrelated failures.
+
+    Args:
+        code: Primary or extended failure category observed by the adapter.
+        other_connection: Whether the handler can correct movement on a busy database.
+        shared_or_external: Whether a timer or practice action can wait for the next update.
+    """
+    error = sqlite3.OperationalError("operation")
+    if code is not None:
+        error.sqlite_errorcode = code
+    assert write_contention(error, include_locked=False) is other_connection
+    assert write_contention(error) is shared_or_external

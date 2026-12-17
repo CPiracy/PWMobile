@@ -13,7 +13,11 @@ from pwm.db.transaction import transaction
 
 @pytest.mark.parametrize("package", ["api", "game"])
 def test_routes_do_not_execute_sql_or_open_sqlite(package):
-    """Report the exact module and line when handlers bypass a mapped operation."""
+    """Report any handler that relies on SQL, table names or engine error codes.
+
+    Args:
+        package: Application or game modules that must call the storage layer.
+    """
     root = Path(pwm.db.__file__).parents[1] / package
     sources = sorted(root.rglob("*.py"))
     assert sources
@@ -24,6 +28,10 @@ def test_routes_do_not_execute_sql_or_open_sqlite(package):
             if isinstance(node, ast.ImportFrom) and node.module == "pwm.db.query":
                 if any(name.name == "run_ddl" for name in node.names):
                     violations.append((path.name, node.lineno, "run_ddl"))
+            if isinstance(node, ast.Attribute) and (
+                node.attr in {"__tablename__", "sqlite_errorcode"} or node.attr.startswith("SQLITE_")
+            ):
+                violations.append((path.name, node.lineno, node.attr))
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue
             if node.func.attr in {"execute", "executemany", "executescript", "exec_driver_sql"} or (
@@ -34,7 +42,11 @@ def test_routes_do_not_execute_sql_or_open_sqlite(package):
 
 
 def test_world_session_requires_an_explicit_statement(tmp_path):
-    """A plain string must not silently bypass SQLAlchemy execution semantics."""
+    """Ensure the session rejects a raw string in place of a mapped statement.
+
+    Args:
+        tmp_path: Isolated location for an empty database.
+    """
     with transaction(Accounts(tmp_path / "world.db").engine) as session:
         with pytest.raises(ArgumentError):
             session.execute("SELECT 1")

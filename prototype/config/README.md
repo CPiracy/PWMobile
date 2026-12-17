@@ -12,7 +12,7 @@ local JSON references, explicit conversion, and the standalone validator.
 ## File layout
 
 Use one file or any number of files. The six names below are suggestions.
-The CLI accepts one `--config FILE` per document. A path such as
+Pass each document once with `--config FILE`. A path such as
 `server.api_port` can occur in only one file. Different fields of the same
 table can live in different files. Keep each ordered array in a single file.
 No file has priority over another. Explicit CLI values take priority over TOML.

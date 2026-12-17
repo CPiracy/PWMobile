@@ -378,9 +378,14 @@ class ConfigFiles:
             An editable configuration.
 
         Raises:
-            ValueError: For invalid TOML, overlapping keys or invalid settings.
+            ValueError: For repeated files, invalid TOML, overlapping keys or invalid settings.
         """
-        return cls({Path(path): Path(path).read_bytes() for path in paths})
+        sources = {}
+        for file in map(Path, paths):
+            if file in sources:
+                raise ValueError(f"{file.name}: Duplicate configuration file: {file}")
+            sources[file] = file.read_bytes()
+        return cls(sources)
 
     @classmethod
     def create(cls, path: Path, model: Settings, labels: dict[str, str] | None = None):

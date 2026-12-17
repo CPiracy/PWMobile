@@ -69,3 +69,22 @@ def test_reserved_rule_diagnostic(tmp_path, monkeypatch, key, value):
     assert result.exit_code == 2
     assert "future.toml" in result.output and key.split(".")[0] in result.output
     start.assert_not_called()
+
+
+def test_repeat_configuration_file_is_an_error_before_launch(tmp_path, monkeypatch):
+    """Report a repeated document even if both CLI arguments resolve to the same path.
+
+    Args:
+        tmp_path: Temporary configuration directory.
+        monkeypatch: Replace the server entry point so a bad invocation cannot start a listener.
+    """
+    path = tmp_path / "duplicate.toml"
+    original = b'[server]\r\ndatabase="local.db" # world\r\n'
+    path.write_bytes(original)
+    start = Mock()
+    monkeypatch.setattr(cli, "start_world", start)
+    result = CliRunner().invoke(cli.app, ["--config", str(path), "--config", str(path)])
+    assert result.exit_code == 2, result.output
+    assert "duplicate.toml" in result.output and "Duplicate" in result.output
+    assert path.read_bytes() == original
+    start.assert_not_called()

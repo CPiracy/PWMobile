@@ -18,6 +18,7 @@ public final class LiveExercise extends Instrumentation {
     private LabTransport api;
     private Lab.Screen request;
     private boolean reject;
+    private boolean seen;
     private int checks;
 
     @Override public void onCreate(Bundle args) {
@@ -52,7 +53,7 @@ public final class LiveExercise extends Instrumentation {
                 if (name == null) {
                     String digest = api.fingerprint();
                     runOnMainSync(() -> {
-                        lab.scenario = lab.trustedRoot == null ? first : changed;
+                        lab.scenario = lab.trustedRoot != null ? changed : seen ? returned : first;
                         lab.presented = digest;
                         lab.show(TRUST, lab.scenario == changed ? changed : 0);
                     });
@@ -82,6 +83,7 @@ public final class LiveExercise extends Instrumentation {
 
     private void openLogin(String name) {
         check(name.equals("Offline Lab"), "verified server name");
+        seen = true;
         runOnMainSync(() -> lab.show(LOGIN, 0));
     }
 
@@ -94,6 +96,7 @@ public final class LiveExercise extends Instrumentation {
     }
 
     private void runFlow(Locale locale) throws Exception {
+        seen = false;
         runOnMainSync(() -> {
             lab.menu(locale);
             lab.start(first);
@@ -134,12 +137,32 @@ public final class LiveExercise extends Instrumentation {
         inspect(3, newRoot);
         runOnMainSync(() -> lab.current.getButton(BUTTON_NEGATIVE).performClick());
         stage(SERVER, 0);
+        api.cancel();
+        check(!api.hasCandidate(), "cancel clears pending trust");
         check(oldRoot.equals(lab.trustedRoot), "cancel preserves trust");
         click();
         stage(TRUST, changed);
         click();
         stage(LOGIN, 0);
         check(newRoot.equals(lab.trustedRoot), "confirmed rotation");
+
+        String name = api.switchToFixtureC();
+        lab.trustedRoot = null;
+        openLogin(name);
+        stage(LOGIN, 0);
+        api.rotate();
+        runOnMainSync(() -> lab.show(SERVER, 0));
+        click();
+        stage(TRUST, 0);
+        check(lab.fields.getChildCount() == 3 && lab.trustedRoot == null, "no previous fingerprint");
+        var titles = new java.util.ArrayList<android.view.View>();
+        lab.current.getWindow().getDecorView().findViewsWithText(
+                titles, lab.ui.getString(again), android.view.View.FIND_VIEWS_WITH_TEXT);
+        check(!titles.isEmpty(), "ask again on a known origin");
+        inspect(1, newRoot);
+        click();
+        stage(LOGIN, 0);
+        check(newRoot.equals(lab.trustedRoot), "confirmed after fixture C");
     }
 
     @Override public void onStart() {

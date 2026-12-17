@@ -37,6 +37,7 @@ public final class TrustTest extends Instrumentation {
     static final class Observer implements X509TrustManager {
         final X509TrustManager delegate;
         X509Certificate[] chain;
+        String authType;
 
         Observer(X509Certificate anchor) throws Exception {
             KeyStore store = null;
@@ -60,6 +61,7 @@ public final class TrustTest extends Instrumentation {
 
         @Override public void checkServerTrusted(X509Certificate[] peer, String type) throws CertificateException {
             chain = peer.clone();
+            authType = type;
             delegate.checkServerTrusted(peer, type);
         }
     }
@@ -203,6 +205,51 @@ public final class TrustTest extends Instrumentation {
         }
     }
 
+    /** Exercise the point before a new private root may be shown to the user. */
+    private void verifyFirstContact() throws Exception {
+        try (LabTransport client = new LabTransport(getTargetContext().getAssets())) {
+            for (String fixture : new String[]{"second", "mismatch", "expired", "missingRoot", "intermediateOnly",
+                                               "missingIntermediate"}) {
+                client.present(fixture);
+                try {
+                    client.discover();
+                    throw new AssertionError("Offered trust for " + fixture);
+                } catch (java.security.cert.CertificateException | SSLException rejected) {
+                    if ((fixture.equals("mismatch") || fixture.equals("second"))
+                            && !(rejected instanceof javax.net.ssl.SSLPeerUnverifiedException)) {
+                        throw new AssertionError("Expected wrong address or fingerprint", rejected);
+                    }
+                    if (client.hasCandidate()) throw new AssertionError("Retained a candidate for " + fixture);
+                    trace.append(fixture).append(" no offer: ").append(rejected.getClass().getSimpleName()).append('\n');
+                }
+            }
+            client.present("fullChain");
+            if (client.discover() != null || !client.hasCandidate()) throw new AssertionError("Expected complete chain");
+            client.present("second");
+            try {
+                client.confirm();
+                throw new AssertionError("Unexpected root between discovery and confirmation");
+            } catch (javax.net.ssl.SSLHandshakeException expected) {
+                if (client.hasCandidate()) throw new AssertionError("Stale confirmation after failed retry");
+            }
+            client.present("first");
+            if (client.discover() != null) throw new AssertionError("Failed confirmation persisted");
+            client.confirm();
+            client.rotate();
+            if (client.discover() != null) throw new AssertionError("Unexpected rotation");
+            client.present("first");
+            try {
+                client.confirm();
+                throw new AssertionError("Rotation applied to a different root");
+            } catch (javax.net.ssl.SSLHandshakeException expected) {
+                if (client.hasCandidate()) throw new AssertionError("Stale rotation");
+            }
+            if (!"Offline Lab".equals(client.discover())) throw new AssertionError("Lost previous trust");
+            trace.append("PASS ").append(client.exchanges)
+                    .append(" private exchanges including interrupted confirmations\n");
+        }
+    }
+
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         start();
@@ -212,7 +259,10 @@ public final class TrustTest extends Instrumentation {
         Bundle output = new Bundle();
         try (LocalServer local = new LocalServer(getTargetContext().getAssets())) {
             server = local;
+            trace.append("Android ").append(android.os.Build.VERSION.RELEASE)
+                    .append(" API ").append(android.os.Build.VERSION.SDK_INT).append('\n');
             runCases();
+            verifyFirstContact();
             output.putString("result", "PASS " + cases + " loopback exchanges");
             output.putString("trace", trace.toString());
             finish(-1, output);

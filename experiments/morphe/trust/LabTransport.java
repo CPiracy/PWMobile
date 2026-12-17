@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.TrustManager;
 import org.json.JSONObject;
 
@@ -25,6 +26,8 @@ public final class LabTransport implements AutoCloseable {
     private X509Certificate accepted;
     private X509Certificate candidate;
     private String fixture = "first";
+    private String reference = "a.pem";
+    int exchanges;
 
     public LabTransport(AssetManager assets) throws Exception {
         this.assets = assets;
@@ -37,6 +40,32 @@ public final class LabTransport implements AutoCloseable {
 
     public void rotate() {
         fixture = "second";
+        reference = "b.pem";
+    }
+
+    void present(String next) {
+        fixture = next;
+    }
+
+    public void cancel() {
+        candidate = null;
+    }
+
+    public boolean hasCandidate() {
+        return candidate != null;
+    }
+
+    /** Simulate a pretrusted C only in the exercise, without changing Android trust. */
+    public String switchToFixtureC() throws Exception {
+        fixture = "systemTest";
+        try (InputStream input = assets.open("c.pem")) {
+            X509Certificate c = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(input);
+            String name = exchange("/server", 200, new TrustTest.Observer(c)).getString("server_name");
+            if (!"Offline Lab".equals(name)) throw new AssertionError("Wrong service");
+            accepted = null;
+            candidate = null;
+            return name;
+        }
     }
 
     /** Fetch a name or verify the presented root against an independent test fixture. */
@@ -47,18 +76,24 @@ public final class LabTransport implements AutoCloseable {
             return exchange("/server", 200, observer).getString("server_name");
         } catch (SSLHandshakeException failure) {
             X509Certificate[] chain = observer.chain;
-            if (chain == null || chain.length != 2) throw failure;
-            X509Certificate root = chain[1];
+            if (chain == null || chain.length < 2) throw failure;
+            X509Certificate root = chain[chain.length - 1];
             root.checkValidity();
             chain[0].checkValidity();
             root.verify(root.getPublicKey());
-            chain[0].verify(root.getPublicKey());
             if (root.getBasicConstraints() < 0 || !root.getSubjectX500Principal().equals(root.getIssuerX500Principal())) {
                 throw failure;
             }
-            String expected = fixture.equals("first") ? "a.pem" : "b.pem";
-            try (InputStream input = assets.open(expected)) {
-                if (!root.equals(CertificateFactory.getInstance("X.509").generateCertificate(input))) throw failure;
+            try (InputStream input = assets.open(reference)) {
+                if (!root.equals(CertificateFactory.getInstance("X.509").generateCertificate(input))) {
+                    throw new SSLPeerUnverifiedException("Unexpected lab root fingerprint");
+                }
+            }
+            new TrustTest.Observer(root).checkServerTrusted(chain, observer.authType);
+            var names = chain[0].getSubjectAlternativeNames();
+            if (names == null || names.stream().noneMatch(entry ->
+                    Integer.valueOf(7).equals(entry.get(0)) && "127.0.0.1".equals(entry.get(1)))) {
+                throw new SSLPeerUnverifiedException("Expected this fixture's loopback IP");
             }
             candidate = root;
             return null;
@@ -72,10 +107,10 @@ public final class LabTransport implements AutoCloseable {
 
     public String confirm() throws Exception {
         X509Certificate root = Objects.requireNonNull(candidate);
+        candidate = null;
         String name = exchange("/server", 200, new TrustTest.Observer(root)).getString("server_name");
         if (!"Offline Lab".equals(name)) throw new AssertionError("Wrong service");
         accepted = root;
-        candidate = null;
         return name;
     }
 
@@ -87,6 +122,7 @@ public final class LabTransport implements AutoCloseable {
     }
 
     private JSONObject exchange(String path, int status, TrustTest.Observer observer) throws Exception {
+        exchanges++;
         FutureTask<String> serving = new FutureTask<>(() -> server.serve(fixture, status));
         new Thread(serving).start();
         SSLContext context = SSLContext.getInstance("TLS");

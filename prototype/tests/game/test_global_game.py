@@ -8369,7 +8369,12 @@ class GlobalGameTest(LoopbackCase):
                 now = 109.999
                 snapshot(client, 1, [3])
                 now = 110
-                snapshot(client, 1, [32, 50])
+                negative = (1 << 64) - 1
+                snapshot(client, negative, [])
+                for index, count, price in ((negative, 1, 7), (32, negative, 7), (32, 1, negative)):
+                    client.send(11120, integer(1, index) + integer(2, count) + integer(3, price))
+                    self.flush_commands(client)
+                snapshot(client, 1, [32, 50], remainders=[1, 1])
                 snapshot(client, 3, [100, 200])
                 client.send(11120, integer(1, 3) + purchase)
                 self.flush_commands(client)

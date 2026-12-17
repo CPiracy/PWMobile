@@ -17,7 +17,7 @@ from pwm.game.global_shop import (
     wallet_balance,
 )
 from pwm.game.global_world_time import world_week_start
-from pwm.protocol.catalog import command_type, unsigned_arguments
+from pwm.protocol.catalog import command_type, single_values, unsigned_arguments
 
 REQUEST_COMMON_LIMIT_SHOP = 12846
 SYNC_COMMON_LIMIT_SHOP = 11547
@@ -272,6 +272,18 @@ def parse_common_limit_shop(config, bag):
 
 
 def common_limit_arguments(payload, count, *, decoded=None):
-    """Decode consecutive fields in a catalogue query or purchase."""
-    command = REQUEST_COMMON_LIMIT_SHOP if count == 1 else BUY_COMMON_LIMIT_SHOP
-    return unsigned_arguments(command, payload, count, decoded=decoded)
+    """Preserve signed catalogue selectors but reject negative purchase values.
+
+    Args:
+        payload: Encoded catalogue query or purchase.
+        count: One selector or three purchase arguments.
+        decoded: Model from the dispatcher, when available.
+
+    Returns:
+        Ordered arguments, or None for an invalid request. An unknown signed
+        selector maps to an empty snapshot just like any other missing shop.
+    """
+    if count == 1:
+        fields = single_values(REQUEST_COMMON_LIMIT_SHOP, payload, decoded=decoded)
+        return (fields[1],) if fields and fields.keys() == {1} else None
+    return unsigned_arguments(BUY_COMMON_LIMIT_SHOP, payload, count, decoded=decoded)

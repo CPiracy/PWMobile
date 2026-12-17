@@ -8,9 +8,24 @@ from tempfile import NamedTemporaryFile
 import tomlkit
 from pydantic import ValidationError
 from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import AoT
+from tomlkit.items import AoT, Table
 
 from pwm.config.models import Model, Settings
+from pwm.config.profile_fields import NullMarker
+from pwm.config.scenario import JSON_NULL
+
+
+def _inline_nulls(value):
+    """Keep the explicit null tag in the same position as a scalar."""
+    if isinstance(value, list):
+        return [_inline_nulls(item) for item in value]
+    if isinstance(value, dict):
+        if value == {JSON_NULL: True}:
+            marker = tomlkit.inline_table()
+            marker[JSON_NULL] = True
+            return marker
+        return {key: _inline_nulls(item) for key, item in value.items()}
+    return value
 
 
 def _leaves(data, prefix=()):
@@ -25,7 +40,7 @@ def _leaves(data, prefix=()):
     """
     for key, value in data.items():
         path = (*prefix, str(key))
-        if isinstance(value, dict) and value:
+        if isinstance(value, dict) and value and value != {JSON_NULL: True}:
             yield from _leaves(value, path)
         else:
             yield path, value
@@ -77,7 +92,7 @@ def _load(sources):
             table = merged
             for i, key in enumerate(path, 1):
                 prefix = path[:i]
-                last = i == len(path) and not isinstance(value, dict)
+                last = i == len(path) and (not isinstance(value, dict) or value == {JSON_NULL: True})
                 conflict = owners.get(prefix) or (sections.get(prefix) if last else None)
                 if conflict is not None:
                     raise ValueError(f"{file.name}: Duplicate path {'.'.join(prefix)} in {conflict} and {file}")
@@ -165,6 +180,14 @@ def _patch(node, current, rows, path):
     """
     if current is None:
         raise ValueError("Removing an existing value requires creating a new document")
+    if isinstance(current, NullMarker):
+        if node == {JSON_NULL: True}:
+            return node
+        if isinstance(node, (dict, list)):
+            raise ValueError("Replacing a structure with null requires creating a new document")
+        return _inline_nulls(current.model_dump())
+    if node == {JSON_NULL: True} and (isinstance(node, Table) or isinstance(current, (Model, list, dict))):
+        raise ValueError("Restructuring a null table requires creating a new document")
     if isinstance(current, list):
         if len(current) != len(node):
             raise ValueError("Editing the number of array entries requires creating a new document")
@@ -206,6 +229,8 @@ def _lookup(model, path):
     """
     value = model
     for key in path:
+        if value is None or isinstance(value, NullMarker):
+            raise ValueError("Replacing a structure with null requires creating a new document")
         if isinstance(value, Model):
             value = getattr(value, key)
         else:
@@ -228,7 +253,7 @@ def _document(data, labels, prefix=""):
     for key, value in data.items():
         name = f"{prefix}.{key}" if prefix else key
         if name == "scenario":
-            value = tomlkit.item(value)
+            value = tomlkit.item(_inline_nulls(value))
         elif isinstance(value, dict):
             value = _document(value, labels, name)
             if name in labels:

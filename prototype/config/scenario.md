@@ -59,6 +59,10 @@ An explicit JSON null inside a profile uses `{ json_null = true }`.
 For example, a mission with an explicit null prerequisite may start a
 separate branch. An omitted prerequisite may follow the previous mission.
 The converter reserves the name `json_null` for this distinction.
+To replace an existing scalar with an explicit null in the editor, assign
+`NullMarker(json_null=True)` from `pwm.config.profile_fields`. You can restore
+the scalar later. Python `None` means the field is absent. Use a new document
+for structural edits such as replacing a section and its comments with null.
 
 The following mapping covers all 87 original options. Replace hyphens
 with underscores and remove the initial `game_` within `scenario`.

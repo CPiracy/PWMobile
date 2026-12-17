@@ -9,7 +9,7 @@ from pwm.config.base import Model, Name
 from pwm.config.combat import Combat
 from pwm.config.inventory import Bag
 from pwm.config.practice import AirBus, Letter, Practice
-from pwm.config.profile_fields import Amount, Id, IdKey, IndexKey, Point, VoucherCode
+from pwm.config.profile_fields import Amount, Id, IdKey, IndexKey, NullMarker, Point, VoucherCode
 from pwm.config.progress import (
     BigWorldChat,
     Cultivation,
@@ -82,52 +82,52 @@ class SceneProfile(Model):
     spawn: Point
     instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
     player_data_ids: dict[str, int] | None = None
-    move_speed: int | float | None = None
-    ground_poles: Name | None = None
+    move_speed: int | float | NullMarker | None = None
+    ground_poles: Name | NullMarker | None = None
     derive_spawn_height: bool | None = None
     require_ground_contact: bool | None = None
-    exit_to: int | None = None
+    exit_to: int | NullMarker | None = None
     npcs: list[scenes.Npc] | None = None
-    environment_id: int | None = None
-    mount_min_level: int | None = None
-    duel: scenes.Duel | None = None
+    environment_id: int | NullMarker | None = None
+    mount_min_level: int | NullMarker | None = None
+    duel: scenes.Duel | NullMarker | None = None
     practice_recovery: bool | None = None
-    practice_flight: scenes.Flight | None = None
-    practice_pet: scenes.Pet | None = None
-    practice_admission: scenes.Admission | None = None
+    practice_flight: scenes.Flight | NullMarker | None = None
+    practice_pet: scenes.Pet | NullMarker | None = None
+    practice_admission: scenes.Admission | NullMarker | None = None
     practice_maze: bool | None = None
     phoenix_readiness: bool | None = None
     phoenix_admission_roles: list[int] | None = None
     phoenix_min_level: int | None = None
-    maze_phase_checkpoint: Point | None = None
+    maze_phase_checkpoint: Point | NullMarker | None = None
     party_ground_loot: bool | None = None
     random_party_loot: bool | None = None
     share_experience: bool | None = None
-    copy_deadline: int | None = None
+    copy_deadline: int | NullMarker | None = None
     copy_progress: bool | None = None
-    copy_reward: scenes.CopyReward | None = None
+    copy_reward: scenes.CopyReward | NullMarker | None = None
     practice_jump: bool | None = None
-    jump_landing: scenes.Landing | None = None
-    wedding_scene_class: int | None = None
-    wedding_booking_guest_id: int | None = None
-    mission_portal: scenes.Portal | list[scenes.Portal] | None = None
-    home_function_upgrade: scenes.Upgrade | None = None
-    home_stats: scenes.HomeStats | None = None
-    home_furniture_id: int | None = None
+    jump_landing: scenes.Landing | NullMarker | None = None
+    wedding_scene_class: int | NullMarker | None = None
+    wedding_booking_guest_id: int | NullMarker | None = None
+    mission_portal: scenes.Portal | list[scenes.Portal] | NullMarker | None = None
+    home_function_upgrade: scenes.Upgrade | NullMarker | None = None
+    home_stats: scenes.HomeStats | NullMarker | None = None
+    home_furniture_id: int | NullMarker | None = None
     home_workshop: bool | None = None
-    home_grid_origin: Point | None = None
-    ball_round_id: int | None = None
+    home_grid_origin: Point | NullMarker | None = None
+    ball_round_id: int | NullMarker | None = None
     shoot_at_opposing_goal: bool | None = None
     scene_activation: list[int] | None = None
-    open_dynamic_level: int | None = None
+    open_dynamic_level: int | NullMarker | None = None
     allow_pole_swim: bool | None = None
-    exit_position: Point | None = None
-    solo_floor: scenes.SoloFloor | None = None
+    exit_position: Point | NullMarker | None = None
+    solo_floor: scenes.SoloFloor | NullMarker | None = None
     abyssal_start: bool | None = None
-    abyssal_ticket_item: int | None = None
-    abyssal_event_id: int | None = None
+    abyssal_ticket_item: int | NullMarker | None = None
+    abyssal_event_id: int | NullMarker | None = None
     heavenfall_start: bool | None = None
-    abyssal_start_scene: int | None = None
+    abyssal_start_scene: int | NullMarker | None = None
 
 
 class Inputs(Model):
@@ -324,11 +324,11 @@ def resolve_scenario(files):
             for index, scene in enumerate(profile):
                 if isinstance(scene, str):
                     profile[index] = (base / scene).resolve()
-                elif "ground_poles" in scene:
+                elif isinstance(scene.get("ground_poles"), str):
                     scene["ground_poles"] = str((base / scene["ground_poles"]).resolve())
         elif isinstance(profile, str):
             profile = (files.owners[source].parent / profile).resolve()
-        elif key in ("scene", "home_scene") and "ground_poles" in profile:
+        elif key in ("scene", "home_scene") and isinstance(profile.get("ground_poles"), str):
             owner = files.owners[(*source, "ground_poles")]
             profile["ground_poles"] = str((owner.parent / profile["ground_poles"]).resolve())
         elif key == "bigworld_chat" and isinstance(profile.get("relay_directory"), str):

@@ -33,7 +33,7 @@ class FlightReward(Model):
 
     mission_id: Id
     item_id: Id
-    fashion_base_id: Id | NullMarker | None = None
+    fashion_base_id: Id | None = None
 
 
 class Flight(Model):
@@ -41,8 +41,8 @@ class Flight(Model):
 
     aircraft_id: Id
     profession: Count
-    fast_step_limit: Distance
-    tutorial_reward: FlightReward | NullMarker | None = None
+    fast_step_limit: Distance | None = None
+    tutorial_reward: FlightReward | None = None
 
 
 class PetFood(Model):
@@ -170,6 +170,6 @@ class SoloFloor(Model):
     layer: Id
     region: Id
     boss_id: Id | NullMarker | None = None
-    doors: Annotated[list[Door], Field(min_length=2, max_length=2)] | NullMarker | None = None
+    doors: Annotated[list[Door], Field(min_length=2, max_length=2)] | None = None
     season_id: Id | NullMarker | None = None
     season_start: PositiveInt | NullMarker | None = None

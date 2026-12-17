@@ -47,6 +47,38 @@ def test_authored_automatic_progression(tmp_path):
     assert AutomaticProgression.parse(loaded["automatic"]) == AutomaticProgression.parse(original["automatic"])
 
 
+def test_zero_achievement_keys(tmp_path):
+    """Preserve zero record and point IDs supported by the game."""
+    from pwm.config.convert import convert_legacy
+    from pwm.game.global_game import AutomaticProgression
+
+    automatic = {
+        "max_auto_level": 5,
+        "server_level": 5,
+        "levels": {"1": {"exp_required": 2, "stat_increases_by_profession": {"1": {}}}},
+        "achievement_level_records": {"0": {"min_level": 1, "silver": 10, "points": 1}},
+        "achievement_point_rewards": {"0": {"min_points": 1, "item_id": 25, "quantity": 1}},
+    }
+    expected = AutomaticProgression.parse(automatic)
+    source = tmp_path / "levels.json"
+    source.write_text(json.dumps({"automatic": automatic}))
+    args = [
+        "--state",
+        "demo.db",
+        "--game-port",
+        "0",
+        "--game-scene",
+        "scene.json",
+        "--game-send-mask-file",
+        "mask.bin",
+        "--game-progression",
+        str(source),
+    ]
+    files = convert_legacy(tmp_path / "game.toml", args, inline=["progression"])
+    loaded = resolve_scenario(files)["game_progression"]
+    assert AutomaticProgression.parse(loaded["automatic"]) == expected
+
+
 def test_progression_edit_and_required_null(tmp_path):
     """Keep numeric map keys, inline comments and a required explicit null intact."""
     source = tmp_path / "levels.toml"

@@ -74,8 +74,8 @@ class Automatic(Model):
     server_level: Id
     levels: dict[IdKey, AutomaticLevel]
     show_achievement_level: bool | None = None
-    achievement_level_records: dict[IdKey, Id | Achievement | SilverAchievement | ItemAchievement] | None = None
-    achievement_point_rewards: dict[IdKey, PointItem | PointBundle] | None = None
+    achievement_level_records: dict[IndexKey, Id | Achievement | SilverAchievement | ItemAchievement] | None = None
+    achievement_point_rewards: dict[IndexKey, PointItem | PointBundle] | None = None
 
 
 def _progression(rows):

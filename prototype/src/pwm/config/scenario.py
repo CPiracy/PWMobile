@@ -4,9 +4,10 @@ from typing import Annotated, Literal
 
 from pydantic import Field, JsonValue, NonNegativeInt, PositiveInt, field_validator, model_validator
 
-from pwm.config import trade
+from pwm.config import skills, trade
 from pwm.config.base import Model, Name
-from pwm.config.profile_fields import Amount, Id, IdKey
+from pwm.config.practice import AirBus, Letter, Practice
+from pwm.config.profile_fields import Amount, Id, IdKey, IndexKey, Point
 from pwm.config.progress import (
     BigWorldChat,
     Cultivation,
@@ -21,7 +22,6 @@ from pwm.config.progress import (
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 SceneId = Annotated[int, Field(gt=0, lt=2**31)]
-Point = Annotated[list[int | float], Field(min_length=3, max_length=3)]
 Record = dict[str, JsonValue]
 
 
@@ -156,14 +156,14 @@ class Profiles(Model):
     level_gate: LevelGate | Name | None = None
     starting_stats: dict[ProfessionSex, StartingStats] | Name | None = None
     title_luck_bonuses: dict[IdKey, Id] | Name | None = None
-    practice: Record | list[Record] | Name | None = None
+    practice: Practice | Name | None = None
     cultivation: Cultivation | Name | None = None
     quest: Record | list[Record] | Name | None = None
     combat: Record | Name | None = None
     bag: Record | Name | None = None
-    item_combine: Record | Name | None = None
-    meridians: Record | Name | None = None
-    sacred_books: Record | Name | None = None
+    item_combine: skills.ItemCombine | Name | None = None
+    meridians: skills.Meridians | Name | None = None
+    sacred_books: dict[IdKey, skills.Book] | Name | None = None
     shop: trade.Shop | Name | None = None
     mall: trade.Mall | Name | None = None
     exchange: trade.Exchange | Name | None = None
@@ -171,26 +171,26 @@ class Profiles(Model):
     token_shop: trade.TokenShop | Name | None = None
     common_limit_shop: trade.CommonLimitShop | Name | None = None
     limit_shop: trade.LimitShop | Name | None = None
-    craft: Record | Name | None = None
-    constellation: Record | Name | None = None
+    craft: skills.Craft | Name | None = None
+    constellation: skills.Constellation | Name | None = None
     activeness: trade.Activeness | Name | None = None
-    starplate: Record | Name | None = None
+    starplate: skills.Starplate | Name | None = None
     new_server_gift: trade.Gifts | Name | None = None
     daily_sign_in_calendar: trade.Calendar | Name | None = None
     vouchers: dict[VoucherCode, Amount] | Name | None = None
     test_recharges: trade.Recharges | Name | None = None
-    airbus: list[Record] | Name | None = None
+    airbus: list[AirBus] | Name | None = None
     tournament_lottery: TournamentLottery | Name | None = None
-    card_formations: Record | Name | None = None
-    eidolon_missions: Record | Name | None = None
-    fate_charms: Record | Name | None = None
-    guild_training: Record | Name | None = None
-    mail: list[Record] | Name | None = None
+    card_formations: skills.CardFormation | Name | None = None
+    eidolon_missions: skills.Companions | Name | None = None
+    fate_charms: skills.FateCharms | Name | None = None
+    guild_training: skills.Training | Name | None = None
+    mail: list[Letter] | Name | None = None
     market: trade.Market | Name | None = None
     auction: trade.Auction | Name | None = None
     bigworld_chat: BigWorldChat | Name | None = None
-    talismans: Record | Name | None = None
-    artifacts: Record | Name | None = None
+    talismans: dict[IndexKey, skills.Talisman] | Name | None = None
+    artifacts: skills.Artifacts | Name | None = None
 
     @field_validator("*", mode="before")
     @classmethod

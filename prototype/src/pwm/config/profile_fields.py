@@ -15,6 +15,16 @@ IndexKey = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,9})$")]
 Distance = Annotated[int | float, Field(gt=0)]
 
 
+Point = Annotated[list[int | float], Field(min_length=3, max_length=3)]
+
+
+class Area(Model):
+    """Spherical objective or interaction area."""
+
+    position: Point
+    radius: Distance
+
+
 class NullMarker(Model):
     """Preserve explicit nulls from JSON independently of missing optional keys."""
 

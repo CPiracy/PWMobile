@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from skills_examples import SKILLS
 from trade_examples import TRADE
 
 from pwm.config.convert import convert_legacy
@@ -35,6 +36,7 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         "--game-fate-presets",
     ]
     examples = {
+        **SKILLS,
         **TRADE,
         "progression": {"1": {"exp_required": 2, "stat_increases": {"strength": 1}}},
         "level_gate": {
@@ -59,10 +61,20 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         "partnership_appointment": {"starts_at": 1, "ends_at": 2},
         "round_seasons": [{"starts_at": 1, "ends_at": 3}],
         "story_timing": {"command": "wait", "duration_seconds": 2},
-        "practice": [{"node_id": 15}],
+        "practice": [{"node_id": 15, "min_level": 5, "silver_cost": 2}],
         "quest": [{"mission_id": 1, "npc": None, "prerequisite_id": None}],
-        "mail": [{"guid": 123}],
-        "airbus": [{"index": 1}],
+        "mail": [{"guid": 123, "role_id": 1, "writer": "Mentor", "content": "Welcome", "sent_at": 1}],
+        "airbus": [
+            {
+                "line_id": 0,
+                "scene_class": 11,
+                "position": [1, 2, 3],
+                "radius": 4,
+                "create_mission": None,
+                "remove_mission": None,
+                "unlock_missions": [1],
+            }
+        ],
     }
     for key in Profiles.model_fields:
         profile = tmp_path / f"{key}.json"

@@ -1,6 +1,7 @@
 """Verify independent, reversible scenario inputs without starting the game."""
 
 import pytest
+from skills_examples import SKILLS
 
 from pwm.config.documents import ConfigFiles
 from pwm.config.models import Settings
@@ -76,8 +77,18 @@ def test_generated_profile_roundtrip(tmp_path):
             "bag": {"slots": 2, "items": {"9": {"max_stack": 10, "bound": True}}},
             "daily_sign_in_calendar": {"starts_at": 0, "rewards": [{"silver": 10}, {"silver": 10}]},
             "extra_scene": [{"class_id": 13, "spawn": [1, 2, 3]}, "more.json"],
-            "mail": [{"items": [{"item_id": 9, "count": 1}]}],
-            "craft": {"materials": [7, 7]},
+            "mail": [
+                {
+                    "guid": 123,
+                    "role_id": 1,
+                    "writer": "Mentor",
+                    "content": "Welcome",
+                    "sent_at": 1,
+                    "item_id": 9,
+                    "quantity": 1,
+                }
+            ],
+            "craft": SKILLS["craft"],
         },
     }
     settings = Settings.model_validate({"scenario": scenario})

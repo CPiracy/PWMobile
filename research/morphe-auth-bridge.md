@@ -22,6 +22,8 @@ flowchart TD
 
 Обе региональные реализации передают успешный вход через `UnityPlayer.UnitySendMessage` объекту `AndroidHelper` и методу `onLogin`. Аргумент содержит идентификатор пользователя и токен, разделённые табуляцией. Global игнорирует третью строку, которую получает от WPSDK. Тайваньская реализация добавляет префикс `5_` к идентификатору. Обработчики отказа и отмены входа в Global не передают Unity результат успеха.
 
+Есть отдельный маршрут `SDKService.onLoginCallback`: он вызывает `unity3dCallback`, который отправляет в `AndroidHelper.OnCallResult` JSON `{"func":"onLogin","json":...}`. Это не прямой вызов `AndroidHelper.onLogin`, используемый `SDKService$3.onLoginSuccess`. Для нашего модуля ориентиром служит подтверждённый прямой маршрут; возможность использовать `OnCallResult` для обычного входа не установлена.
+
 В Global 252 игровой `AndroidCallback.onLogin(string)` содержит вызовы `LoginData.SetAccountInfo(account, token)`, `LoginData.SetOneSDKLoginType()` и `LoginController.OnOneSDKLoginFinish()`. В обычной ветке `ServerChooseWindow.NormalEnterGame` вызывает `PlatformHelper.SDKLogin`. Метод `LoginData.SendLogin` заполняет в игровом сообщении `CG_LOGIN` поля `accountname` и `token`. Это подтверждено именами методов и соответствующими вызовами ARM64. Связь между именем Unity-объекта `AndroidHelper` и получением этого сообщения в новом APK надо подтвердить запуском.
 
 Текстовый дамп метаданных Unity применялся только для поиска имён методов и адресов. Никаких изменений библиотеки Unity это исследование не предлагает. Средство чтения вывело предупреждение о возможной защите бинарного файла, поэтому перечисленные вызовы дополнительно сверены с библиотекой ARM64. Непроверенные объявления дампа не считаются доказательством поведения.

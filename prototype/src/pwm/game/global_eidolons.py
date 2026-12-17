@@ -1,8 +1,11 @@
 """Select quest-earned companions independently of ordinary pet slots."""
 
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
+from pwm.db import eidolons as store
+from pwm.db.eidolons import SCHEMA as SCHEMA
+from pwm.db.eidolons import SKILL_SCHEMA as SKILL_SCHEMA
+from pwm.db.roles import level
 from pwm.game.global_inventory import positive_item_integer, spend_material
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.catalog import command_type, single_values
@@ -19,23 +22,6 @@ MOON_DEITY = 23
 MOON_SHIFT = 25
 SWINGING_STRIKE_II = 421
 SKILL_BOOKS = {(MOON_SHIFT, 0): 11550, (SWINGING_STRIKE_II, 0): 12276}
-SKILL_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_eidolon_skills (
-        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        guid TEXT NOT NULL,
-        mission_id INTEGER NOT NULL,
-        skill_id INTEGER NOT NULL,
-        learn_type INTEGER NOT NULL,
-        PRIMARY KEY (character_id, guid, mission_id, skill_id)
-    )
-"""
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_eidolon_selection (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        guid TEXT NOT NULL,
-        mission_id INTEGER NOT NULL
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -136,14 +122,7 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
         companion = roster[guid]
         packet.f2.append(slot)
         entry = packet.f3.add(f1=guid, f2=companion.data_id, f6=1, f7=companion.variant_level)
-        skills = database.execute(
-            """
-            SELECT skill_id FROM global_eidolon_skills
-            WHERE character_id=? AND guid=? AND mission_id=? ORDER BY skill_id
-        """,
-            (role_id, str(guid), mission),
-        )
-        for (skill,) in skills:
+        for skill in store.skills(database, role_id, guid, mission):
             traits = entry.f41 if skill == MOON_SHIFT and companion.data_id == MOON_DEITY else entry.f42
             traits.add(f1=skill, f2=1)
     if packet.f3 or open_ui:
@@ -161,9 +140,7 @@ def active_guid(database, role_id, missions):
     Returns:
         The selected companion GUID or None.
     """
-    row = database.execute(
-        "SELECT guid, mission_id FROM global_eidolon_selection WHERE character_id = ?", (role_id,)
-    ).fetchone()
+    row = store.selection(database, role_id)
     if row is None:
         return None
     guid, mission = int(row[0]), row[1]
@@ -197,13 +174,7 @@ def selection(database, role_id, missions, payload=None, *, decoded=None):
     mission = missions.get(guid)
     if mission is None or not mission_is_turned_in(database, role_id, mission):
         return None
-    database.execute(
-        """
-        INSERT INTO global_eidolon_selection (character_id, guid, mission_id) VALUES (?, ?, ?)
-        ON CONFLICT(character_id) DO UPDATE SET guid = excluded.guid, mission_id = excluded.mission_id
-    """,
-        (role_id, str(guid), mission),
-    )
+    store.choose(database, role_id, guid, mission)
     return command_type(SYNC)(f1=0, f2=guid).SerializeToString()
 
 
@@ -233,28 +204,12 @@ def learn(database, role_id, missions, roster, payload, *, decoded=None):
         return None
     if skill == SWINGING_STRIKE_II and not companion.mutant:
         return None
-    if not database.execute(
-        "SELECT 1 FROM global_role_stats WHERE character_id=? AND level BETWEEN 100 AND 999", (role_id,)
-    ).fetchone():
+    if not 100 <= (level(database, role_id) or 0) <= 999:
         return None
-    owner = role_id, str(guid), missions[guid]
-    if database.execute(
-        """
-        SELECT 1 FROM global_eidolon_skills WHERE character_id=? AND guid=? AND mission_id=? AND skill_id=?
-    """,
-        (*owner, skill),
-    ).fetchone():
+    if skill in store.skills(database, role_id, guid, missions[guid]):
         return None
     slots = spend_material(database, role_id, book, 1)
     if slots is None:
         return None
-    saved = database.execute(
-        """
-        INSERT INTO global_eidolon_skills (character_id, guid, mission_id, skill_id, learn_type)
-        VALUES (?, ?, ?, ?, ?)
-    """,
-        (*owner, skill, kind),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Eidolon skill was not saved")
+    store.learn(database, role_id, guid, missions[guid], skill, kind)
     return slots, command_type(LEARNED)(f1=guid, f2=skill, f3=kind).SerializeToString()

@@ -250,6 +250,14 @@ def observe_client(request):
 
     @wraps(receive)
     def observed_receive(client):
+        """Classify a complete reply after the test client reads it.
+
+        Args:
+            client: Local client instance.
+
+        Returns:
+            The decoded frame, or None on an orderly shutdown.
+        """
         frame = receive(client)
         if frame is not None:
             number, body = frame

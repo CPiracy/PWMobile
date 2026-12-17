@@ -105,12 +105,22 @@ class Client:
 
         Returns:
             Command and payload, or None on orderly shutdown.
+
+        Raises:
+            EOFError: The stream ends within the header or body.
+            ValueError: The declared size cannot include the header.
         """
         header = self.stream.read(HEADER.size)
         if not header:
             return None
+        if len(header) != HEADER.size:
+            raise EOFError("Incomplete game response header")
         size, message = HEADER.unpack(header)
+        if size < HEADER.size:
+            raise ValueError("Invalid game response size")
         body = self.stream.read(size - HEADER.size)
+        if len(body) != size - HEADER.size:
+            raise EOFError("Incomplete game response body")
         if message not in (1, 2, 10001, 10003):
             body = xor_with_mask(body, SERVER_MASK)
         return message, body

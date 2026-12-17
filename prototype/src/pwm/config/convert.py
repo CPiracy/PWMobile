@@ -149,7 +149,7 @@ def convert_legacy(output, argv, *, inline=()):
     )
     base = output.resolve().parent
     server = {
-        "database": _relative(args.state, base),
+        "database": str(args.state) if str(args.state) == ":memory:" else _relative(args.state, base),
         "api_port": args.port,
         "game_port": args.game_port,
         "allow_registration": args.allow_registration,

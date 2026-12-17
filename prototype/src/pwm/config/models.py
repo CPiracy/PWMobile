@@ -43,6 +43,14 @@ class Server(Model):
     cdn_root: Name | None = None
     allow_registration: bool | None = None
 
+    @field_validator("database")
+    @classmethod
+    def persistent_database(cls, value):
+        """Keep the reserved SQLite name from becoming a relative file path."""
+        if value == ":memory:":
+            raise ValueError("Use a SQLite file instead of :memory: across multiple connections")
+        return value
+
 
 class Game(Model):
     """World rules independent of content records."""

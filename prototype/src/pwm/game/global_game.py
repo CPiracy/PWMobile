@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import struct
 from collections import Counter, deque
-from contextlib import closing, nullcontext, suppress
+from contextlib import nullcontext, suppress
 from contextvars import copy_context
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
@@ -13095,12 +13095,11 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def _initialize_storage(self):
         """Apply schema and startup deliveries in one transaction after binding the game port."""
-        with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            database.execute(role_store.ROLE_SCHEMA)
-            database.execute(round_store.CUJU_ENTRY_SCHEMA)
-            database.execute(PRACTICE_MATCH_ENTRY_SCHEMA)
-            database.execute(global_party.TARGET_SCHEMA)
+        with self.world.transaction(write=True) as database:
+            run_ddl(database, role_store.ROLE_SCHEMA)
+            run_ddl(database, round_store.CUJU_ENTRY_SCHEMA)
+            run_ddl(database, PRACTICE_MATCH_ENTRY_SCHEMA)
+            run_ddl(database, global_party.TARGET_SCHEMA)
             battle_store.ensure_observer_column(database)
             for scene_class, admission in self.practice_battles.items():
                 admission.restore_entry_roles(database, self.scenes[scene_class])
@@ -13110,7 +13109,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 run_ddl(database, PERSONAL_HOME_SCHEMA)
                 if self.homestead_map:
                     run_ddl(database, HOME_SETTLEMENT_SCHEMA)
-            database.execute(role_store.STATS_SCHEMA)
+            run_ddl(database, role_store.STATS_SCHEMA)
             for profession, sex in self.starting_stats:
                 self.initialize_missing_stats(database, profession, sex)
             if (
@@ -13120,16 +13119,16 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 initialize_missions(database)
             if self.talismans:
-                database.execute(global_talismans.SCHEMA)
+                run_ddl(database, global_talismans.SCHEMA)
             initialize_artifacts(database, self.artifacts)
             if self.pneuma:
                 global_pneuma.create_schema(database)
             if self.reputation:
-                database.execute(global_reputation.SCHEMA)
-            database.execute(TITLE_SCHEMA)
-            database.execute(TITLE_SELECTION_SCHEMA)
+                run_ddl(database, global_reputation.SCHEMA)
+            run_ddl(database, TITLE_SCHEMA)
+            run_ddl(database, TITLE_SELECTION_SCHEMA)
             if self.chat_frame:
-                database.execute(global_chat_frames.CHAT_FRAME_SCHEMA)
+                run_ddl(database, global_chat_frames.CHAT_FRAME_SCHEMA)
             if self.sacred_books:
                 global_sacred_books.initialize_books(
                     database,
@@ -13137,25 +13136,25 @@ class GlobalGameServer(ThreadingTCPServer):
                     first_slot=self.sacred_book_first_slot_level is not None,
                 )
             if self.attacks:
-                database.execute(COMBAT_TARGET_SCHEMA)
-                database.execute(COMBAT_COOLDOWN_SCHEMA)
-                database.execute(GROUPED_COMBAT_COOLDOWN_SCHEMA)
+                run_ddl(database, COMBAT_TARGET_SCHEMA)
+                run_ddl(database, COMBAT_COOLDOWN_SCHEMA)
+                run_ddl(database, GROUPED_COMBAT_COOLDOWN_SCHEMA)
             if self.shared_targets:
                 initialize_shared_spawns(database)
                 if any(profile.party_ground_loot or profile.share_experience for profile in self.scenes.values()):
                     initialize_contributions(database)
             if any(profile.copy_reward is not None for profile in self.scenes.values()):
-                database.execute(copy_rewards.SCHEMA)
+                run_ddl(database, copy_rewards.SCHEMA)
             if self.abyssal_origins:
                 run_ddl(database, global_abyssal.SCHEMA)
             if self.heavenfall_tower is not None:
                 run_ddl(database, global_heavenfall.SCHEMA)
             if self.skill_bars:
-                database.execute(SKILL_BAR_SCHEMA)
+                run_ddl(database, SKILL_BAR_SCHEMA)
             if self.has_practice_upgrades:
-                database.execute(PRACTICE_SKILL_RANK_SCHEMA)
+                run_ddl(database, PRACTICE_SKILL_RANK_SCHEMA)
             if any(bar.learning_skills for bar in self.skill_bars.values()):
-                database.execute(PRACTICE_SKILL_LEARN_SCHEMA)
+                run_ddl(database, PRACTICE_SKILL_LEARN_SCHEMA)
             if self.has_practice_flight:
                 run_ddl(database, FLIGHT_SCHEMA)
             if self.has_flight_tutorial:
@@ -13166,111 +13165,111 @@ class GlobalGameServer(ThreadingTCPServer):
                 tame_store.initialize(database)
             self.has_flight_table = table_exists(database, flight_store.Flight.__tablename__)
             if self.bag is not None:
-                database.execute(BAG_SCHEMA)
+                run_ddl(database, BAG_SCHEMA)
                 if self.festivals:
-                    database.execute(FESTIVAL_SCHEMA)
-                database.execute(global_auto_sell.SCHEMA)
-                database.execute(global_study_bag.SCHEMA)
+                    run_ddl(database, FESTIVAL_SCHEMA)
+                run_ddl(database, global_auto_sell.SCHEMA)
+                run_ddl(database, global_study_bag.SCHEMA)
                 if self.constellation is not None:
                     global_constellation.initialize_slots(database)
                     if self.constellation.star_shift is not None:
-                        database.execute(STAR_SHIFT_SCHEMA)
-                database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
-                database.execute(COOLDOWN_SCHEMA)
+                        run_ddl(database, STAR_SHIFT_SCHEMA)
+                run_ddl(database, BAG_SPLIT_RECEIPTS_SCHEMA)
+                run_ddl(database, COOLDOWN_SCHEMA)
                 initialize_ground_drops(database)
                 self.timed_ground_items = (
                     self.public_ground_items
                     or self.world.settings.game.ground_seconds is not None
                     or ground_store.has_expiration(database)
                 )
-                database.execute(EQUIPMENT_SCHEMA)
-                database.execute(EQUIPPED_CONTAINER_SCHEMA)
+                run_ddl(database, EQUIPMENT_SCHEMA)
+                run_ddl(database, EQUIPPED_CONTAINER_SCHEMA)
                 if self.bag.refinement is not None:
                     lab_refinement.create_refinement_schema(database)
                 if self.gem_socket is not None:
-                    database.execute(lab_gem_socket.ROLE_SCHEMA if self.native_role_socket else lab_gem_socket.SCHEMA)
+                    run_ddl(database, lab_gem_socket.ROLE_SCHEMA if self.native_role_socket else lab_gem_socket.SCHEMA)
                 if self.bag.mount_skins_enabled:
                     create_mount_skin_schema(database)
                 if self.costumes_enabled:
-                    database.execute(global_costumes.COSTUME_SCHEMA)
-                    database.execute(global_costumes.COSTUME_SELECTION_SCHEMA)
-                    database.execute(global_costumes.COSTUME_HIDDEN_SCHEMA)
-                    database.execute(global_costumes.COSTUME_DYE_SCHEMA)
+                    run_ddl(database, global_costumes.COSTUME_SCHEMA)
+                    run_ddl(database, global_costumes.COSTUME_SELECTION_SCHEMA)
+                    run_ddl(database, global_costumes.COSTUME_HIDDEN_SCHEMA)
+                    run_ddl(database, global_costumes.COSTUME_DYE_SCHEMA)
             if self.starplate is not None:
-                database.execute(global_starplate.STARPLATE_SCHEMA)
+                run_ddl(database, global_starplate.STARPLATE_SCHEMA)
                 global_starplate.create_experience_schema(database)
                 if self.starplate.balance_upgrade:
-                    database.execute(global_starplate.STARPLATE_STARGAZE_SCHEMA)
+                    run_ddl(database, global_starplate.STARPLATE_STARGAZE_SCHEMA)
                 if (
                     self.starplate.experience_feed is not None
                     and self.starplate.experience_feed.weekly_limit is not None
                 ):
-                    database.execute(global_starplate.STARPLATE_WEEKLY_FEED_SCHEMA)
+                    run_ddl(database, global_starplate.STARPLATE_WEEKLY_FEED_SCHEMA)
             if self.meridians is not None:
-                database.execute(global_meridians.SCHEMA)
+                run_ddl(database, global_meridians.SCHEMA)
                 if self.meridians.page_item_id is not None:
-                    database.execute(global_meridians.PAGE_SCHEMA)
+                    run_ddl(database, global_meridians.PAGE_SCHEMA)
                 if (
                     self.meridians.page_item_id is not None
                     or self.meridians.upgrade_cost is not None
                     or self.meridians.learn_material_id is not None
                 ):
-                    database.execute(global_meridians.MANUAL_RANK_SCHEMA)
+                    run_ddl(database, global_meridians.MANUAL_RANK_SCHEMA)
                 if self.meridians.learn_material_id is not None or self.meridians.page_item_id is not None:
-                    database.execute(global_meridians.MANUAL_LEARNING_SCHEMA)
+                    run_ddl(database, global_meridians.MANUAL_LEARNING_SCHEMA)
             if self.kitbag_items is not None:
-                    bag_store.initialize_kitbag(
-                        database, MAX_BACKPACK_SLOTS_WITH_KITBAG, self.kitbag_items & self.bag.items.keys()
-                    )
+                bag_store.initialize_kitbag(
+                    database, MAX_BACKPACK_SLOTS_WITH_KITBAG, self.kitbag_items & self.bag.items.keys()
+                )
             if self.wallet_defaults or self.test_bid_credits is not None:
                 initialize_wallet(database, self.wallet_defaults)
             if self.common_limit_shop is not None:
-                database.execute(limited_shop.PURCHASE_SCHEMA)
+                run_ddl(database, limited_shop.PURCHASE_SCHEMA)
                 if self.common_limit_shop.weekly_quota:
-                    database.execute(limited_shop.WEEKLY_PURCHASE_SCHEMA)
+                    run_ddl(database, limited_shop.WEEKLY_PURCHASE_SCHEMA)
             if self.limit_shop is not None:
-                database.execute(global_limit_shop.PURCHASE_SCHEMA)
+                run_ddl(database, global_limit_shop.PURCHASE_SCHEMA)
             if self.practice:
                 global_practice.ensure_practice_schema(database)
                 if self.practice_breakthroughs:
-                    database.execute(global_practice.BREAKTHROUGH_SCHEMA)
+                    run_ddl(database, global_practice.BREAKTHROUGH_SCHEMA)
                     if self.practice_pills:
-                        database.execute(global_practice.CHARGE_SCHEMA)
+                        run_ddl(database, global_practice.CHARGE_SCHEMA)
                     if any(rule.native for rule in self.practice_breakthroughs.values()):
-                        database.execute(global_practice.OPEN_BREAKTHROUGH_SCHEMA)
+                        run_ddl(database, global_practice.OPEN_BREAKTHROUGH_SCHEMA)
             if self.test_bid_credits is not None:
                 local_auction_bid.initialize(database)
             if self.vouchers is not None:
-                database.execute(lab_vouchers.VOUCHER_SCHEMA)
+                run_ddl(database, lab_vouchers.VOUCHER_SCHEMA)
             if self.test_recharges is not None:
                 lab_test_recharges.create_test_recharge_schema(database)
             if self.weekly_recharge is not None:
-                database.execute(lab_test_recharges.WEEKLY_REWARD_SCHEMA)
+                run_ddl(database, lab_test_recharges.WEEKLY_REWARD_SCHEMA)
             if self.depot is not None:
-                database.execute(DEPOT_SCHEMA)
+                run_ddl(database, DEPOT_SCHEMA)
                 if self.depot.group_levels:
-                    database.execute(DEPOT_FLAGS_SCHEMA)
+                    run_ddl(database, DEPOT_FLAGS_SCHEMA)
             if self.tournament_lottery is not None:
                 run_ddl(database, TOURNAMENT_LOTTERY_SCHEMA)
             if self.practice_scoring:
-                database.execute(COMBAT_TARGET_SCHEMA)
-                database.execute(PRACTICE_BATTLE_REWARD_SCHEMA)
-                database.execute(global_battle_standings.SCHEMA)
-                database.execute(global_battle_standings.GUILD_SCHEMA)
-                database.execute(PRACTICE_BATTLE_RESULT_SCHEMA)
-                database.execute(global_practice_battle.MATCH_SCHEMA)
-                database.execute(global_practice_battle.TARGET_SCHEMA)
-                database.execute(global_practice_battle.UPGRADE_SCHEMA)
+                run_ddl(database, COMBAT_TARGET_SCHEMA)
+                run_ddl(database, PRACTICE_BATTLE_REWARD_SCHEMA)
+                run_ddl(database, global_battle_standings.SCHEMA)
+                run_ddl(database, global_battle_standings.GUILD_SCHEMA)
+                run_ddl(database, PRACTICE_BATTLE_RESULT_SCHEMA)
+                run_ddl(database, global_practice_battle.MATCH_SCHEMA)
+                run_ddl(database, global_practice_battle.TARGET_SCHEMA)
+                run_ddl(database, global_practice_battle.UPGRADE_SCHEMA)
                 self.practice_battle_conflicts.update(
                     scene_class
                     for scene_class, admission in self.practice_scoring.items()
                     if not global_practice_battle.prepare(database, self.scenes[scene_class], admission)
                 )
             if self.account_storage_slots is not None:
-                database.execute(ACCOUNT_STORAGE_SCHEMA)
+                run_ddl(database, ACCOUNT_STORAGE_SCHEMA)
             if self.shop is not None:
                 if self.shop.buyback:
-                    database.execute(BUYBACK_SCHEMA)
+                    run_ddl(database, BUYBACK_SCHEMA)
                 daily_limit_scopes = {
                     offer.daily_limit_scope
                     for catalog in self.shop.catalogs.values()
@@ -13278,33 +13277,29 @@ class GlobalGameServer(ThreadingTCPServer):
                     if offer.daily_limit is not None
                 }
                 if "role" in daily_limit_scopes:
-                    database.execute(DAILY_PURCHASE_SCHEMA)
+                    run_ddl(database, DAILY_PURCHASE_SCHEMA)
                 if "account" in daily_limit_scopes:
-                    database.execute(ACCOUNT_DAILY_PURCHASE_SCHEMA)
+                    run_ddl(database, ACCOUNT_DAILY_PURCHASE_SCHEMA)
             if self.exchange is not None:
                 create_exchange_schema(database)
             if self.daily_sign_in:
                 self.daily_sign_in.create_schema(database)
             if self.new_server_gift:
-                database.execute(gifts.SCHEMA)
+                run_ddl(database, gifts.SCHEMA)
             if self.automatic_progression is not None and self.automatic_progression.achievement_level_records:
-                database.execute(global_achievements.CLAIMS_SCHEMA)
+                run_ddl(database, global_achievements.CLAIMS_SCHEMA)
             if self.achievement_point_rewards:
-                database.execute(global_achievements.POINT_CLAIMS_SCHEMA)
+                run_ddl(database, global_achievements.POINT_CLAIMS_SCHEMA)
             if self.activeness is not None:
-                database.execute(ACTIVENESS_SCHEMA)
+                run_ddl(database, ACTIVENESS_SCHEMA)
                 if self.activeness.additional_rewards:
-                    database.execute(ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA)
+                    run_ddl(database, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA)
             if self.token_shop is not None:
-                database.execute(TOKEN_WALLET_SCHEMA)
-                database.execute(TOKEN_COUNT_SCHEMA)
+                run_ddl(database, TOKEN_WALLET_SCHEMA)
+                run_ddl(database, TOKEN_COUNT_SCHEMA)
             if self.mail is not None:
                 initialize_mail(database)
-                if any(
-                    database.execute("SELECT 1 FROM global_roles WHERE character_id = ?", (mail.role_id,)).fetchone()
-                    is None
-                    for mail in self.mail
-                ):
+                if any(not role_store.role_exists(database, mail.role_id) for mail in self.mail):
                     raise ValueError("Mail recipient is missing from the game database")
                 for mail in self.mail:
                     deliver_mail(database, mail)
@@ -13319,26 +13314,21 @@ class GlobalGameServer(ThreadingTCPServer):
             elif self.guild_training is not None:
                 initialize_craft_ranks(database)
             if self.guild_training is not None:
-                database.execute(global_guild_training.SCHEMA)
-                database.execute(global_guild_training.ADDITION_SCHEMA)
+                run_ddl(database, global_guild_training.SCHEMA)
+                run_ddl(database, global_guild_training.ADDITION_SCHEMA)
             if self.mount_spirit_mission:
-                database.execute(spirit.SCHEMA)
-                database.execute(spirit.SKILL_SCHEMA)
+                run_ddl(database, spirit.SCHEMA)
+                run_ddl(database, spirit.SKILL_SCHEMA)
             if self.eidolon_missions:
-                database.execute(global_eidolons.SCHEMA)
-                database.execute(global_eidolons.SKILL_SCHEMA)
+                run_ddl(database, global_eidolons.SCHEMA)
+                run_ddl(database, global_eidolons.SKILL_SCHEMA)
             if self.fate_presets:
-                database.execute(global_fate_presets.SCHEMA)
+                run_ddl(database, global_fate_presets.SCHEMA)
                 if self.fate_charms is not None:
                     global_fate_presets.create_slot_schema(database)
                     if self.fate_charms.slot_companions:
-                        database.execute(global_fate_charms.DEPLOYMENT_SCHEMA)
-            if (
-                self.fate_charms is not None
-                or database.execute("""
-                SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_fate_item_upgrades'
-            """).fetchone()
-            ):
+                        run_ddl(database, global_fate_charms.DEPLOYMENT_SCHEMA)
+            if self.fate_charms is not None or table_exists(database, "global_fate_item_upgrades"):
                 global_fate_presets.create_upgrade_schema(database)
             if self.card_formation is not None:
                 global_card_formation.initialize(

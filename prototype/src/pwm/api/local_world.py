@@ -6,7 +6,7 @@ import re
 import secrets
 import sqlite3
 from collections import deque
-from contextlib import closing, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from hashlib import pbkdf2_hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, RLock
@@ -15,7 +15,7 @@ from time import monotonic, time
 from pwm.config.models import Settings
 from pwm.db import guild as guild_store
 from pwm.db import party as party_store
-from pwm.db.accounts import Accounts, owned_character
+from pwm.db.accounts import Accounts, open_database, owned_character
 from pwm.db.transaction import transaction
 from pwm.game import global_auction, global_battle_standings, global_world_time
 from pwm.game import local_campaign as campaign
@@ -1937,7 +1937,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             self.account_store = Accounts(self.state, creator=lambda: self.connect())
             self.account_store.upgrade()
             registered = self.account_store.identifiers()
-            with closing(self.connect()) as database:
+            with self.transaction(write=True) as database:
                 if registered.intersection(self.configured_accounts):
                     raise ValueError("An access-key account uses a registered account id")
                 if not (registered or self.configured_accounts or allow_registration):
@@ -2150,10 +2150,7 @@ class LocalWorldServer(ThreadingHTTPServer):
 
     def connect(self):
         """Provide a single SQLite connection to the world engine or maintenance tools."""
-        database = sqlite3.connect(self.state, timeout=1, isolation_level=None)
-        database.row_factory = sqlite3.Row
-        database.execute("PRAGMA foreign_keys=ON")
-        return database
+        return open_database(self.state)
 
     def get_request(self):
         client, address = super().get_request()

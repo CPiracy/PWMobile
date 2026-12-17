@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import dist
 
 from pwm.db import inventory, shop
+from pwm.db.query import run_ddl
 from pwm.db.shop import ACCOUNT_DAILY_PURCHASE_SCHEMA as ACCOUNT_DAILY_PURCHASE_SCHEMA
 from pwm.db.shop import BUYBACK_CAPACITY
 from pwm.db.shop import BUYBACK_SCHEMA as BUYBACK_SCHEMA
@@ -59,7 +60,7 @@ OFFER_INDICES = {str(index) for index in range(80)}
 
 def initialize_wallet(database, starting_balances):
     """Ensure all saved currencies fit this profile's client fields."""
-    database.execute(WALLET_SCHEMA)
+    run_ddl(database, WALLET_SCHEMA)
     for currency in starting_balances.keys() & CURRENCY_BALANCE_LIMITS.keys():
         if exceeds_limit(database, currency, CURRENCY_BALANCE_LIMITS[currency]):
             name = {

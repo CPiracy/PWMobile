@@ -44,10 +44,12 @@ class Character(Base):
     account_id: Mapped[str] = mapped_column(server_default="local")
 
 
-def _foreign_keys(connection, _record):
-    """Enforce SQLite foreign keys on each newly opened DBAPI connection."""
+def open_database(path):
+    """Open a configured SQLite connection for the world and offline tools."""
+    connection = sqlite3.connect(path, timeout=1, isolation_level=None)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys=ON")
+    return connection
 
 
 def _storage_error(context):
@@ -103,9 +105,12 @@ class Accounts:
     def __init__(self, path, *, creator=None):
         """Configure a file-backed SQLite engine without opening the database."""
         url = URL.create("sqlite", database=str(path))
-        options = {"creator": creator} if creator is not None else {}
-        self.engine = create_engine(url, poolclass=NullPool, connect_args={"timeout": 1}, **options)
-        event.listen(self.engine, "connect", _foreign_keys)
+        self.engine = create_engine(
+            url,
+            poolclass=NullPool,
+            creator=creator or (lambda: open_database(path)),
+            isolation_level="SERIALIZABLE",
+        )
         event.listen(self.engine, "handle_error", _storage_error)
 
     def upgrade(self):
@@ -137,8 +142,7 @@ class Accounts:
         Returns:
             True after committing a new account, False on a name conflict.
         """
-        with Session(self.engine) as session, session.begin():
-            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        with transaction(self.engine, write=True) as session:
             owner = select(Character.id).where(Character.account_id == account_id).limit(1)
             if session.get(Account, account_id) is not None or session.scalar(owner) is not None:
                 return False

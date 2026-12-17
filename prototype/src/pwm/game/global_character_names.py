@@ -2,6 +2,7 @@
 
 from random import sample
 
+from pwm.db.accounts import taken_names
 from pwm.protocol.catalog import command_type
 
 REQUEST_NAMES = 12293
@@ -45,7 +46,6 @@ NAME_SUFFIXES = (
 )
 NAME_CANDIDATES = tuple(prefix + suffix for prefix in NAME_PREFIXES for suffix in NAME_SUFFIXES)
 NAME_KEYS = tuple(name.casefold() for name in NAME_CANDIDATES)
-IN_LIST = ",".join("?" for _ in NAME_KEYS)
 
 
 def random_names_packet(database):
@@ -60,8 +60,7 @@ def random_names_packet(database):
     Returns:
         Candidate strings for both lists and the name-generation enabled flag.
     """
-    used = database.execute(f"SELECT name_key FROM characters WHERE name_key IN ({IN_LIST})", NAME_KEYS)
-    taken = {row[0] for row in used}
+    taken = taken_names(database, NAME_KEYS)
     available = [name for name, key in zip(NAME_CANDIDATES, NAME_KEYS) if key not in taken]
     names = sample(available, min(len(available), 2 * SUGGESTIONS_PER_LIST))
     return command_type(NAME_SUGGESTIONS)(f1=names[::2], f2=names[1::2], f3=True).SerializeToString()

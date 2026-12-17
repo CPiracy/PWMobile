@@ -15,7 +15,7 @@ from time import monotonic, time
 from pwm.config.models import Settings
 from pwm.db import guild as guild_store
 from pwm.db import party as party_store
-from pwm.db.accounts import Accounts
+from pwm.db.accounts import Accounts, owned_character
 from pwm.db.transaction import transaction
 from pwm.game import global_auction, global_battle_standings, global_world_time
 from pwm.game import local_campaign as campaign
@@ -1106,10 +1106,8 @@ class WorldHandler(BaseHTTPRequestHandler):
         self.reply(201, character)
 
     def owned_character(self, database, account, character_id):
-        character = database.execute(
-            "SELECT id, name FROM characters WHERE id = ? AND account_id = ?",
-            (character_id, account.id),
-        ).fetchone()
+        """Return the campaign identity visible to the authenticated account."""
+        character = owned_character(database, account.id, character_id)
         if character is None:
             raise campaign.RuleError("character_not_found", 404)
         return character
@@ -1356,9 +1354,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                         if in_party or "audio" in content:
                             message["id"] = secrets.token_hex(16)
                         if in_party:
-                            audience = {
-                                member for _, member in party_store.member_ids(database, membership["id"])
-                            }
+                            audience = {member for _, member in party_store.member_ids(database, membership["id"])}
                         history.append((audience, message))
                         result = {"message": message}
                     else:

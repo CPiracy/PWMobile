@@ -13,6 +13,7 @@ from sqlalchemy import URL, create_engine, event, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from sqlalchemy.pool import NullPool
 
+from pwm.db.query import execute, named
 from pwm.db.transaction import transaction
 
 _MIGRATION_LOCK = Lock()
@@ -82,6 +83,18 @@ def _validate_schema(connection):
         if list(keys) == ["name_key"]:
             return
     raise sqlite3.OperationalError("Incompatible characters: expected unique name_key")
+
+
+def owned_character(database, account_id, character_id):
+    """Read an owned campaign identity even when no TCP game profile exists."""
+    query = select(Character.id, Character.name).where(Character.account_id == account_id, Character.id == character_id)
+    return named(database, query).fetchone()
+
+
+def taken_names(database, candidates):
+    """Look up normalized names without reserving any candidates."""
+    query = select(Character.name_key).where(Character.name_key.in_(candidates))
+    return {key for (key,) in execute(database, query)}
 
 
 class Accounts:

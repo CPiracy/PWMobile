@@ -10281,18 +10281,18 @@ class GameHandler(BaseRequestHandler):
         try:
             with self.server.world.transaction(write=True) as database:
                 author = owned_role(database, self.account.id, self.role_id)
-                recipient = database.execute("SELECT account_id FROM characters WHERE id = ?", (target,)).fetchone()
-                if author is None or recipient is None:
+                recipient_id = role_store.account_for_role(database, target)
+                if author is None or recipient_id is None:
                     return
                 if mode == 2:
                     local_friends.decline(database, author["id"], target)
                 elif mode == 0:
-                    peer = self.server.active_friend_handler(recipient["account_id"], target)
+                    peer = self.server.active_friend_handler(recipient_id, target)
                     if peer is None:
                         return
                     local_friends.apply(database, author["id"], self.account.id, {"action": "invite", "target": target})
                 else:
-                    inviter = owned_role(database, recipient["account_id"], target)
+                    inviter = owned_role(database, recipient_id, target)
                     if inviter is None:
                         return
                     local_friends.apply(database, author["id"], self.account.id, {"action": "accept", "target": target})
@@ -10311,7 +10311,7 @@ class GameHandler(BaseRequestHandler):
                 target, (FRIEND_APPLICATION, command_type(FRIEND_APPLICATION)(f1=friend_info(author)))
             )
         else:
-            peer = self.server.active_friend_handler(recipient["account_id"], target)
+            peer = self.server.active_friend_handler(recipient_id, target)
             self.send_friend_updates(
                 author["id"],
                 (FRIEND_APPLICATION_REMOVED, command_type(FRIEND_APPLICATION_REMOVED)(f1=target)),

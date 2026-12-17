@@ -114,3 +114,39 @@
 |---|---|---|
 | `GetUpdateBrowser(Uri uri)`, 562 | URI; `Intent` либо `null` | Ищет установленное приложение для `ACTION_VIEW` с категорией `BROWSABLE`, формирует адресный `Intent` для выбранного браузера. Выбор зависит от установленных пакетов. |
 | `showUpdate(String url)`, 5955 | Строка URL; `void` | Создаёт URI, берёт `Intent` из `GetUpdateBrowser` или общий `ACTION_VIEW`, запускает его и завершает игровую Activity. Валидации доверенного домена в теле нет. |
+
+## Пустые интерфейсы в Global
+
+У следующих методов тело состоит только из `return-void`. Строковые аргументы игнорируются, Android- и Unity-вызовов нет. Это описание именно Global 252; наличие метода в API не доказывает работающую функцию.
+
+| Метод, строка | Вход и ответ |
+|---|---|
+| `AnchorDoStart(String value)`, 2996 | Строка; `void` |
+| `AnchorDoStartByRoomId(String value)`, 3002 | Строка; `void` |
+| `AnchorDoStop()`, 3008 | Нет аргументов; `void` |
+| `AnchorGetRoomList(String value)`, 3014 | Строка; `void` |
+| `AnchorPause()`, 3020 | Нет аргументов; `void` |
+| `AnchorSendChat(String value)`, 3026 | Строка; `void` |
+| `AnchorSendGift(String value)`, 3032 | Строка; `void` |
+| `AnchorSetInfoListener()`, 3038 | Нет аргументов; `void` |
+| `CosCreateDir(String value)`, 3168 | Строка; `void` |
+| `CosDeleteDir(String value)`, 3174 | Строка; `void` |
+| `CosDeleteFile(String value)`, 3180 | Строка; `void` |
+| `CosDownload(String value)`, 3186 | Строка; `void` |
+| `CosUpload(String value)`, 3192 | Строка; `void` |
+| `seeQRCode()`, 5840 | Нет аргументов; `void` |
+
+## Обёртки публикации изображений
+
+Каждый метод берёт **первый** фрагмент строки до `#` как путь изображения и вызывает `SaveShareImage(platform, path, "")`. Дальше используется издательский модуль публикации. Несколько обёрток дополнительно записывают исходную строку в Android log.
+
+| Метод, строка | Вход и ответ | Номер платформы |
+|---|---|---:|
+| `ShareFacebook(String value)`, 4171 | Путь с необязательным `#...`; `void` | 5 |
+| `ShareInstagram(String value)`, 4234 | То же; `void` | 7 |
+| `ShareLine(String value)`, 4297 | То же; `void` | 6 |
+| `ShareMoments(String value)`, 4360 | То же; `void` | 1 |
+| `ShareQQZone(String value)`, 4391 | То же; `void` | 4 |
+| `ShareVK(String value)`, 4422 | То же; `void` | 8 |
+| `ShareWeiBo(String value)`, 4485 | То же; `void` | 3 |
+| `ShareWeiChat(String value)`, 4516 | То же; `void` | 2 |

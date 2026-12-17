@@ -12981,8 +12981,11 @@ class GlobalGameServer(ThreadingTCPServer):
         admission_counts = Counter(admission.scene_class for admission in admissions.values())
         if any(admission_counts[scene_class] != 1 for scene_class in self.practice_battles):
             raise ValueError("A practice battle requires a dedicated destination scene")
-        if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
-            raise ValueError("Mission scene is missing from the game profiles")
+        for quest in self.missions.values():
+            if quest.scene_class not in self.scenes:
+                raise ValueError("Mission scene is missing from the game profiles")
+            if quest.start_professions and quest.scene_class != scene.class_id:
+                raise ValueError(f"Starting mission {quest.mission_id} must use the initial scene {scene.class_id}")
         if any(
             (landing := profile.jump_landing) is not None
             and (not self.scene_players or landing.mission_id not in self.missions)
@@ -18303,11 +18306,15 @@ class GlobalGameServer(ThreadingTCPServer):
             return dict(role, **{resource: value}), slots, item, {}
 
     def starting_missions(self, profession):
-        return tuple(
-            quest
-            for quest in self.missions.values()
-            if quest.scene_class == self.scene.class_id and profession in quest.start_professions
-        )
+        """Select missions granted before the first scene assignment.
+
+        Args:
+            profession: Profession chosen at character creation.
+
+        Returns:
+            Matching missions in the order specified by the profile.
+        """
+        return tuple(quest for quest in self.missions.values() if profession in quest.start_professions)
 
     def create_role(self, account_id, name, fields, appearance):
         """Create a character and its playable role in one transaction.

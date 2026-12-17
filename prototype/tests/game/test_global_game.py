@@ -28616,6 +28616,24 @@ class GlobalGameTest(LoopbackCase):
                     self.assertEqual(self.take(retry, 12432), {1: role, 10: 69})
                 self.flush_commands(observer)
 
+    def test_starter_cannot_be_silently_ignored_in_an_extra_scene(self):
+        """Refuse an automatic mission that the new character can never receive."""
+        origin = Scene(11, (0.0, 0.0, 0.0))
+        remote = Scene(41, (0.0, 0.0, 0.0))
+        starter = dict(
+            LAB_QUEST,
+            mission_id=110,
+            npc=None,
+            turn_in_npc=LAB_QUEST["npc"],
+            start_professions=[1],
+            action={"position": [3, 0, 0], "radius": 1},
+        )
+        with (
+            self.assertRaisesRegex(ValueError, "Starting mission 110 must use the initial scene 11"),
+            self.serve(origin, extra_scenes=(remote,), quest=starter, starting_stats=LAB_STARTING_STATS),
+        ):
+            self.fail("Server accepted a starting mission outside the starting scene")
+
     def test_role_creation_requires_authored_stats_and_starting_missions(self):
         """A missing starter record must not leave a character or announce a playable role."""
         starter = dict(
@@ -28627,9 +28645,12 @@ class GlobalGameTest(LoopbackCase):
             action={"position": [3, 0, 0], "radius": 1},
         )
         with self.serve(Scene(41, (0.0, 0.0, 0.0)), quest=starter, starting_stats=LAB_STARTING_STATS) as (web, game):
-            for table, name in (("global_role_stats", "StatsRetry"), ("global_missions", "QuestRetry")):
+            for table, name, account in (
+                ("global_role_stats", "StatsRetry", "local"),
+                ("global_missions", "QuestRetry", "second"),
+            ):
                 with self.subTest(table=table), closing(web.connect()) as database:
-                    token, ticket = self.ticket(web, TEST_KEY)
+                    token, ticket = self.ticket(web, ACCOUNTS[account])
                     database.execute(f"CREATE TRIGGER skip BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END")
                     try:
                         with self.connect(game, ticket) as client:
@@ -28639,15 +28660,15 @@ class GlobalGameTest(LoopbackCase):
                     finally:
                         database.execute("DROP TRIGGER skip")
                     self.assertEqual(request(web.server_port, "GET", "/characters", token), (200, {"characters": []}))
-                    self.assertEqual(game.roles("local"), [])
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                role = self.create(client, "QuestRetry")
-                self.assert_mission_entry(self.take(client, 10482)[1], 110, 1)
-                self.assertEqual(self.take(client, 11827), {1: 110, 2: 0, 3: 1})
-                self.read_scene(client, role, class_id=41)
-                self.assertEqual(game.role("local", role)["max_hp"], 49)
+                    self.assertEqual(game.roles(account), [])
+                _, ticket = self.ticket(web, ACCOUNTS[account])
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.assert_mission_entry(self.take(client, 10482)[1], 110, 1)
+                    self.assertEqual(self.take(client, 11827), {1: 110, 2: 0, 3: 1})
+                    self.read_scene(client, role, class_id=41)
+                    self.assertEqual(game.role(account, role)["max_hp"], 49)
 
     def test_role_creation_starts_authored_mission_once_before_scene_assignment(self):
         scene = Scene(41, (0.0, 0.0, 0.0))

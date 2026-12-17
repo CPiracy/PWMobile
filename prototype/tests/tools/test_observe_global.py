@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from google.protobuf import descriptor_pb2
-from protocol.observe_global import Layouts
+from protocol.observe_global import Layouts, check_local_cases
 from protocol.observe_global import pytest_sessionfinish as write_summary
 
 
@@ -62,3 +62,27 @@ def test_summary_excludes_failures_and_identifiers(tmp_path, inbound):
     if inbound:
         expected["request_variations"] = {"profile": {"12933:packed": 1}}
     assert json.loads(output.read_text(encoding="utf-8")) == expected
+
+
+def test_synthetic_cases_use_the_installed_numeric_catalog():
+    """Reproduce the extra local examples without retaining named client descriptors."""
+    commands = check_local_cases(Layouts())
+    assert commands == [
+        10051,
+        10276,
+        10954,
+        11162,
+        11251,
+        11271,
+        11407,
+        11795,
+        11847,
+        11952,
+        12035,
+        12354,
+        12433,
+        12507,
+        12640,
+        12766,
+        12878,
+    ]

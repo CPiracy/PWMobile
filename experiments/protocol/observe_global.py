@@ -37,7 +37,8 @@ class Layouts:
             report_order: Separate inter-tag reordering from other wire changes.
         """
         self.report_order = report_order
-        if schema_dir is None:
+        self.numeric = schema_dir is None
+        if self.numeric:
             from pwm.protocol.catalog import COMMANDS, command_type
 
             self.types = {number: command_type(number) for number in COMMANDS}
@@ -79,51 +80,85 @@ class Layouts:
 
 
 def check_local_cases(layouts):
-    """Check synthetic fixture values against independent server encoders."""
+    """Check synthetic fixture values against a numeric or named descriptor set.
+
+    Args:
+        layouts: Catalog of generated message classes to exercise.
+
+    Returns:
+        Sorted command numbers that passed both value and wire checks.
+
+    Raises:
+        ValueError: A local example disagrees with the declared fields or encoding.
+    """
     from pwm.protocol.global_wire import blob, integer, real
+
+    def key(tag, name):
+        """Select the field spelling used by this catalog.
+
+        Args:
+            tag: Expected wire field number.
+            name: Expected name in an external descriptor.
+
+        Returns:
+            The constructor keyword for the same field in the selected model.
+        """
+        return f"f{tag}" if layouts.numeric else name
 
     role = 2
     scene = 147
     examples = {
         12878: (
             integer(1, 1) + integer(2, 0) + integer(3, 3) + integer(4, 23),
-            {"currencyType": 1, "exchangeCurrencyType": 0, "amount": 3, "index": 23},
+            {key(1, "currencyType"): 1, key(2, "exchangeCurrencyType"): 0, key(3, "amount"): 3, key(4, "index"): 23},
         ),
-        11952: (integer(1, 1) + integer(2, 23), {"isSuccess": True, "index": 23}),
-        12433: (integer(1, role) + integer(2, 1), {"guid": role, "realAddFrienType": 1}),
-        11407: (integer(1, role), {"guid": role}),
-        12640: (integer(1, 0), {"HasFreeSettle": False}),
+        11952: (integer(1, 1) + integer(2, 23), {key(1, "isSuccess"): True, key(2, "index"): 23}),
+        12433: (integer(1, role) + integer(2, 1), {key(1, "guid"): role, key(2, "realAddFrienType"): 1}),
+        11407: (integer(1, role), {key(1, "guid"): role}),
+        12640: (integer(1, 0), {key(1, "HasFreeSettle"): False}),
         11795: (b"", {}),
-        12766: (integer(1, 0) * 12, {"homeNum": [0] * 12}),
-        11162: (integer(1, 11), {"RegionIndex": 11}),
+        12766: (integer(1, 0) * 12, {key(1, "homeNum"): [0] * 12}),
+        11162: (integer(1, 11), {key(1, "RegionIndex"): 11}),
         11847: (
             integer(1, 11) + integer(2, 0) + blob(3, b"") + integer(4, 0) + integer(5, 0) + blob(6, b""),
             {
-                "RegionIndex": 11,
-                "HordeIndex": [0],
-                "HordeName": [""],
-                "BoomVal": [0],
-                "DailyBoomVal": [0],
-                "LeaderName": [""],
+                key(1, "RegionIndex"): 11,
+                key(2, "HordeIndex"): [0],
+                key(3, "HordeName"): [""],
+                key(4, "BoomVal"): [0],
+                key(5, "DailyBoomVal"): [0],
+                key(6, "LeaderName"): [""],
             },
         ),
-        10051: (integer(1, 11) + integer(2, 0), {"RegionIndex": 11, "HordeIndex": 0}),
+        10051: (integer(1, 11) + integer(2, 0), {key(1, "RegionIndex"): 11, key(2, "HordeIndex"): 0}),
         11251: (
             integer(1, 11) + integer(2, 0) + integer(6, 2**64 - 1),
-            {"RegionIndex": 11, "HordeIndex": 0, "LeaderGuid": 2**64 - 1},
+            {key(1, "RegionIndex"): 11, key(2, "HordeIndex"): 0, key(6, "LeaderGuid"): 2**64 - 1},
         ),
-        11271: (integer(1, role), {"roleguid": role}),
-        12354: (integer(1, 0) + integer(2, role), {"result": 0, "playerGuid": role}),
-        12035: (integer(587, 0), {"OpenZhibo": False}),
+        11271: (integer(1, role), {key(1, "roleguid"): role}),
+        12354: (integer(1, 0) + integer(2, role), {key(1, "result"): 0, key(2, "playerGuid"): role}),
+        12035: (integer(587, 0), {key(587, "OpenZhibo"): False}),
         10954: (
             integer(1, scene) + integer(2, 37) + integer(5, role) + real(6, 48.0) + real(7, 0.0) + real(8, 64.0),
-            {"sceneclass": scene, "sceneinst": 37, "mainplayerserverid": role, "posX": 48.0, "posY": 0.0, "posZ": 64.0},
+            {
+                key(1, "sceneclass"): scene,
+                key(2, "sceneinst"): 37,
+                key(5, "mainplayerserverid"): role,
+                key(6, "posX"): 48.0,
+                key(7, "posY"): 0.0,
+                key(8, "posZ"): 64.0,
+            },
         ),
         12507: (
             blob(1, integer(11, 1)) + integer(3, scene) + integer(4, role) + integer(21, 2**64 - 1),
-            {"charBaseAttr": {"curLevel": 1}, "sceneClass": scene, "guid": role, "TransforId": -1},
+            {
+                key(1, "charBaseAttr"): {key(11, "curLevel"): 1},
+                key(3, "sceneClass"): scene,
+                key(4, "guid"): role,
+                key(21, "TransforId"): -1,
+            },
         ),
-        10276: (integer(1, 1), {"isOK": 1}),
+        10276: (integer(1, 1), {key(1, "isOK"): 1}),
     }
     for number, (body, fields) in examples.items():
         cls = layouts.types[number]
@@ -245,5 +280,5 @@ def pytest_sessionfinish(session, exitstatus):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--global-schemas", type=Path, required=True)
+    parser.add_argument("--global-schemas", type=Path, help="Override the installed numeric catalog")
     print(check_local_cases(Layouts(parser.parse_args().global_schemas)))

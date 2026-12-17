@@ -1,5 +1,6 @@
 """Read and edit typed TOML documents without flattening their formatting."""
 
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterable
 from contextlib import ExitStack
 from pathlib import Path
@@ -192,6 +193,70 @@ def _resize(node, original, current, key):
     return retained
 
 
+_REFERENCES = {
+    "candidate_node_ids",
+    "card_ids",
+    "choices",
+    "cleared_scenes",
+    "defeat_targets",
+    "editable_slots",
+    "excluded_missions",
+    "extra_scene",
+    "followup_skill_ids",
+    "guild_ids",
+    "item_ids",
+    "known_skills",
+    "npcs",
+    "phoenix_admission_roles",
+    "prerequisite_any_of",
+    "requires_any",
+    "requires_defeated",
+    "role_ids",
+    "scene_activation",
+    "slots",
+    "start_professions",
+    "unlock_missions",
+}
+
+
+def _reference_order(path, original, current):
+    """Match scene paths and IDs by occurrence and embedded scenes by identity.
+
+    Args:
+        path: Profile field path, including identities of enclosing rows.
+        original: Values from the last successful save.
+        current: Edited values of the same length.
+
+    Returns:
+        Source indices for a permutation, or None for positional edits.
+
+    Raises:
+        ValueError: A replacement and a move cannot be distinguished.
+    """
+    if path[:2] != ("scenario", "profiles") or not (
+        path[-1] in _REFERENCES or path[-2] in ("guild_rosters", "slots") or path[-2:] == ("auction", "items")
+    ):
+        return None
+
+    def keys(rows):
+        """Return distinct key types for scalar references and inline objects in rows."""
+        return [row if isinstance(row, (str, int)) else (id(row),) for row in rows]
+
+    before, after = keys(original), keys(current)
+    if before == after:
+        return None
+    if Counter(before) != Counter(after):
+        changed = [(a, b) for a, b in zip(before, after) if a != b]
+        removed, added = zip(*changed)
+        if set(removed).intersection(added) or any(isinstance(k, tuple) for k in (*removed, *added)):
+            raise ValueError(f"Cannot infer source comments when moving and replacing {path[-1]} entries")
+        return None
+    positions = defaultdict(deque)
+    for index, key in enumerate(before):
+        positions[key].append(index)
+    return [positions[key].popleft() for key in after]
+
+
 def _reorder(node, order):
     """Move rows with their trailing comments while keeping separators in place.
 
@@ -244,10 +309,15 @@ def _patch(node, current, rows, path):
     if isinstance(current, list):
         original = rows[path]
         resized = len(current) != len(node)
-        if resized or (
-            original
-            and all(isinstance(row, (Model, dict, list)) for row in original)
-            and any(a is not b for a, b in zip(original, current))
+        order = None if resized else _reference_order(path, original, current)
+        if (
+            resized
+            or order is not None
+            or (
+                original
+                and all(isinstance(row, (Model, dict, list)) for row in original)
+                and any(a is not b for a, b in zip(original, current))
+            )
         ):
             if isinstance(node, AoT):
                 ambiguous = any(isinstance(item, Comment) for table in node for _, item in table.value.body)
@@ -257,10 +327,11 @@ def _patch(node, current, rows, path):
                 raise ValueError("Cannot infer the owner of a standalone comment when moving rows")
             if resized:
                 original = _resize(node, original, current, path[-1])
-            indices = {id(row): i for i, row in enumerate(original)}
-            if set(indices) != {id(row) for row in current} or len(indices) != len(current):
-                raise ValueError("Cannot infer source comments for replaced rows")
-            order = [indices[id(row)] for row in current]
+            if order is None:
+                indices = {id(row): i for i, row in enumerate(original)}
+                if set(indices) != {id(row) for row in current} or len(indices) != len(current):
+                    raise ValueError("Cannot infer source comments for replaced rows")
+                order = [indices[id(row)] for row in current]
             _reorder(node, order)
         existing = {id(row) for row in rows[path]} if resized else None
         for i, row in enumerate(current):

@@ -7,6 +7,7 @@ import test_global_game as fixture
 from test_toml_festival import BAG, RUN
 
 from pwm.config.documents import ConfigFiles
+from pwm.db.query import run_ddl
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_mail import claim, inbox
 
@@ -37,11 +38,11 @@ def test_exchange_delivery(tmp_path, delivery, slots, mailed):
             args = (web.account_for_session("local"), role, "first", "exchange", 41, 3)
             if mailed:
                 with web.transaction(write=True) as db:
-                    db.execute("CREATE TRIGGER skip_mail BEFORE INSERT ON global_mail BEGIN SELECT RAISE(IGNORE); END")
+                    run_ddl(db, "CREATE TRIGGER skip_mail BEFORE INSERT ON global_mail BEGIN SELECT RAISE(IGNORE); END")
                 with pytest.raises(sqlite3.IntegrityError):
                     game.change_inventory_stack(*args)
                 with web.transaction(write=True) as db:
-                    db.execute("DROP TRIGGER skip_mail")
+                    run_ddl(db, "DROP TRIGGER skip_mail")
             result = game.change_inventory_stack(*args)
             settings.economy.delivery["event"] = "bag" if mailed else "mail"
             assert game.change_inventory_stack(*args) == result

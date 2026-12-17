@@ -68,3 +68,49 @@
 | `ShowActivity(String value)`, 4547 | Строка, разбиваемая по `#`; `void` | Берёт второй фрагмент и сохраняет в `roleinfo`. Проверяет только, что фрагментов больше нуля; при строке без второго фрагмента возможна ошибка индекса. Внешний экран из этого метода не открывается. |
 
 Разница между `OnRoleCreat`, `OnRoleLogin` и `onRoleCreate` существенна: первый сохраняет метаданные роли, второй дополнительно обращается к рекламному событию и push SDK, третий ничего не делает. `roleLogout` — аналитическое событие, а не `doLogout` учётной записи. Отключение рекламы и внешних уведомлений требует проверить именно эти побочные действия, сохранив нужное игре локальное состояние роли. Факт реального вызова каждого метода Unity в обычном сценарии пока не установлен.
+
+## Платежи, реклама и службы издателя
+
+| Метод, строка | Вход и ответ | Наблюдаемое действие |
+|---|---|---|
+| `doPay(String json)`, 2527 | JSON с `roleId`, `gameServerId`, `orderSerial`, `productId`, `payCbUrl`; `void` | Передаёт параметры в `GlobalSDKUIPlatform.gameAddCash` с callback `$6`. Ошибку JSON печатает. |
+| `onPay(JSONObject value)`, 5693 | JSON-объект; `void` | Передаёт его в `onPayCallback`. |
+| `onPayCallback(JSONObject value)`, 5702 | JSON-объект; `void` | Игнорирует содержимое и вызывает `unity3dCallback("onPay", "1")`. Этот путь сообщает Unity успех даже без проверки платежа и не должен вызываться в сборке без покупок. |
+| `GetProductsInfo(String value)`, 3222 | ID продуктов через `;`; `void` | Разбивает строку на список и вызывает `GlobalSDKUIPlatform.getProductList` с callback `$22`. Журнал `getProductList OK` означает только вызов метода, не получение списка. |
+| `onPaymentGoodInfoList(String value)`, 5715 | Строка; `void` | Передаёт её в `onPaymentGoodInfoListCallback`. |
+| `onPaymentGoodInfoListCallback(String value)`, 5724 | JSON-строка; `void` | Создаёт `JSONObject` и сразу отбрасывает его; при ошибке печатает исключение. Сообщения Unity нет. |
+| `AustomAdEvent(String event)`, 3044 | Имя события; `void` | Вызывает `GlobalSDKUIPlatform.trackEventAD` с пустой картой параметров. |
+| `AustomAdEventWithParam(String event)`, 3064 | Имя события; `void` | Делает тот же вызов `trackEventAD` с пустой картой; дополнительных параметров из строки не извлекает. |
+| `RecordEvent(String json)`, 911 | JSON с `EventName`, дополнительные ключи зависят от события; `void` | Маршрутизирует события создания, входа, обновления и выхода роли, ролика, загрузки ресурсов, обновления ассетов и списка серверов, ошибки входа и переподключения в `GlobalSDKUIPlatform`. Для роли читает `roleID`, `serverID`, `Lev` и местами `IP`, `Port`; для загрузок — `Url`, `errorMsg`. Остальные события направляет в `sdkTrackEvent` при `wanmeiTrackEvent="TRUE"`, при другом значении — в `trackEventAD`. После основной ветки при `EventType="BOTH"` дополнительно вызывает `sdkTrackEvent`. Отсутствие обязательного ключа вызывает пойманную ошибку JSON. |
+| `SetSDKLanguage(String language)`, 1487 | Строковый код языка; `void` | Выбирает `Locale` для известных кодов (`CN`, `GER`, `PT`, `ES`, `FR`, `KR`, иначе английский) и передаёт в `GlobalSDKUIPlatform.setLanguage`. Не меняет язык самой Unity напрямую. |
+| `ShowContact(String json)`, 1620 | JSON с `roleName`, `gameServerId`, `roleId`; `void` | Открывает помощь издателя через `GlobalSDKUIPlatform.openAIHelpElva` с callback `$17`. |
+| `OpenSurvey(String url)`, 3343 | Строка адреса; `void` | Вызывает `GlobalSDKGamePlatform.openUrlByGame(Activity, url, true)`. |
+| `OpenUrlBySDK(String url)`, 3360 | Строка адреса; `void` | Тот же вызов `openUrlByGame(..., true)` и запись `OpenUrlBySDK OK` в журнал. |
+| `TranslateBySdk(String json)`, 5045 | JSON с `strSrc`; `void` | Пишет вход в журнал, извлекает исходный текст (при ошибке использует `""`) и вызывает `GlobalSDKUIPlatform.translateBySdk` с callback `$23`. |
+| `SaveShareImage(int platform, String path, String ignored)`, 3824 | Платформа, путь изображения и неиспользуемая строка; `void` | Проверяет доступ к хранилищу, готовит файл `share.jpg` и URI через file provider, строит `ShareObj` и вызывает `GlobalSDKUIPlatform.shareOtherPlatforms` с callback. Подробные ветви обработки изображения требуют отдельной сверки. |
+| `ShowCashBox(String ignored)`, 4578 | Строка не используется; `"0"` или `"1"` | При уже активной загрузке возвращает `"0"`. Иначе выставляет флаг, строит `RoleInfo` и вызывает `getActivityDetails` с типом `payActivty` и callback `$18`, затем возвращает `"1"`; это не подтверждение получения данных. |
+| `ShowJingXuan(String ignored)`, 4685 | Строка не используется; `"0"` или `"1"` | Аналогично `ShowCashBox`, но тип `roleLoginActivty` и callback `$20`. |
+| `ShowRefineGiftBag(String json)`, 4792 | JSON с `giftTag`; `"0"` или `"1"` | При активной загрузке возвращает `"0"`; иначе создаёт `RoleInfo`, запрашивает `getActivityDetails` с типом `specialPayActivty` и callback `$19`, возвращает `"1"`. |
+| `ShowReturnBack(String ignored)`, 4935 | Строка не используется; `"0"` или `"1"` | Аналогично выставляет флаг, создаёт `RoleInfo` и вызывает `getActivityList` с типом `returnActivty` и callback `$21`. |
+
+`RecordEvent` различает точные значения `EventName`:
+
+| Имена событий | Метод WPSDK |
+|---|---|
+| `Create_role`, `roleLoginSDK`, `roleUpdateSDK`, `roleLogoutSDK`, `roleLoginErrorSDK` | Соответствующие `trackEventRoleCreate`, `trackEventRoleLogin`, `trackEventRoleUpdate`, `trackEventRoleLogout`, `trackEventRoleLoginError` |
+| `gameBeginCG`, `gameSkipCG`, `gameEndCG`, `roleReconnection` | `sdkTrackEvent` |
+| `gameResReqBegin`, `gameResReqSuccess`, `gameResReqError` | `trackGameResReqEvent` |
+| `gameUpdateAssetBegin`, `gameUpdateAssetSuccess`, `gameUpdateAssetError` | `trackGameUpdateAssetEvent` |
+| `gameGetServerListBegin`, `gameGetServerListSuccess`, `gameGetServerListError` | `trackGameGetServerListEvent` |
+| Остальное | `sdkTrackEvent` при `wanmeiTrackEvent="TRUE"`, иначе `trackEventAD` |
+
+После этой маршрутизации `EventType="BOTH"` вызывает ещё один `sdkTrackEvent`; для событий, уже попавших туда, возможен повторный вызов. Для семейств загрузки метод читает и `Url`, и `errorMsg` даже при вариантах `Begin` и `Success`. Поведение callback классов `$6`, `$17`–`$23` пока не описано, поэтому строки `"1"` в `Show...` нельзя трактовать как результат сети.
+
+Эти методы не участвуют в проверке нашего HTTPS-пароля. Для сборки без внешних покупок и аналитики их вызовы нужно исключить или вернуть честный отказ, но нельзя превращать `onPayCallback` в ложное подтверждение платежа. Наличие `RecordEvent` означает, что удаление Android-разрешений само по себе не отключает отправку событий: разрешение `INTERNET` остаётся необходимым игре.
+
+## Внешний браузер обновления
+
+| Метод, строка | Вход и ответ | Наблюдаемое действие |
+|---|---|---|
+| `GetUpdateBrowser(Uri uri)`, 562 | URI; `Intent` либо `null` | Ищет установленное приложение для `ACTION_VIEW` с категорией `BROWSABLE`, формирует адресный `Intent` для выбранного браузера. Выбор зависит от установленных пакетов. |
+| `showUpdate(String url)`, 5955 | Строка URL; `void` | Создаёт URI, берёт `Intent` из `GetUpdateBrowser` или общий `ACTION_VIEW`, запускает его и завершает игровую Activity. Валидации доверенного домена в теле нет. |

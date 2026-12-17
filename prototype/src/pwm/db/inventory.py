@@ -18,7 +18,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, execute_many, table_exists, table_names
+from pwm.db.query import change_one, create_table, execute, execute_many, run_ddl, table_exists, table_names
 from pwm.db.roles import Role
 
 KITBAG_SLOTS = 40
@@ -95,6 +95,36 @@ KITBAG_SCHEMA = create_table(KitbagStack)
 COOLDOWN_SCHEMA = create_table(Cooldown)
 FESTIVAL_SCHEMA = create_table(FestivalExchange)
 BAG_SPLIT_RECEIPTS_SCHEMA = create_table(BagReceipt)
+
+
+def initialize_kitbag(database, capacity, allowed):
+    """Validate persisted backpack and Knapsack rows before sharing the GUID sequence.
+
+    Args:
+        database: World startup transaction.
+        capacity: First slot reserved for the Knapsack on the wire.
+        allowed: Templates supported by both the Knapsack and the backpack profile.
+
+    Raises:
+        ValueError: A slot, template or GUID cannot be restored without conflict.
+    """
+    oversized = select(BagStack.guid).where(BagStack.slot >= capacity).limit(1)
+    if execute(database, oversized).fetchone() is not None:
+        raise ValueError("Knapsack cannot represent a saved backpack slot together with its own slots")
+    run_ddl(database, KITBAG_SCHEMA)
+    staged_ids = {item_id for (item_id,) in execute(database, select(KitbagStack.item_id).distinct())}
+    if not staged_ids <= allowed:
+        raise ValueError("A prepared Knapsack item is missing from its catalogue or backpack profile")
+    duplicate = select(KitbagStack.guid).join(BagStack, KitbagStack.guid == BagStack.guid).limit(1)
+    if execute(database, duplicate).fetchone() is not None:
+        raise ValueError("A prepared Knapsack GUID still exists in the regular backpack")
+    reserve_bag_guids(database)
+
+
+def stack_count(database, role_id):
+    """Count ordinary backpack stacks before sorting into a size-limited pack."""
+    query = select(func.count()).select_from(BagStack).where(BagStack.character_id == role_id)
+    return execute(database, query).fetchone()[0]
 
 
 def load_receipt(database, role_id, request_id):

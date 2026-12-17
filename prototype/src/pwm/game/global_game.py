@@ -28,6 +28,7 @@ from pwm.db import flight as flight_store
 from pwm.db import friends as friend_store
 from pwm.db import ground_items as ground_store
 from pwm.db import guild as guild_store
+from pwm.db import inventory as bag_store
 from pwm.db import missions as mission_store
 from pwm.db import partners as partner_store
 from pwm.db import party as party_store
@@ -375,7 +376,6 @@ from pwm.game.global_inventory import (
     EXCHANGE_REWARD_BOX,
     FESTIVAL_SCHEMA,
     KITBAG,
-    KITBAG_SCHEMA,
     KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG,
     MAX_BAG_GUID,
@@ -403,7 +403,6 @@ from pwm.game.global_inventory import (
     parse_bag,
     positive_item_integer,
     redeem_reward_box,
-    reserve_bag_guids,
     resize_message,
     resolve_festivals,
     reward_box_exchange_arguments,
@@ -8393,11 +8392,7 @@ class GameHandler(BaseRequestHandler):
                 if result.balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
                     raise sqlite3.IntegrityError("Automatic sale exceeds the wallet limit")
                 if kitbag:
-                    removed = database.execute(
-                        "DELETE FROM global_kitbag WHERE character_id=? AND guid=?", (self.role_id, stack.guid)
-                    )
-                    if removed.rowcount != 1:
-                        raise sqlite3.IntegrityError("Could not remove sold Knapsack stack")
+                    bag_store.set_quantity(database, self.role_id, stack.guid, 0, kitbag=True)
                     result.kitbag_slots[slot] = None
                 else:
                     result.slots.update(consume_item_stack(database, self.role_id, slot, stack, stack.quantity))
@@ -13267,18 +13262,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if self.meridians.learn_material_id is not None or self.meridians.page_item_id is not None:
                     database.execute(global_meridians.MANUAL_LEARNING_SCHEMA)
             if self.kitbag_items is not None:
-                oversized = database.execute(
-                    "SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1", (MAX_BACKPACK_SLOTS_WITH_KITBAG,)
-                ).fetchone()
-                if oversized is not None:
-                    raise ValueError("Knapsack cannot represent a saved backpack slot together with its own slots")
-                database.execute(KITBAG_SCHEMA)
-                staged_ids = {item_id for (item_id,) in database.execute("SELECT DISTINCT item_id FROM global_kitbag")}
-                if not staged_ids <= self.kitbag_items & self.bag.items.keys():
-                    raise ValueError("A prepared Knapsack item is missing from its catalogue or backpack profile")
-                if database.execute("SELECT 1 FROM global_kitbag JOIN global_bag USING (guid) LIMIT 1").fetchone():
-                    raise ValueError("A prepared Knapsack GUID still exists in the regular backpack")
-                reserve_bag_guids(database)
+                    bag_store.initialize_kitbag(
+                        database, MAX_BACKPACK_SLOTS_WITH_KITBAG, self.kitbag_items & self.bag.items.keys()
+                    )
             if self.wallet_defaults or self.test_bid_credits is not None:
                 initialize_wallet(database, self.wallet_defaults)
             if self.common_limit_shop is not None:
@@ -17680,8 +17666,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 guid, destination_guid = arguments
                 changes = merge_stacks(database, role_id, self.bag, guid, destination_guid=destination_guid)
             else:
-                occupied = database.execute("SELECT COUNT(*) FROM global_bag WHERE character_id = ?", (role_id,))
-                if occupied.fetchone()[0] > self.bag.slots:
+                if bag_store.stack_count(database, role_id) > self.bag.slots:
                     raise RuleError("inventory_sort_unavailable", 409)
                 changes = sort_bag(database, role_id)
             if changes is None:

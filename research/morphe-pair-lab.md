@@ -65,17 +65,48 @@ python3 experiments/check_lab_space.py --path prototype
 python3 -B -m unittest discover -s experiments/morphe/twins
 run=$(mktemp -d)
 bash experiments/morphe/twins/build.sh "$run/output"
+```
+
+Если все инструменты на Linux, запусти оба AVD в этом же Bash.
+
+```bash
 export ANDROID_ADB_SERVER_PORT=5187
 adb -P 5187 start-server
 emulator -avd PwmTwins278A -port 5748 -no-window -no-snapshot -no-audio -feature -Wifi -qemu -nic none &
 emulator -avd PwmTwins278B -port 5750 -no-window -no-snapshot -no-audio -feature -Wifi -qemu -nic none &
 ```
 
-Дождись загрузки, сверь соответствие имён и портов и [проверь изоляцию](morphe-trust-lab.md#2-проверь-профиль-и-запусти) отдельно для обоих AVD. Для всех команд ADB используй `adb -P 5187` и точный серийный номер. На Windows мы собирали APK в Pengwin, а ADB, Python и эмуляторы запускали на самом хосте. Передай Python путь к тому же каталогу сборки в формате своей ОС. Для второго прогона собери заново в другой пустой каталог.
+Для разделённого стенда выполни в Pengwin команды только до сборки APK включительно. Передай путь к каталогу через `wslpath -w "$run/output"`. В PowerShell на Windows из корня PWMobile задай `$runDir` равным полученному пути, а `$env:ANDROID_HOME` — каталогу Windows SDK. Проверь существование обоих учебных AVD. Запусти только эту ветку вместо Linux-команд запуска.
+
+```powershell
+$runDir = Read-Host 'Путь из wslpath'
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+$emulator = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
+$env:ANDROID_ADB_SERVER_PORT = '5187'
+if (!(Test-Path -LiteralPath $runDir -PathType Container)) { throw 'Проверь каталог сборки' }
+$profiles = & $emulator -list-avds
+if ($profiles -notcontains 'PwmTwins278A' -or $profiles -notcontains 'PwmTwins278B') { throw 'Проверь AVD' }
+& $adb -P 5187 start-server
+if ($LASTEXITCODE) { throw 'Ошибка ADB' }
+foreach ($pair in @(@('PwmTwins278A',5748), @('PwmTwins278B',5750))) {
+    $options = "-avd $($pair[0]) -port $($pair[1]) -no-window -no-snapshot -no-audio -feature -Wifi -qemu -nic none"
+    Start-Process -FilePath $emulator -ArgumentList $options -WindowStyle Hidden
+}
+```
+
+Дождись загрузки, сверь соответствие имён и портов и [проверь изоляцию](morphe-trust-lab.md#2-проверь-профиль-и-запусти) отдельно для обоих AVD. Для всех команд ADB используй порт 5187 и точный серийный номер. В PowerShell замени `adb` в командах ниже на `& $adb`. Для второго прогона собери заново в другой пустой каталог.
+
+В Linux выполни
 
 ```bash
 python3 -B experiments/morphe/twins/run.py "$run/output" \
     --first emulator-5748 --second emulator-5750 --wait-reboot
+```
+
+В PowerShell на Windows выполни
+
+```powershell
+python -B experiments/morphe/twins/run.py "$runDir" --adb "$adb" --first emulator-5748 --second emulator-5750 --wait-reboot
 ```
 
 [Сценарий](../experiments/morphe/twins/run.py) проверит имена, отсутствие других установленных приложений, перенаправлений и активной сети. Допустимы только интерфейсы `lo` и `dummy0`. После строки `WAIT` в отдельном терминале проверь ещё раз имя каждого AVD. В течение пяти минут перезагрузи оба учебных устройства. Без флага `--wait-reboot` сценарий проходит автоматически, с остановкой процесса перед каждой проверкой.

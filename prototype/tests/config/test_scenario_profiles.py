@@ -33,6 +33,23 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         "--game-fate-presets",
     ]
     examples = {
+        "progression": {"1": {"exp_required": 2, "stat_increases": {"strength": 1}}},
+        "level_gate": {
+            "max_auto_level": 1,
+            "server_level": 2,
+            "season_prepare_start_level": 2,
+            "unlock_time": 10,
+            "required_mission": None,
+        },
+        "starting_stats": {
+            "1:0": {"max_hp": 30, "max_mp": 10, "strength": 4, "dexterity": 3, "vitality": 2, "magic": 1}
+        },
+        "title_luck_bonuses": {"71": 8},
+        "cultivation": {"target_level": 2, "mission_id": 1},
+        "vouchers": {"TEST-A": 35},
+        "currency_exchange": {"rate": 25, "fee": 0, "allow_gold_ingots": True},
+        "tournament_lottery": {"scene_class": 11, "radius": 4.5, "stone_id": 9},
+        "bigworld_chat": {"server_level": 2, "minimum_server_level": 1, "minimum_role_level": 1, "cooldown_seconds": 5},
         "scene": {"class_id": 11, "spawn": [1, 2, 3]},
         "extra_scene": {"class_id": 12, "spawn": [1, 2, 3]},
         "home_scene": {"class_id": 13, "spawn": [1, 2, 3]},
@@ -71,7 +88,18 @@ def test_relay_directory_remains_relative_to_original_working_directory(tmp_path
     target = tmp_path / "converted"
     target.mkdir()
     profile = source / "chat.json"
-    profile.write_text('{"relay_directory":"peers"}')
+    profile.write_text(
+        json.dumps(
+            {
+                "server_level": 2,
+                "minimum_server_level": 1,
+                "minimum_role_level": 1,
+                "cooldown_seconds": 5,
+                "worlds": [{"id": 1, "name": "First"}, {"id": 2, "name": "Second"}],
+                "relay_directory": "peers",
+            }
+        )
+    )
     flags = [
         "--state",
         "test.db",

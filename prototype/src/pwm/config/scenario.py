@@ -5,6 +5,18 @@ from typing import Annotated, Literal
 from pydantic import Field, JsonValue, NonNegativeInt, PositiveInt, field_validator, model_validator
 
 from pwm.config.base import Model, Name
+from pwm.config.profile_fields import Amount, Id, IdKey
+from pwm.config.progress import (
+    BigWorldChat,
+    Cultivation,
+    CurrencyExchange,
+    LevelGate,
+    ProfessionSex,
+    Progression,
+    StartingStats,
+    TournamentLottery,
+    VoucherCode,
+)
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 SceneId = Annotated[int, Field(gt=0, lt=2**31)]
@@ -139,12 +151,12 @@ class Profiles(Model):
     scene: SceneProfile | Name | None = None
     extra_scene: list[SceneProfile | Name] | None = None
     home_scene: SceneProfile | Name | None = None
-    progression: Record | Name | None = None
-    level_gate: Record | Name | None = None
-    starting_stats: Record | Name | None = None
-    title_luck_bonuses: Record | Name | None = None
+    progression: Progression | Name | None = None
+    level_gate: LevelGate | Name | None = None
+    starting_stats: dict[ProfessionSex, StartingStats] | Name | None = None
+    title_luck_bonuses: dict[IdKey, Id] | Name | None = None
     practice: Record | list[Record] | Name | None = None
-    cultivation: Record | Name | None = None
+    cultivation: Cultivation | Name | None = None
     quest: Record | list[Record] | Name | None = None
     combat: Record | Name | None = None
     bag: Record | Name | None = None
@@ -154,7 +166,7 @@ class Profiles(Model):
     shop: Record | Name | None = None
     mall: Record | Name | None = None
     exchange: Record | Name | None = None
-    currency_exchange: Record | Name | None = None
+    currency_exchange: CurrencyExchange | Name | None = None
     token_shop: Record | Name | None = None
     common_limit_shop: Record | Name | None = None
     limit_shop: Record | Name | None = None
@@ -164,10 +176,10 @@ class Profiles(Model):
     starplate: Record | Name | None = None
     new_server_gift: Record | Name | None = None
     daily_sign_in_calendar: Record | Name | None = None
-    vouchers: Record | Name | None = None
+    vouchers: dict[VoucherCode, Amount] | Name | None = None
     test_recharges: Record | Name | None = None
     airbus: list[Record] | Name | None = None
-    tournament_lottery: Record | Name | None = None
+    tournament_lottery: TournamentLottery | Name | None = None
     card_formations: Record | Name | None = None
     eidolon_missions: Record | Name | None = None
     fate_charms: Record | Name | None = None
@@ -175,7 +187,7 @@ class Profiles(Model):
     mail: list[Record] | Name | None = None
     market: Record | Name | None = None
     auction: Record | Name | None = None
-    bigworld_chat: Record | Name | None = None
+    bigworld_chat: BigWorldChat | Name | None = None
     talismans: Record | Name | None = None
     artifacts: Record | Name | None = None
 

@@ -1,0 +1,141 @@
+"""Typed progression, account exercises and world chat inputs."""
+
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, Field
+
+from pwm.config.base import Model, Name
+from pwm.config.profile_fields import Amount, Balance, Count, Distance, Id, IdKey, IndexKey, ItemAmount, NullMarker
+
+Stats = dict[Literal["max_hp", "max_mp", "strength", "dexterity", "vitality", "magic"], Count]
+ProfessionSex = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9})$")]
+VoucherCode = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+
+
+class StartingStats(Model):
+    """Starting attributes for one profession and sex."""
+
+    max_hp: Id
+    max_mp: Count
+    strength: Count
+    dexterity: Count
+    vitality: Count
+    magic: Count
+    hp: Id | None = None
+
+
+class Level(Model):
+    """Experience needed to apply one stat increase."""
+
+    exp_required: Amount
+    stat_increases: Stats
+
+
+class AutomaticLevel(Model):
+    """Experience threshold with different increases per profession."""
+
+    exp_required: Amount
+    stat_increases_by_profession: dict[IndexKey, Stats]
+
+
+class Achievement(Model):
+    """Level threshold and optional point contribution."""
+
+    min_level: Id
+    points: Count | None = None
+
+
+class SilverAchievement(Achievement):
+    """Level threshold that grants silver."""
+
+    silver: Amount
+
+
+class ItemAchievement(Achievement, ItemAmount):
+    """Level threshold that grants an item."""
+
+
+class PointItem(ItemAmount):
+    """Single item for a point total."""
+
+    min_points: Id
+
+
+class PointBundle(Model):
+    """Ordered bundle for a point total."""
+
+    min_points: Id
+    items: list[ItemAmount]
+
+
+class Automatic(Model):
+    """Automatic progression and optional achievement milestones."""
+
+    max_auto_level: Id
+    server_level: Id
+    levels: dict[IdKey, AutomaticLevel]
+    show_achievement_level: bool | None = None
+    achievement_level_records: dict[IdKey, Id | Achievement | SilverAchievement | ItemAchievement] | None = None
+    achievement_point_rewards: dict[IdKey, PointItem | PointBundle] | None = None
+
+
+def _progression(rows):
+    """Distinguish the automatic table from individual numbered levels."""
+    if any((key == "automatic") != isinstance(value, Automatic) for key, value in rows.items()):
+        raise ValueError("Automatic levels belong in the automatic table")
+    return rows
+
+
+Progression = Annotated[dict[Literal["automatic"] | IdKey, Level | Automatic], AfterValidator(_progression)]
+
+
+class LevelGate(Model):
+    """Manual level cap with an explicit optional mission dependency."""
+
+    max_auto_level: Id
+    server_level: Id
+    season_prepare_start_level: Id
+    unlock_time: Amount
+    required_mission: Id | NullMarker
+
+
+class Cultivation(Model):
+    """Mission unlocking a cultivation target."""
+
+    target_level: Id
+    mission_id: Id
+
+
+class CurrencyExchange(Model):
+    """Coin exchange terms and optional ingot operations."""
+
+    rate: Amount
+    fee: Balance
+    allow_silver_ingots: bool | None = None
+    allow_gold_ingots: bool | None = None
+
+
+class TournamentLottery(Model):
+    """Scene and reward for the tournament exercise."""
+
+    scene_class: Id
+    radius: Distance
+    stone_id: Id
+
+
+class ChatWorld(Model):
+    """One named world in the chat directory."""
+
+    id: Id
+    name: Name
+
+
+class BigWorldChat(Model):
+    """Chat visibility and optional local relay."""
+
+    server_level: Count
+    minimum_server_level: Count
+    minimum_role_level: Count
+    cooldown_seconds: Count
+    worlds: list[ChatWorld] | None = None
+    relay_directory: Name | NullMarker | None = None

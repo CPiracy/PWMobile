@@ -1,0 +1,28 @@
+"""Shared field formats for authored scenarios before catalog resolution."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field
+
+from pwm.config.base import Model
+
+Id = Annotated[int, Field(gt=0, lt=2**31)]
+Count = Annotated[int, Field(ge=0, lt=2**31)]
+Amount = Annotated[int, Field(gt=0, lt=2**63)]
+Balance = Annotated[int, Field(ge=0, lt=2**63)]
+IdKey = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,9}$")]
+IndexKey = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,9})$")]
+Distance = Annotated[int | float, Field(gt=0)]
+
+
+class NullMarker(Model):
+    """Preserve explicit nulls from JSON independently of missing optional keys."""
+
+    json_null: Literal[True]
+
+
+class ItemAmount(Model):
+    """Quantity of a single catalog item."""
+
+    item_id: Id
+    quantity: Id

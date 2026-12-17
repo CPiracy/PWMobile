@@ -1,0 +1,22 @@
+<resources>
+    <string name="lab">Two devices · simulation</string>
+    <string name="summary">Device %1$s · day %2$d · sign-ins %3$d</string>
+    <string name="active">Playing: %1$s</string>
+    <string name="remembered">Sign-in remembered</string>
+    <string name="forgotten">No saved sign-in</string>
+    <string name="login">Sign in</string>
+    <string name="code">Confirm sample code</string>
+    <string name="ready">Ready</string>
+    <string name="pending">Waiting for game admission</string>
+    <string name="playing">Playing</string>
+    <string name="replaced">Game moved to another device</string>
+    <string name="retry">Network unavailable</string>
+    <string name="play">Request admission</string>
+    <string name="accept">Accept admission</string>
+    <string name="switch_device">Switch device</string>
+    <string name="resume">Reconnect</string>
+    <string name="offline">Simulate network error</string>
+    <string name="pause">Advance two days</string>
+    <string name="revoke">Revoke this sign-in in model</string>
+    <string name="logout">Sign out on this device</string>
+</resources>

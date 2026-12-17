@@ -1,0 +1,22 @@
+<resources>
+    <string name="lab">Два устройства · модель</string>
+    <string name="summary">Устройство %1$s · день %2$d · входов %3$d</string>
+    <string name="active">В игре: %1$s</string>
+    <string name="remembered">Вход сохранён</string>
+    <string name="forgotten">Вход не сохранён</string>
+    <string name="login">Войти</string>
+    <string name="code">Подтвердить учебный код</string>
+    <string name="ready">Вход выполнен</string>
+    <string name="pending">Ожидание допуска в игру</string>
+    <string name="playing">В игре</string>
+    <string name="replaced">Игра на другом устройстве</string>
+    <string name="retry">Сеть недоступна</string>
+    <string name="play">Запросить вход в игру</string>
+    <string name="accept">Подтвердить вход в игру</string>
+    <string name="switch_device">Сменить устройство</string>
+    <string name="resume">Подключиться снова</string>
+    <string name="offline">Сымитировать ошибку сети</string>
+    <string name="pause">Пропустить два дня</string>
+    <string name="revoke">Отозвать этот вход в модели</string>
+    <string name="logout">Выйти на этом устройстве</string>
+</resources>

@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="lab.pwm.pair">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
+    <application android:allowBackup="false" android:label="@string/lab"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".Device$A" android:exported="true" android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".Device$B" android:exported="false" android:launchMode="singleTask"
+            android:taskAffinity="lab.pwm.pair.other" />
+    </application>
+    <instrumentation android:name=".Exercise" android:targetPackage="lab.pwm.pair" />
+</manifest>

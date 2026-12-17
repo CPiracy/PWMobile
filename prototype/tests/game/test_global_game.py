@@ -8597,6 +8597,7 @@ class GlobalGameTest(LoopbackCase):
                 now += 1
 
     def test_mall_settles_original_goods_at_the_current_price_and_persists(self):
+        """Check current mall prices, reject invalid quantities and restore only committed purchases."""
         mall = {
             "starting_yuanbao": 700,
             "offers": {
@@ -9044,6 +9045,7 @@ class GlobalGameTest(LoopbackCase):
                         self.assertEqual(list(map(tuple, items)), [(700001, 2)] if can_buy else [])
 
     def test_token_shop_preserves_timed_coin_and_offer_counts(self):
+        """Preserve currency expiry and offer counts across rejected purchases and a restart."""
         shop = {
             "version": 147,
             "start": 20261125000000,
@@ -22432,6 +22434,7 @@ class GlobalGameTest(LoopbackCase):
                     self.flush_commands(client)
 
     def test_normal_skill_bar_only_fills_a_permitted_empty_position_and_restores_it(self):
+        """Restore a permitted skill binding without accepting invalid slots or skill IDs."""
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))
         basic, tiger_maw, drakewhirl = 42001, 41101, 40402
         combat = {

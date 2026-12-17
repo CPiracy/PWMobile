@@ -5,8 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field, NonNegativeInt, PositiveInt
 
 from pwm.config.base import Model
-from pwm.config.profile_fields import Amount, Balance, Count, Distance, Id, IdKey, IndexKey, ItemAmount
-from pwm.config.progress import VoucherCode
+from pwm.config.profile_fields import Amount, Balance, Count, Distance, Id, IdKey, IndexKey, ItemAmount, VoucherCode
 
 Hour = Annotated[int, Field(ge=0, lt=24)]
 Timestamp = Annotated[int, Field(gt=0, lt=2**53)]

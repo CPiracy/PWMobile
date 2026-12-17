@@ -9,7 +9,6 @@ from pwm.config.profile_fields import Amount, Balance, Count, Distance, Id, IdKe
 
 Stats = dict[Literal["max_hp", "max_mp", "strength", "dexterity", "vitality", "magic"], Count]
 ProfessionSex = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9})$")]
-VoucherCode = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 
 
 class StartingStats(Model):

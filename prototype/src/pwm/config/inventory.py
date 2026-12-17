@@ -5,8 +5,7 @@ from typing import Annotated
 from pydantic import Field
 
 from pwm.config.base import Model
-from pwm.config.profile_fields import Balance, Count, Id, IdKey
-from pwm.config.skills import Pair
+from pwm.config.profile_fields import Balance, Count, Id, IdKey, Pair
 
 
 class TimedMount(Model):

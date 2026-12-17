@@ -28,10 +28,12 @@ python -m pwm.config.convert check listener.toml world.toml
 pwm --config world.toml --config listener.toml
 ```
 
-`check` reads only the documents. It validates their layout, field types
-and profile envelopes. It does not open the database or referenced files.
-The original game loaders still check the contents of individual exercises,
-resource references and dependencies at startup. Passing `check` alone
+All 45 profile options accept a file path or a typed inline value.
+`check` validates the inline fields, including nested scene settings,
+before the server starts. It does not open the database or external files.
+For a path it checks only the reference. At startup both paths reach the
+same game loaders. Those loaders resolve client resources and check
+game rules and dependencies between profiles. Passing `check` alone
 does not establish that the client can play the scenario.
 
 ## Convert an existing launch

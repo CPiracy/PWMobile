@@ -2,14 +2,14 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue, NonNegativeInt, PositiveInt, field_validator, model_validator
+from pydantic import Field, NonNegativeInt, PositiveInt, field_validator, model_validator
 
-from pwm.config import skills, trade
+from pwm.config import scenes, skills, trade
 from pwm.config.base import Model, Name
 from pwm.config.combat import Combat
 from pwm.config.inventory import Bag
 from pwm.config.practice import AirBus, Letter, Practice
-from pwm.config.profile_fields import Amount, Id, IdKey, IndexKey, Point
+from pwm.config.profile_fields import Amount, Id, IdKey, IndexKey, Point, VoucherCode
 from pwm.config.progress import (
     BigWorldChat,
     Cultivation,
@@ -19,13 +19,10 @@ from pwm.config.progress import (
     Progression,
     StartingStats,
     TournamentLottery,
-    VoucherCode,
 )
 from pwm.config.quests import Quest
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
-SceneId = Annotated[int, Field(gt=0, lt=2**31)]
-Record = dict[str, JsonValue]
 
 
 class StoryTiming(Model):
@@ -81,23 +78,23 @@ class RoundSeason(Window):
 class SceneProfile(Model):
     """Authored settings for one scene, with an external path for terrain."""
 
-    class_id: SceneId
+    class_id: Id
     spawn: Point
     instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
     player_data_ids: dict[str, int] | None = None
-    move_speed: float | None = None
+    move_speed: int | float | None = None
     ground_poles: Name | None = None
     derive_spawn_height: bool | None = None
     require_ground_contact: bool | None = None
     exit_to: int | None = None
-    npcs: list[Record] | None = None
+    npcs: list[scenes.Npc] | None = None
     environment_id: int | None = None
     mount_min_level: int | None = None
-    duel: Record | None = None
+    duel: scenes.Duel | None = None
     practice_recovery: bool | None = None
-    practice_flight: Record | None = None
-    practice_pet: Record | None = None
-    practice_admission: Record | None = None
+    practice_flight: scenes.Flight | None = None
+    practice_pet: scenes.Pet | None = None
+    practice_admission: scenes.Admission | None = None
     practice_maze: bool | None = None
     phoenix_readiness: bool | None = None
     phoenix_admission_roles: list[int] | None = None
@@ -108,14 +105,14 @@ class SceneProfile(Model):
     share_experience: bool | None = None
     copy_deadline: int | None = None
     copy_progress: bool | None = None
-    copy_reward: Record | None = None
+    copy_reward: scenes.CopyReward | None = None
     practice_jump: bool | None = None
-    jump_landing: Record | None = None
+    jump_landing: scenes.Landing | None = None
     wedding_scene_class: int | None = None
     wedding_booking_guest_id: int | None = None
-    mission_portal: Record | list[Record] | None = None
-    home_function_upgrade: Record | None = None
-    home_stats: Record | None = None
+    mission_portal: scenes.Portal | list[scenes.Portal] | None = None
+    home_function_upgrade: scenes.Upgrade | None = None
+    home_stats: scenes.HomeStats | None = None
     home_furniture_id: int | None = None
     home_workshop: bool | None = None
     home_grid_origin: Point | None = None
@@ -125,7 +122,7 @@ class SceneProfile(Model):
     open_dynamic_level: int | None = None
     allow_pole_swim: bool | None = None
     exit_position: Point | None = None
-    solo_floor: Record | None = None
+    solo_floor: scenes.SoloFloor | None = None
     abyssal_start: bool | None = None
     abyssal_ticket_item: int | None = None
     abyssal_event_id: int | None = None
@@ -223,7 +220,7 @@ class Scenario(Model):
     plot_presence: bool | None = None
     partnership_proposal_seconds: PositiveInt | None = None
     scene_players: bool | None = None
-    world_id: SceneId | None = None
+    world_id: Id | None = None
     sacred_book_first_slot_level: PositiveInt | None = None
     depot_slots: PositiveInt | None = None
     guild_storage_slots: PositiveInt | None = None

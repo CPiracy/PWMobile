@@ -1,0 +1,83 @@
+"""Check nested scene schemas against legacy fixtures and scene parsing."""
+
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from pwm.config.convert import convert_legacy
+from pwm.config.documents import ConfigFiles
+from pwm.config.models import Settings
+from pwm.config.scenario import SceneProfile, resolve_scenario
+from pwm.game.global_game import parse_scene
+
+
+@pytest.mark.parametrize(
+    ("key", "invalid"),
+    [
+        ("npcs", [{"server_id": "11"}]),
+        ("duel", {"prepare_seconds": False}),
+        ("practice_flight", {"aircraft_id": 1}),
+        ("practice_pet", {"data_id": 1}),
+        ("practice_admission", {"scene_class": 7, "battle": {"start_at": 1}}),
+        ("copy_reward", {"role_ids": [1, 2], "item_id": 9}),
+        ("jump_landing", {"mission_id": 8, "position": [1, 2]}),
+        ("mission_portal", [{"source": [1, 2, 3]}]),
+        ("home_function_upgrade", {"old_guid": 1}),
+        ("home_stats", {"level": "1"}),
+        ("solo_floor", {"layer": 1, "region": False}),
+    ],
+)
+def test_invalid_scene_details(key, invalid):
+    """Reject missing or incorrectly typed nested fields in each optional section."""
+    with pytest.raises(ValidationError):
+        SceneProfile.model_validate({"class_id": 11, "spawn": [1, 2, 3], key: invalid})
+
+
+def test_scene_playback(tmp_path):
+    """Verify nested actors, duel timing and pet food without external terrain."""
+    scene = {
+        "class_id": 11,
+        "spawn": [1, 2, 3],
+        "duel": {"confirm_seconds": 10, "prepare_seconds": 5},
+        "npcs": [{"server_id": 7, "data_id": 21, "position": [1, 2, 3], "level": 1, "force": 0}],
+        "practice_pet": {
+            "role_id": 1,
+            "data_id": 5,
+            "name": "Fawn",
+            "tame_target_id": 7,
+            "food": {"group_id": 1, "item_id": 9, "increase": 2, "max_hunger": 5},
+        },
+    }
+    target = tmp_path / "arena.toml"
+    model = Settings.model_validate({"scenario": {"profiles": {"scene": scene}}})
+    ConfigFiles.create(target, model)
+    loaded = resolve_scenario(ConfigFiles.load([target]))["game_scene"]
+    assert loaded == scene
+    assert parse_scene(loaded) == parse_scene(scene)
+
+
+@pytest.mark.parametrize(
+    "source",
+    sorted((Path(__file__).resolve().parents[3] / "experiments/scene_profiles").glob("*.json")),
+    ids=lambda path: path.name,
+)
+def test_original_scenes(tmp_path, source):
+    """Keep authored scene metadata without copying client terrain."""
+    original = json.loads(source.read_text(encoding="utf-8"))
+    options = [
+        "--state",
+        "test.db",
+        "--game-port",
+        "0",
+        "--game-scene",
+        str(source),
+        "--game-send-mask-file",
+        "mask.bin",
+    ]
+    files = convert_legacy(tmp_path / "scene.toml", options, inline=["scene"])
+    loaded = resolve_scenario(files)["game_scene"]
+    if "ground_poles" in original:
+        original["ground_poles"] = str((source.parent / original["ground_poles"]).resolve())
+    assert loaded == original

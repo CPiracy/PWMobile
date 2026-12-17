@@ -5,11 +5,22 @@ from typing import Annotated
 from pydantic import Field
 
 from pwm.config.base import Model
-from pwm.config.profile_fields import Amount, Balance, Count, Distance, Id, IdKey, IndexKey, ItemAmount, NullMarker
+from pwm.config.profile_fields import (
+    Amount,
+    Balance,
+    Count,
+    Distance,
+    Id,
+    IdKey,
+    IndexKey,
+    ItemAmount,
+    NullMarker,
+    Pair,
+    Point,
+)
 
 GuidKey = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,19}$")]
 RecipeKey = Annotated[str, Field(pattern=r"^[0-9]{1,10}$")]
-Pair = Annotated[list[Count], Field(min_length=2, max_length=2)]
 
 
 class Combine(Model):
@@ -95,7 +106,7 @@ class Source(ItemAmount):
     scene_class: Id
     pos_id: Id
     index: Count
-    position: Annotated[list[int | float], Field(min_length=3, max_length=3)]
+    position: Point
     radius: Distance
     vigor: Id
     skill_level: Id

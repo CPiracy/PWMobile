@@ -13,8 +13,8 @@ Balance = Annotated[int, Field(ge=0, lt=2**63)]
 IdKey = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,9}$")]
 IndexKey = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,9})$")]
 Distance = Annotated[int | float, Field(gt=0)]
-
-
+VoucherCode = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+Pair = Annotated[list[Count], Field(min_length=2, max_length=2)]
 Point = Annotated[list[int | float], Field(min_length=3, max_length=3)]
 
 

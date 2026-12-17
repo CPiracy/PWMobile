@@ -16,10 +16,7 @@ import java.util.Objects;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLHandshakeException;
-import javax.net.ssl.SSLPeerUnverifiedException;
-import javax.net.ssl.TrustManager;
 import org.json.JSONObject;
 
 /** One disposable, loopback-only origin. No input from the device or user. */
@@ -105,7 +102,7 @@ public final class LabTransport implements AutoCloseable {
         fixture = "systemTest";
         try (InputStream input = assets.open("c.pem")) {
             X509Certificate c = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(input);
-            String name = exchange("/server", 200, new TrustTest.Observer(c)).getString("server_name");
+            String name = exchange("/server", 200, new PeerTrust(c)).getString("server_name");
             if (!"Offline Lab".equals(name)) throw new AssertionError("Wrong service");
             accepted = null;
             candidate = null;
@@ -120,31 +117,13 @@ public final class LabTransport implements AutoCloseable {
 
     private String discover(int status) throws Exception {
         candidate = null;
-        TrustTest.Observer observer = new TrustTest.Observer(accepted);
+        PeerTrust observer = new PeerTrust(accepted);
         try {
             return exchange("/server", status, observer).getString("server_name");
         } catch (SSLHandshakeException failure) {
-            X509Certificate[] chain = observer.chain;
-            if (chain == null || chain.length < 2) throw failure;
-            X509Certificate root = chain[chain.length - 1];
-            root.checkValidity();
-            chain[0].checkValidity();
-            root.verify(root.getPublicKey());
-            if (root.getBasicConstraints() < 0 || !root.getSubjectX500Principal().equals(root.getIssuerX500Principal())) {
-                throw failure;
-            }
             try (InputStream input = assets.open(reference)) {
-                if (!root.equals(CertificateFactory.getInstance("X.509").generateCertificate(input))) {
-                    throw new SSLPeerUnverifiedException("Unexpected lab root fingerprint");
-                }
+                candidate = observer.verifiedRoot(failure, input);
             }
-            new TrustTest.Observer(root).checkServerTrusted(chain, observer.authType);
-            var names = chain[0].getSubjectAlternativeNames();
-            if (names == null || names.stream().noneMatch(entry ->
-                    Integer.valueOf(7).equals(entry.get(0)) && "127.0.0.1".equals(entry.get(1)))) {
-                throw new SSLPeerUnverifiedException("Expected this fixture's loopback IP");
-            }
-            candidate = root;
             return null;
         }
     }
@@ -193,7 +172,7 @@ public final class LabTransport implements AutoCloseable {
     public String confirm() throws Exception {
         X509Certificate root = Objects.requireNonNull(candidate);
         candidate = null;
-        String name = exchange("/server", 200, new TrustTest.Observer(root)).getString("server_name");
+        String name = exchange("/server", 200, new PeerTrust(root)).getString("server_name");
         if (!"Offline Lab".equals(name)) throw new AssertionError("Wrong service");
         remember(root);
         return name;
@@ -203,19 +182,15 @@ public final class LabTransport implements AutoCloseable {
     public String submit(String path, boolean reject) throws Exception {
         if (accepted == null || candidate != null) throw new AssertionError("Unconfirmed origin");
         if (!path.equals("/session") && !path.equals("/session/totp")) throw new AssertionError(path);
-        return exchange(path, reject ? 401 : 200, new TrustTest.Observer(accepted)).getString("example");
+        return exchange(path, reject ? 401 : 200, new PeerTrust(accepted)).getString("example");
     }
 
-    private JSONObject exchange(String path, int status, TrustTest.Observer observer) throws Exception {
+    private JSONObject exchange(String path, int status, PeerTrust observer) throws Exception {
         exchanges++;
         FutureTask<String> serving = new FutureTask<>(() -> server.serve(fixture, status));
         new Thread(serving).start();
         HttpsURLConnection http = (HttpsURLConnection) new URL(server.origin + path).openConnection(Proxy.NO_PROXY);
-        if (observer != null) {
-            SSLContext context = SSLContext.getInstance("TLS");
-            context.init(null, new TrustManager[]{observer}, null);
-            http.setSSLSocketFactory(context.getSocketFactory());
-        }
+        if (observer != null) http.setSSLSocketFactory(observer.factory());
         http.setConnectTimeout(5000);
         http.setReadTimeout(5000);
         http.setInstanceFollowRedirects(false);

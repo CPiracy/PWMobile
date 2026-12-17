@@ -6,9 +6,7 @@ import java.io.InputStream;
 import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.security.MessageDigest;
-import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.HashMap;
@@ -18,11 +16,7 @@ import java.util.Objects;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.TrustManagerFactory;
-import javax.net.ssl.X509TrustManager;
 import org.json.JSONObject;
 
 /** Exercise the two public API routes using only disposable certificates and loopback. */
@@ -32,39 +26,6 @@ public final class TrustTest extends Instrumentation {
     private int cases;
     private final Map<String, X509Certificate> history = new HashMap<>();
     private X509Certificate systemFixture;
-
-    /** Observe the peer chain while leaving every verification decision to Android. */
-    static final class Observer implements X509TrustManager {
-        final X509TrustManager delegate;
-        X509Certificate[] chain;
-        String authType;
-
-        Observer(X509Certificate anchor) throws Exception {
-            KeyStore store = null;
-            if (anchor != null) {
-                store = KeyStore.getInstance(KeyStore.getDefaultType());
-                store.load(null, null);
-                store.setCertificateEntry("fixture", anchor);
-            }
-            TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-            factory.init(store);
-            delegate = (X509TrustManager) factory.getTrustManagers()[0];
-        }
-
-        @Override public void checkClientTrusted(X509Certificate[] peer, String type) throws CertificateException {
-            delegate.checkClientTrusted(peer, type);
-        }
-
-        @Override public X509Certificate[] getAcceptedIssuers() {
-            return delegate.getAcceptedIssuers();
-        }
-
-        @Override public void checkServerTrusted(X509Certificate[] peer, String type) throws CertificateException {
-            chain = peer.clone();
-            authType = type;
-            delegate.checkServerTrusted(peer, type);
-        }
-    }
 
     private X509Certificate reference(String id) throws Exception {
         try (InputStream stream = getTargetContext().getAssets().open(id + ".pem")) {
@@ -83,11 +44,9 @@ public final class TrustTest extends Instrumentation {
                 .append(HexFormat.ofDelimiter(":").withUpperCase().formatHex(digest)).append('\n');
     }
 
-    private String fetch(String path, Observer observer) throws Exception {
-        SSLContext context = SSLContext.getInstance("TLS");
-        context.init(null, new TrustManager[]{observer}, null);
+    private String fetch(String path, PeerTrust observer) throws Exception {
         HttpsURLConnection http = (HttpsURLConnection) new URL(server.origin + path).openConnection(Proxy.NO_PROXY);
-        http.setSSLSocketFactory(context.getSocketFactory());
+        http.setSSLSocketFactory(observer.factory());
         http.setConnectTimeout(5000);
         http.setReadTimeout(5000);
         http.setInstanceFollowRedirects(false);
@@ -116,7 +75,7 @@ public final class TrustTest extends Instrumentation {
 
     private X509Certificate probe(String fixture, X509Certificate anchor, String path,
                                   int status, String expected, int size) throws Exception {
-        Observer observer = new Observer(anchor);
+        PeerTrust observer = new PeerTrust(anchor);
         FutureTask<String> serving = new FutureTask<>(() -> server.serve(fixture, status));
         new Thread(serving).start();
         String actual = fetch(path, observer);

@@ -26,6 +26,7 @@
 - [HTTPS Global и происхождение игровых параметров](global-https-and-gameplay-data.md)
 - [Сверка сценариев с классическим PW 1.7.2, 1.7.6 и клиентом 4311](classic-scenario-crosscheck.md)
 - [Штатный выбор мира и контрольные запуски RU и Global](client-entry.md)
+- [Интеграция собственного модуля входа в Android](morphe-auth-bridge.md)
 - [Данные для сюжетного сервера и проверенная цепочка](world-data.md)
 - [Скопированные каталоги Android CDN и покрытие ресурсов](cdn-resources.md)
 - [Вклад Update, Sub и Puffer в покрытие подземелий](cache-layers.md)

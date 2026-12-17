@@ -1853,6 +1853,7 @@ class LocalWorldServer(ThreadingHTTPServer):
 
     daemon_threads = False
     handler = WorldHandler
+    missing_accounts = "Set PWM_LAB_ACCESS_KEY, --accounts-file, or --allow-registration"
     sign_ins = None
 
     def __init__(
@@ -1950,7 +1951,7 @@ class LocalWorldServer(ThreadingHTTPServer):
                 if registered.intersection(self.configured_accounts):
                     raise ValueError("An access-key account uses a registered account id")
                 if not (registered or self.configured_accounts or allow_registration):
-                    raise ValueError("Set PWM_LAB_ACCESS_KEY, --accounts-file, or --allow-registration")
+                    raise ValueError(self.missing_accounts)
                 campaign.initialize(database)
                 friends.initialize(database)
                 partners.initialize(database)

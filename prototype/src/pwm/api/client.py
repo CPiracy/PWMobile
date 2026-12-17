@@ -2,6 +2,7 @@
 
 import sqlite3
 import ssl
+from pathlib import Path
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
 from pwm.api.signins import SignIns
@@ -114,6 +115,7 @@ class ClientWorldServer(LocalWorldServer):
     """Host a single HTTPS client interface over an existing local account database."""
 
     handler = ClientHandler
+    missing_accounts = "Client sign-in requires an existing SQLite file with a pre-registered account"
 
     def __init__(self, state, *, port=8060, tls=None, settings, public_ca=None, factors=None, **options):
         """Require a protected listener before opening a database or handling accounts.
@@ -140,6 +142,8 @@ class ClientWorldServer(LocalWorldServer):
             or options.get("access_key") is not None
         ):
             raise ValueError("Client sign-in requires pre-registered accounts without diagnostic access keys")
+        if not Path(state).is_file():
+            raise ValueError(self.missing_accounts)
         self.public_ca = _public_certificate(public_ca) if public_ca is not None else None
         super().__init__(state, port=port, tls=tls, settings=settings, **options)
         try:

@@ -618,3 +618,23 @@ def test_client_cli_selects_only_the_authenticated_listener(database, tls, monke
         assert not started
         assert "invalid-factor-value" not in result.output
         assert "https://localhost:" not in result.output
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_client_requires_an_existing_registered_account(tmp_path, tls, existing):
+    """Report the client account requirement without suggesting diagnostic flags.
+
+    Args:
+        tmp_path: Isolated location for an empty or absent world.
+        tls: Disposable local TLS contexts.
+        existing: Start with a valid world containing no registered accounts.
+    """
+    path = tmp_path / "empty.db"
+    if existing:
+        with LocalWorldServer(path, port=0, allow_registration=True):
+            pass
+    with pytest.raises(ValueError) as failure, serve(path, tls):
+        pytest.fail("A listener opened without a registered account")
+    assert path.is_file() is existing
+    assert "pre-registered" in str(failure.value)
+    assert "--allow-registration" not in str(failure.value)

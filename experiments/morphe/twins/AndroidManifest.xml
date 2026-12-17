@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="lab.pwm.twins">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:allowBackup="false" android:label="@string/lab"
+        android:networkSecurityConfig="@xml/loopback"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".Seat" android:exported="false" />
+    </application>
+    <instrumentation android:name=".Verify" android:targetPackage="lab.pwm.twins" />
+</manifest>

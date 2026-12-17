@@ -1,3 +1,5 @@
+package lab.pwm.wire;
+
 import com.google.protobuf.DescriptorProtos.FileDescriptorSet;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.FileDescriptor;
@@ -5,7 +7,9 @@ import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.TextFormat;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -41,16 +45,28 @@ public final class Interop {
 
   /** Stream indexed rows for the reverse check, preserving empty messages and explicit zeroes. */
   public static void main(String[] args) throws Exception {
-    var files = FileDescriptorSet.parseFrom(Files.readAllBytes(Path.of(args[0])));
+    try (var catalog = Files.newInputStream(Path.of(args[0]))) {
+      check(catalog, System.in, System.out);
+    }
+  }
+
+  /** Compare sequential fixtures and return the number of complete reply rows. */
+  static int check(InputStream catalog, InputStream cases, OutputStream replies) throws Exception {
+    var files = FileDescriptorSet.parseFrom(catalog);
     if (files.getFileCount() != 1) {
       throw new IllegalArgumentException("Expected a single numeric schema");
     }
     var schema = FileDescriptor.buildFrom(files.getFile(0), new FileDescriptor[0]);
     var packed = packedWriter(schema);
-    var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII));
-    var output = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.US_ASCII));
+    var input = new BufferedReader(new InputStreamReader(cases, StandardCharsets.US_ASCII));
+    var output = new BufferedWriter(new OutputStreamWriter(replies, StandardCharsets.US_ASCII));
+    int index = 0;
     for (String line; (line = input.readLine()) != null; ) {
       String[] parts = line.split("\t", -1);
+      index++;
+      if (parts.length != 5 || !parts[0].equals(Integer.toString(index))) {
+        throw new IllegalArgumentException("Expected input row " + index);
+      }
       String name = parts[1];
       var type = schema.findMessageTypeByName(name);
       var expected = build(type, parts[4]);
@@ -64,8 +80,9 @@ public final class Interop {
         default -> throw new IllegalArgumentException("Unknown encoding");
       };
       output.write(String.join("\t", parts[0], name, parts[2], HEX.formatHex(reply.toByteArray())));
-      output.newLine();
+      output.write('\n');
     }
     output.flush();
+    return index;
   }
 }

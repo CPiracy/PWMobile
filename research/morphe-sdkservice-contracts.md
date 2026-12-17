@@ -1,0 +1,37 @@
+# Контракты методов `SDKService` Global 252
+
+Исследование Android DEX Google Play Global 1.799.0 (252), 18 декабря 2026 года. Это описание наблюдаемого поведения методов, а не утверждение, что новая авторизация уже работает в обычном APK. Номера строк относятся к локально извлечённому `SDKService.smali`; APK и smali в репозиторий не добавлены. [Перечень всех 137 методов и зависимостей](morphe-sdkservice-inventory.md) остаётся индексом покрытия.
+
+Здесь `void` означает отсутствие синхронного результата Java. Входные строки названы по фактическому использованию, а не по предположению, что любая из них содержит JSON.
+
+## Вызов из Unity и диспетчер
+
+| Метод, строка | Вход и ответ | Наблюдаемое действие |
+|---|---|---|
+| `jniCall(String function, String paramJson)`, 2780 | Две строки; `void` | Записывает обе строки целиком в Android log и вызывает `instance.doCall`. До `SDKService.init` поле `instance` может быть пустым; защита от этого в методе не видна. |
+| `doCall(String function, String paramJson)`, 2473 | Две строки; `void` | Создаёт `Message` с `what=0x12d`, кладёт строки в `Bundle` под ключами `FunctionName` и `paramJson`, отправляет в `handler`. Успех `sendMessage` не проверяет. |
+| `onFuncCall(String function, String paramJson)`, 5637 | Две строки; `void` | Создаёт `SDKService$5` и ставит его `run` на UI-поток через `Activity.runOnUiThread`. |
+| `SDKService$5.run()`, вложенный класс | Сохранённые строки; `void` | Сначала пишет имя команды и весь `paramJson` в Android log, затем сравнивает имя команды со строковым диспетчером. Для известных команд вызывает соответствующий метод `SDKService`; для неизвестной команды пишет сообщение об ошибке. Если `paramJson == null`, вызов `toString()` в записи журнала может завершиться исключением ещё до диспетчеризации. |
+
+Цепь `jniCall → doCall` и `onFuncCall → SDKService$5.run` видна непосредственно. Связь между сообщением Handler `0x12d` и `onFuncCall` ещё надо подтвердить в `SDKService$1`, отсутствующем в этой локальной выборке. Диспетчер принимает в том числе `doLogin`, `doLogout`, `enterUserCenter`, `OnRoleLogout`, `notification` и `cleanNotification`; полный набор команд сверяется отдельно. `jniCall` и диспетчер нельзя использовать для передачи пароля или токена без исправления записи аргументов в журнал.
+
+## Вход, выход и кабинет
+
+| Метод, строка | Вход и ответ | Наблюдаемое действие |
+|---|---|---|
+| `doLogin()`, 5160 | Нет аргументов; `void` | Открывает экран входа `GlobalSDKUIPlatform.loginBySdkView(unity3DActivity)`. Сам Unity-ответ здесь не формирует. |
+| `doLogout()`, 2512 | Нет аргументов; `void` | Вызывает `GlobalSDKUIPlatform.logout(unity3DActivity)`. Прямого сообщения Unity в теле нет. |
+| `enterUserCenter()`, 5175 | Нет аргументов; `void` | Открывает кабинет `GlobalSDKUIPlatform.openUserCenterBySdkView` с callback `SDKService$16`. Поведение `$16` ещё не извлечено. |
+| `onLogin(String value)`, 5653 | Строка; `void` | Передаёт её в `onLoginCallback`. |
+| `onLoginCallback(String value)`, 5662 | Строка; `void` | Вызывает `unity3dCallback("onLogin", value)`, то есть общий маршрут `AndroidHelper.OnCallResult`. |
+| `onLogout(String value)`, 5673 | Строка; `void` | Передаёт её в `onLogoutCallback`. |
+| `onLogoutCallback(String value)`, 5682 | Строка; `void` | Вызывает `unity3dCallback("onLogout", value)`, также общий маршрут `AndroidHelper.OnCallResult`. |
+| `onChangeAccount(String value)`, 5599 | Строка; `void` | Передаёт её в `onChangeAccountCallback`. |
+| `onChangeAccountCallback(String value)`, 5608 | Строка; `void` | Вызывает `unity3dCallback("onChangeAccount", value)`. |
+| `onExit(String value)`, 5619 | Строка; `void` | Передаёт её в `onExitCallback`. |
+| `onExitCallback(String value)`, 5628 | Строка; `void` | Передаёт её в `onLogoutCallback`; отдельного события `onExit` не создаёт. |
+| `unity3dCallback(String function, String value)`, 2918 | Две строки; `void` | Собирает JSON с полями `func` и `json`, пишет его в Android log и отправляет `UnityPlayer.UnitySendMessage("AndroidHelper", "OnCallResult", serializedJson)`. Исключения внутри метода перехватываются; синхронного результата нет. |
+
+Успешный callback WPSDK находится в **другом** классе: `SDKService$3.onLoginSuccess(userId, token, unused)` напрямую отправляет `UnitySendMessage("AndroidHelper", "onLogin", userId + "\t" + token)`. `SDKService$4.onLogoutSuccess` напрямую отправляет `AndroidHelper.OnSDKLogout` со строкой `succeed`. Общий `OnCallResult` и эти прямые методы Unity не равнозначны на основании одного имени `onLogin` или `onLogout` внутри JSON. При отказе или отмене входа callback `$3` не сообщает Unity об успехе.
+
+Для своего входа требуется подтвердить в работающем APK, какой прямой callback запускает обычную ветку Unity, куда она кладёт билет в `CG_LOGIN`, и сохраняется ли игровое соединение до карты. Для выхода нужно отдельно подтвердить, какой из двух маршрутов ожидает Unity. До этого момента таблица описывает интерфейс Android, но не закрывает критерий игрового входа.

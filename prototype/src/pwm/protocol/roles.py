@@ -62,8 +62,8 @@ def created_role(role, fields, appearance):
         A single Protobuf payload in the recorded order.
     """
     identity = CreateRoleResult(create_result=0, name=role["name"], guid=role["id"])
-    visuals = CreateRoleResult(sex=fields[2], profession=fields[3], nie_ren_value=appearance)
-    for number, name in ((4, "hair_visual"), (5, "face_visual"), (6, "body_visual")):
+    visuals = CreateRoleResult(nie_ren_value=appearance)
+    for number, name in enumerate(("sex", "profession", "hair_visual", "face_visual", "body_visual"), start=2):
         if number in fields:
             setattr(visuals, name, fields[number])
     return identity.SerializeToString() + visuals.SerializeToString()

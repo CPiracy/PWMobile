@@ -3,7 +3,8 @@
 import pytest
 from protocol.examples import example_body
 
-from pwm.protocol.global_wire import blob, integer
+from pwm.protocol.catalog import command_type
+from pwm.protocol.global_wire import blob, creation_result, integer
 from pwm.protocol.roles import created_role, game_ticket, role_request
 
 
@@ -26,3 +27,19 @@ def test_role_wire_overflow(extra):
     """Reject invalid data before Protobuf can narrow it into range."""
     with pytest.raises(ValueError):
         role_request(blob(1, b"Example") + integer(2, 0) + integer(3, 1) + extra)
+
+
+@pytest.mark.parametrize(
+    "fields,expected",
+    [
+        ({1: b"Example"}, {}),
+        (
+            {1: b"Example", 2: 0, 3: 9, 4: 2**64 - 1, 5: 2**64 - 2**31, 6: 55},
+            {"f3": 0, "f4": 9, "f6": -1, "f7": -(2**31), "f8": 55},
+        ),
+    ],
+)
+def test_lab_creation_uses_shared_signed_response(fields, expected):
+    data = creation_result({"id": 2**54, "name": "Example"}, fields, [9, 8, 9])
+    model = command_type(10005)
+    assert model.FromString(data) == model(f1=0, f2="Example", f5=2**54, f10=[9, 8, 9], **expected)

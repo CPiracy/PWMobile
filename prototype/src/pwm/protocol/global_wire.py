@@ -118,11 +118,8 @@ def load_send_mask(path):
 
 
 def creation_result(role, fields, appearance=()):
-    name = role["name"].encode("utf-8")
-    result = bytearray(integer(1, 0) + blob(2, name) + integer(5, role["id"]))
-    for source, target in ((2, 3), (3, 4), (4, 6), (5, 7), (6, 8)):
-        if source in fields:
-            result.extend(integer(target, fields[source]))
-    for value in appearance:
-        result.extend(integer(10, value))
-    return result
+    """Adapt the lab reader's unsigned varints to the shared creation response."""
+    from pwm.protocol.roles import created_role
+
+    traits = {tag: value - 2**64 if value >= 2**63 else value for tag, value in fields.items() if 2 <= tag <= 6}
+    return created_role(role, traits, appearance)

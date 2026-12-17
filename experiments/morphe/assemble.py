@@ -46,6 +46,9 @@ def assemble(base, patch, output, entry=None):
                         merged.write(entry / "ca.pem", "assets/pwm/ca.pem")
                     for source, items in ((app, files), (data, assets)):
                         for item in items.values():
+                            if entry and item.filename == "assets/bin/Data/level0" and (entry / "level0").is_file():
+                                merged.writestr(item, (entry / "level0").read_bytes())
+                                continue
                             if entry and item.filename == "resources.arsc":
                                 old = b"https://patch.playperfectworld.com"
                                 new = b"http://127.0.0.1:19547/pwm-res-v01"

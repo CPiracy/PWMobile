@@ -30,8 +30,19 @@ for name in en:
     print(f"static final String {name} = ru ? {json.dumps(ru[name])} : {json.dumps(en[name])};")
 print("}")
 PY
-javac --release 17 -encoding UTF-8 -classpath "$sdk:$messages:$runtime" -d entry/classes \
-    "$src/entry/Start.java" "$src/entry/Forms.java" "$src/api/LessonApi.java" "$src/api/Renewal.java" \
+ui=("$src/entry/Start.java" "$src/entry/Forms.java")
+mkdir -p entry/stubs
+if [[ ${2:-} == --unity ]]; then
+    ui=("$src/unity/Start.java" "$src/unity/World.java")
+    export UV_PROJECT_ENVIRONMENT="$PWD/scene-venv"
+    uv sync --offline --project "$src/../../prototype" --locked --no-install-project --quiet
+    "$UV_PROJECT_ENVIRONMENT/bin/python" -B "$src/unity/lesson_scene.py" unsigned.apk entry/level0
+    printf '%s\n' 'package com.wanmei.pwim; public class UnityPlayerActivity extends android.app.Activity {}' > entry/UnityPlayerActivity.java
+    printf '%s\n' 'package com.unity3d.player; public class UnityPlayer { public static native void UnitySendMessage(String target, String method, String argument); }' > entry/UnityPlayer.java
+    javac --release 17 -classpath "$sdk" -d entry/stubs entry/UnityPlayerActivity.java entry/UnityPlayer.java
+fi
+javac --release 17 -encoding UTF-8 -classpath "entry/stubs:$sdk:$messages:$runtime" -d entry/classes \
+    "${ui[@]}" "$src/api/LessonApi.java" "$src/api/Renewal.java" \
     "$src/api/LessonGame.java" "$src/trust/PeerTrust.java" entry/Words.java
-"$tools/d8" --lib "$sdk" --min-api 34 --output entry entry/classes/lab/pwm/{dialog,trust}/*.class "$messages" "$runtime"
+"$tools/d8" --lib "$sdk" --classpath entry/stubs --min-api 34 --output entry entry/classes/lab/pwm/{dialog,trust}/*.class "$messages" "$runtime"
 openssl x509 -in "$1" -out entry/ca.pem

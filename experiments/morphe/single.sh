@@ -31,8 +31,12 @@ java -jar "$desktop" patch --unsigned -p "$patch" -o unsigned.apk global.apk > p
 args=()
 expected=1
 if [[ -n "$ca" ]]; then
-    grep -F 'Applied: Local HTTPS lesson' patch.log
-    bash "$src/entry/compile.sh" "$ca"
+    if grep -F 'Applied: Unity HTTPS lesson' patch.log; then
+        bash "$src/entry/compile.sh" "$ca" --unity
+    else
+        grep -F 'Applied: Local HTTPS lesson' patch.log
+        bash "$src/entry/compile.sh" "$ca"
+    fi
     args=(--entry entry)
     expected=2
 fi

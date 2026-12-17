@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 
 
 def content(path):
@@ -84,6 +85,9 @@ def verify(aapt, source, output, expected_package, patch=None, flag=None, direct
     if flag is not None:
         if flag != "--entry" or not directory or not patch:
             raise ValueError("Invalid lesson arguments")
+        level = Path(directory) / "level0"
+        if level.is_file():
+            before["assets/bin/Data/level0"] = hashlib.sha256(level.read_bytes()).digest()
         before["assets/pwm/CG_FIRST.mp4"] = before.pop("assets/CG_FIRST.mp4")
         for name, file in (("classes7.dex", "classes.dex"), ("assets/pwm/ca.pem", "ca.pem")):
             with open(f"{directory}/{file}", "rb") as stream:

@@ -21,7 +21,7 @@ class ManualPoints(ManualKey, Base):
 
     __tablename__ = "global_manual_points"
 
-    points: Mapped[int] = mapped_column(CheckConstraint("points BETWEEN 0 AND 300"))
+    points: Mapped[int] = mapped_column(CheckConstraint("points BETWEEN 0 AND 300"), sort_order=1)
 
 
 class Node(ManualKey, Base):
@@ -37,7 +37,7 @@ class Rank(ManualKey, Base):
 
     __tablename__ = "global_meridian_manual_ranks"
 
-    level: Mapped[int] = mapped_column(CheckConstraint("level BETWEEN 2 AND 5"))
+    level: Mapped[int] = mapped_column(CheckConstraint("level BETWEEN 2 AND 5"), sort_order=1)
 
 
 class Learned(ManualKey, Base):

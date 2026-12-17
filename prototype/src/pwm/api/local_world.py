@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import contextmanager, suppress
 from hashlib import pbkdf2_hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Lock, RLock
 from time import monotonic, time
 
@@ -1948,6 +1949,8 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.game = None
         if str(state) == ":memory:":
             raise ValueError("Use a SQLite file instead of :memory: across multiple connections")
+        if not (allow_registration or self.configured_accounts or Path(state).is_file()):
+            raise ValueError(self.missing_accounts)
         super().__init__(("127.0.0.1", port), self.handler)
         try:
             self.account_store = Accounts(self.state, creator=lambda: self.connect())

@@ -29,12 +29,16 @@ api_port = 8060
 allow_registration = false
 ```
 
+For a new local database, enable registration for the first run. Stop the
+server after creating a test account. Leave out `--allow-registration` on
+later runs to use the account with registration closed.
+
 ```sh
-uv run --locked pwm --config local.toml
+uv run --locked pwm --config local.toml --allow-registration
 uv run --locked pwm --config local.toml --config game.toml --api-port 8081
 ```
 
-The second command assumes a separate [game configuration](config/README.md).
+The second command uses the registered account and a separate [game configuration](config/README.md).
 Paths resolve relative to the file defining them. Explicit CLI values take
 priority. Each complete key and ordered array belongs to one file. Move
 one rule at a time and remove the old value when migrating a JSON profile.
@@ -82,8 +86,8 @@ The same launch can use [TOML scenario inputs](config/scenario.md). From
 the project directory, create a local file next to your private inputs.
 
 ```sh
-uv run --locked python -m pwm.config.convert migrate local.toml -- --state data.db --allow-registration --port 8060 --game-port 3345 --game-scene scene.json --game-send-mask-file mask.bin
-uv run --locked pwm --config local.toml --cdn-root ./cdn --cdn-port 8080
+uv run --locked python -m pwm.config.convert migrate scenario.toml -- --state data.db --allow-registration --port 8060 --game-port 3345 --game-scene scene.json --game-send-mask-file mask.bin
+uv run --locked pwm --config scenario.toml --cdn-root ./cdn --cdn-port 8080
 ```
 
 ## Development

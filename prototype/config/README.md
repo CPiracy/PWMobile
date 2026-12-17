@@ -21,10 +21,15 @@ the key. Keep all configuration files outside the CDN directory.
 
 For an API-only launch, save just the database and API port settings under
 `[server]` in `settings/server.toml`. Run from the project directory.
+For a fresh local database, enable registration for this run only.
 
 ```sh
-uv run pwm --config settings/server.toml
+uv run --locked pwm --config settings/server.toml --allow-registration
 ```
+
+After registering a test account, omit `--allow-registration` on subsequent
+runs. The [client HTTPS listener](client.md) requires an existing account
+and always keeps registration closed.
 
 Use client data for existing gameplay definitions. Add only missing rules or
 server settings here. Do not copy all CDN tables into the configuration.

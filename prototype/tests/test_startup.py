@@ -113,3 +113,30 @@ assert "pwm.game.global_game" not in sys.modules
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("http://localhost:")
     assert (tmp_path / "api.db").is_file()
+
+
+def test_new_toml_world_needs_an_account_source_before_creating_sqlite(tmp_path, monkeypatch):
+    """Leave a fresh directory untouched until registration is enabled explicitly.
+
+    Args:
+        tmp_path: Isolated directory containing only the launch document.
+        monkeypatch: Remove ambient diagnostic credentials during the test.
+    """
+    monkeypatch.delenv("PWM_LAB_ACCESS_KEY", raising=False)
+    config = tmp_path / "local.toml"
+    config.write_text('[server]\ndatabase="data.db"\napi_port=0\nallow_registration=false\n')
+    database = tmp_path / "data.db"
+    args = ["--config", str(config)]
+    with patch.object(LocalWorldServer, "serve_forever") as serve:
+        rejected = CliRunner().invoke(app, args)
+        assert rejected.exit_code == 2, rejected.output
+        assert "--allow-registration" in rejected.output
+        assert "http://localhost:" not in rejected.output
+        serve.assert_not_called()
+        assert not database.exists()
+
+        started = CliRunner().invoke(app, [*args, "--allow-registration"])
+        assert started.exit_code == 0, started.output
+        assert "http://localhost:" in started.output
+        serve.assert_called_once()
+        assert database.is_file()

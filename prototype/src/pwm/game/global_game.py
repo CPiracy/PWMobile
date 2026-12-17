@@ -6328,7 +6328,7 @@ class GameHandler(BaseRequestHandler):
         self.weekly_recharge_start = week
 
     def claim_weekly_recharge(self, payload, *, decoded=None):
-        """Send the bag and weekly progress only after a test bonus claim commits.
+        """Publish the delivery and weekly progress only after a test bonus claim commits.
 
         Args:
             payload: Protobuf request containing the chosen weekly reward tab.
@@ -6338,6 +6338,7 @@ class GameHandler(BaseRequestHandler):
         week = lab_test_recharges.week_start(now)
         try:
             with self.server.world.transaction(write=True) as database:
+                grant = self.item_delivery("reward", "Weekly Bonus")
                 slots, snapshot = lab_test_recharges.claim_weekly_bonus(
                     database,
                     self.account.id,
@@ -6347,12 +6348,15 @@ class GameHandler(BaseRequestHandler):
                     self.server.bag,
                     payload,
                     decoded=decoded,
+                    grant=grant,
                 )
         except sqlite3.IntegrityError:
             self.sync_weekly_recharge(now, force=True)
             return
         if slots:
             self.publish_bag_slots(slots)
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
         self.reply(lab_test_recharges.SYNC_WEEKLY_REWARD, lab_test_recharges.weekly_packet(snapshot))
         self.weekly_recharge_start = week
 
@@ -12503,6 +12507,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or self.new_server_gift
             or achievement_items
             or self.activeness
+            or self.weekly_recharge
             or tournament_lottery
             or any(
                 (admission := profile.practice_admission) and admission.battle and admission.battle.reward

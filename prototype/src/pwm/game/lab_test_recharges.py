@@ -146,7 +146,7 @@ def weekly_packet(snapshot):
     return command_type(SYNC_WEEKLY_REWARD)(f1=tab_id, f2=credit).SerializeToString()
 
 
-def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload, *, decoded=None):
+def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload, *, decoded=None, grant=add_items):
     """Grant the selected item and record one claim per account in the same transaction.
 
     Args:
@@ -157,6 +157,7 @@ def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload,
         bonus: Configured test tab, charge thresholds, and reward item.
         bag: Backpack catalog for the configured reward item.
         payload: Protobuf request containing the selected test tab ID.
+        grant: Deliver the bonus in the same transaction as the claim.
         decoded: Optional request model from the dispatcher.
 
     Returns:
@@ -176,7 +177,7 @@ def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload,
         or only_argument(decoded, payload) != bonus.tab_id
     ):
         return {}, (claimed, total, credit)
-    slots = add_items(database, role_id, bag, bonus.item_id, bonus.quantity)
+    slots = grant(database, role_id, bag, bonus.item_id, bonus.quantity)
     if slots is None:
         return {}, (claimed, total, credit)
     recharges.claim_week(database, account_id, week, bonus.tab_id)

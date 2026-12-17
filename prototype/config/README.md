@@ -173,12 +173,15 @@ Cancellations, unsold items and transfers to guild storage keep their existing r
 
 `delivery.reward` controls items from missions, group instance clears, Daily
 Sign-In, New Server Gifts, Activeness, achievement claims, the flight
-tutorial, the tournament lottery and practice battle victories. It defaults
-to `bag` except for achievement point bundles. Without a setting, these
+tutorial, the tournament lottery, practice battle victories and weekly
+test recharge bonuses. It defaults to `bag` except for achievement point
+bundles. Without a setting, these
 bundles keep their existing mail fallback when a mailbox is available.
 An explicit `bag` disables the fallback.
 A full backpack blocks turn-in unless the policy allows mail. Currency,
 experience, titles and follow-up missions stay in the same transaction.
+Sorting existing items, opening a choice box and direct operator grants
+continue to use the bag. The reward setting does not affect these actions.
 
 ### loot.toml
 

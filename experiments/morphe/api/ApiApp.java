@@ -2,6 +2,7 @@ package lab.pwm.dialog;
 
 import android.app.AlertDialog;
 import android.app.Application;
+import android.content.SharedPreferences;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.TextView;
@@ -30,6 +31,7 @@ public final class ApiApp extends Application implements Lab.Entry {
     private final class Flow {
         private final Lab lab;
         private final Renewal saved = new Renewal(ApiApp.this);
+        private final SharedPreferences servers = getSharedPreferences("lesson-server", MODE_PRIVATE);
         private final TextView message;
         private LessonApi api = new LessonApi();
         private String display = LessonApi.ADDRESS;
@@ -42,6 +44,7 @@ public final class ApiApp extends Application implements Lab.Entry {
             message.setGravity(android.view.Gravity.CENTER);
             lab.setContentView(message);
             lab.ui = lab;
+            lab.rememberHost = servers.getBoolean(LessonApi.ADDRESS, false);
             lab.onAction = screen -> submit(switch (screen) {
                 case SERVER -> Action.CONNECT;
                 case LOGIN -> Action.LOGIN;
@@ -72,9 +75,7 @@ public final class ApiApp extends Application implements Lab.Entry {
             message.setText(lesson);
             lab.host = screen == SERVER ? LessonApi.ADDRESS : display;
             lab.show(screen, error);
-            if (screen == SERVER) {
-                lab.fields.removeViewAt(lab.fields.getChildCount() - 1);
-            } else if (screen == LOGIN) {
+            if (screen == LOGIN) {
                 CheckBox choice = (CheckBox) lab.fields.getChildAt(lab.fields.getChildCount() - 1);
                 choice.setText(remember_lesson);
             } else if (screen == DONE) {
@@ -95,7 +96,10 @@ public final class ApiApp extends Application implements Lab.Entry {
         }
 
         private void post(Lab.Screen screen, int error) {
-            lab.runOnUiThread(() -> show(screen, error));
+            lab.runOnUiThread(() -> {
+                if (screen == LOGIN) lab.rememberSignIn = false;
+                show(screen, error);
+            });
         }
 
         private void offerPlay(int warning) {
@@ -146,10 +150,11 @@ public final class ApiApp extends Application implements Lab.Entry {
             if (action == Action.LOGOUT) leave();
             message.setText(waiting);
             boolean remember = lab.rememberSignIn;
+            boolean rememberServer = lab.rememberHost;
             Lab.Screen retry = action == Action.LOGOUT ? DONE : SERVER;
             worker.execute(() -> {
                 try {
-                    advance(action, remember);
+                    advance(action, remember, rememberServer);
                 } catch (SSLException failure) {
                     post(retry, invalid);
                 } catch (java.net.SocketException | java.net.SocketTimeoutException failure) {
@@ -193,10 +198,19 @@ public final class ApiApp extends Application implements Lab.Entry {
             }
         }
 
-        private void advance(Action action, boolean remember) throws Exception {
+        private void advance(Action action, boolean remember, boolean rememberServer) throws Exception {
             switch (action) {
                 case OPEN, CONNECT -> {
+                    if (action == Action.OPEN && !rememberServer) {
+                        post(SERVER, 0);
+                        return;
+                    }
                     api = new LessonApi();
+                    display = api.serverName() + " · " + LessonApi.ADDRESS;
+                    if (action == Action.CONNECT
+                            && !servers.edit().putBoolean(LessonApi.ADDRESS, rememberServer).commit()) {
+                        throw new IOException("Unable to save the server choice");
+                    }
                     String previous;
                     try {
                         previous = saved.read();
@@ -205,11 +219,6 @@ public final class ApiApp extends Application implements Lab.Entry {
                         post(SERVER, lesson_error);
                         return;
                     }
-                    if (action == Action.OPEN && previous == null) {
-                        post(SERVER, 0);
-                        return;
-                    }
-                    display = api.serverName() + " · " + LessonApi.ADDRESS;
                     if (previous == null) {
                         post(LOGIN, 0);
                         return;

@@ -103,7 +103,7 @@ def exercise(first, second, *, paired_codes=False):
         second.find("disconnected")
         waiting, playing, seat = second, first, "A"
     waiting.find("sign_out", tap=True)
-    waiting.find("remember_lesson")
+    waiting.find("remember_lesson", checked=False)
     playing.find("ready")
     print("PASS waiting device signs out without taking play", flush=True)
     playing.command("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -118,10 +118,12 @@ def exercise(first, second, *, paired_codes=False):
     print("PASS reopening waits for Play", flush=True)
     play(playing, seat)
     playing.find("sign_out", tap=True)
-    playing.find("remember_lesson")
+    playing.find("remember_lesson", checked=False)
     for device in (first, second):
         device.launch()
-        device.find("connect")
+        device.find("remember_lesson", checked=False)
+        device.find("back", tap=True)
+        device.find("remember_server", checked=True)
     print("PASS both signed out", flush=True)
     return clicks
 

@@ -58,3 +58,30 @@ class TransferTest(unittest.TestCase):
         ):
             with self.subTest(replies=replies), self.assertRaises(RuntimeError):
                 two.verify_tickets(replies, clicks)
+
+
+class ServerPreferenceTest(unittest.TestCase):
+    """Check remembered host state from visible UI even when its label is unchanged."""
+
+    def test_require_the_actual_server_checkbox_state(self):
+        """Detect a lost preference, including a noninteractive copy of the same text."""
+        with patch("launcher.check_avd"):
+            device = Launcher(["adb"])
+        for label in device.labels["remember_server"]:
+            for checked in (True, False):
+                with self.subTest(label=label, checked=checked):
+                    xml = (
+                        '<hierarchy><node package="lab.pwm.practice" class="android.widget.CheckBox" '
+                        f'text="{label}" checkable="true" checked="{str(checked).lower()}" /></hierarchy>'
+                    )
+                    with patch.object(device, "command", return_value=xml):
+                        device.find("remember_server", checked=checked)
+                        with self.assertRaises(RuntimeError):
+                            device.find("remember_server", checked=not checked)
+                    with (
+                        patch.object(
+                            device, "command", return_value=xml.replace('checkable="true"', 'checkable="false"')
+                        ),
+                        self.assertRaises(RuntimeError),
+                    ):
+                        device.find("remember_server", checked=checked)

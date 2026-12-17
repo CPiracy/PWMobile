@@ -98,12 +98,13 @@ class Launcher:
         if "Status: ok" not in result or ("LaunchState: COLD" in result) != cold:
             raise RuntimeError("Unexpected launch state")
 
-    def find(self, key, *, tap=False):
+    def find(self, key, *, tap=False, checked=None):
         """Check a localized label and optionally press its visible control.
 
         Args:
             key: String resource ID in the exercise.
             tap: Limit matches to enabled, clickable controls and press the match.
+            checked: Required initial state of a checkbox, if specified.
 
         Raises:
             RuntimeError: Timed out, or an unexpected editable field appeared.
@@ -125,6 +126,8 @@ class Launcher:
             for item in nodes:
                 if item["text"].casefold() not in self.labels[key]:
                     continue
+                if checked is not None and (item["checkable"] != "true" or item["checked"] != str(checked).lower()):
+                    raise RuntimeError("Unexpected checkbox state: " + key)
                 if key == "role_list":
                     rows = [
                         node
@@ -145,6 +148,42 @@ class Launcher:
                     return
         raise RuntimeError("Expected control missing: " + key)
 
+    def forget_server(self):
+        """Clear just the saved server through the UI before the next exercise."""
+        self.find("remember_lesson", checked=False)
+        self.find("back", tap=True)
+        self.find("remember_server", checked=True, tap=True)
+        self.find("connect", tap=True)
+        self.find("remember_lesson", checked=False)
+        self.launch()
+        self.find("remember_server", checked=False)
+
+    def preferences(self):
+        """Keep host and sign-in choices independent across process death and an outage."""
+        self.find("remember_server", checked=False)
+        self.find("connect", tap=True)
+        self.find("remember_lesson", checked=False, tap=True)
+        self.find("enter", tap=True)
+        self.find("play")
+        self.launch()
+        self.find("remember_server", checked=False, tap=True)
+        self.find("connect", tap=True)
+        self.find("play")
+        print("PASS sign-in only waits for server choice", flush=True)
+        self.route(False)
+        self.launch()
+        self.find("offline")
+        self.find("remember_server", checked=True)
+        self.route(True)
+        self.find("connect", tap=True)
+        self.find("play")
+        print("PASS outage preserves both preferences", flush=True)
+        self.find("sign_out", tap=True)
+        self.find("remember_lesson", checked=False)
+        self.launch()
+        self.forget_server()
+        print("PASS logout keeps server until the choice is cleared", flush=True)
+
     def idle(self, phase):
         """Check user-initiated actions after expiry without restarting the open form.
 
@@ -154,6 +193,8 @@ class Launcher:
         Raises:
             RuntimeError: The expected Android controls are missing.
         """
+        if phase == "idle-totp":
+            self.find("remember_server", checked=False, tap=True)
         self.find("connect", tap=True)
         if phase != "idle-guest":
             self.find("remember_lesson", tap=True)
@@ -176,9 +217,12 @@ class Launcher:
             self.launch()
             self.find("play")
             self.find("sign_out", tap=True)
-        self.find("remember_lesson")
+        self.find("remember_lesson", checked=False)
         self.launch()
-        self.find("connect")
+        if phase == "idle-totp":
+            self.forget_server()
+        else:
+            self.find("connect")
 
     def exercise(self, phase):
         """Check a single launcher scenario including the visible result of a cold restart.
@@ -191,24 +235,30 @@ class Launcher:
         """
         self.route(True)
         self.launch(next_tick=phase == "second-totp")
+        if phase == "preferences":
+            self.preferences()
+            return
         if phase.startswith("idle-"):
             self.idle(phase)
             return
         if phase == "revoked":
             self.find("expired")
             self.launch()
-            self.find("connect")
+            self.forget_server()
             return
         self.find("connect", tap=True)
         if phase == "wrong-root":
             self.find("invalid")
             return
         self.find("back", tap=True)
+        if phase != "plain":
+            self.find("remember_server", checked=False, tap=True)
         self.find("connect", tap=True)
         if phase == "plain":
             self.find("enter", tap=True)
             self.find("play")
             self.launch()
+            self.find("remember_server", checked=False, tap=True)
             self.find("connect", tap=True)
         self.find("remember_lesson", tap=True)
         self.find("enter", tap=True)
@@ -240,9 +290,9 @@ class Launcher:
         else:
             self.find("ready")
         self.find("sign_out", tap=True)
-        self.find("remember_lesson")
+        self.find("remember_lesson", checked=False)
         self.launch()
-        self.find("connect")
+        self.forget_server()
 
 
 if __name__ == "__main__":
@@ -254,6 +304,7 @@ if __name__ == "__main__":
         required=True,
         choices=[
             "wrong-root",
+            "preferences",
             "plain",
             "totp",
             "prepare",

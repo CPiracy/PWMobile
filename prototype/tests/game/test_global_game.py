@@ -37980,9 +37980,12 @@ class GlobalGameTest(LoopbackCase):
             self.assertEqual(self.take(b, 11279)[1], guild_id)
             invite_result(token_b, 403)
 
-            a.send(12551, example_body(12551, "grant"))
-            for member in (a, b):
-                verify_authority(member, 1)
+            with patch.object(web, "transaction", wraps=web.transaction) as transactions:
+                a.send(12551, example_body(12551, "grant"))
+                for member in (a, b):
+                    verify_authority(member, 1)
+                verify_roster(a)
+                transactions.assert_any_call(write=True)
             self.flush_commands(outsider)
             invite_result(token_b, 200)
 
@@ -37991,6 +37994,9 @@ class GlobalGameTest(LoopbackCase):
             outsider.send(12551, example_body(12551, "revoke"))
             a.send(12551, example_body(12551, "other_job"))
             a.send(12551, example_body(12551, "unknown_mask"))
+            a.send(12551, integer(1, 4) + integer(2, 1 << 32))
+            a.send(12551, integer(1, 4) + integer(2, 0) * 2)
+            a.send(12551, integer(1, 4) + integer(2, 0) + integer(3, 0))
             outsider.send(12274)
             outsider.send(11369)
             for client in clients:

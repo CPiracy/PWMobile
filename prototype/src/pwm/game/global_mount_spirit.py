@@ -2,6 +2,12 @@
 
 from sqlite3 import IntegrityError
 
+from pwm.db import mount_spirit as store
+from pwm.db.mount_spirit import SCHEMA as SCHEMA
+from pwm.db.mount_spirit import SKILL_SCHEMA as SKILL_SCHEMA
+from pwm.db.mount_spirit import is_deployed as is_deployed
+from pwm.db.mount_spirit import passive_skill as passive_skill
+from pwm.db.roles import level
 from pwm.game.global_inventory import spend_material
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.catalog import command_type, single_values
@@ -28,33 +34,6 @@ BOOK_MIN_LEVEL = 35
 BOOK_MAX_LEVEL = 999
 DEXTERITY_AGI = 2
 BASH_PATK = 37
-SKILL_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_mount_spirit_skills (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        mission_id INTEGER NOT NULL,
-        skill_id INTEGER NOT NULL,
-        PRIMARY KEY (character_id, mission_id)
-    )
-"""
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_mount_spirit_fight (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        mission_id INTEGER NOT NULL
-    )
-"""
-
-
-def is_deployed(database, role_id, mission_id):
-    """Check whether the current mission reward is deployed for this role."""
-    return (
-        database.execute(
-            """
-        SELECT 1 FROM global_mount_spirit_fight WHERE character_id=? AND mission_id=?
-    """,
-            (role_id, mission_id),
-        ).fetchone()
-        is not None
-    )
 
 
 def learn(database, role_id, mission_id, payload, *, replace=False, decoded=None):
@@ -77,12 +56,7 @@ def learn(database, role_id, mission_id, payload, *, replace=False, decoded=None
     old, skill = (request[2], request[3]) if replace else (None, request[2])
     if skill not in SKILL_BOOKS or old == skill or (not replace and request[3] != 0):
         return None
-    if not database.execute(
-        """
-        SELECT 1 FROM global_role_stats WHERE character_id=? AND level BETWEEN ? AND ?
-    """,
-        (role_id, BOOK_MIN_LEVEL, BOOK_MAX_LEVEL),
-    ).fetchone():
+    if not BOOK_MIN_LEVEL <= (level(database, role_id) or 0) <= BOOK_MAX_LEVEL:
         return None
     if (
         not mission_is_turned_in(database, role_id, mission_id)
@@ -98,34 +72,8 @@ def learn(database, role_id, mission_id, payload, *, replace=False, decoded=None
         if materials is None:
             raise IntegrityError("Missing Skill Remover after book debit")
         slots.update(materials)
-        saved = database.execute(
-            """
-            UPDATE global_mount_spirit_skills SET skill_id=?
-            WHERE character_id=? AND mission_id=? AND skill_id=?
-        """,
-            (skill, role_id, mission_id, old),
-        )
-    else:
-        saved = database.execute(
-            """
-            INSERT INTO global_mount_spirit_skills (character_id, mission_id, skill_id) VALUES (?, ?, ?)
-        """,
-            (role_id, mission_id, skill),
-        )
-    if saved.rowcount != 1:
-        raise IntegrityError("Mount Spirit skill was not saved")
+    store.set_passive(database, role_id, mission_id, old, skill)
     return slots, _roster(skill)
-
-
-def passive_skill(database, role_id, mission_id):
-    """Read the passive slot for this character and quest reward."""
-    row = database.execute(
-        """
-        SELECT skill_id FROM global_mount_spirit_skills WHERE character_id=? AND mission_id=?
-    """,
-        (role_id, mission_id),
-    ).fetchone()
-    return row[0] if row else None
 
 
 def _roster(skill, *, open_ui=False):
@@ -187,15 +135,9 @@ def packets(database, role_id, mission_id, message=None, payload=b"", *, decoded
             return ()
         active = selection[1] == GUID
         if active:
-            database.execute(
-                """
-                INSERT INTO global_mount_spirit_fight (character_id, mission_id) VALUES (?, ?)
-                ON CONFLICT(character_id) DO UPDATE SET mission_id=excluded.mission_id
-            """,
-                (role_id, mission_id),
-            )
+            store.deploy(database, role_id, mission_id)
         else:
-            database.execute("DELETE FROM global_mount_spirit_fight WHERE character_id=?", (role_id,))
+            store.recall(database, role_id)
     else:
         if payload:
             return ()

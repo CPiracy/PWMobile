@@ -36,6 +36,11 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         "--game-fate-presets",
     ]
     examples = {
+        "bag": {"slots": 2, "items": {"9": {"bound": False}}},
+        "combat": {
+            "attacks": [{"skill_id": 9, "min_level": 1, "damage": 5, "cooldown_ms": 100, "profession": 0, "radius": 4}],
+            "targets": [{"scene_class": 11, "server_id": 7, "hp": 8}],
+        },
         **SKILLS,
         **TRADE,
         "progression": {"1": {"exp_required": 2, "stat_increases": {"strength": 1}}},
@@ -85,9 +90,10 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
             }
         ],
     }
+    assert examples.keys() == Profiles.model_fields.keys()
     for key in Profiles.model_fields:
         profile = tmp_path / f"{key}.json"
-        profile.write_text(json.dumps(examples.get(key, {"marker": key})), encoding="utf-8")
+        profile.write_text(json.dumps(examples[key]), encoding="utf-8")
         flags.extend(["--" + argument_name(key).replace("_", "-"), str(profile)])
     output = tmp_path / "all.toml"
     files = convert_legacy(output, flags, inline=Profiles.model_fields)

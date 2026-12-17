@@ -6,6 +6,8 @@ from pydantic import Field, JsonValue, NonNegativeInt, PositiveInt, field_valida
 
 from pwm.config import skills, trade
 from pwm.config.base import Model, Name
+from pwm.config.combat import Combat
+from pwm.config.inventory import Bag
 from pwm.config.practice import AirBus, Letter, Practice
 from pwm.config.profile_fields import Amount, Id, IdKey, IndexKey, Point
 from pwm.config.progress import (
@@ -160,8 +162,8 @@ class Profiles(Model):
     practice: Practice | Name | None = None
     cultivation: Cultivation | Name | None = None
     quest: Quest | list[Quest] | Name | None = None
-    combat: Record | Name | None = None
-    bag: Record | Name | None = None
+    combat: Combat | Name | None = None
+    bag: Bag | Name | None = None
     item_combine: skills.ItemCombine | Name | None = None
     meridians: skills.Meridians | Name | None = None
     sacred_books: dict[IdKey, skills.Book] | Name | None = None

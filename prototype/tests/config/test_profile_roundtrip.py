@@ -51,7 +51,7 @@ shop_type=0
     recipe.write_bytes(b"[craft.decompose.100]\nitems=[{id=6000, quantity=2}] # ore\n")
     original = [p.read_bytes() for p in (inputs, profile, recipe)]
     files = ConfigFiles.load([inputs, profile, recipe])
-    files.model.scenario.profiles.bag["slots"] = 3
+    files.model.scenario.profiles.bag.slots = 3
     files.model.scenario.profiles.limit_shop.offers["37"].limit = 2
     files.model.craft.decompose[100].items[0].quantity = 4
     files.save()

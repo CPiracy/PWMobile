@@ -8,4 +8,5 @@
     <string name="signed_in">Вход выполнен</string>
     <string name="play">Играть</string>
     <string name="disconnected">Игровое соединение закрыто</string>
+    <string name="role_list">Выбор персонажа</string>
 </resources>

@@ -19,8 +19,16 @@ public final class LessonMessagesTest {
   public static void main(String[] args) {
     var decoder = Base64.getDecoder();
     LessonMessages.checkWelcome(decoder.decode(args[0]));
-    LessonMessages.checkAccepted(decoder.decode(args[1]));
-    for (int i = 2; i < args.length; i++) {
+    if (!LessonMessages.checkAccepted(decoder.decode(args[1])).isEmpty()) {
+      throw new AssertionError("Expected an empty roster");
+    }
+    reject(() -> LessonMessages.checkAccepted(null));
+    var roles = LessonMessages.checkAccepted(decoder.decode(args[2]));
+    if (roles.size() != 2 || roles.get(0).id() != 1 || !roles.get(0).name().equals("LumenFox")
+        || roles.get(1).id() != 2 || !roles.get(1).name().equals("AsterOwl")) {
+      throw new AssertionError("Unexpected role list");
+    }
+    for (int i = 3; i < args.length; i++) {
       var payload = decoder.decode(args[i].substring(1));
       switch (args[i].charAt(0)) {
         case 'W' -> reject(() -> LessonMessages.checkWelcome(payload));

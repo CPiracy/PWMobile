@@ -8,16 +8,23 @@ import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketException;
+import java.util.List;
 import java.util.zip.CRC32;
 
-/** Hold one admission to the empty, first-party world used in the two-device lesson. */
+/** Hold one admission to the first-party world used in the two-device lesson. */
 final class LessonGame implements Closeable {
     private static final int HEADER = 6;
     private static final int MAX_FRAME = 4096;
     private static final int TIMEOUT_MS = 5000;
     private final Socket socket = new Socket(Proxy.NO_PROXY);
 
+    private List<LessonMessages.Role> roles = List.of();
+
     private LessonGame() {}
+
+    List<LessonMessages.Role> roles() {
+        return roles;
+    }
 
     static LessonGame enter(String ticket) throws IOException {
         LessonGame game = new LessonGame();
@@ -46,7 +53,7 @@ final class LessonGame implements Closeable {
             output.writeInt((int) checksum.getValue());
             output.write(request);
             output.flush();
-            LessonMessages.checkAccepted(receive(input, 10003));
+            roles = LessonMessages.checkAccepted(receive(input, 10003));
         } catch (IllegalArgumentException error) {
             throw new IOException("Unexpected lesson message", error);
         }

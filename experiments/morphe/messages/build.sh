@@ -21,8 +21,13 @@ out=$(cd "$1" && pwd)
 cd "$out"
 mkdir generated classes
 cp "$deps/$runtime" .
-export PYTHONPATH="$src/../../../prototype/src"
-python=(uv run --offline --no-project --with protobuf==7.36.2 python -B)
+project=$(realpath "$src/../../../prototype")
+export PYTHONPATH="$project/src:$src/../api"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+export UV_PROJECT_ENVIRONMENT="$work/venv"
+uv sync --offline --project "$project" --locked --no-dev --no-install-project --quiet
+python=("$work/venv/bin/python" -B)
 "${python[@]}" "$src/generate.py" lesson.pb
 "$deps/$compiler" --descriptor_set_in=lesson.pb --java_out=lite:generated lesson.proto
 javac --release 17 -encoding UTF-8 -classpath "$runtime" -d classes \

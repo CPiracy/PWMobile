@@ -8,4 +8,6 @@
     <string name="signed_in">Signed in</string>
     <string name="play">Play</string>
     <string name="disconnected">Game connection closed</string>
+    <string name="role_list">Character selection</string>
+    <string name="role_entry">%1$s · %2$s</string>
 </resources>

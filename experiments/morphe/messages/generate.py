@@ -11,7 +11,7 @@ from pwm.protocol.catalog import COMMANDS
 def lesson_schema():
     """Select the lesson commands from the installed numeric catalog.
 
-    The empty roster still references appearance and equipment types.
+    The roster includes appearance and equipment message slots.
     Keep the complete descriptors so the generated parser sees those fields.
 
     Returns:

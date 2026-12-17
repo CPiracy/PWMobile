@@ -14,7 +14,24 @@ from pwm.config.models import Settings
 from pwm.game.global_game import GlobalGameServer, Scene
 
 
-def run(folder, mode):
+def seed_roles(game):
+    """Populate only the disposable account through ordinary character transactions.
+
+    Args:
+        game: Freshly initialized local game service.
+
+    Raises:
+        ValueError: The initial roster is not empty or persistence changed its order.
+    """
+    if game.roles("lesson"):
+        raise ValueError("Expected an empty lesson roster")
+    for name, sex, profession in (("LumenFox", 0, 4), ("AsterOwl", 1, 2)):
+        game.create_role("lesson", name, {2: sex, 3: profession}, ())
+    if [(role["id"], role["name"]) for role in game.roles("lesson")] != [(1, "LumenFox"), (2, "AsterOwl")]:
+        raise ValueError("Unexpected lesson roster")
+
+
+def run(folder, mode, *, roster=False):
     """Offer the exercise routes to a local Android test instance.
 
     Only the TOTP exercise freezes the application clock. Its secret is the
@@ -23,6 +40,7 @@ def run(folder, mode):
     Args:
         folder: Private directory with the one-use TLS certificate and key.
         mode: Plain sign-in or the fixed TOTP lesson.
+        roster: Initialize two fictional characters in creation order.
 
     Raises:
         OSError: Certificate files, TLS setup or local listeners are unavailable.
@@ -43,6 +61,8 @@ def run(folder, mode):
             with GlobalGameServer(
                 world, 19546, Scene(11, (206.42, 323.463, 201.0)), send_mask=b"local-lesson-only"
             ) as game:
+                if roster:
+                    seed_roles(game)
                 world.game = game
                 listener = Thread(target=game.serve_forever, kwargs={"poll_interval": 0.1})
                 listener.start()
@@ -58,9 +78,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", required=True, type=Path, help="private loopback TLS directory from issue.sh")
     parser.add_argument("--mode", required=True, choices=("plain", "totp"))
+    parser.add_argument("--roster", action="store_true", help="show two fictional characters before selection")
     options = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        run(options.folder, options.mode)
+        run(options.folder, options.mode, roster=options.roster)
     except KeyboardInterrupt:
         pass

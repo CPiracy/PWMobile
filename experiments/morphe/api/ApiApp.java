@@ -2,6 +2,7 @@ package lab.pwm.dialog;
 
 import android.app.AlertDialog;
 import android.app.Application;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.TextView;
 import java.io.IOException;
@@ -78,6 +79,17 @@ public final class ApiApp extends Application implements Lab.Entry {
                 choice.setText(remember_lesson);
             } else if (screen == DONE) {
                 lab.current.setTitle(error == 0 ? ready : error);
+                if (error == 0 && active != null && !active.roles().isEmpty()) {
+                    lab.current.setTitle(role_list);
+                    for (LessonMessages.Role role : active.roles()) {
+                        Button row = new Button(lab);
+                        row.setAllCaps(false);
+                        row.setText(lab.getString(role_entry, Long.toString(role.id()), role.name()));
+                        row.setEnabled(false);
+                        row.setClickable(false);
+                        lab.fields.addView(row);
+                    }
+                }
                 lab.current.getButton(BUTTON_POSITIVE).setText(sign_out);
             }
         }

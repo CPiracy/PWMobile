@@ -122,7 +122,17 @@ class Launcher:
             for item in nodes:
                 if item["text"].casefold() not in self.labels[key]:
                     continue
-                if key in {"ready", "remember_lesson"} and count:
+                if key == "role_list":
+                    rows = [
+                        node
+                        for node in nodes
+                        if node["class"] == "android.widget.Button" and node["enabled"] == "false"
+                    ]
+                    if [row["text"] for row in rows] != ["1 · LumenFox", "2 · AsterOwl"]:
+                        raise RuntimeError("Unexpected lesson roster order")
+                    if any(row["clickable"] != "false" for row in rows):
+                        raise RuntimeError("Unexpected character action")
+                if key in {"ready", "remember_lesson", "role_list"} and count:
                     raise RuntimeError("Unexpected Play control")
                 if not tap:
                     return
@@ -179,7 +189,13 @@ class Launcher:
         self.find("play")
         print("CHECK before-play", time.time_ns(), flush=True)
         self.find("play", tap=True)
-        self.find("ready")
+        if phase == "roster":
+            self.find("role_list")
+            self.launch()
+            self.find("play", tap=True)
+            self.find("role_list")
+        else:
+            self.find("ready")
         self.find("sign_out", tap=True)
         self.find("remember_lesson")
         self.launch()
@@ -190,7 +206,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--profile", default="PwmApi278", choices=("PwmApi278", "PwmApi278A"))
-    parser.add_argument("--phase", required=True, choices=["wrong-root", "plain", "totp", "prepare", "revoked"])
+    parser.add_argument(
+        "--phase", required=True, choices=["wrong-root", "plain", "totp", "prepare", "revoked", "roster"]
+    )
     args = parser.parse_args()
     launcher = Launcher([args.adb, "-P", "5193", "-s", "emulator-5756"], args.profile)
     try:

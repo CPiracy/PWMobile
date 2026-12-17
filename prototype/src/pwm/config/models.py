@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import (
     BeforeValidator,
+    ConfigDict,
     Field,
     NonNegativeInt,
     PositiveInt,
@@ -41,8 +42,31 @@ Probability = Annotated[float, Field(ge=0, le=1)]
 Delivery = Literal["bag", "mail", "bag_or_mail"]
 
 
+class ClientSettings(Model):
+    """Enable the client API with a public name and bounded server-side policy."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    name: Annotated[Name, Field(max_length=80)]
+    access_seconds: Annotated[PositiveInt, Field(le=86400)] = 3600
+    refresh_seconds: Annotated[PositiveInt, Field(le=365 * 86400)] = 30 * 86400
+    challenge_seconds: Annotated[PositiveInt, Field(le=900)] = 120
+    attempt_limit: Annotated[PositiveInt, Field(le=100)] = 10
+    cooldown_seconds: Annotated[PositiveInt, Field(le=86400)] = 60
+
+    @field_validator("name")
+    @classmethod
+    def display_name(cls, value):
+        """Require printable text without leading or trailing whitespace."""
+        if not value.isprintable() or value != value.strip():
+            raise ValueError("Use a printable name without leading or trailing spaces")
+        return value
+
+
 class Server(Model):
     """Optional launch settings without runtime defaults."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     database: Name | None = None
     api_port: Port | None = None
@@ -50,6 +74,7 @@ class Server(Model):
     cdn_port: Port | None = None
     cdn_root: Name | None = None
     allow_registration: bool | None = None
+    client: ClientSettings | None = None
 
     @field_validator("database")
     @classmethod
@@ -227,6 +252,8 @@ class Event(Model):
 
 class Settings(Model):
     """Combined local additions, independent of file layout and client catalogs."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     server: Server = Field(default_factory=Server)
     scenario: Scenario = Field(default_factory=Scenario)

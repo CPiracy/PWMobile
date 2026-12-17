@@ -1851,6 +1851,7 @@ class LocalWorldServer(ThreadingHTTPServer):
     """Wait for in-flight HTTP transactions before releasing the world database."""
 
     daemon_threads = False
+    handler = WorldHandler
 
     def __init__(
         self,
@@ -1936,7 +1937,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.game = None
         if str(state) == ":memory:":
             raise ValueError("Use a SQLite file instead of :memory: across multiple connections")
-        super().__init__(("127.0.0.1", port), WorldHandler)
+        super().__init__(("127.0.0.1", port), self.handler)
         try:
             self.account_store = Accounts(self.state, creator=lambda: self.connect())
             self.account_store.upgrade()

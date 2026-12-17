@@ -12,6 +12,14 @@ import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
+FIXTURE_SOURCES = {
+    "test_authored_guild_alliance::test_authority_view_keeps_its_roster_when_alliance_is_enabled": "guild",
+    "test_global_game::test_native_member_authority": "guild",
+    "test_global_game::test_map_lab_loads_a_profile_and_transfers_the_owned_role": "controls",
+    "test_global_game::test_map_lab_places_points_on_the_ready_scene_surface": "controls",
+    "test_cuju_board::test_copy_and_cuju_results_are_ordered_with_a_concurrent_scene_transfer": "controls",
+}
+
 
 def only_field_order_changed(original, encoded):
     """Match complete occurrences, preserving the order of every repeated field."""
@@ -190,6 +198,9 @@ def pytest_addoption(parser):
         "--global-schemas", type=Path, help="Override the installed numeric catalog with reviewed local schemas"
     )
     parser.addoption("--global-audit", type=Path, required=True)
+    parser.addoption(
+        "--global-split-fixtures", action="store_true", help="Report guild, map and staged Cuju tests separately"
+    )
     parser.addoption("--global-fields", action="store_true", help="Include numeric field paths for stable messages")
     parser.addoption(
         "--global-report-order", action="store_true", help="Separate wire field order from other normalisations"
@@ -207,6 +218,30 @@ def pytest_configure(config):
     config.global_fields = defaultdict(set) if config.getoption("--global-fields") else None
     config.global_passed = set()
     config.global_failed = set()
+    config.global_fixtures = defaultdict(set)
+
+
+def pytest_collection_finish(session):
+    """Select whole fixture scenarios so shared command numbers retain their source.
+
+    Args:
+        session: Local test collection after all filters.
+
+    Raises:
+        pytest.UsageError: A designated fixture is missing from a split run.
+    """
+    if not session.config.getoption("--global-split-fixtures"):
+        return
+    from protocol.verify_profiles import source
+
+    missing = set(FIXTURE_SOURCES)
+    for item in session.items:
+        case = source(item)
+        if case in FIXTURE_SOURCES:
+            session.config.global_fixtures[FIXTURE_SOURCES[case]].add(item.nodeid)
+            missing.discard(case)
+    if missing:
+        raise pytest.UsageError(f"Missing fixture scenarios: {sorted(missing)}")
 
 
 @pytest.fixture(autouse=True)
@@ -278,15 +313,18 @@ def pytest_runtest_makereport(item, call):
         item.config.global_passed.add(item.nodeid)
 
 
-def pytest_sessionfinish(session, exitstatus):
-    """Write counts by direction and number, plus optional input review labels.
+def observations(config, nodes, exitstatus):
+    """Collect wire counts and paths for a group without exporting test names.
 
     Args:
-        session: Finished local observation session.
-        exitstatus: Pytest result code.
+        config: Observer data from the local clients.
+        nodes: Test IDs selected for this group.
+        exitstatus: Pytest result code for the entire run.
+
+    Returns:
+        Counts by direction and number, plus requested field paths and variations.
     """
-    config = session.config
-    passed = config.global_passed - config.global_failed
+    passed = nodes - config.global_failed
     rows = defaultdict(Counter)
     variations = defaultdict(Counter)
     for node in passed:
@@ -297,7 +335,7 @@ def pytest_sessionfinish(session, exitstatus):
                 variations[direction][f"{number}:{result}"] += count
     output = {
         "passed": len(passed),
-        "excluded": len(config.global_failed),
+        "excluded": len(nodes & config.global_failed),
         "exit_status": int(exitstatus),
         "observations": rows,
     }
@@ -309,6 +347,22 @@ def pytest_sessionfinish(session, exitstatus):
             for direction, number, path in config.global_fields[node]:
                 paths[f"{direction}:{number}"].add(path)
         output["field_paths"] = {key: sorted(tags) for key, tags in paths.items()}
+    return output
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Write the selected observation groups as a single numerical report.
+
+    Args:
+        session: Finished local observation session.
+        exitstatus: Pytest result code for the entire run.
+    """
+    config = session.config
+    groups = config.global_fixtures
+    nodes = config.global_passed | config.global_failed
+    output = observations(config, nodes.difference(*groups.values()), exitstatus)
+    if groups:
+        output["fixtures"] = {name: observations(config, nodes & group, exitstatus) for name, group in groups.items()}
     config.getoption("--global-audit").write_text(json.dumps(output, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 

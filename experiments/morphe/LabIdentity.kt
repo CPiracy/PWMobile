@@ -50,6 +50,29 @@ val labIdentity = patch(
             if (original == "lab.pwm.dialog") {
                 xml.elements("instrumentation").single().setAttribute("android:targetPackage", result)
             } else {
+                val excluded = setOf(
+                    "android.permission.POST_NOTIFICATIONS",
+                    "android.permission.ACCESS_NOTIFICATION_POLICY",
+                    "com.google.android.c2dm.permission.RECEIVE",
+                    "com.google.android.gms.permission.AD_ID",
+                    "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+                    "android.permission.ACCESS_ADSERVICES_AD_ID",
+                    "android.permission.ACCESS_ADSERVICES_CUSTOM_AUDIENCE",
+                    "android.permission.ACCESS_ADSERVICES_TOPICS",
+                    "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+                    "com.google.android.providers.gsf.permission.READ_GSERVICES",
+                    "com.android.vending.BILLING",
+                    "com.samsung.android.mapsagent.permission.READ_APP_INFO",
+                    "com.huawei.appmarket.service.commondata.permission.GET_COMMON_DATA",
+                    "android.permission.RECEIVE_BOOT_COMPLETED",
+                    "android.permission.READ_MEDIA_IMAGES",
+                    "android.permission.ACCESS_MEDIA_LOCATION",
+                )
+                val unwanted = xml.elements("uses-permission").filter {
+                    it.attribute("android:name") in excluded
+                }.toList()
+                check(unwanted.map { it.attribute("android:name") }.toSet() == excluded)
+                unwanted.forEach { it.remove() }
                 val permission = "$original.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
                 for (tag in listOf("permission", "uses-permission")) {
                     val node = xml.elements(tag).single { it.attribute("android:name") == permission }

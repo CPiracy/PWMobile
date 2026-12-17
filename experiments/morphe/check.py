@@ -8,6 +8,25 @@ import zipfile
 from pathlib import Path
 
 
+LEGACY_MEDIA = {"android.permission.READ_MEDIA_IMAGES", "android.permission.ACCESS_MEDIA_LOCATION"}
+EXCLUDED_PERMISSIONS = {
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.ACCESS_NOTIFICATION_POLICY",
+    "com.google.android.c2dm.permission.RECEIVE",
+    "com.google.android.gms.permission.AD_ID",
+    "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+    "android.permission.ACCESS_ADSERVICES_AD_ID",
+    "android.permission.ACCESS_ADSERVICES_CUSTOM_AUDIENCE",
+    "android.permission.ACCESS_ADSERVICES_TOPICS",
+    "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+    "com.google.android.providers.gsf.permission.READ_GSERVICES",
+    "com.android.vending.BILLING",
+    "com.samsung.android.mapsagent.permission.READ_APP_INFO",
+    "com.huawei.appmarket.service.commondata.permission.GET_COMMON_DATA",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+}
+
+
 def content(path):
     """Hash every non-signature payload.
 
@@ -31,7 +50,8 @@ def verify_manifest(original, patched, source_id, target_id):
     """Compare the complete Global manifest apart from build line numbers."""
     expected = []
     observed = re.sub(r" \(line=\d+\)", "", patched).splitlines()
-    for line in re.sub(r" \(line=\d+\)", "", original).splitlines():
+    lines = iter(re.sub(r" \(line=\d+\)", "", original).splitlines())
+    for line in lines:
         if (
             "A: package=" in line
             or "android:authorities(" in line
@@ -42,6 +62,13 @@ def verify_manifest(original, patched, source_id, target_id):
             line = line.replace(
                 "com.facebook.app.FacebookContentProvider435293627219396", f"{target_id}.FacebookContentProvider"
             )
+        if expected and expected[-1].strip() == "E: uses-permission":
+            name = re.search(r'android:name\(0x01010003\)="([^"]+)"', line)
+            if name and name[1] in EXCLUDED_PERMISSIONS | LEGACY_MEDIA:
+                if name[1] in LEGACY_MEDIA and not next(lines, "").endswith("android:maxSdkVersion(0x01010271)=23"):
+                    raise ValueError("Unexpected media permission scope")
+                expected.pop()
+                continue
         expected.append(line)
 
     def without_icon(lines):
@@ -121,6 +148,12 @@ def verify(aapt, source, output, expected_package, patch=None, flag=None, direct
     permissions[0] = {
         line.replace(f"'{source_id}{permission}", f"'{expected_package}{permission}") for line in permissions[0]
     }
+    if source_id == "com.pwrd.pwm":
+        removed = {f"uses-permission: name='{name}'" for name in EXCLUDED_PERMISSIONS}
+        removed.update(f"uses-permission: name='{name}' maxSdkVersion='23'" for name in LEGACY_MEDIA)
+        if not removed <= permissions[0]:
+            raise ValueError("Missing expected Global 252 permissions")
+        permissions[0] -= removed
     if permissions[0] != permissions[1] or (source_id == "lab.pwm.dialog" and permissions[1]):
         raise ValueError("Unexpected permissions")
     launchers = [re.findall(r"^launchable-activity: name='([^']+)'", report, re.MULTILINE) for report in reports]

@@ -58,7 +58,9 @@ python -m pwm.config.convert migrate own.toml --inline scene --inline quest -- -
 An explicit JSON null inside a profile uses `{ json_null = true }`.
 For example, a mission with an explicit null prerequisite may start a
 separate branch. An omitted prerequisite may follow the previous mission.
-The converter reserves the name `json_null` for this distinction.
+The converter reserves `json_null` for this distinction in profiles that allow nulls.
+In `scenario.profiles.vouchers`, keys are voucher codes. The code `json_null`
+can have an integer amount such as 1. A boolean amount is invalid.
 To replace an existing scalar with an explicit null in the editor, assign
 `NullMarker(json_null=True)` from `pwm.config.profile_fields`. You can restore
 the scalar later. Python `None` means the field is absent. Use a new document

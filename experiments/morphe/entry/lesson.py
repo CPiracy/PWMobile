@@ -34,6 +34,6 @@ if __name__ == "__main__":
         cdn.RequestHandlerClass = Timeline
         Thread(target=cdn.serve_forever, daemon=True).start()
         try:
-            run(args.folder, "totp")
+            run(args.folder, "totp", roster=True)
         finally:
             cdn.shutdown()

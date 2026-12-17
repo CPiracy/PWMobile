@@ -4,7 +4,34 @@ src=$(realpath "$(dirname "$0")/..")
 tools="$ANDROID_HOME/build-tools/36.0.0"
 sdk="$ANDROID_HOME/platforms/android-37.0/android.jar"
 mkdir -p entry/classes
-javac --release 17 -encoding UTF-8 -classpath "$sdk" -d entry/classes \
-    "$src/entry/Start.java" "$src/api/LessonApi.java" "$src/api/Renewal.java"
-"$tools/d8" --lib "$sdk" --min-api 34 --output entry entry/classes/lab/pwm/dialog/*.class
+bash "$src/messages/build.sh" entry/messages
+messages=entry/messages/lesson-messages.jar
+runtime=entry/messages/protobuf-javalite-3.25.5.jar
+python3 - "$src" > entry/Words.java <<'PY'
+import json
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+def words(locale):
+    result = {}
+    for folder in ("dialog", "api"):
+        path = Path(sys.argv[1]) / folder / "res" / locale / "strings.xml"
+        for node in ET.parse(path).findall("string"):
+            result[node.attrib["name"]] = node.text
+    return result
+
+en, ru = words("values"), words("values-ru")
+en.pop("role_entry")
+assert en.keys() == ru.keys()
+print("package lab.pwm.dialog; final class Words {")
+print('private static final boolean ru = java.util.Locale.getDefault().getLanguage().equals("ru");')
+for name in en:
+    print(f"static final String {name} = ru ? {json.dumps(ru[name])} : {json.dumps(en[name])};")
+print("}")
+PY
+javac --release 17 -encoding UTF-8 -classpath "$sdk:$messages:$runtime" -d entry/classes \
+    "$src/entry/Start.java" "$src/entry/Forms.java" "$src/api/LessonApi.java" "$src/api/Renewal.java" \
+    "$src/api/LessonGame.java" "$src/trust/PeerTrust.java" entry/Words.java
+"$tools/d8" --lib "$sdk" --min-api 34 --output entry entry/classes/lab/pwm/{dialog,trust}/*.class "$messages" "$runtime"
 openssl x509 -in "$1" -out entry/ca.pem

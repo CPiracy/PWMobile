@@ -1,18 +1,21 @@
 package lab.pwm.dialog;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import static lab.pwm.dialog.Words.*;
+
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
-import java.security.KeyStore;
-import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.SSLHandshakeException;
+import lab.pwm.trust.PeerTrust;
 
 /** Local-only order check on API 34 with a disposable lesson account. */
 public final class Start extends Activity implements SurfaceHolder.Callback {
@@ -59,56 +62,96 @@ public final class Start extends Activity implements SurfaceHolder.Callback {
         movie.release();
         movie = null;
         setContentView(new android.view.View(this));
-        request(this::connect);
+        prefs = getSharedPreferences("lesson-server", MODE_PRIVATE);
+        rememberHost = prefs.getBoolean("host", false);
+        if (rememberHost) discover();
+        else forms.serverPage(null);
     }
 
-    private Runnable connect() throws Exception {
-        KeyStore roots = KeyStore.getInstance(KeyStore.getDefaultType());
-        roots.load(null, null);
-        try (var input = getAssets().open("pwm/ca.pem")) {
-            roots.setCertificateEntry("lesson", CertificateFactory.getInstance("X.509").generateCertificate(input));
-        }
-        var factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        factory.init(roots);
-        var tls = SSLContext.getInstance("TLS");
-        tls.init(null, factory.getTrustManagers(), null);
-        api = new LessonApi(tls.getSocketFactory());
-        if (!"Offline Lab".equals(api.serverName())) throw new IllegalStateException();
+    private final Forms forms = new Forms(this);
+    private SharedPreferences prefs;
+    boolean rememberHost;
+    boolean rememberLogin;
+
+    void discover() {
+        request(() -> {
+            PeerTrust observer = new PeerTrust(null);
+            api = new LessonApi(observer.factory());
+            String name;
+            try {
+                name = api.serverName();
+            } catch (SSLHandshakeException failure) {
+                try (var input = getAssets().open("pwm/ca.pem")) {
+                    return confirmRoot(observer.verifiedRoot(failure, input));
+                }
+            }
+            return connected(name, null);
+        });
+    }
+
+    private Runnable confirmRoot(X509Certificate root) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(root.getEncoded());
+        String hex = HexFormat.of().withUpperCase().formatHex(digest);
+        String previous = prefs.getString("approved", null);
+        if (hex.equals(previous)) return retry(root, hex);
+        return () -> forms.approve(previous, hex, () -> request(() -> retry(root, hex)));
+    }
+
+    private Runnable retry(X509Certificate root, String hex) throws Exception {
+        api = new LessonApi(new PeerTrust(root).factory());
+        return connected(api.serverName(), hex);
+    }
+
+    private Runnable connected(String name, String hex) throws Exception {
+        if (!"Offline Lab".equals(name)) throw new IllegalStateException();
+        prefs.edit().putBoolean("host", rememberHost).putString("approved", hex).apply();
         String previous = store.read();
         if (previous != null) {
             if (api.resume(previous)) return authorized();
             store.clear();
         }
-        return () -> new AlertDialog.Builder(this).setTitle("Offline Lab · " + LessonApi.ADDRESS)
-                .setMessage("Учебный вход · lesson")
-                .setNegativeButton("Назад", (d, i) -> finish())
-                .setPositiveButton("Войти", (d, i) -> request(() ->
-                        api.login(true, false) ? () -> factor(false) : authorized()))
-                .setOnCancelListener(d -> finish()).show();
+        return () -> forms.credentials(null);
     }
 
-    private void factor(boolean invalid) {
-        new AlertDialog.Builder(this).setTitle("Одноразовый код")
-                .setMessage(invalid ? "Неверный одноразовый код" : "Тестовый профиль · lesson")
-                .setNegativeButton("Назад", (d, i) -> request(this::connect))
-                .setNeutralButton("000000", (d, i) -> request(() -> {
-                    api.code(LessonApi.Sample.INVALID);
-                    return () -> factor(true);
-                }))
-                .setPositiveButton("287082", (d, i) -> request(() -> {
-                    api.code(LessonApi.Sample.FIRST);
-                    return authorized();
-                })).setOnCancelListener(d -> finish()).show();
+    void signIn(boolean remember, boolean correct) {
+        rememberLogin = remember;
+        request(() -> {
+            api = api.withoutSession();
+            boolean challenge = api.login(remember, !correct);
+            if (!correct) return () -> forms.credentials(bad_login);
+            if (challenge) return () -> forms.factor(null);
+            return authorized();
+        });
+    }
+
+    void submit(boolean correct) {
+        request(() -> {
+            api.code(correct ? LessonApi.Sample.FIRST : LessonApi.Sample.INVALID);
+            if (!correct) return () -> forms.factor(bad_code);
+            return authorized();
+        });
+    }
+
+    void logout() {
+        request(() -> {
+            api.logout();
+            store.clear();
+            return () -> forms.credentials(null);
+        });
     }
 
     private Runnable authorized() throws Exception {
         if (!api.signedIn()) throw new IllegalStateException();
-        store.save(api.renewal());
-        return () -> {
-            startActivity(new Intent(Intent.ACTION_MAIN)
-                    .setClassName(this, "com.wanmei.pwim.UnityPlayerActivity"));
-            finish();
-        };
+        if (api.renewal() == null) store.clear();
+        else store.save(api.renewal());
+        try (LessonGame game = LessonGame.enter(api.ticket())) {
+            String names = String.join("\n", game.roles().stream().map(LessonMessages.Role::name).collect(java.util.stream.Collectors.toList()));
+            return () -> forms.roster(names, () -> {
+                startActivity(new Intent(Intent.ACTION_MAIN)
+                        .setClassName(this, "com.wanmei.pwim.UnityPlayerActivity"));
+                finish();
+            });
+        }
     }
 
     private void request(java.util.concurrent.Callable<Runnable> action) {
@@ -116,11 +159,10 @@ public final class Start extends Activity implements SurfaceHolder.Callback {
             Runnable next;
             try {
                 next = action.call();
+            } catch (javax.net.ssl.SSLException failure) {
+                next = () -> forms.serverPage(invalid);
             } catch (Exception | AssertionError failure) {
-                next = () -> new AlertDialog.Builder(this).setTitle("Вход не выполнен")
-                        .setNegativeButton("Назад", (d, i) -> finish())
-                        .setPositiveButton("Повторить", (d, i) -> request(this::connect))
-                        .setOnCancelListener(d -> finish()).show();
+                next = () -> forms.serverPage(lesson_error);
             }
             Runnable result = next;
             runOnUiThread(() -> {

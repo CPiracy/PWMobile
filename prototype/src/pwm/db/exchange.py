@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 from pwm.db.transaction import savepoint
 
@@ -26,19 +26,19 @@ EXCHANGE_SCHEMA = create_table(ExchangeCount)
 
 def initialize(database, hero_offer):
     """Assign pre-existing purchases to the Hero offer when upgrading old worlds."""
-    database.execute(EXCHANGE_SCHEMA)
-    if "offer_id" in {row[1] for row in database.execute("PRAGMA table_info(global_exchange_counts)")}:
+    run_ddl(database, EXCHANGE_SCHEMA)
+    if "offer_id" in table_columns(database, "global_exchange_counts"):
         return
     with savepoint(database):
-        database.execute("ALTER TABLE global_exchange_counts RENAME TO global_hero_counts")
-        database.execute(EXCHANGE_SCHEMA)
+        run_ddl(database, "ALTER TABLE global_exchange_counts RENAME TO global_hero_counts")
+        run_ddl(database, EXCHANGE_SCHEMA)
         old = table("global_hero_counts", column("character_id"), column("day"), column("purchased")).c
         query = select(old.character_id, old.day, literal(hero_offer), old.purchased)
         execute(
             database,
             insert(ExchangeCount.__table__).from_select(["character_id", "day", "offer_id", "purchased"], query),
         )
-        database.execute("DROP TABLE global_hero_counts")
+        run_ddl(database, "DROP TABLE global_hero_counts")
 
 
 def purchased(database, role_id, day, offer_id):

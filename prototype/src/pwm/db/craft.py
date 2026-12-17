@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -55,23 +55,24 @@ class Contribution(Base):
 
 def initialize_craft(database):
     """Prepare gathering, crafting and skill data without resetting old depleted sources."""
-    database.execute(create_table(CraftState))
-    database.execute(create_table(DepletedSource))
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_gather_depleted)")}
+    run_ddl(database, create_table(CraftState))
+    run_ddl(database, create_table(DepletedSource))
+    columns = table_columns(database, "global_gather_depleted")
     if "ready_at" not in columns:
-        database.execute("ALTER TABLE global_gather_depleted ADD COLUMN ready_at REAL")
+        run_ddl(database, "ALTER TABLE global_gather_depleted ADD COLUMN ready_at REAL")
     initialize_craft_ranks(database)
 
 
 def initialize_craft_ranks(database):
     """Allow Contribution rewards without requiring the world to have crafting enabled."""
-    database.execute(create_table(CraftRanks))
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_craft_ranks)")}
+    run_ddl(database, create_table(CraftRanks))
+    columns = table_columns(database, "global_craft_ranks")
     if "product_drug" not in columns:
-        database.execute(
-            "ALTER TABLE global_craft_ranks ADD COLUMN product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)"
+        run_ddl(
+            database,
+            "ALTER TABLE global_craft_ranks ADD COLUMN product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)",
         )
-    database.execute(create_table(Contribution))
+    run_ddl(database, create_table(Contribution))
 
 
 def contribution_balance(database, role_id, default):

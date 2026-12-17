@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base
 from pwm.db.equipment import Equipment
 from pwm.db.inventory import BagStack
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
 
 
 class Refinement(Base):
@@ -23,11 +23,11 @@ SCHEMA = create_table(Refinement)
 
 def create_refinement_schema(database):
     """Upgrade original GUID markers to rank one inside the schema transaction."""
-    database.execute(SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_item_refinements)")}
+    run_ddl(database, SCHEMA)
+    columns = table_columns(database, "lab_item_refinements")
     if "level" not in columns:
-        database.execute(
-            "ALTER TABLE lab_item_refinements ADD COLUMN level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)"
+        run_ddl(
+            database, "ALTER TABLE lab_item_refinements ADD COLUMN level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)"
         )
 
 

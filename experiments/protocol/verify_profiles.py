@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from protocol.examples import PROFILES
+from protocol.inbound_cases import INBOUND_CASES, expected_requests
 from protocol.outbound_cases import OUTBOUND_CASES
 from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
 
@@ -19,15 +20,37 @@ def source(item):
 
 
 def pytest_addoption(parser):
-    """Include additional outbound-only scenarios when requested."""
+    """Register opt-in scenario groups.
+
+    Args:
+        parser: Pytest command line parser.
+    """
+    parser.addoption(
+        "--global-inbound", action="store_true", help="Include all dispatch routes and audit request variations"
+    )
     parser.addoption(
         "--global-outbound", action="store_true", help="Include server response tests beyond the request profiles"
     )
 
 
 def pytest_collection_modifyitems(config, items):
-    """Run only the referenced local tests and reject a partial selection."""
-    sources = PROFILES.keys() | (OUTBOUND_CASES.keys() if config.getoption("--global-outbound") else set())
+    """Run only the referenced local tests and reject a partial selection.
+
+    Args:
+        config: Pytest options for the local scenario groups.
+        items: Collected tests to filter in place.
+
+    Raises:
+        pytest.UsageError: A requested source or the request observer is absent.
+    """
+    sources = set(PROFILES)
+    if config.getoption("--global-outbound"):
+        sources.update(OUTBOUND_CASES)
+    if config.getoption("--global-inbound"):
+        if not config.getoption("--global-report-order", default=False):
+            raise pytest.UsageError("Use -p protocol.observe_global --global-report-order to audit requests")
+        sources.update(OUTBOUND_CASES)
+        sources.update(INBOUND_CASES)
     selected = []
     others = []
     for item in items:
@@ -88,11 +111,20 @@ def observe_state(monkeypatch, pending):
 
 @pytest.fixture(autouse=True)
 def verify_profile(request, monkeypatch):
-    """Check declared field paths and explicit response conditions for the same test."""
+    """Check declared field paths and explicit response conditions for the same test.
+
+    Args:
+        request: Current local test and its selected scenario.
+        monkeypatch: Temporary instrumentation for effects without a direct reply.
+
+    Yields:
+        Control to the scenario while request and reply checks are active.
+    """
     from test_global_game import Client
 
     case = source(request.node)
     additional = OUTBOUND_CASES.get(case, {})
+    expected = expected_requests(case)
     profiles = {
         int(key): fingerprint(command_type(int(key))(**fields)) for key, fields in PROFILES.get(case, {}).items()
     }
@@ -109,7 +141,16 @@ def verify_profile(request, monkeypatch):
 
     @wraps(send)
     def checked(client, number, body=b""):
+        """Send a request and track complete models or field paths for this scenario.
+
+        Args:
+            client: Local test client.
+            number: Command ID.
+            body: Unframed synthetic request.
+        """
         send(client, number, body)
+        if number in expected and decode(number, body, strict=True) == expected[number]:
+            del expected[number]
         if number in (1, 2):
             return
         for origin, previous in tuple(active):
@@ -150,6 +191,7 @@ def verify_profile(request, monkeypatch):
 
     with patch.object(Client, "send", checked), patch.object(Client, "receive", observe):
         yield
+    assert not expected, f"Missing complete request models: {sorted(expected)}"
     assert not shapes, f"Missing request profiles: {sorted(shapes)}"
     assert not scenario, f"Missing scenario replies: {sorted(scenario)}"
     assert not pending, f"Missing effect checkpoints: {sorted(pending)}"

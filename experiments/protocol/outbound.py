@@ -12,6 +12,15 @@ from pwm.protocol.catalog import COMMANDS
 
 
 def _resolve(node, namespace):
+    """Resolve constants and module attributes without evaluating call expressions.
+
+    Args:
+        node: AST node containing the command expression.
+        namespace: Globals of the module being inspected.
+
+    Returns:
+        The literal or bound value, or None for a dynamic expression.
+    """
     if isinstance(node, ast.Constant):
         return node.value
     if isinstance(node, ast.Name):
@@ -26,8 +35,11 @@ def _resolve(node, namespace):
 def outgoing_sites():
     """Find static emission candidates, including queued messages and indirect replies.
 
-    Return GC numbers mapped to source sites and a separate index of expressions
-    that require review. Creating a model alone does not establish transmission.
+    Creating a model alone does not establish transmission.
+
+    Returns:
+        GC numbers mapped to source sites and a separate index of expressions
+        that require review.
     """
     sites = defaultdict(list)
     dynamic = defaultdict(list)

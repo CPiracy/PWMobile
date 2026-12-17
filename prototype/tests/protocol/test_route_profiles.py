@@ -4,7 +4,8 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from protocol.examples import PROFILES
+from protocol.examples import PROFILES, example_body
+from protocol.inbound_cases import INBOUND_CASES, expected_requests, validate_requests, variation
 from protocol.observe_global import Layouts, only_field_order_changed
 from protocol.outbound_cases import OUTBOUND_CASES
 from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
@@ -23,6 +24,7 @@ from pwm.game import global_shop as shop
 from pwm.game import global_star_shift as stars
 from pwm.game import global_token_shop as tokens
 from pwm.protocol.catalog import COMMANDS, command_type, request
+from pwm.protocol.global_wire import integer
 
 MODELS = {int(key): command_type(int(key))(**fields) for group in PROFILES.values() for key, fields in group.items()}
 
@@ -131,3 +133,68 @@ def test_reordering_preserves_every_occurrence_and_repeated_values():
     assert not only_field_order_changed(canonical, canonical)
     duplicate = command_type(11332)(f1=53).SerializeToString() * 2
     assert Layouts(report_order=True).classify("GC", 11332, duplicate) == "normalised"
+
+
+def test_extra_requests_match_named_sources_and_preserve_explicit_zeroes():
+    """Check all additional client models and their source tests without starting a server."""
+    assert not INBOUND_CASES.keys() & (PROFILES.keys() | OUTBOUND_CASES.keys())
+    models = {}
+    for source in INBOUND_CASES:
+        module, function = source.split("::")
+        test = Path(__file__).parents[1] / "game" / f"{module}.py"
+        assert f"def {function}(" in test.read_text(encoding="utf-8-sig"), source
+        for number, message in expected_requests(source).items():
+            assert number not in models
+            assert request(number, message.SerializeToString(), strict=True) == message
+            models[number] = message
+    assert set(models) == {10053, 10120, 10404, 10589, 11689, 12172, 12445, 12535}
+    assert models[12445].HasField("f3") and models[12445].HasField("f5")
+
+
+@pytest.mark.parametrize(
+    "number,body,reason",
+    [
+        (12933, example_body(12933, "second_door_packed"), "packed"),
+        (12933, example_body(12933, "first_door_reordered"), "field_order"),
+        (12933, example_body(12933, "multiple_door_choices"), "other_normalisation"),
+        (12453, command_type(12453)(f2=True).SerializeToString() * 2, "duplicate"),
+        (12453, integer(2, 2), "invalid_bool"),
+        (12453, command_type(12453)(f2=True).SerializeToString()[:-1], "decode_error"),
+        (
+            10051,
+            command_type(10051)(f2=0).SerializeToString() + command_type(10051)(f1=12).SerializeToString(),
+            "unexpected_order",
+        ),
+    ],
+)
+def test_request_variations_distinguish_rejected_inputs(number, body, reason):
+    """Distinguish validated equivalent encodings from deliberate rejection inputs.
+
+    Args:
+        number: Local command number.
+        body: Synthetic request before normalization.
+        reason: Expected review classification.
+    """
+    result = Layouts(report_order=True).classify("CG", number, body)
+    assert variation(number, body, result) == reason
+
+
+def test_request_audit_checks_source_and_number():
+    """Reject changed send sites, hidden errors and missing request routes."""
+    reviewed = {"source": {"12933:packed": 1}}
+    rows = {12933: {"route": True, "direction": "CG"}}
+    report = {
+        "passed": 1,
+        "excluded": 0,
+        "exit_status": 0,
+        "observations": {"CG:12933": {"exact": 1, "normalised": 1}, "CG:10922": {"exact": 1}},
+        "request_variations": {"source": {"12933:packed": 1}},
+    }
+    assert validate_requests(rows, report, reviewed)["variations"] == {"packed": 1}
+    with pytest.raises(ValueError, match="Review changed"):
+        validate_requests(rows, report | {"request_variations": {"other": {"12933:packed": 1}}}, reviewed)
+    with pytest.raises(ValueError, match="Missing requests"):
+        validate_requests(rows | {10053: {"route": True, "direction": "CG"}}, report, reviewed)
+    report["observations"]["CG:12933"]["normalised"] += 1
+    with pytest.raises(ValueError, match="totals"):
+        validate_requests(rows, report, reviewed)

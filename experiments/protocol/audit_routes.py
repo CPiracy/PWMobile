@@ -9,6 +9,7 @@ from pathlib import Path
 
 from command_coverage import dispatch_sites, literal_response_checks, literal_sends
 from protocol.examples import PACKETS, PROFILES, example_body
+from protocol.inbound_cases import validate_requests
 from protocol.observe_global import Layouts
 from protocol.outbound import outgoing_sites
 from protocol.outbound_cases import OUTBOUND_CASES
@@ -131,7 +132,9 @@ if __name__ == "__main__":
         output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     totals = summary(data)
     if options.observations:
-        totals["GC"]["observed"] = validate_observations(
-            data, json.loads(options.observations.read_text(encoding="utf-8"))
-        )
+        report = json.loads(options.observations.read_text(encoding="utf-8"))
+        totals["GC"]["observed"] = validate_observations(data, report)
+        if "request_variations" in report:
+            reviewed = json.loads(Path(__file__).with_name("inbound_review.json").read_text(encoding="utf-8"))
+            totals["CG"]["observed"] = validate_requests(data, report, reviewed)
     print(json.dumps(totals, indent=2))

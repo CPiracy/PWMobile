@@ -151,18 +151,40 @@ def pytest_configure(config):
 
 @pytest.fixture(autouse=True)
 def observe_client(request):
-    """Inspect only the test client at its public send and receive boundaries."""
+    """Inspect only the test client at its public send and receive boundaries.
+
+    Args:
+        request: Current local test and plugin options.
+
+    Yields:
+        Control to the test with observation active.
+    """
     from test_global_game import Client
 
     layouts = request.config.global_layouts
     counts = request.config.global_counts[request.node.nodeid]
+    inbound = request.config.getoption("--global-inbound", default=False)
+    if inbound:
+        from protocol.inbound_cases import variation
+        from protocol.verify_profiles import source
+
+        case = source(request.node)
     send, receive = Client.send, Client.receive
 
     @wraps(send)
     def observed_send(client, message, body=b""):
+        """Classify an outgoing synthetic request without storing its data.
+
+        Args:
+            client: Local client instance.
+            message: Command number.
+            body: Protobuf payload before framing.
+        """
         result = layouts.classify("CG", message, body)
         send(client, message, body)
         counts["CG", message, result] += 1
+        if inbound and message not in (1, 2, 10002) and result != "exact":
+            counts[case, message, variation(message, body, result)] += 1
 
     @wraps(receive)
     def observed_receive(client):
@@ -187,19 +209,30 @@ def pytest_runtest_makereport(item, call):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Write per-direction and per-number counts only."""
+    """Write counts by direction and number, plus optional input review labels.
+
+    Args:
+        session: Finished local observation session.
+        exitstatus: Pytest result code.
+    """
     config = session.config
     passed = config.global_passed - config.global_failed
     rows = defaultdict(Counter)
+    variations = defaultdict(Counter)
     for node in passed:
         for (direction, number, result), count in config.global_counts[node].items():
-            rows[f"{direction}:{number}"][result] += count
+            if direction in {"CG", "GC"}:
+                rows[f"{direction}:{number}"][result] += count
+            else:
+                variations[direction][f"{number}:{result}"] += count
     output = {
         "passed": len(passed),
         "excluded": len(config.global_failed),
         "exit_status": int(exitstatus),
         "observations": rows,
     }
+    if config.getoption("--global-inbound", default=False):
+        output["request_variations"] = variations
     config.getoption("--global-audit").write_text(json.dumps(output, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 

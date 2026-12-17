@@ -4,9 +4,25 @@ from protocol.examples import example_body
 
 
 def example(number, name):
-    """Match a named local example by message value, independent of field ordering."""
+    """Match a named local example by message value, independent of field ordering.
+
+    Args:
+        number: Local response number.
+        name: Fixture name in the synthetic corpus.
+
+    Returns:
+        A predicate that compares complete message values.
+    """
 
     def check(message):
+        """Compare a received model with the selected example.
+
+        Args:
+            message: Decoded response from the local test.
+
+        Returns:
+            Whether the message matches, including presence and repeated field order.
+        """
         return message == type(message).FromString(example_body(number, name))
 
     return check

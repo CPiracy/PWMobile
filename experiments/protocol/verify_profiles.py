@@ -83,6 +83,15 @@ def observe_state(monkeypatch, pending):
 
         @wraps(record)
         def journal(event, **fields):
+            """Track activation followed by deactivation for the first role.
+
+            Args:
+                event: Journal event name.
+                **fields: Event attributes forwarded to the real recorder.
+
+            Returns:
+                The recorder's original result.
+            """
             if event == "game_auto_probe_state" and fields["role_id"] == 1:
                 active.append(fields["active"])
                 if active == [True, False]:
@@ -96,6 +105,18 @@ def observe_state(monkeypatch, pending):
 
         @wraps(appointment)
         def calendar(database, character_id, now, slot, body=None):
+            """Confirm the saved reservation interval on a subsequent read.
+
+            Args:
+                database: Scenario database.
+                character_id: Role whose reservation is being checked.
+                now: Current time on the test clock.
+                slot: Requested appointment slot.
+                body: Booking input, or None for a read.
+
+            Returns:
+                The original appointment result.
+            """
             result = appointment(database, character_id, now, slot, body)
             if (
                 body is None
@@ -166,6 +187,18 @@ def verify_profile(request, monkeypatch):
 
     @wraps(receive)
     def observe(client):
+        """Check reply predicates before passing the original frame to the test.
+
+        An empty scene marker needs the next assignment from the same
+        client. A peer notification can instead complete another client's
+        pending request.
+
+        Args:
+            client: Local client reading the response.
+
+        Returns:
+            The original frame or None when no frame was received.
+        """
         frame = receive(client)
         if frame is not None:
             reply_id, payload = frame

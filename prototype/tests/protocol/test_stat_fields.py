@@ -9,6 +9,11 @@ from pwm.protocol.catalog import command_type
 
 @pytest.mark.parametrize("opcode", [SELF_ROLE_VIEW, SYNC_ATTRIBUTES])
 def test_attribute_report_matches_the_runtime_projection(opcode):
+    """Match each attribute tag, value type and repetition rule against its runtime descriptor.
+
+    Args:
+        opcode: Nested self-view or flat attribute synchronization message.
+    """
     descriptor = command_type(opcode).DESCRIPTOR
     report = STAT_FIELDS[str(opcode)]
     groups = [(report["fields"], descriptor.fields)]
@@ -29,6 +34,12 @@ def test_attribute_report_matches_the_runtime_projection(opcode):
 
 @pytest.mark.parametrize("opcode,tag", [(SELF_ROLE_VIEW, 198), (SYNC_ATTRIBUTES, 2)])
 def test_attribute_encoding_follows_the_declared_type(opcode, tag):
+    """Round-trip a stat through the descriptor selected by the update command.
+
+    Args:
+        opcode: Self-view or attribute update message.
+        tag: Numeric attribute in the selected projection.
+    """
     payload = encode_attributes({tag: 12}, message=opcode)
     packet = command_type(opcode).FromString(payload)
     values = packet.f1 if opcode == SELF_ROLE_VIEW else packet

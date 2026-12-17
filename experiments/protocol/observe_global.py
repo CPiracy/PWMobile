@@ -29,6 +29,13 @@ class Layouts:
     """Load the server catalog or a caller-supplied descriptor set for offline observations."""
 
     def __init__(self, schema_dir=None, *, report_order=False):
+        """Resolve command IDs to message classes for a single observation run.
+
+        Args:
+            schema_dir: Directory with the descriptor set and command map.
+                Omit it to use the installed numeric catalog.
+            report_order: Separate inter-tag reordering from other wire changes.
+        """
         self.report_order = report_order
         if schema_dir is None:
             from pwm.protocol.catalog import COMMANDS, command_type

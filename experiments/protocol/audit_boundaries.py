@@ -135,6 +135,15 @@ def compare_package(schema, commands, examples, message_type):
     compared = missing = 0
 
     def visit(known, recovered):
+        """Compare a named descriptor with its numeric counterpart once per type pair.
+
+        The same nested types can be reached through multiple commands. Count
+        their fields once and report requiredness separately from wire shape.
+
+        Args:
+            known: Descriptor from the named local schema.
+            recovered: Corresponding descriptor in the candidate catalog.
+        """
         nonlocal compared, missing
         pair = known.full_name, recovered.full_name
         if pair in visited:

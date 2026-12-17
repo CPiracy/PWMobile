@@ -21,6 +21,11 @@ from pwm.protocol.messages import message_type
 
 
 def test_rebuild_package(tmp_path):
+    """Rebuild the packaged descriptors byte for byte from the numeric source.
+
+    Args:
+        tmp_path: Isolated destination for the regenerated descriptor set.
+    """
     source = Path(__file__).resolve().parents[3] / "experiments/protocol/catalog.proto"
     output = tmp_path / "catalog.pb"
     compile_catalog(source, output)
@@ -157,6 +162,7 @@ def test_classify_every_fixture_wire_change():
 
 
 def test_numeric_source_drops_names_and_unreferenced_constants():
+    """Keep nested type references and signed enum values while removing the original identifiers."""
     schema = descriptor_pb2.FileDescriptorProto(package="sample")
     message = schema.message_type.add(name="CG_Action")
     message.field.add(name="private", number=3, type=11, type_name=".sample.Hidden", label=3)
@@ -173,6 +179,11 @@ def test_numeric_source_drops_names_and_unreferenced_constants():
 
 @pytest.mark.parametrize("number", PACKETS, ids=str)
 def test_all_local_examples_use_typed_commands(number):
+    """Verify the declared direction and typed round trip for every stored example of one command.
+
+    Args:
+        number: Command ID as stored in the local fixture index.
+    """
     packet = PACKETS[number]
     number = int(number)
     cls = command_type(number)
@@ -187,6 +198,7 @@ def test_all_local_examples_use_typed_commands(number):
 
 
 def test_direction_and_nested_unknown_fields():
+    """Reject wrong-direction frames and strict unknown fields even inside nested messages."""
     assert request(10486, b"") is None
     assert request(0, b"") is None
     assert request(10371, b"\x32\x00") is not None
@@ -201,5 +213,11 @@ def test_direction_and_nested_unknown_fields():
 
 @pytest.mark.parametrize(("number", "body"), [(11257, b"\x08\x01\x10\x03"), (10371, b"\x32\x03\xf8\x07\x01")])
 def test_optional_unknown_extensions_round_trip(number, body):
+    """Retain optional extensions by default and reject the same input under strict validation.
+
+    Args:
+        number: Command whose schema lacks the extension.
+        body: Request with an unknown top-level or nested field.
+    """
     assert request(number, body).SerializeToString() == body
     assert request(number, body, strict=True) is None

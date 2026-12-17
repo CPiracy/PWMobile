@@ -12,6 +12,11 @@ from pwm.protocol.global_wire import scalar_fields
 
 @pytest.fixture
 def mage():
+    """Build a role with non-ASCII text, signed coordinates and boundary appearance values.
+
+    Returns:
+        A fresh role mapping for login, scene assignment and player snapshots.
+    """
     return dict(
         id=7,
         profession=1,
@@ -29,6 +34,11 @@ def mage():
 
 
 def test_ordered_login_keeps_each_roles_columns_and_empty_appearance(mage):
+    """Keep role columns aligned when the second role has an empty appearance record.
+
+    Args:
+        mage: First role with explicit zero and maximum uint32 appearance values.
+    """
     packet = login_roles([mage, dict(mage, id=8, name="Other", appearance=b"")])
     login = command_type(10003).FromString(packet)
     assert list(login.f6) == [7, 8]
@@ -40,6 +50,11 @@ def test_ordered_login_keeps_each_roles_columns_and_empty_appearance(mage):
 
 
 def test_assignment_preserves_optional_phase_and_seamless_transition(mage):
+    """Preserve instance zero and omit phase and transition fields on ordinary entry.
+
+    Args:
+        mage: Role entering the same scene normally and through a seamless transition.
+    """
     scene = SimpleNamespace(class_id=15, instance=0, scene_activation=(7, 8), open_dynamic_level=None)
     cls = command_type(10954)
     ordinary = cls.FromString(scene_message(scene, mage))
@@ -52,6 +67,11 @@ def test_assignment_preserves_optional_phase_and_seamless_transition(mage):
 
 
 def test_player_mount_and_team_are_optional_and_independent(mage):
+    """Check the unmounted solo defaults and retain team, mount and explicit costume color zero.
+
+    Args:
+        mage: Role rendered before and after the optional attributes are supplied.
+    """
     scene = SimpleNamespace(class_id=15, instance=1, player_data_ids={"1:0": 109}, move_speed=3.5)
     cls = command_type(12507)
     player = cls.FromString(player_message(scene, mage))
@@ -69,6 +89,7 @@ def test_player_mount_and_team_are_optional_and_independent(mage):
 
 
 def test_npc_preserves_owner_and_zero_health():
+    """Keep owner, name and maximum health when current NPC health is explicitly zero."""
     npc = SimpleNamespace(server_id=7, data_id=53, position=(0.5, 1.0, 2.0), force=3, level=1)
     model = command_type(10870).FromString(npc_message(npc, name="Fox", hp=0, max_hp=2, owner_id=8))
     assert model.f14 == 8 and model.f1.HasField("f12") and model.f1.f12 == 0

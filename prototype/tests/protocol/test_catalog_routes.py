@@ -14,6 +14,7 @@ EXTENSION = encode_varint(EXTENSION_NUMBER << 3) + encode_varint(73)
 
 
 def test_all_directions_and_extensions():
+    """Check every command's direction, unknown-field policy and rejection of truncated extensions."""
     counts = Counter()
     for number, descriptor in COMMANDS.items():
         cls = command_type(number)
@@ -37,6 +38,7 @@ def test_all_directions_and_extensions():
 
 
 def test_nested_extensions_at_each_message_field():
+    """Preserve unknown child fields on round trips and reject them in strict request mode."""
     for number, descriptor in COMMANDS.items():
         for field in descriptor.fields:
             child = field.message_type
@@ -57,6 +59,7 @@ def test_nested_extensions_at_each_message_field():
 
 
 def test_all_dispatch_sites_are_client_commands():
+    """Match each server send site to a response check and keep response IDs out of dispatch."""
     rows = inventory()
     assert rows[10002]["route"]
     assert rows[10004]["route"]
@@ -78,6 +81,7 @@ def test_all_dispatch_sites_are_client_commands():
 
 
 def test_outbound_report_requires_full_coverage_and_preserved_values():
+    """Allow inter-tag reordering but fail incomplete runs, missing or extra replies and other rewrites."""
     rows = {10005: {"outbound_sites": ["created_role"]}}
     observations = {
         "GC:2": {"unmapped": 2},

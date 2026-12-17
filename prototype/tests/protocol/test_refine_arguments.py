@@ -7,6 +7,7 @@ from pwm.protocol.global_wire import integer
 
 
 def test_empty_blessing_and_no_npc_have_different_signed_types():
+    """Distinguish the maximum unsigned blessing ID from the signed no-NPC sentinel."""
     order = command_type(REFINE_EQUIPMENT)(f1=BACKPACK, f2=123, f3=456, f4=2**64 - 1, f5=0, f6=0, f7=-1)
     packet = order.SerializeToString()
     assert refine_request(packet, decoded=order) == RefineRequest(BACKPACK, 123, 456, None)

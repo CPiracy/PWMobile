@@ -22,6 +22,14 @@ from pwm.protocol.global_wire import blob, integer, scalar_fields
     ],
 )
 def test_preserve_order_independence_and_reject_duplicates(opcode, decode, fields, expected):
+    """Reuse the decoded party request for reversed tags and reject duplicates and extensions.
+
+    Args:
+        opcode: Party command number.
+        decode: Action-specific argument reader.
+        fields: Tag and value pairs to transmit in reverse order.
+        expected: Accepted target, decision or invitation response.
+    """
     body = b"".join(integer(*pair) for pair in reversed(fields))
     decoded = request(opcode, body)
     with patch("pwm.protocol.catalog.request", side_effect=AssertionError):
@@ -31,6 +39,7 @@ def test_preserve_order_independence_and_reject_duplicates(opcode, decode, field
 
 
 def test_single_invitee_and_explicit_boolean_values():
+    """Allow the no-target sentinel while rejecting repeated invitees, invalid flags and malformed text."""
     assert party.invite_target(integer(1, -1)) == party.NO_TARGET
     assert party.invite_target(integer(1, 4) + integer(1, 5)) is None
     assert party.invite_target(integer(1, 4) + integer(4, -1)) is None
@@ -39,6 +48,7 @@ def test_single_invitee_and_explicit_boolean_values():
 
 
 def test_roster_wire_groups_members_and_orientation_pairs():
+    """Keep member blocks and six orientation pairs interleaved while preserving partner order."""
     role = dict(
         target_id=-1,
         min_level=15,
@@ -66,6 +76,7 @@ def test_roster_wire_groups_members_and_orientation_pairs():
 
 
 def test_solo_queue_requires_all_six_vacancies():
+    """Require a complete six-slot vacancy list before accepting the solo queue level range."""
     model = command_type(party.AUTO_TEAM_REQUEST)(
         f1=party.PHOENIX_VALE_TARGET,
         f2=phoenix.DESTINATION,

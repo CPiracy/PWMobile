@@ -30,6 +30,7 @@ MODELS = {int(key): command_type(int(key))(**fields) for group in PROFILES.value
 
 
 def test_project_profiles_are_client_only_and_reproducible():
+    """Tie each unique request profile to an existing test and round-trip it in strict mode."""
     assert 10002 not in MODELS
     assert len(MODELS) == sum(map(len, PROFILES.values()))
     assert not (PROFILES.keys() & OUTBOUND_CASES.keys())
@@ -44,6 +45,7 @@ def test_project_profiles_are_client_only_and_reproducible():
 
 
 def test_nested_shape_checks_include_field_paths_but_ignore_values():
+    """Include nested field presence in fingerprints without recording scalar or repeated values."""
     model = MODELS[12064]
     child = command_type(12064)(f1={"f1": 99, "f2": 0}, f2=2)
     assert fingerprint(model) == fingerprint(child)
@@ -84,6 +86,7 @@ ARGUMENT_CASES = [
 
 
 def test_profile_checkpoints_cover_every_profile():
+    """Assign one effect, refusal or state check per request and disjoint sources for server replies."""
     arguments = {number for number, _, _ in ARGUMENT_CASES} | {10628}
     assert arguments <= REPLIES.keys()
     assert set(MODELS) == REPLIES.keys() | REFUSALS.keys() | STATE.keys()
@@ -106,21 +109,31 @@ def test_profile_checkpoints_cover_every_profile():
 
 @pytest.mark.parametrize("number,decode,expected", ARGUMENT_CASES)
 def test_handler_arguments(number, decode, expected):
+    """Decode the stored request into the arguments consumed by the game action.
+
+    Args:
+        number: Request profile to serialize.
+        decode: Action-specific argument reader.
+        expected: Values the handler must receive.
+    """
     assert decode(MODELS[number].SerializeToString()) == expected
 
 
 def test_cancel_auto_team():
+    """Recognize the recorded cancellation and exclude a different action on the same command."""
     assert MODELS[10628].SerializeToString() in party.CANCEL_AUTO_TEAM_REQUESTS
     assert command_type(10628)(f1=7).SerializeToString() not in party.CANCEL_AUTO_TEAM_REQUESTS
 
 
 def test_unsupported_options_are_rejected():
+    """Reject unsupported group targets, fast-flight flags and decomposition options."""
     assert not party.requests_group_conversion(command_type(12485)(f1=-1, f2=7, f3=1).SerializeToString())
     assert flight.fast_flight_request(command_type(11782)(f1=2).SerializeToString()) is None
     assert decompose.arguments(command_type(11256)(f1=1, f2=1, f3=True).SerializeToString(), None) is None
 
 
 def test_reordering_preserves_every_occurrence_and_repeated_values():
+    """Allow different tags to move without merging duplicates or reversing any repeated list."""
     cls = command_type(12638)
     first, second = cls(f1=[1]), cls(f1=[2])
     ranks = cls(f2=[7, 8])

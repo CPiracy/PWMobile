@@ -16,6 +16,7 @@ from pwm.protocol.roles import created_role, game_ticket, role_request
 
 
 def test_local_login_projection_and_two_role_snapshot():
+    """Read the ticket only from field six and preserve parallel role lists in the login response."""
     login = command_type(10002)(f1=0, f6="offline-example", f7="optional")
     assert game_ticket(login.SerializeToString()) == b"offline-example"
     assert game_ticket(command_type(10002)(f7="optional").SerializeToString()) is None
@@ -35,6 +36,7 @@ def test_local_login_projection_and_two_role_snapshot():
 
 
 def test_role_creation_preserves_visual_order_and_explicit_zero():
+    """Preserve explicit zeroes, repeated appearance values and a wide role ID across creation."""
     model = command_type(10004)(f1="Тест", f2=0, f3=2, f4=27, f5=0, f6=14, f7=[5, 5, 0, 2**32 - 1])
     name, fields, looks = role_request(model.SerializeToString())
     assert (name, fields, looks) == ("Тест", {2: 0, 3: 2, 4: 27, 5: 0, 6: 14}, [5, 5, 0, 2**32 - 1])
@@ -46,12 +48,18 @@ def test_role_creation_preserves_visual_order_and_explicit_zero():
 
 @pytest.mark.parametrize("number", [11257, 12895, 12918, 11385])
 def test_quest_id_crosses_both_schemas(number):
+    """Pass a single mission ID from the numeric model to the named reader and reject duplicates.
+
+    Args:
+        number: Accept, commit, abandon or special-operation command.
+    """
     body = command_type(number)(f1=1977).SerializeToString()
     assert missions.requested_mission_id(body, number) == 1977
     assert missions.requested_mission_id(body + body, number) is None
 
 
 def test_explicit_mission_target_and_progress():
+    """Distinguish target index zero from an absent index and retain zero indices in progress replies."""
     state = command_type(12040)(f1=916, f2=0, f3=2)
     assert missions.interaction_mission_id(state.SerializeToString()) == 916
     state.ClearField("f2")
@@ -66,11 +74,17 @@ def test_explicit_mission_target_and_progress():
 
 @pytest.mark.parametrize("number", [10310, 12172])
 def test_stack_id_keeps_high_bits_and_rejects_out_of_storage_range(number):
+    """Preserve a wide stack ID while rejecting values beyond signed storage capacity.
+
+    Args:
+        number: Inventory action selecting a stack by ID.
+    """
     assert bag.stack_request_guid(command_type(number)(f1=2**48 + 7).SerializeToString()) == 2**48 + 7
     assert bag.stack_request_guid(command_type(number)(f1=2**63).SerializeToString()) is None
 
 
 def test_bag_sort_selection_and_item_use():
+    """Reject repeated bag selections and item use with the unsupported flag enabled."""
     choice = command_type(10562)(f1=0, f2=1, f3=[2, 1], f4=-1)
     assert bag.backpack_sort_request(choice.SerializeToString()) == ({1, 2}, False)
     choice.f3.append(2)
@@ -91,6 +105,14 @@ def test_bag_sort_selection_and_item_use():
     ],
 )
 def test_shop_request_projection(number, projection, fields, expected):
+    """Check named shop arguments against numeric decoding and reject an absent first field.
+
+    Args:
+        number: Shop or exchange command number.
+        projection: Named request type used to construct the input.
+        fields: Values for the selected request, including explicit zeroes.
+        expected: Ordered arguments required by the shop handler.
+    """
     body = message_type(projection)(**fields).SerializeToString()
     model = request(number, body, strict=True)
     assert tuple(value for _, value in model.ListFields()) == expected
@@ -103,6 +125,12 @@ def test_shop_request_projection(number, projection, fields, expected):
     "number,fields", [(10361, {"f1": 0}), (11600, {"f1": 0}), (12802, {"f1": 16, "f2": 0}), (11646, {})]
 )
 def test_ranking_and_guild_dispatch(number, fields):
+    """Send rankings to the typed publisher and guild signup only to its own handler.
+
+    Args:
+        number: Ranking or guild command number.
+        fields: Numeric model fields, empty for the guild request.
+    """
     handler = SimpleNamespace(
         nonce=7,
         role_id=17,

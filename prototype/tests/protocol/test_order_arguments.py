@@ -17,6 +17,12 @@ from pwm.protocol.global_wire import integer
     ],
 )
 def test_orders_require_unambiguous_nonnegative_values(command, args):
+    """Restore argument order by tag and reject duplicate, extra, negative or overflowing values.
+
+    Args:
+        command: Order type selecting the numeric schema.
+        args: Expected nonnegative arguments in ascending tag order.
+    """
     packet = b"".join(integer(field, value) for field, value in reversed(list(enumerate(args, 1))))
     assert unsigned_arguments(command, packet, len(args), decoded=request(command, packet)) == args
     for extra in (integer(1, args[0]), integer(27, 0)):

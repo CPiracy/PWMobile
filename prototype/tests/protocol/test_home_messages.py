@@ -7,6 +7,11 @@ from pwm.protocol.global_wire import blob, integer, real
 
 @pytest.mark.parametrize("extra", [b"", integer(1, 4), integer(8, 2), integer(3, 2)])
 def test_building_save_checks_nested_fields_in_any_order(extra):
+    """Preserve building coordinates when both outer and nested fields arrive out of order.
+
+    Args:
+        extra: Empty for the valid case, otherwise a duplicate or unsupported building field.
+    """
     child = (
         integer(2, 14)
         + integer(1, 4)
@@ -29,6 +34,7 @@ def test_building_save_checks_nested_fields_in_any_order(extra):
 
 
 def test_decoration_toggle_rejects_narrowed_flags():
+    """Reject a decoration flag that would appear enabled after narrowing to 32 bits."""
     body = integer(1, 7) + integer(2, 2**32 + 1) + integer(3, 9)
     decoded = command_type(home.OPEN_DECORATION).FromString(body)
     assert home.requested_decoration_home(body, 9, decoded=decoded) is None

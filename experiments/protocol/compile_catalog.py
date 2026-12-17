@@ -54,6 +54,18 @@ def render_catalog(schema, commands):
 
 
 def _checked(path, digest):
+    """Read a reviewed input only if its SHA-256 digest matches.
+
+    Args:
+        path: Descriptor set or command map selected for reconstruction.
+        digest: Expected hexadecimal SHA-256 digest.
+
+    Returns:
+        The verified file contents.
+
+    Raises:
+        ValueError: The selected file differs from the reviewed input.
+    """
     data = path.read_bytes()
     if sha256(data).hexdigest() != digest:
         raise ValueError(f"Unexpected input: {path.name}")
@@ -67,6 +79,11 @@ def compile_catalog(source, target):
 
 
 def main():
+    """Compile the numeric catalog, optionally rebuilding its source from reviewed inputs.
+
+    Raises:
+        ValueError: An input digest differs or protoc rejects the schema.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reconstruct", type=Path, help="Rebuild numeric source from the reviewed enum catalog")
     parser.add_argument("--source", type=Path, default=Path(__file__).with_name("catalog.proto"))

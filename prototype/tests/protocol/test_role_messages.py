@@ -40,6 +40,12 @@ def test_role_wire_overflow(extra):
     ],
 )
 def test_lab_creation_uses_shared_signed_response(fields, expected):
+    """Keep absent visual fields absent and recover signed appearance IDs in the shared response.
+
+    Args:
+        fields: Lab creation fields in their unsigned wire representation.
+        expected: Optional numeric fields expected after signed conversion.
+    """
     data = creation_result({"id": 2**54, "name": "Example"}, fields, [9, 8, 9])
     model = command_type(10005)
     assert model.FromString(data) == model(f1=0, f2="Example", f5=2**54, f10=[9, 8, 9], **expected)

@@ -10,6 +10,11 @@ import pwm.protocol
 
 @pytest.mark.parametrize("package", ["game", "api", "protocol"])
 def test_application_uses_model_codecs_for_packet_fields(package):
+    """Guard against importing scalar wire helpers into application code.
+
+    Args:
+        package: Server package whose Python import statements are inspected.
+    """
     helpers = {"integer", "blob", "real", "scalar_fields", "varint", "read_varint", "creation_result"}
     root = Path(pwm.protocol.__file__).parents[1] / package
     sources = sorted(root.rglob("*.py"))

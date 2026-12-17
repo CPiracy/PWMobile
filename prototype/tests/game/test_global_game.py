@@ -73,6 +73,20 @@ LAB_QUEST = {
 STARPLATE_CONFIG = {587: 0, 1281: 1}
 
 
+def negative_requests(payload):
+    """Replace one integer at a time with the wire value of minus one.
+
+    Args:
+        payload: A valid request containing only scalar integer arguments.
+
+    Yields:
+        The changed tag and the corresponding encoded request.
+    """
+    fields = list(scalar_fields(payload))
+    for tag, _ in fields:
+        yield tag, b"".join(integer(field, WIRE_MINUS_ONE if field == tag else value) for field, value in fields)
+
+
 class GlobalGameTest(LoopbackCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
@@ -2905,6 +2919,7 @@ class GlobalGameTest(LoopbackCase):
                     self.assertFalse(slow_handler.scene_update_thread.is_alive())
 
     def test_gather_and_cook_use_vigor_and_backpack_atomically_across_restart(self):
+        """Check that only successful gathering and cooking change vigor, drops and materials."""
         scene = Scene(93, (118, 273, 303))
         bag = {
             "slots": 2,
@@ -2977,6 +2992,10 @@ class GlobalGameTest(LoopbackCase):
                 client.send(12377, gather)
                 self.flush_commands(client)
                 client.send(13032, position(scene.spawn))
+                for tag, payload in negative_requests(gather):
+                    with self.subTest(gather_field=tag):
+                        client.send(12377, payload)
+                        self.flush_commands(client)
                 client.send(12377, gather)
                 material = dict(scalar_fields(self.take(client, 10408)[3]))
                 self.assertEqual((material[1], material[3], material[4]), (7100, 0, 10))
@@ -2996,6 +3015,10 @@ class GlobalGameTest(LoopbackCase):
                     database.execute("DELETE FROM global_bag WHERE character_id=? AND item_id=6000", (role,))
                 client.send(12125, make + integer(3, 2))
                 self.flush_commands(client)
+                for tag, payload in negative_requests(make_one):
+                    with self.subTest(cooking_field=tag):
+                        client.send(12125, payload)
+                        self.flush_commands(client)
                 client.send(12125, make_one)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), material | {4: 5})
                 item = dict(scalar_fields(self.take(client, 10408)[3]))
@@ -3434,6 +3457,7 @@ class GlobalGameTest(LoopbackCase):
                     self.assertEqual([tuple(item) for item in items], [(6200, 100), (7100, 5)])
 
     def test_life_skill_rank_unlocks_cooking_and_persists_both_rank_costs(self):
+        """Charge only valid gathering and cooking upgrades and retain both ranks."""
         scene = Scene(93, (118, 273, 303))
         bag = {
             "slots": 2,
@@ -3509,6 +3533,8 @@ class GlobalGameTest(LoopbackCase):
                 with closing(web.connect()) as database, database:
                     database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
                 client.send(12358, gather_rank + cooking_rank)
+                self.flush_commands(client)
+                client.send(12358, integer(1, WIRE_MINUS_ONE))
                 self.flush_commands(client)
 
                 client.send(12358, gather_rank)
@@ -7872,6 +7898,10 @@ class GlobalGameTest(LoopbackCase):
             client.send(12396, integer(1, 6))
             client.send(10941, old_order)
             self.flush_commands(client)
+            for tag, payload in negative_requests(order):
+                with self.subTest(order_field=tag):
+                    client.send(10941, payload)
+                    self.flush_commands(client)
             client.send(12396)
             catalogue(client)
 
@@ -33676,6 +33706,11 @@ class GlobalGameTest(LoopbackCase):
                     receive_both(c, role_c, role_b, "Allowed to contact")
 
                     if restart:
+                        a.send(12099)
+                        self.flush_commands(a)
+                        status, result = request(web.server_port, "GET", route, token_a)
+                        self.assertEqual(status, 200)
+                        self.assertEqual(result["blocked"], [contact])
                         for _ in range(2):
                             a.send(12099, integer(1, role_b))
                             self.assertEqual(self.take(a, 10141), {1: role_b})

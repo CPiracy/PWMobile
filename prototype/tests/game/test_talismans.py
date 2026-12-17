@@ -91,7 +91,10 @@ class TalismanTest(unittest.TestCase):
                 self.fail("Unexpected valid profile")
 
     def test_activate_once_and_sort_only_surplus_after_restart(self):
+        """Consume shards only for a valid activation and recycle the surplus once."""
+
         def contents():
+            """Read the item quantities remaining in the character's bag."""
             return {stack.item_id: stack.quantity for stack in load_bag(db, role).values()}
 
         for phase in ("locked", "unlocked", "restored"):
@@ -127,9 +130,11 @@ class TalismanTest(unittest.TestCase):
                     client.send(10562, example_body(10562, "sort_talisman_surplus"))
                     self.replies(client)
                     self.assertEqual(contents(), {38051: 53, 38173: 5})
-                    for bad in (integer(1, 2), integer(1, 1) * 2):
+                    for bad in (integer(1, 2), integer(1, 1) * 2, integer(1, fixture.WIRE_MINUS_ONE)):
                         client.send(12470, bad)
                         self.assertNotIn(12230, dict(self.replies(client)))
+                    self.assertEqual(contents(), {38051: 53, 38173: 5})
+                    self.assertEqual(wallet_balance(db, role, 0, 0), 2000000)
                     with db:
                         save_wallet_balance(db, role, 0, 999999)
                     client.send(12470, example_body(12470, "dijiang"))

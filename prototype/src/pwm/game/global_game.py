@@ -18326,7 +18326,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             ValueError: The name or role attributes are invalid.
             sqlite3.IntegrityError: The name is already in use.
-            sqlite3.OperationalError: The game role was not recorded.
+            sqlite3.OperationalError: The game role or its mandatory starting state was not recorded.
         """
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:
             raise ValueError("Missing role attributes")
@@ -18349,7 +18349,8 @@ class GlobalGameServer(ThreadingTCPServer):
             )
             self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
             for quest in self.starting_missions(attributes[1]):
-                quest.accept(database, role_id, now=self.world.clock())
+                if not quest.accept(database, role_id, now=self.world.clock()):
+                    raise sqlite3.OperationalError("Could not initialize starting mission")
             return owned_role(database, account_id, role_id)
 
     def save_position(

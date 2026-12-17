@@ -3,7 +3,6 @@
 import sqlite3
 
 from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, func, insert, literal, select, text, update
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -176,7 +175,8 @@ def initialize_stats(database, profession, sex, stats, role_id=None):
     ).where(Role.profession == profession, Role.sex == sex)
     if role_id is not None:
         characters = characters.where(Role.character_id == role_id)
-    statement = sqlite_insert(Stats.__table__).from_select(
+    missing = characters.where(Role.character_id.not_in(select(Stats.character_id)))
+    statement = insert(Stats.__table__).from_select(
         (
             "character_id",
             "level",
@@ -190,9 +190,13 @@ def initialize_stats(database, profession, sex, stats, role_id=None):
             "vitality",
             "magic",
         ),
-        characters,
+        missing,
     )
-    execute(database, statement.on_conflict_do_nothing(index_elements=[Stats.character_id]))
+    inserted = execute(database, statement)
+    if role_id is None or inserted.rowcount != 1:
+        pending = missing.with_only_columns(Role.character_id).limit(1)
+        if execute(database, pending).fetchone() is not None:
+            raise sqlite3.OperationalError("Could not initialize role stats")
 
 
 def levels(database, role_ids):

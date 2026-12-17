@@ -67,3 +67,34 @@ def test_position_and_stats_require_the_original_owner_and_share_the_transaction
             assert roles.in_scene(db, role_id, 18)
             roles.save_stats(db, role_id, hp=1, mp=4)
         assert game.roles("local") == [before]
+
+
+def test_startup_rejects_partially_initialized_stats(tmp_path):
+    """Retry a failed legacy profile upgrade without replacing any existing stat row.
+
+    Args:
+        tmp_path: Isolated world database directory.
+    """
+    path = tmp_path / "roles.db"
+    scene = Scene(11, fixture.SPAWN)
+    profile = {"send_mask": fixture.SERVER_MASK, "starting_stats": fixture.LAB_STARTING_STATS}
+    with LocalWorldServer(path, port=0, accounts=fixture.ACCOUNTS) as world:
+        with GlobalGameServer(world, 0, scene, send_mask=fixture.SERVER_MASK) as game:
+            for name in ("First", "Second"):
+                game.create_role("local", name, {2: 0, 3: 1}, [])
+        with closing(world.connect()) as database:
+            database.execute("""
+                CREATE TRIGGER skip_second BEFORE INSERT ON global_role_stats
+                WHEN NEW.character_id = 2 BEGIN SELECT RAISE(IGNORE); END
+            """)
+        with pytest.raises(sqlite3.OperationalError), GlobalGameServer(world, 0, scene, **profile):
+            pytest.fail("World started with only the first role initialized")
+        with closing(world.connect()) as database:
+            assert database.execute("SELECT COUNT(*) FROM global_role_stats").fetchone()[0] == 0
+            database.execute("DROP TRIGGER skip_second")
+        with GlobalGameServer(world, 0, scene, **profile) as game:
+            assert [role["max_hp"] for role in game.roles("local")] == [49, 49]
+        with closing(world.connect()) as database:
+            database.execute("UPDATE global_role_stats SET hp = 21 WHERE character_id = 2")
+        with GlobalGameServer(world, 0, scene, **profile) as game:
+            assert [role["hp"] for role in game.roles("local")] == [49, 21]

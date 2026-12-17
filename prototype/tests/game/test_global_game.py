@@ -28616,6 +28616,39 @@ class GlobalGameTest(LoopbackCase):
                     self.assertEqual(self.take(retry, 12432), {1: role, 10: 69})
                 self.flush_commands(observer)
 
+    def test_role_creation_requires_authored_stats_and_starting_missions(self):
+        """A missing starter record must not leave a character or announce a playable role."""
+        starter = dict(
+            LAB_QUEST,
+            mission_id=110,
+            npc=None,
+            turn_in_npc=LAB_QUEST["npc"],
+            start_professions=[1],
+            action={"position": [3, 0, 0], "radius": 1},
+        )
+        with self.serve(Scene(41, (0.0, 0.0, 0.0)), quest=starter, starting_stats=LAB_STARTING_STATS) as (web, game):
+            for table, name in (("global_role_stats", "StatsRetry"), ("global_missions", "QuestRetry")):
+                with self.subTest(table=table), closing(web.connect()) as database:
+                    token, ticket = self.ticket(web, TEST_KEY)
+                    database.execute(f"CREATE TRIGGER skip BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END")
+                    try:
+                        with self.connect(game, ticket) as client:
+                            self.take(client, 10003)
+                            client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1))
+                            self.assertIsNone(client.receive_before_disconnect())
+                    finally:
+                        database.execute("DROP TRIGGER skip")
+                    self.assertEqual(request(web.server_port, "GET", "/characters", token), (200, {"characters": []}))
+                    self.assertEqual(game.roles("local"), [])
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "QuestRetry")
+                self.assert_mission_entry(self.take(client, 10482)[1], 110, 1)
+                self.assertEqual(self.take(client, 11827), {1: 110, 2: 0, 3: 1})
+                self.read_scene(client, role, class_id=41)
+                self.assertEqual(game.role("local", role)["max_hp"], 49)
+
     def test_role_creation_starts_authored_mission_once_before_scene_assignment(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         starter = dict(

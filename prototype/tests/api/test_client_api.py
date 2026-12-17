@@ -3,10 +3,11 @@
 import base64
 import json
 import shutil
+import sqlite3
 import ssl
 import subprocess
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from http.client import HTTPSConnection
 from threading import Thread
 
@@ -713,3 +714,111 @@ def test_installed_client_resumes_into_game(database, tls, installed_world):
             call("DELETE", "/session", 204, token=saved["access_token"])
             assert player.receive_before_disconnect() is None
         call("POST", "/session/refresh", 401, {"refresh_token": saved["refresh_token"]})
+
+
+@contextmanager
+def skip_write(database, event):
+    """Simulate a SQLite trigger skipping one kind of required write.
+
+    Args:
+        database: Disposable fixture database opened by the running service.
+        event: Trigger event chosen by this test.
+
+    Yields:
+        The period in which matching rows are silently skipped.
+    """
+    with closing(sqlite3.connect(database)) as db:
+        db.execute(f"CREATE TRIGGER skip_write BEFORE {event} BEGIN SELECT RAISE(IGNORE); END")
+        try:
+            yield
+        finally:
+            db.execute("DROP TRIGGER skip_write")
+
+
+@pytest.mark.parametrize("event", ["INSERT ON client_factors", "DELETE ON client_devices"])
+def test_enrollment_cannot_skip_a_required_write(tls, database, event):
+    """Leave every prior sign-in intact if enabling the factor cannot complete.
+
+    Args:
+        tls: Local HTTPS fixture.
+        database: Registered account with initially no second factor.
+        event: Failed enrollment or revocation step.
+    """
+    with serve(database, tls) as (_, call):
+        grants = [call("POST", "/session", 201, LOGIN) for _ in range(2)]
+    with skip_write(database, event), pytest.raises(sqlite3.IntegrityError), serve(database, tls, factors=FACTOR):
+        pytest.fail("Incomplete enrollment opened the server")
+    with serve(database, tls) as (_, call):
+        for grant in grants:
+            call("POST", "/session/refresh", 200, {"refresh_token": grant["refresh_token"]})
+    with serve(database, tls, factors=FACTOR) as (_, call):
+        call("POST", "/session", 202, LOGIN)
+
+
+@pytest.mark.parametrize("event", ["INSERT ON client_devices", "UPDATE ON client_factors"])
+def test_skipped_sign_in_preserves_the_pending_code(tls, database, event):
+    """Commit a sign-in and its one-time step together or report a storage error.
+
+    Args:
+        tls: Local HTTPS fixture.
+        database: File with one registered account.
+        event: Failed device or factor write.
+    """
+    with serve(database, tls, now=lambda: 59, factors=FACTOR) as (_, call):
+        challenge = call("POST", "/session", 202, LOGIN)
+        body = {"challenge_id": challenge["challenge_id"], "code": "287082"}
+        with skip_write(database, event):
+            assert call("POST", "/session/totp", 503, body) == {"error": "storage_unavailable"}
+        call("POST", "/session/totp", 201, body)
+        call("POST", "/session/totp", 401, body)
+
+
+@pytest.mark.parametrize("event", ["INSERT ON client_spent_refresh", "UPDATE ON client_devices"])
+def test_skipped_refresh_preserves_the_previous_grant(tls, database, event):
+    """Never acknowledge renewal without recording both sides of the rotation.
+
+    Args:
+        tls: Local HTTPS fixture.
+        database: File with one registered account.
+        event: Failed rotation step.
+    """
+    with serve(database, tls) as (_, call):
+        session = call("POST", "/session", 201, LOGIN)
+        body = {"refresh_token": session["refresh_token"]}
+        with skip_write(database, event):
+            assert call("POST", "/session/refresh", 503, body) == {"error": "storage_unavailable"}
+    with serve(database, tls) as (_, call):
+        call("POST", "/session/refresh", 200, body)
+
+
+def test_skipped_logout_keeps_a_retriable_sign_out(tls, database):
+    """Only acknowledge a completed revocation.
+
+    Args:
+        tls: Local HTTPS fixture.
+        database: File with one registered account.
+    """
+    with serve(database, tls) as (_, call):
+        session = call("POST", "/session", 201, LOGIN)
+        token = session["access_token"]
+        with skip_write(database, "DELETE ON client_devices"):
+            assert call("DELETE", "/session", 503, token=token) == {"error": "storage_unavailable"}
+        call("DELETE", "/session", 204, token=token)
+        call("DELETE", "/session", 401, token=token)
+
+
+def test_revocation_must_complete_before_the_failure_is_reported(tls, database):
+    """Treat a rejected renewal with an uncommitted revocation as a storage error.
+
+    Args:
+        tls: Local HTTPS fixture.
+        database: File with one registered account.
+    """
+    with serve(database, tls) as (_, call):
+        session = call("POST", "/session", 201, LOGIN)
+        body = {"refresh_token": session["refresh_token"]}
+        replacement = call("POST", "/session/refresh", 200, body)
+        with skip_write(database, "DELETE ON client_devices"):
+            assert call("POST", "/session/refresh", 503, body) == {"error": "storage_unavailable"}
+        call("POST", "/session/refresh", 401, body)
+        call("DELETE", "/session", 401, token=replacement["access_token"])

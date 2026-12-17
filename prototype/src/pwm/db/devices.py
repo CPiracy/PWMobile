@@ -1,12 +1,13 @@
 """Persist independent sign-ins in the local world's SQLite transaction."""
 
+import sqlite3
 from typing import NamedTuple
 
-from sqlalchemy import ForeignKey, delete, select
+from sqlalchemy import ForeignKey, delete, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import table_exists
+from pwm.db.query import change_one, table_exists
 from pwm.db.schema import ensure_tables
 
 
@@ -70,15 +71,17 @@ def start(db, account, device, access, access_until, refresh, refresh_until):
         refresh: Digest of the refresh token or None for a transient login.
         refresh_until: Exclusive refresh expiry in Unix seconds or None.
     """
-    db.add(
-        Device(
+    change_one(
+        db,
+        insert(Device).values(
             id=device,
             account_id=account,
             access=access,
             access_until=access_until,
             refresh=refresh,
             refresh_until=refresh_until,
-        )
+        ),
+        "Sign-in was not recorded",
     )
 
 
@@ -116,7 +119,7 @@ def revoke(db, access, now):
     identity = identify(db, access, now)
     if identity is None:
         return None
-    db.execute(delete(Device).where(Device.id == identity.device))
+    change_one(db, delete(Device).where(Device.id == identity.device), "Sign-out was not recorded")
     return identity.device, identity.account
 
 
@@ -143,13 +146,20 @@ def renew(db, previous, access, access_until, refresh, refresh_until, now):
         reused = db.scalar(select(Device).join(Spent).where(Spent.digest == previous, Spent.expires > now))
         if reused is None:
             return None
-        db.delete(reused)
+        change_one(db, delete(Device).where(Device.id == reused.id), "Sign-in was not revoked")
         return Rotation(reused.id, reused.account_id, False)
-    db.add(Spent(digest=previous, device_id=device.id, expires=device.refresh_until))
-    device.access = access
-    device.access_until = access_until
-    device.refresh = refresh
-    device.refresh_until = refresh_until
+    change_one(
+        db,
+        insert(Spent).values(digest=previous, device_id=device.id, expires=device.refresh_until),
+        "Sign-in history was not recorded",
+    )
+    change_one(
+        db,
+        update(Device)
+        .where(Device.id == device.id)
+        .values(access=access, access_until=access_until, refresh=refresh, refresh_until=refresh_until),
+        "Sign-in was not renewed",
+    )
     return Rotation(device.id, device.account_id, True)
 
 
@@ -191,7 +201,9 @@ def enroll(db, accounts):
         raise ValueError("Missing second factor for an enrolled account")
     for account in set(accounts).difference(enrolled):
         db.execute(delete(Device).where(Device.account_id == account))
-        db.add(SecondFactor(account_id=account))
+        if db.scalar(select(Device.id).where(Device.account_id == account).limit(1)) is not None:
+            raise sqlite3.IntegrityError("Earlier sign-ins were not revoked")
+        change_one(db, insert(SecondFactor).values(account_id=account), "Enrollment was not recorded")
 
 
 def accept_step(db, account, step):
@@ -208,7 +220,11 @@ def accept_step(db, account, step):
     enrollment = db.get(SecondFactor, account)
     if enrollment is None or step <= enrollment.last_step:
         return False
-    enrollment.last_step = step
+    change_one(
+        db,
+        update(SecondFactor).where(SecondFactor.account_id == account).values(last_step=step),
+        "Verification was not recorded",
+    )
     return True
 
 

@@ -8,7 +8,7 @@ from pwm.game import global_battle_standings as standings
 from pwm.game import local_guild
 from pwm.game.global_battle_standings import guild_league_history as guild_weeks
 from pwm.game.local_round import active_season
-from pwm.protocol.catalog import command_type, single_values
+from pwm.protocol.catalog import command_type, field_values
 from pwm.protocol.global_wire import GAME_CONFIG
 
 REQUEST_RANKING = 12802
@@ -68,14 +68,24 @@ def clear_supreme_calendar():
 
 
 def publish(handler, message, body, *, decoded=None):
-    """Reply with a table or history visible to the active role."""
+    """Reply with a table or history visible to the active role.
+
+    The legacy table reader kept the last kind and page when a query
+    contained more than one selector for the same field.
+
+    Args:
+        handler: Current game connection.
+        message: Command identifying the requested table or history.
+        body: Original query bytes without transport framing.
+        decoded: Query already parsed by the dispatcher, when available.
+    """
     server, role_id = handler.server, handler.role_id
     if not handler.scene_acknowledged or handler.role_selection_pending:
         return
     if server.active_handler(handler.account, role_id) is not handler:
         return
     ranking = message == REQUEST_RANKING
-    fields = single_values(message, body, decoded=decoded)
+    fields = field_values(message, body, decoded=decoded, last_scalar_wins=True)
     if fields is None:
         return
     kind, page = fields.get(1), fields.get(2, 0)

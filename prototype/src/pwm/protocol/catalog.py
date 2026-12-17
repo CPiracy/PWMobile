@@ -84,12 +84,13 @@ def request(number, payload, *, registry=None, strict=False):
         return None
 
 
-def _matches_fields(decoded, payload):
+def _matches_fields(decoded, payload, *, last_scalar_wins=False):
     """Check that parsing preserved field occurrences, values and repeated order.
 
     Args:
         decoded: Model supplied by the dispatcher.
         payload: Unmasked Protobuf payload.
+        last_scalar_wins: Compare the last occurrence in a scalar-only query.
 
     Returns:
         Whether the original and canonical bytes agree after ordering distinct field tags.
@@ -98,7 +99,10 @@ def _matches_fields(decoded, payload):
     if canonical == payload:
         return True
     try:
-        actual = sorted(field_occurrences(payload), key=itemgetter(0))
+        actual = field_occurrences(payload)
+        if last_scalar_wins:
+            actual = {item[0]: item for item in actual}.values()
+        actual = sorted(actual, key=itemgetter(0))
         expected = sorted(field_occurrences(canonical), key=itemgetter(0))
         if len(actual) != len(expected):
             return False
@@ -144,7 +148,7 @@ def unsigned_arguments(number, payload, count, *, decoded=None):
     return tuple(values[tag] for tag in range(1, count + 1))
 
 
-def field_values(number, payload, *, decoded=None, nested=False):
+def field_values(number, payload, *, decoded=None, nested=False, last_scalar_wins=False):
     """Read ordered tuples for repeated arguments and preserve scalar presence.
 
     Args:
@@ -152,6 +156,8 @@ def field_values(number, payload, *, decoded=None, nested=False):
         payload: Original request for checking duplicate or narrowed values.
         decoded: Model from the dispatcher, when available.
         nested: Allow embedded messages with one value per child field.
+        last_scalar_wins: Use Protobuf's final value for duplicate scalar selectors
+            in read-only queries. Reject repeated and embedded fields in this mode.
 
     Returns:
         Present values keyed by tag, or None for a lossy or ambiguous input.
@@ -162,6 +168,8 @@ def field_values(number, payload, *, decoded=None, nested=False):
         return None
     values = {}
     for field, value in decoded.ListFields():
+        if last_scalar_wins and (field.is_repeated or field.message_type is not None):
+            return None
         if field.message_type is not None and not nested:
             return None
         if field.type == field.TYPE_STRING and not all(
@@ -169,7 +177,7 @@ def field_values(number, payload, *, decoded=None, nested=False):
         ):
             return None
         values[field.number] = tuple(value) if field.is_repeated else value
-    return values if _matches_fields(decoded, payload) else None
+    return values if _matches_fields(decoded, payload, last_scalar_wins=last_scalar_wins) else None
 
 
 def exact_arguments(message, payload, *values):

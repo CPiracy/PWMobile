@@ -97,6 +97,7 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
                         )
 
     def test_native_league_tables_and_weekly_history_follow_the_server_calendar(self):
+        """Check ranking selectors and both history tabs before and after the weekly reset."""
         boundary = 605_000
         windows = [{"starts_at": 100, "ends_at": boundary}, {"starts_at": boundary, "ends_at": 700_000}]
         city = Scene(9750, (0, 0, 0))
@@ -138,12 +139,14 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
                     )
 
             def read(client, request, response, body):
+                """Query one standings table and require a matching response."""
                 client.send(request, body)
                 packets = dict(self.replies(client))
                 self.assertIn(response, packets)
                 return list(scalar_fields(packets[response]))
 
             def table(client, kind):
+                """Extract names, points and ranks from a single table."""
                 fields = read(client, 12802, 11156, integer(1, kind) + integer(2, 0))
                 self.assertEqual([value for field, value in fields if field == 1], [kind])
                 return [[value for field, value in fields if field == key] for key in (103, 106, 117)]
@@ -165,6 +168,14 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
                 self.assertIn((4, result), battles)
                 ranks = read(first, 11600, 10378, integer(1, 0))
                 self.assertEqual([value for field, value in ranks if field == 2], history_indices)
+
+            self.assertEqual(read(first, 10361, 12666, integer(1, 0) * 2), battles)
+            self.assertEqual(read(first, 11600, 10378, integer(1, 0) * 2), ranks)
+            for original, final in ((16, 120), (120, 16)):
+                with self.subTest(original=original, final=final):
+                    query = integer(1, original) + integer(2, 1) + integer(1, final) + integer(2, 0)
+                    canonical = read(first, 12802, 11156, integer(1, final) + integer(2, 0))
+                    self.assertEqual(read(first, 12802, 11156, query), canonical)
 
     def test_season_calendar_gates_only_new_guild_league_entries(self):
         """Keep new entries in the match's season while old participants receive their result."""

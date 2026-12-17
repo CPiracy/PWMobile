@@ -1,9 +1,9 @@
 """Check the first-contact lesson independently of UI Automator."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from approval import check_replies, fingerprint_labels
+from approval import check_replies, exercise, fingerprint_labels
 from launcher import Launcher
 
 
@@ -42,3 +42,19 @@ class ApprovalTest(unittest.TestCase):
         check_replies(["Listening"], [])
         with self.assertRaises(RuntimeError):
             check_replies(valid[:2], [])
+
+    def test_only_the_trusted_name_appears_at_login(self):
+        """Check the selected origin at consent and the returned name only once confirmed."""
+        device = Mock(spec=Launcher)
+        device.labels = {}
+        log = Mock()
+        log.read_text.return_value = ""
+        with patch("approval.check_replies"), patch("builtins.print"):
+            exercise(device, log)
+        screens = [step.args[0] for step in device.find.call_args_list]
+        trust = len(screens) - screens[::-1].index("trust") - 1
+        self.assertEqual(screens[:trust].count("origin"), 3)
+        self.assertNotIn("server_line", screens[:trust])
+        self.assertEqual(screens[trust + 1], "server_line")
+        self.assertEqual(device.labels["origin"], {"127.0.0.1:19545"})
+        self.assertEqual(device.labels["server_line"], {"offline lab · 127.0.0.1:19545"})

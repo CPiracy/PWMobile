@@ -53,9 +53,13 @@ def exercise(device, replies):
         device: Checked launcher with the expected fingerprint in both formats.
         replies: File holding this exercise's server responses only.
     """
+    origin = "127.0.0.1:19545"
+    device.labels["origin"] = {origin}
+    device.labels["server_line"] = {"offline lab · " + origin}
     wanted = []
 
     def checkpoint(stage, *extra):
+        """Verify all replies seen up to the named UI step."""
         wanted.extend(extra)
         check_replies(replies.read_text(encoding="utf-8").splitlines(), wanted)
         print("CHECK", stage, len(wanted), flush=True)
@@ -66,6 +70,7 @@ def exercise(device, replies):
         device.find("remember_server", checked=False, tap=True)
         device.find("connect", tap=True)
         device.find("first")
+        device.find("origin")
         device.find("preview", tap=True)
         device.find("digest")
         device.find("back", tap=True)
@@ -81,6 +86,7 @@ def exercise(device, replies):
             checkpoint("offline")
             device.route(True)
     device.find("trust", tap=True)
+    device.find("server_line")
     device.find("remember_lesson", checked=False, tap=True)
     checkpoint("server", ("/server", 200))
     device.find("enter", tap=True)
@@ -98,6 +104,7 @@ def exercise(device, replies):
     device.find("sign_out", tap=True)
     device.find("remember_lesson", checked=False)
     device.launch()
+    device.find("server_line")
     device.find("remember_lesson", checked=False)
     checkpoint("signed-out", ("/session", 204), ("/server", 200))
 

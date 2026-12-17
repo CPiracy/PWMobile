@@ -203,30 +203,81 @@ python3 -B "$api/launcher.py" --phase roster
 
 ### Первое доверие и вход в одном APK
 
-Это отдельный заход после раздела 4. Сначала останови сервер. На том же изолированном AVD проверь имя профиля, единственное учебное приложение, отсутствие сети и пустой список маршрутов ADB. При несовпадении остановись. Для новой сборки понадобится чистая установка, так как учебный ключ создаётся заново.
+Это самостоятельная проверка в конце раздела 4. Сначала останови сервер. На том же изолированном AVD проверь имя профиля, единственное учебное приложение, отсутствие сети и пустой список маршрутов ADB. При несовпадении остановись. Для новой сборки понадобится чистая установка, так как учебный ключ создаётся заново.
+
+Собери APK из корня проекта в Bash. Для Pengwin сохрани путь к каталогу, который выведет `wslpath`. По этому пути Windows увидит тот же APK и те же сертификаты.
 
 ```bash
 bash "$api/build.sh" "$lesson/first" "$lesson/server/ca.pem" --first-contact
 openssl x509 -in "$lesson/server/ca.pem" -noout -fingerprint -sha256
+if command -v wslpath >/dev/null; then wslpath -w "$lesson"; fi
+```
+
+В `first/security.txt` у `certificates` ожидай единственный источник `system`. В обычной сборке там была ссылка на файл с публичным сертификатом. В этой сборке он служит независимым эталоном. Он отсутствует в списке доверенных центров Android.
+
+Дальше выбери одну ветку. В ней ADB, сервер и [проверка нажатий](../experiments/morphe/api/approval.py) работают на одной ОС. И сервер, и драйвер должны видеть один и тот же свежий журнал. Имя профиля по умолчанию — `PwmApi278`. Для профиля A из парного опыта подставь `PwmApi278A` во **всех** командах, в том числе при проверке отказа.
+
+#### ADB и Python в Linux
+
+Выполни команды без функции-обёртки из первого урока. Открой два терминала из корня проекта. В обоих установи прежние переменные `lesson`, `api`, `SERIAL` и `profile=PwmApi278`. Сначала сверь устройство.
+
+```bash
 adb -P 5193 -s "$SERIAL" emu avd name
 adb -P 5193 -s "$SERIAL" shell pm list packages -3
 adb -P 5193 -s "$SERIAL" reverse --list
 ```
 
-В `first/security.txt` у `certificates` ожидай единственный источник `system`. В обычной сборке там была ссылка на файл с публичным сертификатом. В этой сборке он служит независимым эталоном. Он отсутствует в списке доверенных центров Android.
+Если установлен только `lab.pwm.practice` из предыдущего шага, замени его и запусти сервер. На изначально пустом AVD пропусти команду удаления.
 
 ```bash
 adb -P 5193 -s "$SERIAL" uninstall lab.pwm.practice
 adb -P 5193 -s "$SERIAL" install "$lesson/first/api.apk"
-(cd prototype && uv run --locked python -B ../experiments/morphe/api/serve.py \
-    --folder "$lesson/server" --mode totp --roster) > "$lesson/first.log"
+(cd prototype && uv run --locked python -B -u ../experiments/morphe/api/serve.py \
+    --folder "$lesson/server" --mode totp --roster) | tee "$lesson/first.log"
 ```
 
-Во втором терминале после появления `READY` запусти [проверку нажатий](../experiments/morphe/api/approval.py). Для парного профиля A добавь `--profile PwmApi278A`. И сервер, и драйвер должны видеть один и тот же свежий журнал. Запись должна идти в UTF-8. Если выполняешь команды в разных ОС, укажи пути к тому же каталогу из каждой ОС.
+После строки `READY totp` выполни во втором терминале
 
 ```bash
-python3 -B "$api/approval.py" --ca "$lesson/server/ca.pem" --replies "$lesson/first.log"
+python3 -B "$api/approval.py" --profile "$profile" --ca "$lesson/server/ca.pem" --replies "$lesson/first.log"
 ```
+
+#### ADB и Python в Windows после сборки в Pengwin
+
+Открой два терминала PowerShell 7 из корня копии проекта на Windows. В каждом выполни этот блок. Укажи путь из `wslpath` без кавычек, например `\\wsl.localhost\Pengwin\tmp\tmp.example`. Если `adb.exe` отсутствует в PATH, присвой `$adb` полный путь к нему из Windows SDK.
+
+```powershell
+$lesson = Read-Host 'Каталог стенда из Pengwin'
+$profileName = 'PwmApi278'
+$serial = 'emulator-5756'
+$adb = (Get-Command adb.exe -CommandType Application).Source
+$api = 'experiments/morphe/api'
+$log = Join-Path $lesson 'first.log'
+& $adb -P 5193 -s $serial emu avd name
+& $adb -P 5193 -s $serial shell pm list packages -3
+& $adb -P 5193 -s $serial reverse --list
+```
+
+Проверь результат до замены. В первом терминале удали только прежний учебный APK. Если профиль изначально пуст, пропусти команду удаления и её проверку. Оставь сервер запущенным.
+
+```powershell
+& $adb -P 5193 -s $serial uninstall lab.pwm.practice
+if ($LASTEXITCODE) { throw 'Uninstall failed' }
+& $adb -P 5193 -s $serial install "$lesson\first\api.apk"
+if ($LASTEXITCODE) { throw 'Install failed' }
+uv run --project prototype --locked python -B -u "$api/serve.py" --folder "$lesson\server" --mode totp --roster > $log
+```
+
+Во втором терминале дождись строки `READY totp` в журнале. Повтори первую команду, если журнал ещё пуст. Затем запусти проверку.
+
+```powershell
+Get-Content -LiteralPath $log -Encoding utf8 -Tail 3
+uv run --project prototype --locked python -B "$api/approval.py" --adb $adb --profile $profileName --ca "$lesson\server\ca.pem" --replies $log
+```
+
+#### Как читать результат
+
+На экране доверия виден только адрес `127.0.0.1:19545`. После подтверждения [сервер](../experiments/morphe/api/serve.py) отвечает на `GET /server` полем `server_name` со значением `Offline Lab`. На экране входа драйвер ищет строку `Offline Lab · 127.0.0.1:19545` до первого входа и после выхода с перезапуском.
 
 | Найди в коде | Проверь результат |
 | --- | --- |
@@ -237,7 +288,7 @@ python3 -B "$api/approval.py" --ca "$lesson/server/ca.pem" --replies "$lesson/fi
 | [LessonApi](../experiments/morphe/api/LessonApi.java) | После имени идёт запрос входа, затем код. «Играть» выдаёт один билет, в списке видны две учебные роли |
 | Повторный запуск | Имя и продление получены без повторного кода. Выход удаляет сохранённый вход. При следующем открытии появляется форма входа на том же сервере |
 
-Для отрицательной пробы останови первый сервер, подними учебный сервер с каталогом второго корня из раздела 3 и на чистой установке этой же сборки вызови `python3 -B "$api/launcher.py" --phase wrong-root`. Ожидай ошибку сертификата и отсутствие строк `REPLY`. Чтобы вернуться к обычным упражнениям, останови второй сервер, проверь имя AVD и список приложений, замени урок на `$lesson/output/api.apk` и запусти исходный сервер. Для завершения перейди в раздел 5.
+Для отрицательной пробы останови сервер через Ctrl+C. Повтори установку на чистом профиле с тем же APK. В команде сервера замени каталог `server` на `other` из раздела 3, а файл журнала на `other.log`. Дождись `READY` в новом журнале. На Linux запусти `python3 -B "$api/launcher.py" --phase wrong-root --profile "$profile"`. На Windows выполни `uv run --project prototype --locked python -B "$api/launcher.py" --adb $adb --profile $profileName --phase wrong-root`. Ожидай ошибку сертификата и отсутствие строк `REPLY` в `other.log`. Чтобы вернуться к обычным упражнениям, останови второй сервер, проверь имя AVD и список приложений, замени урок на `$lesson/output/api.apk` и запусти исходный сервер. Для завершения перейди в раздел 5.
 
 Урок привязан к одному адресу `127.0.0.1:19545`, публичному эталону и одноразовым данным. В самом Global эти формы не включены. Отдельно проверяются [смена корня и системная политика](morphe-trust-lab.md).
 

@@ -53,8 +53,18 @@ class Layouts:
             for number, name in ids.items()
         }
 
-    def classify(self, direction, number, body):
-        """Return a structural result without retaining field values or packet bytes."""
+    def classify(self, direction, number, body, *, paths=None):
+        """Classify a message and optionally retain paths in stable non-login bodies.
+
+        Args:
+            direction: Client request or server response prefix.
+            number: Command identifier from the transport.
+            body: Protobuf bytes without framing.
+            paths: Optional set of triples containing direction, command and tag path.
+
+        Returns:
+            Wire classification without message contents.
+        """
         cls = self.types.get(number)
         if cls is None:
             return "unmapped"
@@ -71,10 +81,16 @@ class Layouts:
             if cls.FromString(encoded) != instance:
                 return "unstable"
             if body == encoded:
-                return "exact"
-            if self.report_order and only_field_order_changed(body, encoded):
-                return "field_order"
-            return "normalised"
+                result = "exact"
+            elif self.report_order and only_field_order_changed(body, encoded):
+                result = "field_order"
+            else:
+                return "normalised"
+            if paths is not None and number != 10002:
+                from protocol.examples import fingerprint
+
+                paths.update((direction, number, path) for path in fingerprint(instance))
+            return result
         except (DecodeError, UnicodeError, ValueError):
             return "decode_error"
 
@@ -174,6 +190,7 @@ def pytest_addoption(parser):
         "--global-schemas", type=Path, help="Override the installed numeric catalog with reviewed local schemas"
     )
     parser.addoption("--global-audit", type=Path, required=True)
+    parser.addoption("--global-fields", action="store_true", help="Include numeric field paths for stable messages")
     parser.addoption(
         "--global-report-order", action="store_true", help="Separate wire field order from other normalisations"
     )
@@ -187,6 +204,7 @@ def pytest_configure(config):
         config.getoption("--global-schemas"), report_order=config.getoption("--global-report-order")
     )
     config.global_counts = defaultdict(Counter)
+    config.global_fields = defaultdict(set) if config.getoption("--global-fields") else None
     config.global_passed = set()
     config.global_failed = set()
 
@@ -205,6 +223,8 @@ def observe_client(request):
 
     layouts = request.config.global_layouts
     counts = request.config.global_counts[request.node.nodeid]
+    fields = request.config.global_fields
+    paths = fields[request.node.nodeid] if fields is not None else None
     inbound = request.config.getoption("--global-inbound", default=False)
     if inbound:
         from protocol.inbound_cases import variation
@@ -222,8 +242,8 @@ def observe_client(request):
             message: Command number.
             body: Protobuf payload before framing.
         """
-        result = layouts.classify("CG", message, body)
         send(client, message, body)
+        result = layouts.classify("CG", message, body, paths=paths)
         counts["CG", message, result] += 1
         if inbound and message not in (1, 2, 10002) and result != "exact":
             counts[case, message, variation(message, body, result)] += 1
@@ -233,7 +253,7 @@ def observe_client(request):
         frame = receive(client)
         if frame is not None:
             number, body = frame
-            counts["GC", number, layouts.classify("GC", number, body)] += 1
+            counts["GC", number, layouts.classify("GC", number, body, paths=paths)] += 1
         return frame
 
     with patch.object(Client, "send", observed_send), patch.object(Client, "receive", observed_receive):
@@ -275,6 +295,12 @@ def pytest_sessionfinish(session, exitstatus):
     }
     if config.getoption("--global-inbound", default=False):
         output["request_variations"] = variations
+    if config.getoption("--global-fields", default=False):
+        paths = defaultdict(set)
+        for node in passed:
+            for direction, number, path in config.global_fields[node]:
+                paths[f"{direction}:{number}"].add(path)
+        output["field_paths"] = {key: sorted(tags) for key, tags in paths.items()}
     config.getoption("--global-audit").write_text(json.dumps(output, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 

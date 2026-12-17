@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from protocol.examples import PROFILES
+from protocol.examples import PROFILES, fingerprint
 from protocol.inbound_cases import INBOUND_CASES, expected_requests
 from protocol.outbound_cases import OUTBOUND_CASES
 from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
@@ -60,17 +60,6 @@ def pytest_collection_modifyitems(config, items):
         raise pytest.UsageError(f"Missing profile sources: {sorted(missing)}")
     config.hook.pytest_deselected(items=others)
     items[:] = selected
-
-
-def fingerprint(message):
-    """Compare field paths without retaining identifiers, text or repeated values."""
-    paths = set()
-    for field, value in message.ListFields():
-        paths.add((field.number,))
-        if field.message_type is not None:
-            for child in value if field.is_repeated else (value,):
-                paths.update((field.number, *path) for path in fingerprint(child))
-    return paths
 
 
 def observe_state(monkeypatch, pending):

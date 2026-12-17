@@ -18,3 +18,21 @@ def example_body(number, name):
         Payload bytes without a transport envelope.
     """
     return bytes.fromhex(" ".join(PACKETS[str(number)]["cases"][name]["body_hex"]))
+
+
+def fingerprint(message):
+    """Collect numeric field paths without retaining identifiers, text or repeated values.
+
+    Args:
+        message: Decoded local message, possibly containing nested records.
+
+    Returns:
+        One tuple per present path, from the top-level field to each child.
+    """
+    paths = set()
+    for field, value in message.ListFields():
+        paths.add((field.number,))
+        if field.message_type is not None:
+            for child in value if field.is_repeated else (value,):
+                paths.update((field.number, *path) for path in fingerprint(child))
+    return paths

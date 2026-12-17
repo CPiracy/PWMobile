@@ -86,3 +86,56 @@ def test_synthetic_cases_use_the_installed_numeric_catalog():
         12766,
         12878,
     ]
+
+
+def test_field_report_uses_tag_paths_not_values():
+    """Include explicit zero, repeated fields and nested tags only for matching payloads."""
+    layouts = Layouts(report_order=True)
+    paths = set()
+    nested = layouts.types[12507](f1={"f11": 85254}, f3=0)
+    assert layouts.classify("GC", 12507, nested.SerializeToString(), paths=paths) == "exact"
+    assert layouts.classify("CG", 12933, b"\x10\x02\x08\x01\x10\x03", paths=paths) == "field_order"
+    assert paths == {
+        ("GC", 12507, (1,)),
+        ("GC", 12507, (1, 11)),
+        ("GC", 12507, (3,)),
+        ("CG", 12933, (1,)),
+        ("CG", 12933, (2,)),
+    }
+
+
+def test_field_report_skips_login_and_unstable_bodies():
+    """Exclude login, malformed bytes, extensions and normalized requests."""
+    layouts = Layouts(report_order=True)
+    paths = set()
+    login = layouts.types[10002](f6="fixture")
+    assert layouts.classify("CG", 10002, login.SerializeToString(), paths=paths) == "exact"
+    assert layouts.classify("CG", 12933, b"\x08", paths=paths) == "decode_error"
+    assert layouts.classify("CG", 12933, b"\x08\x01\x18\x01", paths=paths) == "unknown_fields"
+    assert layouts.classify("CG", 12933, b"\x08\x01\x08\x02", paths=paths) == "normalised"
+    assert not paths
+
+
+def test_field_report_combines_only_passed_cases(tmp_path):
+    """Report each numeric path once, with no case names or refused results.
+
+    Args:
+        tmp_path: Temporary report directory.
+    """
+    output = tmp_path / "report.json"
+    options = {"--global-audit": output, "--global-fields": True}
+    config = SimpleNamespace(
+        global_passed={"first", "second", "failed"},
+        global_failed={"failed"},
+        global_counts={name: {("GC", 12507, "exact"): 1} for name in ("first", "second", "failed")},
+        global_fields={
+            "first": {("GC", 12507, (1,)), ("GC", 12507, (1, 11))},
+            "second": {("GC", 12507, (1,)), ("GC", 12507, (3,))},
+            "failed": {("GC", 12507, (4,))},
+        },
+        getoption=lambda name, default=None: options.get(name, default),
+    )
+    write_summary(SimpleNamespace(config=config), 1)
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["field_paths"] == {"GC:12507": [[1], [1, 11], [3]]}
+    assert report["passed"] == 2 and report["excluded"] == 1

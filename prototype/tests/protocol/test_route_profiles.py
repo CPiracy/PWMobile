@@ -4,12 +4,11 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from protocol.examples import PROFILES, example_body
+from protocol.examples import PROFILES, example_body, fingerprint
 from protocol.inbound_cases import INBOUND_CASES, expected_requests, validate_requests, variation
 from protocol.observe_global import Layouts, only_field_order_changed
 from protocol.outbound_cases import OUTBOUND_CASES
 from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
-from protocol.verify_profiles import fingerprint
 
 from pwm.game import global_auction as auction
 from pwm.game import global_common_limit_shop as limits

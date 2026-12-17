@@ -53,6 +53,11 @@ def test_match_rechecks_each_candidate_and_releases_readers(monkeypatch):
 
     @contextmanager
     def transaction():
+        """Require independent, non-overlapping reads of the two parties.
+
+        Yields:
+            A marker identifying the current reader until its context exits.
+        """
         assert not readers
         database = object()
         readers.append(database)
@@ -62,11 +67,33 @@ def test_match_rechecks_each_candidate_and_releases_readers(monkeypatch):
             readers.pop()
 
     def snapshot(database, leader, peers, room):
+        """Record which reader checked each leader before admission.
+
+        Args:
+            database: Marker for the only active reader.
+            leader: First role ID in the candidate party.
+            peers: Connected players supplied by the matcher.
+            room: Lobby shared by the candidates.
+
+        Returns:
+            A three-member party for the requested leader.
+        """
         assert readers == [database]
         calls.append((database, leader))
         return PartyEntry(leader, 0, tuple((key, str(key)) for key in range(leader, leader + 3)), room)
 
     def admit(server, peers, first, second):
+        """Check that both readers have closed before accepting a match.
+
+        Args:
+            server: Test server coordinating the queue.
+            peers: Connected players available for admission.
+            first: First candidate party.
+            second: Opposing candidate party.
+
+        Returns:
+            True after recording both lists of role IDs.
+        """
         assert not readers
         calls.append((None, (first.role_ids, second.role_ids)))
         return True

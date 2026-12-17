@@ -14,6 +14,15 @@ from pwm.game.global_shop import SILVER_COIN, WALLET_SCHEMA, save_wallet_balance
 
 @pytest.mark.parametrize("session", [False, True])
 def test_gift_rollback_preserves_outer_transaction(tmp_path, session):
+    """Reject a two-item gift when only one bag slot is available.
+
+    The failed grant must leave the bag empty and the gift available
+    without undoing the earlier wallet update.
+
+    Args:
+        tmp_path: Directory for the shared rewards database.
+        session: Use the world session instead of a standalone SQLite connection.
+    """
     path = tmp_path / "rewards.db"
     engine = Accounts(path).engine
     bag = BagProfile(1, {12: BagItem(1, True), 13: BagItem(1, True)})

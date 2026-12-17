@@ -8,6 +8,11 @@ from pwm.db.query import run_ddl
 
 
 def test_floor_progress_is_transactional():
+    """Check floor access, admission quotas and maze progress.
+
+    After a phase advance, maze exit and new floor selection, rollback
+    must restore phase one and the previously explored floor.
+    """
     with Session(create_engine("sqlite://")) as db:
         for schema in floors.ABYSSAL_SCHEMA, floors.HEAVENFALL_SCHEMA, floors.MAZE_PHASE_SCHEMA:
             run_ddl(db, schema)

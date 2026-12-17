@@ -145,7 +145,18 @@ class QuickDepotTest(unittest.TestCase):
         self.assertIn(1, load_bag(self.database, 1))
 
     def test_native_dispatch_saves_flags_and_requires_depot_access_before_publishing_moves(self):
+        """Verify depot preferences and publish only successful nearby transfers.
+
+        A distant request and a malformed request leave the depot empty.
+        A valid request near the NPC publishes both bag and depot changes.
+        """
+
         def connect():
+            """Open the handler's view of the existing depot database.
+
+            Returns:
+                A SQLite connection with named rows.
+            """
             database = sqlite3.connect(self.path)
             database.row_factory = sqlite3.Row
             return database

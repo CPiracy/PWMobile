@@ -32,12 +32,27 @@ def test_overbid_and_settle_notify_only_after_commit(tmp_path):
     published = []
 
     def publish(account_id, role_id, changes):
+        """Read the committed price and winning stack from another transaction.
+
+        Args:
+            account_id: Account to notify after settlement.
+            role_id: Winner whose bag must contain the delivery.
+            changes: Bag slots announced to the winner.
+        """
         with transaction(engine) as db:
             assert db.get(BidDelivery, lot).price == 40
             assert load_bag(db, role_id) == changes
         published.append((account_id, role_id))
 
     def settle():
+        """Retry settlement of the same expired lot at a fixed time.
+
+        Returns:
+            Whether this attempt closed the lot.
+
+        Raises:
+            sqlite3.IntegrityError: The trigger rejected the delivery update.
+        """
         return bids.close_bid_lot(engine, lot, lambda: 200, initial=60, bag=bag, viewer_id=2, publish_delivery=publish)
 
     with transaction(engine, write=True) as db:

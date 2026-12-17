@@ -8,6 +8,11 @@ from pwm.db.query import run_ddl
 
 
 def test_competing_plots_and_rollback():
+    """Check plot ownership and undo only the second settlement.
+
+    The first resident keeps the occupied plot. Rolling back a different
+    resident's move returns the settlement count from two to one.
+    """
     with Session(create_engine("sqlite://")) as db:
         run_ddl(db, "CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY, profession INTEGER, sex INTEGER)")
         run_ddl(db, "INSERT INTO global_roles VALUES(41,7,1),(42,5,0)")

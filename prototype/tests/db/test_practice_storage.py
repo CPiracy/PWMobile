@@ -11,6 +11,11 @@ from pwm.db.query import run_ddl
 
 
 def test_upgraded_rank_and_spent_chance_roll_back_together():
+    """Restore rank one and full charge after a conflicting upgrade.
+
+    The first upgrade marks the stage complete. Rolling back the repeated
+    rank update must also remove that completion.
+    """
     with Session(create_engine("sqlite://")) as database:
         run_ddl(
             database,

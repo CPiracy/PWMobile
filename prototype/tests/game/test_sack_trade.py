@@ -138,6 +138,11 @@ class SackTradeTest(unittest.TestCase):
             self.assertCountEqual(load_bag(self.db, 1).values(), [self.charm, self.bound])
 
     def test_existing_lot_history_keeps_receipts_and_sequences_during_upgrade(self):
+        """Preserve auction and market history while allowing repeat listings.
+
+        Rollback restores the original unique constraint. Reapplying the
+        upgrade twice must keep all receipts and allocate the next unused lot ID.
+        """
         db = self.db
         tables = ("global_auction_lots", "lab_auction_sales", "global_market_lots", "global_market_deals")
         with db:
@@ -155,6 +160,11 @@ class SackTradeTest(unittest.TestCase):
             db.execute("UPDATE sqlite_sequence SET seq = 99 WHERE name IN (?, ?, ?)", (tables[0], tables[2], tables[3]))
 
         def history():
+            """Capture both sets of listings and their completed sales.
+
+            Returns:
+                Rows grouped in the same table order before and after each upgrade.
+            """
             return [[tuple(row) for row in db.execute(f"SELECT * FROM {table}")] for table in tables]
 
         before = history()

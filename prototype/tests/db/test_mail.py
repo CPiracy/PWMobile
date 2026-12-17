@@ -17,6 +17,17 @@ def test_transfer_is_repeatable_even_after_claim_and_deletion(tmp_path):
     body = {"recipient_id": 2, "message": "Refund", "request_id": "r2", "silver": 6}
 
     def send(db):
+        """Submit the same six-silver attachment on each attempt.
+
+        Args:
+            db: Transaction holding the sender's wallet and recipient's mailbox.
+
+        Returns:
+            The transfer result, including the receipt and recipient account.
+
+        Raises:
+            sqlite3.IntegrityError: The trigger blocked the outgoing mail record.
+        """
         return send_player_attachment(db, "a", 1, None, body, 110, starting_silver=10)
 
     with transaction(engine, write=True) as db:

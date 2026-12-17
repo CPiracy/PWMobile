@@ -29,6 +29,16 @@ def test_buyback_preserves_the_stack_but_never_refunds_the_quota(tmp_path):
     shop = Shop(3, 10, 4, 1, {SILVER_COIN: 10}, {3: offers}, {310: (SILVER_COIN, 1)}, True)
 
     def buy(db, role, index):
+        """Buy one unit using a shared account and a fixed quota day.
+
+        Args:
+            db: Transaction for the debit, delivery and quota updates.
+            role: Character on the shared account.
+            index: Offer with either an account or a character limit.
+
+        Returns:
+            The purchase result or None when the selected quota is exhausted.
+        """
         return shop.buy(
             db, {"id": role, "level": 1, "profession": 1}, bag, 3, index, 1, account_id="shared", clock=lambda: 100000
         )

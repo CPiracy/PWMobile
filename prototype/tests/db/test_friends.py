@@ -19,6 +19,11 @@ def test_friend_message_rollback(tmp_path, mapped):
                 setup.add(Character(id=key, name=name, name_key=name.lower(), account_id=name))
 
         def connection():
+            """Open a fresh reader for the selected storage interface.
+
+            Returns:
+                A context manager for the ORM session or standalone SQLite connection.
+            """
             return Session(world.account_store.engine) if mapped else closing(world.connect())
 
         with connection() as database:

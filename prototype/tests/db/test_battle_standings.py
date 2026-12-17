@@ -39,6 +39,11 @@ def test_optional_rankings(offline):
 
 
 def test_replay_rank_and_rollback():
+    """Verify replay and ranking before rejecting a missing guild assignment.
+
+    The first two results survive a failed third settlement. Rolling back
+    the failed assignment must remove its army result as well.
+    """
     engine = create_engine("sqlite://")
     scene = SimpleNamespace(class_id=147, instance=3)
     first, second = SimpleNamespace(id=1), SimpleNamespace(id=2)

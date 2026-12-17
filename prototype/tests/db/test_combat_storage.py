@@ -13,6 +13,11 @@ from pwm.game.global_combat import apply_attack, attack_is_ready, load_target_he
 
 
 def test_private_impacts_and_group_cooldown_rollback_together():
+    """Check that a rejected hit consumes neither health nor cooldown.
+
+    The first attack leaves 60 health. Retrying at the same instant after
+    rollback must deal both hits and leave 20 health.
+    """
     scene = SimpleNamespace(class_id=16, instance=4)
     npc = SimpleNamespace(server_id=17)
     effect = SimpleNamespace(cooldown_ms=100, cooldown_id=5, cooldown_by_id=False, hits=2, damage=20)

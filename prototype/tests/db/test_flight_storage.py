@@ -11,6 +11,11 @@ from pwm.db.query import run_ddl
 
 
 def test_flight_receipt_and_failed_landing():
+    """Verify one-time unlocks and restore the active flight on rollback.
+
+    A second landing fails after the first removes the active flight.
+    Rolling back both attempts restores the committed flight and appearance.
+    """
     with Session(create_engine("sqlite://")) as db:
         for schema in flight.FLIGHT_SCHEMA, flight.FLIGHT_TUTORIAL_SCHEMA, flight.FLIGHT_WARDROBE_SCHEMA:
             run_ddl(db, schema)

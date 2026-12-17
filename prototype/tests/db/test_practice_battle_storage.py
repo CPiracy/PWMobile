@@ -15,6 +15,11 @@ from pwm.game.global_game import CUJU_SCENE, GlobalGameServer
 
 
 def test_observer_migration_and_rejected_reward_restore_match():
+    """Upgrade a legacy entry and roll back a win without a reward receipt.
+
+    The saved match starts with 31 health. Rejection of the receipt must
+    restore that health and leave neither a winner nor a paid reward.
+    """
     match = (147, 2, 900)
     with Session(create_engine("sqlite://")) as database:
         run_ddl(
@@ -65,6 +70,7 @@ def test_observer_migration_and_rejected_reward_restore_match():
 
 
 def test_restore_match_scene_accepts_two_column_cuju_entry():
+    """Resume the recorded Cuju round and use its lobby when the round changes."""
     with Session(create_engine("sqlite://")) as database:
         run_ddl(database, rounds.CUJU_ENTRY_SCHEMA)
         rounds.save_cuju_entry(database, 17, 26, 11)

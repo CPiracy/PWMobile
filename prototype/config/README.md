@@ -46,6 +46,9 @@ cdn_port = 8080
 allow_registration = false
 ```
 
+For the [client HTTPS listener](client.md), add a `[server.client]` block.
+Keep actual credentials and authenticator seeds out of these documents.
+
 ### game.toml
 
 World time determines the day boundary. Weekdays use 1 for Monday through

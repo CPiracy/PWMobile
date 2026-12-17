@@ -55,6 +55,13 @@ profiles and arguments together.
 
 Each listener uses a separate loopback port. Use `0` to let the OS choose a free port.
 
+## Client sign-in
+
+Add the [client HTTPS settings](config/client.md) to use the dedicated
+`/server`, `/session` and device ticket routes with registered local test
+accounts. This mode requires TLS. Leave the client block out for the
+diagnostic API used in the quick start.
+
 ## Optional services
 
 To serve `./cdn/version.txt` at [localhost:8080/version.txt](http://localhost:8080/version.txt),

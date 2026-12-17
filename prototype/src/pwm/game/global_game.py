@@ -13411,12 +13411,11 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 global_fate_presets.create_upgrade_schema(database)
             if self.card_formation is not None:
-                global_card_formation.initialize(database)
-                if (
-                    self.card_formation.upgrade_material_id is not None
-                    or self.card_formation.rank_material_guid is not None
-                ):
-                    database.execute(global_card_formation.RANK_SCHEMA)
+                global_card_formation.initialize(
+                    database,
+                    ranks=self.card_formation.upgrade_material_id is not None
+                    or self.card_formation.rank_material_guid is not None,
+                )
 
     def publish_cuju_score(self, round_id):
         """Refresh authorized scene entries after the local ball action commits."""
@@ -17612,18 +17611,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise RuleError("card_upgrade_material_unavailable", 409)
                 formation.save_rank(database)
                 rank = 1
-            active_idx = formation.active_index(database)
-            slot = (
-                None
-                if active_idx < 0
-                else database.execute(
-                    """
-                SELECT slot FROM global_card_formation_slot
-                WHERE character_id = ? AND array_idx = ? AND card_guid = ?
-            """,
-                    (role_id, active_idx, formation.guid),
-                ).fetchone()
-            )
+            slot = formation.equipped_slot(database)
         if changed_slots and (handler := self.active_handler(account, role_id)):
             with suppress(OSError):
                 handler.publish_bag_slots(changed_slots, recipient_id=role_id)
@@ -17631,7 +17619,7 @@ class GlobalGameServer(ThreadingTCPServer):
             "guid": formation.guid,
             "card_id": formation.card_id,
             "rank": rank,
-            "equipped_slot": slot[0] if slot else None,
+            "equipped_slot": slot,
         }
 
     def inventory_snapshot(self, account_id, role_id, restore):

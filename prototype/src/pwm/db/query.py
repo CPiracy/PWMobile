@@ -28,13 +28,20 @@ def create_index(index):
     return str(CreateIndex(index, if_not_exists=True).compile(dialect=_DIALECT))
 
 
-_SCHEMA = table("sqlite_schema", column("type"), column("name"))
+_SCHEMA = table("sqlite_schema", column("type"), column("name"), column("sql"))
 _TABLES = select(_SCHEMA.c.name).where(_SCHEMA.c.type == "table")
 
 
 def table_names(database):
     """List installed features from the current transaction's SQLite catalog."""
     return {name for (name,) in execute(database, _TABLES)}
+
+
+def table_sql(database, name):
+    """Read the stored table definition when an older constraint may need rebuilding."""
+    query = select(_SCHEMA.c.sql).where(_SCHEMA.c.type == "table", _SCHEMA.c.name == name)
+    row = execute(database, query).fetchone()
+    return row[0] if row is not None else None
 
 
 def table_columns(database, name):

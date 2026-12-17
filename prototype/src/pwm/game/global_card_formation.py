@@ -1,8 +1,12 @@
 """Maintain prepared cards across configured local formations."""
 
-import sqlite3
 from dataclasses import dataclass
 
+from pwm.db import cards as store
+from pwm.db.cards import ACTIVE_SCHEMA as ACTIVE_SCHEMA
+from pwm.db.cards import RANK_SCHEMA as RANK_SCHEMA
+from pwm.db.cards import SCHEMA as SCHEMA
+from pwm.db.cards import initialize as initialize
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.catalog import command_type
@@ -23,79 +27,6 @@ BATTLEARRAY = 6
 RUNE_CAPACITY = 200
 ORDINARY_SLOT_COUNT = 5
 SLOT_COUNT = 6
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_card_formation_slot (
-        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        array_idx INTEGER NOT NULL CHECK (array_idx IN (0, 1)),
-        card_guid INTEGER NOT NULL,
-        slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 4),
-        PRIMARY KEY (character_id, array_idx, card_guid),
-        UNIQUE (character_id, array_idx, slot)
-    )
-"""
-RANK_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_card_formation_rank (
-        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        card_guid INTEGER NOT NULL,
-        rank INTEGER NOT NULL CHECK (rank = 1),
-        PRIMARY KEY (character_id, card_guid)
-    )
-"""
-ACTIVE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_card_formation_active (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        active_idx INTEGER NOT NULL CHECK (active_idx IN (-1, 0, 1))
-    )
-"""
-
-
-def initialize(database):
-    """Create card state tables and migrate both older single-card schemas.
-
-    Args:
-        database: Open SQLite connection inside the server startup transaction.
-
-    Returns:
-        None.
-
-    Raises:
-        sqlite3.Error: A schema migration or table creation fails.
-    """
-    database.execute("""
-        CREATE TABLE IF NOT EXISTS global_exp_runes (
-            character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
-            card_id INTEGER NOT NULL CHECK (card_id BETWEEN 3001 AND 3006),
-            quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
-            PRIMARY KEY (character_id, card_id)
-        )
-    """)
-    slot_columns = {row[1]: row[5] for row in database.execute("PRAGMA table_info(global_card_formation_slot)")}
-    if slot_columns and not slot_columns.get("card_guid"):
-        database.execute("ALTER TABLE global_card_formation_slot RENAME TO global_card_formation_slot_legacy")
-        database.execute(SCHEMA)
-        array_index = "array_idx" if "array_idx" in slot_columns else "0"
-        database.execute(f"""
-            INSERT INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
-            SELECT character_id, {array_index}, card_guid, slot FROM global_card_formation_slot_legacy
-        """)
-        database.execute("DROP TABLE global_card_formation_slot_legacy")
-    else:
-        database.execute(SCHEMA)
-
-    active_sql = database.execute(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'global_card_formation_active'"
-    ).fetchone()
-    normalized_sql = "".join(active_sql[0].lower().split()) if active_sql else ""
-    if active_sql and "active_idxin(-1,0,1)" not in normalized_sql:
-        database.execute("ALTER TABLE global_card_formation_active RENAME TO global_card_formation_active_legacy")
-        database.execute(ACTIVE_SCHEMA)
-        database.execute("""
-            INSERT INTO global_card_formation_active (character_id, active_idx)
-            SELECT character_id, active_idx FROM global_card_formation_active_legacy
-        """)
-        database.execute("DROP TABLE global_card_formation_active_legacy")
-    else:
-        database.execute(ACTIVE_SCHEMA)
 
 
 @dataclass(frozen=True)
@@ -263,23 +194,12 @@ class CardFormation:
         """Credit one EXP template in the owner's open inventory transaction."""
         if role_id != self.role_id or not self.available(database):
             return False
-        templates = {
-            row[0]
-            for row in database.execute("SELECT card_id FROM global_exp_runes WHERE character_id = ?", (role_id,))
-        }
+        templates = {template for template, _ in store.runes(database, role_id)}
         if card_id not in templates:
             duplicate = self.rank_material_guid is not None and not self.card_rank(database)
             if 1 + len(self.additional_cards) + duplicate + len(templates) >= RUNE_CAPACITY:
                 return False
-        saved = database.execute(
-            """
-            INSERT INTO global_exp_runes (character_id, card_id, quantity) VALUES (?, ?, ?)
-            ON CONFLICT (character_id, card_id) DO UPDATE SET quantity = quantity + excluded.quantity
-        """,
-            (role_id, card_id, count),
-        )
-        if saved.rowcount != 1:
-            raise sqlite3.IntegrityError("EXP rune grant was skipped")
+        store.grant(database, role_id, card_id, count)
         return True
 
     def requested_change(self, values):
@@ -343,14 +263,7 @@ class CardFormation:
 
     def save_rank(self, database):
         """Save the first rank in the caller's write transaction."""
-        saved = database.execute(
-            """
-            INSERT INTO global_card_formation_rank (character_id, card_guid, rank) VALUES (?, ?, 1)
-        """,
-            (self.role_id, self.guid),
-        )
-        if saved.rowcount != 1:
-            raise sqlite3.IntegrityError("Could not save the card rank")
+        store.save_rank(database, self.role_id, self.guid)
 
     def active_index(self, database):
         """Resolve the stored active array within the configured profile.
@@ -361,12 +274,19 @@ class CardFormation:
         Returns:
             The saved index when configured, zero for an unavailable saved index, or -1 when closed.
         """
-        row = database.execute(
-            "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?",
-            (self.role_id,),
-        ).fetchone()
-        active_idx = row[0] if row is not None else 0
+        active_idx = store.active_index(database, self.role_id)
         return active_idx if active_idx == -1 or active_idx in range(self.array_count) else 0
+
+    def equipped_slot(self, database):
+        """Read the primary card's slot in the active array, if any."""
+        active = self.active_index(database)
+        if active < 0:
+            return None
+        return self.placements(database, active).get(self.guid)
+
+    def placements(self, database, active):
+        """Read the small active formation by card identifier."""
+        return {guid: slot for _, slot, guid in store.placements(database, self.role_id, array=active)}
 
     def critical_bonus(self, database):
         """Compute the configured bonus from earned cards in valid active positions.
@@ -382,14 +302,7 @@ class CardFormation:
         active = self.active_index(database)
         if active < 0:
             return 0
-        placed = dict(
-            database.execute(
-                """
-            SELECT card_guid, slot FROM global_card_formation_slot WHERE character_id = ? AND array_idx = ?
-        """,
-                (self.role_id, active),
-            )
-        )
+        placed = self.placements(database, active)
         equipped = {
             card.card_id for card in (self.primary, *self.additional_cards) if placed.get(card.guid) in card.slots
         }
@@ -405,13 +318,7 @@ class CardFormation:
         """
         if self.upgrade_material_id is None and self.rank_material_guid is None:
             return 1
-        row = database.execute(
-            """
-            SELECT rank FROM global_card_formation_rank WHERE character_id = ? AND card_guid = ?
-        """,
-            (self.role_id, self.guid),
-        ).fetchone()
-        return row[0] if row is not None else 0
+        return store.rank(database, self.role_id, self.guid)
 
     def snapshot(self, database, *, change=None, active_change=None, rank_up=False):
         """Encode the formation after applying a requested change in the caller's transaction.
@@ -447,16 +354,8 @@ class CardFormation:
             if operation == CLOSE_ARRAY and active_idx != array_idx:
                 return None
             next_active_idx = array_idx if operation == OPEN_ARRAY else -1
-            if next_active_idx != active_idx:
-                saved = database.execute(
-                    """
-                    INSERT INTO global_card_formation_active (character_id, active_idx) VALUES (?, ?)
-                    ON CONFLICT (character_id) DO UPDATE SET active_idx = excluded.active_idx
-                """,
-                    (self.role_id, next_active_idx),
-                )
-                if saved.rowcount != 1:
-                    return None
+            if next_active_idx != active_idx and not store.activate(database, self.role_id, next_active_idx):
+                return None
             active_idx = next_active_idx
             sync_type = BATTLEARRAY
         prepared = (self.primary, *self.additional_cards)
@@ -464,40 +363,17 @@ class CardFormation:
         if change is not None:
             operation, guid, array_idx, slot = change
             if operation == EQUIP:
-                occupant = database.execute(
-                    """
-                    SELECT card_guid FROM global_card_formation_slot
-                    WHERE character_id = ? AND array_idx = ? AND slot = ?
-                """,
-                    (self.role_id, array_idx, slot),
-                ).fetchone()
-                if occupant and occupant[0] != guid and slot in allowed.get(occupant[0], ()):
+                occupant = store.occupant(database, self.role_id, array_idx, slot)
+                if occupant is not None and occupant != guid and slot in allowed.get(occupant, ()):
                     return None
-                saved = database.execute(
-                    """
-                    INSERT OR REPLACE INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
-                    VALUES (?, ?, ?, ?)
-                """,
-                    (self.role_id, array_idx, guid, slot),
-                )
+                saved = store.equip(database, self.role_id, array_idx, guid, slot)
                 sync_type = EQUIPPED
             else:
-                saved = database.execute(
-                    """
-                    DELETE FROM global_card_formation_slot
-                    WHERE character_id = ? AND array_idx = ? AND card_guid = ? AND slot = ?
-                """,
-                    (self.role_id, array_idx, guid, slot),
-                )
+                saved = store.remove(database, self.role_id, array_idx, guid, slot)
                 sync_type = UNEQUIPPED
-            if saved.rowcount != 1:
+            if not saved:
                 return None
-        rows = database.execute(
-            """
-            SELECT array_idx, slot, card_guid FROM global_card_formation_slot WHERE character_id = ?
-        """,
-            (self.role_id,),
-        )
+        rows = store.placements(database, self.role_id)
         equipped = {(idx, slot): guid for idx, slot, guid in rows if slot in allowed.get(guid, ())}
         snapshot = command_type(SYNC_CARD)(f3=active_idx, f4=0, f5=sync_type)
         for idx in range(self.array_count):
@@ -507,12 +383,6 @@ class CardFormation:
             records.append((self.rank_material_guid, self.card_id, 0))
         for guid, template, level in records:
             snapshot.f1.add(f1=guid, f2=template, f3=level, f4=1, f6=1)
-        stacks = database.execute(
-            """
-            SELECT card_id, quantity FROM global_exp_runes WHERE character_id = ? ORDER BY card_id
-        """,
-            (self.role_id,),
-        )
-        for card_id, quantity in stacks:
+        for card_id, quantity in store.runes(database, self.role_id):
             snapshot.f1.add(f1=(1 << 63) | card_id, f2=card_id, f3=0, f4=1, f6=quantity)
         return snapshot.SerializeToString()

@@ -244,7 +244,7 @@ python3 -B "$api/approval.py" --profile "$profile" --ca "$lesson/server/ca.pem" 
 
 #### ADB и Python в Windows после сборки в Pengwin
 
-Открой два терминала PowerShell 7 из корня копии проекта на Windows. В каждом выполни этот блок. Укажи путь из `wslpath` без кавычек, например `\\wsl.localhost\Pengwin\tmp\tmp.example`. Если `adb.exe` отсутствует в PATH, присвой `$adb` полный путь к нему из Windows SDK.
+Открой два терминала PowerShell 7 из корня копии проекта на Windows. Для APK, сервера и проверки кнопок используй одну ревизию исходников. В каждом выполни этот блок. Укажи путь из `wslpath` без кавычек, например `\\wsl.localhost\Pengwin\tmp\tmp.example`. Если `adb.exe` отсутствует в PATH, присвой `$adb` полный путь к нему из Windows SDK.
 
 ```powershell
 $lesson = Read-Host 'Каталог стенда из Pengwin'
@@ -265,10 +265,14 @@ $log = Join-Path $lesson 'first.log'
 if ($LASTEXITCODE) { throw 'Uninstall failed' }
 & $adb -P 5193 -s $serial install "$lesson\first\api.apk"
 if ($LASTEXITCODE) { throw 'Install failed' }
-uv run --project prototype --locked python -B -u "$api/serve.py" --folder "$lesson\server" --mode totp --roster > $log
+if (Test-Path -LiteralPath $log) { throw 'Choose a new log path in both terminals' }
+uv run --project prototype --locked python -B -u "$api/serve.py" --folder "$lesson\server" --mode totp --roster | ForEach-Object {
+    Add-Content -LiteralPath $log -Value $_ -Encoding utf8
+    $_
+}
 ```
 
-Во втором терминале дождись строки `READY totp` в журнале. Повтори первую команду, если журнал ещё пуст. Затем запусти проверку.
+PowerShell может задержать запись при перенаправлении через `>`. В этом опыте `Add-Content` сохраняет каждую строку сразу. Во втором терминале дождись строки `READY totp` в журнале. Повтори первую команду, если журнал ещё пуст. Затем запусти проверку.
 
 ```powershell
 Get-Content -LiteralPath $log -Encoding utf8 -Tail 3
@@ -288,7 +292,7 @@ uv run --project prototype --locked python -B "$api/approval.py" --adb $adb --pr
 | [LessonApi](../experiments/morphe/api/LessonApi.java) | После имени идёт запрос входа, затем код. «Играть» выдаёт один билет, в списке видны две учебные роли |
 | Повторный запуск | Имя и продление получены без повторного кода. Выход удаляет сохранённый вход. При следующем открытии появляется форма входа на том же сервере |
 
-Для отрицательной пробы останови сервер через Ctrl+C. Повтори установку на чистом профиле с тем же APK. В команде сервера замени каталог `server` на `other` из раздела 3, а файл журнала на `other.log`. Дождись `READY` в новом журнале. На Linux запусти `python3 -B "$api/launcher.py" --phase wrong-root --profile "$profile"`. На Windows выполни `uv run --project prototype --locked python -B "$api/launcher.py" --adb $adb --profile $profileName --phase wrong-root`. Ожидай ошибку сертификата и отсутствие строк `REPLY` в `other.log`. Чтобы вернуться к обычным упражнениям, останови второй сервер, проверь имя AVD и список приложений, замени урок на `$lesson/output/api.apk` и запусти исходный сервер. Для завершения перейди в раздел 5.
+Для отрицательной пробы останови сервер через Ctrl+C. Повтори установку на чистом профиле с тем же APK. В команде сервера замени каталог `server` на `other` из раздела 3, а файл журнала на `other.log`. Дождись `READY` в новом журнале. На Linux запусти `python3 -B "$api/launcher.py" --phase wrong-root --profile "$profile"`. На Windows выполни `uv run --project prototype --locked python -B "$api/launcher.py" --adb $adb --profile $profileName --phase wrong-root`. Ожидай ошибку сертификата и отсутствие строк `REPLY` в `other.log`. Чтобы вернуться к обычным упражнениям, останови второй сервер, проверь имя AVD и список приложений, удали `lab.pwm.practice` и установи `$lesson/output/api.apk` предыдущими командами. Этот APK подписан другим учебным ключом. Затем запусти исходный сервер. Для завершения перейди в раздел 5.
 
 Урок привязан к одному адресу `127.0.0.1:19545`, публичному эталону и одноразовым данным. В самом Global эти формы не включены. Отдельно проверяются [смена корня и системная политика](morphe-trust-lab.md).
 
@@ -303,17 +307,40 @@ uv run --project prototype --locked python -B "$api/approval.py" --adb $adb --pr
 
 Сервер с другим корнем не получил HTTP-запросов. В обеих сборках пакет, подпись, разрешения, политика сети и код прошли проверки сборщика. Приложение использует фиксированный учебный код. После перезапуска оно продлевает вход по сохранённому разрешению.
 
+В проверке от 17 декабря использовали APK из Pengwin и PowerShell 7.7 на Windows. На чистом профиле `PwmApi278A` с Android 14 получили восемь ответов, включая одно продление. На повторном открытии после выхода драйвер снова нашёл имя и адрес. При запуске того же APK с другим корнем журнал не содержал ответов HTTP. Затем проверили возврат к обычной сборке и удаление приложения.
+
 ## 5. Заверши опыт
 
-Останови сервер. Сверь имя AVD, убедись, что список `reverse --list` пуст. Удали учебное приложение, закрой только свой AVD и выделенный ADB. Удали одноразовый профиль и проверенный временный каталог урока вместе с ключом узла, сертификатами, базой и APK.
+Останови сервер. Сверь имя AVD, убедись, что список `reverse --list` пуст. Удали учебное приложение, закрой только свой AVD и выделенный ADB. Если выполняешь следующий опыт на том же профиле, сначала дочитай его требования к установке.
+
+Для Linux с отдельным ADB выполни команды по одной. Перед удалением проверь, что у этого ADB только одно нужное устройство.
 
 ```bash
+adb -P 5193 devices
 adb -P 5193 -s "$SERIAL" emu avd name
 adb -P 5193 -s "$SERIAL" reverse --list
 adb -P 5193 -s "$SERIAL" uninstall lab.pwm.practice
 adb -P 5193 -s "$SERIAL" emu kill
 adb -P 5193 kill-server
 ```
+
+В PowerShell используй переменные своего профиля из раздела 4.
+
+```powershell
+$devices = @(& $adb -P 5193 devices | Select-Object -Skip 1 | Where-Object { $_.Trim() })
+if ($LASTEXITCODE -or $devices.Count -ne 1 -or $devices[0].Split()[0] -ne $serial) { throw 'Check devices' }
+$name = & $adb -P 5193 -s $serial emu avd name | Select-Object -First 1
+if ($LASTEXITCODE -or $name -ne $profileName) { throw 'Check profile' }
+$routes = & $adb -P 5193 -s $serial reverse --list
+if ($LASTEXITCODE -or $routes) { throw 'Check reverse ports' }
+& $adb -P 5193 -s $serial uninstall lab.pwm.practice
+if ($LASTEXITCODE) { throw 'Uninstall failed' }
+& $adb -P 5193 -s $serial emu kill
+if ($LASTEXITCODE) { throw 'Check emulator' }
+& $adb -P 5193 kill-server
+```
+
+После закрытия эмулятора удали одноразовый профиль и проверенный временный каталог урока вместе с ключом узла, сертификатами, базой и APK.
 
 ## Контроль версии 2dccaedd от 17 декабря 2026 года
 

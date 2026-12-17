@@ -1,10 +1,12 @@
 """Persist letters and durable player-transfer receipts in the same transaction."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, func, insert, or_, select, update
+from sqlalchemy import CheckConstraint, ForeignKey, Index, and_, func, insert, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_index, create_table, execute
+from pwm.db.listings import Listing, Sale
+from pwm.db.market import DealRecord, LotRecord, MarketRecord
+from pwm.db.query import change_one, create_index, create_table, execute, run_ddl, table_columns, table_names
 from pwm.db.roles import Role
 
 AUCTION_MAIL_BASE = 2**42
@@ -219,63 +221,100 @@ def mark_claimed(database, guid):
 
 def _recover_transfer_sources(database):
     """Match unclaimed legacy attachments to their existing transfer receipts."""
-    tables = {name for (name,) in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    database.execute("""
-        UPDATE global_mail AS mail SET source_guid = receipt.stack_guid
-        FROM lab_player_mail AS receipt
-        WHERE mail.claimed = 0 AND mail.deleted = 0 AND mail.item_id IS NOT NULL
-          AND receipt.mail_guid = mail.guid AND receipt.recipient_id = mail.role_id
-          AND receipt.quantity = mail.quantity
-    """)
-    if {"global_auction_lots", "lab_auction_sales"} <= tables:
-        database.execute(
-            """
-            UPDATE global_mail AS mail SET source_guid = lot.source_guid
-            FROM global_auction_lots AS lot LEFT JOIN lab_auction_sales AS sale ON sale.lot_id = lot.id
-            WHERE mail.guid = ? + lot.id AND mail.item_id = lot.item_id AND mail.quantity = lot.quantity
-              AND mail.claimed = 0 AND mail.deleted = 0
-              AND ((lot.cancelled_at IS NOT NULL AND mail.role_id = lot.owner_id AND mail.writer = 'World Auction')
-                OR (mail.role_id = sale.buyer_id AND mail.writer = 'Local auction'))
-        """,
-            (AUCTION_MAIL_BASE,),
+    pending = update(Letter.__table__).where(Letter.claimed == 0, Letter.deleted == 0, Letter.item_id.is_not(None))
+    player = pending.where(
+        Transfer.mail_guid == Letter.guid, Transfer.recipient_id == Letter.role_id, Transfer.quantity == Letter.quantity
+    )
+    execute(database, player.values(source_guid=Transfer.stack_guid))
+
+    tables = table_names(database)
+    if {Listing.__tablename__, Sale.__tablename__} <= tables:
+        auction = (
+            select(
+                Listing.id,
+                Listing.owner_id,
+                Listing.item_id,
+                Listing.quantity,
+                Listing.source_guid,
+                Listing.cancelled_at,
+                Sale.buyer_id,
+            )
+            .select_from(Listing)
+            .outerjoin(Sale, Sale.lot_id == Listing.id)
+            .subquery()
+        ).c
+        cancelled = and_(
+            auction.cancelled_at.is_not(None), Letter.role_id == auction.owner_id, Letter.writer == "World Auction"
         )
-    if {"global_market_lots", "global_market_deals", "global_markets"} <= tables:
-        database.execute(
-            """
-            UPDATE global_mail AS mail SET source_guid = lot.source_guid
-            FROM global_market_lots AS lot JOIN global_markets AS shop ON shop.id = lot.market_id
-            LEFT JOIN global_market_deals AS deal ON deal.lot_id = lot.id
-            WHERE mail.writer = 'Riverside Market' AND mail.item_id = lot.item_id AND mail.quantity = lot.quantity
-              AND mail.claimed = 0 AND mail.deleted = 0 AND lot.listed = 0
-              AND ((mail.guid = ?1 + 3 * lot.id AND mail.role_id = deal.buyer_id)
-                OR (mail.guid = ?1 + 3 * lot.id + 2 AND deal.id IS NULL AND mail.role_id = shop.owner_id))
-        """,
-            (MARKET_MAIL_BASE,),
+        sold = and_(Letter.role_id == auction.buyer_id, Letter.writer == "Local auction")
+        restore = pending.where(
+            Letter.guid == AUCTION_MAIL_BASE + auction.id,
+            Letter.item_id == auction.item_id,
+            Letter.quantity == auction.quantity,
+            or_(cancelled, sold),
         )
+        execute(database, restore.values(source_guid=auction.source_guid))
+
+    if {LotRecord.__tablename__, DealRecord.__tablename__, MarketRecord.__tablename__} <= tables:
+        market = (
+            select(
+                LotRecord.id,
+                LotRecord.item_id,
+                LotRecord.quantity,
+                LotRecord.source_guid,
+                MarketRecord.owner_id,
+                DealRecord.id.label("deal"),
+                DealRecord.buyer_id,
+            )
+            .select_from(LotRecord)
+            .join(MarketRecord, MarketRecord.id == LotRecord.market_id)
+            .outerjoin(DealRecord, DealRecord.lot_id == LotRecord.id)
+            .where(LotRecord.listed == 0)
+            .subquery()
+        ).c
+        delivery = MARKET_MAIL_BASE + 3 * market.id
+        sold = and_(Letter.guid == delivery, Letter.role_id == market.buyer_id)
+        returned = and_(Letter.guid == delivery + 2, market.deal.is_(None), Letter.role_id == market.owner_id)
+        restore = pending.where(
+            Letter.writer == "Riverside Market",
+            Letter.item_id == market.item_id,
+            Letter.quantity == market.quantity,
+            or_(sold, returned),
+        )
+        execute(database, restore.values(source_guid=market.source_guid))
 
 
 def initialize_mail(database):
     """Create the mailbox and add missing columns without rewriting existing letters.
 
     Args:
-        database: SQLite connection used for schema initialization.
+        database: Current world session or offline SQLite connection.
     """
-    database.execute(MAIL_SCHEMA)
-    database.execute(PLAYER_SEND_SCHEMA)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_mail)")}
+    run_ddl(database, MAIL_SCHEMA)
+    run_ddl(database, PLAYER_SEND_SCHEMA)
+    columns = table_columns(database, Letter.__tablename__)
     if "source_guid" not in columns:
-        database.execute("ALTER TABLE global_mail ADD COLUMN source_guid INTEGER")
+        run_ddl(database, "ALTER TABLE global_mail ADD COLUMN source_guid INTEGER")
         _recover_transfer_sources(database)
     if "bound_ingots" not in columns:
-        database.execute("""
+        run_ddl(
+            database,
+            """
             ALTER TABLE global_mail ADD COLUMN bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0)
-        """)
+        """,
+        )
     if "favorite" not in columns:
-        database.execute("""
+        run_ddl(
+            database,
+            """
             ALTER TABLE global_mail ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
-        """)
+        """,
+        )
     if "unbound_ingots" not in columns:
-        database.execute("""
+        run_ddl(
+            database,
+            """
             ALTER TABLE global_mail ADD COLUMN unbound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (unbound_ingots >= 0)
-        """)
-    database.execute(_BY_ROLE)
+        """,
+        )
+    run_ddl(database, _BY_ROLE)

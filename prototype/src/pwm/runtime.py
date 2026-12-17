@@ -61,8 +61,15 @@ def start_world(
             cdn = None
             if cdn_root is not None:
                 cdn = stack.enter_context(ResourceServer(("127.0.0.1", cdn_port), "localhost", [("/", cdn_root)]))
+            factory = LocalWorldServer
+            if settings is not None and settings.server.client is not None:
+                from pwm.api.client import ClientWorldServer
+                from pwm.config.client_inputs import client_inputs
+
+                factory = ClientWorldServer
+                world_settings.update(client_inputs(cdn_root))
             world = stack.enter_context(
-                LocalWorldServer(args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, **world_settings)
+                factory(args.state, access_key=os.environ.get("PWM_LAB_ACCESS_KEY"), port=args.port, **world_settings)
             )
             if game_settings is not None:
                 scene, settings = game_settings

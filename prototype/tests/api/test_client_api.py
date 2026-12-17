@@ -26,7 +26,7 @@ def tls(tmp_path_factory):
         tmp_path_factory: Pytest's temporary directory provider.
 
     Returns:
-        Server and client contexts and the public PEM certificate.
+        Server and client contexts, the public certificate and ephemeral file paths.
     """
     if not shutil.which("openssl"):
         pytest.skip("OpenSSL is needed for the loopback TLS fixture")
@@ -59,7 +59,7 @@ def tls(tmp_path_factory):
     )
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server.load_cert_chain(cert, key)
-    return server, ssl.create_default_context(cafile=str(cert)), cert.read_bytes()
+    return server, ssl.create_default_context(cafile=str(cert)), cert.read_bytes(), cert, key
 
 
 @pytest.fixture
@@ -206,7 +206,7 @@ def test_remember_across_restart_and_refuse_reuse(tls, database):
         )
         transient = call("POST", "/session", 201, {**LOGIN, "remember": False})
         assert set(transient) == {"access_token", "expires_in"}
-        assert transient["access_token"] not in database.read_bytes().decode("latin1")
+        assert transient["access_token"].encode() not in database.read_bytes()
         for value in a["access_token"], a["refresh_token"], LOGIN["password"]:
             assert value.encode() not in database.read_bytes()
         call("DELETE", "/session", 204, token=transient["access_token"])
@@ -553,3 +553,68 @@ def test_unavailable_game_does_not_clear_saved_login(tls, database):
         reply = call("POST", "/session/ticket", 503, token=saved["access_token"])
         assert reply == {"error": "game_unavailable"}
         call("POST", "/session/refresh", 200, {"refresh_token": saved["refresh_token"]})
+
+
+@pytest.mark.parametrize("problem", ("no_tls", "registration", "diagnostic", "public_factors", "bad_factors", "valid"))
+def test_client_cli_selects_only_the_authenticated_listener(database, tls, monkeypatch, problem):
+    """Select the restricted listener and require valid external inputs.
+
+    Args:
+        database: Existing lesson database.
+        tls: Disposable HTTPS fixture and paths.
+        monkeypatch: Private environment and serve hook.
+        problem: Optional configuration fault to exercise before serving.
+    """
+    from typer.testing import CliRunner
+
+    from pwm.cli import app
+
+    folder = database.parent
+    cdn = folder / "public"
+    cdn.mkdir()
+    config = folder / "mobile.toml"
+    content = '[server]\napi_port=0\ndatabase="lesson.db"\n[server.client]\nname="Lesson"\naccess_seconds=21\n'
+    if problem != "no_tls":
+        content += f"[scenario.inputs]\ntls_cert='{tls[3].as_posix()}'\ntls_key='{tls[4].as_posix()}'\n"
+    config.write_text(content)
+    monkeypatch.delenv("PWM_LAB_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("PWM_CLIENT_CA_FILE", str(tls[3]))
+    grants = (cdn if problem == "public_factors" else folder) / "authenticators.toml"
+    grants.write_text(
+        '[totp]\nlesson="' + (FACTOR["lesson"] if problem != "bad_factors" else "invalid-factor-value") + '"\n'
+    )
+    monkeypatch.setenv("PWM_CLIENT_FACTORS_FILE", str(grants))
+    if problem == "diagnostic":
+        monkeypatch.setenv("PWM_LAB_ACCESS_KEY", "x" * 32)
+    started = []
+
+    def probe(server, *args, **kwargs):
+        """Inspect the listener selected by the real CLI before returning.
+
+        Args:
+            server: Bound server.
+            *args: Optional positional serving options.
+            **kwargs: Optional named serving options.
+        """
+        started.append(type(server))
+        if isinstance(server, ClientWorldServer):
+            assert server.sign_ins.policy.access_seconds == 21
+            assert server.public_ca.strip() == tls[2].replace(b"\r\n", b"\n").strip()
+            assert set(server.sign_ins.factors) == {"lesson"}
+
+    monkeypatch.setattr(LocalWorldServer, "serve_forever", probe)
+    args = ["--config", str(config)]
+    if problem == "public_factors":
+        args.extend(["--cdn-root", str(cdn), "--cdn-port", "0"])
+    if problem == "registration":
+        args.append("--allow-registration")
+    result = CliRunner().invoke(app, args)
+    if problem == "valid":
+        assert result.exit_code == 0, result.output
+        assert started == [ClientWorldServer]
+        assert "https://localhost:" in result.output
+    else:
+        assert result.exit_code == 2, result.output
+        assert not started
+        assert "invalid-factor-value" not in result.output
+        assert "https://localhost:" not in result.output

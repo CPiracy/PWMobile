@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from threading import Thread
 
@@ -68,15 +69,18 @@ def start_world(
 
                 factory = ClientWorldServer
                 world_settings.update(client_inputs(cdn_root))
+            if game_settings is not None:
+                from pwm.game.global_game import GlobalGameServer
+
+                scene, options = game_settings
+                world_settings["start_game"] = partial(
+                    game_factory or GlobalGameServer, port=args.game_port, scene=scene, **options
+                )
             world = stack.enter_context(
                 factory(args.state, access_key=os.environ.get("PWM_LAB_ACCESS_KEY"), port=args.port, **world_settings)
             )
-            if game_settings is not None:
-                scene, settings = game_settings
-                from pwm.game.global_game import GlobalGameServer
-
-                factory = game_factory or GlobalGameServer
-                world.game = stack.enter_context(factory(world, args.game_port, scene, **settings))
+            if world.game is not None:
+                stack.enter_context(world.game)
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))
 

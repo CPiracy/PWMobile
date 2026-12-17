@@ -61,11 +61,13 @@ class Challenge:
 class SignIns:
     """Coordinate short challenges and durable grants for the isolated HTTPS API."""
 
-    def __init__(self, world, factors):
+    def __init__(self, world, database, accounts, *, factors):
         """Install the sign-in tables and validate second-factor enrollment.
 
         Args:
             world: The dedicated client server.
+            database: Session holding the world startup transaction.
+            accounts: Registered IDs read in the same transaction.
             factors: External TOTP seeds indexed by local account.
 
         Raises:
@@ -73,16 +75,15 @@ class SignIns:
         """
         self.world = world
         self.policy = world.settings.server.client
-        self.accounts = world.account_store.identifiers()
+        self.accounts = accounts
         self.factors = {key: _factor(seed) for key, seed in factors.items()}
         if self.factors.keys() - self.accounts:
             raise ValueError("Unknown account in second factor configuration")
         self.lock = RLock()
         self.pending = {}
         self.attempts = {}
-        with world.transaction(write=True) as db:
-            devices.initialize(db)
-            devices.enroll(db, self.factors)
+        devices.initialize(database)
+        devices.enroll(database, self.factors)
 
     def _allow(self, key, now):
         """Count attempts in a bounded window before expensive password work.

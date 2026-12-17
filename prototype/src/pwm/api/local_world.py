@@ -17,7 +17,7 @@ from pwm.config.models import Settings
 from pwm.db import devices
 from pwm.db import guild as guild_store
 from pwm.db import party as party_store
-from pwm.db.accounts import Accounts, open_database, owned_character
+from pwm.db.accounts import Accounts, initialize_accounts, open_database, owned_character
 from pwm.db.transaction import transaction
 from pwm.game import global_auction, global_battle_standings, global_world_time
 from pwm.game import local_campaign as campaign
@@ -1881,12 +1881,16 @@ class LocalWorldServer(ThreadingHTTPServer):
         settings=None,
         party_follow=False,
         plot_presence=False,
+        start_signins=None,
+        start_game=None,
     ):
         """Configure the local HTTP world and its state.
 
         Args:
             state: Path to the SQLite state file.
             settings: Validated world rules and server settings.
+            start_signins: Optional HTTPS sign-in factory sharing the startup transaction.
+            start_game: Optional game listener to bind and initialize before committing the world.
             access_key: Access key for a single configured account.
             port: Port for the loopback listener.
             tls: Optional TLS context for accepted connections.
@@ -1954,9 +1958,8 @@ class LocalWorldServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), self.handler)
         try:
             self.account_store = Accounts(self.state, creator=lambda: self.connect())
-            self.account_store.upgrade()
-            registered = self.account_store.identifiers()
             with self.transaction(write=True) as database:
+                registered = initialize_accounts(database)
                 if self.handler is WorldHandler and devices.requires_factors(database):
                     raise ValueError("An enrolled second factor requires the client HTTPS API")
                 if registered.intersection(self.configured_accounts):
@@ -1971,7 +1974,13 @@ class LocalWorldServer(ThreadingHTTPServer):
                 rounds.initialize(database)
                 shared_instance.initialize(database)
                 trade.initialize(database)
+                if start_signins is not None:
+                    self.sign_ins = start_signins(self, database, registered)
+                if start_game is not None:
+                    self.game = start_game(self, startup_database=database)
         except BaseException:
+            if self.game is not None:
+                self.game.server_close()
             self.server_close()
             raise
 

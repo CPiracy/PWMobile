@@ -2,6 +2,7 @@
 
 import sqlite3
 import ssl
+from functools import partial
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
 from pwm.api.signins import SignIns
@@ -142,9 +143,11 @@ class ClientWorldServer(LocalWorldServer):
         ):
             raise ValueError("Client sign-in requires pre-registered accounts without diagnostic access keys")
         self.public_ca = _public_certificate(public_ca) if public_ca is not None else None
-        super().__init__(state, port=port, tls=tls, settings=settings, **options)
-        try:
-            self.sign_ins = SignIns(self, factors or {})
-        except BaseException:
-            self.server_close()
-            raise
+        super().__init__(
+            state,
+            port=port,
+            tls=tls,
+            settings=settings,
+            start_signins=partial(SignIns, factors=factors or {}),
+            **options,
+        )

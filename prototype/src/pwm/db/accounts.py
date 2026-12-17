@@ -87,6 +87,34 @@ def _validate_schema(connection):
     raise sqlite3.OperationalError("Incompatible characters: expected unique name_key")
 
 
+def initialize_accounts(database):
+    """Apply account migrations inside the current world startup transaction.
+
+    Alembic installs a process-wide migration context. Serialize its work and
+    leave the caller in charge of committing the SQLite transaction.
+
+    Args:
+        database: World session holding the SQLite write lock.
+
+    Returns:
+        Registered account IDs visible to the remaining startup checks.
+
+    Raises:
+        sqlite3.OperationalError: The existing database cannot be upgraded.
+    """
+    connection = database.connection()
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).with_name("migrations")).replace("%", "%%"))
+    config.attributes["connection"] = connection
+    try:
+        with _MIGRATION_LOCK:
+            command.upgrade(config, "head")
+    except CommandError as error:
+        raise sqlite3.OperationalError(f"Cannot upgrade world database: {error}") from error
+    _validate_schema(connection)
+    return set(database.scalars(select(Account.id)))
+
+
 def owned_character(database, account_id, character_id):
     """Read an owned campaign identity even when no TCP game profile exists."""
     query = select(Character.id, Character.name).where(Character.account_id == account_id, Character.id == character_id)
@@ -114,20 +142,12 @@ class Accounts:
         event.listen(self.engine, "handle_error", _storage_error)
 
     def upgrade(self):
-        """Apply bundled revisions atomically, including legacy SQLite DDL."""
-        config = Config()
-        config.set_main_option("script_location", str(Path(__file__).with_name("migrations")).replace("%", "%%"))
-        with _MIGRATION_LOCK, self.engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
-            config.attributes["connection"] = connection
-            try:
-                command.upgrade(config, "head")
-            except CommandError as error:
-                raise sqlite3.OperationalError(f"Cannot upgrade world database: {error}") from error
-            _validate_schema(connection)
+        """Apply bundled revisions outside a running world in a single transaction."""
+        with transaction(self.engine, write=True) as database:
+            initialize_accounts(database)
 
     def identifiers(self):
-        """Return registered IDs for startup checks against provisioned accounts."""
+        """Return the registered account IDs of an initialized world."""
         with Session(self.engine) as session:
             return set(session.scalars(select(Account.id)))
 

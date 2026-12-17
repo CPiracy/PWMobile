@@ -12218,6 +12218,7 @@ class GlobalGameServer(ThreadingTCPServer):
         *,
         send_mask,
         registry=None,
+        startup_database=None,
         world_id=9999,
         extra_scenes=(),
         progression=None,
@@ -12298,6 +12299,7 @@ class GlobalGameServer(ThreadingTCPServer):
             port: Local game port, or zero to allocate an available port.
             scene: Default world scene.
             send_mask: Configured encoding mask for outgoing game frames.
+            startup_database: Existing startup transaction when the API and game start together.
             registry: Optional reviewed Global schema map for validating gameplay requests.
             world_id: Identifier advertised to clients for this game world.
             extra_scenes: Additional entrances, destinations, and copies.
@@ -13253,7 +13255,8 @@ class GlobalGameServer(ThreadingTCPServer):
             profile = self.bigworld_chat
             if profile and profile.relay_directory and profile.server_level >= profile.minimum_server_level:
                 self.chat_relay = global_bigworld_chat.LocalRelay(profile.relay_directory, world_id, profile.peers)
-            with self.world.transaction(write=True) as database:
+            startup = self.world.transaction(write=True) if startup_database is None else nullcontext(startup_database)
+            with startup as database:
                 storage.initialize_game(self, database)
         except BaseException:
             self.server_close()

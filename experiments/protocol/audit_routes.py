@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from command_coverage import dispatch_sites, literal_response_checks, literal_sends
+from guild_authority_fixture import MEMBER_LIST, UPDATE_AUTHORITY
 from protocol.examples import PACKETS, PROFILES, example_body
 from protocol.inbound_cases import validate_requests
 from protocol.observe_global import Layouts
@@ -61,8 +62,20 @@ def inventory(*, indirect=None):
     return rows
 
 
-def validate_observations(rows, report):
-    """Require a complete test run and compare outbound wire evidence with the static inventory."""
+def validate_observations(rows, report, *, guild_fixture=False):
+    """Compare outbound wire evidence with the static inventory.
+
+    Args:
+        rows: Server dispatch and send sites by command number.
+        report: Completed local TCP observation without payloads.
+        guild_fixture: Require and report the two extra replies from the guild exercise separately.
+
+    Returns:
+        Counts by wire outcome, with a separate breakdown for fixture-only replies if requested.
+
+    Raises:
+        ValueError: A reply is missing, unverified or outside the selected inventory.
+    """
     if report["exit_status"] or report["excluded"] or not report["passed"]:
         raise ValueError("Incomplete observation run")
     observed = {}
@@ -74,11 +87,16 @@ def validate_observations(rows, report):
             raise ValueError(f"Unverified response {key}: {sorted(counts)}")
         observed[int(number)] = counts
     candidates = {number for number, row in rows.items() if row["outbound_sites"]}
-    if candidates != observed.keys():
+    extras = {MEMBER_LIST, UPDATE_AUTHORITY} if guild_fixture else set()
+    expected = candidates | extras
+    if expected != observed.keys():
         raise ValueError(
-            f"Missing replies {sorted(candidates - observed.keys())}, unexpected replies {sorted(observed.keys() - candidates)}"
+            f"Missing replies {sorted(expected - observed.keys())}, unexpected replies {sorted(observed.keys() - expected)}"
         )
-    return dict(sum((Counter(counts) for counts in observed.values()), Counter()))
+    totals = dict(sum((Counter(observed[number]) for number in candidates), Counter()))
+    if extras:
+        totals["guild_fixture"] = {number: observed[number] for number in sorted(extras)}
+    return totals
 
 
 def summary(rows):
@@ -122,7 +140,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--observations", type=Path, help="Require a complete --global-outbound audit with --global-report-order"
     )
+    parser.add_argument("--guild-fixture", action="store_true", help="Require additional guild exercise responses")
     options = parser.parse_args()
+    if options.guild_fixture and not options.observations:
+        parser.error("--guild-fixture requires --observations")
     indirect = {}
     data = inventory(indirect=indirect)
     output = options.output
@@ -133,7 +154,7 @@ if __name__ == "__main__":
     totals = summary(data)
     if options.observations:
         report = json.loads(options.observations.read_text(encoding="utf-8"))
-        totals["GC"]["observed"] = validate_observations(data, report)
+        totals["GC"]["observed"] = validate_observations(data, report, guild_fixture=options.guild_fixture)
         if "request_variations" in report:
             reviewed = json.loads(Path(__file__).with_name("inbound_review.json").read_text(encoding="utf-8"))
             totals["CG"]["observed"] = validate_requests(data, report, reviewed)

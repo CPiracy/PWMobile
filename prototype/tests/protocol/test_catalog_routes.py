@@ -98,3 +98,27 @@ def test_outbound_report_requires_full_coverage_and_preserved_values():
     ):
         with pytest.raises(ValueError):
             validate_observations(rows, report | change)
+
+
+def test_guild_exercise_remains_outside_regular_game_replies():
+    """Require the two additional exercise replies only in a mixed test run."""
+    core = {"GC:10005": {"exact": 3, "field_order": 1}}
+    roster = {"GC:12572": {"exact": 4}}
+    authority = {"GC:12526": {"exact": 5}}
+    rows = {10005: {"outbound_sites": ["created_role"]}}
+    report = {"passed": 1, "excluded": 0, "exit_status": 0, "observations": core | authority | roster}
+    with pytest.raises(ValueError):
+        validate_observations(rows, report)
+    assert validate_observations(rows, report, guild_fixture=True) == {
+        "exact": 3,
+        "field_order": 1,
+        "guild_fixture": {12526: {"exact": 5}, 12572: {"exact": 4}},
+    }
+    for counts in (
+        core | roster,
+        roster | authority,
+        core | authority | {"GC:12572": {"normalised": 4}},
+        core | roster | authority | {"GC:11279": {"exact": 1}},
+    ):
+        with pytest.raises(ValueError):
+            validate_observations(rows, report | {"observations": counts}, guild_fixture=True)

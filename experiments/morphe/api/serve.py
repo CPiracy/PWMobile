@@ -63,7 +63,7 @@ def install_pair_clock(world):
     world.clock = now
 
 
-def run(folder, mode, *, roster=False, expire=None):
+def run(folder, mode, *, roster=False, expire=None, handler=ClientHandler):
     """Offer the exercise routes to a local Android test instance.
 
     Both TOTP modes use a synthetic application clock. The test seed is the
@@ -74,6 +74,7 @@ def run(folder, mode, *, roster=False, expire=None):
         mode: Plain sign-in, a single TOTP step or two timed TOTP steps.
         roster: Initialize two fictional characters in creation order.
         expire: Shorten access or both lifetimes for explicit-action tests only.
+        handler: Optional HTTP handler for the isolated response-loss lesson.
 
     Raises:
         OSError: Certificate files, TLS setup or local listeners are unavailable.
@@ -96,6 +97,7 @@ def run(folder, mode, *, roster=False, expire=None):
             if not setup.create_account("lesson", "only-a-lab-example"):
                 raise RuntimeError("Could not create the disposable lesson profile")
         with ClientWorldServer(path, port=19545, settings=settings, tls=tls, public_ca=ca, factors=factors) as world:
+            world.RequestHandlerClass = handler
             if mode == "totp":
                 world.clock = lambda: 59
             elif mode == "totp-pair":

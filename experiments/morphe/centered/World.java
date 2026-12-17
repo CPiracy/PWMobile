@@ -17,13 +17,14 @@ import lab.pwm.trust.PeerTrust;
 
 /** Unity front end for the isolated first-party HTTPS and TCP exercise. */
 public final class World extends com.wanmei.pwim.UnityPlayerActivity {
+    private Inputs inputs;
     private static final String PREFIX = "pwmlocal252://";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LessonApi api;
     private SharedPreferences prefs;
     private Renewal store;
     private String name;
-    private boolean rememberServer, rememberLogin, wrong, busy, released;
+    private boolean rememberServer, rememberLogin, busy, released;
     private int page;
     private Runnable next = this::discover;
     private Runnable back = this::finish;
@@ -31,6 +32,7 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        inputs = new Inputs(this);
         prefs = getSharedPreferences("centered-lesson", MODE_PRIVATE);
         store = new Renewal(this);
         rememberServer = prefs.getBoolean("server", false);
@@ -54,7 +56,7 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
         if (busy || released) return;
         switch (action) {
             case "back" -> back.run();
-            case "connect" -> next.run();
+            case "connect" -> { if (inputs.ready()) { inputs.dismissKeyboard(); next.run(); } }
             case "old" -> { if (inspectOld != null) inspectOld.run(); }
             case "new" -> { if (inspect != null) inspect.run(); }
             case "remember" -> {
@@ -66,12 +68,6 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
                     rememberLogin = !rememberLogin;
                     login("");
                 }
-            }
-            case "sample" -> {
-                wrong = !wrong;
-                if (page <= 1) home(wrong ? "Сервер не найден" : "");
-                else if (page <= 5) login("");
-                else factor("");
             }
         }
     }
@@ -109,15 +105,14 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
         visible(2320, single);
         visible(2330, single);
         text("Title", title);
-        text("Single", link("connect", button));
-        text("Next", link("connect", button));
+        inputs.show(page, single, button);
         text("Back", link("back", cancel));
     }
 
     private void home(String error) {
         display(error.isEmpty() ? 0 : 1, "Выбор сервера", "Подключиться", "",
                 this::discover, this::finish, red(error),
-                link("sample", wrong ? "unavailable.invalid" : LessonApi.ADDRESS),
+                " ",
                 link("remember", "Запомнить сервер"));
     }
 
@@ -134,7 +129,6 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
             } catch (Exception | AssertionError failure) {
                 android.util.Log.w("PWM-Lesson", failure.getClass().getSimpleName());
                 update = () -> {
-                    wrong = false;
                     home("Не удалось подключиться");
                 };
             }
@@ -148,7 +142,7 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
     }
 
     private void discover() {
-        if (wrong) { home("Сервер не найден"); return; }
+        if (!inputs.matchesServer(LessonApi.ADDRESS)) { home("Сервер не найден"); return; }
         request(() -> {
             PeerTrust observer = new PeerTrust(null);
             api = new LessonApi(observer.factory());
@@ -214,23 +208,27 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
     }
 
     private void login(String error) {
-        display(error.isEmpty() ? 4 : 5, "Вход", "Войти", "Назад", () -> request(() -> {
-            api = api.withoutSession();
-            boolean challenge = api.login(rememberLogin, wrong);
-            if (wrong) return () -> login("Неверный логин или пароль");
-            if (challenge) return () -> factor("");
-            return admitted();
-        }), () -> { wrong = false; home(""); }, error.isEmpty() ? name : red(error), link("sample","lesson"),
-                link("sample",wrong ? "••••" : "••••••••"), link("remember","Запомнить вход"));
+        display(error.isEmpty() ? 4 : 5, "Вход", "Войти", "Назад", () -> {
+            boolean wrong = !inputs.matchesLogin();
+            request(() -> {
+                api = api.withoutSession();
+                boolean challenge = api.login(rememberLogin, wrong);
+                if (wrong) return () -> login("Неверный логин или пароль");
+                if (challenge) return () -> factor("");
+                return admitted();
+            });
+        }, () -> home(""), error.isEmpty() ? name : red(error), " ", " ", link("remember","Запомнить вход"));
     }
 
     private void factor(String error) {
-        display(error.isEmpty() ? 6 : 7, "Одноразовый код", "Подтвердить", "Назад", () -> request(() -> {
-            api.code(wrong ? LessonApi.Sample.INVALID : LessonApi.Sample.FIRST);
-            if (wrong) return () -> factor("Неверный одноразовый код");
-            return admitted();
-        }), () -> { wrong = false; login(""); }, "Введите код из приложения-аутентификатора",
-                link("sample",wrong ? "000000" : "287082"), red(error));
+        display(error.isEmpty() ? 6 : 7, "Одноразовый код", "Подтвердить", "Назад", () -> {
+            boolean wrong = !inputs.matchesCode();
+            request(() -> {
+                boolean accepted = api.confirmCode(wrong ? LessonApi.Sample.INVALID : LessonApi.Sample.FIRST);
+                if (!accepted) return () -> factor("Неверный одноразовый код");
+                return admitted();
+            });
+        }, () -> login(""), "Введите код из приложения-аутентификатора", " ", red(error));
     }
 
     private Runnable admitted() throws Exception {

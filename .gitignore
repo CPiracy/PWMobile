@@ -25,3 +25,4 @@ DummyDll/
 il2cpp.h
 script.json
 stringliteral.json
+__pycache__/

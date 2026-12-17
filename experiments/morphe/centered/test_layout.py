@@ -23,13 +23,20 @@ def test_error_does_not_move_fields(normal, error):
         )
 
 
-def test_shared_status_and_update_tip_margins():
+def test_shared_status_and_symmetric_margins():
     layout = Layout()
     assert layout.templates()[3:6] == ("TFFT", "TFFL", "TFFL")
+    assert layout.button_width == 200
+    assert (
+        layout.field_width
+        == layout.digest_width
+        == 2 * layout.button_width + layout.button_spacing
+    )
+    assert layout.server_toggle_x == layout.login_toggle_x == -125
     for width in (545, 605):
         ui = replace(layout, width=width)
-        assert ui.width / 2 - ui.button_x - ui.button_width / 2 == 46
-        assert ui.button_y - ui.button_height / 2 + ui.height / 2 == 34
+        assert ui.width / 2 - ui.button_x - ui.button_width / 2 == 50
+        assert ui.button_y - ui.button_height / 2 + ui.height / 2 == 24
         assert 2 * ui.button_x - ui.button_width == ui.button_spacing
 
 
@@ -37,10 +44,10 @@ def test_shared_status_and_update_tip_margins():
 def test_centered_between_anchors(template):
     layout = Layout()
     rows = list(layout.rows(template))
-    assert layout.title_y == 120 and layout.button_y == -92
+    assert layout.title_y == 112 and layout.button_y == -102
     top = rows[0][1] + rows[0][2] / 2
     bottom = rows[-1][1] - rows[-1][2] / 2
-    assert 106 - top == bottom + 68 >= 8
+    assert 98 - top == bottom + 78 >= 8
     for (_, y, h), (_, next_y, next_h) in itertools.pairwise(rows):
         assert y - h / 2 - (next_y + next_h / 2) == 8
 

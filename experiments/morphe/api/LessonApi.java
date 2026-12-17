@@ -116,6 +116,10 @@ final class LessonApi {
     enum Sample { FIRST, SECOND, INVALID }
 
     void code(Sample sample) throws Exception {
+        if (confirmCode(sample) != (sample != Sample.INVALID)) throw new AssertionError("Unexpected code result");
+    }
+
+    boolean confirmCode(Sample sample) throws Exception {
         boolean invalid = sample == Sample.INVALID;
         if (challenge == null) throw new AssertionError("Challenge required");
         String example = switch (sample) {
@@ -124,9 +128,13 @@ final class LessonApi {
             case INVALID -> "000000";
         };
         JSONObject fixture = new JSONObject().put("challenge_id", challenge).put("code", example);
-        JSONObject result = exchange("POST", "/session/totp", fixture, false, invalid ? 401 : 201);
-        if (invalid) reject(result, "invalid_code");
-        else replace(result);
+        JSONObject result = exchange("POST", "/session/totp", fixture, false, invalid ? new int[]{401} : new int[]{401, 201});
+        if (status == 401) {
+            reject(result, "invalid_code");
+            return false;
+        }
+        replace(result);
+        return true;
     }
 
     private static void reject(JSONObject body, String error) throws Exception {

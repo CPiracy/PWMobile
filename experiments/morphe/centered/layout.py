@@ -9,25 +9,25 @@ class Layout:
 
     width: int = 545
     height: int = 300
-    header_padding: int = 16
+    header_padding: int = 24
     header_height: int = 28
     padding_top: int = 8
     padding_bottom: int = 8
     spacing: int = 8
-    button_padding: int = 34
-    button_side_padding: int = 46
+    button_padding: int = 24
+    button_side_padding: int = 50
     button_spacing: int = 45
     button_height: int = 48
     button_font_size: int = 28
-    button_text_scale: float = 0.84
+    button_text_scale: float = 0.8
     text_height: int = 24
-    field_width: int = 444
+    field_width: int = 445
     field_height: int = 32
     toggle_size: int = 32
     toggle_gap: int = 12
-    server_toggle_x: int = -121
-    login_toggle_x: int = -151
-    digest_width: int = 364
+    server_toggle_x: int = -125
+    login_toggle_x: int = -125
+    digest_width: int = 445
     digest_height: int = 140
     digest_step: int = 28
     reserve_error_space: bool = True
@@ -61,7 +61,7 @@ class Layout:
 
     @property
     def button_width(self):
-        """Split the action row evenly, preserving the UpdateTip outer margins."""
+        """Split the action row evenly, preserving the configured outer margins."""
         return (self.width - 2 * self.button_side_padding - self.button_spacing) // 2
 
     @property

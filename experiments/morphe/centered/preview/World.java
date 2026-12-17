@@ -6,12 +6,18 @@ import android.content.Intent;
 import android.os.Bundle;
 import com.unity3d.player.UnityPlayer;
 
-/** Offline Unity navigation fixture with two fixed examples and no credential input. */
+/** Offline Unity navigation fixture with fixed local examples. */
 public final class World extends com.wanmei.pwim.UnityPlayerActivity {
+    private Inputs inputs;
     private static final String PREFIX = "pwmlocal252://";
     private final Flow f = new Flow();
     private static final String OLD = "39A6BC5721938410FEDC9B253D608FAC135754319BEFC9A2392DFB67AA27E910";
     private static final String NEW = "42D1637B935F4096B258A01DFC25A31C6BED490A63BCF55A752106D3147F08BA";
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        inputs = new Inputs(this);
+    }
 
     @Override public void startActivityForResult(Intent intent, int code, Bundle options) {
         String uri = intent.getDataString();
@@ -26,14 +32,18 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
         switch (action) {
             case "back" -> f.back();
             case "connect" -> {
-                if (f.page == Flow.Page.PRINT) {
+                if (!inputs.ready()) return;
+                if ((f.page == Flow.Page.SERVER && !inputs.matchesServer(f.address()))
+                        || (f.page == Flow.Page.LOGIN && !inputs.matchesLogin())
+                        || (f.page == Flow.Page.CODE && !inputs.matchesCode())) {
+                    f.fail();
+                } else if (f.page == Flow.Page.PRINT) {
                     getSystemService(ClipboardManager.class).setPrimaryClip(
                         ClipData.newPlainText("SHA-256", f.index == 0 ? OLD : NEW));
                 } else f.next();
             }
             case "close" -> f.close();
             case "remember" -> f.toggle();
-            case "sample" -> f.fail();
             case "old" -> f.openPrint(0);
             case "new" -> f.openPrint(1);
         }
@@ -70,7 +80,7 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
             case SERVER -> {
                 title="Выбор сервера"; ok="Подключиться";
                 page=f.error==null?0:1;
-                row=new String[]{error,link("sample",f.error==null?address:"unavailable.invalid"),link("remember","Запомнить сервер")};
+                row=new String[]{error," ",link("remember","Запомнить сервер")};
             }
             case TRUST -> {
                 title=f.changingServer?"Снова доверять серверу?":"Доверять этому серверу?";
@@ -88,11 +98,11 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
             }
             case LOGIN -> {
                 title="Вход";ok="Войти";page=f.error==null?4:5;
-                row=new String[]{error.isEmpty()?name:error,link("sample",f.candidate()),link("sample","••••••••"),link("remember","Сохранить логин и пароль")};
+                row=new String[]{error.isEmpty()?name:error," "," ",link("remember","Запомнить вход")};
             }
             case CODE -> {
                 title="Одноразовый код";ok="Подтвердить";page=f.error==null?6:7;
-                row=new String[]{"Введите код из приложения-аутентификатора",link("sample",f.error==null?"123456":"000000"),error};
+                row=new String[]{"Введите код из приложения-аутентификатора"," ",error};
             }
             case MENU -> {
                 title="Учебный стенд";ok="Аккаунт";page=8;row=new String[]{f.account,name};
@@ -114,8 +124,7 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
         visible(2320,single); visible(2330,single);
         visible(2340,f.canClose()); visible(2350,f.canClose());
         text("Title", title);
-        text("Single",link("connect",ok));
-        text("Next",link("connect",ok));
+        inputs.show(page, single, ok);
         text("Back",link("back",back));
     }
 }

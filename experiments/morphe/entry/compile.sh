@@ -41,6 +41,7 @@ if [[ ${2:-} == --unity ]]; then
         classic) ;;
         centered|preview)
             scene="$src/centered/scene.py"
+            ui+=("$src/centered/Rules.java" "$src/centered/Inputs.java" entry/InputGeometry.java)
             export PYTHONPATH="$src/unity${PYTHONPATH:+:$PYTHONPATH}"
             if [[ $PWM_UNITY_UI == centered ]]; then
                 ui[1]="$src/centered/World.java"
@@ -52,6 +53,10 @@ if [[ ${2:-} == --unity ]]; then
         *) echo "Expected PWM_UNITY_UI=classic, centered or preview" >&2; exit 2 ;;
     esac
     "$UV_PROJECT_ENVIRONMENT/bin/python" -B "$scene" unsigned.apk entry/level0
+    if [[ -f entry/InputGeometry.java ]]; then
+        javac --release 17 -d entry/checks "$src/centered/"{Rules,RulesTest}.java
+        java -ea -cp entry/checks lab.pwm.dialog.RulesTest
+    fi
     printf '%s\n' 'package com.wanmei.pwim; public class UnityPlayerActivity extends android.app.Activity { protected com.unity3d.player.UnityPlayer mUnityPlayer; }' > entry/UnityPlayerActivity.java
     printf '%s\n' 'package com.unity3d.player; public class UnityPlayer { public native void pause(); public native void resume(); public static native void UnitySendMessage(String target, String method, String argument); }' > entry/UnityPlayer.java
     javac --release 17 -classpath "$sdk" -d entry/stubs entry/UnityPlayerActivity.java entry/UnityPlayer.java

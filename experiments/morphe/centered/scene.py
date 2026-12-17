@@ -234,15 +234,29 @@ sprite(
     1,
 )
 switch(2710)
+for i, x in [(2720, 0), (2730, ui.button_x)]:
+    sprite(
+        i,
+        "Disabled" + str(i),
+        x,
+        ui.button_y,
+        74,
+        "tongyong_btn_anniu01",
+        ui.button_width,
+        ui.button_height,
+        18,
+        1,
+    )
+    put(i + 2, 116, "3f", 0.79, 0.79, 0.79)
+    switch(i)
+active(2720, True)
 move(1246, ui.button_x, 0)
 for i in [1036, 1037, 2320, 2330, 2340, 2350, 2700]:
     switch(i)
 for i in [2320, 2330]:
     active(i, 1)
 raw = o[2332].data
-o[2332].set_raw_data(
-    raw[:196] + string("[url=pwmlocal252://connect]Подключиться[/url]") + raw[200:]
-)
+o[2332].set_raw_data(raw[:196] + string("[756F79]Подключиться[-]") + raw[200:])
 
 
 def frame(i, parent, y, w, h):
@@ -324,7 +338,7 @@ for page, layout in enumerate(ui.templates()):
         value = ""
         if page == 0:
             value = [
-                "[url=pwmlocal252://sample]127.0.0.1:19545[/url]",
+                "",
                 "[url=pwmlocal252://remember]Запомнить сервер[/url]",
             ][j]
         label(
@@ -342,5 +356,16 @@ for page, layout in enumerate(ui.templates()):
 for i in [1654, 1708, 2332]:
     length = unpack_from("<i", o[i].data, 196)[0]
     put(i, 200 + ((length + 3) // 4) * 4, "i", ui.button_font_size)
+geometry = Path(sys.argv[2]).with_name("InputGeometry.java")
+rows = [
+    "{" + ",".join(f"{y}f" for kind, y, _ in ui.rows(page) if kind == "F") + "}"
+    for page in ui.templates()
+]
+geometry.write_text(
+    "package lab.pwm.dialog; final class InputGeometry {"
+    f"static final int WIDTH={ui.field_width - 12}, HEIGHT={ui.field_height - 4};"
+    "static final float[][] Y={" + ",".join(rows) + "};}\n",
+    encoding="utf-8",
+)
 with Path(sys.argv[2]).open("xb") as target:
     target.write(scene.save())

@@ -13,6 +13,7 @@ from threading import Lock, RLock
 from time import monotonic, time
 
 from pwm.config.models import Settings
+from pwm.db import devices
 from pwm.db import guild as guild_store
 from pwm.db import party as party_store
 from pwm.db.accounts import Accounts, open_database, owned_character
@@ -1943,6 +1944,8 @@ class LocalWorldServer(ThreadingHTTPServer):
             self.account_store.upgrade()
             registered = self.account_store.identifiers()
             with self.transaction(write=True) as database:
+                if self.handler is WorldHandler and devices.requires_factors(database):
+                    raise ValueError("An enrolled second factor requires the client HTTPS API")
                 if registered.intersection(self.configured_accounts):
                     raise ValueError("An access-key account uses a registered account id")
                 if not (registered or self.configured_accounts or allow_registration):

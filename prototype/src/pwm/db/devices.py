@@ -6,6 +6,7 @@ from sqlalchemy import ForeignKey, delete, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.query import table_exists
 from pwm.db.schema import ensure_tables
 
 
@@ -162,4 +163,64 @@ def prune(db, now):
     db.execute(delete(Spent).where(Spent.expires <= now))
     db.execute(
         delete(Device).where(Device.access_until <= now, Device.refresh_until.is_(None) | (Device.refresh_until <= now))
+    )
+
+
+class SecondFactor(Base):
+    """Persist enrollment and replay protection, never the authenticator secret."""
+
+    __tablename__ = "client_factors"
+
+    account_id: Mapped[str] = mapped_column(ForeignKey("registered_accounts.id", ondelete="CASCADE"), primary_key=True)
+    last_step: Mapped[int] = mapped_column(default=-1)
+
+
+def enroll(db, accounts):
+    """Enable externally managed second factors and refuse accidental removal.
+
+    Args:
+        db: World startup transaction.
+        accounts: Account names with external authenticators.
+
+    Raises:
+        ValueError: A previously enrolled account no longer has a supplied factor.
+    """
+    ensure_tables(db, SecondFactor)
+    enrolled = set(db.scalars(select(SecondFactor.account_id)))
+    if enrolled.difference(accounts):
+        raise ValueError("Missing second factor for an enrolled account")
+    for account in set(accounts).difference(enrolled):
+        db.execute(delete(Device).where(Device.account_id == account))
+        db.add(SecondFactor(account_id=account))
+
+
+def accept_step(db, account, step):
+    """Consume a code at most once across challenges, devices and restarts.
+
+    Args:
+        db: Write transaction shared with sign-in.
+        account: Enrolled local account.
+        step: Verified authenticator time step.
+
+    Returns:
+        True if this account has not used the step or a later one.
+    """
+    enrollment = db.get(SecondFactor, account)
+    if enrollment is None or step <= enrollment.last_step:
+        return False
+    enrollment.last_step = step
+    return True
+
+
+def requires_factors(db):
+    """Check enrollment before a diagnostic listener can serve password logins.
+
+    Args:
+        db: World startup transaction.
+
+    Returns:
+        True if any account requires verification by the dedicated client API.
+    """
+    return (
+        table_exists(db, SecondFactor.__tablename__) and db.scalar(select(SecondFactor.account_id).limit(1)) is not None
     )

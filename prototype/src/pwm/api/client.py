@@ -1,8 +1,10 @@
 """Expose the local client's fixed HTTPS routes separately from diagnostic APIs."""
 
+import sqlite3
 import ssl
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
+from pwm.api.signins import SignIns
 
 
 def _public_certificate(pem):
@@ -52,13 +54,46 @@ class ClientHandler(WorldHandler):
             self.reply(404, {"error": "unknown_route"})
 
     def do_POST(self):
-        """Reject legacy login and account management routes on this listener."""
-        self.discard_denied_body()
-        self.reply(404, {"error": "unknown_route"})
+        """Use a fixed request schema per operation without falling back to legacy login."""
+        routes = {
+            "/session": self.server.sign_ins.begin,
+            "/session/totp": self.server.sign_ins.verify,
+            "/session/refresh": self.server.sign_ins.refresh,
+        }
+        operation = routes.get(self.path)
+        if operation is None or "Authorization" in self.headers:
+            self.discard_denied_body()
+            if operation is None:
+                self.reply(404, {"error": "unknown_route"})
+            else:
+                self.reply(400, {"error": "invalid_request"})
+            return
+        body = self.read_body()
+        if body is None:
+            return
+        try:
+            status, data = operation(body)
+        except sqlite3.Error:
+            self.reply(503, {"error": "storage_unavailable"})
+            return
+        self.reply(status, data)
 
     def do_DELETE(self):
-        """Keep diagnostic sign-out isolated from the device API."""
-        self.reply(404, {"error": "unknown_route"})
+        """Sign out one device and return no body on success."""
+        if self.path != "/session":
+            self.reply(404, {"error": "unknown_route"})
+            return
+        try:
+            logged_out = self.server.sign_ins.logout(self.bearer())
+        except sqlite3.Error:
+            self.reply(503, {"error": "storage_unavailable"})
+            return
+        if not logged_out:
+            self.reply(401, {"error": "session_required"})
+            return
+        self.send_response(204)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
 
 
 class ClientWorldServer(LocalWorldServer):
@@ -93,3 +128,8 @@ class ClientWorldServer(LocalWorldServer):
             raise ValueError("Client sign-in requires pre-registered accounts without diagnostic access keys")
         self.public_ca = _public_certificate(public_ca) if public_ca is not None else None
         super().__init__(state, port=port, tls=tls, settings=settings, **options)
+        try:
+            self.sign_ins = SignIns(self, factors or {})
+        except BaseException:
+            self.server_close()
+            raise

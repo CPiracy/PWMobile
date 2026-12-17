@@ -6,21 +6,6 @@ from contextlib import contextmanager
 from sqlalchemy.orm import Session
 
 
-class WorldSession(Session):
-    """Run existing SQLite writers on the very connection holding the ORM snapshot."""
-
-    def execute(self, statement, params=None, **options):
-        """Share unconverted SQLite statements with mapped queries during migration."""
-        if isinstance(statement, str):
-            connection = self.connection().connection.driver_connection
-            return connection.execute(statement, () if params is None else params)
-        return super().execute(statement, params, **options)
-
-    def executemany(self, statement, parameters):
-        """Keep batches of existing SQLite updates inside the current transaction."""
-        return self.connection().connection.driver_connection.executemany(statement, parameters)
-
-
 def has_transaction(database):
     """Check whether SQLite has actually opened a transaction on this connection."""
     if isinstance(database, Session):
@@ -47,7 +32,7 @@ def transaction(engine, *, write=False):
         with engine:
             yield engine
         return
-    with WorldSession(engine) as session, session.begin():
+    with Session(engine) as session, session.begin():
         session.connection().exec_driver_sql(begin)
         yield session
 

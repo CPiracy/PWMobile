@@ -20,19 +20,22 @@ def test_transfer_is_repeatable_even_after_claim_and_deletion(tmp_path):
         return send_player_attachment(db, "a", 1, None, body, 110, starting_silver=10)
 
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE characters (id INTEGER PRIMARY KEY, name TEXT, account_id TEXT)")
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO characters VALUES (1,'Eli','a'), (2,'Lou','b')")
-        db.execute("INSERT INTO global_roles VALUES (1),(2)")
-        db.execute(WALLET_SCHEMA)
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE characters (id INTEGER PRIMARY KEY, name TEXT, account_id TEXT)")
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO characters VALUES (1,'Eli','a'), (2,'Lou','b')")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1),(2)")
+        connection.exec_driver_sql(WALLET_SCHEMA)
         initialize_mail(db)
-        db.execute("CREATE TRIGGER reject BEFORE INSERT ON lab_player_mail BEGIN SELECT RAISE(IGNORE); END")
+        connection.exec_driver_sql(
+            "CREATE TRIGGER reject BEFORE INSERT ON lab_player_mail BEGIN SELECT RAISE(IGNORE); END"
+        )
     with pytest.raises(sqlite3.IntegrityError), transaction(engine, write=True) as db:
         send(db)
     with transaction(engine, write=True) as db:
         assert wallet_balance(db, 1, SILVER_COIN, 10) == 10
         assert inbox(db, 2, 111) == []
-        db.execute("DROP TRIGGER reject")
+        db.connection().exec_driver_sql("DROP TRIGGER reject")
         receipt, _, _, letter, account = send(db)
         assert account == "b"
         assert not delete(db, 2, letter.guid, 111)

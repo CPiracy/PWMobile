@@ -17,12 +17,13 @@ def test_overbid_and_settle_notify_only_after_commit(tmp_path):
     engine = Accounts(tmp_path / "auction.db").engine
     bag = BagProfile(4, {10: BagItem(99, False)})
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT, account_id TEXT)")
-        db.execute("INSERT INTO characters VALUES(1,'Seller','a'), (2,'First','b'), (3,'Winner','c')")
-        db.execute("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES(1), (2), (3)")
-        db.execute(BAG_SCHEMA)
-        db.execute(WALLET_SCHEMA)
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE characters(id INTEGER PRIMARY KEY, name TEXT, account_id TEXT)")
+        connection.exec_driver_sql("INSERT INTO characters VALUES(1,'Seller','a'), (2,'First','b'), (3,'Winner','c')")
+        connection.exec_driver_sql("CREATE TABLE global_roles(character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES(1), (2), (3)")
+        connection.exec_driver_sql(BAG_SCHEMA)
+        connection.exec_driver_sql(WALLET_SCHEMA)
         bids.initialize(db)
         stack = add_items(db, 1, bag, 10, 1)[0]
     lot = bids.create_bid_lot(engine, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid)
@@ -40,7 +41,9 @@ def test_overbid_and_settle_notify_only_after_commit(tmp_path):
         return bids.close_bid_lot(engine, lot, lambda: 200, initial=60, bag=bag, viewer_id=2, publish_delivery=publish)
 
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TRIGGER refuse BEFORE UPDATE ON lab_auction_bid_deliveries BEGIN SELECT RAISE(IGNORE); END")
+        db.connection().exec_driver_sql(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON lab_auction_bid_deliveries BEGIN SELECT RAISE(IGNORE); END"
+        )
     with pytest.raises(sqlite3.IntegrityError):
         settle()
     assert published == []
@@ -49,7 +52,7 @@ def test_overbid_and_settle_notify_only_after_commit(tmp_path):
         assert wallet_balance(db, 2, bids.BID_CREDIT_CURRENCY, 60) == 60
         assert wallet_balance(db, 1, bids.BID_CREDIT_CURRENCY, 60) == 60
         assert load_bag(db, 3) == {}
-        db.execute("DROP TRIGGER refuse")
+        db.connection().exec_driver_sql("DROP TRIGGER refuse")
     assert settle()
     assert not settle()
     assert published == [("c", 3)]

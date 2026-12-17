@@ -38,21 +38,24 @@ def test_token_purchase_preserves_version_and_binding(tmp_path):
         return shop.buy_offer(db, role, bag, 5, 2, 8, grant=ItemDelivery("mail", "Tokens", 1))
 
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES (1)")
-        db.execute(BAG_SCHEMA)
-        db.execute(tokens.TOKEN_COUNT_SCHEMA)
-        db.execute(tokens.TOKEN_WALLET_SCHEMA)
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1)")
+        connection.exec_driver_sql(BAG_SCHEMA)
+        connection.exec_driver_sql(tokens.TOKEN_COUNT_SCHEMA)
+        connection.exec_driver_sql(tokens.TOKEN_WALLET_SCHEMA)
         initialize_wallet(db, {YUANBAO: 100})
         initialize_mail(db)
         assert shop.buy_coins(db, 1, 10) == 80
-        db.execute("CREATE TRIGGER skip BEFORE INSERT ON global_token_shop_counts BEGIN SELECT RAISE(IGNORE); END")
+        connection.exec_driver_sql(
+            "CREATE TRIGGER skip BEFORE INSERT ON global_token_shop_counts BEGIN SELECT RAISE(IGNORE); END"
+        )
     with pytest.raises(sqlite3.IntegrityError), transaction(engine, write=True) as db:
         buy(db)
     with transaction(engine, write=True) as db:
         assert not inbox(db, 1, 1)
         assert shop.wallet(db, 1) == (10, 10)
-        db.execute("DROP TRIGGER skip")
+        db.connection().exec_driver_sql("DROP TRIGGER skip")
         assert buy(db) == {}
         assert not load_bag(db, 1)
     with transaction(engine) as db:

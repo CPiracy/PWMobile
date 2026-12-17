@@ -24,19 +24,20 @@ def test_overflow_after_failed_debit(tmp_path):
         return shop.buy(db, 1, bag, 7, 2, False, 20, now=100, grant=ItemDelivery("bag_or_mail", "Mall", 100))
 
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES (1)")
-        db.execute(BAG_SCHEMA)
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1)")
+        connection.exec_driver_sql(BAG_SCHEMA)
         initialize_wallet(db, {YUANBAO: 100})
         initialize_mail(db)
         assert add_items(db, 1, bag, 2, 1)
-        db.execute("CREATE TRIGGER skip BEFORE INSERT ON global_wallet BEGIN SELECT RAISE(IGNORE); END")
+        connection.exec_driver_sql("CREATE TRIGGER skip BEFORE INSERT ON global_wallet BEGIN SELECT RAISE(IGNORE); END")
     with pytest.raises(sqlite3.IntegrityError), transaction(engine, write=True) as db:
         buy(db)
     with transaction(engine, write=True) as db:
         assert not inbox(db, 1, 100)
         assert wallet_balance(db, 1, YUANBAO, 100) == 100
-        db.execute("DROP TRIGGER skip")
+        db.connection().exec_driver_sql("DROP TRIGGER skip")
         assert buy(db).balance == 80
         assert load_bag(db, 1)[0].item_id == 2
         (letter,) = inbox(db, 1, 100)

@@ -33,10 +33,11 @@ def test_reopen_before_seller_payout(tmp_path):
         approval_delay_seconds=20,
     )
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES (1), (2)")
-        db.execute(BAG_SCHEMA)
-        db.execute(WALLET_SCHEMA)
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1), (2)")
+        connection.exec_driver_sql(BAG_SCHEMA)
+        connection.exec_driver_sql(WALLET_SCHEMA)
         initialize_market(db)
         initialize_mail(db)
         first = open_market(db, 1, "Supply", quota=60)

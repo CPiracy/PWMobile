@@ -25,13 +25,16 @@ def test_replay_mail_after_failed_quota_and_day_change(tmp_path):
     shop = limited.LimitShop(6, 300, {37: limited.DailyLimitOffer(4950, 1, 170, 98, 1, 200000, 41, 0)})
     order = integer(1, 6) + integer(2, 37) + integer(3, 1) + integer(4, 0)
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES (1)")
-        db.execute(BAG_SCHEMA)
-        db.execute(limited.PURCHASE_SCHEMA)
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1)")
+        connection.exec_driver_sql(BAG_SCHEMA)
+        connection.exec_driver_sql(limited.PURCHASE_SCHEMA)
         initialize_wallet(db, {BOUND_INGOTS: 300})
         initialize_mail(db)
-        db.execute("CREATE TRIGGER skip BEFORE INSERT ON global_limit_shop_purchases BEGIN SELECT RAISE(IGNORE); END")
+        connection.exec_driver_sql(
+            "CREATE TRIGGER skip BEFORE INSERT ON global_limit_shop_purchases BEGIN SELECT RAISE(IGNORE); END"
+        )
 
     def purchase(db, now):
         """Execute a single order through the same grant callback as the TCP handler."""
@@ -43,7 +46,7 @@ def test_replay_mail_after_failed_quota_and_day_change(tmp_path):
         with transaction(engine, write=True) as db:
             assert not inbox(db, 1, 17999)
             assert wallet_balance(db, 1, BOUND_INGOTS, 300) == 300
-            db.execute("DROP TRIGGER skip")
+            db.connection().exec_driver_sql("DROP TRIGGER skip")
             assert purchase(db, 17999)[0].balance == 202
             assert purchase(db, 17999) is None
             assert purchase(db, 18000)[0].balance == 104

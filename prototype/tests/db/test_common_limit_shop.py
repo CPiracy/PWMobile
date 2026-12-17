@@ -23,13 +23,14 @@ def test_mail_and_quota_after_restart(tmp_path, weekly):
     shop = common.CommonLimitShop(50, {71: offer}, weekly_quota=weekly)
     name = "global_common_limit_weekly_purchases" if weekly else "global_common_limit_purchases"
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES (1)")
-        db.execute(BAG_SCHEMA)
-        db.execute(common.WEEKLY_PURCHASE_SCHEMA if weekly else common.PURCHASE_SCHEMA)
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1)")
+        connection.exec_driver_sql(BAG_SCHEMA)
+        connection.exec_driver_sql(common.WEEKLY_PURCHASE_SCHEMA if weekly else common.PURCHASE_SCHEMA)
         initialize_wallet(db, {SILVER_COIN: 50})
         initialize_mail(db)
-        db.execute(f"CREATE TRIGGER skip BEFORE INSERT ON {name} BEGIN SELECT RAISE(IGNORE); END")
+        connection.exec_driver_sql(f"CREATE TRIGGER skip BEFORE INSERT ON {name} BEGIN SELECT RAISE(IGNORE); END")
 
     def purchase(db, now):
         """Redeem two units from the only visible page."""
@@ -40,7 +41,7 @@ def test_mail_and_quota_after_restart(tmp_path, weekly):
     with transaction(engine, write=True) as db:
         assert not inbox(db, 1, 100)
         assert wallet_balance(db, 1, SILVER_COIN, 50) == 50
-        db.execute("DROP TRIGGER skip")
+        db.connection().exec_driver_sql("DROP TRIGGER skip")
         assert purchase(db, 100)[0].balance == 36
     with transaction(engine, write=True) as db:
         assert purchase(db, 100) is None

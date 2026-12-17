@@ -34,10 +34,11 @@ def test_buyback_preserves_the_stack_but_never_refunds_the_quota(tmp_path):
         )
 
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES (1), (2)")
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1), (2)")
         for ddl in (BAG_SCHEMA, WALLET_SCHEMA, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, ACCOUNT_DAILY_PURCHASE_SCHEMA):
-            db.execute(ddl)
+            connection.exec_driver_sql(ddl)
         stack = buy(db, 1, 0).bag_slots[0]
         assert shop.sell(db, 1, BACKPACK, stack.guid).balance == 9
         assert buy(db, 2, 0) is None

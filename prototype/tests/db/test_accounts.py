@@ -7,6 +7,7 @@ from contextlib import closing
 import pytest
 
 from pwm.db.accounts import Accounts
+from pwm.db.campaign import Guide
 
 
 def test_upgrade_preserves_legacy_owners_and_reopens(tmp_path):
@@ -58,11 +59,12 @@ def test_character_owner_and_creation_boundary(tmp_path):
     store.upgrade()
     with pytest.raises(RuntimeError, match="abort"):
         with store.new_character("first", "Mage") as (role, db):
-            db.execute("INSERT INTO met_guide (character_id) VALUES (?)", (role["id"],))
+            db.add(Guide(character_id=role["id"]))
+            db.flush()
             raise RuntimeError("abort")
     assert store.characters("first") == []
     with store.new_character("second", "  Mage  ") as (role, db):
-        assert db.execute("SELECT COUNT(*) FROM met_guide").fetchone()[0] == 0
+        assert db.get(Guide, role["id"]) is None
     assert store.characters("second") == [role] == [{"id": 1, "name": "Mage"}]
     with pytest.raises(sqlite3.IntegrityError), store.new_character("first", "mAgE"):
         pytest.fail("A duplicate name reached the role initializer")

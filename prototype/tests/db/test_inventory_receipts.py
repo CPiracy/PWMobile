@@ -24,7 +24,9 @@ def test_receipts_share_storage_and_rollback(tmp_path):
         assert tuple(inventory.load_receipt(db, 1, "same")) == ("first", "{}")
         assert inventory.load_receipt(db, 2, "same") is None
         inventory.save_receipt(db, 2, "same", "second", "[]")
-        db.execute("CREATE TRIGGER skip BEFORE INSERT ON global_bag_split_receipts BEGIN SELECT RAISE(IGNORE); END")
+        db.connection().exec_driver_sql(
+            "CREATE TRIGGER skip BEFORE INSERT ON global_bag_split_receipts BEGIN SELECT RAISE(IGNORE); END"
+        )
     with pytest.raises(sqlite3.IntegrityError), transaction(engine, write=True) as db:
         inventory.save_receipt(db, 1, "other", "third", "{}")
     with closing(sqlite3.connect(path)) as db:

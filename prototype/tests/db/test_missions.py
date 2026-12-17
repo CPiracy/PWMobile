@@ -15,11 +15,12 @@ def database(tmp_path, request):
     """Provide one mission owner and an independent role in the same world."""
     path = tmp_path / "missions.db"
     engine = Accounts(path).engine
-    with transaction(engine, write=True) if request.param == "session" else closing(sqlite3.connect(path)) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
         db.execute("INSERT INTO global_roles VALUES (1), (2)")
         db.execute("CREATE TABLE characters (id INTEGER PRIMARY KEY, account_id TEXT)")
         db.execute("INSERT INTO characters VALUES (1, 'a'), (2, 'b')")
+    with transaction(engine, write=True) if request.param == "session" else closing(sqlite3.connect(path)) as db:
         missions.initialize_missions(db)
         yield db
 

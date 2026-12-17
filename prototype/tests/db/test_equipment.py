@@ -38,18 +38,21 @@ def test_container_rollback_and_return(tmp_path):
     )
     role = {"id": 1, "level": 3, "profession": 1}
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES (1), (2)")
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1), (2)")
         for ddl in (BAG_SCHEMA, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA):
-            db.execute(ddl)
+            connection.exec_driver_sql(ddl)
         sack = add_items(db, 1, bag, 5, 1)[0]
         goods = add_items(db, 1, bag, 7, 3)[1]
         assert move_equipment(db, bag, role, sack.guid, equip=True)
-        db.execute("CREATE TRIGGER refuse BEFORE INSERT ON global_equipped_container BEGIN SELECT RAISE(IGNORE); END")
+        connection.exec_driver_sql(
+            "CREATE TRIGGER refuse BEFORE INSERT ON global_equipped_container BEGIN SELECT RAISE(IGNORE); END"
+        )
     with pytest.raises(sqlite3.IntegrityError), transaction(engine, write=True) as db:
         move_container_stack(db, bag, 1, sack.guid, goods.guid, deposit=True)
     with transaction(engine, write=True) as db:
-        db.execute("DROP TRIGGER refuse")
+        db.connection().exec_driver_sql("DROP TRIGGER refuse")
         assert load_bag(db, 1) == {1: goods}
         assert load_equipment(db, 1) == {EQUIPPED_CONTAINER_SLOT: sack}
         assert move_container_stack(db, bag, 1, sack.guid, goods.guid, deposit=True) == {1: None}

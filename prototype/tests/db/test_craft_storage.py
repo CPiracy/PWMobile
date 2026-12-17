@@ -25,7 +25,7 @@ def test_rank_write_refusal_preserves_deposited_contribution(tmp_path):
         craft.save_craft_ranks(db, 1, levels, 19)
     with transaction(engine, write=True) as db:
         assert craft.contribution_balance(db, 1, 0) == 21
-        db.execute("DROP TRIGGER skip")
+        db.connection().exec_driver_sql("DROP TRIGGER skip")
         craft.save_craft_ranks(db, 1, levels, 19)
         craft.save_craft_contribution(db, 1, 17)
         craft.save_craft_state(db, 1, (12, 4, 2))

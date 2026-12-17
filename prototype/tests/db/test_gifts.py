@@ -21,10 +21,11 @@ def test_gift_rollback_preserves_outer_transaction(tmp_path, session):
         {"rewards": [{"items": [{"item_id": 12, "quantity": 1}, {"item_id": 13, "quantity": 1}]}]}, bag
     )
     with transaction(engine, write=True) as db:
-        db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO global_roles VALUES (1)")
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1)")
         for ddl in (BAG_SCHEMA, WALLET_SCHEMA, SCHEMA):
-            db.execute(ddl)
+            connection.exec_driver_sql(ddl)
     with transaction(engine, write=True) if session else closing(sqlite3.connect(path)) as db:
         save_wallet_balance(db, 1, SILVER_COIN, 9)
         assert gift.claim(db, 1, 1, bag, 0) is None

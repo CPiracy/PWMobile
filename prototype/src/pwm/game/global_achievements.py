@@ -1,8 +1,11 @@
 """Level thresholds and ordinary achievement records for authored profiles."""
 
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
+from pwm.db import achievements as store
+from pwm.db.achievements import CLAIMS_SCHEMA as CLAIMS_SCHEMA
+from pwm.db.achievements import POINT_CLAIMS_SCHEMA as POINT_CLAIMS_SCHEMA
+from pwm.db.achievements import claimed_records as claimed_records
 from pwm.game import global_mail
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, can_allocate_bag_guids, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
@@ -14,20 +17,6 @@ SYNC_ACHIEVEMENT_INFO = 10511
 UPDATE_ACHIEVEMENT_INFO = 11798
 SYNC_ACHIEVEMENT_POINT_REWARDS = 12627
 ACHIEVEMENT_POINTS_FIELD = 58
-CLAIMS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_achievement_claims (
-        character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-        record_id INTEGER NOT NULL,
-        PRIMARY KEY (character_id, record_id)
-    )
-"""
-POINT_CLAIMS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_achievement_point_claims (
-        character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-        reward_id INTEGER NOT NULL,
-        PRIMARY KEY (character_id, reward_id)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -183,11 +172,8 @@ def point_reward_snapshot(database, role_id):
     Returns:
         The repeated reward ID field of the ordinary reward snapshot.
     """
-    rows = database.execute(
-        "SELECT reward_id FROM global_achievement_point_claims WHERE character_id = ? ORDER BY reward_id",
-        (role_id,),
-    )
-    return command_type(SYNC_ACHIEVEMENT_POINT_REWARDS)(f1=[reward_id for (reward_id,) in rows]).SerializeToString()
+    rewards = store.claimed_rewards(database, role_id)
+    return command_type(SYNC_ACHIEVEMENT_POINT_REWARDS)(f1=rewards).SerializeToString()
 
 
 def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
@@ -209,16 +195,7 @@ def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
     Raises:
         IntegrityError: A backpack, mailbox or claim write was refused.
     """
-    key = role_id, reward.reward_id
-    if (
-        database.execute(
-            """
-        SELECT 1 FROM global_achievement_point_claims WHERE character_id = ? AND reward_id = ?
-    """,
-            key,
-        ).fetchone()
-        is not None
-    ):
+    if store.reward_claimed(database, role_id, reward.reward_id):
         return None
     slots = {}
     letters = []
@@ -242,35 +219,8 @@ def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
         )
         global_mail.deliver(database, letter)
         letters.append(letter)
-    if (
-        database.execute(
-            """
-        INSERT INTO global_achievement_point_claims (character_id, reward_id) VALUES (?, ?)
-    """,
-            key,
-        ).rowcount
-        != 1
-    ):
-        raise IntegrityError("Could not save the achievement point reward claim")
+    store.claim_reward(database, role_id, reward.reward_id)
     return slots, letters
-
-
-def claimed_records(database, role_id):
-    """Read the recorded achievement claims for a character.
-
-    Args:
-        database: Open game database connection.
-        role_id: Selected character ID.
-    Returns:
-        Set of record IDs whose rewards the role received.
-    """
-    return {
-        record_id
-        for (record_id,) in database.execute(
-            "SELECT record_id FROM global_achievement_claims WHERE character_id = ?",
-            (role_id,),
-        )
-    }
 
 
 def claim_record_reward(database, role_id, bag, record, *, starting_silver):
@@ -291,16 +241,7 @@ def claim_record_reward(database, role_id, bag, record, *, starting_silver):
     Raises:
         IntegrityError: The backpack, wallet, or claim marker was not written.
     """
-    key = role_id, record.record_id
-    if (
-        database.execute(
-            """
-        SELECT 1 FROM global_achievement_claims WHERE character_id = ? AND record_id = ?
-    """,
-            key,
-        ).fetchone()
-        is not None
-    ):
+    if store.record_claimed(database, role_id, record.record_id):
         return None
     slots, balance = (), None
     if record.silver:
@@ -312,16 +253,7 @@ def claim_record_reward(database, role_id, bag, record, *, starting_silver):
         slots = add_items(database, role_id, bag, *record.reward)
         if slots is None:
             return None
-    if (
-        database.execute(
-            """
-        INSERT INTO global_achievement_claims (character_id, record_id) VALUES (?, ?)
-    """,
-            key,
-        ).rowcount
-        != 1
-    ):
-        raise IntegrityError("Could not save the achievement reward claim")
+    store.claim_record(database, role_id, record.record_id)
     return slots, balance
 
 

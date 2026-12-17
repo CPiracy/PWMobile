@@ -98,9 +98,17 @@ final class LessonApi {
         return challenge != null;
     }
 
-    void code(boolean invalid) throws Exception {
+    enum Sample { FIRST, SECOND, INVALID }
+
+    void code(Sample sample) throws Exception {
+        boolean invalid = sample == Sample.INVALID;
         if (challenge == null) throw new AssertionError("Challenge required");
-        JSONObject fixture = new JSONObject().put("challenge_id", challenge).put("code", invalid ? "000000" : "287082");
+        String example = switch (sample) {
+            case FIRST -> "287082";
+            case SECOND -> "359152";
+            case INVALID -> "000000";
+        };
+        JSONObject fixture = new JSONObject().put("challenge_id", challenge).put("code", example);
         JSONObject result = exchange("POST", "/session/totp", fixture, false, invalid ? 401 : 201);
         if (invalid) reject(result, "invalid_code");
         else replace(result);

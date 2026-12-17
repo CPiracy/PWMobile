@@ -193,7 +193,8 @@ public final class ApiApp extends Application implements Lab.Entry {
                         return;
                     }
                 }
-                case CODE -> api.code(false);
+                case CODE -> api.code(lab.getIntent().getBooleanExtra("lesson_next_tick", false)
+                        ? LessonApi.Sample.SECOND : LessonApi.Sample.FIRST);
                 case PLAY -> {
                     try {
                         LessonGame game = LessonGame.enter(api.ticket());

@@ -7,12 +7,13 @@ from contextlib import ExitStack
 from launcher import Launcher
 
 
-def exercise(first, second):
+def exercise(first, second, *, paired_codes=False):
     """Check admission, replacement and cancellation through normal Android buttons.
 
     Args:
         first: Verified launcher for the first isolated emulator.
         second: Verified launcher for the second isolated emulator.
+        paired_codes: Confirm sign-in on distinct sample steps and sign out A first.
 
     Raises:
         RuntimeError: The expected state was missing or Play was offered twice.
@@ -29,9 +30,15 @@ def exercise(first, second):
         device.find("play", tap=True)
         device.find("ready")
 
-    first.exercise("prepare")
+    first.exercise("first-totp" if paired_codes else "prepare")
+    confirmed = time.monotonic()
     play(first, "A")
-    second.exercise("prepare")
+    if paired_codes:
+        time.sleep(max(0, 31 - (time.monotonic() - confirmed)))
+        if time.monotonic() - confirmed < 30:
+            raise RuntimeError("The second sample step is not available yet")
+        print("PASS next test interval", flush=True)
+    second.exercise("second-totp" if paired_codes else "prepare")
     first.find("ready")
     print("PASS B sign-in leaves A playing", flush=True)
     play(second, "B")
@@ -41,25 +48,29 @@ def exercise(first, second):
     first.find("play")
     second.find("ready")
     print("PASS A restart leaves B playing", flush=True)
-    play(first, "A")
-    second.find("disconnected")
-    second.find("sign_out", tap=True)
-    second.find("remember_lesson")
-    first.find("ready")
-    print("PASS B signs out without taking play", flush=True)
-    first.command("shell", "input", "keyevent", "KEYCODE_HOME")
+    if paired_codes:
+        waiting, playing, seat = first, second, "B"
+    else:
+        play(first, "A")
+        second.find("disconnected")
+        waiting, playing, seat = second, first, "A"
+    waiting.find("sign_out", tap=True)
+    waiting.find("remember_lesson")
+    playing.find("ready")
+    print("PASS waiting device signs out without taking play", flush=True)
+    playing.command("shell", "input", "keyevent", "KEYCODE_HOME")
     time.sleep(2)
-    first.launch(cold=False)
-    first.find("ready")
+    playing.launch(cold=False)
+    playing.find("ready")
     print("PASS foreground return", flush=True)
-    first.command("shell", "input", "keyevent", "KEYCODE_BACK")
+    playing.command("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(2)
-    first.launch()
-    first.find("play")
+    playing.launch()
+    playing.find("play")
     print("PASS reopening waits for Play", flush=True)
-    play(first, "A")
-    first.find("sign_out", tap=True)
-    first.find("remember_lesson")
+    play(playing, seat)
+    playing.find("sign_out", tap=True)
+    playing.find("remember_lesson")
     for device in (first, second):
         device.launch()
         device.find("connect")
@@ -69,6 +80,7 @@ def exercise(first, second):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
+    parser.add_argument("--totp-pair", action="store_true", help="use consecutive public example steps")
     args = parser.parse_args()
     base = [args.adb, "-P", "5193", "-s"]
     a = Launcher([*base, "emulator-5756"], "PwmApi278A")
@@ -76,5 +88,5 @@ if __name__ == "__main__":
     with ExitStack() as cleanup:
         cleanup.callback(a.route, False)
         cleanup.callback(b.route, False)
-        exercise(a, b)
+        exercise(a, b, paired_codes=args.totp_pair)
     print("PASS two launchers")

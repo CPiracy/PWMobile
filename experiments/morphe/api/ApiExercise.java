@@ -80,12 +80,12 @@ public final class ApiExercise extends Instrumentation {
             if (api.signedIn()) throw new AssertionError();
             show(CODE, 0);
             tap(CODE);
-            api.code(true);
+            api.code(LessonApi.Sample.INVALID);
             if (api.signedIn()) throw new AssertionError();
             show(CODE, bad_code);
             phase = "code";
             tap(CODE);
-            api.code(false);
+            api.code(LessonApi.Sample.FIRST);
         }
         if (!api.signedIn()) throw new AssertionError();
         show(DONE, 0);

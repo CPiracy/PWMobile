@@ -73,11 +73,12 @@ class Launcher:
                 self.command("reverse", "--remove", self.connected[-1])
                 self.connected.pop()
 
-    def launch(self, *, cold=True):
+    def launch(self, *, cold=True, next_tick=False):
         """Open the launcher component, optionally stopping the previous process.
 
         Args:
             cold: Require a cold restart. Otherwise bring the current task to the foreground.
+            next_tick: Select the second public sample in the paired demonstration.
 
         Raises:
             RuntimeError: The original process did not stop.
@@ -91,6 +92,8 @@ class Launcher:
         selected = self.command("shell", "cmd", "package", "resolve-activity", "--brief", *intent, "-p", PACKAGE)
         if component not in selected.splitlines():
             raise RuntimeError("Unexpected launcher")
+        if next_tick:
+            intent.extend(["--ez", "lesson_next_tick", "true"])
         result = self.command("shell", "am", "start", "-W", *intent, "-f", "0x10200000", "-n", component)
         if "Status: ok" not in result or ("LaunchState: COLD" in result) != cold:
             raise RuntimeError("Unexpected launch state")
@@ -152,7 +155,7 @@ class Launcher:
             RuntimeError: A visible state or process check failed.
         """
         self.route(True)
-        self.launch()
+        self.launch(next_tick=phase == "second-totp")
         if phase == "revoked":
             self.find("expired")
             self.launch()
@@ -171,13 +174,15 @@ class Launcher:
             self.find("connect", tap=True)
         self.find("remember_lesson", tap=True)
         self.find("enter", tap=True)
+        if phase in {"first-totp", "second-totp"}:
+            self.find("confirm", tap=True)
         if phase == "totp":
             self.find("confirm")
             self.find("back", tap=True)
             self.find("enter", tap=True)
             self.find("confirm", tap=True)
         self.find("play")
-        if phase == "prepare":
+        if phase in {"prepare", "first-totp", "second-totp"}:
             return
         self.route(False)
         self.launch()

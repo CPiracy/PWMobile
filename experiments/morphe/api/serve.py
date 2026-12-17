@@ -7,8 +7,9 @@ import ssl
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import monotonic
 
-from pwm.api.client import ClientWorldServer
+from pwm.api.client import ClientHandler, ClientWorldServer
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.models import Settings
 from pwm.game.global_game import GlobalGameServer, Scene
@@ -31,15 +32,46 @@ def seed_roles(game):
         raise ValueError("Unexpected lesson roster")
 
 
+def install_pair_clock(world):
+    """Use exactly two public test steps without changing either machine's clock.
+
+    Args:
+        world: Fresh HTTPS server, before its listener starts serving requests.
+    """
+    next_step = None
+
+    def now():
+        """Return the first or second synthetic timestamp after a real 30-second delay."""
+        return 60 if next_step is not None and monotonic() >= next_step else 30
+
+    class PairHandler(ClientHandler):
+        """Start the delay only when the first second-factor confirmation commits."""
+
+        def reply(self, status, value):
+            """Send the normal response and schedule the second test step once.
+
+            Args:
+                status: HTTP result produced by the regular sign-in service.
+                value: Unmodified JSON response body.
+            """
+            nonlocal next_step
+            if self.path == "/session/totp" and status == 201 and next_step is None:
+                next_step = monotonic() + 30
+            super().reply(status, value)
+
+    world.RequestHandlerClass = PairHandler
+    world.clock = now
+
+
 def run(folder, mode, *, roster=False):
     """Offer the exercise routes to a local Android test instance.
 
-    Only the TOTP exercise freezes the application clock. Its secret is the
+    Both TOTP modes use a synthetic application clock. The test seed is the
     public reference value from RFC 6238, never a user's authenticator.
 
     Args:
         folder: Private directory with the one-use TLS certificate and key.
-        mode: Plain sign-in or the fixed TOTP lesson.
+        mode: Plain sign-in, a single TOTP step or two timed TOTP steps.
         roster: Initialize two fictional characters in creation order.
 
     Raises:
@@ -49,7 +81,9 @@ def run(folder, mode, *, roster=False):
     tls.load_cert_chain(folder / "server.pem", folder / "server.key")
     ca = (folder / "ca.pem").read_bytes()
     settings = Settings(server={"client": {"name": "Offline Lab"}})
-    factors = {"lesson": base64.b32encode(b"12345678901234567890").decode("ascii")} if mode == "totp" else {}
+    factors = (
+        {"lesson": base64.b32encode(b"12345678901234567890").decode("ascii")} if mode in {"totp", "totp-pair"} else {}
+    )
     with TemporaryDirectory(prefix="pwm-lesson-") as directory:
         path = Path(directory) / "world.db"
         with LocalWorldServer(path, port=0, allow_registration=True) as setup:
@@ -58,6 +92,8 @@ def run(folder, mode, *, roster=False):
         with ClientWorldServer(path, port=19545, settings=settings, tls=tls, public_ca=ca, factors=factors) as world:
             if mode == "totp":
                 world.clock = lambda: 59
+            elif mode == "totp-pair":
+                install_pair_clock(world)
             with GlobalGameServer(
                 world, 19546, Scene(11, (206.42, 323.463, 201.0)), send_mask=b"local-lesson-only"
             ) as game:
@@ -77,7 +113,7 @@ def run(folder, mode, *, roster=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", required=True, type=Path, help="private loopback TLS directory from issue.sh")
-    parser.add_argument("--mode", required=True, choices=("plain", "totp"))
+    parser.add_argument("--mode", required=True, choices=("plain", "totp", "totp-pair"))
     parser.add_argument("--roster", action="store_true", help="show two fictional characters before selection")
     options = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)

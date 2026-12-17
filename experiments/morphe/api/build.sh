@@ -29,6 +29,7 @@ openssl verify -CAfile res/raw/lesson_ca.pem res/raw/lesson_ca.pem
 cp "$src/lesson.xml" res/xml/
 bash "$src/../build.sh" "$work/control" > "$out/build.log" 2>&1
 "$tools/aapt2" compile --dir "$src/../dialog/res" -o strings.zip
+cp -r "$src/res/." res/
 "$tools/aapt2" compile --dir res -o network.zip
 "$tools/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" --java gen \
     --version-name 1.0 --version-code 1 -o original.apk strings.zip network.zip

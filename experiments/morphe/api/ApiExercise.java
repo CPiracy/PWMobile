@@ -7,6 +7,9 @@ import android.os.SystemClock;
 import android.widget.CheckBox;
 import android.widget.TextView;
 import java.net.ConnectException;
+import java.nio.file.Files;
+import java.util.Arrays;
+import javax.crypto.AEADBadTagException;
 
 import static android.content.DialogInterface.BUTTON_POSITIVE;
 import static lab.pwm.dialog.Lab.Screen.*;
@@ -66,12 +69,12 @@ public final class ApiExercise extends Instrumentation {
         }
         phase = "invalid login";
         tap(LOGIN);
-        api.login(totp, true);
+        api.login(true, true);
         if (api.signedIn()) throw new AssertionError();
         show(LOGIN, bad_login);
         phase = "login";
         tap(LOGIN);
-        api.login(totp, false);
+        if (api.login(true, false) != totp) throw new AssertionError();
         if (totp) {
             phase = "invalid code";
             if (api.signedIn()) throw new AssertionError();
@@ -109,7 +112,7 @@ public final class ApiExercise extends Instrumentation {
         phase = "offline";
         waitForRoute(false);
         try {
-            api.resume();
+            if (!api.resume(api.renewal())) throw new AssertionError();
             throw new AssertionError("Expected connection refusal");
         } catch (ConnectException refused) {
             if (!api.signedIn()) throw new AssertionError();
@@ -122,6 +125,32 @@ public final class ApiExercise extends Instrumentation {
         api.serverName();
     }
 
+    private void checkStorage() throws Exception {
+        phase = "encrypted storage";
+        var context = getTargetContext();
+        var probe = java.io.File.createTempFile("probe", ".gcm", context.getNoBackupFilesDir());
+        var vault = new Renewal(context, probe);
+        try {
+            String sample = "public exercise marker";
+            vault.save(sample);
+            byte[] first = Files.readAllBytes(probe.toPath());
+            vault.save(sample);
+            byte[] second = Files.readAllBytes(probe.toPath());
+            if (Arrays.equals(first, second) || !sample.equals(vault.read())) throw new AssertionError();
+            second[second.length - 1] ^= 1;
+            Files.write(probe.toPath(), second);
+            try {
+                vault.read();
+                throw new AssertionError("Corruption accepted");
+            } catch (AEADBadTagException expected) {
+                vault.clear();
+                if (vault.read() != null) throw new AssertionError();
+            }
+        } finally {
+            vault.clear();
+        }
+    }
+
     @Override public void onStart() {
         Bundle output = new Bundle();
         try {
@@ -131,6 +160,7 @@ public final class ApiExercise extends Instrumentation {
             if (launcher == null || !launcher.getComponent().getClassName().equals(Lab.class.getName())) {
                 throw new AssertionError("Wrong launcher");
             }
+            ((ApiApp) context.getApplicationContext()).manualExercise = true;
             lab = (Lab) startActivitySync(launcher);
             waitForIdleSync();
             if (wrongRoot) {
@@ -144,10 +174,11 @@ public final class ApiExercise extends Instrumentation {
                     return;
                 }
             }
+            checkStorage();
             signIn();
             if (outage) interruptRoute();
             phase = "refresh";
-            api.resume();
+            if (!api.resume(api.renewal())) throw new AssertionError();
             phase = "ticket";
             api.ticket();
             show(DONE, 0);

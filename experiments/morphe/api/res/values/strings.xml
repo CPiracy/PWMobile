@@ -1,0 +1,10 @@
+<resources>
+    <string name="lesson">Local HTTPS exercise</string>
+    <string name="remember_lesson">Remember sign-in</string>
+    <string name="waiting">Connecting…</string>
+    <string name="ready">Practice ticket received</string>
+    <string name="sign_out">Sign out</string>
+    <string name="lesson_error">Exercise failed</string>
+    <string name="signed_in">Signed in</string>
+    <string name="play">Play</string>
+</resources>

@@ -22,6 +22,12 @@ import static lab.pwm.dialog.R.string.*;
 
 /** Offline demonstration with fixed labels and no text input. */
 public final class Lab extends Activity {
+    /** Optional entry point supplied only by the loopback exercise. */
+    interface Entry {
+        boolean open(Lab activity);
+    }
+
+    Runnable onBack;
     enum Screen { SERVER, TRUST, LOGIN, CODE, DONE }
     String host;
     static final String OLD = "71AC45EDF2C14FD026AB03A89D935FBB5E64BD0F56CAA06E1F7B1F7E5F4C9DAC";
@@ -42,6 +48,7 @@ public final class Lab extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getApplication() instanceof Entry entry && entry.open(this)) return;
         menu(Locale.getDefault());
         start(first);
     }
@@ -203,6 +210,10 @@ public final class Lab extends Activity {
     }
 
     private void previous() {
+        if (onBack != null) {
+            onBack.run();
+            return;
+        }
         if (screen == Screen.CODE) show(Screen.LOGIN, 0);
         else if (screen != Screen.SERVER && screen != Screen.DONE) show(Screen.SERVER, 0);
         else current.dismiss();

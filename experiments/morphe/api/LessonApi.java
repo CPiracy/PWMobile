@@ -14,8 +14,10 @@ final class LessonApi {
     private String challenge;
     private String access;
     private String refresh;
+    private boolean remember;
+    private int status;
 
-    private JSONObject exchange(String method, String path, JSONObject body, boolean authorized, int expected)
+    private JSONObject exchange(String method, String path, JSONObject body, boolean authorized, int... expected)
             throws Exception {
         URL url = new URL("https://" + ADDRESS + path);
         HttpsURLConnection http = (HttpsURLConnection) url.openConnection(Proxy.NO_PROXY);
@@ -39,8 +41,10 @@ final class LessonApi {
                     stream.write(payload);
                 }
             }
-            int status = http.getResponseCode();
-            if (status != expected) throw new AssertionError("Unexpected HTTP status " + status);
+            status = http.getResponseCode();
+            if (java.util.Arrays.stream(expected).noneMatch(code -> code == status)) {
+                throw new java.io.IOException("Unexpected HTTP status");
+            }
             if (status == 204) return null;
             try (InputStream stream = status >= 400 ? http.getErrorStream() : http.getInputStream()) {
                 byte[] bytes = stream.readNBytes(8193);
@@ -65,8 +69,9 @@ final class LessonApi {
     private void replace(JSONObject body) throws Exception {
         expires(body);
         String nextAccess = text(body, "access_token");
-        String nextRefresh = text(body, "refresh_token");
-        if (nextRefresh.equals(refresh) || nextAccess.equals(access) || nextRefresh.equals(nextAccess)) {
+        if (remember != body.has("refresh_token")) throw new AssertionError("Unexpected persistence");
+        String nextRefresh = remember ? text(body, "refresh_token") : null;
+        if (nextAccess.equals(access) || nextAccess.equals(nextRefresh) || (remember && nextRefresh.equals(refresh))) {
             throw new AssertionError("Expected distinct rotated values");
         }
         access = nextAccess;
@@ -78,17 +83,19 @@ final class LessonApi {
         return text(exchange("GET", "/server", null, false, 200), "server_name");
     }
 
-    void login(boolean totp, boolean invalid) throws Exception {
+    boolean login(boolean remember, boolean invalid) throws Exception {
+        this.remember = remember;
         JSONObject fixture = new JSONObject().put("account_id", "lesson")
-                .put("password", invalid ? "incorrect-lab-example" : "only-a-lab-example").put("remember", true);
-        JSONObject result = exchange("POST", "/session", fixture, false, invalid ? 401 : totp ? 202 : 201);
+                .put("password", invalid ? "incorrect-lab-example" : "only-a-lab-example").put("remember", remember);
+        JSONObject result = exchange("POST", "/session", fixture, false, invalid ? new int[]{401} : new int[]{201, 202});
         if (invalid) {
             reject(result, "invalid_credentials");
-        } else if (totp) {
+        } else if (status == 202) {
             expires(result);
             if (result.has("access_token") || result.has("refresh_token")) throw new AssertionError("Premature session");
             challenge = text(result, "challenge_id");
         } else replace(result);
+        return challenge != null;
     }
 
     void code(boolean invalid) throws Exception {
@@ -106,13 +113,25 @@ final class LessonApi {
     }
 
     boolean signedIn() {
-        return access != null && refresh != null && challenge == null;
+        return access != null && (!remember || refresh != null) && challenge == null;
     }
 
-    void resume() throws Exception {
-        if (!signedIn()) throw new AssertionError("No entry to resume");
-        JSONObject request = new JSONObject().put("refresh_token", refresh);
-        replace(exchange("POST", "/session/refresh", request, false, 200));
+    String renewal() {
+        return refresh;
+    }
+
+    boolean resume(String previous) throws Exception {
+        if (previous == null || previous.isBlank()) throw new AssertionError("No entry to resume");
+        JSONObject request = new JSONObject().put("refresh_token", previous);
+        JSONObject response = exchange("POST", "/session/refresh", request, false, 200, 401);
+        if (status == 401) {
+            reject(response, "invalid_refresh");
+            return false;
+        }
+        remember = true;
+        refresh = previous;
+        replace(response);
+        return true;
     }
 
     void ticket() throws Exception {

@@ -1,0 +1,10 @@
+<resources>
+    <string name="lesson">Учебный вход по HTTPS</string>
+    <string name="remember_lesson">Запомнить вход</string>
+    <string name="waiting">Подключение…</string>
+    <string name="ready">Учебный билет получен</string>
+    <string name="sign_out">Выйти</string>
+    <string name="lesson_error">Ошибка учебного входа</string>
+    <string name="signed_in">Вход выполнен</string>
+    <string name="play">Играть</string>
+</resources>

@@ -962,6 +962,15 @@ def item_link_chat_request(values, channel):
 
 
 def world_chat_link_download_request(payload, *, decoded=None):
+    """Validate a download request for a linked item in chat.
+
+    Args:
+        payload: Unmasked Protobuf payload.
+        decoded: Protobuf model already parsed by the dispatcher, when present.
+
+    Returns:
+        The two positive link identifiers, or None for an unsupported request.
+    """
     values = catalog.single_values(CHATLINK_DOWNLOAD, payload, decoded=decoded)
     if values and values.keys() == {1, 2, 4} and values[1] == CHATLINK_ITEM and values[2] > 0 and values[4] > 0:
         return values[2], values[4]
@@ -2277,6 +2286,18 @@ def encode_attributes(values, *, message=SYNC_ATTRIBUTES):
 
 
 def npc_message(npc, *, hp=None, max_hp=None, name=None, owner_id=None):
+    """Encode the visible NPC state with optional runtime overrides.
+
+    Args:
+        npc: Scene NPC definition.
+        hp: Current health, if known.
+        max_hp: Maximum health, if known.
+        name: Runtime display name.
+        owner_id: Character controlling the NPC, if any.
+
+    Returns:
+        Serialized scene creation message.
+    """
     packet = command_type(CREATE_NPC)()
     base = packet.f1
     base.f1, base.f2 = npc.server_id, npc.data_id
@@ -2712,6 +2733,11 @@ class GameHandler(BaseRequestHandler):
         send_frame(self.request, message, body)
 
     def set_scene_player(self, player):
+        """Update scene membership and release state tied to the previous participant.
+
+        Args:
+            player: New visible character, or None on departure.
+        """
         if not self.server.scene_players:
             return
         with self.send_lock, self.server.connections_lock:
@@ -3124,6 +3150,7 @@ class GameHandler(BaseRequestHandler):
             self.reply(GAME_CONFIG, config + (fields if active else global_league_ranking.clear_supreme_calendar()))
 
     def publish_scene_movement(self):
+        """Queue the active participant's movement for nearby connections."""
         player = self.scene_player
         if player is None:
             return
@@ -3255,6 +3282,12 @@ class GameHandler(BaseRequestHandler):
         return None
 
     def handle_mount_mark(self, payload, *, decoded=None):
+        """Store a valid selection from the character's mount collection.
+
+        Args:
+            payload: Unmasked Protobuf payload.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         command = MOUNT_MARK
         if (mount_id := riding_mount_id(payload, command=command, decoded=decoded)) is None:
             return
@@ -3265,6 +3298,13 @@ class GameHandler(BaseRequestHandler):
             self.reply(MOUNT_MARK_RESULT, command_type(MOUNT_MARK_RESULT)(f1=mount_id, f2=0).SerializeToString())
 
     def handle_mount_request(self, payload, *, riding, decoded=None):
+        """Apply a mount or dismount request to the current scene.
+
+        Args:
+            payload: Unmasked Protobuf payload.
+            riding: True to mount, False to dismount.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         command = MOUNT_MOUNT if riding else MOUNT_UNMOUNT
         if (mount_id := riding_mount_id(payload, command=command, decoded=decoded)) is None:
             return
@@ -3446,6 +3486,14 @@ class GameHandler(BaseRequestHandler):
         self.write_reply(PET_BASE_INFO, roster, expected_player=expected_player)
 
     def login(self, frame):
+        """Admit a connection with a local ticket and return its owner's role list.
+
+        Args:
+            frame: First client packet after the world challenge, or None at end of stream.
+
+        Returns:
+            True once this socket is admitted, otherwise False.
+        """
         if frame is None or frame[0] != LOGIN:
             return False
         ticket = game_ticket(frame[1])
@@ -5760,6 +5808,14 @@ class GameHandler(BaseRequestHandler):
                 self.sync_deliveries(grant.letters, grant.now)
 
     def trade_at_store(self, message, payload, sequence, *, decoded=None):
+        """Apply one ordered NPC shop transaction and publish its result.
+
+        Args:
+            message: Incoming command number.
+            payload: Unmasked Protobuf payload.
+            sequence: Client frame sequence used to reject duplicate operations.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         if sequence is None or (
             self.store_trade_sequence is not None and not 0 < (sequence - self.store_trade_sequence) % (2**32) < 2**31
         ):
@@ -5787,6 +5843,11 @@ class GameHandler(BaseRequestHandler):
             self.buy_at_limit_shop(payload, decoded=decoded)
 
     def sync_life_skills(self, role):
+        """Publish vigor, crafting ranks and available gathering points.
+
+        Args:
+            role: Character state for the current operation.
+        """
         profile = self.server.craft
         source = profile.source
         ranks_available = role["level"] >= profile.min_role_level
@@ -5810,6 +5871,14 @@ class GameHandler(BaseRequestHandler):
                 self.reply(CREATE_GATHER, source.spawn_packet())
 
     def use_life_skill(self, message, payload, sequence, *, decoded=None):
+        """Process a sequenced gathering or crafting request for this role.
+
+        Args:
+            message: Incoming command number.
+            payload: Unmasked Protobuf payload.
+            sequence: Client frame sequence used to reject duplicate operations.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         if (
             sequence is None
             or self.craft_sequence is not None
@@ -5903,6 +5972,11 @@ class GameHandler(BaseRequestHandler):
         return ItemDelivery.for_world(self.server.world, action, source)
 
     def raise_life_skill(self, skill):
+        """Upgrade a crafting skill and publish the resulting rank and costs.
+
+        Args:
+            skill: Requested crafting skill identifier.
+        """
         profile = self.server.craft
         with self.server.craft_lock:
             with self.server.world.transaction(write=True) as database:
@@ -6039,6 +6113,12 @@ class GameHandler(BaseRequestHandler):
                 self.sync_deliveries(grant.letters, grant.now)
 
     def buy_at_mall(self, payload, *, decoded=None):
+        """Validate a mall purchase and publish the resulting inventory changes.
+
+        Args:
+            payload: Unmasked Protobuf payload.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         arguments = mall_arguments(payload, decoded=decoded)
         if arguments is None:
             return
@@ -6060,6 +6140,11 @@ class GameHandler(BaseRequestHandler):
                 self.sync_deliveries(grant.letters, grant.now)
 
     def buy_at_exchange(self, payload):
+        """Check and apply one exchange offer for the current purchase period.
+
+        Args:
+            payload: Unmasked Protobuf payload.
+        """
         arguments = shop_arguments(EXCHANGE_BUY, payload)
         if arguments is None:
             return
@@ -6117,6 +6202,11 @@ class GameHandler(BaseRequestHandler):
         )
 
     def sync_exchange_count(self, now):
+        """Refresh the exchange counters on entry or when a new period begins.
+
+        Args:
+            now: Current world time in seconds.
+        """
         if (exchange := self.server.exchange) is None or self.exchange_day == (day := exchange.day(now)):
             return
         with self.server.world.transaction() as database:
@@ -6126,6 +6216,7 @@ class GameHandler(BaseRequestHandler):
         self.exchange_day = day
 
     def sync_token_shop(self):
+        """Send the token balance and versioned shop counters to the current role."""
         shop = self.server.token_shop
         role = self.server.role(self.account.id, self.role_id)
         if role is not None and shop.open(role["level"], time()):
@@ -6133,6 +6224,13 @@ class GameHandler(BaseRequestHandler):
                 self.reply(TOKEN_SHOP_STATE, shop.status(database, self.role_id))
 
     def buy_at_token_shop(self, message, payload, *, decoded=None):
+        """Validate a coin purchase or an offer redemption before publishing the result.
+
+        Args:
+            message: Incoming command number.
+            payload: Unmasked Protobuf payload.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         arguments = token_shop_arguments(message, payload, decoded=decoded)
         if arguments is None:
             return
@@ -6168,6 +6266,12 @@ class GameHandler(BaseRequestHandler):
         self.reply(TOKEN_SHOP_STATE, state)
 
     def sync_activeness(self, now, *, force=False):
+        """Publish the character's current activity period and claimed rewards.
+
+        Args:
+            now: Current world time in seconds.
+            force: Send a fresh update even when the period has not changed.
+        """
         if (activity := self.server.activeness) is None:
             return
         day = activity.day(now)
@@ -6378,6 +6482,15 @@ class GameHandler(BaseRequestHandler):
         self.reply(CREATE_NPC, npc_message(npc, name=market.name, owner_id=market.owner_id))
 
     def market_snapshot(self, now, owner_id=None):
+        """Build a public stall view or the current owner's private view.
+
+        Args:
+            now: Current world time in seconds.
+            owner_id: Public stall owner to inspect, or None for the current player's own view.
+
+        Returns:
+            Serialized market information, including a closure notice for an absent public stall.
+        """
         lab = self.server.market
         with self.server.world.transaction() as database:
             market = market_for_owner(database, self.role_id if owner_id is None else owner_id)
@@ -6402,6 +6515,15 @@ class GameHandler(BaseRequestHandler):
             )
 
     def trade_at_market(self, message, request):
+        """Check access to a player stall and apply the requested transaction.
+
+        Args:
+            message: Incoming command number.
+            request: Validated market arguments, or None for an invalid command.
+
+        Returns:
+            An immediate payout to notify the seller about, or None.
+        """
         lab = self.server.market
         now = int(time())
         if request is None or self.scene.class_id != lab.scene_class or not lab.is_open(now):
@@ -6807,6 +6929,12 @@ class GameHandler(BaseRequestHandler):
         )
 
     def sync_deliveries(self, deliveries, now):
+        """Publish newly delivered mail that is still visible to this character.
+
+        Args:
+            deliveries: Saved messages to look up in the current inbox.
+            now: Current world time in seconds.
+        """
         with self.server.world.transaction() as database:
             for delivery in deliveries:
                 mail = find_mail(database, self.role_id, delivery.guid, now)
@@ -6819,6 +6947,7 @@ class GameHandler(BaseRequestHandler):
             self.mail_expirations[mail.guid] = mail.expires_at
 
     def sync_mail(self):
+        """Remove expired messages from view and publish the current inbox."""
         now = int(time())
         self.expire_mail(now)
         with self.server.world.transaction() as database:
@@ -6827,12 +6956,23 @@ class GameHandler(BaseRequestHandler):
             self.publish_mail(mail)
 
     def expire_mail(self, now):
+        """Notify the client about expired entries in the visible inbox.
+
+        Args:
+            now: Current world time in seconds.
+        """
         for guid, expires_at in tuple(self.mail_expirations.items()):
             if now >= expires_at:
                 self.reply(MAIL_DELETE, command_type(MAIL_DELETE)(f1=guid))
                 del self.mail_expirations[guid]
 
     def update_mailbox(self, payload, *, decoded=None):
+        """Apply the requested mailbox action to the selected character.
+
+        Args:
+            payload: Unmasked Protobuf payload.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         args = mail_arguments(payload, decoded=decoded)
         if args is None or self.role_id is None:
             return
@@ -7123,6 +7263,12 @@ class GameHandler(BaseRequestHandler):
             self.depot_slots.add(slot)
 
     def transfer_depot_item(self, payload, *, deposit):
+        """Move a stack between backpack and depot when the character is nearby.
+
+        Args:
+            payload: Unmasked Protobuf payload.
+            deposit: Move to the depot if true, otherwise return to the backpack.
+        """
         guid = depot_item_guid(payload)
         if guid is None or not self.server.depot.nearby(self.scene.npcs, self.position):
             return
@@ -7475,6 +7621,11 @@ class GameHandler(BaseRequestHandler):
             self.sync_attributes(role)
 
     def send_role_view(self, role):
+        """Send the selected character's attributes for their own role view.
+
+        Args:
+            role: Character state for the current operation.
+        """
         self.reply(SELF_ROLE_VIEW, encode_attributes(self.server.role_view_attributes(role), message=SELF_ROLE_VIEW))
 
     def rank_up_rune(self):
@@ -9486,6 +9637,11 @@ class GameHandler(BaseRequestHandler):
             )
 
     def sync_missions(self, *, send_list=False):
+        """Reconcile due mission timers and optionally refresh the full quest log.
+
+        Args:
+            send_list: Include the complete snapshot before updating timer parameters.
+        """
         now = self.server.world.clock()
         completed, active = (), ()
         with self.server.world.transaction(write=self.server.has_mission_timers) as database:
@@ -9651,6 +9807,7 @@ class GameHandler(BaseRequestHandler):
         )
 
     def clear_copy_mount(self):
+        """Remove a temporary instance mount and its visual effects."""
         mount, appearance = self.copy_mount
         self.copy_mount = None
         self.reply(BUFF_REMOVE_INFO, command_type(BUFF_REMOVE_INFO)(f1=self.role_id, f3=COPY_MOUNT_BUFF_UID, f4=True))
@@ -9872,6 +10029,14 @@ class GameHandler(BaseRequestHandler):
             peer.write_reply(BROADCAST_ATTRIBUTES, announcement, expected_player=receiver, visible_player=player)
 
     def publish_experience(self, role, amount, *, advanced=False, announce_unlocks=True):
+        """Refresh character attributes after a committed experience award.
+
+        Args:
+            role: Character state for the current operation.
+            amount: Experience awarded by the operation.
+            advanced: Whether the character also gained a level.
+            announce_unlocks: Notify the client of newly available features.
+        """
         self.sync_attributes(role)
         if advanced:
             self.publish_level(role)
@@ -10169,6 +10334,12 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(GUILD_INFO, body, expected_player=self.scene_player, guild_id=expected_guild)
 
     def send_personal_chat(self, payload, *, decoded=None):
+        """Validate a direct chat request and route it to the named recipient.
+
+        Args:
+            payload: Unmasked Protobuf payload.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         if (request := personal_chat_request(payload, decoded=decoded)) is not None:
             recipient, content, _ = request
             self.deliver_addressed_chat(recipient, content, message=RECEIVE_PERSONAL_CHAT)
@@ -11101,6 +11272,7 @@ class GameHandler(BaseRequestHandler):
         )
 
     def start_maze_phase(self):
+        """Save the first maze checkpoint before publishing the layout."""
         if (
             self.server.maze_phase_checkpoint is None
             or self.scene.class_id != MAZE_SCENE_CLASS
@@ -11119,6 +11291,7 @@ class GameHandler(BaseRequestHandler):
             self.publish_maze_phase(1)
 
     def sync_maze_phase(self):
+        """Restore the saved maze layout on entry or reconnect."""
         if self.scene.maze_phase_checkpoint is None or self.scene.class_id != MAZE_SCENE_CLASS:
             return
         with self.server.world.transaction() as database:
@@ -13150,6 +13323,13 @@ class GlobalGameServer(ThreadingTCPServer):
             record("game_home_layout_unavailable", role_id=author.role_id)
 
     def broadcast_market_stall(self, scene, market, *, opened):
+        """Publish an opened or closed stall to observers in this scene.
+
+        Args:
+            scene: Scene where the action takes place.
+            market: Open stall record.
+            opened: Announce the stall if true, otherwise remove it.
+        """
         with self.connections_lock:
             peers = tuple(self.connections)
         for peer in peers:
@@ -13198,12 +13378,28 @@ class GlobalGameServer(ThreadingTCPServer):
                         pass
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):
+        """Fill unset character attributes using the matching starting profile.
+
+        Args:
+            database: Transaction owned by the calling operation.
+            profession: Profession code for the starting profile.
+            sex: Character sex used by the profile.
+            role_id: Limit initialization to a single role, or None for all matching roles.
+        """
         stats = self.starting_stats.get((profession, sex))
         if stats is None:
             return
         role_store.initialize_stats(database, profession, sex, stats, role_id)
 
     def update_duel(self, handler, message, payload, *, decoded=None):
+        """Apply a valid challenge or response for the connected player.
+
+        Args:
+            handler: Connection initiating the request.
+            message: Incoming command number.
+            payload: Unmasked Protobuf payload.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+        """
         if (argument := global_duels.duel_argument(message, payload, decoded=decoded)) is None:
             return
         with self.connections_lock:
@@ -13673,6 +13869,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     peer.queue_scene_update(refresh=True)
 
     def refresh_team(self, role_id):
+        """Refresh online party members after a change affecting this character.
+
+        Args:
+            role_id: ID of the affected character.
+        """
         with self.team_lock:
             peers = self.team_peers()
             with self.world.transaction() as database:
@@ -13683,6 +13884,13 @@ class GlobalGameServer(ThreadingTCPServer):
             self.send_team_updates(peers, updates)
 
     def send_team_chat(self, handler, content, *, recording=None):
+        """Deliver text and optional voice data to the sender's current team.
+
+        Args:
+            handler: Connection initiating the request.
+            content: Chat text for the selected channel.
+            recording: Optional recording attached to the message.
+        """
         role_id = handler.role_id
         with self.team_lock:
             peers = self.team_peers()
@@ -14164,6 +14372,19 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
 
     def apply_team_request(self, database, role_id, message, payload, peers, *, decoded=None):
+        """Apply a team change to the caller's transaction.
+
+        Args:
+            database: Transaction owned by the calling operation.
+            role_id: ID of the affected character.
+            message: Incoming command number.
+            payload: Unmasked Protobuf payload.
+            peers: Currently connected team members indexed by role.
+            decoded: Protobuf model already parsed by the dispatcher, when present.
+
+        Returns:
+            Updates to deliver to connected participants after the change.
+        """
         if message == global_party.CHANGE_TARGET:
             return global_party.change_target(database, role_id, payload, decoded=decoded)
         if message == global_party.CONVERT_TO_GROUP:
@@ -14469,6 +14690,15 @@ class GlobalGameServer(ThreadingTCPServer):
             }
 
     def resolve_world_chat_link(self, recipient, pair):
+        """Recheck the audience, sender and item ownership before resolving a chat link.
+
+        Args:
+            recipient: Connection requesting the shared item.
+            pair: Both link identifiers in the download request.
+
+        Returns:
+            The sender's current stack, or None if the link is stale or no longer visible.
+        """
         with self.world_chat_links_lock:
             entry = self.world_chat_links.get(pair)
             if entry is None or entry[4] is not recipient or entry[6] <= monotonic():
@@ -15889,6 +16119,18 @@ class GlobalGameServer(ThreadingTCPServer):
             )
 
     def change_mount(self, account_id, role_id, scene, mount_id, *, riding):
+        """Validate ownership and scene rules before changing riding state.
+
+        Args:
+            account_id: ID of the local account.
+            role_id: ID of the affected character.
+            scene: Scene where the action takes place.
+            mount_id: Requested mount identifier.
+            riding: True to mount, False to dismount.
+
+        Returns:
+            The updated mount appearance, or None when this action is unavailable.
+        """
         if self.bag is None or not self.bag.mount_skins_enabled:
             return None
         with self.world.transaction(write=True) as database:
@@ -15902,6 +16144,14 @@ class GlobalGameServer(ThreadingTCPServer):
             return update_mount_riding(database, role_id, mount_id, riding, now=int(self.world.clock()))
 
     def weapon_visual(self, role_id):
+        """Resolve the equipped weapon appearance for the role list.
+
+        Args:
+            role_id: ID of the affected character.
+
+        Returns:
+            Visual identifier, or the default unarmed value.
+        """
         if self.bag is not None and self.bag.equipment:
             with self.world.transaction() as database:
                 weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
@@ -17108,6 +17358,15 @@ class GlobalGameServer(ThreadingTCPServer):
             return phase, None
 
     def advance_level(self, account_id, role_id):
+        """Advance an eligible character using the configured progression table.
+
+        Args:
+            account_id: ID of the local account.
+            role_id: ID of the affected character.
+
+        Returns:
+            The updated character, or None if an advancement is unavailable.
+        """
         if not self.progression:
             return None
         with self.world.transaction(write=True) as database:

@@ -169,3 +169,20 @@
 | `TheVoiceStartRecord(String path)`, 1904 | Путь выходного файла; `void` | Проверяет `RECORD_AUDIO`. При отказе посылает `AndroidHelper.OnTheVoiceRecordError` с пустой строкой и не начинает запись. При разрешении создаёт `MediaRecorder`, настраивает источник, формат и кодек, пишет в файл, вызывает `prepare` и `start`, выставляет флаг записи. Ошибки запуска только пишет в журнал. |
 | `TheVoiceStopPlay()`, 2031 | Нет аргументов; `void` | Если проигрыватель есть, сбрасывает флаг, вызывает `stop` и `release`, очищает ссылку. |
 | `TheVoiceStopRecord()`, 2063 | Нет аргументов; `void` | Если рекордер есть, сбрасывает флаг, вызывает `stop` и `release`, очищает ссылку и пишет журнал. |
+
+## Локальные Android-средства
+
+| Метод, строка | Вход и ответ | Наблюдаемое действие |
+|---|---|---|
+| `CheckCameraPermmision()`, 3084 | Нет аргументов; `boolean` | Передаёт `android.permission.CAMERA` в `UnityPlayerActivity.CheckMyPerssion` и возвращает его результат. Запрашивает ли Activity разрешение, по телу этого метода не установить. |
+| `CheckMicPermmision()`, 3101 | Нет аргументов; `boolean` | Так же делегирует `android.permission.RECORD_AUDIO`. |
+| `CheckStorePermmision()`, 3118 | Нет аргументов; `boolean` | На Android API 33 и новее сразу возвращает `true`. На более ранних версиях делегирует проверку `WRITE_EXTERNAL_STORAGE` в `CheckMyPerssion`. |
+| `CopyToClipboard(String value)`, 3147 | Строка; `void` | Записывает её через Android `ClipboardManager.setText`. |
+| `GetActivityRealSize()`, 3198 | Нет аргументов; `Point` | Возвращает реальный размер дисплея из `Display.getRealSize`. |
+| `IsWifiEnable()`, 3301 | Нет аргументов; `void` | Проверяет `WifiManager.isWifiEnabled` и отправляет прямое сообщение `AndroidHelper.OnWifiEnable` со строкой `"1"` либо `"0"`; при отсутствующем менеджере отправляет `"0"`. |
+| `OpenWifiSetting()`, 3384 | Нет аргументов; `void` | Открывает системный `android.settings.WIFI_SETTINGS`, если Activity существует. |
+| `getVersionName()`, 2600 | Нет аргументов; строка | Читает `PackageInfo.versionName` текущего приложения; при `NameNotFoundException` печатает ошибку и возвращает `"1.0.0"`. |
+| `getSaveDirectory()`, 5194 | Нет аргументов; строка пути | Запрашивает `MediaStore.Images.Media.EXTERNAL_CONTENT_URI`, берёт `_data` из первой строки курсора и возвращает его. Метод не выбирает папку и не проверяет пустой ответ; курсор явно не закрывает. |
+| `showQuit(String ignored)`, 5861 | Строка не используется; `void` | Собирает системный `AlertDialog` из строк `exit_title`, `exit_info`, `exit_ok`, `exit_cancel`, ставит обработчики `$7` и `$8`, показывает окно. Действия обработчиков ещё не извлечены. |
+
+Эти функции не являются авторизацией. Для требований к приватности важны фактические вызовы `CheckMyPerssion` и чтение MediaStore, а для интерфейса — сообщения Unity и поведение кнопок диалога; контракты вложенных классов требуют отдельной сверки.

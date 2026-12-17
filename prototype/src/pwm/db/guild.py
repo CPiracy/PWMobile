@@ -22,7 +22,7 @@ from pwm.db.auction import BidLot, EventReward
 from pwm.db.party import Member
 from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns, table_exists
 from pwm.db.roles import Role, Stats
-from pwm.db.schema import migration
+from pwm.db.schema import fill_membership_ids, migration
 
 
 class Guild(Base):
@@ -169,12 +169,7 @@ def initialize(database):
             )
         if "membership_id" not in columns:
             run_ddl(database, "ALTER TABLE local_guild_relationships ADD COLUMN membership_id TEXT")
-            statement = (
-                update(Membership)
-                .where(Membership.accepted == 1)
-                .values(membership_id=func.lower(func.hex(func.randomblob(16))))
-            )
-            execute(database, statement)
+        fill_membership_ids(database, Membership, Membership.accepted == 1)
         if "accepted_at" not in columns:
             run_ddl(database, "ALTER TABLE local_guild_relationships ADD COLUMN accepted_at INTEGER")
         columns = table_columns(database, Pact.__tablename__)

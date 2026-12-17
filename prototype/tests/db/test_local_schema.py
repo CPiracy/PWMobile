@@ -200,3 +200,64 @@ def test_session_joins_caller_connection(legacy):
             assert "audio" not in table_columns(check, "local_friend_messages")
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("module", "table"),
+    [(local_guild, "local_guild_relationships"), (local_party, "party_members")],
+)
+@pytest.mark.parametrize("backend", ["sqlite", "world"])
+def test_ignored_membership_backfill_rolls_back(legacy, module, table, backend):
+    """Keep legacy IDs and schema together even when SQLite reports no statement error.
+
+    Args:
+        legacy: Existing world with two accepted members and no IDs.
+        module: Initializer for one membership type.
+        table: Table that refuses the second member's new ID.
+        backend: Standalone SQLite tool or an owned ORM transaction.
+    """
+    with closing(sqlite3.connect(legacy)) as db:
+        db.execute(f"""
+            CREATE TRIGGER skip BEFORE UPDATE ON {table}
+            WHEN OLD.character_id=2 BEGIN SELECT RAISE(IGNORE); END
+        """)
+        if backend == "sqlite":
+            with pytest.raises(sqlite3.IntegrityError):
+                module.initialize(db)
+            assert not db.in_transaction
+        else:
+            engine = create_engine(f"sqlite:///{legacy}")
+            try:
+                with pytest.raises(sqlite3.IntegrityError), transaction(engine, write=True) as session:
+                    module.initialize(session)
+            finally:
+                engine.dispose()
+        assert "membership_id" not in table_columns(db, table)
+        assert db.execute("SELECT character_id FROM party_match_queue").fetchall() == [(3,)]
+        db.execute("DROP TRIGGER skip")
+        initialize(db)
+        verify(db)
+
+
+@pytest.mark.parametrize("unfinished", [None, ""])
+def test_partial_membership_upgrade_preserves_known_ids(legacy, unfinished):
+    """Repair only incomplete memberships, retaining invitations and valid IDs.
+
+    Args:
+        legacy: Old world file with two accepted and one pending guild relationship.
+        unfinished: Marker left by a partial upgrade.
+    """
+    with closing(sqlite3.connect(legacy)) as db:
+        with db:
+            for table, saved in (("local_guild_relationships", "a" * 32), ("party_members", "b" * 32)):
+                db.execute(f"ALTER TABLE {table} ADD COLUMN membership_id TEXT")
+                db.execute(f"UPDATE {table} SET membership_id=? WHERE character_id=1", (saved,))
+                db.execute(f"UPDATE {table} SET membership_id=? WHERE character_id=2", (unfinished,))
+        initialize(db)
+        first = verify(db)
+        assert first[0] == ("a" * 32,) and first[2] == ("b" * 32,)
+        assert db.execute("SELECT membership_id FROM local_guild_relationships WHERE accepted=0").fetchall() == [
+            (None,)
+        ]
+        initialize(db)
+        assert verify(db) == first

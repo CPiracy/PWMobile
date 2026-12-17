@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base, Character
 from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns, table_exists
 from pwm.db.roles import Role, Stats
-from pwm.db.schema import migration
+from pwm.db.schema import fill_membership_ids, migration
 
 
 class Party(Base):
@@ -109,7 +109,7 @@ def initialize(database):
         columns = table_columns(database, Member.__tablename__)
         if "membership_id" not in columns:
             run_ddl(database, "ALTER TABLE party_members ADD COLUMN membership_id TEXT NOT NULL DEFAULT ''")
-            execute(database, update(Member).values(membership_id=func.lower(func.hex(func.randomblob(16)))))
+        fill_membership_ids(database, Member)
         run_ddl(database, MEMBERSHIP_INDEX)
         run_ddl(database, "DROP TABLE IF EXISTS main.party_match_queue")
         party_columns = table_columns(database, Party.__tablename__)

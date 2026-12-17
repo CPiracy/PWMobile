@@ -1,10 +1,12 @@
 """Preserve schema transaction ownership across SQLite tools and the ORM."""
 
+import sqlite3
 from contextlib import contextmanager
 
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from pwm.db.query import create_table, run_ddl
+from pwm.db.query import create_table, execute, run_ddl
 from pwm.db.transaction import has_transaction, transaction
 
 
@@ -17,6 +19,26 @@ def ensure_tables(database, *models):
     """
     for model in models:
         run_ddl(database, create_table(model))
+
+
+def fill_membership_ids(database, model, *conditions):
+    """Assign missing IDs without renewing existing party or guild memberships.
+
+    Args:
+        database: Caller-owned upgrade transaction.
+        model: Membership with a persistent identity.
+        *conditions: Membership eligibility, excluding pending invitations.
+
+    Raises:
+        sqlite3.IntegrityError: At least one eligible row still has no ID.
+    """
+    field = model.membership_id
+    missing = or_(field.is_(None), field == "")
+    changes = update(model).where(missing, *conditions).values(membership_id=func.lower(func.hex(func.randomblob(16))))
+    execute(database, changes)
+    pending = select(field).where(missing, *conditions).limit(1)
+    if execute(database, pending).fetchone() is not None:
+        raise sqlite3.IntegrityError(f"Missing membership ID in {model.__tablename__}")
 
 
 @contextmanager

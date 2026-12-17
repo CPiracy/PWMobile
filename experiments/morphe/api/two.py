@@ -29,6 +29,22 @@ def exercise(first, second, *, paired_codes=False):
         print("CHECK play", seat, time.time_ns(), flush=True)
         device.find("play", tap=True)
         device.find("ready")
+        print("CHECK ready", seat, time.time_ns(), flush=True)
+
+    def recover(displaced, current, seat):
+        """Restart the displaced process and verify the other device retains play.
+
+        Args:
+            displaced: Launcher that must show the disconnect notice and restore sign-in.
+            current: Launcher that took over play.
+            seat: Synthetic name of the displaced installation.
+        """
+        displaced.find("disconnected")
+        displaced.find("play")
+        displaced.launch()
+        displaced.find("play")
+        current.find("ready")
+        print("PASS", seat, "cold restart preserves the other device's play", flush=True)
 
     first.exercise("first-totp" if paired_codes else "prepare")
     confirmed = time.monotonic()
@@ -42,16 +58,14 @@ def exercise(first, second, *, paired_codes=False):
     first.find("ready")
     print("PASS B sign-in leaves A playing", flush=True)
     play(second, "B")
-    first.find("disconnected")
-    first.find("play")
-    first.launch()
-    first.find("play")
-    second.find("ready")
-    print("PASS A restart leaves B playing", flush=True)
+    recover(first, second, "A")
+    play(first, "A")
     if paired_codes:
+        recover(second, first, "B")
+        play(second, "B")
+        recover(first, second, "A")
         waiting, playing, seat = first, second, "B"
     else:
-        play(first, "A")
         second.find("disconnected")
         waiting, playing, seat = second, first, "A"
     waiting.find("sign_out", tap=True)

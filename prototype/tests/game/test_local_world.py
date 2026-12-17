@@ -64,20 +64,29 @@ class LocalWorldTest(unittest.TestCase):
         self.assertNotEqual(token, TEST_KEY)
         return token
 
-    def test_unauthorized_json_post_waits_for_the_body_before_replying(self):
-        """Receive a complete 401 when JSON follows the headers in a later write."""
+    def test_denied_json_posts_wait_for_the_body_before_replying(self):
+        """Read a complete rejection when the JSON arrives after the headers."""
         body = b'{"name":"Local role"}'
-        with self.serve() as port, closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
-            connection.putrequest("POST", "/characters")
-            connection.putheader("Authorization", "Bearer False")
-            connection.putheader("Content-Type", "application/json")
-            connection.putheader("Content-Length", str(len(body)))
-            connection.endheaders()
-            readable, _, _ = select([connection.sock], [], [], 0.25)
-            self.assertFalse(readable, "The server replied or closed before the request body was sent")
-            connection.send(body)
-            response = connection.getresponse()
-            self.assertEqual((response.status, json.loads(response.read())), (401, {"error": "session_required"}))
+        with self.serve() as port:
+            for path, status, error in (
+                ("/characters", 401, "session_required"),
+                ("/accounts", 404, "unknown_route"),
+                ("/unknown", 404, "unknown_route"),
+            ):
+                with (
+                    self.subTest(path=path),
+                    closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection,
+                ):
+                    connection.putrequest("POST", path)
+                    connection.putheader("Authorization", "Bearer False")
+                    connection.putheader("Content-Type", "application/json")
+                    connection.putheader("Content-Length", str(len(body)))
+                    connection.endheaders()
+                    readable, _, _ = select([connection.sock], [], [], 0.25)
+                    self.assertFalse(readable, "The server closed the request before receiving the body")
+                    connection.send(body)
+                    response = connection.getresponse()
+                    self.assertEqual((response.status, json.loads(response.read())), (status, {"error": error}))
 
     def test_denied_post_does_not_read_an_unsupported_body(self):
         """Leave the input untouched when a denied POST cannot be safely drained."""

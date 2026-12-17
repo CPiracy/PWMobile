@@ -710,6 +710,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.gem_socket(int(match[1]), int(match[2]), install=True)
             return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action", "/world/party"}:
+            self.discard_denied_body()
             self.reply(404, {"error": "unknown_route"})
             return
         with self.account_session() as account:

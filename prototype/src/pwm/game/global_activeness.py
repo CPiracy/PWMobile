@@ -1,8 +1,10 @@
 """Authored Activeness objectives and daily milestones for the Global lab server."""
 
-import sqlite3
 from dataclasses import dataclass
 
+from pwm.db import activeness as store
+from pwm.db.activeness import ACTIVENESS_SCHEMA as ACTIVENESS_SCHEMA
+from pwm.db.activeness import ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA as ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
 from pwm.game.global_world_time import reset_hour_override, world_day
 from pwm.protocol.catalog import command_type
@@ -11,24 +13,6 @@ ACTIVENESS_REQUEST = 10147
 ACTIVENESS_CLAIM = 11174
 ACTIVENESS_UPDATE = 12695
 COUNTER_SLOTS = 73
-ACTIVENESS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_activeness (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        day INTEGER NOT NULL,
-        defeats INTEGER NOT NULL CHECK (defeats >= 0),
-        claimed INTEGER NOT NULL CHECK (claimed IN (0, 1)),
-        PRIMARY KEY (character_id, day)
-    )
-"""
-ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_activeness_extra_claims (
-        character_id INTEGER NOT NULL,
-        day INTEGER NOT NULL,
-        claim_id INTEGER NOT NULL CHECK (claim_id BETWEEN 0 AND 2147483647),
-        PRIMARY KEY (character_id, day, claim_id),
-        FOREIGN KEY (character_id, day) REFERENCES global_activeness (character_id, day) ON DELETE CASCADE
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -61,24 +45,15 @@ class Activeness:
         return world_day(now, hour_utc=self.day_start_hour_utc)
 
     def progress(self, database, role_id, day):
-        row = database.execute(
-            """
-            SELECT defeats, claimed FROM global_activeness WHERE character_id = ? AND day = ?
-        """,
-            (role_id, day),
-        ).fetchone()
+        """Read the completion count and visible reward flags for the selected world day."""
+        row = store.daily_progress(database, role_id, day)
         if row is None:
             return 0, 0
         defeats, claimed = row
         flags = 1 << self.reward.award_index if claimed else 0
         if self.additional_rewards:
             award_indexes = {reward.claim_id: reward.award_index for reward in self.additional_rewards}
-            for (claim_id,) in database.execute(
-                """
-                SELECT claim_id FROM global_activeness_extra_claims WHERE character_id = ? AND day = ?
-            """,
-                (role_id, day),
-            ):
+            for claim_id in store.extra_claims(database, role_id, day):
                 if claim_id in award_indexes:
                     flags |= 1 << award_indexes[claim_id]
         return defeats, flags
@@ -123,17 +98,7 @@ class Activeness:
         defeats, flags = self.progress(database, role_id, day)
         if defeats >= self.rule.limit:
             return None
-        if (
-            database.execute(
-                """
-            INSERT INTO global_activeness (character_id, day, defeats, claimed) VALUES (?, ?, 1, 0)
-            ON CONFLICT (character_id, day) DO UPDATE SET defeats = defeats + 1
-        """,
-                (role_id, day),
-            ).rowcount
-            != 1
-        ):
-            raise sqlite3.IntegrityError("Activeness objective did not update its progress row")
+        store.increment(database, role_id, day)
         return self.packet(defeats + 1, flags)
 
     def claim_by_id(self, claim_id):
@@ -167,22 +132,7 @@ class Activeness:
         slots = add_items(database, role_id, bag, reward.item_id, reward.quantity)
         if slots is None:
             return None
-        if reward is self.reward:
-            saved = database.execute(
-                """
-                UPDATE global_activeness SET claimed = 1 WHERE character_id = ? AND day = ?
-            """,
-                (role_id, day),
-            )
-        else:
-            saved = database.execute(
-                """
-                INSERT INTO global_activeness_extra_claims (character_id, day, claim_id) VALUES (?, ?, ?)
-            """,
-                (role_id, day, reward.claim_id),
-            )
-        if saved.rowcount != 1:
-            raise sqlite3.IntegrityError("Activeness milestone claim did not update its progress row")
+        store.claim(database, role_id, day, None if reward is self.reward else reward.claim_id)
         return slots, self.packet(defeats, flags | flag)
 
 

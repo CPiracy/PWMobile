@@ -13,9 +13,9 @@ import static lab.pwm.dialog.Lab.Screen.*;
 import static lab.pwm.dialog.R.string.*;
 
 /** Connect the actual dialog buttons to a disposable server from the instrumentation thread. */
-public final class LiveExercise extends Instrumentation {
-    private Lab lab;
-    private LabTransport api;
+public class LiveExercise extends Instrumentation {
+    Lab lab;
+    LabTransport api;
     private Lab.Screen request;
     private boolean reject;
     private boolean seen;
@@ -26,17 +26,17 @@ public final class LiveExercise extends Instrumentation {
         start();
     }
 
-    private void check(boolean passed, String label) {
+    final void check(boolean passed, String label) {
         if (!passed) throw new AssertionError(label + " during " + lab.screen);
         checks++;
     }
 
-    private void stage(Lab.Screen screen, int message) {
+    final void stage(Lab.Screen screen, int message) {
         waitForIdleSync();
         check(lab.screen == screen && lab.current.isShowing(), "screen");
         check(lab.error == message, "message");
         if (message != 0) {
-            int index = screen == CODE ? 2 : 1;
+            int index = screen == SERVER ? 0 : screen == CODE ? 2 : 1;
             check(((TextView) lab.fields.getChildAt(index)).getText().toString().equals(lab.ui.getString(message)),
                     "localized error");
         }
@@ -87,7 +87,7 @@ public final class LiveExercise extends Instrumentation {
         runOnMainSync(() -> lab.show(LOGIN, 0));
     }
 
-    private void inspect(int index, String fingerprint) {
+    final void inspect(int index, String fingerprint) {
         runOnMainSync(() -> lab.fields.getChildAt(index).performClick());
         waitForIdleSync();
         TextView digest = lab.details.findViewById(android.R.id.text1);
@@ -95,7 +95,7 @@ public final class LiveExercise extends Instrumentation {
         runOnMainSync(() -> lab.details.dismiss());
     }
 
-    private void runFlow(Locale locale) throws Exception {
+    void runFlow(Locale locale) throws Exception {
         seen = false;
         runOnMainSync(() -> {
             lab.menu(locale);

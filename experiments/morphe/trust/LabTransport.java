@@ -27,6 +27,7 @@ public final class LabTransport implements AutoCloseable {
     private X509Certificate candidate;
     private String fixture = "first";
     private String reference = "a.pem";
+    private boolean seen;
     int exchanges;
 
     public LabTransport(AssetManager assets) throws Exception {
@@ -43,7 +44,7 @@ public final class LabTransport implements AutoCloseable {
         reference = "b.pem";
     }
 
-    void present(String next) {
+    public void present(String next) {
         fixture = next;
     }
 
@@ -70,10 +71,14 @@ public final class LabTransport implements AutoCloseable {
 
     /** Fetch a name or verify the presented root against an independent test fixture. */
     public String discover() throws Exception {
+        return discover(200);
+    }
+
+    private String discover(int status) throws Exception {
         candidate = null;
         TrustTest.Observer observer = new TrustTest.Observer(accepted);
         try {
-            return exchange("/server", 200, observer).getString("server_name");
+            return exchange("/server", status, observer).getString("server_name");
         } catch (SSLHandshakeException failure) {
             X509Certificate[] chain = observer.chain;
             if (chain == null || chain.length < 2) throw failure;
@@ -100,8 +105,45 @@ public final class LabTransport implements AutoCloseable {
         }
     }
 
+    /** Prefer Android policy and drop this origin's private binding only after valid discovery. */
+    public String discoverWithPolicy(int fixtureStatus) throws Exception {
+        cancel();
+        try {
+            JSONObject reply = exchange("/server", fixtureStatus, null);
+            if (!"Offline Lab".equals(reply.opt("server_name"))) {
+                throw new java.io.IOException("Invalid discovery response");
+            }
+            accepted = null;
+            seen = true;
+            return reply.getString("server_name");
+        } catch (SSLHandshakeException failure) {
+            Throwable cause = failure;
+            while (cause != null && !(cause instanceof java.security.cert.CertPathValidatorException)) {
+                cause = cause.getCause();
+            }
+            if (cause == null) throw failure;
+            return discover(fixtureStatus);
+        }
+    }
+
+    public int exchangeCount() {
+        return exchanges;
+    }
+
+    public boolean seen() {
+        return seen;
+    }
+
+    public String acceptedFingerprint() throws Exception {
+        return accepted == null ? null : fingerprint(accepted);
+    }
+
     public String fingerprint() throws Exception {
-        byte[] bytes = MessageDigest.getInstance("SHA-256").digest(candidate.getEncoded());
+        return fingerprint(candidate);
+    }
+
+    private static String fingerprint(X509Certificate certificate) throws Exception {
+        byte[] bytes = MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded());
         return HexFormat.of().withUpperCase().formatHex(bytes);
     }
 
@@ -111,6 +153,7 @@ public final class LabTransport implements AutoCloseable {
         String name = exchange("/server", 200, new TrustTest.Observer(root)).getString("server_name");
         if (!"Offline Lab".equals(name)) throw new AssertionError("Wrong service");
         accepted = root;
+        seen = true;
         return name;
     }
 
@@ -125,10 +168,12 @@ public final class LabTransport implements AutoCloseable {
         exchanges++;
         FutureTask<String> serving = new FutureTask<>(() -> server.serve(fixture, status));
         new Thread(serving).start();
-        SSLContext context = SSLContext.getInstance("TLS");
-        context.init(null, new TrustManager[]{observer}, null);
         HttpsURLConnection http = (HttpsURLConnection) new URL(server.origin + path).openConnection(Proxy.NO_PROXY);
-        http.setSSLSocketFactory(context.getSocketFactory());
+        if (observer != null) {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, new TrustManager[]{observer}, null);
+            http.setSSLSocketFactory(context.getSocketFactory());
+        }
         http.setConnectTimeout(5000);
         http.setReadTimeout(5000);
         http.setInstanceFollowRedirects(false);
@@ -143,6 +188,7 @@ public final class LabTransport implements AutoCloseable {
             int actual = http.getResponseCode();
             expected = path;
             if (actual != status) throw new AssertionError("Unexpected status " + actual);
+            if (path.equals("/server") && actual != 200) throw new java.io.IOException("HTTP " + actual);
             try (InputStream response = actual == 200 ? http.getInputStream() : http.getErrorStream()) {
                 return new JSONObject(new String(response.readAllBytes(), StandardCharsets.UTF_8));
             }

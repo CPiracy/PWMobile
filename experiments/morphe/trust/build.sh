@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 ]]; then
-    echo "Usage: bash trust/build.sh NEW_OUTPUT_DIR" >&2
+if [[ $# != 1 && ( $# != 2 || ${2:-} != --policy ) ]]; then
+    echo "Usage: bash trust/build.sh NEW_OUTPUT_DIR [--policy]" >&2
     exit 2
 fi
 src=$(cd "$(dirname "$0")" && pwd)
@@ -65,8 +65,23 @@ bundle intermediateOnly nested -certfile intermediate.pem
 bundle missingIntermediate nested
 
 "$tools/aapt2" compile --dir "$src/../dialog/res" -o res.zip
-"$tools/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" -A assets --java gen \
-    --custom-package lab.pwm.dialog -o unsigned.apk res.zip
+manifest="$src/AndroidManifest.xml"
+resources=(res.zip)
+if [[ ${2:-} == --policy ]]; then
+    issue systemMismatch c
+    bundle systemMismatch systemMismatch -certfile c.pem
+    mkdir -p res/raw res/xml
+    mv assets/c.pem res/raw/lesson_ca.pem
+    cp "$src/policy.xml" res/xml/
+    "$tools/aapt2" compile --dir res -o policy.zip
+    resources+=(policy.zip)
+    sed -e 's/<application /<application android:networkSecurityConfig="@xml\/policy" /' \
+        -e 's/dialog.LiveExercise/dialog.PolicyExercise/' -e '/\.\(Public\)\?TrustTest"/d' \
+        "$manifest" > AndroidManifest.xml
+    manifest=AndroidManifest.xml
+fi
+"$tools/aapt2" link -I "$api" --manifest "$manifest" -A assets --java gen \
+    --custom-package lab.pwm.dialog -o unsigned.apk "${resources[@]}"
 javac --release 17 -encoding UTF-8 -classpath "$api" -d classes "$src"/*.java "$src/../dialog/Lab.java" gen/lab/pwm/dialog/R.java
 "$tools/d8" --min-api 34 --lib "$api" --output . classes/lab/pwm/trust/*.class classes/lab/pwm/dialog/*.class
 jar uf unsigned.apk classes.dex

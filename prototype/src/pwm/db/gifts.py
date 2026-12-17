@@ -1,4 +1,4 @@
-"""Persist the next daily gift available for each role."""
+"""Persist daily gift progress and one-time tournament rewards."""
 
 from sqlalchemy import ForeignKey, select
 from sqlalchemy.dialects.sqlite import insert
@@ -19,7 +19,29 @@ class GiftProgress(Base):
     last_day: Mapped[int]
 
 
+class TournamentClaim(Base):
+    """One permanent pearl receipt for the character that received it."""
+
+    __tablename__ = "global_tournament_lottery"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    stone_id: Mapped[int]
+
+
 SCHEMA = create_table(GiftProgress)
+TOURNAMENT_SCHEMA = create_table(TournamentClaim)
+
+
+def claimed_pearl(database, role_id):
+    """Check the same receipt for both the dialogue option and its reward."""
+    query = select(TournamentClaim.character_id).where(TournamentClaim.character_id == role_id)
+    return execute(database, query).fetchone() is not None
+
+
+def claim_pearl(database, role_id, stone_id):
+    """Require a receipt in the same transaction that adds the pearl to the bag."""
+    statement = insert(TournamentClaim.__table__).values(character_id=role_id, stone_id=stone_id)
+    change_one(database, statement, "Tournament pearl receipt was not saved")
 
 
 def progress(database, role_id):

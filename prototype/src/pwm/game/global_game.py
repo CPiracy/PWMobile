@@ -26,6 +26,7 @@ from pwm.db import combat as combat_store
 from pwm.db import copy_rewards, floors
 from pwm.db import flight as flight_store
 from pwm.db import friends as friend_store
+from pwm.db import gifts as gift_store
 from pwm.db import ground_items as ground_store
 from pwm.db import guild as guild_store
 from pwm.db import inventory as bag_store
@@ -640,12 +641,7 @@ REQUEST_TOURNAMENT_LOTTERY = 12993
 TOURNAMENT_LOTTERY_RESULT = 11229
 TOURNAMENT_DIALOG_OPTION_TOGGLE = 12794
 TOURNAMENT_DIALOG_ID = 319
-TOURNAMENT_LOTTERY_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_tournament_lottery (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        stone_id INTEGER NOT NULL
-    )
-"""
+TOURNAMENT_LOTTERY_SCHEMA = gift_store.TOURNAMENT_SCHEMA
 PRACTICE_MATCH_ENTRY_SCHEMA = battle_store.PRACTICE_MATCH_ENTRY_SCHEMA
 PRACTICE_BATTLE_REWARD_SCHEMA = battle_store.PRACTICE_BATTLE_REWARD_SCHEMA
 PRACTICE_BATTLE_RESULT_SCHEMA = battle_store.PRACTICE_BATTLE_RESULT_SCHEMA
@@ -11329,22 +11325,12 @@ class GameHandler(BaseRequestHandler):
         stone_id = profile["stone_id"]
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
-            if (
-                role is None
-                or database.execute(
-                    "SELECT 1 FROM global_tournament_lottery WHERE character_id = ?", (self.role_id,)
-                ).fetchone()
-            ):
+            if role is None or gift_store.claimed_pearl(database, self.role_id):
                 return
             slots = add_items(database, self.role_id, self.server.bag, stone_id, 1)
             if slots is None:
                 return
-            claim = database.execute(
-                "INSERT INTO global_tournament_lottery (character_id, stone_id) VALUES (?, ?)",
-                (self.role_id, stone_id),
-            )
-            if claim.rowcount != 1:
-                raise sqlite3.IntegrityError("Tournament pearl receipt was not saved")
+            gift_store.claim_pearl(database, self.role_id, stone_id)
         self.publish_bag_slots(slots)
         self.reply(TOURNAMENT_LOTTERY_RESULT, TournamentLotteryResult(stone_id=stone_id).SerializeToString())
         self.sync_tournament_lottery_option()
@@ -11359,10 +11345,8 @@ class GameHandler(BaseRequestHandler):
         if profile is None or self.scene.class_id != profile["scene_class"]:
             return
         with self.server.world.transaction() as database:
-            claimed = database.execute(
-                "SELECT 1 FROM global_tournament_lottery WHERE character_id = ?", (self.role_id,)
-            ).fetchone()
-        toggle = DialogOptionToggle(dialog_id=TOURNAMENT_DIALOG_ID, option_id=1, active=claimed is None)
+            claimed = gift_store.claimed_pearl(database, self.role_id)
+        toggle = DialogOptionToggle(dialog_id=TOURNAMENT_DIALOG_ID, option_id=1, active=not claimed)
         self.reply(TOURNAMENT_DIALOG_OPTION_TOGGLE, toggle.SerializeToString())
 
     def enter_scene(
@@ -13294,7 +13278,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if self.depot.group_levels:
                     database.execute(DEPOT_FLAGS_SCHEMA)
             if self.tournament_lottery is not None:
-                database.execute(TOURNAMENT_LOTTERY_SCHEMA)
+                run_ddl(database, TOURNAMENT_LOTTERY_SCHEMA)
             if self.practice_scoring:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(PRACTICE_BATTLE_REWARD_SCHEMA)

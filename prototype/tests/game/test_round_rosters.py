@@ -22,8 +22,9 @@ class TeamRoundTest(unittest.TestCase):
         self.database.row_factory = sqlite3.Row
         self.database.execute("PRAGMA foreign_keys = ON")
         self.database.execute("CREATE TABLE characters (id INTEGER PRIMARY KEY, account_id INTEGER)")
-        self.database.executemany("INSERT INTO characters VALUES (?, ?)", ((role, role) for role in range(1, 13)))
-        local_round.initialize(self.database)
+        with self.database:
+            self.database.executemany("INSERT INTO characters VALUES (?, ?)", ((role, role) for role in range(1, 13)))
+            local_round.initialize(self.database)
 
     def start(self, first=FIRST, second=SECOND, now=NOW):
         """Create a team round using the same transaction contract as the caller."""

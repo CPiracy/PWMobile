@@ -8,6 +8,7 @@ from pwm.db import friends
 from pwm.db.friends import blocked_chat_recipient_ids as blocked_chat_recipient_ids
 from pwm.db.friends import blocked_chat_sender_ids as blocked_chat_sender_ids
 from pwm.db.friends import blocks_private_chat as blocks_private_chat
+from pwm.db.friends import initialize as initialize
 from pwm.db.roles import account_for_role
 from pwm.game.local_rules import require
 
@@ -28,19 +29,6 @@ def validate_pcm_u8(clip):
     if not 0 < len(pcm) <= 8_000 or b64encode(pcm).decode("ascii") != clip:
         raise ValueError("PCM clip must contain 1 to 8000 canonical bytes")
     return pcm
-
-
-def initialize(database):
-    """Create the friendship, private chat block, and inbox tables.
-
-    Args:
-        database: SQLite connection used to initialize the local world.
-    """
-    database.executescript(friends.SCHEMA)
-    with database:
-        database.execute("BEGIN IMMEDIATE")
-        if not any(row[1] == "audio" for row in database.execute("PRAGMA table_info(local_friend_messages)")):
-            database.execute("ALTER TABLE local_friend_messages ADD COLUMN audio TEXT")
 
 
 def snapshot(database, character_id):

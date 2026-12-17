@@ -2680,7 +2680,7 @@ def initialize(database):
                 )
             ):
                 raise ValueError(f"Quest {quest_id}: choices require configured items and positive quantities")
-    database.executescript(store.SCHEMA)
+    store.initialize(database)
 
 
 def load(database, character_id, now, *, story_timing=None):

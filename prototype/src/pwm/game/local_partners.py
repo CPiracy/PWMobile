@@ -4,29 +4,9 @@ import json
 import re
 
 from pwm.db import partners
+from pwm.db.partners import initialize as initialize
 from pwm.db.roles import account_for_role
 from pwm.game.local_rules import require
-
-
-def initialize(database):
-    """Create or migrate the local partnership table in the world database.
-
-    An auto-incrementing ID identifies each proposal even after the roles
-    decline or end it and make a new one. Existing proposals have no deadline.
-
-    Args:
-        database: SQLite connection used to initialize the local world.
-    """
-    with database:
-        database.execute("BEGIN IMMEDIATE")
-        database.execute(partners.SCHEMA)
-        columns = {row["name"] for row in database.execute("PRAGMA table_info(local_partnerships)")}
-        if "expires_at" not in columns:
-            database.execute("ALTER TABLE local_partnerships ADD COLUMN expires_at REAL")
-        if "accepted_at" not in columns:
-            database.execute("ALTER TABLE local_partnerships ADD COLUMN accepted_at INTEGER")
-        database.execute(partners.APPOINTMENTS)
-        database.execute(partners.RECEIPTS)
 
 
 def configure_appointment(slot):

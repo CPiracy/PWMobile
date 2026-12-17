@@ -20,8 +20,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base, Character
 from pwm.db.auction import BidLot, EventReward
 from pwm.db.party import Member
-from pwm.db.query import change_one, create_index, create_table, execute, named, table_exists
+from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns, table_exists
 from pwm.db.roles import Role, Stats
+from pwm.db.schema import migration
 
 
 class Guild(Base):
@@ -115,30 +116,76 @@ class Pact(Base):
         return or_(cls.first_guild_id == guild_id, cls.second_guild_id == guild_id)
 
 
-SCHEMA = ";\n".join(
-    (
-        GUILD_SCHEMA,
-        create_table(Membership),
-        create_index(
-            Index(
-                "local_guild_members_one_guild",
-                Membership.character_id,
-                unique=True,
-                sqlite_where=Membership.accepted == 1,
-            )
-        ),
-        create_index(
-            Index(
-                "local_guild_invitations_by_character", Membership.character_id, sqlite_where=Membership.accepted == 0
-            )
-        ),
-        create_table(Supplies),
-        GUILD_STORAGE_SCHEMA,
-        create_table(Pact),
-    )
+_SCHEMA = (
+    GUILD_SCHEMA,
+    create_table(Membership),
+    create_index(
+        Index(
+            "local_guild_members_one_guild",
+            Membership.character_id,
+            unique=True,
+            sqlite_where=Membership.accepted == 1,
+        )
+    ),
+    create_index(
+        Index("local_guild_invitations_by_character", Membership.character_id, sqlite_where=Membership.accepted == 0)
+    ),
+    create_table(Supplies),
+    GUILD_STORAGE_SCHEMA,
+    create_table(Pact),
 )
 
 _WITHDRAW = or_(Membership.can_withdraw == 1, Membership.storage_officer == 1).label("can_withdraw")
+
+
+def initialize(database):
+    """Create guild, membership, storage, and pact tables for the local world.
+
+    Existing memberships retain their invitation rights and start without a
+    delegated withdrawal right. Their original acceptance time remains unknown.
+
+    Args:
+        database: World session or standalone SQLite connection.
+    """
+    with migration(database):
+        for statement in _SCHEMA:
+            run_ddl(database, statement)
+        columns = table_columns(database, Membership.__tablename__)
+        if "can_withdraw" not in columns:
+            run_ddl(
+                database,
+                """
+                ALTER TABLE local_guild_relationships ADD COLUMN can_withdraw INTEGER NOT NULL DEFAULT 0
+                CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted)
+            """,
+            )
+        if "storage_officer" not in columns:
+            run_ddl(
+                database,
+                """
+                ALTER TABLE local_guild_relationships ADD COLUMN storage_officer INTEGER NOT NULL DEFAULT 0
+                CHECK (storage_officer IN (0, 1) AND storage_officer <= accepted)
+            """,
+            )
+        if "membership_id" not in columns:
+            run_ddl(database, "ALTER TABLE local_guild_relationships ADD COLUMN membership_id TEXT")
+            statement = (
+                update(Membership)
+                .where(Membership.accepted == 1)
+                .values(membership_id=func.lower(func.hex(func.randomblob(16))))
+            )
+            execute(database, statement)
+        if "accepted_at" not in columns:
+            run_ddl(database, "ALTER TABLE local_guild_relationships ADD COLUMN accepted_at INTEGER")
+        columns = table_columns(database, Pact.__tablename__)
+        if "kind" not in columns:
+            run_ddl(
+                database,
+                """
+                ALTER TABLE local_guild_pacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'pact'
+                CHECK (kind = 'pact' OR (kind = 'conflict' AND status = 'active'))
+            """,
+            )
 
 
 def membership(database, character_id):

@@ -6,7 +6,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base
 from pwm.db.campaign import CampaignState
 from pwm.db.party import Member, Party
-from pwm.db.query import change_one, create_index, create_table, execute, named
+from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl
+from pwm.db.schema import migration
 
 
 class Instance(Base):
@@ -36,16 +37,25 @@ class Loot(Base):
     z: Mapped[int]
 
 
-SCHEMA = ";\n".join(
-    (
-        create_table(Instance),
-        create_index(
-            Index("active_instance_by_party", Instance.party_id, unique=True, sqlite_where=Instance.status == "active")
-        ),
-        create_table(Loot),
-        create_index(Index("loot_by_instance", Loot.instance_id)),
-    )
+_SCHEMA = (
+    create_table(Instance),
+    create_index(
+        Index("active_instance_by_party", Instance.party_id, unique=True, sqlite_where=Instance.status == "active")
+    ),
+    create_table(Loot),
+    create_index(Index("loot_by_instance", Loot.instance_id)),
 )
+
+
+def initialize(database):
+    """Create the shared instance and loot tables.
+
+    Args:
+        database: World session or standalone SQLite connection.
+    """
+    with migration(database):
+        for statement in _SCHEMA:
+            run_ddl(database, statement)
 
 
 def active(database, instance_id, party_id, now):

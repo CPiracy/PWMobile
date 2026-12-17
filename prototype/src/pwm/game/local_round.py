@@ -7,9 +7,10 @@ from sqlite3 import IntegrityError
 
 from pwm.db import rounds as store
 from pwm.db.roles import account_for_role
-from pwm.db.rounds import BALL_EDGE, BALL_POSITION_SQL, MAX_PREPARATION_SECONDS
+from pwm.db.rounds import BALL_EDGE, MAX_PREPARATION_SECONDS
 from pwm.db.rounds import active_ball_round as active_ball_round
 from pwm.db.rounds import has_active_round as has_active_round
+from pwm.db.rounds import initialize as initialize
 from pwm.game import local_campaign as campaign
 from pwm.game.local_rules import require
 
@@ -115,54 +116,6 @@ def season_tally(season, round_views, character_id):
         else:
             tally["losses"] += 1
     return tally
-
-
-def initialize(database):
-    """Create the durable records for tutorial rounds.
-
-    Existing rounds retain their mode and outcomes and start with no ball
-    protection. Only seasonal rounds count toward season totals.
-    Reward receipts are independent of round history and unique for each season and character.
-    Native cast deadlines are scoped to a round, participant, and action.
-
-    Args:
-        database: SQLite connection used to initialize the local world.
-    """
-    database.executescript(store.SCHEMA)
-    with database:
-        database.execute("BEGIN IMMEDIATE")
-        columns = {row["name"] for row in database.execute("PRAGMA table_info(local_rounds)")}
-        if "finish_on_marker" not in columns:
-            database.execute("""
-                ALTER TABLE local_rounds ADD COLUMN finish_on_marker INTEGER NOT NULL DEFAULT 0
-                CHECK (finish_on_marker IN (0, 1))
-            """)
-        if "left_by" not in columns:
-            database.execute("""
-                ALTER TABLE local_rounds ADD COLUMN left_by INTEGER
-                CHECK (left_by IS NULL OR (finished = 1 AND left_by IN (first_id, second_id)))
-            """)
-        if "season_id" not in columns:
-            database.execute("ALTER TABLE local_rounds ADD COLUMN season_id TEXT")
-        if "ball_version" not in columns:
-            database.execute("ALTER TABLE local_rounds ADD COLUMN ball_version INTEGER CHECK (ball_version >= 0)")
-        if "ball_holder_id" not in columns:
-            database.execute("ALTER TABLE local_rounds ADD COLUMN ball_holder_id INTEGER")
-        if "ball_position" not in columns:
-            database.execute(f"ALTER TABLE local_rounds ADD COLUMN ball_position {BALL_POSITION_SQL}")
-        if "ball_protected_until" not in columns:
-            database.execute("ALTER TABLE local_rounds ADD COLUMN ball_protected_until INTEGER")
-        if "ball_goals" not in columns:
-            database.execute("ALTER TABLE local_rounds ADD COLUMN ball_goals TEXT")
-        if "match_profile" not in columns:
-            database.execute("ALTER TABLE local_rounds ADD COLUMN match_profile TEXT")
-        if "preparation_seconds" not in columns:
-            database.execute(f"""
-                ALTER TABLE local_rounds ADD COLUMN preparation_seconds INTEGER NOT NULL DEFAULT 0
-                CHECK (preparation_seconds BETWEEN 0 AND {MAX_PREPARATION_SECONDS})
-            """)
-        if "starts_at" not in columns:
-            database.execute("ALTER TABLE local_rounds ADD COLUMN starts_at INTEGER")
 
 
 def start_team_round(database, first, second, now):

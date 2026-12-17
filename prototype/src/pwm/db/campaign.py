@@ -5,7 +5,8 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, named
+from pwm.db.query import change_one, create_table, execute, named, run_ddl
+from pwm.db.schema import migration
 
 
 class CampaignState(Base):
@@ -45,7 +46,11 @@ class Request(Base):
     response: Mapped[str] = mapped_column(Text)
 
 
-SCHEMA = ";\n".join(create_table(model) for model in (CampaignState, ParcelClaim, Request))
+def initialize(database):
+    """Create campaign storage after the game layer validates authored content."""
+    with migration(database):
+        for model in (CampaignState, ParcelClaim, Request):
+            run_ddl(database, create_table(model))
 
 
 def load(database, role):

@@ -4,8 +4,9 @@ from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, case, delete, in
 from sqlalchemy.orm import Mapped, aliased, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, named
+from pwm.db.query import change_one, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role
+from pwm.db.schema import migration
 
 
 class Partnership(Base):
@@ -53,6 +54,26 @@ class Receipt(Base):
 SCHEMA = create_table(Partnership)
 APPOINTMENTS = create_table(Appointment)
 RECEIPTS = create_table(Receipt)
+
+
+def initialize(database):
+    """Create or migrate the local partnership table in the world database.
+
+    An auto-incrementing ID identifies each proposal even after the roles
+    decline or end it and make a new one. Existing proposals have no deadline.
+
+    Args:
+        database: World session or standalone SQLite connection.
+    """
+    with migration(database):
+        run_ddl(database, SCHEMA)
+        columns = table_columns(database, Partnership.__tablename__)
+        if "expires_at" not in columns:
+            run_ddl(database, "ALTER TABLE local_partnerships ADD COLUMN expires_at REAL")
+        if "accepted_at" not in columns:
+            run_ddl(database, "ALTER TABLE local_partnerships ADD COLUMN accepted_at INTEGER")
+        run_ddl(database, APPOINTMENTS)
+        run_ddl(database, RECEIPTS)
 
 
 def _member(role):

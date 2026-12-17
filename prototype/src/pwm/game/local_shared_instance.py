@@ -4,17 +4,9 @@ import json
 import secrets
 
 from pwm.db import party_instances as store
+from pwm.db.party_instances import initialize as initialize
 from pwm.game.local_party import members, party_for
 from pwm.game.local_rules import require
-
-
-def initialize(database):
-    """Create the shared instance and loot tables.
-
-    Args:
-        database: SQLite connection used to initialize the local world.
-    """
-    database.executescript(store.SCHEMA)
 
 
 def enter(database, character_id, game, portal):

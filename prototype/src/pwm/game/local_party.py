@@ -8,6 +8,7 @@ from itertools import count
 
 from pwm.db import party as store
 from pwm.db import party_instances
+from pwm.db.party import initialize as initialize
 from pwm.db.party import members as members
 from pwm.db.party import party_for as party_for
 from pwm.db.roles import account_for_role
@@ -34,30 +35,6 @@ class MatchEntry:
     proposal_id: int | None = None
     confirmed: bool = False
     level_range: tuple[int, int] | None = None
-
-
-def initialize(database):
-    """Create party, admission, and rally tables and discard old queue data.
-
-    Args:
-        database: SQLite connection used to initialize the local world.
-    """
-    database.executescript(store.SCHEMA)
-    with database:
-        database.execute("BEGIN IMMEDIATE")
-        columns = {row["name"] for row in database.execute("PRAGMA table_info(party_members)")}
-        if "membership_id" not in columns:
-            database.execute("ALTER TABLE party_members ADD COLUMN membership_id TEXT NOT NULL DEFAULT ''")
-            store.migrate_memberships(database)
-        database.execute(store.MEMBERSHIP_INDEX)
-        database.execute("DROP TABLE IF EXISTS main.party_match_queue")
-        party_columns = {row["name"] for row in database.execute("PRAGMA table_info(parties)")}
-        if "match_destination" not in party_columns:
-            database.execute("ALTER TABLE parties ADD COLUMN match_destination TEXT")
-        if "leadership_revision" not in party_columns:
-            database.execute("ALTER TABLE parties ADD COLUMN leadership_revision INTEGER NOT NULL DEFAULT 0")
-        if "is_group" not in party_columns:
-            database.execute("ALTER TABLE parties ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0")
 
 
 def snapshot(database, character_id, now):

@@ -7,8 +7,9 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_index, create_table, execute, named
+from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role
+from pwm.db.schema import migration
 
 MAX_PREPARATION_SECONDS = 30
 BALL_EDGE = 3
@@ -95,17 +96,72 @@ class CujuEntry(Base):
 
 
 CUJU_ENTRY_SCHEMA = create_table(CujuEntry)
-SCHEMA = ";\n".join(
-    (
-        create_table(Round),
-        create_index(Index("local_rounds_by_first", Round.first_id)),
-        create_index(Index("local_rounds_by_second", Round.second_id)),
-        create_table(Member),
-        create_index(Index("local_round_members_by_character", Member.character_id)),
-        create_table(BallCast),
-        create_table(Receipt),
-    )
+_SCHEMA = (
+    create_table(Round),
+    create_index(Index("local_rounds_by_first", Round.first_id)),
+    create_index(Index("local_rounds_by_second", Round.second_id)),
+    create_table(Member),
+    create_index(Index("local_round_members_by_character", Member.character_id)),
+    create_table(BallCast),
+    create_table(Receipt),
 )
+
+
+def initialize(database):
+    """Create the durable records for tutorial rounds.
+
+    Existing rounds retain their mode and outcomes and start with no ball
+    protection. Only seasonal rounds count toward season totals.
+    Reward receipts are independent of round history and unique for each season and character.
+    Native cast deadlines are scoped to a round, participant, and action.
+
+    Args:
+        database: World session or standalone SQLite connection.
+    """
+    with migration(database):
+        for statement in _SCHEMA:
+            run_ddl(database, statement)
+        columns = table_columns(database, Round.__tablename__)
+        if "finish_on_marker" not in columns:
+            run_ddl(
+                database,
+                """
+                ALTER TABLE local_rounds ADD COLUMN finish_on_marker INTEGER NOT NULL DEFAULT 0
+                CHECK (finish_on_marker IN (0, 1))
+            """,
+            )
+        if "left_by" not in columns:
+            run_ddl(
+                database,
+                """
+                ALTER TABLE local_rounds ADD COLUMN left_by INTEGER
+                CHECK (left_by IS NULL OR (finished = 1 AND left_by IN (first_id, second_id)))
+            """,
+            )
+        if "season_id" not in columns:
+            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN season_id TEXT")
+        if "ball_version" not in columns:
+            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN ball_version INTEGER CHECK (ball_version >= 0)")
+        if "ball_holder_id" not in columns:
+            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN ball_holder_id INTEGER")
+        if "ball_position" not in columns:
+            run_ddl(database, f"ALTER TABLE local_rounds ADD COLUMN ball_position {BALL_POSITION_SQL}")
+        if "ball_protected_until" not in columns:
+            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN ball_protected_until INTEGER")
+        if "ball_goals" not in columns:
+            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN ball_goals TEXT")
+        if "match_profile" not in columns:
+            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN match_profile TEXT")
+        if "preparation_seconds" not in columns:
+            run_ddl(
+                database,
+                f"""
+                ALTER TABLE local_rounds ADD COLUMN preparation_seconds INTEGER NOT NULL DEFAULT 0
+                CHECK (preparation_seconds BETWEEN 0 AND {MAX_PREPARATION_SECONDS})
+            """,
+            )
+        if "starts_at" not in columns:
+            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN starts_at INTEGER")
 
 
 def _leader(roles):

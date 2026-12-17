@@ -7,8 +7,9 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_index, create_table, execute, named, table_exists
+from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns, table_exists
 from pwm.db.roles import Role, Stats
+from pwm.db.schema import migration
 
 
 class Party(Base):
@@ -83,24 +84,41 @@ class Target(Base):
     max_level: Mapped[int] = mapped_column(CheckConstraint("max_level >= min_level"))
 
 
-SCHEMA = ";\n".join(
-    (
-        create_table(Party),
-        create_table(Member),
-        create_index(Index("members_by_party", Member.party_id, Member.character_id)),
-        create_table(Invitation),
-        create_table(Application),
-        create_index(Index("party_join_requests_by_applicant", Application.applicant_id)),
-        create_table(Rally),
-    )
+_SCHEMA = (
+    create_table(Party),
+    create_table(Member),
+    create_index(Index("members_by_party", Member.party_id, Member.character_id)),
+    create_table(Invitation),
+    create_table(Application),
+    create_index(Index("party_join_requests_by_applicant", Application.applicant_id)),
+    create_table(Rally),
 )
 MEMBERSHIP_INDEX = create_index(Index("memberships_by_id", Member.membership_id, unique=True))
 TARGET_SCHEMA = create_table(Target)
 
 
-def migrate_memberships(database):
-    """Assign independent membership IDs after adding the legacy column."""
-    execute(database, update(Member).values(membership_id=func.lower(func.hex(func.randomblob(16)))))
+def initialize(database):
+    """Create party, admission, and rally tables and discard old queue data.
+
+    Args:
+        database: World session or standalone SQLite connection.
+    """
+    with migration(database):
+        for statement in _SCHEMA:
+            run_ddl(database, statement)
+        columns = table_columns(database, Member.__tablename__)
+        if "membership_id" not in columns:
+            run_ddl(database, "ALTER TABLE party_members ADD COLUMN membership_id TEXT NOT NULL DEFAULT ''")
+            execute(database, update(Member).values(membership_id=func.lower(func.hex(func.randomblob(16)))))
+        run_ddl(database, MEMBERSHIP_INDEX)
+        run_ddl(database, "DROP TABLE IF EXISTS main.party_match_queue")
+        party_columns = table_columns(database, Party.__tablename__)
+        if "match_destination" not in party_columns:
+            run_ddl(database, "ALTER TABLE parties ADD COLUMN match_destination TEXT")
+        if "leadership_revision" not in party_columns:
+            run_ddl(database, "ALTER TABLE parties ADD COLUMN leadership_revision INTEGER NOT NULL DEFAULT 0")
+        if "is_group" not in party_columns:
+            run_ddl(database, "ALTER TABLE parties ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0")
 
 
 def party_for(database, character_id):

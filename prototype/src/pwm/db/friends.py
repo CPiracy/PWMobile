@@ -17,8 +17,9 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_index, create_table, execute, named
+from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role, Stats
+from pwm.db.schema import migration
 
 
 class Friendship(Base):
@@ -61,16 +62,27 @@ class FriendMessage(Base):
     audio: Mapped[str | None] = mapped_column(Text)
 
 
-SCHEMA = ";\n".join(
-    (
-        create_table(Friendship),
-        create_index(Index("local_friendships_by_second", Friendship.second_id)),
-        create_table(ChatBlock),
-        create_index(Index("local_chat_blocks_by_sender", ChatBlock.sender_id)),
-        create_table(FriendMessage),
-        create_index(Index("friend_inbox_by_role", FriendMessage.recipient_id, FriendMessage.id)),
-    )
+_SCHEMA = (
+    create_table(Friendship),
+    create_index(Index("local_friendships_by_second", Friendship.second_id)),
+    create_table(ChatBlock),
+    create_index(Index("local_chat_blocks_by_sender", ChatBlock.sender_id)),
+    create_table(FriendMessage),
+    create_index(Index("friend_inbox_by_role", FriendMessage.recipient_id, FriendMessage.id)),
 )
+
+
+def initialize(database):
+    """Create the friendship, private chat block, and inbox tables.
+
+    Args:
+        database: World session or standalone SQLite connection.
+    """
+    with migration(database):
+        for statement in _SCHEMA:
+            run_ddl(database, statement)
+        if "audio" not in table_columns(database, FriendMessage.__tablename__):
+            run_ddl(database, "ALTER TABLE local_friend_messages ADD COLUMN audio TEXT")
 
 
 def _other(character_id):

@@ -4,6 +4,7 @@ import secrets
 from time import time
 
 from pwm.db import guild as store
+from pwm.db.guild import initialize as initialize
 from pwm.db.guild import members as members
 from pwm.db.guild import membership as membership
 from pwm.db.guild import save_storage as save_storage
@@ -14,44 +15,6 @@ from pwm.game.local_rules import RuleError, require
 
 STORAGE_ACTIONS = {"guild_deposit", "guild_withdraw"}
 RELATION_ACTIONS = {"propose_pact", "accept_pact", "end_pact", "declare_conflict", "end_conflict"}
-
-
-def initialize(database):
-    """Create guild, membership, storage, and pact tables for the local world.
-
-    Existing memberships retain their invitation rights and start without a
-    delegated withdrawal right. Their original acceptance time remains unknown.
-
-    Args:
-        database: SQLite connection used to initialize the local world.
-    """
-    database.executescript(store.SCHEMA)
-    with database:
-        database.execute("BEGIN IMMEDIATE")
-        columns = {row["name"] for row in database.execute("PRAGMA table_info(local_guild_relationships)")}
-        if "can_withdraw" not in columns:
-            database.execute("""
-                ALTER TABLE local_guild_relationships ADD COLUMN can_withdraw INTEGER NOT NULL DEFAULT 0
-                CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted)
-            """)
-        if "storage_officer" not in columns:
-            database.execute("""
-                ALTER TABLE local_guild_relationships ADD COLUMN storage_officer INTEGER NOT NULL DEFAULT 0
-                CHECK (storage_officer IN (0, 1) AND storage_officer <= accepted)
-            """)
-        if "membership_id" not in columns:
-            database.execute("ALTER TABLE local_guild_relationships ADD COLUMN membership_id TEXT")
-            database.execute("""
-                UPDATE local_guild_relationships SET membership_id = lower(hex(randomblob(16))) WHERE accepted = 1
-            """)
-        if "accepted_at" not in columns:
-            database.execute("ALTER TABLE local_guild_relationships ADD COLUMN accepted_at INTEGER")
-        columns = {row["name"] for row in database.execute("PRAGMA table_info(local_guild_pacts)")}
-        if "kind" not in columns:
-            database.execute("""
-                ALTER TABLE local_guild_pacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'pact'
-                CHECK (kind = 'pact' OR (kind = 'conflict' AND status = 'active'))
-            """)
 
 
 def storage_view(database, character_id, item_id):

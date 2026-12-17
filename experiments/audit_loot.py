@@ -2,17 +2,19 @@
 
 import argparse
 import csv
+import json
+import sqlite3
 from collections import Counter
 from contextlib import closing
 from dataclasses import replace
 from graphlib import TopologicalSorter
-import json
 from heapq import heappop, heappush
 from itertools import product
 from math import dist
 from pathlib import Path
-import sqlite3
 from struct import Struct
+
+from loot_reachability import audit, recipe_routes
 
 from pwm.game.global_activeness import ACTIVENESS_SCHEMA, ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness
 from pwm.game.global_combat import VictoryDropPool, parse_combat
@@ -23,17 +25,38 @@ from pwm.game.global_exchange import HERO_OFFER, parse_exchange
 from pwm.game.global_experience import shares
 from pwm.game.global_game import AutomaticProgression, grow_role, load_scene, parse_starting_stats, valid_position
 from pwm.game.global_ground_items import PICKUP_RADIUS
-from pwm.game.global_inventory import (BACKPACK, BAG_SCHEMA, FESTIVAL_SCHEMA, add_items, consume_item_stack,
-                              item_for_use, load_bag, parse_bag, positive_item_integer, redeem_reward_box)
+from pwm.game.global_inventory import (
+    BACKPACK,
+    BAG_SCHEMA,
+    FESTIVAL_SCHEMA,
+    add_items,
+    consume_item_stack,
+    item_for_use,
+    load_bag,
+    parse_bag,
+    positive_item_integer,
+    redeem_reward_box,
+)
 from pwm.game.global_item_combine import combine_items, parse_item_combine
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_missions import parse_missions
-from pwm.game.global_new_server_gift import SCHEMA as GIFT_SCHEMA, NewServerGift
-from pwm.game.global_shop import (ACCOUNT_DAILY_PURCHASE_SCHEMA, BUYBACK_SCHEMA, CURRENCY_BALANCE_LIMITS, DAILY_PURCHASE_SCHEMA,
-                         GLORY_COIN, GOLD_COIN, MAX_BALANCE, SILVER_COIN, WALLET_SCHEMA, parse_shop,
-                         save_wallet_balance, wallet_balance)
+from pwm.game.global_new_server_gift import SCHEMA as GIFT_SCHEMA
+from pwm.game.global_new_server_gift import NewServerGift
+from pwm.game.global_shop import (
+    ACCOUNT_DAILY_PURCHASE_SCHEMA,
+    BUYBACK_SCHEMA,
+    CURRENCY_BALANCE_LIMITS,
+    DAILY_PURCHASE_SCHEMA,
+    GLORY_COIN,
+    GOLD_COIN,
+    MAX_BALANCE,
+    SILVER_COIN,
+    WALLET_SCHEMA,
+    parse_shop,
+    save_wallet_balance,
+    wallet_balance,
+)
 from pwm.game.global_token_shop import TOKEN_COUNT_SCHEMA, TOKEN_WALLET_SCHEMA, parse_token_shop
-from loot_reachability import audit, recipe_routes
 
 
 def _craft_sources(manifest, profile, bag, scene, positions):
@@ -131,7 +154,20 @@ def _event_offer(database, shop, bag, visits, level):
 
 
 def _festival_sources(database, bag, visits, drops):
-    """Replay whole repeatable pickups and one exchange per reward in isolation."""
+    """Check whether repeatable pickups can fund a festival exchange into the bag.
+
+    The audit replays the backpack route on an isolated database. A full bag
+    can block this route even when a server also supports delivery by mail.
+
+    Args:
+        database: Temporary store with an empty inventory for the audit role.
+        bag: Item definitions and the festival to inspect.
+        visits: Candidate visit times in Unix seconds.
+        drops: Repeatable pickup sources by item ID and stack size.
+
+    Yields:
+        One result per offer with the reward ID, route and availability.
+    """
     run = bag.festival
     now = next((t for t in visits if run.starts_at <= t < run.ends_at), None)
     database.execute(FESTIVAL_SCHEMA)
@@ -145,8 +181,11 @@ def _festival_sources(database, bag, visits, drops):
         for item, cost in materials.items():
             entry = bag.items[item]
             options = drops.get(item, {})
-            units = min((q for q in options if 0 < q <= entry.max_stack),
-                        key=lambda q: ((cost + q - 1) // q * q, -q), default=None)
+            units = min(
+                (q for q in options if 0 < q <= entry.max_stack),
+                key=lambda q: ((cost + q - 1) // q * q, -q),
+                default=None,
+            )
             if units is None or entry.pickup_bound is None:
                 steps.append(f"no repeatable pickup for {item}")
                 break

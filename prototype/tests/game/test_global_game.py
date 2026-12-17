@@ -3,7 +3,6 @@ import socket
 import sqlite3
 import struct
 import unittest
-import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, nullcontext, redirect_stdout
 from functools import partial
@@ -15,6 +14,7 @@ from threading import Barrier, Event, Thread, current_thread
 from time import monotonic, sleep, time
 from unittest.mock import ANY, Mock, call, patch
 
+from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, integer, position, text
 from protocol.examples import example_body
 from test_local_world import TEST_KEY, request
 
@@ -35,9 +35,7 @@ from pwm.game.global_mount_skins import (
 from pwm.protocol.global_wire import HEADER, blob, real, scalar_fields, send_frame, transform, varint, xor_with_mask
 
 OTHER_KEY = "second-account-test-key-for-native-protocol"
-SPAWN = (206.42, 323.463, 201.0)
 ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
-SERVER_MASK = b"separate-server-packet-mask-for-tests"
 LAB_STARTING_STATS = {
     "1:0": {"max_hp": 49, "max_mp": 61, "strength": 7, "dexterity": 9, "vitality": 8, "magic": 6},
 }
@@ -71,79 +69,10 @@ LAB_QUEST = {
 }
 
 
-def integer(field, value):
-    return varint(field << 3) + varint(value)
-
-
-def text(field, value):
-    data = value.encode("utf-8")
-    return varint(field << 3 | 2) + varint(len(data)) + data
-
-
-def position(values, start=1):
-    return b"".join(bytes(((field << 3) | 5,)) + struct.pack("<f", value) for field, value in enumerate(values, start))
-
-
-class Client:
-    def __init__(self, socket, stream):
-        self.socket = socket
-        self.stream = stream
-        self.sequence = 0
-        message, body = self.receive()
-        if message != 10001:
-            raise AssertionError(message)
-        self.nonce = dict(scalar_fields(body))[1]
-
-    def send(self, message, body=b""):
-        if message not in (1, 2, 10002):
-            body = transform(body, self.nonce)
-        counter = struct.pack("!II", self.sequence, zlib.crc32(body))
-        self.sequence += 1
-        self.socket.sendall(HEADER.pack(HEADER.size + len(counter) + len(body), message) + counter + body)
-
-    def press_flight_button(self, xyz, *, finish_fly_mis, selected_aircraft):
-        """Send the documented takeoff packet when the synthetic HUD is ready.
-
-        The inputs stand in for the decoded state of two independent HUD
-        messages. The test begins after their respective payloads are decoded.
-
-        Args:
-            xyz: Ground coordinates of the role.
-            finish_fly_mis: Whether the synthetic HUD marks flight training complete.
-            selected_aircraft: Selected synthetic aircraft ID, or None before selection.
-        """
-        if finish_fly_mis and selected_aircraft is not None:
-            self.send(10285, position(xyz) + integer(4, selected_aircraft))
-
-    def receive(self):
-        header = self.stream.read(HEADER.size)
-        if not header:
-            return None
-        size, message = HEADER.unpack(header)
-        body = self.stream.read(size - HEADER.size)
-        if message not in (1, 2, 10001, 10003):
-            body = xor_with_mask(body, SERVER_MASK)
-        return message, body
-
-    def receive_before_disconnect(self):
-        """Skip pending heartbeats when checking an expected disconnect.
-
-        The server may already have closed the socket, so queued heartbeats
-        need no response in this check.
-
-        Returns:
-            The first application packet, or None if the server has closed the socket.
-        """
-        packet = self.receive()
-        while packet is not None and packet[0] == 1:
-            packet = self.receive()
-        return packet
-
-
 STARPLATE_CONFIG = {587: 0, 1281: 1}
 
 
-class GlobalGameTest(unittest.TestCase):
+class GlobalGameTest(LoopbackCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
         self.database = self.directory / "game.sqlite3"
@@ -216,52 +145,6 @@ class GlobalGameTest(unittest.TestCase):
         status, ticket = request(web.server_port, "POST", "/game/tickets", session["token"], {})
         self.assertEqual(status, 201)
         return session["token"], ticket["ticket"]
-
-    @contextmanager
-    def connect(self, game, ticket):
-        with socket.create_connection(("127.0.0.1", game.server_address[1]), timeout=3) as connection:
-            with connection.makefile("rb") as stream:
-                client = Client(connection, stream)
-                client.send(10002, text(6, ticket))
-                yield client
-
-    def take_body(self, client, message):
-        """Read the expected body among heartbeats and empty relationship snapshots.
-
-        Args:
-            client: Connected TCP test client.
-            message: Expected packet ID.
-
-        Returns:
-            The protobuf payload bytes.
-        """
-        packet = client.receive()
-        while packet is not None and packet[0] != message:
-            if packet[0] == 1:
-                client.send(2)
-            elif packet[0] == 10716 and tuple(field for field, _ in scalar_fields(packet[1])) == (1, 21, 32):
-                pass
-            elif packet not in ((10615, b""), (12261, b"")):
-                break
-            packet = client.receive()
-        self.assertIsNotNone(packet)
-        actual, body = packet
-        self.assertEqual(actual, message)
-        return body
-
-    def take(self, client, message, *, repeated=False):
-        """Decode the expected packet into a mapping or ordered list of fields.
-
-        Args:
-            client: Connected TCP test client.
-            message: Expected packet ID.
-            repeated: Keep field order and duplicate tags in a list.
-
-        Returns:
-            The decoded fields in the requested representation.
-        """
-        fields = scalar_fields(self.take_body(client, message))
-        return list(fields) if repeated else dict(fields)
 
     def flush_commands(self, client):
         client.send(1)
@@ -22647,8 +22530,8 @@ class GlobalGameTest(unittest.TestCase):
                 verify_bar(client, empty, empty)
                 client.send(10579, integer(1, 1) + integer(2, chosen))
                 verify_bar(client, chosen, empty)
-                for position, skill in ((1, fixed), (3, chosen), (4, fixed), (0, chosen)):
-                    client.send(10579, integer(1, position) + integer(2, skill))
+                for bar_slot, skill in ((1, fixed), (3, chosen), (4, fixed), (0, chosen)):
+                    client.send(10579, integer(1, bar_slot) + integer(2, skill))
                     self.flush_commands(client)
                 client.send(10579, integer(1, 2) + integer(2, chosen))
                 verify_bar(client, empty, chosen)

@@ -49,6 +49,7 @@ def main() -> None:
             "test_server.py",
             "test_startup.py",
             "test_config_cli.py",
+            "api/test_client_api.py",
             "config/test_craft.py",
             "config/test_installed_world.py",
             "db/test_accounts.py",
@@ -57,11 +58,11 @@ def main() -> None:
             "protocol/test_registry.py",
             "protocol/test_shop_messages.py",
         ]
-        for name in tests:
+        for name in (*tests, "game/loopback_client.py"):
             (work / name).parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "tests" / name, work / name)
         subprocess.run(
-            [python, "-I", "-B", "-m", "pytest", "-q", *tests],
+            [python, "-I", "-B", "-m", "pytest", "-q", "-o", "pythonpath=game", *tests],
             cwd=work,
             env={**os.environ, "PYTHONPATH": "", "PATH": os.pathsep.join((str(python.parent), os.environ["PATH"]))},
             check=True,

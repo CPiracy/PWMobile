@@ -365,7 +365,7 @@ def game_world(path, tls, **options):
     Yields:
         Running web and game servers, HTTPS helper and TCP fixture.
     """
-    import test_global_game as fixture
+    import loopback_client as fixture
 
     from pwm.game.global_game import GlobalGameServer, Scene
 
@@ -377,7 +377,7 @@ def game_world(path, tls, **options):
         worker = Thread(target=game.serve_forever, kwargs={"poll_interval": 0.02})
         worker.start()
         try:
-            yield world, game, call, fixture.GlobalGameTest()
+            yield world, game, call, fixture.LoopbackCase()
         finally:
             game.shutdown()
             worker.join(5)

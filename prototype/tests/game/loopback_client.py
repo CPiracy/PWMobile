@@ -1,0 +1,189 @@
+"""Exercise the local game listener without any external profile or client files."""
+
+import socket
+import struct
+import unittest
+import zlib
+from contextlib import contextmanager
+
+from pwm.protocol.global_wire import HEADER, scalar_fields, transform, varint, xor_with_mask
+
+SPAWN = (206.42, 323.463, 201.0)
+SERVER_MASK = b"separate-server-packet-mask-for-tests"
+
+
+def integer(field, value):
+    """Encode the integer field in the independent test payload.
+
+    Args:
+        field: Positive Protobuf tag.
+        value: Integer value in the fixture.
+
+    Returns:
+        Varint key and value as bytes.
+    """
+    return varint(field << 3) + varint(value)
+
+
+def text(field, value):
+    """Encode one UTF-8 test field.
+
+    Args:
+        field: Positive Protobuf tag.
+        value: Unencoded text.
+
+    Returns:
+        Key, byte count and encoded text.
+    """
+    data = value.encode("utf-8")
+    return varint(field << 3 | 2) + varint(len(data)) + data
+
+
+def position(values, start=1):
+    """Encode the consecutive coordinates of a test position.
+
+    Args:
+        values: Coordinates in client axis order.
+        start: Tag of the first coordinate.
+
+    Returns:
+        Concatenated single-precision fields.
+    """
+    return b"".join(bytes(((field << 3) | 5,)) + struct.pack("<f", value) for field, value in enumerate(values, start))
+
+
+class Client:
+    """Read the scene challenge and exchange test frames on one loopback socket."""
+
+    def __init__(self, socket, stream):
+        """Read the challenge preceding sign-in and reset the sequence counter.
+
+        Args:
+            socket: Test connection for writes.
+            stream: Binary stream for reads on the same connection.
+
+        Raises:
+            AssertionError: The first packet is not the challenge.
+        """
+        self.socket = socket
+        self.stream = stream
+        self.sequence = 0
+        message, body = self.receive()
+        if message != 10001:
+            raise AssertionError(message)
+        self.nonce = dict(scalar_fields(body))[1]
+
+    def send(self, message, body=b""):
+        """Send a client packet with its sequence number and checksum.
+
+        Args:
+            message: Command number.
+            body: Protobuf bytes before the session transformation.
+        """
+        if message not in (1, 2, 10002):
+            body = transform(body, self.nonce)
+        counter = struct.pack("!II", self.sequence, zlib.crc32(body))
+        self.sequence += 1
+        self.socket.sendall(HEADER.pack(HEADER.size + len(counter) + len(body), message) + counter + body)
+
+    def press_flight_button(self, xyz, *, finish_fly_mis, selected_aircraft):
+        """Send the documented takeoff packet when the synthetic HUD is ready.
+
+        The inputs stand in for the decoded state of two independent HUD
+        messages. The test begins after their respective payloads are decoded.
+
+        Args:
+            xyz: Ground coordinates of the role.
+            finish_fly_mis: Whether the synthetic HUD marks flight training complete.
+            selected_aircraft: Selected synthetic aircraft ID, or None before selection.
+        """
+        if finish_fly_mis and selected_aircraft is not None:
+            self.send(10285, position(xyz) + integer(4, selected_aircraft))
+
+    def receive(self):
+        """Read one unmasked packet from the test listener.
+
+        Returns:
+            Command and payload, or None on orderly shutdown.
+        """
+        header = self.stream.read(HEADER.size)
+        if not header:
+            return None
+        size, message = HEADER.unpack(header)
+        body = self.stream.read(size - HEADER.size)
+        if message not in (1, 2, 10001, 10003):
+            body = xor_with_mask(body, SERVER_MASK)
+        return message, body
+
+    def receive_before_disconnect(self):
+        """Skip pending heartbeats when checking an expected disconnect.
+
+        The server may already have closed the socket, so queued heartbeats
+        need no response in this check.
+
+        Returns:
+            The first application packet, or None if the server has closed the socket.
+        """
+        packet = self.receive()
+        while packet is not None and packet[0] == 1:
+            packet = self.receive()
+        return packet
+
+
+class LoopbackCase(unittest.TestCase):
+    """Provide ticket admission and packet assertions for gameplay and wheel tests."""
+
+    @contextmanager
+    def connect(self, game, ticket):
+        """Open the game socket and submit an issued ticket for admission.
+
+        Args:
+            game: Local TCP listener.
+            ticket: Test ticket obtained from the matching local HTTPS or HTTP listener.
+
+        Yields:
+            Test peer positioned just before the login result.
+        """
+        with socket.create_connection(("127.0.0.1", game.server_address[1]), timeout=3) as connection:
+            with connection.makefile("rb") as stream:
+                client = Client(connection, stream)
+                client.send(10002, text(6, ticket))
+                yield client
+
+    def take_body(self, client, message):
+        """Read the expected body among heartbeats and empty relationship snapshots.
+
+        Args:
+            client: Connected TCP test client.
+            message: Expected packet ID.
+
+        Returns:
+            The protobuf payload bytes.
+        """
+        packet = client.receive()
+        while packet is not None and packet[0] != message:
+            if packet[0] == 1:
+                client.send(2)
+            elif packet[0] == 10716 and tuple(field for field, _ in scalar_fields(packet[1])) == (1, 21, 32):
+                pass
+            elif packet not in ((10615, b""), (12261, b"")):
+                break
+            packet = client.receive()
+        self.assertIsNotNone(packet)
+        actual, body = packet
+        self.assertEqual(actual, message)
+        return body
+
+    def take(self, client, message, *, repeated=False):
+        """Decode the expected packet into a mapping or ordered list of fields.
+
+        Args:
+            client: Connected TCP test client.
+            message: Expected packet ID.
+            repeated: Keep field order and duplicate tags in a list.
+
+        Returns:
+            The decoded fields in the requested representation.
+        """
+        fields = scalar_fields(self.take_body(client, message))
+        return list(fields) if repeated else dict(fields)

@@ -1,8 +1,12 @@
 """Persist authored meridian nodes and their manual level."""
 
 from dataclasses import dataclass, field
-from sqlite3 import IntegrityError
 
+from pwm.db import meridians as store
+from pwm.db.meridians import MANUAL_LEARNING_SCHEMA as MANUAL_LEARNING_SCHEMA
+from pwm.db.meridians import MANUAL_RANK_SCHEMA as MANUAL_RANK_SCHEMA
+from pwm.db.meridians import PAGE_SCHEMA as PAGE_SCHEMA
+from pwm.db.meridians import SCHEMA as SCHEMA
 from pwm.game.global_inventory import AUTO_USE_RANK_ONE, positive_item_integer, spend_material
 from pwm.protocol.catalog import command_type, single_values
 
@@ -15,42 +19,10 @@ SYNC = 10236
 INITIAL_SYNC = 1
 MANUAL_UPDATE = 2
 PAGE_COSTS = (30, 30, 60, 90, 90)
-PAGE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_manual_points (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        manual_id INTEGER NOT NULL,
-        points INTEGER NOT NULL CHECK (points BETWEEN 0 AND 300),
-        PRIMARY KEY (character_id, manual_id)
-    )
-"""
 SLOT_COUNT = 50
 OPEN_MANUAL = 1824
 OPEN_MERIDIANS = 2185
 OPEN_MERIDIAN_OPERATION = 2186
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_meridian_nodes (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        manual_id INTEGER NOT NULL,
-        slot_id INTEGER NOT NULL,
-        PRIMARY KEY (character_id, manual_id, slot_id)
-    )
-"""
-
-MANUAL_RANK_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_meridian_manual_ranks (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        manual_id INTEGER NOT NULL,
-        level INTEGER NOT NULL CHECK (level BETWEEN 2 AND 5),
-        PRIMARY KEY (character_id, manual_id)
-    )
-"""
-MANUAL_LEARNING_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_meridian_manual_learned (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        manual_id INTEGER NOT NULL,
-        PRIMARY KEY (character_id, manual_id)
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -257,26 +229,12 @@ def manual_level(database, role_id, profile):
     """
     if profile.page_item_id is None and profile.upgrade_cost is None and profile.learn_material_id is None:
         return profile.manual_level
-    saved = database.execute(
-        """
-        SELECT level FROM global_meridian_manual_ranks WHERE character_id = ? AND manual_id = ?
-    """,
-        (role_id, profile.manual_id),
-    ).fetchone()
+    saved = store.rank(database, role_id, profile.manual_id)
     if saved is not None:
-        return max(profile.manual_level, saved[0])
+        return max(profile.manual_level, saved)
     if profile.learn_material_id is None and profile.page_item_id is None:
         return profile.manual_level
-    learned = database.execute(
-        """
-        SELECT 1 FROM global_meridian_manual_learned WHERE character_id = ? AND manual_id = ?
-        UNION ALL
-        SELECT 1 FROM global_meridian_nodes WHERE character_id = ? AND manual_id = ?
-        LIMIT 1
-    """,
-        (role_id, profile.manual_id, role_id, profile.manual_id),
-    ).fetchone()
-    return profile.manual_level if learned is not None else 0
+    return profile.manual_level if store.learned(database, role_id, profile.manual_id) else 0
 
 
 def active_slots(database, role_id, profile):
@@ -290,29 +248,14 @@ def active_slots(database, role_id, profile):
     Returns:
         Set of saved slot IDs that still belong to the configured manual.
     """
-    return {
-        slot
-        for (slot,) in database.execute(
-            """
-        SELECT slot_id FROM global_meridian_nodes WHERE character_id = ? AND manual_id = ?
-    """,
-            (role_id, profile.manual_id),
-        )
-        if slot in profile.nodes
-    }
+    return store.active_slots(database, role_id, profile.manual_id).intersection(profile.nodes)
 
 
 def points_for(database, role_id, profile):
     """Read the unspent points for the selected manual."""
     if profile.page_item_id is None:
         return 0
-    row = database.execute(
-        """
-        SELECT points FROM global_manual_points WHERE character_id=? AND manual_id=?
-    """,
-        (role_id, profile.manual_id),
-    ).fetchone()
-    return row[0] if row else 0
+    return store.points(database, role_id, profile.manual_id)
 
 
 def collect_pages(database, role, profile, item, count):
@@ -325,15 +268,7 @@ def collect_pages(database, role, profile, item, count):
     if remaining <= 0:
         return 0
     used = min(remaining, count)
-    saved = database.execute(
-        """
-        INSERT INTO global_manual_points (character_id, manual_id, points) VALUES (?, ?, ?)
-        ON CONFLICT (character_id, manual_id) DO UPDATE SET points=points+excluded.points
-    """,
-        (role_id, profile.manual_id, used),
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Manual point credit was skipped")
+    store.credit_points(database, role_id, profile.manual_id, used)
     return used
 
 
@@ -345,20 +280,6 @@ def manual_snapshot(database, role_id, profile, *, sync_type=MANUAL_UPDATE):
         return sync_payload(sync_type=sync_type)
     return sync_payload(
         profile, active_slots(database, role_id, profile), sync_type=sync_type, level=level, points=points
-    )
-
-
-def _spend_points(database, role_id, profile, level):
-    cost = PAGE_COSTS[level]
-    return (
-        database.execute(
-            """
-        UPDATE global_manual_points SET points=points-?
-        WHERE character_id=? AND manual_id=? AND points>=?
-    """,
-            (cost, role_id, profile.manual_id, cost),
-        ).rowcount
-        == 1
     )
 
 
@@ -407,15 +328,7 @@ def activate_node(database, role_id, profile, slot_id):
     changed = spend_material(database, role_id, profile.material_id, cost)
     if changed is None:
         return None
-    written = database.execute(
-        """
-        INSERT INTO global_meridian_nodes (character_id, manual_id, slot_id) VALUES (?, ?, ?)
-    """,
-        (role_id, profile.manual_id, slot_id),
-    )
-    if written.rowcount != 1:
-        raise IntegrityError("Could not save the validated meridian activation")
-    slots.add(slot_id)
+    store.activate_node(database, role_id, profile.manual_id, slot_id)
     return changed, manual_snapshot(database, role_id, profile)
 
 
@@ -436,21 +349,14 @@ def learn_manual(database, role_id, profile):
     if manual_level(database, role_id, profile):
         return None
     if profile.page_item_id is not None:
-        if not _spend_points(database, role_id, profile, 0):
+        if not store.spend_points(database, role_id, profile.manual_id, PAGE_COSTS[0]):
             return None
         changed = {}
     else:
         changed = spend_material(database, role_id, profile.learn_material_id, 1)
         if changed is None:
             return None
-    written = database.execute(
-        """
-        INSERT INTO global_meridian_manual_learned (character_id, manual_id) VALUES (?, ?)
-    """,
-        (role_id, profile.manual_id),
-    )
-    if written.rowcount != 1:
-        raise IntegrityError("Could not save the learned meridian manual")
+    store.learn(database, role_id, profile.manual_id)
     return changed, manual_snapshot(database, role_id, profile)
 
 
@@ -470,7 +376,9 @@ def upgrade_manual(database, role_id, profile):
     """
     current = manual_level(database, role_id, profile)
     if profile.page_item_id is not None:
-        if not 0 < current < len(PAGE_COSTS) or not _spend_points(database, role_id, profile, current):
+        if not 0 < current < len(PAGE_COSTS) or not store.spend_points(
+            database, role_id, profile.manual_id, PAGE_COSTS[current]
+        ):
             return None
         changed = {}
     else:
@@ -480,13 +388,5 @@ def upgrade_manual(database, role_id, profile):
         if changed is None:
             return None
     level = current + 1
-    written = database.execute(
-        """
-        INSERT INTO global_meridian_manual_ranks (character_id, manual_id, level) VALUES (?, ?, ?)
-        ON CONFLICT(character_id, manual_id) DO UPDATE SET level = excluded.level
-    """,
-        (role_id, profile.manual_id, level),
-    )
-    if written.rowcount != 1:
-        raise IntegrityError("Could not save the validated manual level")
+    store.set_rank(database, role_id, profile.manual_id, level)
     return changed, manual_snapshot(database, role_id, profile)

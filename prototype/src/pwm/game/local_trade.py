@@ -1,34 +1,13 @@
 """Persist addressed trade offers for the standalone tutorial world."""
 
 import json
-from sqlite3 import IntegrityError
 
+from pwm.db import trades
+from pwm.db.trades import initialize as initialize
 from pwm.game.local_rules import require
 
 ACTIONS = {"trade_offer", "trade_accept", "trade_cancel"}
 OFFER_SECONDS = 300
-
-
-def initialize(database):
-    """Create the durable offers and participant lookup indexes.
-
-    Args:
-        database: SQLite connection used to initialize the local world.
-    """
-    database.executescript("""
-        CREATE TABLE IF NOT EXISTS local_trades (
-            id INTEGER PRIMARY KEY,
-            sender_id INTEGER NOT NULL REFERENCES characters (id),
-            recipient_id INTEGER NOT NULL REFERENCES characters (id),
-            give TEXT NOT NULL,
-            receive TEXT NOT NULL,
-            expires_at INTEGER NOT NULL,
-            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'cancelled')),
-            CHECK (sender_id <> recipient_id AND give <> receive)
-        );
-        CREATE INDEX IF NOT EXISTS local_trades_by_sender ON local_trades (sender_id, id);
-        CREATE INDEX IF NOT EXISTS local_trades_by_recipient ON local_trades (recipient_id, id);
-    """)
 
 
 def parse_target(action, target, items):
@@ -114,7 +93,7 @@ def open_offer(database, sender_id, terms, now):
     remain readable without moving or rewriting their rows.
 
     Args:
-        database: SQLite connection in the caller's write transaction.
+        database: Active session or SQLite connection in the caller's write transaction.
         sender_id: Character opening the offer.
         terms: Recipient character, offered asset, and requested asset.
         now: Current time in Unix seconds.
@@ -126,15 +105,7 @@ def open_offer(database, sender_id, terms, now):
     recipient_id, give, receive = terms
     stored_give = give if isinstance(give, str) else json.dumps(give)
     stored_receive = receive if isinstance(receive, str) else json.dumps(receive)
-    row = database.execute(
-        """
-        INSERT INTO local_trades (sender_id, recipient_id, give, receive, expires_at)
-        SELECT sender.id, recipient.id, ?, ?, ? FROM characters AS sender, characters AS recipient
-        WHERE sender.id = ? AND recipient.id = ? AND sender.account_id <> recipient.account_id
-        RETURNING *
-    """,
-        (stored_give, stored_receive, now + OFFER_SECONDS, sender_id, recipient_id),
-    ).fetchone()
+    row = trades.create(database, sender_id, recipient_id, stored_give, stored_receive, now + OFFER_SECONDS)
     require(row is not None, "character_not_found", 404)
     return read_offer(row)
 
@@ -149,14 +120,7 @@ def snapshot(database, character_id, now):
     Returns:
         The role's newest twenty offers, including expired and settled offers.
     """
-    rows = database.execute(
-        """
-        SELECT id, sender_id, recipient_id, give, receive, expires_at,
-            CASE WHEN status = 'pending' AND expires_at <= ? THEN 'expired' ELSE status END AS status
-        FROM local_trades WHERE sender_id = ? OR recipient_id = ? ORDER BY id DESC LIMIT 20
-    """,
-        (now, character_id, character_id),
-    )
+    rows = trades.recent(database, character_id, now)
     return [read_offer(row) for row in rows]
 
 
@@ -164,7 +128,7 @@ def pending_offer(database, character_id, offer_id, now, *, cancel):
     """Load a live offer the selected role can accept or cancel.
 
     Args:
-        database: SQLite connection in the caller's write transaction.
+        database: Active session or SQLite connection in the caller's write transaction.
         character_id: Role making the decision.
         offer_id: Stored offer identifier.
         now: Current time in Unix seconds.
@@ -174,12 +138,7 @@ def pending_offer(database, character_id, offer_id, now, *, cancel):
     Raises:
         local_rules.RuleError: The offer is unavailable, expired, or closed.
     """
-    row = database.execute(
-        """
-        SELECT * FROM local_trades WHERE id = ? AND (recipient_id = ? OR (? AND sender_id = ?))
-    """,
-        (offer_id, character_id, cancel, character_id),
-    ).fetchone()
+    row = trades.find(database, character_id, offer_id, cancel=cancel)
     require(row is not None, "trade_not_found", 404)
     require(row["status"] == "pending" and now < row["expires_at"], "trade_closed")
     return read_offer(row)
@@ -189,7 +148,7 @@ def close_offer(database, offer, status):
     """Record the terminal offer decision in the campaign's transaction.
 
     Args:
-        database: SQLite connection in the caller's write transaction.
+        database: Active session or SQLite connection in the caller's write transaction.
         offer: Previously authorized pending offer.
         status: Accepted or cancelled status.
     Returns:
@@ -197,9 +156,5 @@ def close_offer(database, offer, status):
     Raises:
         IntegrityError: The status was not durably recorded.
     """
-    saved = database.execute(
-        "UPDATE local_trades SET status = ? WHERE id = ? AND status = 'pending'", (status, offer["id"])
-    )
-    if saved.rowcount != 1:
-        raise IntegrityError("Could not close the local trade offer")
+    trades.close(database, offer["id"], status)
     return {**offer, "status": status}

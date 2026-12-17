@@ -171,7 +171,11 @@ uses the backpack because mail can only be claimed with a known item.
 Cancellations, unsold items and transfers to guild storage keep their existing rules.
 
 `delivery.reward` controls items from missions, group instance clears, Daily
-Sign-In and New Server Gifts. It defaults to `bag`.
+Sign-In, New Server Gifts, Activeness, achievement claims, the flight
+tutorial, the tournament lottery and practice battle victories. It defaults
+to `bag` except for achievement point bundles. Without a setting, these
+bundles keep their existing mail fallback when a mailbox is available.
+An explicit `bag` disables the fallback.
 A full backpack blocks turn-in unless the policy allows mail. Currency,
 experience, titles and follow-up missions stay in the same transaction.
 

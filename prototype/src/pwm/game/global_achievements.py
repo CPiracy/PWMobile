@@ -176,7 +176,7 @@ def point_reward_snapshot(database, role_id):
     return command_type(SYNC_ACHIEVEMENT_POINT_REWARDS)(f1=rewards).SerializeToString()
 
 
-def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
+def claim_point_reward(database, role_id, bag, reward, *, mail_time=None, policy="bag_or_mail"):
     """Grant a point reward and record the claim in the caller's write transaction.
 
     Roll back the transaction when the function returns None. A bundle can
@@ -188,6 +188,7 @@ def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
         bag: Backpack profile for the configured item.
         reward: Achievement point milestone selected by the character.
         mail_time: Delivery time in seconds, or None when the mailbox is disabled.
+        policy: Use bag, mail, or the original overflow rule.
 
     Returns:
         Changed slots and staged letters, or None when the claim cannot commit.
@@ -200,18 +201,18 @@ def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
     slots = {}
     letters = []
     for item_id, quantity in reward.items:
-        changed = add_items(database, role_id, bag, item_id, quantity)
+        changed = None if policy == "mail" else add_items(database, role_id, bag, item_id, quantity)
         if changed is not None:
             slots.update(changed)
             continue
         item = bag.items[item_id]
-        if mail_time is None or quantity > item.max_stack or not can_allocate_bag_guids(database, 1):
+        if policy == "bag" or mail_time is None or quantity > item.max_stack or not can_allocate_bag_guids(database, 1):
             return None
         letter = global_mail.Mail(
             global_mail.allocate_mail_guid(database),
             role_id,
             "Achievements",
-            "Your reward is attached because your inventory was full.",
+            "Item delivery" if policy == "mail" else "Your reward is attached because your inventory was full.",
             mail_time,
             item_id=item_id,
             quantity=quantity,
@@ -223,7 +224,7 @@ def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
     return slots, letters
 
 
-def claim_record_reward(database, role_id, bag, record, *, starting_silver):
+def claim_record_reward(database, role_id, bag, record, *, starting_silver, grant=add_items):
     """Save an unclaimed achievement reward in the caller's write transaction.
 
     A silver reward can be claimed independently of backpack configuration
@@ -235,6 +236,7 @@ def claim_record_reward(database, role_id, bag, record, *, starting_silver):
         bag: Backpack profile if the record awards an item.
         record: Completed achievement with a configured reward.
         starting_silver: Balance for this role before its first wallet write.
+        grant: Deliver an item in the claim transaction.
     Returns:
         Changed backpack slots and optional new silver balance, or None when
         the reward is already claimed or would exceed an inventory limit.
@@ -250,7 +252,7 @@ def claim_record_reward(database, role_id, bag, record, *, starting_silver):
             return None
         save_wallet_balance(database, role_id, SILVER_COIN, balance)
     else:
-        slots = add_items(database, role_id, bag, *record.reward)
+        slots = grant(database, role_id, bag, *record.reward)
         if slots is None:
             return None
     store.claim_record(database, role_id, record.record_id)

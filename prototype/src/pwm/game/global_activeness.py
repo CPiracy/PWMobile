@@ -107,7 +107,7 @@ class Activeness:
             None,
         )
 
-    def claim(self, database, role, day, bag, reward):
+    def claim(self, database, role, day, bag, reward, *, grant=add_items):
         """Grant the milestone and record its claim in one write transaction.
 
         Args:
@@ -116,6 +116,7 @@ class Activeness:
             day: Activeness day used to read and update progress.
             bag: Inventory profile that determines where the reward fits.
             reward: Milestone selected by the request ID.
+            grant: Deliver the item in the claim transaction.
 
         Returns:
             Changed bag slots and the updated progress packet, or None
@@ -129,7 +130,7 @@ class Activeness:
         flag = 1 << reward.award_index
         if role["level"] < self.minimum_level or flags & flag or self.points(defeats) < reward.required_points:
             return None
-        slots = add_items(database, role_id, bag, reward.item_id, reward.quantity)
+        slots = grant(database, role_id, bag, reward.item_id, reward.quantity)
         if slots is None:
             return None
         store.claim(database, role_id, day, None if reward is self.reward else reward.claim_id)

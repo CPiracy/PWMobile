@@ -6218,16 +6218,18 @@ class GameHandler(BaseRequestHandler):
         self.activeness_day = day
 
     def claim_activeness(self, claim_id):
+        """Publish the milestone and its delivery only after the claim commits."""
         activity = self.server.activeness
         reward = activity.claim_by_id(claim_id)
         if reward is None:
             return
+        grant = self.item_delivery("reward", "Activeness")
         with self.server.world.transaction(write=True) as database:
             day = activity.day(time())
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:
                 return
-            result = activity.claim(database, role, day, self.server.bag, reward)
+            result = activity.claim(database, role, day, self.server.bag, reward, grant=grant)
         if result is not None:
             slots, state = result
             record(
@@ -6238,7 +6240,10 @@ class GameHandler(BaseRequestHandler):
                 item_id=reward.item_id,
                 slots=list(slots),
             )
-            self.publish_bag_slots(slots)
+            if slots:
+                self.publish_bag_slots(slots)
+            if grant.letters:
+                self.sync_deliveries(grant.letters, grant.now)
             self.reply(ACTIVENESS_UPDATE, state)
             self.activeness_day = day
 
@@ -9806,11 +9811,13 @@ class GameHandler(BaseRequestHandler):
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None or role["level"] < entry.min_level:
                     return
+                grant = self.item_delivery("reward", "Achievements")
                 result = global_achievements.claim_record_reward(
                     database,
                     self.role_id,
                     self.server.bag,
                     entry,
+                    grant=grant,
                     starting_silver=self.server.wallet_defaults.get(SILVER_COIN, 0),
                 )
                 if result is None:
@@ -9822,6 +9829,8 @@ class GameHandler(BaseRequestHandler):
         slots, balance = result
         if slots:
             self.publish_bag_slots(slots)
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
         if balance is not None:
             self.publish_wallet({SILVER_COIN: balance})
         self.reply(
@@ -9857,6 +9866,7 @@ class GameHandler(BaseRequestHandler):
                     self.server.bag,
                     entry,
                     mail_time=now if self.server.mail is not None else None,
+                    policy=self.server.world.settings.economy.delivery.get("reward", "bag_or_mail"),
                 )
                 if result is None:
                     database.rollback()
@@ -11310,8 +11320,8 @@ class GameHandler(BaseRequestHandler):
     def claim_tournament_pearl(self):
         """Grant the authored pearl once to a role within Conrad's scene and radius.
 
-        Save the backpack grant and receipt together before sending the backpack
-        update and native lottery result.
+        Save the grant and receipt together before publishing the delivery
+        and native lottery result.
 
         Raises:
             sqlite3.IntegrityError: The reward or its receipt could not be saved.
@@ -11327,11 +11337,15 @@ class GameHandler(BaseRequestHandler):
             role = owned_role(database, self.account.id, self.role_id)
             if role is None or gift_store.claimed_pearl(database, self.role_id):
                 return
-            slots = add_items(database, self.role_id, self.server.bag, stone_id, 1)
+            grant = self.item_delivery("reward", "Tournament")
+            slots = grant(database, self.role_id, self.server.bag, stone_id, 1)
             if slots is None:
                 return
             gift_store.claim_pearl(database, self.role_id, stone_id)
-        self.publish_bag_slots(slots)
+        if slots:
+            self.publish_bag_slots(slots)
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
         self.reply(TOURNAMENT_LOTTERY_RESULT, TournamentLotteryResult(stone_id=stone_id).SerializeToString())
         self.sync_tournament_lottery_option()
 
@@ -11922,12 +11936,16 @@ class GameHandler(BaseRequestHandler):
                     or not mission_is_turned_in(database, self.role_id, reward.mission_id)
                 ):
                     return
-                slots = save_flight_tutorial_reward(database, self.role_id, self.server.bag, reward)
+                grant = self.item_delivery("reward", "Flight Tutorial")
+                slots = save_flight_tutorial_reward(database, self.role_id, self.server.bag, reward, grant=grant)
         except sqlite3.Error as error:
             record("game_flight_tutorial_claim_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if slots is not None:
-            self.publish_bag_slots(slots)
+            if slots:
+                self.publish_bag_slots(slots)
+            if grant.letters:
+                self.sync_deliveries(grant.letters, grant.now)
             self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, command_type(SYNC_FLIGHT_TUTORIAL_REWARD)(f1=True))
 
     def move(self, payload, *, decoded=None):
@@ -12519,6 +12537,14 @@ class GlobalGameServer(ThreadingTCPServer):
             "event": self.festivals,
             "reward": self.daily_sign_in
             or self.new_server_gift
+            or achievement_items
+            or self.activeness
+            or tournament_lottery
+            or any(
+                (admission := profile.practice_admission) and admission.battle and admission.battle.reward
+                for profile in profiles
+            )
+            or any(profile.practice_flight and profile.practice_flight.tutorial_reward for profile in profiles)
             or any(profile.copy_reward for profile in profiles)
             or any(mission.items for mission in self.missions.values()),
             "craft": self.craft or self.item_combine or self.decomposition,
@@ -13670,7 +13696,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def grant_practice_winner_reward(self, database, scene, battle, winner_role):
         """Store the winner's items and receipt together.
 
-        A full backpack leaves the reward available on the winner's next entry.
+        A failed delivery leaves the reward available on the winner's next entry.
         The unique receipt keeps a reconnect or restart from granting it twice.
 
         Args:
@@ -13680,7 +13706,7 @@ class GlobalGameServer(ThreadingTCPServer):
             winner_role: Winning participant's role ID.
 
         Returns:
-            The changed backpack slots, or None if no items were granted.
+            Changed slots and staged letters, or None if no items were granted.
 
         Raises:
             sqlite3.Error: The backpack changes or their receipt could not be saved.
@@ -13689,11 +13715,13 @@ class GlobalGameServer(ThreadingTCPServer):
         if battle_store.rewarded(database, match):
             return None
         reward = battle.reward
-        slots = add_items(database, winner_role, self.bag, reward["item_id"], reward["quantity"])
+        delivery = ItemDelivery.for_world(self.world, "reward", "Practice Battle")
+        grant = add_items if delivery.policy == "bag" else delivery
+        slots = grant(database, winner_role, self.bag, reward["item_id"], reward["quantity"])
         if slots is None:
             return None
         battle_store.save_receipt(database, match, winner_role, reward["item_id"], reward["quantity"])
-        return slots
+        return slots, delivery.letters
 
     def publish_practice_score(self, scene, *, listener=None):
         """Publish committed points and the final result to ready participants.
@@ -13732,7 +13760,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or (listener is not None and finished and not listener.practice_result_due(now))
             ):
                 return
-            reward_slots = None
+            prize = None
             winner_role = None
             try:
                 with self.world.transaction(write=finished) as database:
@@ -13768,9 +13796,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         member_rows = global_practice_battle.member_results(database, admission, players, scorers)
                     if finished and winner_role is not None and admission.battle.reward is not None:
                         if listener is None or listener.role_id == winner_role:
-                            reward_slots = self.grant_practice_winner_reward(
-                                database, scene, admission.battle, winner_role
-                            )
+                            prize = self.grant_practice_winner_reward(database, scene, admission.battle, winner_role)
             except sqlite3.Error:
                 return
             sides = (army_a, points_a), (army_b, points_b)
@@ -13801,8 +13827,12 @@ class GlobalGameServer(ThreadingTCPServer):
                         expected_player=player,
                     )
                     peer.practice_result_player = player
-                if reward_slots is not None and role_id == winner_role:
-                    peer.publish_bag_slots(reward_slots)
+                if prize is not None and role_id == winner_role:
+                    slots, letters = prize
+                    if slots:
+                        peer.publish_bag_slots(slots)
+                    if letters:
+                        peer.sync_deliveries(letters, now)
 
     def nearby_chat_audience(self, account):
         """Find the role and peers within reach in the confirmed TCP scene.

@@ -98,7 +98,7 @@ def flight_reward_allows_aircraft(database, role_id, reward):
     return store.owns(database, role_id, reward.fashion_base_id)
 
 
-def save_flight_tutorial_reward(database, role_id, bag, reward):
+def save_flight_tutorial_reward(database, role_id, bag, reward, *, grant=add_items):
     """Grant an eligible tutorial reward and save its receipt together.
 
     Args:
@@ -106,6 +106,7 @@ def save_flight_tutorial_reward(database, role_id, bag, reward):
         role_id: Character whose training qualified for the reward.
         bag: Backpack profile defining the item and its capacity.
         reward: Tutorial reward configured for the current scene.
+        grant: Deliver the item and collect any mailbox notification.
 
     Returns:
         Updated slots, or None if the reward was claimed or does not fit.
@@ -115,7 +116,7 @@ def save_flight_tutorial_reward(database, role_id, bag, reward):
     """
     if flight_tutorial_claimed(database, role_id):
         return None
-    slots = add_items(database, role_id, bag, reward.item_id, 1)
+    slots = grant(database, role_id, bag, reward.item_id, 1)
     if slots is None:
         return None
     store.claim(database, role_id)

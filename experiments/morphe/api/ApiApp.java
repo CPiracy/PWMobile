@@ -153,11 +153,44 @@ public final class ApiApp extends Application implements Lab.Entry {
                 } catch (SSLException failure) {
                     post(retry, invalid);
                 } catch (java.net.SocketException | java.net.SocketTimeoutException failure) {
-                    post(retry, offline);
+                    if (action == Action.PLAY) lab.runOnUiThread(() -> offerPlay(offline));
+                    else post(retry, offline);
                 } catch (Exception | AssertionError failure) {
                     post(retry, lesson_error);
                 }
             });
+        }
+
+        /** Retry the same button once, only for this installation's saved sign-in. */
+        private void authorized(Action action) throws Exception {
+            try {
+                perform(action);
+            } catch (LessonApi.SessionRequired denied) {
+                String previous = api.renewal();
+                if (previous == null || !previous.equals(saved.read())) throw denied;
+                if (!api.resume(previous)) {
+                    saved.clear();
+                    throw denied;
+                }
+                saved.save(api.renewal());
+                perform(action);
+            }
+        }
+
+        private void perform(Action action) throws Exception {
+            if (action == Action.LOGOUT) {
+                api.logout();
+                saved.clear();
+                post(LOGIN, 0);
+                return;
+            }
+            String ticket = api.ticket();
+            try {
+                LessonGame game = LessonGame.enter(ticket);
+                lab.runOnUiThread(() -> playing(game));
+            } catch (IOException failure) {
+                lab.runOnUiThread(() -> offerPlay(disconnected));
+            }
         }
 
         private void advance(Action action, boolean remember) throws Exception {
@@ -195,19 +228,13 @@ public final class ApiApp extends Application implements Lab.Entry {
                 }
                 case CODE -> api.code(lab.getIntent().getBooleanExtra("lesson_next_tick", false)
                         ? LessonApi.Sample.SECOND : LessonApi.Sample.FIRST);
-                case PLAY -> {
+                case PLAY, LOGOUT -> {
                     try {
-                        LessonGame game = LessonGame.enter(api.ticket());
-                        lab.runOnUiThread(() -> playing(game));
-                    } catch (IOException failure) {
-                        lab.runOnUiThread(() -> offerPlay(disconnected));
+                        authorized(action);
+                    } catch (LessonApi.SessionRequired denied) {
+                        api = new LessonApi();
+                        post(LOGIN, expired);
                     }
-                    return;
-                }
-                case LOGOUT -> {
-                    api.logout();
-                    saved.clear();
-                    post(LOGIN, 0);
                     return;
                 }
                 default -> throw new AssertionError("Unexpected action");

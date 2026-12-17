@@ -63,7 +63,7 @@ def install_pair_clock(world):
     world.clock = now
 
 
-def run(folder, mode, *, roster=False):
+def run(folder, mode, *, roster=False, expire=None):
     """Offer the exercise routes to a local Android test instance.
 
     Both TOTP modes use a synthetic application clock. The test seed is the
@@ -73,6 +73,7 @@ def run(folder, mode, *, roster=False):
         folder: Private directory with the one-use TLS certificate and key.
         mode: Plain sign-in, a single TOTP step or two timed TOTP steps.
         roster: Initialize two fictional characters in creation order.
+        expire: Shorten access or both lifetimes for explicit-action tests only.
 
     Raises:
         OSError: Certificate files, TLS setup or local listeners are unavailable.
@@ -80,7 +81,12 @@ def run(folder, mode, *, roster=False):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(folder / "server.pem", folder / "server.key")
     ca = (folder / "ca.pem").read_bytes()
-    settings = Settings(server={"client": {"name": "Offline Lab"}})
+    client = {"name": "Offline Lab"}
+    if expire:
+        client["access_seconds"] = 10
+        if expire == "both":
+            client["refresh_seconds"] = 10
+    settings = Settings(server={"client": client})
     factors = (
         {"lesson": base64.b32encode(b"12345678901234567890").decode("ascii")} if mode in {"totp", "totp-pair"} else {}
     )
@@ -94,6 +100,22 @@ def run(folder, mode, *, roster=False):
                 world.clock = lambda: 59
             elif mode == "totp-pair":
                 install_pair_clock(world)
+            if expire:
+
+                class ExpiryHandler(world.RequestHandlerClass):
+                    """Show status codes for known operations only, without any request payload."""
+
+                    def log_request(self, code="-", size="-"):
+                        """Report a fixed route and result for the short-lifetime lesson.
+
+                        Args:
+                            code: Response status.
+                            size: Ignored standard handler argument.
+                        """
+                        if self.path in {"/session", "/session/totp", "/session/refresh", "/session/ticket"}:
+                            print(self.path, int(code), flush=True)
+
+                world.RequestHandlerClass = ExpiryHandler
             with GlobalGameServer(
                 world, 19546, Scene(11, (206.42, 323.463, 201.0)), send_mask=b"local-lesson-only"
             ) as game:
@@ -115,9 +137,12 @@ if __name__ == "__main__":
     parser.add_argument("--folder", required=True, type=Path, help="private loopback TLS directory from issue.sh")
     parser.add_argument("--mode", required=True, choices=("plain", "totp", "totp-pair"))
     parser.add_argument("--roster", action="store_true", help="show two fictional characters before selection")
+    parser.add_argument("--expire", choices=("access", "both"), help="use 10-second lesson deadlines")
     options = parser.parse_args()
+    if options.expire and options.mode == "totp":
+        parser.error("Use totp-pair or plain for expiry because the single-code clock is fixed")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        run(options.folder, options.mode, roster=options.roster)
+        run(options.folder, options.mode, roster=options.roster, expire=options.expire)
     except KeyboardInterrupt:
         pass

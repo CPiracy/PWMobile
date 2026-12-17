@@ -145,6 +145,41 @@ class Launcher:
                     return
         raise RuntimeError("Expected control missing: " + key)
 
+    def idle(self, phase):
+        """Check user-initiated actions after expiry without restarting the open form.
+
+        Args:
+            phase: Short-lived access with TOTP, logout, no persistence or expired renewal.
+
+        Raises:
+            RuntimeError: The expected Android controls are missing.
+        """
+        self.find("connect", tap=True)
+        if phase != "idle-guest":
+            self.find("remember_lesson", tap=True)
+        self.find("enter", tap=True)
+        if phase == "idle-totp":
+            self.find("confirm", tap=True)
+        self.find("play")
+        time.sleep(31 if phase == "idle-totp" else 11)
+        print("CHECK after-pause", phase, flush=True)
+        if phase == "idle-totp":
+            self.route(False)
+            self.find("play", tap=True)
+            self.find("offline")
+            self.route(True)
+        self.find("sign_out" if phase == "idle-logout" else "play", tap=True)
+        if phase in {"idle-guest", "idle-expired"}:
+            self.find("expired")
+        elif phase == "idle-totp":
+            self.find("ready")
+            self.launch()
+            self.find("play")
+            self.find("sign_out", tap=True)
+        self.find("remember_lesson")
+        self.launch()
+        self.find("connect")
+
     def exercise(self, phase):
         """Check a single launcher scenario including the visible result of a cold restart.
 
@@ -156,6 +191,9 @@ class Launcher:
         """
         self.route(True)
         self.launch(next_tick=phase == "second-totp")
+        if phase.startswith("idle-"):
+            self.idle(phase)
+            return
         if phase == "revoked":
             self.find("expired")
             self.launch()
@@ -212,7 +250,20 @@ if __name__ == "__main__":
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--profile", default="PwmApi278", choices=("PwmApi278", "PwmApi278A"))
     parser.add_argument(
-        "--phase", required=True, choices=["wrong-root", "plain", "totp", "prepare", "revoked", "roster"]
+        "--phase",
+        required=True,
+        choices=[
+            "wrong-root",
+            "plain",
+            "totp",
+            "prepare",
+            "revoked",
+            "roster",
+            "idle-totp",
+            "idle-guest",
+            "idle-expired",
+            "idle-logout",
+        ],
     )
     args = parser.parse_args()
     launcher = Launcher([args.adb, "-P", "5193", "-s", "emulator-5756"], args.profile)

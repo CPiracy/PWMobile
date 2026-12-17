@@ -142,14 +142,26 @@ final class LessonApi {
         return true;
     }
 
+    /** Only the explicit server refusal permits a single user-initiated retry. */
+    static final class SessionRequired extends Exception {}
+
+    private JSONObject authorized(String method, String path, int success) throws Exception {
+        JSONObject reply = exchange(method, path, null, true, success, 401);
+        if (status == 401) {
+            reject(reply, "session_required");
+            throw new SessionRequired();
+        }
+        return reply;
+    }
+
     String ticket() throws Exception {
-        JSONObject reply = exchange("POST", "/session/ticket", null, true, 201);
+        JSONObject reply = authorized("POST", "/session/ticket", 201);
         expires(reply);
         return text(reply, "ticket");
     }
 
     void logout() throws Exception {
-        exchange("DELETE", "/session", null, true, 204);
+        authorized("DELETE", "/session", 204);
         access = null;
         refresh = null;
         challenge = null;

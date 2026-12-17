@@ -65,6 +65,14 @@ def _solo_candidates(database, peers, role_id, queue, bounds, now):
     required = player.scene.phoenix_admission_roles
 
     def eligible(role):
+        """Check online and party eligibility for the current encounter.
+
+        Args:
+            role: ID of the candidate character.
+
+        Returns:
+            True if the candidate is eligible in this room and character selection is complete.
+        """
         if required and role not in required:
             return False
         if role not in peers or peers[role][0].role_selection_pending or peers[role][1].room != player.room:
@@ -108,7 +116,6 @@ def match_solo(server, peers, role_id, payload, *, decoded=None):
     if prior and (prior.proposal_id is not None or prior.destination != VALE_QUEUE):
         return []
     with server.world.transaction(write=True) as database:
-
         roster = _solo_candidates(database, peers, role_id, queue, bounds, now)
         if roster is None:
             return []

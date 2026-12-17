@@ -292,6 +292,11 @@ class Stack:
         return {"f1": self.item_id, "f2": self.guid, "f3": int(self.bound), "f4": self.quantity}
 
     def packet(self):
+        """Extract just the item body from an inventory update.
+
+        Returns:
+            Serialized nested stack data.
+        """
         return command_type(UPDATE_ITEM)(f3=self.item_fields()).f3.SerializeToString()
 
 
@@ -800,6 +805,15 @@ def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
 
 
 def resize_message(slots, *, pack_type=BACKPACK):
+    """Report the new capacity of a container.
+
+    Args:
+        slots: New slot count.
+        pack_type: Container to resize.
+
+    Returns:
+        Serialized container resize event.
+    """
     return command_type(RESIZE_BAG)(f1=0, f2=slots, f3=pack_type).SerializeToString()
 
 
@@ -859,6 +873,15 @@ def reward_box_exchange_arguments(payload, *, decoded=None):
 
 
 def cooldown_message(cooldown_id, milliseconds):
+    """Update the remaining delay for an item cooldown group.
+
+    Args:
+        cooldown_id: Shared cooldown group.
+        milliseconds: Time remaining in milliseconds.
+
+    Returns:
+        Serialized cooldown event.
+    """
     return command_type(UPDATE_COOLDOWN)(f1=cooldown_id, f2=milliseconds).SerializeToString()
 
 

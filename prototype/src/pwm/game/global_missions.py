@@ -298,6 +298,16 @@ class MissionProfile:
         )
 
     def accept(self, database, role_id, *, now=None):
+        """Start an eligible mission and record its optional countdown.
+
+        Args:
+            database: Transaction owned by the calling operation.
+            role_id: ID of the affected character.
+            now: Start time in seconds, defaulting to the current time.
+
+        Returns:
+            True if a new mission record was created.
+        """
         if not self.prerequisite_met(database, role_id):
             return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
@@ -329,13 +339,44 @@ class MissionProfile:
         return mission_store.abandon(database, account_id, role_id, self.mission_id)
 
     def advance(self, database, role_id, previous, stage):
+        """Advance a mission only if its current stage matches the expected one.
+
+        Args:
+            database: Transaction owned by the calling operation.
+            role_id: ID of the affected character.
+            previous: Stage required for this transition.
+            stage: New mission stage.
+
+        Returns:
+            True if the stored stage changed.
+        """
         return mission_store.advance(database, role_id, self.mission_id, previous, stage)
 
     def credit_defeat(self, database, role_id):
+        """Apply progress for one qualifying defeat up to the configured objective.
+
+        Args:
+            database: Transaction owned by the calling operation.
+            role_id: ID of the affected character.
+
+        Returns:
+            New loot count and stage, or None when the mission cannot progress.
+        """
         return mission_store.credit_defeat(database, role_id, self.mission_id, self.loot.per_defeat, self.loot.count)
 
 
 def mission_snapshot(database, missions, role_id, *, scene_class=None):
+    """Collect active mission entries and completed flags for the character.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        missions: Active profile indexed by mission ID.
+        role_id: ID of the affected character.
+        scene_class: Current scene for resolving objective locations, when known.
+
+    Returns:
+        Serialized mission state for entry or synchronization.
+    """
     done_flags = [0] * DONE_FLAG_WORDS
     active = []
     for mission_id, stage, loot_count in mission_store.snapshot(database, role_id):

@@ -76,6 +76,15 @@ def initialize_wallet(database, starting_balances):
 
 
 def load_buyback(database, role_id):
+    """Rebuild the character's buyback inventory from sale history.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        role_id: ID of the affected character.
+
+    Returns:
+        Stacks keyed by their buyback slots.
+    """
     return {
         slot: Stack(item_id, guid, bool(bound), quantity)
         for slot, item_id, guid, bound, quantity in shop.history(database, role_id)

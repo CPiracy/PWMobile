@@ -102,6 +102,15 @@ def fashion_sync(
 
 
 def transient_mount_fashion(fashion_id, deadline):
+    """Build a temporary wardrobe entry without any saved dye schemes.
+
+    Args:
+        fashion_id: Appearance identifier.
+        deadline: Time at which ownership expires.
+
+    Returns:
+        Fields for the limited-time mount appearance.
+    """
     appearance = MountSkin(fashion_id, 0, 0, FASHION_COLOR_SLOTS).wardrobe_entry(deadline=deadline)
     unset = {"f1": -1, "f2": -1, "f3": -1}
     scheme = {"f1": unset, "f2": unset, "f3": unset, "f4": unset}
@@ -114,10 +123,29 @@ def transient_mount_fashion(fashion_id, deadline):
 
 
 def mount_collected(auto_mount_id, current_mount_id=NO_MOUNT):
+    """Synchronize the collected mount and current selection.
+
+    Args:
+        auto_mount_id: Collected mount.
+        current_mount_id: Active mount or the no-mount sentinel.
+
+    Returns:
+        Encoded collection flags.
+    """
     return command_type(MOUNT_COLLECTED_FLAG)(f1=auto_mount_id, f2=current_mount_id).SerializeToString()
 
 
 def mount_data(role_id, skin=None, *, default_color=False):
+    """Publish a character's mount appearance or dismounted state.
+
+    Args:
+        role_id: ID of the affected character.
+        skin: Selected appearance, or None while dismounted.
+        default_color: Use the original palette instead of a saved dye.
+
+    Returns:
+        Serialized appearance update for scene observers.
+    """
     packet = command_type(MOUNT_DATA)(f1=role_id, f2=NO_MOUNT)
     if skin is not None:
         packet.f2 = skin.auto_mount_id
@@ -127,6 +155,16 @@ def mount_data(role_id, skin=None, *, default_color=False):
 
 
 def riding_mount_id(payload, *, command=MOUNT_MOUNT, decoded=None):
+    """Read one positive mount identifier from a riding command.
+
+    Args:
+        payload: Unmasked Protobuf payload.
+        command: Opcode for mounting or changing the active ride.
+        decoded: Model supplied by the dispatcher.
+
+    Returns:
+        Requested mount ID, or None for a malformed request.
+    """
     fields = single_values(command, payload, decoded=decoded)
     if fields and fields.keys() == {1} and 0 < fields[1] < 2**31:
         return fields[1]
@@ -134,6 +172,14 @@ def riding_mount_id(payload, *, command=MOUNT_MOUNT, decoded=None):
 
 
 def charm_sync(owned_mount_charm):
+    """Report the charm value of the owned mount collection.
+
+    Args:
+        owned_mount_charm: Charm contributed by the current collection.
+
+    Returns:
+        Serialized charm update.
+    """
     return command_type(SYNC_CHARM)(f1=owned_mount_charm, f2=0).SerializeToString()
 
 

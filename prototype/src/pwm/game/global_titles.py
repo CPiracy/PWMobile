@@ -51,10 +51,28 @@ def parse_title_luck_bonuses(profile, maximum):
 
 
 def title_update(title_id, acquired_at):
+    """Announce a newly earned title.
+
+    Args:
+        title_id: Title shown by the character.
+        acquired_at: Time at which the character acquired the title.
+
+    Returns:
+        Serialized update to the title collection.
+    """
     return command_type(UPDATE_TITLE)(f1=0, f3=title_id, f4=acquired_at, f5=1, f8=0).SerializeToString()
 
 
 def current_title(role_id, title_id):
+    """Publish a character's selected title to observers.
+
+    Args:
+        role_id: ID of the affected character.
+        title_id: Title shown by the character.
+
+    Returns:
+        Serialized current title notification.
+    """
     return command_type(BROADCAST_CURRENT_TITLE)(f1=role_id, f2=title_id).SerializeToString()
 
 

@@ -442,6 +442,21 @@ def matchmaking_status(database, queue, character_id, now):
 
 
 def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):
+    """Invite a character to the caller's party, creating the party if necessary.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        inviter_id: Character leading the party.
+        invitee_id: Proposed new member.
+        now: Current world time in seconds.
+        lifetime: Invitation lifetime in seconds.
+
+    Returns:
+        Identifier of the party offering membership.
+
+    Raises:
+        RuleError: The inviter cannot lead or the invited character is ineligible.
+    """
     require(inviter_id != invitee_id, "self_invitation")
     require(
         account_for_role(database, invitee_id) is not None,
@@ -460,6 +475,18 @@ def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):
 
 
 def respond(database, player_id, invite_id, now, accept):
+    """Accept or decline a pending invitation for its recipient.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        player_id: Character responding to the invitation.
+        invite_id: Identifier of the pending invitation.
+        now: Current world time in seconds.
+        accept: Join the party if true, otherwise decline.
+
+    Raises:
+        RuleError: The invitation is no longer valid or the party cannot admit this character.
+    """
     invitation = store.invitation(database, invite_id, player_id, now)
     require(invitation is not None, "invitation_not_pending")
     if accept:

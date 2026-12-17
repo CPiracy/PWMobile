@@ -63,6 +63,15 @@ class Activeness:
         return completions * self.rule.points
 
     def packet(self, defeats, flags):
+        """Encode progress and the signed bit mask for the active milestone track.
+
+        Args:
+            defeats: Number of qualifying completions in the active period.
+            flags: Unsigned bit mask of milestones already claimed.
+
+        Returns:
+            Serialized activeness counters and claim status.
+        """
         if flags >= 2**31:
             flags -= 2**32
         counters = [defeats if slot == self.rule.activity_id else 0 for slot in range(COUNTER_SLOTS)]
@@ -102,6 +111,14 @@ class Activeness:
         return self.packet(defeats + 1, flags)
 
     def claim_by_id(self, claim_id):
+        """Find a claim in the primary and additional reward definitions.
+
+        Args:
+            claim_id: Claim identifier from the client.
+
+        Returns:
+            The matching reward, or None if this profile has no such milestone.
+        """
         return next(
             (reward for reward in (self.reward, *self.additional_rewards) if claim_id == reward.claim_id),
             None,

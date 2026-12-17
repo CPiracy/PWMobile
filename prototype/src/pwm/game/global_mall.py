@@ -92,4 +92,13 @@ def parse_mall(config, bag):
 
 
 def mall_arguments(payload, *, decoded=None):
+    """Validate a mall purchase as four nonnegative arguments.
+
+    Args:
+        payload: Unmasked Protobuf payload.
+        decoded: Model supplied by the dispatcher.
+
+    Returns:
+        Arguments in field order, or None if the request is invalid.
+    """
     return unsigned_arguments(MALL_BUY, payload, 4, decoded=decoded)

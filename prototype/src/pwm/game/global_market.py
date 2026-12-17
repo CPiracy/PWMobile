@@ -120,10 +120,27 @@ class Purchase:
 
 
 def open_markets(database):
+    """Read all open player stalls.
+
+    Args:
+        database: Transaction owned by the calling operation.
+
+    Returns:
+        Stalls visible to the market.
+    """
     return [Market(*row) for row in store.open_markets(database)]
 
 
 def market_for_owner(database, owner_id):
+    """Read the stall belonging to the selected owner.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        owner_id: Character who owns the stall.
+
+    Returns:
+        The owner's market, or None when closed.
+    """
     row = store.for_owner(database, owner_id)
     return Market(*row) if row is not None else None
 
@@ -140,10 +157,28 @@ def open_market(database, owner_id, name, *, quota):
 
 
 def load_lots(database, market_id):
+    """Load the lots currently offered at a stall.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        market_id: Identifier of the player stall.
+
+    Returns:
+        Listings in repository order.
+    """
     return [Lot(*row) for row in store.load_lots(database, market_id)]
 
 
 def load_deals(database, market_id):
+    """Load the trade history for a stall.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        market_id: Identifier of the player stall.
+
+    Returns:
+        Recorded sales for this stall.
+    """
     return [Deal(*row) for row in store.load_deals(database, market_id)]
 
 
@@ -189,6 +224,15 @@ def reserve(database, profile, owner_id, source_guid, unit_price, quantity, now)
 
 
 def active_lot(database, lot_guid):
+    """Resolve the public listing identifier to an open offer.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        lot_guid: Client-facing identifier of the lot.
+
+    Returns:
+        The current lot, or None if the identifier is invalid or inactive.
+    """
     lot_id = lot_guid - LOT_GUID_BASE
     if not 0 < lot_id <= MAX_BALANCE:
         return None
@@ -241,6 +285,24 @@ def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
 
 
 def _settle_purchase(database, profile, buyer_id, market, lot, quantity, now):
+    """Settle the full lot and record deliveries in the caller's transaction.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        profile: Price, capacity and tax settings for the stall.
+        buyer_id: Character paying for the listing.
+        market: Open stall record.
+        lot: Listing reserved for this sale.
+        quantity: Number of units requested by the buyer.
+        now: Current world time in seconds.
+
+    Returns:
+        The saved purchase, or None when price, stock or ownership preconditions fail.
+
+    Raises:
+        IntegrityError: A mandatory settlement write could not be completed.
+        ValueError: A generated delivery identifier is already in use.
+    """
     if lot.quantity != quantity or buyer_id == market.owner_id or market.quota < lot.quota:
         return None
     total = lot.unit_price * quantity
@@ -302,6 +364,21 @@ def approve(database, deal_id, now):
 
 
 def return_lot(database, owner_id, lot, now):
+    """Withdraw the listing and return its contents by mail.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        owner_id: Character who owns the stall.
+        lot: Unsold listing to withdraw.
+        now: Current world time in seconds.
+
+    Returns:
+        The delivery saved for the stall owner.
+
+    Raises:
+        IntegrityError: The lot could not be withdrawn.
+        ValueError: The return message identifier is already in use.
+    """
     store.withdraw_lot(database, lot.id)
     return deliver_market_mail(
         database,
@@ -325,6 +402,20 @@ def cancel(database, owner_id, lot_guid, now):
 
 
 def close_market(database, owner_id, now):
+    """Return each unsold lot and close the stall in the same transaction.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        owner_id: Character who owns the stall.
+        now: Current world time in seconds.
+
+    Returns:
+        The resulting deliveries, or None if the owner has no active stall.
+
+    Raises:
+        IntegrityError: A required withdrawal failed.
+        ValueError: A return message identifier is already in use.
+    """
     market = market_for_owner(database, owner_id)
     if market is None:
         return None

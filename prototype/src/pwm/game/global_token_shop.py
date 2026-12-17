@@ -74,6 +74,15 @@ class TokenShop:
         token_shop.save_wallet(database, role_id, self.version, coins, purchased)
 
     def status(self, database, role_id):
+        """Report the token wallet and counters for this version of the shop.
+
+        Args:
+            database: Transaction owned by the calling operation.
+            role_id: ID of the affected character.
+
+        Returns:
+            Serialized balance and purchase history.
+        """
         coins, purchased_coins = self.wallet(database, role_id)
         counts = [0] * (self.max_save_index + 2)
         for index, count in token_shop.counts(database, role_id, self.version).items():
@@ -186,5 +195,15 @@ def parse_token_shop(config, bag):
 
 
 def token_shop_arguments(message, payload, *, decoded=None):
+    """Read the exact number of arguments for buying tokens or redeeming an offer.
+
+    Args:
+        message: Token shop purchase command.
+        payload: Unmasked Protobuf payload.
+        decoded: Model supplied by the dispatcher.
+
+    Returns:
+        Nonnegative arguments in field order, or None for invalid input.
+    """
     count = 1 if message == TOKEN_SHOP_BUY_COINS else 3
     return unsigned_arguments(message, payload, count, decoded=decoded)

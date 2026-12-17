@@ -311,10 +311,31 @@ def send_player_attachment(database, account_id, role_id, bag, body, now, *, sta
 
 
 def inbox(database, role_id, now):
+    """Read the character's current inbox.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        role_id: ID of the affected character.
+        now: Current world time in seconds.
+
+    Returns:
+        Messages visible to this character at the supplied time.
+    """
     return [Mail(*row) for row in store.inbox(database, role_id, now)]
 
 
 def find_mail(database, role_id, guid, now):
+    """Find one visible message for its intended owner.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        role_id: ID of the affected character.
+        guid: Message identifier requested by the character.
+        now: Current world time in seconds.
+
+    Returns:
+        The matching message, or None when unavailable.
+    """
     row = store.find(database, role_id, guid, now)
     return Mail(*row) if row is not None else None
 

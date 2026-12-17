@@ -1712,6 +1712,13 @@ class WorldHandler(BaseHTTPRequestHandler):
         return character, game
 
     def interact(self, account, character_id, npc_id):
+        """Apply an owned character's interaction with the campaign guide.
+
+        Args:
+            account: Authenticated local account.
+            character_id: ID of the local character.
+            npc_id: Requested guide identifier.
+        """
         if npc_id != campaign.GUIDE_ID:
             self.reply(404, {"error": "npc_not_found"})
             return
@@ -1972,6 +1979,15 @@ class LocalWorldServer(ThreadingHTTPServer):
         return self.account_store.register(account_id, salt, digest)
 
     def authenticate_password(self, account_id, password):
+        """Verify the supplied password against the account repository.
+
+        Args:
+            account_id: ID of the local account.
+            password: Password supplied to this sign-in attempt.
+
+        Returns:
+            The matching in-process account, or None if either credential is invalid.
+        """
         credentials = self.account_store.credentials(account_id)
         if credentials is None:
             return None

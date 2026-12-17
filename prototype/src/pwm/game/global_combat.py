@@ -743,6 +743,15 @@ def recovery_type(payload, *, decoded=None):
 
 
 def practice_skill_upgrade_argument(payload, *, decoded=None):
+    """Validate a skill upgrade with an explicit zero mode.
+
+    Args:
+        payload: Unmasked Protobuf payload.
+        decoded: Model supplied by the dispatcher.
+
+    Returns:
+        A positive skill ID, or None for an unsupported request.
+    """
     values = single_values(PRACTICE_SKILL_UPGRADE, payload, decoded=decoded)
     if values and values.keys() == {1, 2} and values[2] == 0 and positive_item_integer(values[1]):
         return values[1]
@@ -851,6 +860,14 @@ def skill_bar_message(slots, active_ids):
 
 
 def attack_arguments(values):
+    """Read the required identifiers from a targeted cast.
+
+    Args:
+        values: Decoded arguments keyed by Protobuf tag.
+
+    Returns:
+        The skill and target IDs, or None for missing, invalid or unexpected fields.
+    """
     if not values or not values.keys() <= ATTACK_FIELDS:
         return None
     skill_id, target_id = values.get(1), values.get(2)
@@ -899,12 +916,34 @@ def ball_skill_action(values):
 
 
 def known_skill_message(skill_id, index, level=1):
+    """Describe a learned skill at one position in the skill list.
+
+    Args:
+        skill_id: Skill selected by the character.
+        index: Skill list position.
+        level: Current skill level.
+
+    Returns:
+        Encoded skill update for the owner.
+    """
     return command_type(SYNC_SKILLS)(
         f1=[skill_id], f2=[index], f7=[level], f8=[0], f11=[level], f12=[True], f13=[True]
     ).SerializeToString()
 
 
 def skill_result_message(skill_id, role_id, target_id, direction, position):
+    """Describe a targeted skill animation at the caster's location.
+
+    Args:
+        skill_id: Skill selected by the character.
+        role_id: ID of the affected character.
+        target_id: Identifier of the target in this scene.
+        direction: Facing direction at the start of the cast.
+        position: Caster coordinates when the animation began.
+
+    Returns:
+        Serialized cast result for the player and nearby observers.
+    """
     dx, dy, dz = direction
     x, y, z = position
     return command_type(USE_SKILL_RESULT)(
@@ -1019,6 +1058,14 @@ def _validate_shared_time(now_ms):
 
 
 def _require_shared_transaction(database):
+    """Require the shared spawn update and its reward to use the same transaction.
+
+    Args:
+        database: Transaction owned by the calling operation.
+
+    Raises:
+        ProgrammingError: The caller has no open database transaction.
+    """
     if not has_transaction(database):
         raise ProgrammingError("Shared spawn writes require the caller's transaction")
 

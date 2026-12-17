@@ -36,6 +36,11 @@ class GroundDrop:
     public_at: float | None = None
 
     def packet(self):
+        """Place a dropped stack at its current scene position.
+
+        Returns:
+            Serialized drop notification for nearby players.
+        """
         x, y, z = self.position
         return command_type(DROP_ITEM_INFO)(
             f1=self.obj_id,

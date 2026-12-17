@@ -332,6 +332,18 @@ def guild_lot_update(lot, now, *, state=BIDDING_STATE):
 
 
 def eligible_stack(database, profile, role_id, guid, now):
+    """Check ownership, binding, item eligibility and the resale deadline.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        profile: Eligible items for this auction.
+        role_id: ID of the affected character.
+        guid: Unique identifier of the item instance.
+        now: Current world time in seconds.
+
+    Returns:
+        The occupied slot and its full stack, or None when listing is unavailable.
+    """
     row = owned_stack(database, role_id, guid)
     if row is None:
         return None

@@ -143,6 +143,16 @@ class Duels:
 
 
 def duel_argument(message, payload, *, decoded=None):
+    """Validate the target of an invitation or the decision on a pending duel.
+
+    Args:
+        message: Command for a duel invitation or reply.
+        payload: Unmasked Protobuf payload.
+        decoded: Model supplied by the dispatcher.
+
+    Returns:
+        The opponent ID or reply value, or None if the argument is invalid.
+    """
     if message not in (START_DUEL, DUEL_REPLY):
         return None
     args = unsigned_arguments(message, payload, 1, decoded=decoded)
@@ -155,14 +165,41 @@ def duel_argument(message, payload, *, decoded=None):
 
 
 def invitation_packet(challenger, confirmation_seconds):
+    """Send the challenger's identity and the time allowed for a reply.
+
+    Args:
+        challenger: Character offering the duel.
+        confirmation_seconds: Length of the invitation in seconds.
+
+    Returns:
+        Serialized invitation to the challenged player.
+    """
     return command_type(DUEL_INVITATION)(
         f1=challenger["id"], f2=challenger["name"], f3=confirmation_seconds
     ).SerializeToString()
 
 
 def preparation_packet(opponent_id, deadline):
+    """Show the preparation countdown before the duel starts.
+
+    Args:
+        opponent_id: Character facing this participant.
+        deadline: World time at which preparation ends.
+
+    Returns:
+        Serialized countdown for one participant.
+    """
     return command_type(DUEL_STATE)(f1=SHOW_COUNTDOWN, f2=opponent_id, f3=deadline).SerializeToString()
 
 
 def state_packet(state, opponent_id):
+    """Describe a duel transition for one participant.
+
+    Args:
+        state: Client duel state code.
+        opponent_id: Character facing this participant.
+
+    Returns:
+        Serialized state change.
+    """
     return command_type(DUEL_STATE)(f1=state, f2=opponent_id).SerializeToString()

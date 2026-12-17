@@ -49,12 +49,22 @@ class GatherSource:
     respawn_seconds: int | None = None
 
     def spawn_packet(self):
+        """Advertise this gather point in its configured group position.
+
+        Returns:
+            An encoded availability and richness update.
+        """
         preceding = [False] * self.index
         return command_type(CREATE_GATHER)(
             f1=self.pos_id, f2=[*preceding, self.rich], f3=[*preceding, True]
         ).SerializeToString()
 
     def point_packet(self):
+        """Identify the single gather point that disappeared.
+
+        Returns:
+            A serialized removal notification.
+        """
         return command_type(DELETE_GATHER)(f1=self.pos_id, f2=self.index).SerializeToString()
 
 

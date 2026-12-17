@@ -125,4 +125,13 @@ def parse_exchange(config, bag):
 
 
 def exchange_count_message(offer_id, purchased):
+    """Report the quantity already purchased for an exchange offer.
+
+    Args:
+        offer_id: Exchange offer being updated.
+        purchased: Cumulative quantity in the active purchase period.
+
+    Returns:
+        Serialized update for the offer counter.
+    """
     return command_type(EXCHANGE_COUNT)(f1=[0], f2=[offer_id], f3=[purchased]).SerializeToString()

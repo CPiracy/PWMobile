@@ -34,7 +34,7 @@ public final class TrustTest extends Instrumentation {
     private X509Certificate systemFixture;
 
     /** Observe the peer chain while leaving every verification decision to Android. */
-    private static final class Observer implements X509TrustManager {
+    static final class Observer implements X509TrustManager {
         final X509TrustManager delegate;
         X509Certificate[] chain;
 

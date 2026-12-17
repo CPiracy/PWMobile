@@ -36,6 +36,8 @@ public final class Lab extends Activity {
     boolean rememberHost;
     boolean rememberSignIn;
     String trustedRoot;
+    String presented = NEW;
+    java.util.function.Consumer<Screen> onAction;
     boolean failed;
 
     @Override public void onCreate(Bundle state) {
@@ -169,7 +171,7 @@ public final class Lab extends Activity {
                 line(host, false);
                 warning();
                 if (scenario == changed) fingerprint(old, trustedRoot);
-                fingerprint(scenario == changed ? fresh : fingerprint, NEW);
+                fingerprint(scenario == changed ? fresh : fingerprint, presented);
                 line(ui.getString(compare), false);
                 action = scenario == first ? trust : trust_again;
                 break;
@@ -207,6 +209,10 @@ public final class Lab extends Activity {
     }
 
     private void advance() {
+        if (onAction != null) {
+            onAction.accept(screen);
+            return;
+        }
         switch (screen) {
             case SERVER:
                 if (scenario == invalid || scenario == expired_ca || scenario == bad_name

@@ -1,6 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="lab.pwm.trust">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:allowBackup="false" android:label="PWM TLS Lab" android:usesCleartextTraffic="false" />
+    <application android:allowBackup="false" android:label="PWM TLS Lab" android:usesCleartextTraffic="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="lab.pwm.dialog.Lab" android:exported="false" />
+    </application>
+    <instrumentation android:name="lab.pwm.dialog.LiveExercise" android:targetPackage="lab.pwm.trust" />
     <instrumentation android:name=".TrustTest" android:targetPackage="lab.pwm.trust" />
+    <instrumentation android:name=".PublicTrustTest" android:targetPackage="lab.pwm.trust" />
 </manifest>

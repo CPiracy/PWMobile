@@ -60,12 +60,27 @@ final class LocalServer implements AutoCloseable {
             }
             if (request == null) return null;
             String path = request.split(" ")[1];
-            if (!request.startsWith("GET ") || !("/server".equals(path) || "/server/ca".equals(path))) {
+            boolean form = path.equals("/session") || path.equals("/session/totp");
+            boolean discovery = path.equals("/server") || path.equals("/server/ca");
+            if (!(form && request.startsWith("POST ")) && !(discovery && request.startsWith("GET "))) {
                 throw new AssertionError("Unexpected request");
             }
-            while (!reader.readLine().isEmpty()) {}
+            String header;
+            while (!(header = reader.readLine()).isEmpty()) {
+                String name = header.split(":", 2)[0];
+                if (name.equalsIgnoreCase("Authorization") || name.equalsIgnoreCase("Cookie")
+                        || name.equalsIgnoreCase("Transfer-Encoding")
+                        || (name.equalsIgnoreCase("Content-Length") && !header.endsWith(": 0"))) {
+                    throw new AssertionError("Fixture expects no credentials or body");
+                }
+            }
             String type = "application/json";
             byte[] body = "{\"server_name\":\"Offline Lab\"}".getBytes(StandardCharsets.UTF_8);
+            if (form) {
+                String state = path.equals("/session")
+                        ? (status == 200 ? "code" : "bad_login") : (status == 200 ? "done" : "bad_code");
+                body = ("{\"example\":\"" + state + "\"}").getBytes(StandardCharsets.UTF_8);
+            }
             if (fixture.equals("missingName")) body = "{}".getBytes(StandardCharsets.UTF_8);
             if (path.equals("/server/ca")) {
                 type = "application/x-pem-file";

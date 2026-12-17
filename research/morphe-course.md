@@ -86,7 +86,7 @@ val practice = patch(
     )
     execute {
         resourceXml("AndroidManifest.xml").use { xml ->
-            check(xml.root.attribute("package") in setOf("lab.pwm.dialog", "lab.pwm.practice"))
+            check(xml.root.attribute("package") == "lab.pwm.dialog")
             val result = "lab.pwm.practice"
             xml.elements("instrumentation").single().setAttribute("android:targetPackage", result)
             xml.root.setAttribute("package", result)
@@ -182,7 +182,7 @@ val openDialogs = patch(
     )
     execute {
         resourceXml("AndroidManifest.xml").use { xml ->
-            check(xml.root.attribute("package") == "lab.pwm.dialog")
+            check(xml.root.attribute("package") in setOf("lab.pwm.dialog", "lab.pwm.practice"))
             val launcher = xml.elements("activity").single()
             check(launcher.attribute("android:name") in setOf(".Intro", "lab.pwm.dialog.Intro"))
             launcher.setAttribute("android:name", "lab.pwm.dialog.Lab")
@@ -232,7 +232,7 @@ adb -s "$SERIAL" emu avd name
 adb -s "$SERIAL" shell pm list packages -3
 ```
 
-Продолжай только после сверки профиля и пустого списка сторонних пакетов.
+Продолжай только после сверки профиля, пустого списка сторонних пакетов и [отсутствия внешних маршрутов](morphe-trust-lab.md#2-проверь-профиль-и-запусти).
 
 ```bash
 adb -s "$SERIAL" install "$base"
@@ -246,7 +246,29 @@ adb -s "$SERIAL" shell am instrument -w lab.pwm.practice/lab.pwm.dialog.Exercise
 
 Продолжение — [реальное HTTPS-соединение внутри другого учебного APK](morphe-trust-lab.md). Работа окон и доверие TLS проверяются отдельно. Демонстрация не меняет механизм входа в Global.
 
-## 6. Проверяем имена провайдеров на этапе сборки своего приложения
+## 6. Сверяем результат с чистой сборкой
+
+Повтори этапы из конкретного снимка проекта. Следующие команды выполняй из корня PWMobile с настроенным окружением из раздела подготовки. Переменная `GLOBAL_APK` при необходимости указывает на твою локальную копию исходного APK версии 1.799.0 (252). За пределами своего стенда эту копию и результаты сборки не размещай.
+
+```bash
+set -euo pipefail
+out=$(mktemp -d)
+mkdir "$out/src"
+git archive deee890a:experiments/morphe | tar -xf - -C "$out/src"
+(
+    cd "$out/src"
+    python3 -B -m unittest -v test_check
+    (cd model && python3 -B -m unittest -v)
+    bash build.sh "$out/reference" ${GLOBAL_APK:+"$GLOBAL_APK"}
+    bash trust/build.sh "$out/transport"
+)
+```
+
+17 декабря 2026 года из этого архива прошли четыре проверки файлов и 13 сценариев модели. Эталонный и ученический APK на Android 14 каждый прошли 887 проверок. Изменение идентификатора на `local.pwrd.pwm` применялось отдельно к локальной копии Global. В ней остались прежними 95 строк названий, исходная Activity, код и файлы заставки. Среди новых ресурсов появился только `res/drawable/pwm_lab_icon.xml`. Ограничение параллельной установки из-за имени стороннего провайдера описано [в отчёте](morphe-learning-plan.md#global-на-отдельном-android-14-avd). Четыре диалога в Global не добавлялись.
+
+Архив содержит исходную проверку 29 локальных обменов TLS. Для проверки тех же окон с локальным HTTPS и проверки системного доверия возьми актуальную версию [следующего практикума](morphe-trust-lab.md). Эти два опыта добавлены после указанного снимка.
+
+## 7. Проверяем имена провайдеров на этапе сборки своего приложения
 
 У разных APK могут быть разные имена пакетов, но одинаковое имя провайдера данных. Android откажет при попытке установить обе программы. В собственном Android-проекте привязывай имена к итоговому идентификатору установки. Покажем это на минимальном примере с двумя вариантами. Здесь нужен Gradle 9.9.4 и Android Gradle Plugin 9.5.3. Используй отдельный чистый каталог. Для первого прогона Gradle может потребоваться сеть. К Android-устройству этот опыт не обращается.
 

@@ -13,7 +13,7 @@ out=$(cd "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-mkdir assets classes
+mkdir assets classes gen
 for id in a b c; do
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
         -subj "/CN=Offline Test $id" -days 2 -keyout "$id.key" -out "$id.pem" \
@@ -64,9 +64,11 @@ bundle fullChain nested -certfile chain.pem
 bundle intermediateOnly nested -certfile intermediate.pem
 bundle missingIntermediate nested
 
-"$tools/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" -A assets -o unsigned.apk
-javac --release 17 -encoding UTF-8 -classpath "$api" -d classes "$src"/*.java
-"$tools/d8" --min-api 34 --lib "$api" --output . classes/lab/pwm/trust/*.class
+"$tools/aapt2" compile --dir "$src/../dialog/res" -o res.zip
+"$tools/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" -A assets --java gen \
+    --custom-package lab.pwm.dialog -o unsigned.apk res.zip
+javac --release 17 -encoding UTF-8 -classpath "$api" -d classes "$src"/*.java "$src/../dialog/Lab.java" gen/lab/pwm/dialog/R.java
+"$tools/d8" --min-api 34 --lib "$api" --output . classes/lab/pwm/trust/*.class classes/lab/pwm/dialog/*.class
 jar uf unsigned.apk classes.dex
 "$tools/zipalign" -P 16 4 unsigned.apk aligned.apk
 LAB_PASSWORD=$(openssl rand -hex 18)

@@ -10,6 +10,7 @@ from pathlib import Path
 from command_coverage import dispatch_sites, literal_response_checks, literal_sends
 from protocol.examples import PACKETS, PROFILES, example_body
 from protocol.observe_global import Layouts
+from protocol.route_effects import REFUSALS, REPLIES, STATE
 
 from pwm.game import global_game
 from pwm.protocol.catalog import COMMANDS
@@ -39,6 +40,9 @@ def inventory():
             fields=len(descriptor.fields),
             route=number in routes,
             profile_source=profiles.get(number),
+            expected_reply=REPLIES[number][0] if number in REPLIES else None,
+            expected_refusal=REFUSALS[number][0] if number in REFUSALS else None,
+            expected_state=STATE.get(number),
             literal_test_sites=len(sends.get(number, ()))
             if direction == "CG"
             else sum(map(len, checks.get(number, {}).values())),
@@ -69,6 +73,13 @@ def summary(rows):
             ],
             routes_with_literal_tests=sum(bool(r["literal_test_sites"]) for r in routes),
         )
+    totals["CG"]["profile_checks"] = {
+        key: sum(row[key] is not None for row in rows.values())
+        for key in ("expected_reply", "expected_refusal", "expected_state")
+    }
+    totals["GC"]["distinct_profile_responses"] = len(
+        {row[key] for row in rows.values() for key in ("expected_reply", "expected_refusal") if row[key] is not None}
+    )
     return totals
 
 

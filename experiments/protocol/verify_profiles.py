@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from protocol.examples import PROFILES
+from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, STATE
 
 from pwm.protocol.catalog import command_type
 from pwm.protocol.catalog import request as decode
@@ -40,25 +41,88 @@ def fingerprint(message):
     return paths
 
 
+def observe_state(monkeypatch, pending):
+    """Check observable results for two commands without a direct GC response."""
+    from pwm.game import global_game, local_partners
+
+    if 11214 in pending:
+        record = global_game.record
+        active = []
+
+        @wraps(record)
+        def journal(event, **fields):
+            if event == "game_auto_probe_state" and fields["role_id"] == 1:
+                active.append(fields["active"])
+                if active == [True, False]:
+                    pending.discard(11214)
+            return record(event, **fields)
+
+        monkeypatch.setattr(global_game, "record", journal)
+
+    if 11911 in pending:
+        appointment = local_partners.appointment
+
+        @wraps(appointment)
+        def calendar(database, character_id, now, slot, body=None):
+            result = appointment(database, character_id, now, slot, body)
+            if (
+                body is None
+                and result
+                and result["reservation_id"] == 1
+                and (result["starts_at"], result["ends_at"]) == (1010, 1020)
+            ):
+                pending.discard(11911)
+            return result
+
+        monkeypatch.setattr(local_partners, "appointment", calendar)
+
+
 @pytest.fixture(autouse=True)
-def verify_profile(request):
-    """Require each profile to occur in its selected test, ignoring malformed requests."""
+def verify_profile(request, monkeypatch):
+    """Check declared field paths and explicit response conditions for the same test."""
     from test_global_game import Client
 
-    pending = {
+    profiles = {
         int(key): fingerprint(command_type(int(key))(**fields))
         for key, fields in PROFILES[source(request.node)].items()
     }
-    send = Client.send
+    shapes = set(profiles)
+    checks = REPLIES | REFUSALS
+    pending = (checks.keys() | STATE.keys()) & shapes
+    if pending & STATE.keys():
+        observe_state(monkeypatch, pending)
+    active = set()
+    send, receive = Client.send, Client.receive
 
     @wraps(send)
     def checked(client, number, body=b""):
         send(client, number, body)
-        if number in pending and number != 10002:
-            model = decode(number, body, strict=True)
-            if model is not None and fingerprint(model) == pending[number]:
-                del pending[number]
+        if number in (1, 2):
+            return
+        for origin, previous in tuple(active):
+            if client is origin and FOLLOW_UP.get(previous) != number:
+                active.remove((origin, previous))
+        if number == 10002 or number not in profiles:
+            return
+        model = decode(number, body, strict=True)
+        if model is not None and fingerprint(model) == profiles[number]:
+            shapes.discard(number)
+            if number in pending and number in checks:
+                active.add((client, number))
 
-    with patch.object(Client, "send", checked):
+    @wraps(receive)
+    def observe(client):
+        frame = receive(client)
+        if frame is not None:
+            for origin, number in active:
+                if number not in pending or (origin is not client) != (number in PEER):
+                    continue
+                reply, check = checks[number]
+                if frame[0] == reply and check(command_type(reply).FromString(frame[1])):
+                    pending.remove(number)
+        return frame
+
+    with patch.object(Client, "send", checked), patch.object(Client, "receive", observe):
         yield
-    assert not pending, f"Missing request profiles: {sorted(pending)}"
+    assert not shapes, f"Missing request profiles: {sorted(shapes)}"
+    assert not pending, f"Missing effect checkpoints: {sorted(pending)}"

@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 from protocol.examples import PROFILES
-from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, STATE
+from protocol.observe_global import Layouts, only_field_order_changed
+from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
 from protocol.verify_profiles import fingerprint
 
 from pwm.game import global_auction as auction
@@ -86,7 +87,13 @@ def test_profile_checkpoints_cover_every_profile():
     assert PEER | FOLLOW_UP.keys() <= REPLIES.keys()
     for follow_up in FOLLOW_UP.values():
         assert COMMANDS[follow_up].name.startswith("CG_")
-    for reply, _ in (REPLIES | REFUSALS).values():
+    replies = {reply for reply, _ in (REPLIES | REFUSALS).values()}
+    assert not (SCENARIO_REPLIES.keys() & SCENE_MARKERS.keys())
+    scenarios = SCENARIO_REPLIES | SCENE_MARKERS
+    assert not (scenarios.keys() & replies)
+    for anchor, _ in scenarios.values():
+        assert anchor in MODELS
+    for reply in replies | scenarios.keys():
         assert COMMANDS[reply].name.startswith("GC_")
 
 
@@ -104,3 +111,18 @@ def test_unsupported_options_are_rejected():
     assert not party.requests_group_conversion(command_type(12485)(f1=-1, f2=7, f3=1).SerializeToString())
     assert flight.fast_flight_request(command_type(11782)(f1=2).SerializeToString()) is None
     assert decompose.arguments(command_type(11256)(f1=1, f2=1, f3=True).SerializeToString(), None) is None
+
+
+def test_reordering_preserves_every_occurrence_and_repeated_values():
+    cls = command_type(12638)
+    first, second = cls(f1=[1]), cls(f1=[2])
+    ranks = cls(f2=[7, 8])
+    body = b"".join(m.SerializeToString() for m in (first, ranks, second))
+    canonical = cls(f1=[1, 2], f2=[7, 8]).SerializeToString()
+    assert Layouts(report_order=True).classify("GC", 12638, body) == "field_order"
+    assert only_field_order_changed(body, canonical)
+    assert not only_field_order_changed(body, cls(f1=[2, 1], f2=[7, 8]).SerializeToString())
+    assert not only_field_order_changed(body, cls(f1=[1], f2=[7, 8]).SerializeToString())
+    assert not only_field_order_changed(canonical, canonical)
+    duplicate = command_type(11332)(f1=53).SerializeToString() * 2
+    assert Layouts(report_order=True).classify("GC", 11332, duplicate) == "normalised"

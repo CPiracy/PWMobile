@@ -10,7 +10,7 @@ from pathlib import Path
 from command_coverage import dispatch_sites, literal_response_checks, literal_sends
 from protocol.examples import PACKETS, PROFILES, example_body
 from protocol.observe_global import Layouts
-from protocol.route_effects import REFUSALS, REPLIES, STATE
+from protocol.route_effects import REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
 
 from pwm.game import global_game
 from pwm.protocol.catalog import COMMANDS
@@ -28,6 +28,7 @@ def inventory():
     if absent:
         raise ValueError(f"Unmapped dispatch numbers: {sorted(absent)}")
     profiles = {int(key): source for source, examples in PROFILES.items() for key in examples}
+    scenarios = {number: profiles[anchor] for number, (anchor, _) in (SCENARIO_REPLIES | SCENE_MARKERS).items()}
     rows = {}
     for number, descriptor in COMMANDS.items():
         direction = descriptor.name[:2]
@@ -43,6 +44,7 @@ def inventory():
             expected_reply=REPLIES[number][0] if number in REPLIES else None,
             expected_refusal=REFUSALS[number][0] if number in REFUSALS else None,
             expected_state=STATE.get(number),
+            scenario_source=scenarios.get(number),
             literal_test_sites=len(sends.get(number, ()))
             if direction == "CG"
             else sum(map(len, checks.get(number, {}).values())),
@@ -80,6 +82,7 @@ def summary(rows):
     totals["GC"]["distinct_profile_responses"] = len(
         {row[key] for row in rows.values() for key in ("expected_reply", "expected_refusal") if row[key] is not None}
     )
+    totals["GC"]["additional_scenario_responses"] = sum(bool(r["scenario_source"]) for r in rows.values())
     return totals
 
 

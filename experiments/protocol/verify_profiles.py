@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from protocol.examples import PROFILES
-from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, STATE
+from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
 
 from pwm.protocol.catalog import command_type
 from pwm.protocol.catalog import request as decode
@@ -91,6 +91,8 @@ def verify_profile(request, monkeypatch):
     pending = (checks.keys() | STATE.keys()) & shapes
     if pending & STATE.keys():
         observe_state(monkeypatch, pending)
+    scenario = {gc for gc, (anchor, _) in (SCENARIO_REPLIES | SCENE_MARKERS).items() if anchor in profiles}
+    marked = {}
     active = set()
     send, receive = Client.send, Client.receive
 
@@ -114,6 +116,18 @@ def verify_profile(request, monkeypatch):
     def observe(client):
         frame = receive(client)
         if frame is not None:
+            reply_id, payload = frame
+            if reply_id in scenario:
+                if reply_id in SCENE_MARKERS and not payload:
+                    marked[client] = reply_id
+                elif reply_id in SCENARIO_REPLIES:
+                    _, predicate = SCENARIO_REPLIES[reply_id]
+                    if predicate(command_type(reply_id).FromString(payload)):
+                        scenario.remove(reply_id)
+            if reply_id == 10954 and client in marked:
+                marker = marked.pop(client)
+                if command_type(10954).FromString(payload).f1 == SCENE_MARKERS[marker][1]:
+                    scenario.discard(marker)
             for origin, number in active:
                 if number not in pending or (origin is not client) != (number in PEER):
                     continue
@@ -125,4 +139,5 @@ def verify_profile(request, monkeypatch):
     with patch.object(Client, "send", checked), patch.object(Client, "receive", observe):
         yield
     assert not shapes, f"Missing request profiles: {sorted(shapes)}"
+    assert not scenario, f"Missing scenario replies: {sorted(scenario)}"
     assert not pending, f"Missing effect checkpoints: {sorted(pending)}"

@@ -4,6 +4,7 @@ import argparse
 import json
 from collections import Counter, defaultdict
 from functools import wraps
+from operator import itemgetter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,10 +13,23 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
 
+def only_field_order_changed(original, encoded):
+    """Match complete occurrences, preserving the order of every repeated field."""
+    from pwm.protocol.integrity import field_occurrences
+
+    try:
+        actual = list(field_occurrences(original))
+        expected = list(field_occurrences(encoded))
+    except ValueError:
+        return False
+    return actual != expected and sorted(actual, key=itemgetter(0)) == sorted(expected, key=itemgetter(0))
+
+
 class Layouts:
     """Load the server catalog or a caller-supplied descriptor set for offline observations."""
 
-    def __init__(self, schema_dir=None):
+    def __init__(self, schema_dir=None, *, report_order=False):
+        self.report_order = report_order
         if schema_dir is None:
             from pwm.protocol.catalog import COMMANDS, command_type
 
@@ -48,7 +62,11 @@ class Layouts:
                 return "unknown_fields"
             if cls.FromString(encoded) != instance:
                 return "unstable"
-            return "exact" if body == encoded else "normalised"
+            if body == encoded:
+                return "exact"
+            if self.report_order and only_field_order_changed(body, encoded):
+                return "field_order"
+            return "normalised"
         except (DecodeError, UnicodeError, ValueError):
             return "decode_error"
 
@@ -114,13 +132,18 @@ def pytest_addoption(parser):
         "--global-schemas", type=Path, help="Override the installed numeric catalog with reviewed local schemas"
     )
     parser.addoption("--global-audit", type=Path, required=True)
+    parser.addoption(
+        "--global-report-order", action="store_true", help="Separate wire field order from other normalisations"
+    )
 
 
 def pytest_configure(config):
     """Keep the per-test results separate until each outcome is known."""
     if getattr(config.option, "numprocesses", None):
         raise pytest.UsageError("Run the observation in a single pytest process")
-    config.global_layouts = Layouts(config.getoption("--global-schemas"))
+    config.global_layouts = Layouts(
+        config.getoption("--global-schemas"), report_order=config.getoption("--global-report-order")
+    )
     config.global_counts = defaultdict(Counter)
     config.global_passed = set()
     config.global_failed = set()

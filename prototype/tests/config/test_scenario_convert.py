@@ -280,3 +280,52 @@ def test_authored_profile_content(tmp_path, key, relative):
     assert resolve_scenario(files)[argument_name(key)] == expected
     files.save()
     assert output.read_bytes() == generated
+
+
+@pytest.mark.parametrize("recipe", ["upgrade", "compose"])
+def test_inline_sacred_book_null_recipes(tmp_path, recipe):
+    """Distinguish a missing upgrade from an invalid composition during migration.
+
+    Args:
+        tmp_path: Isolated legacy profile and destination.
+        recipe: Optional operation with an explicit legacy null.
+    """
+    from types import SimpleNamespace
+
+    from pwm.config.convert import convert_legacy
+    from pwm.game.global_sacred_books import parse_sacred_books
+
+    source = tmp_path / "books.json"
+    original = {"1": {"item_id": 12, "luck_bonus": 5, recipe: None}}
+    source.write_text(json.dumps(original), encoding="utf-8")
+    args = [
+        "--state",
+        "lesson.db",
+        "--game-port",
+        "0",
+        "--game-scene",
+        "room.json",
+        "--game-send-mask-file",
+        "mask.bin",
+        "--game-bag",
+        "bag.json",
+        "--game-sacred-books",
+        str(source),
+    ]
+    bag = SimpleNamespace(items={12})
+    path = tmp_path / "books.toml"
+    if recipe == "compose":
+        with pytest.raises(ValueError, match="compose"):
+            parse_sacred_books(original, bag)
+        with pytest.raises(ValueError, match="compose"):
+            convert_legacy(path, args, inline=["sacred_books"])
+        assert not path.exists()
+        return
+    expected = parse_sacred_books(original, bag)
+    files = convert_legacy(path, args, inline=["sacred_books"])
+    before = path.read_bytes()
+    files.save()
+    assert path.read_bytes() == before
+    restored = resolve_scenario(ConfigFiles.load([path]))["game_sacred_books"]
+    assert restored == original
+    assert parse_sacred_books(restored, bag) == expected

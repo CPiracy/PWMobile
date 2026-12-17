@@ -94,7 +94,7 @@ class Book(Model):
 
     item_id: Id
     luck_bonus: Id
-    upgrade: BookUpgrade | None = None
+    upgrade: BookUpgrade | NullMarker | None = None
     compose: BookRecipe | None = None
     max_hp_bonus: Id | None = None
     equip_physical_bonus: bool | None = None

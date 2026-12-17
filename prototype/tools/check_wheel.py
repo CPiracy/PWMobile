@@ -50,6 +50,7 @@ def main() -> None:
             "test_startup.py",
             "test_config_cli.py",
             "config/test_craft.py",
+            "config/test_installed_world.py",
             "db/test_accounts.py",
             "protocol/test_auction_messages.py",
             "protocol/test_mission_messages.py",

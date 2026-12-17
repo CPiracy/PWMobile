@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-if [[ $# != 3 ]]; then
-    echo "Usage: bash single.sh GLOBAL_XAPK IDENTITY_MPP NEW_APK" >&2
+if [[ $# != 3 && $# != 4 ]]; then
+    echo "Usage: bash single.sh GLOBAL_XAPK MPP NEW_APK [LESSON_CA_PEM]" >&2
     exit 2
 fi
 src=$(cd "$(dirname "$0")" && pwd)
@@ -12,6 +12,8 @@ archive=$(realpath "$1")
 patch=$(realpath "$2")
 output=$(realpath -m -s "$3")
 [[ ! -e "$output" && ! -L "$output" ]] || { echo "Output already exists" >&2; exit 1; }
+ca=""
+if [[ $# == 4 ]]; then ca=$(realpath "$4"); fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -26,9 +28,17 @@ java -jar "$desktop" patch --unsigned -p "$patch" -o unsigned.apk global.apk > p
     tail -20 patch.log >&2
     exit 1
 }
-test "$(grep -c 'Applied:' patch.log)" -eq 1
+args=()
+expected=1
+if [[ -n "$ca" ]]; then
+    grep -F 'Applied: Local HTTPS lesson' patch.log
+    bash "$src/entry/compile.sh" "$ca"
+    args=(--entry entry)
+    expected=2
+fi
+test "$(grep -c 'Applied:' patch.log)" -eq "$expected"
 grep -F 'Applied: Lab identity' patch.log
-python3 -B "$src/assemble.py" unsigned.apk patch.obb merged.apk
+python3 -B "$src/assemble.py" unsigned.apk patch.obb merged.apk "${args[@]}"
 "$tools/zipalign" -P 16 4 merged.apk aligned.apk
 export LAB_PASSWORD
 LAB_PASSWORD=$(openssl rand -hex 18)
@@ -39,7 +49,7 @@ unset LAB_PASSWORD
 "$tools/apksigner" verify --verbose local.apk > verify.log 2>&1 || { tail -20 verify.log >&2; exit 1; }
 head -4 verify.log
 "$tools/zipalign" -c -P 16 4 local.apk
-python3 -B "$src/check.py" "$tools/aapt2" global.apk local.apk local.pwrd.pwm patch.obb
+python3 -B "$src/check.py" "$tools/aapt2" global.apk local.apk local.pwrd.pwm patch.obb "${args[@]}"
 python3 - "$output" <<'PY'
 import shutil
 import sys

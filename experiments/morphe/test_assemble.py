@@ -38,3 +38,26 @@ def test_invalid_layout(tmp_path, bad):
     with pytest.raises(ValueError):
         assemble(base, patch, apk)
     assert not apk.exists()
+
+
+@pytest.mark.parametrize("origin", [b"https://patch.playperfectworld.com", b"unexpected"])
+def test_lesson_layout(tmp_path, origin):
+    """Move the film intact and fail closed for an unknown resource table."""
+    base, patch, apk = (tmp_path / name for name in ("base.apk", "patch.obb", "one.apk"))
+    with zipfile.ZipFile(base, "w") as app:
+        app.writestr("resources.arsc", origin)
+    archive(patch, ["assets/ResData/common/table.data", "assets/CG_FIRST.mp4"])
+    (tmp_path / "classes.dex").write_bytes(b"lesson")
+    (tmp_path / "ca.pem").write_bytes(b"test")
+    if origin == b"unexpected":
+        with pytest.raises(ValueError, match="CDN"):
+            assemble(base, patch, apk, tmp_path)
+        assert not apk.exists()
+        return
+    assemble(base, patch, apk, tmp_path)
+    with zipfile.ZipFile(apk) as result:
+        assert result.read("classes7.dex") == b"lesson"
+        assert result.read("assets/pwm/ca.pem") == b"test"
+        assert result.read("assets/pwm/CG_FIRST.mp4") == b"assets/CG_FIRST.mp4"
+        assert "assets/CG_FIRST.mp4" not in result.namelist()
+        assert result.read("resources.arsc") == b"http://127.0.0.1:19547/pwm-res-v01"

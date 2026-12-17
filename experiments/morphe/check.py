@@ -58,7 +58,7 @@ def verify_manifest(original, patched, source_id, target_id):
         raise ValueError("Unexpected manifest change")
 
 
-def verify(aapt, source, output, expected_package, patch=None):
+def verify(aapt, source, output, expected_package, patch=None, flag=None, directory=None):
     """Check that the only new resource is the launcher icon.
 
     Args:
@@ -66,6 +66,8 @@ def verify(aapt, source, output, expected_package, patch=None):
         source: Original APK.
         output: Test-signed copy.
         expected_package: Application ID required by the exercise.
+        flag: Explicit opt-in for the local HTTPS launcher.
+        directory: Compiled lesson inputs.
         patch: Optional expansion file whose assets must be in the resulting APK.
 
     Raises:
@@ -79,6 +81,20 @@ def verify(aapt, source, output, expected_package, patch=None):
         if len(assets) != 32881 or before.keys() & assets.keys() or any(not k.startswith("assets/") for k in assets):
             raise ValueError("Unexpected patch contents")
         before.update(assets)
+    if flag is not None:
+        if flag != "--entry" or not directory or not patch:
+            raise ValueError("Invalid lesson arguments")
+        before["assets/pwm/CG_FIRST.mp4"] = before.pop("assets/CG_FIRST.mp4")
+        for name, file in (("classes7.dex", "classes.dex"), ("assets/pwm/ca.pem", "ca.pem")):
+            with open(f"{directory}/{file}", "rb") as stream:
+                before[name] = hashlib.sha256(stream.read()).digest()
+        with zipfile.ZipFile(output) as apk:
+            resources = apk.read("resources.arsc")
+            if (
+                resources.count(b"http://127.0.0.1:19547/pwm-res-v01") != 1
+                or b"patch.playperfectworld.com" in resources
+            ):
+                raise ValueError("Wrong lesson CDN")
     changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
     if changed != {"AndroidManifest.xml", "resources.arsc", icon} or icon in before or icon not in after:
         raise ValueError(f"Unexpected changes: {sorted(changed)}")
@@ -107,6 +123,9 @@ def verify(aapt, source, output, expected_package, patch=None):
     if source_id == "lab.pwm.dialog":
         if launchers != [["lab.pwm.dialog.Intro"], ["lab.pwm.dialog.Lab"]]:
             raise ValueError(f"Unexpected practice launcher: {launchers}")
+    elif flag:
+        if launchers != [["com.wanmei.pwim.UnityPlayerActivity"], ["lab.pwm.dialog.Start"]]:
+            raise ValueError(f"Unexpected lesson launcher: {launchers}")
     elif not launchers[0] or launchers[0] != launchers[1]:
         raise ValueError(f"Unexpected change of launcher: {launchers}")
     else:

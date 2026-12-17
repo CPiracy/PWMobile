@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from command_coverage import dispatch_sites, literal_response_checks, literal_sends
-from protocol.examples import PACKETS, example_body
+from protocol.examples import PACKETS, PROFILES, example_body
 from protocol.observe_global import Layouts
 
 from pwm.game import global_game
@@ -26,6 +26,7 @@ def inventory():
     absent = routes.difference(COMMANDS)
     if absent:
         raise ValueError(f"Unmapped dispatch numbers: {sorted(absent)}")
+    profiles = {int(key): source for source, examples in PROFILES.items() for key in examples}
     rows = {}
     for number, descriptor in COMMANDS.items():
         direction = descriptor.name[:2]
@@ -37,6 +38,7 @@ def inventory():
             direction=direction,
             fields=len(descriptor.fields),
             route=number in routes,
+            profile_source=profiles.get(number),
             literal_test_sites=len(sends.get(number, ()))
             if direction == "CG"
             else sum(map(len, checks.get(number, {}).values())),
@@ -59,6 +61,12 @@ def summary(rows):
             cases=dict(sum((Counter(r["cases"]) for r in items), Counter())),
             routes=len(routes),
             routes_with_fixtures=sum(bool(r["cases"]) for r in routes),
+            routes_with_profiles=sum(bool(r["profile_source"]) for r in routes),
+            routes_without_stored_examples=[
+                number
+                for number, r in rows.items()
+                if r["direction"] == direction and r["route"] and not r["profile_source"] and not r["cases"]
+            ],
             routes_with_literal_tests=sum(bool(r["literal_test_sites"]) for r in routes),
         )
     return totals

@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-
 PACKETS = json.loads(Path(__file__).with_name("global_17990_payloads.json").read_text(encoding="utf-8"))
+PROFILES = json.loads(Path(__file__).with_name("route_profiles.json").read_text(encoding="utf-8"))
 
 
 def example_body(number, name):

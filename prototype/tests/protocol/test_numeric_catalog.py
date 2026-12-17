@@ -15,9 +15,10 @@ from protocol.observe_global import Layouts
 
 from pwm.game import global_missions as missions
 from pwm.game import global_shop as shop
+from pwm.game.global_pneuma import requested_star_up
 from pwm.protocol.catalog import COMMANDS, command_type, request, response
 from pwm.protocol.integrity import field_occurrences
-from pwm.protocol.messages import message_type
+from pwm.protocol.messages import message_type, varint_request
 
 
 def test_rebuild_package(tmp_path):
@@ -75,6 +76,36 @@ def test_all_packaged_fields_match_wire_boundaries_and_fixtures():
     assert comparison["absent_from_package"] == 0
     assert [f.number for f in message_type("PneumaOperation").DESCRIPTOR.fields if f.is_required] == [1, 2, 3, 4]
     assert not any(f.is_required for f in COMMANDS[12445].fields)
+
+
+@pytest.mark.parametrize(
+    "packet",
+    [
+        pytest.param(example_body(12445, "snowfox_star_up"), id="snowfox"),
+        pytest.param(command_type(12445)(f1=3, f2=4, f3=0, f4=-1, f5=0).SerializeToString(), id="firephoenix"),
+    ],
+)
+@pytest.mark.parametrize("omitted", [None, 1, 2, 3, 4, 5])
+def test_star_up_distinguishes_wire_presence_from_action_requirements(packet, omitted):
+    """Check independent decoding, named initialization and ordinary star-up rules.
+
+    Args:
+        packet: Complete request with explicit zeroes for one of two cards.
+        omitted: Tag removed from the request, or None for the full input.
+    """
+    numeric = command_type(12445).FromString(packet)
+    if omitted is not None:
+        numeric.ClearField(f"f{omitted}")
+    payload = numeric.SerializeToString()
+    assert request(12445, payload, strict=True) == numeric
+
+    named = message_type("PneumaOperation")
+    model = named.FromString(payload)
+    assert [(f.number, v) for f, v in model.ListFields()] == [(f.number, v) for f, v in numeric.ListFields()]
+    assert model.SerializePartialToString() == payload
+    assert model.IsInitialized() == (omitted in (None, 5))
+    assert (varint_request(named, payload) is not None) == model.IsInitialized()
+    assert requested_star_up(payload) == (numeric.f2 if omitted is None else None)
 
 
 def _fixture_models():

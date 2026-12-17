@@ -28,7 +28,7 @@ class Combine(Model):
 
     material: Id
     quantity: Id
-    product: Id
+    product: Id | None = None
 
 
 class TwoMaterials(Combine):
@@ -100,8 +100,11 @@ class Book(Model):
     equip_physical_bonus: bool | None = None
 
 
-class Source(ItemAmount):
-    """Resource node in a scene."""
+class Source(Model):
+    """Resource node with optional outputs supplied by craft.gather."""
+
+    item_id: Id | None = None
+    quantity: Id | None = None
 
     scene_class: Id
     pos_id: Id
@@ -120,8 +123,11 @@ class Byproduct(ItemAmount):
     chance: int | float
 
 
-class Recipe(ItemAmount):
-    """Product, required material and life skill costs."""
+class Recipe(Model):
+    """Recipe with an optional batch size supplied by craft.produce."""
+
+    item_id: Id
+    quantity: Id | None = None
 
     material_id: Id
     material_quantity: Id

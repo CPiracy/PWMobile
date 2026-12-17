@@ -6,7 +6,15 @@ from decimal import Decimal
 from math import fsum
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field, NonNegativeInt, PositiveInt, field_validator, model_validator
+from pydantic import (
+    BeforeValidator,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from pwm.config.base import Model, Name
 from pwm.config.scenario import Scenario
@@ -228,6 +236,36 @@ class Settings(Model):
     loot: dict[Key, Loot] = Field(default_factory=dict)
     events: dict[Key, Event] = Field(default_factory=dict)
     quests: dict[Key, RewardOptions] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def inline_outputs(self):
+        """Require one source for every result omitted by an inline profile."""
+        missing = []
+        profile = self.scenario.profiles.craft
+        if profile is not None and not isinstance(profile, str):
+            source, recipe = profile.source, profile.recipe
+            if (source.item_id is None or source.quantity is None) and source.pos_id not in self.craft.gather:
+                missing.append((("craft", "source"), f"craft.gather.{source.pos_id}"))
+            if recipe.quantity is None and recipe.item_id not in self.craft.produce:
+                missing.append((("craft", "recipe"), f"craft.produce.{recipe.item_id}"))
+        combine = self.scenario.profiles.item_combine
+        if isinstance(combine, dict):
+            for key, formula in combine.items():
+                if formula.product is None and int(key) not in self.craft.combine:
+                    missing.append((("item_combine", key), f"craft.combine.{key}"))
+        if missing:
+            raise ValidationError.from_exception_data(
+                type(self).__name__,
+                [
+                    {
+                        "type": "value_error",
+                        "loc": ("scenario", "profiles", *path),
+                        "ctx": {"error": ValueError(f"Missing {rule}")},
+                    }
+                    for path, rule in missing
+                ],
+            )
+        return self
 
     def check_items(self, catalog: Set[int]):
         """Check item references independently of TOML loading.

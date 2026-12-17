@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from trade_examples import TRADE
+
 from pwm.config.convert import convert_legacy
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import Profiles, argument_name, resolve_scenario
@@ -33,6 +35,7 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         "--game-fate-presets",
     ]
     examples = {
+        **TRADE,
         "progression": {"1": {"exp_required": 2, "stat_increases": {"strength": 1}}},
         "level_gate": {
             "max_auto_level": 1,

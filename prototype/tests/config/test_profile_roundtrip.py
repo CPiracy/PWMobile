@@ -52,7 +52,7 @@ shop_type=0
     original = [p.read_bytes() for p in (inputs, profile, recipe)]
     files = ConfigFiles.load([inputs, profile, recipe])
     files.model.scenario.profiles.bag["slots"] = 3
-    files.model.scenario.profiles.limit_shop["offers"]["37"]["limit"] = 2
+    files.model.scenario.profiles.limit_shop.offers["37"].limit = 2
     files.model.craft.decompose[100].items[0].quantity = 4
     files.save()
     assert inputs.read_bytes() == original[0]

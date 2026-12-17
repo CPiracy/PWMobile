@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, JsonValue, NonNegativeInt, PositiveInt, field_validator, model_validator
 
+from pwm.config import trade
 from pwm.config.base import Model, Name
 from pwm.config.profile_fields import Amount, Id, IdKey
 from pwm.config.progress import (
@@ -163,21 +164,21 @@ class Profiles(Model):
     item_combine: Record | Name | None = None
     meridians: Record | Name | None = None
     sacred_books: Record | Name | None = None
-    shop: Record | Name | None = None
-    mall: Record | Name | None = None
-    exchange: Record | Name | None = None
+    shop: trade.Shop | Name | None = None
+    mall: trade.Mall | Name | None = None
+    exchange: trade.Exchange | Name | None = None
     currency_exchange: CurrencyExchange | Name | None = None
-    token_shop: Record | Name | None = None
-    common_limit_shop: Record | Name | None = None
-    limit_shop: Record | Name | None = None
+    token_shop: trade.TokenShop | Name | None = None
+    common_limit_shop: trade.CommonLimitShop | Name | None = None
+    limit_shop: trade.LimitShop | Name | None = None
     craft: Record | Name | None = None
     constellation: Record | Name | None = None
-    activeness: Record | Name | None = None
+    activeness: trade.Activeness | Name | None = None
     starplate: Record | Name | None = None
-    new_server_gift: Record | Name | None = None
-    daily_sign_in_calendar: Record | Name | None = None
+    new_server_gift: trade.Gifts | Name | None = None
+    daily_sign_in_calendar: trade.Calendar | Name | None = None
     vouchers: dict[VoucherCode, Amount] | Name | None = None
-    test_recharges: Record | Name | None = None
+    test_recharges: trade.Recharges | Name | None = None
     airbus: list[Record] | Name | None = None
     tournament_lottery: TournamentLottery | Name | None = None
     card_formations: Record | Name | None = None
@@ -185,8 +186,8 @@ class Profiles(Model):
     fate_charms: Record | Name | None = None
     guild_training: Record | Name | None = None
     mail: list[Record] | Name | None = None
-    market: Record | Name | None = None
-    auction: Record | Name | None = None
+    market: trade.Market | Name | None = None
+    auction: trade.Auction | Name | None = None
     bigworld_chat: BigWorldChat | Name | None = None
     talismans: Record | Name | None = None
     artifacts: Record | Name | None = None

@@ -12,10 +12,10 @@ for (const name of [...files, "left.png", "right.png", "font.ttf"]) {
   assert.ok(fs.statSync(path.join(__dirname, "assets", name)).size > 0, name);
 }
 const rows = g.rows(layout, "TFFL");
-assert.deepEqual(rows.map(r => r.y), [79, 43, 3, -37]);
-assert.equal(g.buttons(layout).width, 204);
-assert.equal(g.buttons(layout).y, -92);
-assert.equal(g.buttons(layout).x, 124.5);
+assert.deepEqual(rows.map(r => r.y), [70, 34, -6, -46]);
+assert.equal(g.buttons(layout).width, 200);
+assert.equal(g.buttons(layout).y, -102);
+assert.equal(g.buttons(layout).x, 122.5);
 assert.equal(g.issues(layout).length, 0);
 assert.ok(g.issues({...layout, height: 210}).length);
 assert.ok(g.issues({...layout, field_width: 700}).length);

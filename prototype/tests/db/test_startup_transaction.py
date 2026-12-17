@@ -1,7 +1,9 @@
 """Keep each optional HTTP and TCP schema upgrade in its owner's transaction."""
 
+import socket
 import sqlite3
 from contextlib import closing
+from threading import Event, Thread
 
 import pytest
 import test_global_game as fixture
@@ -81,3 +83,39 @@ def test_engine_rolls_back_mapped_writes_on_the_world_connection(tmp_path):
                 session.flush()
                 raise RuntimeError("undo character")
         assert world.account_store.characters("local") == []
+
+
+def test_http_close_waits_for_the_last_write_even_after_client_disconnect(tmp_path, monkeypatch):
+    """Allow an accepted request to finish and release its SQLite file before shutdown returns."""
+    writing, release, closing_server, closed = Event(), Event(), Event(), Event()
+    path = tmp_path / "round.db"
+    with local_world.LocalWorldServer(path, port=0, accounts=fixture.ACCOUNTS) as world:
+
+        def finish_request(request, address):
+            """Keep the request's write transaction open while the listener closes."""
+            with world.account_store.new_character("local", "Scout"):
+                writing.set()
+                if not release.wait(10):
+                    raise RuntimeError("owner did not release transaction")
+
+        def stop():
+            """Report the exact point where the caller could replace the world file."""
+            closing_server.set()
+            world.server_close()
+            closed.set()
+
+        monkeypatch.setattr(world, "finish_request", finish_request)
+        with socket.create_connection(world.server_address, timeout=5):
+            world.process_request(*world.get_request())
+            assert writing.wait(5)
+        worker = Thread(target=stop)
+        worker.start()
+        try:
+            assert closing_server.wait(5)
+            assert not closed.wait(0.2)
+        finally:
+            release.set()
+            worker.join(10)
+        assert closed.is_set()
+        assert world.account_store.characters("local") == [{"id": 1, "name": "Scout"}]
+    path.rename(path.with_suffix(".offline"))

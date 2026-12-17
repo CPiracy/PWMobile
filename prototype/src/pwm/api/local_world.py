@@ -1848,6 +1848,10 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 
 class LocalWorldServer(ThreadingHTTPServer):
+    """Wait for in-flight HTTP transactions before releasing the world database."""
+
+    daemon_threads = False
+
     def __init__(
         self,
         state,

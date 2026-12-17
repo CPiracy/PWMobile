@@ -1,7 +1,9 @@
 """Quest-gated Pneuma cards and shard balances and star upgrades."""
 
-from sqlite3 import IntegrityError
-
+from pwm.db import pneuma as store
+from pwm.db.pneuma import SCHEMA as SCHEMA
+from pwm.db.pneuma import UNIVERSAL_SCHEMA as UNIVERSAL_SCHEMA
+from pwm.db.pneuma import create_schema as create_schema
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.catalog import command_type, single_values
 
@@ -20,23 +22,6 @@ INITIAL, ACTIVATED, SHARDS_CHANGED = 0, 3, 4
 UNIVERSAL_CHANGED = 15
 DUPLICATE_SHARDS = 50
 DUST_PER_A_SHARD = 4
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_pneuma (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        card_id INTEGER NOT NULL,
-        stars INTEGER NOT NULL DEFAULT 1 CHECK (stars BETWEEN 1 AND 6),
-        shards INTEGER NOT NULL CHECK (shards BETWEEN 0 AND 2147483647),
-        PRIMARY KEY (character_id, card_id)
-    )
-"""
-UNIVERSAL_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_pneuma_universal (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        grade INTEGER NOT NULL CHECK (grade IN (2, 3)),
-        shards INTEGER NOT NULL CHECK (shards BETWEEN 0 AND 2147483647),
-        PRIMARY KEY (character_id, grade)
-    )
-"""
 
 
 def enabled(missions, bag):
@@ -50,16 +35,6 @@ def enabled(missions, bag):
         and bag is not None
         and SNOWFOX_ITEM in bag.items
     )
-
-
-def create_schema(database):
-    """Retain the original one-star state when upgrading existing collections."""
-    database.execute(SCHEMA)
-    if "stars" not in {row[1] for row in database.execute("PRAGMA table_info(global_pneuma)")}:
-        database.execute(
-            "ALTER TABLE global_pneuma ADD COLUMN stars INTEGER NOT NULL DEFAULT 1 CHECK (stars BETWEEN 1 AND 6)"
-        )
-    database.execute(UNIVERSAL_SCHEMA)
 
 
 def requested_star_up(payload, *, decoded=None):
@@ -76,25 +51,12 @@ def star_up(database, role_id, card, costs):
     """Spend the next star's dedicated shards within the caller's write transaction."""
     if not costs or not mission_is_turned_in(database, role_id, MISSION):
         return None
-    current = database.execute(
-        """
-        SELECT stars, shards FROM global_pneuma JOIN global_role_stats USING (character_id)
-        WHERE character_id=? AND card_id=? AND level>=?
-    """,
-        (role_id, card, MIN_LEVEL),
-    ).fetchone()
-    if current is None or current[0] > len(costs):
+    current = store.card(database, role_id, card, minimum_level=MIN_LEVEL)
+    if current is None or current[1] > len(costs):
         return None
-    stars, shards = current
+    shards, stars = current
     cost = costs[stars - 1]
-    result = database.execute(
-        """
-        UPDATE global_pneuma SET stars=stars+1, shards=shards-?
-        WHERE character_id=? AND card_id=? AND stars=? AND shards>=?
-    """,
-        (cost, role_id, card, stars, cost),
-    )
-    if result.rowcount == 1:
+    if store.star_up(database, role_id, card, stars, cost):
         return command_type(SYNC_PNEUMA)(
             f1=[card_record(card, shards - cost, stars + 1)], f3=STARS_CHANGED
         ).SerializeToString()
@@ -105,10 +67,8 @@ def can_dismantle(database, role, card):
     return (
         role["level"] >= MIN_LEVEL
         and mission_is_turned_in(database, role["id"], MISSION)
-        and database.execute(
-            "SELECT 1 FROM global_pneuma WHERE character_id=? AND card_id=? AND stars=6", (role["id"], card)
-        ).fetchone()
-        is not None
+        and (saved := store.card(database, role["id"], card)) is not None
+        and saved[1] == 6
     )
 
 
@@ -119,9 +79,7 @@ def card_record(card_id, shards, stars):
 
 def universal_counts(database, role_id):
     """Encode the balance vector in grade order, including empty grades."""
-    counts = dict(
-        database.execute("SELECT grade, shards FROM global_pneuma_universal WHERE character_id=?", (role_id,))
-    )
+    counts = store.universal(database, role_id)
     return [counts.get(grade, 0) for grade in range(5)] if counts else []
 
 
@@ -133,53 +91,29 @@ def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, gr
     if grade is not None:
         if grade not in (2, 3) or card_id is not None or acquire or add_shards <= 0:
             return None
-        saved = database.execute(
-            """
-            INSERT INTO global_pneuma_universal (character_id, grade, shards) VALUES (?, ?, ?)
-            ON CONFLICT(character_id, grade) DO UPDATE SET shards=shards+excluded.shards
-        """,
-            (role_id, grade, add_shards),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save universal Pneuma shards")
+        store.deposit(database, role_id, grade, add_shards)
         return command_type(SYNC_PNEUMA)(
             f3=UNIVERSAL_CHANGED, f9=universal_counts(database, role_id)
         ).SerializeToString()
     if card_id is None:
         if acquire or add_shards:
             return None
-        cards = database.execute(
-            """
-            SELECT card_id, shards, stars FROM global_pneuma WHERE character_id=? ORDER BY card_id
-        """,
-            (role_id,),
-        )
-        records = [card_record(key, count, stars) for key, count, stars in cards]
+        records = [card_record(key, count, stars) for key, count, stars in store.cards(database, role_id)]
         counts = universal_counts(database, role_id)
         return (
             command_type(SYNC_PNEUMA)(f1=records, f3=INITIAL, f9=counts).SerializeToString()
             if records or counts
             else None
         )
-    row = database.execute(
-        "SELECT shards, stars FROM global_pneuma WHERE character_id = ? AND card_id = ?", (role_id, card_id)
-    ).fetchone()
+    row = store.card(database, role_id, card_id)
     if row is None:
         if not acquire:
             return None
-        saved = database.execute(
-            "INSERT INTO global_pneuma (character_id, card_id, shards) VALUES (?, ?, 0)", (role_id, card_id)
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not activate Pneuma card")
+        store.activate(database, role_id, card_id)
         kind, shards, stars = ACTIVATED, 0, 1
     else:
         stars = row[1]
         shards = row[0] + (DUPLICATE_SHARDS if acquire else add_shards)
-        saved = database.execute(
-            "UPDATE global_pneuma SET shards = ? WHERE character_id = ? AND card_id = ?", (shards, role_id, card_id)
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save Pneuma card shards")
+        store.save_shards(database, role_id, card_id, shards)
         kind = SHARDS_CHANGED
     return command_type(SYNC_PNEUMA)(f1=[card_record(card_id, shards, stars)], f3=kind).SerializeToString()

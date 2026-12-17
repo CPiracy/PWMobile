@@ -2,12 +2,13 @@
 
 from sqlite3 import IntegrityError
 
-from sqlalchemy import CheckConstraint, func, select
+from sqlalchemy import CheckConstraint, column, delete, func, select, table
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, table_exists
+from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns, table_exists, table_sql
+from pwm.db.transaction import savepoint
 
 
 class Restriction(Base):
@@ -44,49 +45,50 @@ def restrict(database, guid, available_at, *, kind="stack"):
     change_one(database, query, "Could not save the resale deadline")
 
 
+_SCHEMA = table("sqlite_schema", column("tbl_name"), column("type"), column("sql"))
+_SEQUENCE = table("sqlite_sequence", column("name"), column("seq"))
+
+
+def _restore(database, name, ddl, saved):
+    """Copy the original columns back by name, including any legacy extension fields."""
+    run_ddl(database, ddl)
+    names = sorted(table_columns(database, name))
+    target = table(name, *(column(key) for key in names))
+    source = table(saved, *(column(key) for key in names), schema="temp")
+    execute(database, insert(target).from_select(names, select(source)))
+
+
 def allow_relisting(database, lots, sales):
     """Remove lifetime uniqueness of source item IDs while retaining completed sales."""
-    original = database.execute("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", (lots,)).fetchone()
-    if not original or "source_guid INTEGER NOT NULL UNIQUE" not in original[0]:
+    original = table_sql(database, lots)
+    if not original or "source_guid INTEGER NOT NULL UNIQUE" not in original:
         return
-    database.execute("SAVEPOINT allow_relisting")
-    try:
-        schema = database.execute(
-            """
-            SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?
-        """,
-            (sales,),
-        ).fetchone()[0]
-        extras = database.execute(
-            """
-            SELECT sql FROM sqlite_schema
-            WHERE tbl_name IN (?, ?) AND type IN ('index', 'trigger') AND sql IS NOT NULL
-        """,
-            (lots, sales),
-        ).fetchall()
-        sequences = database.execute(
-            "SELECT name, seq FROM sqlite_sequence WHERE name IN (?, ?)", (lots, sales)
-        ).fetchall()
-        database.execute(f"CREATE TEMP TABLE saved_sales AS SELECT * FROM {sales}")
-        database.execute(f"CREATE TEMP TABLE saved_lots AS SELECT * FROM {lots}")
-        database.execute(f"DROP TABLE {sales}")
-        database.execute(f"DROP TABLE {lots}")
-        database.execute(original[0].replace("source_guid INTEGER NOT NULL UNIQUE", "source_guid INTEGER NOT NULL"))
-        database.execute(f"INSERT INTO {lots} SELECT * FROM temp.saved_lots")
-        database.execute(schema)
-        database.execute(f"INSERT INTO {sales} SELECT * FROM temp.saved_sales")
-        for (sql,) in extras:
-            database.execute(sql)
+    receipt = table_sql(database, sales)
+    if not receipt or not lots.isidentifier() or not sales.isidentifier():
+        raise IntegrityError("Invalid sale history schema")
+    with savepoint(database):
+        extras = select(_SCHEMA.c.sql).where(
+            _SCHEMA.c.tbl_name.in_((lots, sales)),
+            _SCHEMA.c.type.in_(("index", "trigger")),
+            _SCHEMA.c.sql.is_not(None),
+        )
+        definitions = execute(database, extras).fetchall()
+        sequences = execute(database, select(_SEQUENCE).where(_SEQUENCE.c.name.in_((lots, sales)))).fetchall()
+        run_ddl(database, f"CREATE TEMP TABLE saved_sales AS SELECT * FROM {sales}")
+        run_ddl(database, f"CREATE TEMP TABLE saved_lots AS SELECT * FROM {lots}")
+        run_ddl(database, f"DROP TABLE {sales}")
+        run_ddl(database, f"DROP TABLE {lots}")
+        updated = original.replace("source_guid INTEGER NOT NULL UNIQUE", "source_guid INTEGER NOT NULL")
+        _restore(database, lots, updated, "saved_lots")
+        _restore(database, sales, receipt, "saved_sales")
+        for (ddl,) in definitions:
+            run_ddl(database, ddl)
         for name, sequence in sequences:
-            database.execute("DELETE FROM sqlite_sequence WHERE name = ?", (name,))
-            database.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (name, sequence))
-        for table in (lots, sales):
-            if database.execute(f"PRAGMA foreign_key_check({table})").fetchone():
+            execute(database, delete(_SEQUENCE).where(_SEQUENCE.c.name == name))
+            execute(database, insert(_SEQUENCE).values(name=name, seq=sequence))
+        for name in (lots, sales):
+            violations = func.pragma_foreign_key_check(name).table_valued("rowid")
+            if execute(database, select(violations.c.rowid)).fetchone():
                 raise IntegrityError("Invalid sale history after relisting migration")
-        database.execute("DROP TABLE temp.saved_lots")
-        database.execute("DROP TABLE temp.saved_sales")
-    except Exception:
-        database.execute("ROLLBACK TO allow_relisting")
-        raise
-    finally:
-        database.execute("RELEASE allow_relisting")
+        run_ddl(database, "DROP TABLE temp.saved_lots")
+        run_ddl(database, "DROP TABLE temp.saved_sales")

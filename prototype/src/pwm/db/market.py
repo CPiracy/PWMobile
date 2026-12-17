@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db import resale
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_index, create_table, execute
+from pwm.db.query import change_one, create_index, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 from pwm.db.transaction import transaction
 
@@ -96,12 +96,12 @@ _LOTS = select(
 
 def initialize_market(database):
     """Retain pending payouts when upgrading a market without approval dates."""
-    database.execute(resale.SCHEMA)
+    run_ddl(database, resale.SCHEMA)
     for ddl in _TABLES:
-        database.execute(ddl)
-    database.execute(create_index(_ACTIVE_OWNER))
-    if not any(row[1] == "approval_due" for row in database.execute("PRAGMA table_info(global_market_deals)")):
-        database.execute("ALTER TABLE global_market_deals ADD COLUMN approval_due INTEGER NOT NULL DEFAULT 0")
+        run_ddl(database, ddl)
+    run_ddl(database, create_index(_ACTIVE_OWNER))
+    if "approval_due" not in table_columns(database, "global_market_deals"):
+        run_ddl(database, "ALTER TABLE global_market_deals ADD COLUMN approval_due INTEGER NOT NULL DEFAULT 0")
     resale.allow_relisting(database, LotRecord.__tablename__, DealRecord.__tablename__)
 
 

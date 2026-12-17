@@ -33,3 +33,28 @@ def test_startup_order():
     assert b"OnDoDownload" in updated[548].get_raw_data()
     assert b"OnDoDownload" not in updated[1548].get_raw_data()
     assert b"pwmlocal252://connect" in updated[1654].get_raw_data()
+
+    for sprite in (1545, 1620):
+        assert unpack_from("<i", updated[sprite].get_raw_data(), 136)[0] == 90
+    for line, anchor in ((1035, 1486), (1096, 1488)):
+        assert updated[line].read().m_IsActive
+        assert unpack_from("<i", updated[anchor].get_raw_data(), 60)[0] == 0
+        assert unpack_from("<iq", updated[anchor].get_raw_data(), 44) == (0, 1168)
+    for component, owner, script in ((2114, 2110, 6772), (2124, 2120, 2703)):
+        raw = updated[component].get_raw_data()
+        assert unpack_from("<iqiiq", raw) == (0, owner, 1, 1, script)
+        assert any(ref.component.m_PathID == component for ref in updated[owner].read().m_Component)
+    assert unpack_from("<iq", updated[2114].get_raw_data(), 32) == (0, 2112)
+    assert unpack_from("<iq", updated[2124].get_raw_data(), 36) == (0, 2132)
+    for identifier in (2172, 2192):
+        background = updated[identifier].get_raw_data()
+        assert b"Chat_bg_input_xinxi" in background
+        assert unpack_from("<i", background, 168)[0] == 1
+    assert b"common_x_toggle_01" in updated[2132].get_raw_data()
+    assert b"common_x_toggle_02" in updated[2142].get_raw_data()
+    events = updated[1548].get_raw_data()
+    assert events.index(b"Submit") < events.index(b"SaveState") < events.index(b"OnClick")
+    assert b"LessonEndpoint" in updated[2114].get_raw_data()
+    assert b"LessonSaveServer" in updated[2125].get_raw_data()
+    for gate, visible in ((2152, 1), (2162, 0)):
+        assert unpack_from("<iqi", updated[gate].get_raw_data(), 32) == (0, 2100, visible)

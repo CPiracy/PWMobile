@@ -37,8 +37,8 @@ if [[ ${2:-} == --unity ]]; then
     export UV_PROJECT_ENVIRONMENT="$PWD/scene-venv"
     uv sync --offline --project "$src/../../prototype" --locked --no-install-project --quiet
     "$UV_PROJECT_ENVIRONMENT/bin/python" -B "$src/unity/lesson_scene.py" unsigned.apk entry/level0
-    printf '%s\n' 'package com.wanmei.pwim; public class UnityPlayerActivity extends android.app.Activity {}' > entry/UnityPlayerActivity.java
-    printf '%s\n' 'package com.unity3d.player; public class UnityPlayer { public static native void UnitySendMessage(String target, String method, String argument); }' > entry/UnityPlayer.java
+    printf '%s\n' 'package com.wanmei.pwim; public class UnityPlayerActivity extends android.app.Activity { protected com.unity3d.player.UnityPlayer mUnityPlayer; }' > entry/UnityPlayerActivity.java
+    printf '%s\n' 'package com.unity3d.player; public class UnityPlayer { public native void pause(); public native void resume(); public static native void UnitySendMessage(String target, String method, String argument); }' > entry/UnityPlayer.java
     javac --release 17 -classpath "$sdk" -d entry/stubs entry/UnityPlayerActivity.java entry/UnityPlayer.java
 fi
 javac --release 17 -encoding UTF-8 -classpath "entry/stubs:$sdk:$messages:$runtime" -d entry/classes \

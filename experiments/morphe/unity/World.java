@@ -25,12 +25,13 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
     private Renewal store;
     private boolean rememberLogin;
     private boolean wrong;
-    private Runnable next = this::discover;
+    private Runnable next = this::chooseServer;
     private Runnable previous = this::finish;
     private Runnable option;
     private Runnable sample;
 
     @Override public void onCreate(Bundle state) {
+        removeTemporaryAddress();
         super.onCreate(state);
         prefs = getSharedPreferences("lesson-server", MODE_PRIVATE);
         store = new Renewal(this);
@@ -75,7 +76,38 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
     }
 
     private void home() {
-        page(server, "Offline Lab\n" + LessonApi.ADDRESS, connect, this::discover, null, null);
+        page(server, "", connect, this::chooseServer, null, null);
+        UnityPlayer.UnitySendMessage("LessonShow", "OnClick", "");
+        label("Remember", remember_server);
+        label("Status", "Offline Lab");
+    }
+
+    private SharedPreferences serverOptions() {
+        return getSharedPreferences(getPackageName() + ".v2.playerprefs", MODE_PRIVATE);
+    }
+
+    private void removeTemporaryAddress() {
+        SharedPreferences options = serverOptions();
+        if (options.getInt("LessonSaveServer", 0) == 0) {
+            options.edit().remove("LessonEndpoint").apply();
+        }
+    }
+
+    @Override public void onPause() {
+        super.onPause();
+        removeTemporaryAddress();
+    }
+
+    private void chooseServer() {
+        mUnityPlayer.pause();
+        mUnityPlayer.resume();
+        String address = serverOptions().getString("LessonEndpoint", "");
+        if (!android.net.Uri.encode(LessonApi.ADDRESS).equals(address)) {
+            label("Status", "[cc2020]" + missing + "[-]");
+            return;
+        }
+        UnityPlayer.UnitySendMessage("LessonHide", "OnClick", "");
+        discover();
     }
 
     private void approve(String hex, Runnable accept) {
@@ -202,7 +234,10 @@ public final class World extends com.wanmei.pwim.UnityPlayerActivity {
             try {
                 result = action.call();
             } catch (Exception | AssertionError failure) {
-                result = () -> page(server, lesson_error, connect, this::discover, null, null);
+                result = () -> {
+                    home();
+                    label("Status", "[cc2020]" + lesson_error + "[-]");
+                };
             }
             Runnable show = result;
             runOnUiThread(() -> {

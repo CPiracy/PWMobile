@@ -21074,6 +21074,7 @@ class GlobalGameTest(LoopbackCase):
                     tuple(value for _, value in scalar_fields(body)) for tag, body in login if tag == 21
                 ]
                 self.assertEqual(login_appearances, [item[3:] for item in appearances])
+                self.assertEqual([body for tag, body in login if tag == 22], [b""] * len(roles))
                 self.assertEqual(select(client, 1), pending)
                 self.assertEqual(select(client, 0), completed)
 

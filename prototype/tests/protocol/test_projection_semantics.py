@@ -151,3 +151,34 @@ def test_ranking_and_guild_dispatch(number, fields):
     else:
         ranking.assert_called_once_with(handler, number, body, decoded=model)
         guild.assert_not_called()
+
+
+@pytest.mark.parametrize("timestamps", [None, 0, 2**40])
+def test_optional_snapshot_metadata_survives_both_models(timestamps):
+    """Distinguish omitted metadata, explicit zeroes and wide recorded values.
+
+    Args:
+        timestamps: Synthetic item and quest time, omitted for the minimal lab reply.
+    """
+    stamp = {} if timestamps is None else {"create_time": timestamps}
+    source = message_type("ItemUpdate")(pack_type=0, pack_index=6, item=dict(data_id=6600, stack_count=2, **stamp))
+    item = command_type(10408).FromString(source.SerializeToString())
+    assert item.f3.HasField("f5") == (timestamps is not None)
+    if timestamps is not None:
+        assert item.f3.f5 == timestamps
+    assert type(source).FromString(item.SerializeToString()) == source
+
+    details = {} if timestamps is None else {"flag": 0, "accept_time": timestamps, "player_guid": 2**44 + 19}
+    snapshot = message_type("MissionSyncList")(
+        missions=[dict(mission_id=321, target_count=1, targets=[dict(state=1, parameters=[4, 0, 2, 0, 4])], **details)],
+        done_flag=[0] * 256,
+    )
+    sync = command_type(11306).FromString(snapshot.SerializeToString())
+    row = sync.f1[0]
+    assert list(row.f3[0].f2) == [4, 0, 2, 0, 4]
+    assert list(sync.f2) == [0] * 256
+    for field in ("f4", "f5", "f6"):
+        assert row.HasField(field) == (timestamps is not None)
+    if timestamps is not None:
+        assert (row.f4, row.f5, row.f6) == (0, timestamps, 2**44 + 19)
+    assert type(snapshot).FromString(sync.SerializeToString()) == snapshot

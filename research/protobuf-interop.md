@@ -134,3 +134,26 @@ uv run --project prototype --locked pytest \
   prototype/tests/game/test_talismans.py prototype/tests/game/test_global_game.py \
   -k 'native_league_tables_and_weekly_history or activate_once_and_sort_only_surplus or gather_and_cook_use_vigor or life_skill_rank_unlocks_cooking or limit_shop_uses_its_catalogue or private_chat_block_persists'
 ```
+
+## Какие значения проверяли по наблюдениям в Global
+
+Для заданий и торговли использовали записи Global AppGallery 17990 / ASTC 3715. Сортировку наблюдали в Global 1.799.0.3718 на Windows. Когда в журнале записаны значения полей или изменение на экране, проверяем именно их. Такие наблюдения не дают исходных байтов кадра.
+
+| Сценарий | Наблюдение в Global | Что повторяет локальный тест |
+|---|---|---|
+| Возврат к персонажам | [Список 10003](network.md#сессия-и-персонажи-в-global-17990) индексирует поля 21 и 22 по номеру роли. При отсутствии этих вложений клиент завершал обработку с ошибкой. | После перезапуска на двух ролях проверяем порядок ID, два разных облика и две отдельные пустые записи костюмов. При переключении остаются свои координаты и прогресс. |
+| Задание 321 | [Четыре зачёта на Conquest](quest-runtime.md#trying-your-hand-i-321-в-исходном-global) перед сдачей дали четыре 11525 и один 11827. На экране видны 73 опыта и 117 серебра. | [Бой по TCP](../prototype/tests/game/test_mission_counter.py) воспроизводит поля `{321, 0, 0, 1…4}` и `{321, 0, 2}` без предмета на земле. Награду проверяем по 12432 и 11468. Повторный 12895 в нашей игре даёт отказ. |
+| Лавка NPC | [Торговля на Conquest](ui-acceptance.md#обычная-торговля-и-выкуп-на-исходном-conquest) зафиксировала покупку 96568 и двух 6600, продажу всей стопки и её выкуп по тому же GUID. | Один маршрут проходит остатки 356 → 306 → 286 → 288 до повторного входа. Отдельно проверяем выкуп, вытеснение первой из девяти продаж и очистку истории после выхода. |
+| Сортировка | [Две последовательные сортировки](inventory-stack-actions.md#повторная-сортировка-в-исходном-conquest) сохранили 38 занятых ячеек. После первой сортировки проверенные стопки остались на тех же местах. | Сравниваем содержимое стопок, повтор сортировки и состояние после перезапуска. |
+
+[Дополнительные поля снимков](../prototype/tests/protocol/test_projection_semantics.py) проверяем синтетически. По [описанию задания](quest-runtime.md#схема-protobuf-global-appgallery-17990) сериализатор Global пишет теги 4–6 в записи 11306 даже для нулей. Для [предмета 10408](inventory.md#схема-protobuf-обновления-слота) это касается времени создания во вложенном поле 3.5. В обоих описаниях Protobuf проверили разницу между отсутствием и явным нулём, а также сохранение времени больше 32 бит. На основании этих проб обязательность полей в схеме не меняем.
+
+Повтор из корня репозитория
+
+```sh
+uv run --project prototype --locked pytest -q \
+  prototype/tests/protocol/test_projection_semantics.py \
+  prototype/tests/game/test_mission_counter.py \
+  prototype/tests/game/test_global_game.py \
+  -k 'test_optional_snapshot_metadata or test_four_credits or create_walk_and_reconnect_after_server_restart or role_switch_restores_each or blade_soul_starter_journey or shop_catalogs_and_buyback or shop_buyback_sends_a_full or bag_sort_compacts_whole'
+```

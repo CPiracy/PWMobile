@@ -7,6 +7,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from threading import RLock
+from time import monotonic
 
 import pyotp
 
@@ -233,6 +234,8 @@ class SignIns:
                     now + self.policy.refresh_seconds,
                     now,
                 )
+            if decision is not None:
+                self._active(decision.device, decision.account, renew=decision.accepted)
             if decision is None or not decision.accepted:
                 return 401, {"error": "invalid_refresh"}
             return 200, {"access_token": access, "refresh_token": refresh, "expires_in": self.policy.access_seconds}
@@ -246,5 +249,70 @@ class SignIns:
         Returns:
             True after durable revocation, False when the caller is unknown.
         """
-        with self.lock, self.world.transaction(write=True) as db:
-            return devices.revoke(db, _digest(token), int(self.world.clock())) is not None
+        with self.lock:
+            with self.world.transaction(write=True) as db:
+                revoked = devices.revoke(db, _digest(token), int(self.world.clock()))
+            if revoked is None:
+                return False
+            self._active(*revoked, renew=False)
+            return True
+
+    def _active(self, device, account_id, *, renew):
+        """Apply a committed change only to the socket owned by this device.
+
+        Args:
+            device: Internal sign-in ID, never the API bearer.
+            account_id: Verified owner.
+            renew: Extend the active play interval, otherwise disconnect it.
+        """
+        account = self.world.account_for_session(account_id)
+        if account is not None:
+            with account.lock:
+                if account.token == device:
+                    if renew:
+                        account.deadline = monotonic() + self.policy.access_seconds
+                    else:
+                        self.world.select_online_role(account, None)
+                        account.clear_session()
+
+    def ticket(self, token):
+        """Issue a one-use game ticket without changing the active connection.
+
+        Args:
+            token: Bearer from the HTTPS request.
+
+        Returns:
+            Status and a short ticket or an authorization or availability error.
+        """
+        with self.lock:
+            now = int(self.world.clock())
+            with self.world.transaction() as db:
+                identity = devices.identify(db, _digest(token), now)
+            if identity is None:
+                return 401, {"error": "session_required"}
+            if self.world.game is None:
+                return 503, {"error": "game_unavailable"}
+            account = self.world.local_account(identity.account)
+            return 201, self.world.game.issue_ticket(account, identity=identity)
+
+    def admit(self, account, device):
+        """Recheck the sign-in under the account lock before handing over a game.
+
+        The reader never takes the grant lock. A concurrent logout commits first
+        and can then acquire the account lock to close only its own connection.
+
+        Args:
+            account: Locked local game account.
+            device: Internal sign-in recorded at issuance of this one-use ticket.
+
+        Returns:
+            Whether the device still holds a valid grant for this game.
+        """
+        with self.world.transaction() as db:
+            remaining = devices.remaining(db, device, account.id, int(self.world.clock()))
+        if remaining <= 0:
+            return False
+        self.world.select_online_role(account, None)
+        account.token = device
+        account.deadline = monotonic() + remaining
+        return True

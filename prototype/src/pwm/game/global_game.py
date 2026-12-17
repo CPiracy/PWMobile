@@ -14959,18 +14959,40 @@ class GlobalGameServer(ThreadingTCPServer):
         active_token = account.token
         return bool(active_token and monotonic() < account.deadline and secrets.compare_digest(active_token, token))
 
-    def issue_ticket(self, account):
+    def issue_ticket(self, account, *, identity=None):
+        """Reserve one short-lived game admission per device or diagnostic login.
+
+        Args:
+            account: Verified owner of the requested admission.
+            identity: Optional client identity carrying the grant expiry in Unix seconds.
+
+        Returns:
+            An opaque one-use ticket and its remaining lifetime.
+        """
         now = monotonic()
         ticket = secrets.token_hex(16)
-        deadline = min(account.deadline, now + TICKET_SECONDS)
+        token = account.token if identity is None else identity.device
+        expires = account.deadline if identity is None else now + (identity.expires - int(self.world.clock()))
+        deadline = min(expires, now + TICKET_SECONDS)
         with self.tickets_lock:
             self.tickets = {
-                key: value for key, value in self.tickets.items() if value[0] is not account and value[2] > now
+                key: value
+                for key, value in self.tickets.items()
+                if value[2] > now and (value[0] is not account or (identity is not None and value[1] != token))
             }
-            self.tickets[ticket.encode("ascii")] = (account, account.token, deadline)
+            self.tickets[ticket.encode("ascii")] = (account, token, deadline)
         return {"ticket": ticket, "expires_in": max(0, int(deadline - now))}
 
     def redeem_ticket(self, ticket, connection):
+        """Replace an existing game connection only after a valid ticket is consumed.
+
+        Args:
+            ticket: Opaque local ticket decoded from the login message.
+            connection: Incoming game socket.
+
+        Returns:
+            The account and its in-process identity, or None after rejection.
+        """
         if not isinstance(ticket, bytes) or len(ticket) != 32:
             return None
         with self.tickets_lock:
@@ -14979,7 +15001,12 @@ class GlobalGameServer(ThreadingTCPServer):
             return None
         account, token, deadline = entry
         with account.lock:
-            if monotonic() >= deadline or not self.session_valid(account, token):
+            if monotonic() >= deadline:
+                return None
+            if self.world.sign_ins is not None:
+                if not self.world.sign_ins.admit(account, token):
+                    return None
+            elif not self.session_valid(account, token):
                 return None
             previous = account.game_socket
             account.game_socket = connection

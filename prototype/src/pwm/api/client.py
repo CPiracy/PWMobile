@@ -55,6 +55,20 @@ class ClientHandler(WorldHandler):
 
     def do_POST(self):
         """Use a fixed request schema per operation without falling back to legacy login."""
+        if self.path == "/session/ticket":
+            if (
+                "Content-Length" in self.headers and self.declared_body_size() != 0
+            ) or "Transfer-Encoding" in self.headers:
+                self.discard_denied_body()
+                self.reply(400, {"error": "invalid_request"})
+                return
+            try:
+                status, data = self.server.sign_ins.ticket(self.bearer())
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(status, data)
+            return
         routes = {
             "/session": self.server.sign_ins.begin,
             "/session/totp": self.server.sign_ins.verify,

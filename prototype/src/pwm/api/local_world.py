@@ -1853,6 +1853,7 @@ class LocalWorldServer(ThreadingHTTPServer):
 
     daemon_threads = False
     handler = WorldHandler
+    sign_ins = None
 
     def __init__(
         self,
@@ -1976,6 +1977,17 @@ class LocalWorldServer(ThreadingHTTPServer):
         salt, expected = credentials
         if not secrets.compare_digest(password_hash(password, salt), expected):
             return None
+        return self.local_account(account_id)
+
+    def local_account(self, account_id):
+        """Load a verified owner's in-process game state after login or renewal.
+
+        Args:
+            account_id: Owner established by the password or device layer.
+
+        Returns:
+            Shared online state for this account.
+        """
         with self.accounts_lock:
             account = self.accounts.get(account_id)
             if account is None:

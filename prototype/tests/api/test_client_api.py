@@ -5,7 +5,7 @@ import json
 import shutil
 import ssl
 import subprocess
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.client import HTTPSConnection
 from threading import Thread
 
@@ -351,3 +351,205 @@ def test_bad_factor_never_silently_disables_totp(tls, database, factor):
     """
     with pytest.raises(ValueError, match="factor"), serve(database, tls, factors={"lesson": factor}):
         pytest.fail("Missing or unusable second factor")
+
+
+@contextmanager
+def game_world(path, tls, **options):
+    """Attach the loopback gameplay listener to the client HTTPS server.
+
+    Args:
+        path: Test world's database.
+        tls: Test certificate and contexts.
+        **options: World time and session policy.
+
+    Yields:
+        Running web and game servers, HTTPS helper and TCP fixture.
+    """
+    import test_global_game as fixture
+
+    from pwm.game.global_game import GlobalGameServer, Scene
+
+    with (
+        serve(path, tls, **options) as (world, call),
+        GlobalGameServer(world, 0, Scene(11, fixture.SPAWN), send_mask=fixture.SERVER_MASK) as game,
+    ):
+        world.game = game
+        worker = Thread(target=game.serve_forever, kwargs={"poll_interval": 0.02})
+        worker.start()
+        try:
+            yield world, game, call, fixture.GlobalGameTest()
+        finally:
+            game.shutdown()
+            worker.join(5)
+            assert not worker.is_alive()
+
+
+def ticket(call, session):
+    """Request a ticket on this device without transferring the active socket.
+
+    Args:
+        call: Test HTTPS client.
+        session: Device grant returned by the lesson.
+
+    Returns:
+        One opaque local game ticket.
+    """
+    grant = call("POST", "/session/ticket", 201, token=session["access_token"])
+    assert set(grant) == {"ticket", "expires_in"} and 0 < grant["expires_in"] <= 120
+    return grant["ticket"]
+
+
+def test_two_devices_switch_only_on_accepted_tcp_login(tls, database):
+    """Hand the world from A to B and back without another sign-in.
+
+    Args:
+        tls: Disposable HTTPS fixture.
+        database: Test account database.
+    """
+    from pwm.protocol.global_wire import LOGIN_RESULT
+
+    with game_world(database, tls) as (world, game, call, case):
+        a = call("POST", "/session", 201, LOGIN)
+        call("POST", "/session/ticket", 401)
+        call("POST", "/session/ticket", 400, {}, token=a["access_token"])
+        call("POST", "/session/ticket", 401, token=a["refresh_token"])
+        first = ticket(call, a)
+        with case.connect(game, first) as left:
+            assert case.take(left, LOGIN_RESULT).get(1, 0) == 0
+            owner = world.account_for_session("lesson")
+            connection = owner.game_socket
+            b = call("POST", "/session", 201, LOGIN)
+            b2 = call("POST", "/session/refresh", 200, {"refresh_token": b["refresh_token"]})
+            second = ticket(call, b2)
+            waiting = ticket(call, a)
+            assert connection is not None and owner.game_socket is connection
+            with case.connect(game, first) as repeated:
+                assert case.take(repeated, LOGIN_RESULT)[1] == 1
+            assert owner.game_socket is connection
+            with case.connect(game, second) as right:
+                assert case.take(right, LOGIN_RESULT).get(1, 0) == 0
+                assert left.receive_before_disconnect() is None
+                second_socket = owner.game_socket
+                b3 = call("POST", "/session/refresh", 200, {"refresh_token": b2["refresh_token"]})
+                assert second_socket is not connection and owner.game_socket is second_socket
+                with case.connect(game, waiting) as back:
+                    assert case.take(back, LOGIN_RESULT).get(1, 0) == 0
+                    assert right.receive_before_disconnect() is None
+                    connection = owner.game_socket
+                    call("DELETE", "/session", 204, token=b3["access_token"])
+                    assert owner.game_socket is connection
+                    call("DELETE", "/session", 204, token=a["access_token"])
+                    assert back.receive_before_disconnect() is None
+                    assert owner.game_socket is None
+
+
+def test_revoked_ticket_and_expired_ticket_cannot_replace_the_player(tls, database):
+    """Check device attribution at TCP acceptance as well as HTTPS issuance.
+
+    Args:
+        tls: Disposable HTTPS fixture.
+        database: Test account database.
+    """
+    from pwm.protocol.global_wire import LOGIN_RESULT
+
+    with game_world(database, tls, now=lambda: 100, access_seconds=20) as (world, game, call, case):
+        a, b = [call("POST", "/session", 201, LOGIN) for _ in range(2)]
+        invalid = ticket(call, a)
+        call("DELETE", "/session", 204, token=a["access_token"])
+        expired = ticket(call, b)
+        world.clock = lambda: 115
+        c = call("POST", "/session", 201, LOGIN)
+        with case.connect(game, ticket(call, c)) as playing:
+            assert case.take(playing, LOGIN_RESULT).get(1, 0) == 0
+            account = world.account_for_session("lesson")
+            active = account.game_socket
+            world.clock = lambda: 120
+            for value in (invalid, expired, "f" * 32):
+                with case.connect(game, value) as rejected:
+                    assert case.take(rejected, LOGIN_RESULT)[1] == 1
+                assert account.game_socket is active
+            call("POST", "/session/ticket", 401, token=b["access_token"])
+
+
+def test_tcp_login_from_saved_device_after_restart(tls, database):
+    """Recreate the active account from a continuation after a clean restart.
+
+    Args:
+        tls: Disposable HTTPS fixture.
+        database: Test account database.
+    """
+    from pwm.protocol.global_wire import LOGIN_RESULT
+
+    with serve(database, tls, now=lambda: 59, factors=FACTOR) as (_, call):
+        login = call("POST", "/session", 202, LOGIN)
+        signed = call("POST", "/session/totp", 201, {"challenge_id": login["challenge_id"], "code": "287082"})
+    with game_world(database, tls, now=lambda: 59 + 2 * 86400, factors=FACTOR) as (_, game, call, case):
+        renewal = {"refresh_token": signed["refresh_token"]}
+        saved = call("POST", "/session/refresh", 200, renewal)
+        with case.connect(game, ticket(call, saved)) as player:
+            assert case.take(player, LOGIN_RESULT).get(1, 0) == 0
+            call("POST", "/session/refresh", 401, renewal)
+            assert player.receive_before_disconnect() is None
+
+
+def test_concurrent_device_admissions_leave_one_socket(tls, database):
+    """Race two legitimate local players and inspect the resulting live endpoint.
+
+    Args:
+        tls: Disposable HTTPS fixture.
+        database: Test account database.
+    """
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    with game_world(database, tls) as (world, game, call, _), ExitStack() as stack:
+        sessions = [call("POST", "/session", 201, LOGIN) for _ in range(2)]
+        previous = ticket(call, sessions[0])
+        tickets = [ticket(call, entry) for entry in sessions]
+        pairs = [tuple(stack.enter_context(sock) for sock in socket.socketpair()) for _ in sessions]
+        assert game.redeem_ticket(previous.encode(), pairs[0][0]) is None
+        barrier = Barrier(2, timeout=5)
+
+        def enter(index):
+            """Redeem one independently issued ticket while the other request is ready.
+
+            Args:
+                index: Device position in the fixture.
+
+            Returns:
+                The accepted account and grant ID.
+            """
+            barrier.wait()
+            return game.redeem_ticket(tickets[index].encode(), pairs[index][0])
+
+        with ThreadPoolExecutor(2) as workers:
+            outcomes = list(workers.map(enter, range(2)))
+        assert all(outcomes)
+        owner = world.account_for_session("lesson")
+        assert all(result[0] is owner for result in outcomes)
+        winner = next(i for i, connection in enumerate(pairs) if connection[0] is owner.game_socket)
+        loser = 1 - winner
+        assert owner.token == outcomes[winner][1] and owner.token != outcomes[loser][1]
+        for _, peer in pairs:
+            peer.settimeout(3)
+        assert pairs[loser][1].recv(1) == b""
+        call("DELETE", "/session", 204, token=sessions[loser]["access_token"])
+        owner.game_socket.sendall(b"x")
+        assert pairs[winner][1].recv(1) == b"x"
+        call("DELETE", "/session", 204, token=sessions[winner]["access_token"])
+        assert pairs[winner][1].recv(1) == b""
+
+
+def test_unavailable_game_does_not_clear_saved_login(tls, database):
+    """Allow a device to continue signing in if no game port was selected.
+
+    Args:
+        tls: Disposable HTTPS fixture.
+        database: Test account database.
+    """
+    with serve(database, tls) as (_, call):
+        saved = call("POST", "/session", 201, LOGIN)
+        reply = call("POST", "/session/ticket", 503, token=saved["access_token"])
+        assert reply == {"error": "game_unavailable"}
+        call("POST", "/session/refresh", 200, {"refresh_token": saved["refresh_token"]})

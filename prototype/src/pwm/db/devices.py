@@ -224,3 +224,19 @@ def requires_factors(db):
     return (
         table_exists(db, SecondFactor.__tablename__) and db.scalar(select(SecondFactor.account_id).limit(1)) is not None
     )
+
+
+def remaining(db, device, account, now):
+    """Check a ticket's device binding against durable state at game admission.
+
+    Args:
+        db: World read transaction.
+        device: Sign-in that received the ticket.
+        account: Account that must own the sign-in.
+        now: Current Unix time in seconds.
+
+    Returns:
+        Remaining access seconds or zero when absent, revoked or expired.
+    """
+    deadline = db.scalar(select(Device.access_until).where(Device.id == device, Device.account_id == account))
+    return max(0, deadline - now) if deadline is not None else 0

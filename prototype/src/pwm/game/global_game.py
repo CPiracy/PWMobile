@@ -13163,34 +13163,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.flight_activations:
                 run_ddl(database, FLIGHT_WARDROBE_SCHEMA)
             if self.has_practice_tames:
-                database.execute(PRACTICE_TAME_SCHEMA)
-                columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
-                if "hunger" not in columns:
-                    database.execute("""
-                        ALTER TABLE global_practice_tames ADD COLUMN
-                        hunger INTEGER NOT NULL DEFAULT 0 CHECK (hunger BETWEEN 0 AND 2147483647)
-                    """)
-                if "battle_selected" not in columns:
-                    database.execute("""
-                        ALTER TABLE global_practice_tames ADD COLUMN
-                        battle_selected INTEGER NOT NULL DEFAULT 0 CHECK (battle_selected IN (0, 1))
-                    """)
-                if "skill_id" not in columns:
-                    database.execute("ALTER TABLE global_practice_tames ADD COLUMN skill_id TEXT")
-                if "skill_slot" not in columns:
-                    database.execute("ALTER TABLE global_practice_tames ADD COLUMN skill_slot TEXT")
-                if "pet_guid" not in columns:
-                    database.execute("SAVEPOINT migrate_tames")
-                    database.execute("ALTER TABLE global_practice_tames RENAME TO single_tames")
-                    database.execute(PRACTICE_TAME_SCHEMA)
-                    database.execute("""
-                        INSERT INTO global_practice_tames
-                            (character_id, data_id, name, hunger, battle_selected, skill_id, skill_slot, pet_guid)
-                        SELECT character_id, data_id, name, hunger, battle_selected, skill_id, skill_slot, character_id
-                        FROM single_tames
-                    """)
-                    database.execute("DROP TABLE single_tames")
-                    database.execute("RELEASE migrate_tames")
+                tame_store.initialize(database)
             self.has_flight_table = table_exists(database, flight_store.Flight.__tablename__)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)

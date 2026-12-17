@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.db import tames
-from pwm.db.accounts import Character
+from pwm.db.accounts import Accounts, Character
 from pwm.db.roles import ROLE_SCHEMA, STATS_SCHEMA, Role
 
 
@@ -40,3 +40,28 @@ def test_pet_identity_and_selection_follow_the_callers_transaction(tmp_path):
             database.rollback()
             (first,) = tames.roster(database, "alex", 1)
             assert first["pet_guid"] == 1 and first["battle_selected"] == 1
+
+
+def test_migrate_one_pet_without_losing_hunger_or_equipped_skills(tmp_path):
+    """The first roster keeps the role GUID and remains stable through the next startup."""
+    engine = Accounts(tmp_path / "legacy.db").engine
+    with Session(engine) as db, db.begin():
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES(98)")
+        connection.exec_driver_sql(
+            "CREATE TABLE global_practice_tames("
+            "character_id INTEGER PRIMARY KEY, data_id, name, hunger, skill_id, skill_slot)"
+        )
+        connection.exec_driver_sql("INSERT INTO global_practice_tames VALUES(98,73,'Vale',7,'wind','active')")
+        tames.initialize(db)
+        tames.initialize(db)
+    with Session(engine) as db:
+        row = (
+            db.connection()
+            .exec_driver_sql(
+                "SELECT name, hunger, battle_selected, skill_id, skill_slot, pet_guid FROM global_practice_tames"
+            )
+            .one()
+        )
+        assert row == ("Vale", 7, 0, "wind", "active", 98)

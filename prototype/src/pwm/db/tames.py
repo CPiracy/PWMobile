@@ -8,8 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
 from pwm.db.inventory import BagStack
-from pwm.db.query import change_one, create_table, execute, named, table_exists
+from pwm.db.query import change_one, create_table, execute, named, run_ddl, table_columns, table_exists
 from pwm.db.roles import Role, Stats
+from pwm.db.transaction import savepoint
 
 
 class Tame(Base):
@@ -28,6 +29,50 @@ class Tame(Base):
 
 
 SCHEMA = create_table(Tame)
+
+
+def initialize(database):
+    """Preserve the original role-based identity while upgrading single-companion saves.
+
+    Args:
+        database: Current write session or connection holding the startup transaction.
+    """
+    run_ddl(database, SCHEMA)
+    columns = table_columns(database, Tame.__tablename__)
+    if "hunger" not in columns:
+        run_ddl(
+            database,
+            """
+            ALTER TABLE global_practice_tames ADD COLUMN
+            hunger INTEGER NOT NULL DEFAULT 0 CHECK (hunger BETWEEN 0 AND 2147483647)
+        """,
+        )
+    if "battle_selected" not in columns:
+        run_ddl(
+            database,
+            """
+            ALTER TABLE global_practice_tames ADD COLUMN
+            battle_selected INTEGER NOT NULL DEFAULT 0 CHECK (battle_selected IN (0, 1))
+        """,
+        )
+    if "skill_id" not in columns:
+        run_ddl(database, "ALTER TABLE global_practice_tames ADD COLUMN skill_id TEXT")
+    if "skill_slot" not in columns:
+        run_ddl(database, "ALTER TABLE global_practice_tames ADD COLUMN skill_slot TEXT")
+    if "pet_guid" not in columns:
+        with savepoint(database):
+            run_ddl(database, "ALTER TABLE global_practice_tames RENAME TO single_tames")
+            run_ddl(database, SCHEMA)
+            run_ddl(
+                database,
+                """
+                INSERT INTO global_practice_tames
+                    (character_id, data_id, name, hunger, battle_selected, skill_id, skill_slot, pet_guid)
+                SELECT character_id, data_id, name, hunger, battle_selected, skill_id, skill_slot, character_id
+                FROM single_tames
+            """,
+            )
+            run_ddl(database, "DROP TABLE single_tames")
 
 
 def roster(database, account_id, role_id):
@@ -105,8 +150,7 @@ def teach(database, role, pet, skill, slot):
 
 def skill_view(database, role, data_id):
     """Allow reading older pets before the GUID and battle selection migration."""
-    info = func.pragma_table_info(Tame.__tablename__).table_valued("name")
-    columns = {row[0] for row in execute(database, select(info.c.name))}
+    columns = table_columns(database, Tame.__tablename__)
     if not {"skill_id", "skill_slot"} <= columns:
         return None
     query = select(Tame.data_id, Tame.name, Tame.skill_id, Tame.skill_slot).where(Tame.character_id == role)

@@ -316,6 +316,11 @@ Keep the original objects for retained rows. Make a separate object for
 each new draw, even when two draws use the same item. The editor keeps
 each retained row's trailing comment and leaves new rows unlabelled.
 
+When you reorder scene paths or mission IDs, their trailing comments move
+with them. Equal references keep their original relative order. Labels for
+coordinates and minimum or maximum values stay in place. Save a reorder
+before editing an ID so the editor can still identify each source row.
+
 Keep the guaranteed chest and add five independent chances for a crystal.
 
 ```python

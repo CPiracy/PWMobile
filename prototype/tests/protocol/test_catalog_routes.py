@@ -5,7 +5,7 @@ from collections import Counter
 import pytest
 from google.protobuf import message_factory
 from protocol.audit_boundaries import encode_varint
-from protocol.audit_routes import inventory, summary, validate_observations
+from protocol.audit_routes import inventory, observed_field_index, summary, validate_observations
 
 from pwm.protocol.catalog import COMMANDS, command_type, request, response
 
@@ -122,3 +122,53 @@ def test_guild_exercise_remains_outside_regular_game_replies():
     ):
         with pytest.raises(ValueError):
             validate_observations(rows, report | {"observations": counts}, guild_fixture=True)
+
+
+def test_field_index_keeps_sources_but_counts_shared_item_fields_once():
+    """Combine paths of the same item type from multiple slots and different responses."""
+    report = {
+        "field_paths": {
+            "GC:10253": [[18, 1], [1], [1, 1], [18]],
+            "GC:10408": [[3], [3, 1], [3, 5]],
+            "CG:10004": [[1]],
+        },
+        "observations": {
+            "GC:10253": {"field_order": 2},
+            "GC:10408": {"exact": 5},
+            "CG:10004": {"exact": 1, "decode_error": 1},
+        },
+    }
+    assert observed_field_index(report) == {
+        "CG_10004.1": [10004],
+        "GC_10253.1": [10253],
+        "GC_10253.18": [10253],
+        "GC_10408.3": [10408],
+        "Aux_234.1": [10253, 10408],
+        "Aux_234.5": [10408],
+    }
+
+
+@pytest.mark.parametrize(
+    "key,paths,verdict",
+    [
+        ("CG:10002", [[1]], "exact"),
+        ("CG:10408", [[1]], "exact"),
+        ("GC:10408", [[3]], "unknown_fields"),
+        ("GC:10408", [[3, 1]], "exact"),
+        ("GC:10408", [[1], [1, 2]], "exact"),
+        ("GC:10408", [[3], [3, 99000]], "exact"),
+        ("GC:10408", [[True]], "exact"),
+        ("GC:10408", [[]], "exact"),
+        ("GC:10408", [[3], [3]], "exact"),
+    ],
+)
+def test_field_index_refuses_untrusted_evidence(key, paths, verdict):
+    """Reject paths that the observer cannot emit for a stable, eligible message.
+
+    Args:
+        key: Direction and number to check.
+        paths: Candidate tag sequences.
+        verdict: Recorded wire outcome.
+    """
+    with pytest.raises(ValueError):
+        observed_field_index({"field_paths": {key: paths}, "observations": {key: {verdict: 1}}})

@@ -4,7 +4,7 @@ import argparse
 import inspect
 import json
 import textwrap
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from command_coverage import dispatch_sites, literal_response_checks, literal_sends
@@ -99,6 +99,45 @@ def validate_observations(rows, report, *, guild_fixture=False):
     return totals
 
 
+def observed_field_index(report):
+    """Trace each observed declaration to its distinct top-level messages.
+
+    Args:
+        report: Local TCP observations with the numeric paths from --global-fields.
+
+    Returns:
+        Mapping from type and field number to sorted originating message numbers.
+
+    Raises:
+        ValueError: A path or message is inconsistent with a stable numeric observation.
+    """
+    sources = defaultdict(set)
+    if not report.get("field_paths"):
+        raise ValueError("Collect paths with --global-fields")
+    for key, paths in report["field_paths"].items():
+        direction, raw = key.split(":")
+        number = int(raw)
+        root = COMMANDS.get(number)
+        counts = report["observations"].get(key, {})
+        if number == 10002 or not root or root.name != f"{direction}_{raw}":
+            raise ValueError("Ineligible field source")
+        if not any(counts.get(code, 0) > 0 for code in ("exact", "field_order")):
+            raise ValueError("No stable observation")
+        if not paths or any(not isinstance(path, list) or not path for path in paths):
+            raise ValueError("Missing tag path")
+        parents = {(): root}
+        for path in sorted(paths, key=len):
+            if any(type(tag) is not int for tag in path):
+                raise ValueError("Expected numeric tags")
+            parent = parents.get(tuple(path[:-1]))
+            field = parent.fields_by_number.get(path[-1]) if parent else None
+            if field is None or tuple(path) in parents:
+                raise ValueError(f"Unknown, incomplete or duplicate field path for {key}")
+            parents[tuple(path)] = field.message_type
+            sources[f"{parent.name}.{field.number}"].add(number)
+    return {field: sorted(codes) for field, codes in sorted(sources.items())}
+
+
 def summary(rows):
     """Count overlapping evidence sets separately for each direction."""
     totals = {}
@@ -141,7 +180,10 @@ if __name__ == "__main__":
         "--observations", type=Path, help="Require a complete --global-outbound audit with --global-report-order"
     )
     parser.add_argument("--guild-fixture", action="store_true", help="Require additional guild exercise responses")
+    parser.add_argument("--field-index", type=Path, help="Map each observed numeric field to the commands carrying it")
     options = parser.parse_args()
+    if options.field_index and not options.observations:
+        parser.error("--field-index requires --observations")
     if options.guild_fixture and not options.observations:
         parser.error("--guild-fixture requires --observations")
     indirect = {}
@@ -149,8 +191,6 @@ if __name__ == "__main__":
     output = options.output
     if options.indirect:
         options.indirect.write_text(json.dumps(indirect, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if output:
-        output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     totals = summary(data)
     if options.observations:
         report = json.loads(options.observations.read_text(encoding="utf-8"))
@@ -158,4 +198,10 @@ if __name__ == "__main__":
         if "request_variations" in report:
             reviewed = json.loads(Path(__file__).with_name("inbound_review.json").read_text(encoding="utf-8"))
             totals["CG"]["observed"] = validate_requests(data, report, reviewed)
+        if options.field_index:
+            index = observed_field_index(report)
+            totals["observed_fields"] = len(index)
+            options.field_index.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    if output:
+        output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(totals, indent=2))

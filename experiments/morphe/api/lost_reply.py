@@ -7,10 +7,10 @@ from pathlib import Path
 from threading import Lock
 
 from launcher import Launcher
-from serve import ClientHandler, run
+from serve import LessonHandler, run
 
 
-class LostReplyHandler(ClientHandler):
+class LostReplyHandler(LessonHandler):
     """Report only fixed operations and omit exactly one committed refresh body."""
 
     lock = Lock()
@@ -36,16 +36,6 @@ class LostReplyHandler(ClientHandler):
                     print("DROPPED body", flush=True)
                     return
         super().reply(status, value)
-
-    def log_request(self, code="-", size="-"):
-        """Record the time and status of a known operation without parameters or headers.
-
-        Args:
-            code: HTTP status of this response.
-            size: Ignored standard handler argument.
-        """
-        if self.path in {"/server", "/session", "/session/ticket", "/session/refresh"}:
-            print("REPLY", time.time_ns(), self.path, int(code), flush=True)
 
 
 def exercise(first, second):

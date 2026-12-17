@@ -7,12 +7,26 @@ import ssl
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
-from time import monotonic
+from time import monotonic, time_ns
 
 from pwm.api.client import ClientHandler, ClientWorldServer
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.models import Settings
 from pwm.game.global_game import GlobalGameServer, Scene
+
+
+class LessonHandler(ClientHandler):
+    """Emit the time and status of known operations in the disposable exercise."""
+
+    def log_request(self, code="-", size="-"):
+        """Report fixed paths only, excluding request parameters and response data.
+
+        Args:
+            code: HTTP status of the response.
+            size: Ignored standard handler argument.
+        """
+        if self.path in {"/server", "/session", "/session/ticket", "/session/refresh", "/session/totp"}:
+            print("REPLY", time_ns(), self.path, int(code), flush=True)
 
 
 def seed_roles(game):
@@ -44,7 +58,7 @@ def install_pair_clock(world):
         """Return the first or second synthetic timestamp after a real 30-second delay."""
         return 60 if next_step is not None and monotonic() >= next_step else 30
 
-    class PairHandler(ClientHandler):
+    class PairHandler(LessonHandler):
         """Start the delay only when the first second-factor confirmation commits."""
 
         def reply(self, status, value):
@@ -63,7 +77,7 @@ def install_pair_clock(world):
     world.clock = now
 
 
-def run(folder, mode, *, roster=False, expire=None, handler=ClientHandler):
+def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler):
     """Offer the exercise routes to a local Android test instance.
 
     Both TOTP modes use a synthetic application clock. The test seed is the
@@ -102,22 +116,6 @@ def run(folder, mode, *, roster=False, expire=None, handler=ClientHandler):
                 world.clock = lambda: 59
             elif mode == "totp-pair":
                 install_pair_clock(world)
-            if expire:
-
-                class ExpiryHandler(world.RequestHandlerClass):
-                    """Show status codes for known operations only, without any request payload."""
-
-                    def log_request(self, code="-", size="-"):
-                        """Report a fixed route and result for the short-lifetime lesson.
-
-                        Args:
-                            code: Response status.
-                            size: Ignored standard handler argument.
-                        """
-                        if self.path in {"/session", "/session/totp", "/session/refresh", "/session/ticket"}:
-                            print(self.path, int(code), flush=True)
-
-                world.RequestHandlerClass = ExpiryHandler
             with GlobalGameServer(
                 world, 19546, Scene(11, (206.42, 323.463, 201.0)), send_mask=b"local-lesson-only"
             ) as game:

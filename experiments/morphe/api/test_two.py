@@ -40,3 +40,21 @@ class TransferTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "second sample"):
                 two.exercise(a, b, paired_codes=True)
         b.exercise.assert_not_called()
+
+    def test_ticket_replies_must_belong_to_distinct_clicks(self):
+        """Detect hidden automatic admission even when the ticket total is unchanged."""
+        clicks = [(100, 160), (250, 300)]
+        valid = ["REPLY 150 /session/ticket 201", "REPLY 275 /session/ticket 201"]
+        two.verify_tickets(["READY plain", "REPLY 85 /session/refresh 200", *valid], clicks)
+        for replies in (
+            [],
+            valid[:1],
+            [*valid, "REPLY 285 /session/ticket 201"],
+            ["REPLY 90 /session/ticket 201", valid[1]],
+            [valid[0], "REPLY 151 /session/ticket 201"],
+            [valid[0], "REPLY 265 /session/ticket 401"],
+            [valid[0], "REPLY 265 /session/ticket"],
+            [valid[0], "REPLY 315 /session/ticket 201"],
+        ):
+            with self.subTest(replies=replies), self.assertRaises(RuntimeError):
+                two.verify_tickets(replies, clicks)

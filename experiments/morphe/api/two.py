@@ -3,8 +3,34 @@
 import argparse
 import time
 from contextlib import ExitStack
+from pathlib import Path
 
 from launcher import Launcher
+
+
+def verify_tickets(lines, clicks):
+    """Match exactly one successful ticket to each observed Play action.
+
+    Args:
+        lines: Fresh lesson server output from the same host as the driver.
+        clicks: Pairs of host timestamps from the tap and the visible game response.
+
+    Raises:
+        RuntimeError: A ticket reply was missing, unexpected or outside its action.
+    """
+    tickets = []
+    for line in lines:
+        parts = line.split()
+        if parts[:1] != ["REPLY"] or parts[2:3] != ["/session/ticket"]:
+            continue
+        if len(parts) != 4 or parts[3] != "201" or not parts[1].isdecimal():
+            raise RuntimeError("Expected a complete 201 ticket reply")
+        tickets.append(int(parts[1]))
+    if not clicks or len(tickets) != len(clicks):
+        raise RuntimeError(f"Expected {len(clicks)} ticket replies, received {len(tickets)}")
+    for number, (stamp, (start, end)) in enumerate(zip(tickets, clicks, strict=True), 1):
+        if not start <= stamp <= end:
+            raise RuntimeError(f"Ticket reply outside Play action {number}")
 
 
 def exercise(first, second, *, paired_codes=False):
@@ -15,9 +41,14 @@ def exercise(first, second, *, paired_codes=False):
         second: Verified launcher for the second isolated emulator.
         paired_codes: Confirm sign-in on distinct sample steps and sign out A first.
 
+    Returns:
+        Host timestamps bounding each requested game admission.
+
     Raises:
         RuntimeError: The expected state was missing or Play was offered twice.
     """
+
+    clicks = []
 
     def play(device, seat):
         """Press the sole visible Play control and require game admission.
@@ -26,10 +57,13 @@ def exercise(first, second, *, paired_codes=False):
             device: Launcher of the requesting emulator.
             seat: Synthetic seat name for the host checkpoint.
         """
-        print("CHECK play", seat, time.time_ns(), flush=True)
+        start = time.time_ns()
+        print("CHECK play", seat, start, flush=True)
         device.find("play", tap=True)
         device.find("ready")
-        print("CHECK ready", seat, time.time_ns(), flush=True)
+        end = time.time_ns()
+        clicks.append((start, end))
+        print("CHECK ready", seat, end, flush=True)
 
     def recover(displaced, current, seat):
         """Restart the displaced process and verify the other device retains play.
@@ -89,18 +123,25 @@ def exercise(first, second, *, paired_codes=False):
         device.launch()
         device.find("connect")
     print("PASS both signed out", flush=True)
+    return clicks
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--totp-pair", action="store_true", help="use consecutive public example steps")
+    parser.add_argument("--replies", type=Path, help="check the fresh lesson log for one ticket per Play action")
     args = parser.parse_args()
+    if args.replies and not args.replies.is_file():
+        parser.error("--replies must point to a fresh lesson log")
     base = [args.adb, "-P", "5193", "-s"]
     a = Launcher([*base, "emulator-5756"], "PwmApi278A")
     b = Launcher([*base, "emulator-5758"], "PwmApi278B")
     with ExitStack() as cleanup:
         cleanup.callback(a.route, False)
         cleanup.callback(b.route, False)
-        exercise(a, b, paired_codes=args.totp_pair)
+        clicks = exercise(a, b, paired_codes=args.totp_pair)
+    if args.replies:
+        verify_tickets(args.replies.read_text(encoding="utf-8").splitlines(), clicks)
+        print(f"PASS {len(clicks)} tickets for {len(clicks)} Play actions")
     print("PASS two launchers")

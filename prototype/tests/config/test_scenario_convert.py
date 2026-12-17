@@ -62,8 +62,20 @@ def test_inline_quest_and_scene_paths(tmp_path):
     scene = {"class_id": 11, "spawn": [1, 2, 3]}
     extra = {"class_id": 12, "spawn": [1, 2, 3], "ground_poles": "terrain.bin"}
     quests = [
-        {"mission_id": 21, "npc": None, "prerequisite_id": None},
-        {"mission_id": 22, "npc": {"id": 29}},
+        {
+            "mission_id": 21,
+            "scene_class": 11,
+            "npc": None,
+            "prerequisite_id": None,
+            "turn_in_npc": {"data_id": 29, "position": [1, 2, 3], "radius": 4},
+            "action": {"complete_on_accept": True},
+        },
+        {
+            "mission_id": 22,
+            "scene_class": 11,
+            "npc": {"data_id": 29, "position": [1, 2, 3], "radius": 4},
+            "action": {"complete_on_accept": True},
+        },
     ]
     args = ["--state", str(source / "lab.db"), "--game-port", "0", "--game-send-mask-file", str(source / "mask.bin")]
     for name, value in (("scene", scene), ("extra-scene", extra), ("quest", quests)):

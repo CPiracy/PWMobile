@@ -19,6 +19,7 @@ from pwm.config.progress import (
     TournamentLottery,
     VoucherCode,
 )
+from pwm.config.quests import Quest
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 SceneId = Annotated[int, Field(gt=0, lt=2**31)]
@@ -158,7 +159,7 @@ class Profiles(Model):
     title_luck_bonuses: dict[IdKey, Id] | Name | None = None
     practice: Practice | Name | None = None
     cultivation: Cultivation | Name | None = None
-    quest: Record | list[Record] | Name | None = None
+    quest: Quest | list[Quest] | Name | None = None
     combat: Record | Name | None = None
     bag: Record | Name | None = None
     item_combine: skills.ItemCombine | Name | None = None

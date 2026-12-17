@@ -20,9 +20,11 @@ def test_inline_profile_edits(tmp_path):
         "[scenario.profiles.title_luck_bonuses]\n"
         "71001 = 10 # rank\n"
         "[[scenario.profiles.quest]]\n"
-        "id = 111 # first\n"
+        "scene_class=11\nnpc={data_id=29,position=[1,2,3],radius=4}\naction={complete_on_accept=true}\n"
+        "mission_id = 111 # first\n"
         "[[scenario.profiles.quest]]\n"
-        "id = 112 # second",
+        "scene_class=11\nnpc={data_id=29,position=[1,2,3],radius=4}\naction={complete_on_accept=true}\n"
+        "mission_id = 112 # second",
         encoding="utf-8",
     )
     files = ConfigFiles.load([rules, scene])
@@ -36,7 +38,7 @@ def test_inline_profile_edits(tmp_path):
     assert rules.read_bytes() == original[1]
     assert scene.read_bytes() == original[0].replace(b"[0, 0, 0]", b"[0, 4, 0]")
     profiles.title_luck_bonuses["71001"] = 20
-    profiles.quest[0]["id"] = 113
+    profiles.quest[0].mission_id = 113
     profiles.quest.reverse()
     files.save()
     updated = rules.read_text(encoding="utf-8")

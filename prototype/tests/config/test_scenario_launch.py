@@ -78,7 +78,20 @@ def test_old_and_new_launches_agree(tmp_path):
         "game-extra-scene": {"class_id": 12, "spawn": [0, 0, 0]},
         "game-bag": {"slots": 2, "items": {"9": {"max_stack": 10, "bound": True}}},
         "game-airbus": [],
-        "game-quest": [{"id": 41}, {"id": 42}],
+        "game-quest": [
+            {
+                "mission_id": 41,
+                "scene_class": 11,
+                "npc": {"data_id": 29, "position": [1, 2, 3], "radius": 4},
+                "action": {"complete_on_accept": True},
+            },
+            {
+                "mission_id": 42,
+                "scene_class": 11,
+                "npc": {"data_id": 29, "position": [1, 2, 3], "radius": 4},
+                "action": {"complete_on_accept": True},
+            },
+        ],
         "game-mail": [],
     }
     mask = tmp_path / "test.bin"
@@ -108,7 +121,7 @@ def test_old_and_new_launches_agree(tmp_path):
         "story_timing={command='arrive',duration_seconds=9}\n"
         "round_seasons=[{starts_at=50,ends_at=70,reward='tonic'}]\n"
         "partnership_appointment='partnership-appointment.json'\n"
-        "quest=[{id=41},{id=42}]\n"
+        "quest=[{mission_id=41,scene_class=11,npc={data_id=29,position=[1,2,3],radius=4},action={complete_on_accept=true}},{mission_id=42,scene_class=11,npc={data_id=29,position=[1,2,3],radius=4},action={complete_on_accept=true}}]\n"
         "extra_scene=[{class_id=12,spawn=[0,0,0]}]\n"
         "[scenario.profiles.scene]\nclass_id=11\n"
     )

@@ -62,7 +62,16 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         "round_seasons": [{"starts_at": 1, "ends_at": 3}],
         "story_timing": {"command": "wait", "duration_seconds": 2},
         "practice": [{"node_id": 15, "min_level": 5, "silver_cost": 2}],
-        "quest": [{"mission_id": 1, "npc": None, "prerequisite_id": None}],
+        "quest": [
+            {
+                "mission_id": 1,
+                "scene_class": 11,
+                "npc": None,
+                "prerequisite_id": None,
+                "turn_in_npc": {"data_id": 29, "position": [1, 2, 3], "radius": 4},
+                "action": {"complete_on_accept": True},
+            }
+        ],
         "mail": [{"guid": 123, "role_id": 1, "writer": "Mentor", "content": "Welcome", "sent_at": 1}],
         "airbus": [
             {

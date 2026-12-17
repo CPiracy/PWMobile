@@ -1,0 +1,158 @@
+"""Authored mission fixtures for tests that do not use the full client tables."""
+
+from typing import Annotated
+
+from pydantic import Field
+
+from pwm.config.base import Model
+from pwm.config.profile_fields import Area, Balance, Count, Id, ItemAmount, NullMarker, Point
+
+MissionId = Annotated[int, Field(gt=0, le=8191)]
+
+
+class Contact(Area):
+    """Quest-giving NPC, potentially outside the objective scene."""
+
+    data_id: Id
+    scene_class: Id | None = None
+
+
+class Destination(Area):
+    """Delivery area with an optional NPC."""
+
+    data_id: Id | None = None
+    scene_class: Id | None = None
+
+
+class ClientAccept(Model):
+    """Requirements for an invitation presented by the client."""
+
+    logic_id: Id
+    min_level: Id
+    profession: Id
+
+
+class Mount(Model):
+    """Transient mount and its effects inside a mission instance."""
+
+    mount_id: Id
+    fashion_id: Id
+    impact_id: Id
+    buff_id: Id
+    notice_event: Id
+    fashion_lifetime_seconds: Id
+    position: Point
+    facing: int | float
+
+
+class Event(Model):
+    """Optional actors and passage restrictions during one step."""
+
+    npcs: list[Id] | None = None
+    closed_passage: Area | None = None
+
+
+class Story(Event):
+    """Story sequence ID."""
+
+    story: Id
+
+
+class Cutscene(Event):
+    """Cutscene sequence ID."""
+
+    cutscene: Id
+
+
+class Trigger(Event):
+    """Two identifiers carried by a trigger acknowledgment."""
+
+    trigger: Annotated[list[Id], Field(min_length=2, max_length=2)]
+
+
+class Interaction(Event):
+    """Interaction area for the current event."""
+
+    interaction: Area
+
+
+class Instance(Model):
+    """Entry restrictions and ordered mission events inside a copy scene."""
+
+    scene_class: Id
+    min_level: Id
+    profession: Id
+    excluded_missions: list[MissionId]
+    defeat_targets: list[Id] | None = None
+    events: list[Story | Cutscene | Trigger | Interaction] | None = None
+    return_position: Point | None = None
+    transient_mount: Mount | None = None
+    announce_first_event_on_assignment: bool | None = None
+    block_while_counter_buff_active: bool | None = None
+    enter_on_accept: bool | None = None
+    victory_exit_seconds: Id | NullMarker | None = None
+    time_limit_seconds: Id | None = None
+
+
+class Copy(Model):
+    """Entry to an instance as a mission objective."""
+
+    copy_scene: Instance
+
+
+class Counter(Model):
+    """Progress awarded for each matching NPC defeat."""
+
+    npc_data_id: Id
+    count: Id
+    per_defeat: Id
+
+
+class Loot(Model):
+    """Collection of mission objectives from NPCs."""
+
+    loot: Counter
+
+
+class Reach(Area):
+    """Approach an area and optionally interact there."""
+
+    requires_interaction: bool | None = None
+
+
+class Wait(Model):
+    """Objective completed after a countdown."""
+
+    countdown_seconds: Id
+
+
+class Immediate(Model):
+    """Objective completed at acceptance."""
+
+    complete_on_accept: bool
+
+
+class Quest(Model):
+    """Preserve the authored acceptance, objective, delivery and reward fields."""
+
+    scene_class: Id
+    mission_id: MissionId
+    npc: Contact | NullMarker
+    action: Copy | Loot | Reach | Wait | Immediate
+    experience: Balance | None = None
+    items: list[ItemAmount] | None = None
+    turn_in_npc: Destination | None = None
+    silver: Balance | None = None
+    prerequisite_id: MissionId | NullMarker | None = None
+    prerequisite_any_of: list[MissionId] | None = None
+    excluded_missions: list[MissionId] | None = None
+    auto_accept_next: MissionId | NullMarker | None = None
+    start_professions: list[Id] | None = None
+    title_id: Id | NullMarker | None = None
+    client_accept: ClientAccept | None = None
+    can_abandon: bool | None = None
+    skill_soul: Count | None = None
+    unlock_function: Id | NullMarker | None = None
+    unlock_function_min_level: Id | None = None
+    turn_in_on_interaction: bool | None = None
+    enter_scene_on_turn_in: Id | None = None

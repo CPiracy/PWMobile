@@ -34,6 +34,7 @@ from pwm.game.global_mount_skins import (
 )
 from pwm.protocol.global_wire import HEADER, blob, real, scalar_fields, send_frame, transform, varint, xor_with_mask
 
+WIRE_MINUS_ONE = (1 << 64) - 1
 OTHER_KEY = "second-account-test-key-for-native-protocol"
 ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
 LAB_STARTING_STATS = {
@@ -8369,9 +8370,8 @@ class GlobalGameTest(LoopbackCase):
                 now = 109.999
                 snapshot(client, 1, [3])
                 now = 110
-                negative = (1 << 64) - 1
-                snapshot(client, negative, [])
-                for index, count, price in ((negative, 1, 7), (32, negative, 7), (32, 1, negative)):
+                snapshot(client, WIRE_MINUS_ONE, [])
+                for index, count, price in ((WIRE_MINUS_ONE, 1, 7), (32, WIRE_MINUS_ONE, 7), (32, 1, WIRE_MINUS_ONE)):
                     client.send(11120, integer(1, index) + integer(2, count) + integer(3, price))
                     self.flush_commands(client)
                 snapshot(client, 1, [32, 50], remainders=[1, 1])
@@ -8672,6 +8672,9 @@ class GlobalGameTest(LoopbackCase):
                     purchase(3213, 2, 11),
                     purchase(3213, 1, 6, 1),
                     purchase(3213, 0, 0),
+                    purchase(WIRE_MINUS_ONE, 2, 12),
+                    purchase(3213, WIRE_MINUS_ONE, 12),
+                    purchase(3213, 2, WIRE_MINUS_ONE),
                     purchase(3213, 2**31, 606),
                     purchase(999999, 1, 6),
                     purchase(62, 1, 580),
@@ -9120,7 +9123,7 @@ class GlobalGameTest(LoopbackCase):
                     client.send(11431)
                     snapshot(client, coins=0, purchased_coins=0, purchased_items=0)
 
-                    for count in (0, 1001):
+                    for count in (0, 1001, WIRE_MINUS_ONE):
                         reject(client, 12824, integer(1, count))
                     saved_sequence = client.sequence
                     client.send(12824, integer(1, 2))
@@ -9150,6 +9153,9 @@ class GlobalGameTest(LoopbackCase):
 
                     for body in (
                         item_request[:-1],
+                        integer(1, WIRE_MINUS_ONE) + integer(2, 1) + integer(3, 100),
+                        integer(1, 1) + integer(2, WIRE_MINUS_ONE) + integer(3, 100),
+                        integer(1, 1) + integer(2, 1) + integer(3, WIRE_MINUS_ONE),
                         integer(1, 1) + integer(2, 1) + integer(3, 99),
                         integer(1, 2) + integer(2, 1) + integer(3, 100),
                     ):
@@ -21260,6 +21266,7 @@ class GlobalGameTest(LoopbackCase):
                     (11173, integer(1, 71003)),
                     (11173, integer(1, 71004)),
                     (11173, integer(1, 0)),
+                    (11173, integer(1, WIRE_MINUS_ONE)),
                     (11173, integer(1, 150) + integer(1, 114)),
                     (11849, integer(1, 114)),
                 ):
@@ -22477,7 +22484,14 @@ class GlobalGameTest(LoopbackCase):
                 assign(client, 1, tiger_maw)
                 self.flush_commands(client)
                 acknowledge(client, empty)
-                for slot, skill in ((1, 99999), (3, tiger_maw), (0, tiger_maw), (28, tiger_maw)):
+                for slot, skill in (
+                    (1, 99999),
+                    (3, tiger_maw),
+                    (0, tiger_maw),
+                    (28, tiger_maw),
+                    (WIRE_MINUS_ONE, tiger_maw),
+                    (1, WIRE_MINUS_ONE),
+                ):
                     with self.subTest(slot=slot, skill=skill):
                         assign(client, slot, skill)
                         self.flush_commands(client)

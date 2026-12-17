@@ -21,6 +21,7 @@ class Handler(BaseHTTPRequestHandler):
     """Accept only empty synthetic button events. Never read credentials."""
 
     def do_POST(self):
+        """Apply one empty request to the board or return HTTP 400 for malformed input."""
         step = re.fullmatch(r"/([AB])/(code|play|accept|resume|logout)", self.path)
         if (
             not step
@@ -40,7 +41,18 @@ class Handler(BaseHTTPRequestHandler):
 
 @contextmanager
 def serve(path, board):
-    """Expose just one random host port via the two lab-only reverse mappings."""
+    """Serve the synthetic board over HTTPS on a random loopback port.
+
+    Args:
+        path: Directory containing the temporary board certificate and key.
+        board: State shared by both seats.
+
+    Yields:
+        The host endpoint in ADB reverse-port notation.
+
+    Raises:
+        OSError: The certificate, key or listener could not be opened.
+    """
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(path / "board.pem", path / "board.key")
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -59,6 +71,17 @@ class Device:
     """Refuse any serial that does not match the two purpose-built empty AVDs."""
 
     def __init__(self, adb, seat, serial):
+        """Bind the runner to one clean, offline test profile.
+
+        Args:
+            adb: Path to Android Debug Bridge.
+            seat: Expected profile suffix, A or B.
+            serial: Emulator serial on the dedicated ADB server.
+
+        Raises:
+            ValueError: Unexpected serial, profile, package, route or tunnel.
+            subprocess.SubprocessError: The emulator did not answer.
+        """
         if not re.fullmatch(r"emulator-[0-9]+", serial):
             raise ValueError(serial)
         self.seat = seat
@@ -72,11 +95,28 @@ class Device:
             )
 
     def adb(self, *args):
+        """Run one command against this seat only.
+
+        Args:
+            *args: ADB command and arguments.
+
+        Returns:
+            Trimmed UTF-8 output.
+
+        Raises:
+            subprocess.SubprocessError: The command failed or timed out.
+        """
         return subprocess.check_output(
             self.command + list(args), timeout=45, encoding="utf-8"
         ).strip()
 
     def check(self):
+        """Check the emulator name, boot state and external routes.
+
+        Raises:
+            ValueError: The profile is wrong, still booting or connected.
+            subprocess.SubprocessError: ADB could not inspect the emulator.
+        """
         if self.adb("emu", "avd", "name").splitlines()[0] != "PwmTwins278" + self.seat:
             raise ValueError("Wrong lab profile")
         if self.adb("shell", "getprop", "sys.boot_completed") != "1":
@@ -91,10 +131,27 @@ class Device:
                 raise ValueError(routes)
 
     def boot_count(self):
+        """Read the Android boot counter.
+
+        Returns:
+            Number of boots recorded by the emulator.
+
+        Raises:
+            ValueError: Android did not return an integer.
+        """
         return int(self.adb("shell", "settings", "get", "global", "boot_count"))
 
     def wait_for_reboot(self, before):
-        """Wait for a manual reset of this disposable emulator and recheck isolation."""
+        """Wait for a manual restart and verify the profile again.
+
+        Args:
+            before: Boot counter recorded before the restart.
+
+        Raises:
+            TimeoutError: No later boot completed within five minutes.
+            ValueError: The restarted profile failed isolation checks.
+            RuntimeError: The installed package list changed.
+        """
         limit = monotonic() + 300
         while monotonic() < limit:
             sleep(3)
@@ -117,6 +174,18 @@ class Device:
 
     @contextmanager
     def installed(self, apk):
+        """Install the exercise and remove it after rechecking isolation.
+
+        Args:
+            apk: Local path to the signed lab application.
+
+        Yields:
+            Control while the application is installed.
+
+        Raises:
+            RuntimeError: Installation or removal did not report success.
+            ValueError: Isolation checks failed before removal.
+        """
         if "Success" not in self.adb("install", str(apk)):
             raise RuntimeError("Install failed")
         try:
@@ -128,6 +197,17 @@ class Device:
 
     @contextmanager
     def connected(self, port):
+        """Forward the lab port without replacing another mapping.
+
+        Args:
+            port: Host endpoint returned by serve.
+
+        Yields:
+            Control while the reverse mapping exists.
+
+        Raises:
+            subprocess.SubprocessError: ADB could not add or remove the route.
+        """
         self.adb("reverse", "--no-rebind", PORT, port)
         try:
             yield
@@ -135,6 +215,20 @@ class Device:
             self.adb("reverse", "--remove", PORT)
 
     def verify(self, screen, player, *, steps="", day=0, count=1, saved=True):
+        """Cold-start the lesson and verify its screen and saved state.
+
+        Args:
+            screen: Expected final dialog identifier.
+            player: Expected active seat or a dash for no player.
+            steps: Comma-separated exercise buttons to press.
+            day: Expected virtual day.
+            count: Expected number of presses of the login button.
+            saved: Whether this seat should remember its sign-in.
+
+        Raises:
+            RuntimeError: The previous process did not stop.
+            AssertionError: Android failed to confirm the expected state.
+        """
         self.adb("shell", "am", "force-stop", PACKAGE)
         if PACKAGE in self.adb("shell", "ps", "-A", "-o", "NAME").splitlines():
             raise RuntimeError("Process still running")
@@ -163,7 +257,19 @@ class Device:
 
 
 def run(path, a, b, wait_reboot):
-    """Cold-start each UI assertion, including one real loss of loopback on each device."""
+    """Exercise two isolated installations across a board restart.
+
+    Args:
+        path: Fresh directory with the signed APK and board TLS files.
+        a: First verified emulator.
+        b: Second verified emulator.
+        wait_reboot: Require a manual restart of both emulators.
+
+    Raises:
+        ValueError: Existing board data or an unexpected profile.
+        TimeoutError: A requested reboot did not complete.
+        AssertionError: An Android state check failed.
+    """
     state = path / "board.db"
     if state.exists():
         raise ValueError("Use a fresh output directory")

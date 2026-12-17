@@ -8,6 +8,14 @@ class Board:
     """Persist only synthetic exercise markers, the virtual day and the active seat."""
 
     def __init__(self, path):
+        """Open or initialize the synthetic world without resetting its seats.
+
+        Args:
+            path: SQLite file reused across exercise restarts.
+
+        Raises:
+            sqlite3.Error: The board could not be initialized.
+        """
         self.path = path
         with closing(sqlite3.connect(path)) as db, db:
             db.execute(
@@ -22,12 +30,24 @@ class Board:
             )
 
     def advance(self):
-        """Advance the clock without sleeping or changing either Android system clock."""
+        """Advance the board by two days without touching the device clocks."""
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE world SET day = day + 2")
 
     def apply(self, seat, action):
-        """Reply to a sample button press, and serialize changes to the shared player."""
+        """Commit one button action and consume any pending replacement notice.
+
+        Args:
+            seat: Installation A or B.
+            action: One of code, play, accept, resume or logout.
+
+        Returns:
+            Screen name, active seat or dash, and current virtual day.
+
+        Raises:
+            ValueError: Unknown seat or action.
+            sqlite3.Error: The shared update could not be committed.
+        """
         if seat not in ("A", "B") or action not in (
             "code",
             "play",

@@ -74,6 +74,15 @@ _LETTERS = select(
 
 
 def _visible(role_id, now):
+    """Restrict a mailbox to live, delivered letters.
+
+    Args:
+        role_id: ID of the affected character.
+        now: Current world time in seconds.
+
+    Returns:
+        Predicates shared by retention checks and the visible inbox.
+    """
     return (
         Letter.role_id == role_id,
         Letter.deleted == 0,

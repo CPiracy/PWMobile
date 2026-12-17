@@ -222,6 +222,14 @@ def load_deals(database, market_id):
 
 
 def _due(now):
+    """Select sales awaiting payout whose approval delay has elapsed.
+
+    Args:
+        now: Current world time in seconds.
+
+    Returns:
+        Time and approval predicates shared by the read and claim operations.
+    """
     return DealRecord.approved_at.is_(None), DealRecord.approval_due <= now, DealRecord.bought_at <= now
 
 

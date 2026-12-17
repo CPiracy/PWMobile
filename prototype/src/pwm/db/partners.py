@@ -77,14 +77,40 @@ def initialize(database):
 
 
 def _member(role):
+    """Find proposals involving a character in either capacity.
+
+    Args:
+        role: Character whose relationships are being queried.
+
+    Returns:
+        Predicate for membership in a partnership.
+    """
     return or_(Partnership.proposer_id == role, Partnership.recipient_id == role)
 
 
 def _participants(first, second):
+    """Find commitments that would prevent a new partnership.
+
+    Args:
+        first: First character ID in this pair.
+        second: Second character ID in this pair.
+
+    Returns:
+        Predicate for either character occupying either side.
+    """
     return or_(Partnership.proposer_id.in_((first, second)), Partnership.recipient_id.in_((first, second)))
 
 
 def _pair(first, second):
+    """Match two partners in either proposal direction.
+
+    Args:
+        first: First character ID in this pair.
+        second: Second character ID in this pair.
+
+    Returns:
+        Predicate requiring both characters.
+    """
     return or_(
         (Partnership.proposer_id == first) & (Partnership.recipient_id == second),
         (Partnership.proposer_id == second) & (Partnership.recipient_id == first),
@@ -92,10 +118,26 @@ def _pair(first, second):
 
 
 def _live(now):
+    """Keep permanent or still-valid partnership records.
+
+    Args:
+        now: Current world time in seconds.
+
+    Returns:
+        Predicate excluding records at or past their expiry.
+    """
     return or_(Partnership.expires_at.is_(None), Partnership.expires_at > now)
 
 
 def _other(role):
+    """Resolve the partner of the selected character.
+
+    Args:
+        role: Character whose relationships are being queried.
+
+    Returns:
+        Column expression for the opposite participant.
+    """
     return case((Partnership.proposer_id == role, Partnership.recipient_id), else_=Partnership.proposer_id)
 
 

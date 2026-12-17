@@ -66,6 +66,14 @@ def contains_items(database, guid):
 
 
 def _return_to_bag(database, role_id, slot, stack):
+    """Restore equipped gear to a bag slot without replacing its GUID.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        role_id: ID of the affected character.
+        slot: Destination slot in the character's bag.
+        stack: Equipped item stack with its original identity and binding.
+    """
     inventory.insert_stack(database, role_id, slot, stack.item_id, stack.bound, stack.quantity, guid=stack.guid)
 
 
@@ -91,6 +99,16 @@ def move_contents(database, role_id, container_guid, slot, stack, *, deposit):
 
 
 def _remove_equipment(database, role_id, guid):
+    """Delete the equipped row only for its owner.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        role_id: ID of the affected character.
+        guid: Unique identifier of the item instance.
+
+    Raises:
+        sqlite3.IntegrityError: The requested equipment was not removed exactly once.
+    """
     query = delete(Equipment).where(Equipment.character_id == role_id, Equipment.guid == guid)
     change_one(database, query, "Could not remove the equipped item")
 

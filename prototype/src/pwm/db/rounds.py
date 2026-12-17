@@ -165,14 +165,39 @@ def initialize(database):
 
 
 def _leader(roles):
+    """Match a round involving one of the selected leaders.
+
+    Args:
+        roles: Character IDs to match against the round.
+
+    Returns:
+        Predicate on either leader column.
+    """
     return or_(Round.first_id.in_(roles), Round.second_id.in_(roles))
 
 
 def _member(roles, *criteria):
+    """Correlate a participant lookup with the outer round query.
+
+    Args:
+        roles: Character IDs to match against the round.
+        *criteria: Additional filters on the matching member.
+
+    Returns:
+        An existence condition for a matching participant.
+    """
     return exists().where(Member.round_id == Round.id, Member.character_id.in_(roles), *criteria)
 
 
 def _playing(roles):
+    """Include a leader in a direct contest or a current team member.
+
+    Args:
+        roles: Character IDs to match against the round.
+
+    Returns:
+        Predicate for active participation in the round.
+    """
     return or_(and_(Round.ball_holder_id.is_(None), _leader(roles)), _member(roles, Member.departed == 0))
 
 
@@ -240,6 +265,13 @@ def holders(database, round_id, side, leader):
 
 
 def _finalize(database, now, scope):
+    """Close only overdue rounds within the caller's selection.
+
+    Args:
+        database: Transaction owned by the calling operation.
+        now: Current world time in seconds.
+        scope: Participant or season predicate restricting the update.
+    """
     statement = (
         update(Round)
         .where(Round.finished == 0, Round.deadline <= now, scope)

@@ -241,6 +241,15 @@ def load_target_health(database, role_id, scene):
 
 
 def _legacy_deadline(role_id, now):
+    """Match a live character-wide cooldown left by an older world.
+
+    Args:
+        role_id: ID of the affected character.
+        now: Current world time in seconds.
+
+    Returns:
+        A selection of the character ID while its cooldown is active.
+    """
     return select(Cooldown.character_id).where(Cooldown.character_id == role_id, Cooldown.ready_at > now)
 
 

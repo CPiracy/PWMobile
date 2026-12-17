@@ -74,10 +74,20 @@ class Counter:
 
     @property
     def model(self):
+        """Select the counter mapping for the purchase limit.
+
+        Returns:
+            Account or character purchase model.
+        """
         return AccountPurchase if self.account else RolePurchase
 
     @property
     def key(self):
+        """Build the composite key used for the daily purchase count.
+
+        Returns:
+            Owner, shop, offer and UTC day under the mapped column names.
+        """
         return {
             "account_id" if self.account else "character_id": self.owner,
             "shop_id": self.shop_id,

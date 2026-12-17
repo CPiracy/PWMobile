@@ -154,6 +154,14 @@ def clear_entry(database, role_id, mode):
 
 
 def _identity(match):
+    """Expand a practice battle key for repository lookups.
+
+    Args:
+        match: Tuple identifying a single run of the scene.
+
+    Returns:
+        Scene, instance and start time keyed by mapped column name.
+    """
     mode, instance, start = match
     return dict(scene_class=mode, scene_instance=instance, start_at=start)
 

@@ -86,10 +86,26 @@ def initialize(database):
 
 
 def _other(character_id):
+    """Resolve the opposite side of a friendship in a projection.
+
+    Args:
+        character_id: ID of the local character.
+
+    Returns:
+        Column expression for the other character ID.
+    """
     return case((Friendship.first_id == character_id, Friendship.second_id), else_=Friendship.first_id)
 
 
 def _links(character_id):
+    """Match a friendship from either participant's perspective.
+
+    Args:
+        character_id: ID of the local character.
+
+    Returns:
+        Predicate for a friendship containing this character.
+    """
     return or_(Friendship.first_id == character_id, Friendship.second_id == character_id)
 
 
@@ -159,6 +175,15 @@ def blocked_chat_recipient_ids(database, sender_id):
 
 
 def _block(recipient, sender):
+    """Select the directed chat restriction for an incoming message.
+
+    Args:
+        recipient: Character receiving messages.
+        sender: Character sending messages.
+
+    Returns:
+        Predicate matching the recipient and sender in that order.
+    """
     return (ChatBlock.recipient_id == recipient) & (ChatBlock.sender_id == sender)
 
 
@@ -208,6 +233,15 @@ def save_message(database, sender_id, recipient_id, request_id, text, audio):
 
 
 def _pair(first, second):
+    """Match a canonical friendship key.
+
+    Args:
+        first: First character ID in this pair.
+        second: Second character ID in this pair.
+
+    Returns:
+        Predicate for the two stored IDs.
+    """
     return (Friendship.first_id == first) & (Friendship.second_id == second)
 
 

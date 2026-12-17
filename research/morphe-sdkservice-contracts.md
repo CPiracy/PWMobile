@@ -150,3 +150,22 @@
 | `ShareVK(String value)`, 4422 | То же; `void` | 8 |
 | `ShareWeiBo(String value)`, 4485 | То же; `void` | 3 |
 | `ShareWeiChat(String value)`, 4516 | То же; `void` | 2 |
+
+## Голосовой проигрыватель и запись
+
+Эти методы работают через Android `MediaPlayer` и `MediaRecorder`. Они не вызывают WPSDK напрямую. При отсутствии проигрывателя большинство операций ничего не делает.
+
+| Метод, строка | Вход и ответ | Наблюдаемое действие |
+|---|---|---|
+| `TheVoiceContinuePlay()`, 1677 | Нет аргументов; `void` | Вызывает `MediaPlayer.start`, если объект существует. |
+| `TheVoiceGetCurrentPosition()`, 1694 | Нет аргументов; миллисекунды как `int` | Возвращает текущую позицию `MediaPlayer`, либо `0`, если его нет. |
+| `TheVoiceGetDuration()`, 1715 | Нет аргументов; `void` | При наличии проигрывателя отправляет длительность строкой в `AndroidHelper.OnTheVoicePlayerGetDuration`; иначе молчит. |
+| `TheVoicePausePlay()`, 1753 | Нет аргументов; `void` | Вызывает `MediaPlayer.pause`, если объект существует. |
+| `TheVoiceSetLooping(boolean enabled)`, 1770 | Флаг; `void` | Задаёт повторение в существующем `MediaPlayer`; иначе молчит. |
+| `TheVoiceSetMediaPlayerListener()`, 1787 | Нет аргументов; `void` | Вызывает две следующие функции регистрации слушателей. |
+| `TheVoiceSetOnPlayerCompletionListener()`, 1799 | Нет аргументов; `void` | При наличии проигрывателя устанавливает callback `$14` завершения. Его сообщение Unity ещё не извлечено. |
+| `TheVoiceSetOnPlayerErrorListener()`, 1820 | Нет аргументов; `void` | При наличии проигрывателя устанавливает callback `$15` ошибки. Его сообщение Unity ещё не извлечено. |
+| `TheVoiceStartPlay(String path)`, 1841 | Путь к файлу; `void` | Создаёт `MediaPlayer`, ставит оба слушателя, задаёт источник, синхронно вызывает `prepare` и `start`, затем выставляет `mIsVoicePlaying=true`. Ошибки пишет в журнал; прямого сообщения Unity в теле нет. |
+| `TheVoiceStartRecord(String path)`, 1904 | Путь выходного файла; `void` | Проверяет `RECORD_AUDIO`. При отказе посылает `AndroidHelper.OnTheVoiceRecordError` с пустой строкой и не начинает запись. При разрешении создаёт `MediaRecorder`, настраивает источник, формат и кодек, пишет в файл, вызывает `prepare` и `start`, выставляет флаг записи. Ошибки запуска только пишет в журнал. |
+| `TheVoiceStopPlay()`, 2031 | Нет аргументов; `void` | Если проигрыватель есть, сбрасывает флаг, вызывает `stop` и `release`, очищает ссылку. |
+| `TheVoiceStopRecord()`, 2063 | Нет аргументов; `void` | Если рекордер есть, сбрасывает флаг, вызывает `stop` и `release`, очищает ссылку и пишет журнал. |

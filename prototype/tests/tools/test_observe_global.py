@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from google.protobuf import descriptor_pb2
+from protocol import observe_global
 from protocol.observe_global import Layouts, check_local_cases
 from protocol.observe_global import pytest_sessionfinish as write_summary
 
@@ -36,22 +37,37 @@ def test_classification(layouts, direction, number, body, expected):
     assert layouts.classify(direction, number, body) == expected
 
 
+def observer_config(options):
+    """Initialize the observer with the same counters as a regular pytest run.
+
+    Args:
+        options: Enabled command-line options and the output path.
+
+    Returns:
+        A local configuration initialized by the plugin.
+    """
+    config = SimpleNamespace(option=SimpleNamespace(), getoption=lambda name, default=None: options.get(name, default))
+    observe_global.pytest_configure(config)
+    return config
+
+
 @pytest.mark.parametrize("inbound", [False, True])
 def test_summary_excludes_failures_and_identifiers(tmp_path, inbound):
-    """Exclude failed tests from both the wire summary and optional variations."""
+    """Exclude failed tests from both the wire summary and optional variations.
+
+    Args:
+        tmp_path: Temporary report directory.
+        inbound: Include the request variation summary.
+    """
     output = tmp_path / "result.json"
     options = {"--global-audit": output}
     if inbound:
         options["--global-inbound"] = True
-    config = SimpleNamespace(
-        global_passed={"success", "failed"},
-        global_failed={"failed"},
-        global_counts={
-            "success": {("CG", 100, "exact"): 2, ("profile", 12933, "packed"): 1},
-            "failed": {("GC", 150, "normalised"): 1, ("other", 12933, "packed"): 3},
-        },
-        getoption=lambda name, default=None: options.get(name, default),
-    )
+    config = observer_config(options)
+    config.global_passed.update({"success", "failed"})
+    config.global_failed.add("failed")
+    config.global_counts["success"].update({("CG", 100, "exact"): 2, ("profile", 12933, "packed"): 1})
+    config.global_counts["failed"].update({("GC", 150, "normalised"): 1, ("other", 12933, "packed"): 3})
     write_summary(SimpleNamespace(config=config), 1)
     expected = {
         "passed": 1,
@@ -123,18 +139,14 @@ def test_field_report_combines_only_passed_cases(tmp_path):
         tmp_path: Temporary report directory.
     """
     output = tmp_path / "report.json"
-    options = {"--global-audit": output, "--global-fields": True}
-    config = SimpleNamespace(
-        global_passed={"first", "second", "failed"},
-        global_failed={"failed"},
-        global_counts={name: {("GC", 12507, "exact"): 1} for name in ("first", "second", "failed")},
-        global_fields={
-            "first": {("GC", 12507, (1,)), ("GC", 12507, (1, 11))},
-            "second": {("GC", 12507, (1,)), ("GC", 12507, (3,))},
-            "failed": {("GC", 12507, (4,))},
-        },
-        getoption=lambda name, default=None: options.get(name, default),
-    )
+    config = observer_config({"--global-audit": output, "--global-fields": True})
+    config.global_passed.update({"first", "second", "failed"})
+    config.global_failed.add("failed")
+    for name in config.global_passed:
+        config.global_counts[name]["GC", 12507, "exact"] = 1
+    config.global_fields["first"].update({("GC", 12507, (1,)), ("GC", 12507, (1, 11))})
+    config.global_fields["second"].update({("GC", 12507, (1,)), ("GC", 12507, (3,))})
+    config.global_fields["failed"].add(("GC", 12507, (4,)))
     write_summary(SimpleNamespace(config=config), 1)
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["field_paths"] == {"GC:12507": [[1], [1, 11], [3]]}

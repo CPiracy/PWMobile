@@ -310,6 +310,130 @@ def test_documented_configuration(tmp_path):
     assert fresh.model.quests[916].rewards[1].draw(lambda: 0.7) == {102: 2}
 
 
+def test_resize_independent_crystals(tmp_path):
+    """Expand a single labelled row into five distinct draws and remove the extra rows."""
+    source = "[loot.1]\r\nitems = [\r\n  {id=9,quantity=1,chance=0.25}, # Crystal\r\n]\r\n"
+    path = write(tmp_path / "loot.toml", source)
+    files = ConfigFiles.load([path])
+    items = files.model.loot[1].items
+    items.extend(items[0].model_copy() for _ in range(4))
+    files.save()
+    assert path.read_bytes().count(b"# Crystal") == 1
+    assert b"\n" not in path.read_bytes().replace(b"\r\n", b"")
+    loaded = ConfigFiles.load([path]).model.loot[1]
+    assert len(loaded.items) == 5
+    assert loaded.draw(iter([0.3, 0.1, 0.7, 0.25, 0.0]).__next__) == {9: 2}
+    del items[1:]
+    files.save()
+    assert path.read_bytes() == source.encode()
+
+
+def test_resize_ambiguous_comment(tmp_path):
+    """A standalone note might refer to the following item or to its entire group."""
+    source = "[loot.1]\nitems = [\n  # Crystal\n  {id=9,quantity=1},\n]\n"
+    path = write(tmp_path / "loot.toml", source)
+    files = ConfigFiles.load([path])
+    files.model.loot[1].items.insert(0, RewardItem(id=17, quantity=1))
+    with pytest.raises(ValueError, match=r"loot\.1\.items: .*standalone"):
+        files.save()
+    assert path.read_text() == source
+
+
+def test_resize_inline_event_options(tmp_path):
+    """Empty explicit inline arrays keep a source when adding and removing their last row."""
+    path = write(tmp_path / "events.toml", "[events.4]\nrewards = [] # Options\n")
+    files = ConfigFiles.load([path])
+    options = files.model.events[4].rewards
+    options.append(Reward(items=[RewardItem(id=5, quantity=1)]))
+    files.save()
+    assert ConfigFiles.load([path]).model == files.model
+    options.clear()
+    files.save()
+    assert path.read_text() == "[events.4]\nrewards = [] # Options\n"
+
+
+def test_resize_rewards(tmp_path):
+    """Grow and shrink both levels, retaining annotated rows and CRLF."""
+    source = write(tmp_path / "rewards.toml", REWARDS.rstrip())
+    other = write(tmp_path / "server.toml", PARTS[0])
+    untouched = other.stat().st_mtime_ns
+    files = ConfigFiles.load([source, other])
+    groups = files.model.quests[916].rewards
+    crystals = groups[0].items
+    crystals[:] = [crystals[4], crystals[1]]
+    groups.reverse()
+    files.save()
+    reduced = source.read_bytes()
+    assert reduced.index(b"# horse") < reduced.index(b"# crystal 4") < reduced.index(b"# crystal 1")
+    assert reduced.count(b"# crystal") == 2
+
+    crystals[1:1] = [RewardItem(id=9, quantity=1, chance=0.25) for _ in range(3)]
+    groups.append(Reward(items=[RewardItem(id=10, quantity=3)]))
+    files.save()
+    expanded = source.read_bytes()
+    assert expanded.count(b"[[quests.916.rewards]]") == 3
+    assert expanded.count(b"chance = 0.25") == 3
+    assert expanded.count(b"# horse") == 1
+    assert expanded.count(b"# crystal") == 2
+    assert expanded.index(b"# crystal 4") < expanded.index(b"0.25") < expanded.index(b"# crystal 1")
+    assert b"\n" not in expanded.replace(b"\r\n", b"")
+    assert ConfigFiles.load([source, other]).model == files.model
+
+    del groups[0]
+    groups.reverse()
+    crystals.reverse()
+    crystals[0].quantity = 7
+    files.save()
+    final = source.read_bytes()
+    assert b"# horse" not in final
+    assert b"# B" not in final
+    assert final.index(b"quantity = 3") < final.index(b"# A") < final.index(b"# crystal 1")
+    assert b"quantity = 7, chance = 0.70 }, # crystal 1" in final
+    assert b"\n" not in final.replace(b"\r\n", b"")
+    assert other.read_bytes() == PARTS[0].encode()
+    assert other.stat().st_mtime_ns == untouched
+    files.save()
+    assert source.read_bytes() == final
+    assert ConfigFiles.load([source, other]).model == files.model
+
+
+def test_resize_same_id_inline(tmp_path):
+    """An identical object has no right to an existing item's label."""
+    path = write(tmp_path / "loot.toml", "[loot.1]\nitems=[{id=9,quantity=1}] # Ore")
+    files = ConfigFiles.load([path])
+    items = files.model.loot[1].items
+    items.insert(0, RewardItem(id=9, quantity=1))
+    files.save()
+    del items[1]
+    files.save()
+    assert path.read_text().endswith(" # Ore")
+    assert ConfigFiles.load([path]).model == files.model
+
+
+@pytest.mark.parametrize("operation", ["same_object", "move", "invalid", "replacement", "replace_all"])
+def test_resize_refusal(tmp_path, operation):
+    """Reject ambiguous origins and invalid chances before writing any file."""
+    path = write(tmp_path / "rules.toml", REWARDS)
+    other = write(tmp_path / "other.toml", PARTS[0])
+    files = ConfigFiles.load([other, path])
+    files.model.server.api_port = 1999
+    first, second = files.model.quests[916].rewards
+    if operation == "same_object":
+        first.items.append(first.items[1])
+    elif operation == "move":
+        second.items.append(first.items.pop())
+    elif operation == "replace_all":
+        first.items[:] = [row.model_copy() for row in first.items[:-1]]
+    elif operation == "replacement":
+        first.items[0] = RewardItem(id=9, quantity=1)
+    else:
+        second.items.extend([RewardItem(id=9, quantity=1, chance=0.8) for _ in range(2)])
+    with pytest.raises(ValueError):
+        files.save()
+    assert path.read_bytes() == REWARDS.encode()
+    assert other.read_bytes() == PARTS[0].encode()
+
+
 def test_reorder_without_trailing_newline(tmp_path):
     """Separate an unterminated final table when it moves up.
 

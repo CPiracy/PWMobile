@@ -308,8 +308,24 @@ files.save()
 ```
 
 Saving keeps comments, unchanged values and the original file boundaries.
-Reorder reward groups or item rows in place. To change the number of rows
-or introduce new keys, create a new file from the model with
+Reorder, add or delete rows in an existing `rewards` or `items` list.
+Keep the original objects for retained rows. Make a separate object for
+each new draw, even when two draws use the same item. The editor keeps
+each retained row's trailing comment and leaves new rows unlabelled.
+
+Keep the guaranteed chest and add five independent chances for a crystal.
+
+```python
+from pwm.config.models import RewardItem
+
+items = files.model.quests[916].rewards[0].items
+items.extend(RewardItem(id=102, quantity=1, chance=0.25) for _ in range(5))
+files.save()
+```
+
+Saving stops before writing if a row is shared, the source of a comment is
+ambiguous, or the edited model is invalid. To add a key, replace every row,
+remove the last table header or resize other lists, create a new file with
 `ConfigFiles.create(Path("new.toml"), files.model, labels={"item.101": "Ore"})`.
 Generation uses a common layout. It cannot infer the original comments.
 Keep a generated replacement outside any directory whose files are loaded

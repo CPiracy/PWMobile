@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.items import AoT, Table
 
-from pwm.config.models import Model, Settings
+from pwm.config.models import Model, Reward, RewardItem, Settings
 from pwm.config.profile_fields import NullMarker
 from pwm.config.scenario import JSON_NULL
 
@@ -139,6 +139,56 @@ def _rows(value, path=()):
             yield from _rows(child, (*path, str(key)))
 
 
+def _check_row_origins(original, current):
+    """Reject aliased reward rows and transfers between separately annotated lists."""
+    origins = {
+        id(row): path for path, group in original.items() for row in group if isinstance(row, (Reward, RewardItem))
+    }
+    for path, group in current.items():
+        for row in group:
+            if isinstance(row, (Reward, RewardItem)):
+                if origins.get(id(row), path) != path:
+                    raise ValueError(f"{'.'.join(path[:3])}: use a new object for each reward or item row")
+                origins[id(row)] = None
+
+
+def _resize(node, original, current, key):
+    """Delete removed rows and append fresh unlabelled rows before ordering them."""
+    kind = {"items": RewardItem, "rewards": Reward}.get(key)
+    if (
+        kind is None
+        or (not current and isinstance(node, AoT))
+        or not all(type(row) is kind for row in (*original, *current))
+    ):
+        raise ValueError("Editing the number of array entries requires creating a new document")
+    if any(line.lstrip().startswith("#") for line in node.as_string().splitlines()):
+        raise ValueError("Cannot infer the owner of a standalone comment when resizing rows")
+    newline = node[-1].trivia.trail if isinstance(node, AoT) else None
+    keep = {id(row) for row in current}
+    if original and current and not any(id(row) in keep for row in original):
+        raise ValueError("Cannot infer source comments for replaced rows")
+    retained = list(original)
+    for i in reversed(range(len(original))):
+        if id(original[i]) not in keep:
+            del node[i]
+            del retained[i]
+    known = {id(row) for row in retained}
+    for row in current:
+        if id(row) in known:
+            continue
+        data = row.model_dump(exclude_none=True, exclude_defaults=True)
+        if isinstance(node, AoT):
+            entry = tomlkit.table()
+            entry.trivia.trail = newline
+            entry.update(tomlkit.parse(_document(data, {}).as_string().replace("\n", newline)))
+        else:
+            entry = tomlkit.inline_table()
+            entry.update(data)
+        node.append(entry)
+        retained.append(row)
+    return retained
+
+
 def _reorder(node, order):
     """Move rows with their trailing comments while keeping separators in place.
 
@@ -189,10 +239,11 @@ def _patch(node, current, rows, path):
     if node == {JSON_NULL: True} and (isinstance(node, Table) or isinstance(current, (Model, list, dict))):
         raise ValueError("Restructuring a null table requires creating a new document")
     if isinstance(current, list):
-        if len(current) != len(node):
-            raise ValueError("Editing the number of array entries requires creating a new document")
         original = rows[path]
-        if (
+        resized = len(current) != len(node)
+        if resized:
+            original = _resize(node, original, current, path[-1])
+        if resized or (
             original
             and all(isinstance(row, (Model, dict, list)) for row in original)
             and any(a is not b for a, b in zip(original, current))
@@ -202,7 +253,10 @@ def _patch(node, current, rows, path):
                 raise ValueError("Cannot infer source comments for replaced rows")
             order = [indices[id(row)] for row in current]
             _reorder(node, order)
+        existing = {id(row) for row in rows[path]} if resized else None
         for i, row in enumerate(current):
+            if existing is not None and id(row) not in existing:
+                continue
             value = _patch(node[i], row, rows, (*path, id(row)))
             if value != node[i]:
                 node[i] = value
@@ -349,6 +403,8 @@ class ConfigFiles:
             ValueError: For invalid models, edits without an owner or concurrent changes.
         """
         Settings.model_validate(self.model.model_dump(warnings=False))
+        rows = dict(_rows(self.model))
+        _check_row_origins(self._rows, rows)
         docs = {file: tomlkit.parse(raw.decode()) for file, raw in self._sources.items()}
         for path, file in self.owners.items():
             parent = docs[file]
@@ -385,4 +441,4 @@ class ConfigFiles:
                 rollback.callback(_replace, file, rendered[file], backup)
             rollback.pop_all()
         self._sources = rendered
-        self._rows = dict(_rows(self.model))
+        self._rows = rows

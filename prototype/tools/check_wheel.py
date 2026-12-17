@@ -58,7 +58,7 @@ def main() -> None:
             "protocol/test_registry.py",
             "protocol/test_shop_messages.py",
         ]
-        for name in (*tests, "game/loopback_client.py"):
+        for name in (*tests, "game/loopback_client.py", "conftest.py"):
             (work / name).parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "tests" / name, work / name)
         subprocess.run(

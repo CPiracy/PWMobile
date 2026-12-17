@@ -5,6 +5,7 @@ import json
 import shutil
 import ssl
 import subprocess
+import time
 from contextlib import ExitStack, contextmanager
 from http.client import HTTPSConnection
 from threading import Thread
@@ -15,6 +16,7 @@ from pwm.api.client import ClientWorldServer
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.models import Settings
 
+HTTPS_TIMEOUT = 5
 LOGIN = {"account_id": "lesson", "password": "only-a-lab-example", "remember": True}
 
 
@@ -78,6 +80,56 @@ def database(tmp_path):
     return path
 
 
+def client_requests(port, context):
+    """Bind the HTTPS checks to a local listener in this or another process.
+
+    Args:
+        port: Local server port.
+        context: TLS context trusting the test certificate.
+
+    Returns:
+        Request function for this listener.
+    """
+
+    def call(method, route, status, data=None, token=None):
+        """Send one test request and check status and cache policy.
+
+        Args:
+            method: HTTP method.
+            route: Absolute path on the test server.
+            status: Expected status code.
+            data: Optional JSON request object.
+            token: Optional disposable authorization value.
+
+        Returns:
+            Parsed JSON, the public certificate, or None for an empty response.
+        """
+        headers = {}
+        if token is not None:
+            headers["Authorization"] = "Bearer " + token
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(data)
+        conn = HTTPSConnection("127.0.0.1", port, context=context, timeout=HTTPS_TIMEOUT)
+        try:
+            conn.request(method, route, body=data, headers=headers)
+            reply = conn.getresponse()
+            assert reply.status == status
+            assert reply.getheader("Cache-Control") == "no-store"
+            content = reply.read()
+            if status == 204:
+                assert not content
+                return None
+            if route == "/server/ca" and status == 200:
+                assert reply.getheader("Content-Type") == "application/x-pem-file"
+                return content
+            return json.loads(content)
+        finally:
+            conn.close()
+
+    return call
+
+
 @contextmanager
 def serve(path, tls, *, now=None, factors=None, ca=None, **options):
     """Serve the isolated mobile API, closing all its workers before returning.
@@ -100,44 +152,8 @@ def serve(path, tls, *, now=None, factors=None, ca=None, **options):
         listener = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
         listener.start()
 
-        def call(method, route, status, data=None, token=None):
-            """Send one test request and check status and cache policy.
-
-            Args:
-                method: HTTP method.
-                route: Absolute path on the test server.
-                status: Expected status code.
-                data: Optional JSON request object.
-                token: Optional disposable authorization value.
-
-            Returns:
-                Parsed JSON, the public certificate, or None for an empty response.
-            """
-            headers = {}
-            if token is not None:
-                headers["Authorization"] = "Bearer " + token
-            if data is not None:
-                headers["Content-Type"] = "application/json"
-                data = json.dumps(data)
-            conn = HTTPSConnection("127.0.0.1", server.server_port, context=tls[1], timeout=5)
-            try:
-                conn.request(method, route, body=data, headers=headers)
-                reply = conn.getresponse()
-                assert reply.status == status
-                assert reply.getheader("Cache-Control") == "no-store"
-                content = reply.read()
-                if status == 204:
-                    assert not content
-                    return None
-                if route == "/server/ca" and status == 200:
-                    assert reply.getheader("Content-Type") == "application/x-pem-file"
-                    return content
-                return json.loads(content)
-            finally:
-                conn.close()
-
         try:
-            yield server, call
+            yield server, client_requests(server.server_port, tls[1])
         finally:
             server.shutdown()
             listener.join(5)
@@ -638,3 +654,62 @@ def test_client_requires_an_existing_registered_account(tmp_path, tls, existing)
     assert path.is_file() is existing
     assert "pre-registered" in str(failure.value)
     assert "--allow-registration" not in str(failure.value)
+
+
+def test_installed_client_resumes_into_game(database, tls, installed_world):
+    """Use split TOML, HTTPS and the same SQLite account after a process restart.
+
+    Args:
+        database: Registered local account.
+        tls: Ephemeral loopback test certificate and contexts.
+        installed_world: Launch the installed command outside its source directory.
+    """
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+
+    import loopback_client as fixture
+    import pyotp
+
+    from pwm.protocol.global_wire import LOGIN_RESULT
+
+    directory = database.parent / "operator"
+    directory.mkdir()
+    host = directory / "ports.toml"
+    rules = directory / "world.toml"
+    host.write_bytes(
+        b'[server]\ndatabase="../lesson.db"\napi_port=0\ngame_port=0\n'
+        b'[server.client]\nname="Lesson"\naccess_seconds=21\n'
+    )
+    rules.write_text(
+        f"[scenario.inputs]\ntls_cert='{tls[3].as_posix()}'\ntls_key='{tls[4].as_posix()}'\n"
+        "send_mask_file='test.bin'\n[scenario.profiles.scene]\nclass_id=11\nspawn=[1,2,3]\n",
+        encoding="utf-8",
+    )
+    (directory / "test.bin").write_bytes(fixture.SERVER_MASK)
+    factors = directory / "factors.toml"
+    factors.write_text(f'[totp]\nlesson="{FACTOR["lesson"]}"\n', encoding="utf-8")
+    inputs = {"PWM_CLIENT_CA_FILE": str(tls[3]), "PWM_CLIENT_FACTORS_FILE": str(factors)}
+    with installed_world([host, rules], **inputs) as (api, game):
+        assert api.startswith("https://") and game.startswith("tcp://")
+        call = client_requests(urlsplit(api).port, tls[1])
+        assert call("GET", "/server", 200) == {"server_name": "Lesson"}
+        call("GET", "/bootstrap", 404)
+        challenge = call("POST", "/session", 202, LOGIN)
+        verifier = pyotp.TOTP(FACTOR["lesson"])
+        remaining = verifier.interval - time.time() % verifier.interval
+        if remaining <= HTTPS_TIMEOUT:
+            time.sleep(remaining + 0.05)
+        body = {"challenge_id": challenge["challenge_id"], "code": verifier.now()}
+        first = call("POST", "/session/totp", 201, body)
+        assert first["expires_in"] == 21
+    with installed_world([rules, host], **inputs) as (api, game):
+        call = client_requests(urlsplit(api).port, tls[1])
+        saved = call("POST", "/session/refresh", 200, {"refresh_token": first["refresh_token"]})
+        assert first["refresh_token"] != saved["refresh_token"]
+        listener = SimpleNamespace(server_address=("127.0.0.1", urlsplit(game).port))
+        case = fixture.LoopbackCase()
+        with case.connect(listener, ticket(call, saved)) as player:
+            assert case.take(player, LOGIN_RESULT).get(1, 0) == 0
+            call("DELETE", "/session", 204, token=saved["access_token"])
+            assert player.receive_before_disconnect() is None
+        call("POST", "/session/refresh", 401, {"refresh_token": saved["refresh_token"]})

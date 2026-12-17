@@ -3,6 +3,7 @@
 import sqlite3
 import ssl
 from contextlib import closing
+from threading import Event, Thread
 from unittest.mock import patch
 
 import pytest
@@ -96,24 +97,28 @@ def test_invalid_client_enrollment_rolls_back_world_upgrade(legacy):
     assert snapshot(legacy) == after
 
 
-@pytest.mark.parametrize("reason", ["port", "mail"])
-def test_failed_game_start_preserves_the_original_world(legacy, monkeypatch, reason):
-    """Roll back the HTTP schema if the requested TCP service cannot start.
+@pytest.fixture
+def launch_profile(legacy, monkeypatch):
+    """Prepare a previous world with all three listeners enabled.
 
     Args:
-        legacy: World with an existing role and the previous account schema.
+        legacy: Path to the older database.
         monkeypatch: Suppress ambient diagnostic credentials during the launch.
-        reason: Listener binding failure or invalid mail recipient.
+
+    Returns:
+        Path of a valid server configuration.
     """
     monkeypatch.delenv("PWM_LAB_ACCESS_KEY", raising=False)
-    before = snapshot(legacy)
     config = legacy.with_suffix(".toml")
+    (legacy.parent / "public").mkdir()
     (legacy.parent / "mask.bin").write_bytes(b"synthetic")
-    profile = """
+    config.write_text("""
 [server]
 database = "world.db"
 api_port = 0
 game_port = 0
+cdn_port = 0
+cdn_root = "public"
 
 [scenario.inputs]
 send_mask_file = "mask.bin"
@@ -121,7 +126,22 @@ send_mask_file = "mask.bin"
 [scenario.profiles.scene]
 class_id = 11
 spawn = [1, 2, 3]
-"""
+""")
+    return config
+
+
+@pytest.mark.parametrize("reason", ["port", "mail"])
+def test_failed_game_start_preserves_the_original_world(legacy, launch_profile, reason):
+    """Roll back the HTTP schema if the requested TCP service cannot start.
+
+    Args:
+        legacy: World with an existing role and the previous account schema.
+        launch_profile: Valid world and CDN configuration.
+        reason: Listener binding failure or invalid mail recipient.
+    """
+    before = snapshot(legacy)
+    config = launch_profile
+    profile = config.read_text()
     args = ["--config", str(config)]
     delivery = """
 [[scenario.profiles.mail]]
@@ -186,3 +206,89 @@ def test_deferred_upgrade_error_closes_both_listeners(legacy):
         LocalWorldServer(legacy, port=0, start_game=bind_game)
     assert [sock.fileno() for sock in opened] == [-1, -1]
     assert snapshot(legacy) == before
+
+
+@pytest.mark.parametrize("failure", [1, 2])
+def test_unavailable_listener_thread_leaves_revision_intact(legacy, launch_profile, failure):
+    """Stop without advancing the database if a requested worker cannot start.
+
+    Args:
+        legacy: Existing world still usable by the earlier release.
+        launch_profile: Valid world and CDN configuration.
+        failure: Index of the failed worker, starting at one.
+    """
+    before = snapshot(legacy)
+    config = launch_profile
+    workers = []
+    start = Thread.start
+
+    def start_worker(worker):
+        """Refuse the selected worker and keep prior threads for the cleanup check.
+
+        Args:
+            worker: Thread created for a requested listener.
+        """
+        workers.append(worker)
+        if len(workers) == failure:
+            raise RuntimeError("can't start new thread")
+        start(worker)
+
+    with (
+        patch.object(Thread, "start", start_worker),
+        patch.object(LocalWorldServer, "serve_forever") as serve,
+    ):
+        result = CliRunner().invoke(app, ["--config", str(config)])
+
+    assert result.exit_code != 0
+    assert len(workers) == failure
+    assert not any(worker.is_alive() for worker in workers)
+    serve.assert_not_called()
+    assert "localhost:" not in result.output
+    assert snapshot(legacy) == before
+
+
+@pytest.mark.parametrize("after_wake", [False, True])
+def test_interrupted_worker_activation_stops_before_socket_close(legacy, launch_profile, after_wake):
+    """Handle interruption just after waking a listener without leaving a busy worker.
+
+    Args:
+        legacy: Existing world to upgrade for this run.
+        launch_profile: Valid world and CDN configuration.
+        after_wake: Interrupt either side of the transfer to the worker.
+    """
+    signal = Event()
+    wake = signal.set
+    stopped = Event()
+    sequence = []
+
+    def interrupted():
+        """Interrupt the main thread once and let cleanup complete the handoff."""
+        if sequence:
+            wake()
+            return
+        sequence.append("interrupt")
+        if after_wake:
+            wake()
+        raise KeyboardInterrupt
+
+    def serve():
+        """Bound the test even if the shutdown callback was not registered."""
+        if not stopped.wait(1):
+            sequence.append("timeout")
+
+    def shutdown():
+        """Record shutdown before ExitStack can close the listener."""
+        sequence.append("shutdown")
+        stopped.set()
+
+    with (
+        patch("pwm.runtime.Event", side_effect=[Event(), signal]),
+        patch.object(signal, "set", interrupted),
+        patch.object(GlobalGameServer, "serve_forever", side_effect=serve),
+        patch.object(GlobalGameServer, "shutdown", side_effect=shutdown),
+        patch.object(LocalWorldServer, "serve_forever") as main,
+    ):
+        result = CliRunner().invoke(app, ["--config", str(launch_profile)])
+    assert result.exit_code != 0
+    assert sequence == ["interrupt", "shutdown"]
+    main.assert_not_called()

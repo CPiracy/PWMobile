@@ -5,11 +5,58 @@ import sqlite3
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.cdn.server import ResourceServer
 from pwm.config.world import game_options, parse_options, world_options
+
+
+def _reserve_worker(stack):
+    """Start an idle worker before upgrading a database or serving any requests.
+
+    Args:
+        stack: World lifetime, including startup failure cleanup.
+
+    Returns:
+        A function that hands the listener to the waiting worker after commit.
+    """
+    ready = Event()
+    listener = None
+
+    def serve():
+        """Exit without serving when another startup step failed."""
+        ready.wait()
+        if listener is not None:
+            listener.serve_forever()
+
+    def activate(server):
+        """Start the listener and arrange shutdown before closing its socket.
+
+        Args:
+            server: A bound service belonging to the committed world.
+        """
+        nonlocal listener
+        stack.callback(stop)
+        listener = server
+        ready.set()
+
+    def stop():
+        """Wake an interrupted handoff and shut down before the socket closes."""
+        if listener is not None:
+            ready.set()
+            listener.shutdown()
+
+    def join():
+        """Release idle workers even if a different service failed to start."""
+        ready.set()
+        if worker.is_alive():
+            worker.join()
+
+    worker = Thread(target=serve)
+    stack.callback(join)
+    worker.start()
+    return activate
 
 
 def start_world(
@@ -76,6 +123,8 @@ def start_world(
                 world_settings["start_game"] = partial(
                     game_factory or GlobalGameServer, port=args.game_port, scene=scene, **options
                 )
+            start_cdn = _reserve_worker(stack) if cdn is not None else None
+            start_game = _reserve_worker(stack) if game_settings is not None else None
             world = stack.enter_context(
                 factory(args.state, access_key=os.environ.get("PWM_LAB_ACCESS_KEY"), port=args.port, **world_settings)
             )
@@ -84,12 +133,10 @@ def start_world(
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))
 
-        for listener in (cdn, world.game):
-            if listener is not None:
-                worker = Thread(target=listener.serve_forever)
-                worker.start()
-                stack.callback(worker.join)
-                stack.callback(listener.shutdown)
+        if start_game is not None:
+            start_game(world.game)
+        if start_cdn is not None:
+            start_cdn(cdn)
 
         if cdn is not None:
             print(f"http://localhost:{cdn.server_port}", flush=True)

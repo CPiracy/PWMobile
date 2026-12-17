@@ -10,13 +10,15 @@ from pathlib import Path
 from command_coverage import dispatch_sites, literal_response_checks, literal_sends
 from protocol.examples import PACKETS, PROFILES, example_body
 from protocol.observe_global import Layouts
+from protocol.outbound import outgoing_sites
+from protocol.outbound_cases import OUTBOUND_CASES
 from protocol.route_effects import REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
 
 from pwm.game import global_game
 from pwm.protocol.catalog import COMMANDS
 
 
-def inventory():
+def inventory(*, indirect=None):
     """Separate dispatch branches, offline checks and corpus cases for each direction."""
     source = textwrap.dedent(inspect.getsource(global_game.GameHandler.dispatch))
     routes = (set(dispatch_sites(source, vars(global_game))) - {1}) | {global_game.LOGIN}
@@ -29,6 +31,10 @@ def inventory():
         raise ValueError(f"Unmapped dispatch numbers: {sorted(absent)}")
     profiles = {int(key): source for source, examples in PROFILES.items() for key in examples}
     scenarios = {number: profiles[anchor] for number, (anchor, _) in (SCENARIO_REPLIES | SCENE_MARKERS).items()}
+    scenarios.update({number: case for case, checks_by_number in OUTBOUND_CASES.items() for number in checks_by_number})
+    send_sites, unresolved = outgoing_sites()
+    if indirect is not None:
+        indirect.update(unresolved)
     rows = {}
     for number, descriptor in COMMANDS.items():
         direction = descriptor.name[:2]
@@ -45,12 +51,33 @@ def inventory():
             expected_refusal=REFUSALS[number][0] if number in REFUSALS else None,
             expected_state=STATE.get(number),
             scenario_source=scenarios.get(number),
+            outbound_sites=send_sites.get(number, []),
             literal_test_sites=len(sends.get(number, ()))
             if direction == "CG"
             else sum(map(len, checks.get(number, {}).values())),
             cases=dict(cases),
         )
     return rows
+
+
+def validate_observations(rows, report):
+    """Require a complete test run and compare outbound wire evidence with the static inventory."""
+    if report["exit_status"] or report["excluded"] or not report["passed"]:
+        raise ValueError("Incomplete observation run")
+    observed = {}
+    for key, counts in report["observations"].items():
+        direction, number = key.split(":")
+        if direction != "GC" or number in {"1", "2"}:
+            continue
+        if not counts or min(counts.values()) <= 0 or counts.keys() - {"exact", "field_order"}:
+            raise ValueError(f"Unverified response {key}: {sorted(counts)}")
+        observed[int(number)] = counts
+    candidates = {number for number, row in rows.items() if row["outbound_sites"]}
+    if candidates != observed.keys():
+        raise ValueError(
+            f"Missing replies {sorted(candidates - observed.keys())}, unexpected replies {sorted(observed.keys() - candidates)}"
+        )
+    return dict(sum((Counter(counts) for counts in observed.values()), Counter()))
 
 
 def summary(rows):
@@ -83,14 +110,28 @@ def summary(rows):
         {row[key] for row in rows.values() for key in ("expected_reply", "expected_refusal") if row[key] is not None}
     )
     totals["GC"]["additional_scenario_responses"] = sum(bool(r["scenario_source"]) for r in rows.values())
+    totals["GC"]["outbound_candidates"] = sum(bool(r["outbound_sites"]) for r in rows.values())
     return totals
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="Write per-number counts without message bodies")
-    data = inventory()
-    output = parser.parse_args().output
+    parser.add_argument("--indirect", type=Path, help="List dynamic send expressions for manual review")
+    parser.add_argument(
+        "--observations", type=Path, help="Require a complete --global-outbound audit with --global-report-order"
+    )
+    options = parser.parse_args()
+    indirect = {}
+    data = inventory(indirect=indirect)
+    output = options.output
+    if options.indirect:
+        options.indirect.write_text(json.dumps(indirect, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if output:
         output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps(summary(data), indent=2))
+    totals = summary(data)
+    if options.observations:
+        totals["GC"]["observed"] = validate_observations(
+            data, json.loads(options.observations.read_text(encoding="utf-8"))
+        )
+    print(json.dumps(totals, indent=2))

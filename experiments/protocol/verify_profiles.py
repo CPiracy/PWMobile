@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from protocol.examples import PROFILES
+from protocol.outbound_cases import OUTBOUND_CASES
 from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
 
 from pwm.protocol.catalog import command_type
@@ -17,13 +18,21 @@ def source(item):
     return f"{Path(item.path).stem}::{item.originalname or item.name}"
 
 
+def pytest_addoption(parser):
+    """Include additional outbound-only scenarios when requested."""
+    parser.addoption(
+        "--global-outbound", action="store_true", help="Include server response tests beyond the request profiles"
+    )
+
+
 def pytest_collection_modifyitems(config, items):
     """Run only the referenced local tests and reject a partial selection."""
+    sources = PROFILES.keys() | (OUTBOUND_CASES.keys() if config.getoption("--global-outbound") else set())
     selected = []
     others = []
     for item in items:
-        (selected if source(item) in PROFILES else others).append(item)
-    missing = PROFILES.keys() - {source(item) for item in selected}
+        (selected if source(item) in sources else others).append(item)
+    missing = sources - {source(item) for item in selected}
     if missing:
         raise pytest.UsageError(f"Missing profile sources: {sorted(missing)}")
     config.hook.pytest_deselected(items=others)
@@ -82,9 +91,10 @@ def verify_profile(request, monkeypatch):
     """Check declared field paths and explicit response conditions for the same test."""
     from test_global_game import Client
 
+    case = source(request.node)
+    additional = OUTBOUND_CASES.get(case, {})
     profiles = {
-        int(key): fingerprint(command_type(int(key))(**fields))
-        for key, fields in PROFILES[source(request.node)].items()
+        int(key): fingerprint(command_type(int(key))(**fields)) for key, fields in PROFILES.get(case, {}).items()
     }
     shapes = set(profiles)
     checks = REPLIES | REFUSALS
@@ -92,6 +102,7 @@ def verify_profile(request, monkeypatch):
     if pending & STATE.keys():
         observe_state(monkeypatch, pending)
     scenario = {gc for gc, (anchor, _) in (SCENARIO_REPLIES | SCENE_MARKERS).items() if anchor in profiles}
+    scenario.update(additional)
     marked = {}
     active = set()
     send, receive = Client.send, Client.receive
@@ -118,10 +129,11 @@ def verify_profile(request, monkeypatch):
         if frame is not None:
             reply_id, payload = frame
             if reply_id in scenario:
-                if reply_id in SCENE_MARKERS and not payload:
-                    marked[client] = reply_id
-                elif reply_id in SCENARIO_REPLIES:
-                    _, predicate = SCENARIO_REPLIES[reply_id]
+                if reply_id in SCENE_MARKERS:
+                    if not payload:
+                        marked[client] = reply_id
+                else:
+                    predicate = additional.get(reply_id) or SCENARIO_REPLIES[reply_id][1]
                     if predicate(command_type(reply_id).FromString(payload)):
                         scenario.remove(reply_id)
             if reply_id == 10954 and client in marked:

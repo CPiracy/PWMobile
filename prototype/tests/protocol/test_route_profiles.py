@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from protocol.examples import PROFILES
 from protocol.observe_global import Layouts, only_field_order_changed
+from protocol.outbound_cases import OUTBOUND_CASES
 from protocol.route_effects import FOLLOW_UP, PEER, REFUSALS, REPLIES, SCENARIO_REPLIES, SCENE_MARKERS, STATE
 from protocol.verify_profiles import fingerprint
 
@@ -29,7 +30,8 @@ MODELS = {int(key): command_type(int(key))(**fields) for group in PROFILES.value
 def test_project_profiles_are_client_only_and_reproducible():
     assert 10002 not in MODELS
     assert len(MODELS) == sum(map(len, PROFILES.values()))
-    for source in PROFILES:
+    assert not (PROFILES.keys() & OUTBOUND_CASES.keys())
+    for source in PROFILES.keys() | OUTBOUND_CASES.keys():
         module, function = source.split("::")
         test = Path(__file__).parents[1] / "game" / f"{module}.py"
         assert f"def {function}(" in test.read_text(encoding="utf-8-sig"), source
@@ -93,7 +95,10 @@ def test_profile_checkpoints_cover_every_profile():
     assert not (scenarios.keys() & replies)
     for anchor, _ in scenarios.values():
         assert anchor in MODELS
-    for reply in replies | scenarios.keys():
+    additional = {number for group in OUTBOUND_CASES.values() for number in group}
+    assert len(additional) == sum(map(len, OUTBOUND_CASES.values()))
+    assert not additional & (replies | scenarios.keys())
+    for reply in replies | scenarios.keys() | additional:
         assert COMMANDS[reply].name.startswith("GC_")
 
 

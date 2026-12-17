@@ -5,7 +5,7 @@ from collections import Counter
 import pytest
 from google.protobuf import message_factory
 from protocol.audit_boundaries import encode_varint
-from protocol.audit_routes import inventory, summary
+from protocol.audit_routes import inventory, summary, validate_observations
 
 from pwm.protocol.catalog import COMMANDS, command_type, request, response
 
@@ -60,7 +60,13 @@ def test_all_dispatch_sites_are_client_commands():
     rows = inventory()
     assert rows[10002]["route"]
     assert rows[10004]["route"]
+    outgoing = {n for n, row in rows.items() if row["outbound_sites"]}
+    checked = {r[k] for r in rows.values() for k in ("expected_reply", "expected_refusal") if r[k] is not None}
+    checked.update(n for n, row in rows.items() if row["scenario_source"])
+    assert outgoing == checked
+    assert all(rows[n]["direction"] == "GC" for n in outgoing)
     totals = summary(rows)
+    assert totals["GC"]["outbound_candidates"] == len(outgoing)
     assert totals["GC"]["routes"] == 0
     assert totals["CG"]["routes"] >= 202
     assert totals["CG"]["routes_without_stored_examples"] == [10002]
@@ -69,3 +75,22 @@ def test_all_dispatch_sites_are_client_commands():
     assert totals["CG"]["fixtures"] + totals["GC"]["fixtures"] == 108
     for direction in totals.values():
         assert direction["cases"].keys() <= {"exact", "normalised"}
+
+
+def test_outbound_report_requires_full_coverage_and_preserved_values():
+    rows = {10005: {"outbound_sites": ["created_role"]}}
+    observations = {
+        "GC:2": {"unmapped": 2},
+        "CG:10004": {"decode_error": 1},
+        "GC:10005": {"exact": 2, "field_order": 3},
+    }
+    report = {"passed": 1, "excluded": 0, "exit_status": 0, "observations": observations}
+    assert validate_observations(rows, report) == {"exact": 2, "field_order": 3}
+    for change in (
+        {"excluded": 1},
+        {"observations": {}},
+        {"observations": observations | {"GC:10534": {"exact": 1}}},
+        {"observations": {"GC:10005": {"normalised": 1}}},
+    ):
+        with pytest.raises(ValueError):
+            validate_observations(rows, report | change)

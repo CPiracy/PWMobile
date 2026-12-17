@@ -13,9 +13,14 @@ from google.protobuf.message import DecodeError
 
 
 class Layouts:
-    """Load an external descriptor set once for the offline test run."""
+    """Load the server catalog or a caller-supplied descriptor set for offline observations."""
 
-    def __init__(self, schema_dir):
+    def __init__(self, schema_dir=None):
+        if schema_dir is None:
+            from pwm.protocol.catalog import COMMANDS, command_type
+
+            self.types = {number: command_type(number) for number in COMMANDS}
+            return
         pool = descriptor_pool.DescriptorPool()
         descriptor = (schema_dir / "global17990.proto.pb").read_bytes()
         for file in descriptor_pb2.FileDescriptorSet.FromString(descriptor).file:
@@ -35,6 +40,8 @@ class Layouts:
             return "wrong_direction"
         try:
             instance = cls.FromString(body)
+            if not instance.IsInitialized():
+                return "missing_required"
             encoded = instance.SerializeToString()
             instance.DiscardUnknownFields()
             if encoded != instance.SerializeToString():
@@ -102,8 +109,10 @@ def check_local_cases(layouts):
 
 
 def pytest_addoption(parser):
-    """Require explicit local schema and output locations for this opt-in plugin."""
-    parser.addoption("--global-schemas", type=Path, required=True)
+    """Use the installed catalog by default and require an explicit output location."""
+    parser.addoption(
+        "--global-schemas", type=Path, help="Override the installed numeric catalog with reviewed local schemas"
+    )
     parser.addoption("--global-audit", type=Path, required=True)
 
 

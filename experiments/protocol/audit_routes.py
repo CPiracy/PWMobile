@@ -1,0 +1,74 @@
+"""Report per-command server routing and local fixture evidence without client files."""
+
+import argparse
+import inspect
+import json
+import textwrap
+from collections import Counter
+from pathlib import Path
+
+from command_coverage import dispatch_sites, literal_response_checks, literal_sends
+from protocol.examples import PACKETS, example_body
+from protocol.observe_global import Layouts
+
+from pwm.game import global_game
+from pwm.protocol.catalog import COMMANDS
+
+
+def inventory():
+    """Separate dispatch branches, offline checks and corpus cases for each direction."""
+    source = textwrap.dedent(inspect.getsource(global_game.GameHandler.dispatch))
+    routes = (set(dispatch_sites(source, vars(global_game))) - {1}) | {global_game.LOGIN}
+    tests = sorted((Path(__file__).resolve().parents[2] / "prototype/tests").rglob("test_*.py"))
+    sends = literal_sends(tests)
+    checks = literal_response_checks(tests)
+    layouts = Layouts()
+    absent = routes.difference(COMMANDS)
+    if absent:
+        raise ValueError(f"Unmapped dispatch numbers: {sorted(absent)}")
+    rows = {}
+    for number, descriptor in COMMANDS.items():
+        direction = descriptor.name[:2]
+        packet = PACKETS.get(str(number), {})
+        cases = Counter(
+            layouts.classify(direction, number, example_body(number, name)) for name in packet.get("cases", {})
+        )
+        rows[number] = dict(
+            direction=direction,
+            fields=len(descriptor.fields),
+            route=number in routes,
+            literal_test_sites=len(sends.get(number, ()))
+            if direction == "CG"
+            else sum(map(len, checks.get(number, {}).values())),
+            cases=dict(cases),
+        )
+    return rows
+
+
+def summary(rows):
+    """Count overlapping evidence sets separately for each direction."""
+    totals = {}
+    for direction in ("CG", "GC"):
+        items = [r for r in rows.values() if r["direction"] == direction]
+        routes = [r for r in items if r["route"]]
+        totals[direction] = dict(
+            commands=len(items),
+            empty_models=sum(not r["fields"] for r in items),
+            literal_tests=sum(bool(r["literal_test_sites"]) for r in items),
+            fixtures=sum(bool(r["cases"]) for r in items),
+            cases=dict(sum((Counter(r["cases"]) for r in items), Counter())),
+            routes=len(routes),
+            routes_with_fixtures=sum(bool(r["cases"]) for r in routes),
+            routes_with_literal_tests=sum(bool(r["literal_test_sites"]) for r in routes),
+        )
+    return totals
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, help="Write per-number counts without message bodies")
+    data = inventory()
+    output = parser.parse_args().output
+    if output:
+        output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(summary(data), indent=2))

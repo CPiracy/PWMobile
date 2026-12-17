@@ -9,7 +9,6 @@ from threading import Thread
 from pwm.api.local_world import LocalWorldServer
 from pwm.cdn.server import ResourceServer
 from pwm.config.world import game_options, parse_options, world_options
-from pwm.game.global_game import GlobalGameServer
 
 
 def start_world(
@@ -67,6 +66,8 @@ def start_world(
             )
             if game_settings is not None:
                 scene, settings = game_settings
+                from pwm.game.global_game import GlobalGameServer
+
                 factory = game_factory or GlobalGameServer
                 world.game = stack.enter_context(factory(world, args.game_port, scene, **settings))
         except (OSError, ValueError, sqlite3.Error) as error:

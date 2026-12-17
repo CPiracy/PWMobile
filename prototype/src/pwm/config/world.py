@@ -6,7 +6,6 @@ import ssl
 from pathlib import Path
 
 from pwm.api.local_world import read_account_file
-from pwm.game.global_game import load_scene, parse_scene
 from pwm.protocol.global_wire import load_send_mask
 from pwm.protocol.registry import load_registry
 
@@ -393,6 +392,8 @@ def scenario_scene(source):
     Returns:
         An initialized scene.
     """
+    from pwm.game.global_game import load_scene, parse_scene
+
     return load_scene(source) if isinstance(source, Path) else parse_scene(source)
 
 

@@ -1,6 +1,8 @@
 """Verify startup ordering with local files and loopback listeners."""
 
 import socket
+import subprocess
+import sys
 from contextlib import closing
 from unittest.mock import patch
 
@@ -84,3 +86,30 @@ def test_extra_help_does_not_announce_a_listener(tmp_path):
     assert "--game-scene" in result.output
     assert "http://localhost:" not in result.output
     assert not (tmp_path / "data.db").exists()
+
+
+def test_api_only_server_does_not_load_game_listener(tmp_path):
+    """Start the HTTP world in a fresh interpreter without importing the TCP server."""
+    program = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+from pwm.api.local_world import LocalWorldServer
+from pwm.runtime import start_world
+
+with patch.object(LocalWorldServer, "serve_forever") as serve:
+    start_world([], database=Path("api.db"), api_port=0, allow_registration=True)
+    serve.assert_called_once()
+assert "pwm.game.global_game" not in sys.modules
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", program],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("http://localhost:")
+    assert (tmp_path / "api.db").is_file()

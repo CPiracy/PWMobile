@@ -262,3 +262,14 @@ def save_pill_balance(database, role_id, resource, amount):
     column = {"skill_soul": Role.skill_soul, "divinity": Role.divinity}[resource]
     statement = update(Role.__table__).where(Role.character_id == role_id).values({column: amount})
     change_one(database, statement, "Could not save pill balance")
+
+
+def adjust_max_hp(database, role_id, delta, error):
+    """Apply a bounded health change and clamp current HP without healing the character."""
+    maximum = Stats.max_hp + delta
+    statement = (
+        update(Stats.__table__)
+        .where(Stats.character_id == role_id, maximum.between(1, 2147483647))
+        .values(max_hp=maximum, hp=func.min(Stats.hp, maximum))
+    )
+    change_one(database, statement, error)

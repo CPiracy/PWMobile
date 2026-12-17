@@ -17994,18 +17994,9 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return False
         with self.world.transaction(write=True) as database:
-            return (
-                database.execute(
-                    """
-                INSERT INTO global_artifact_pack (character_id, pack_pos, data_id)
-                SELECT c.id, ?, ? FROM characters c JOIN global_roles g ON c.id = g.character_id
-                WHERE c.account_id = ? AND c.id = ?
-                ON CONFLICT (character_id, pack_pos) DO NOTHING
-            """,
-                    (position, data_id, account_id, role_id),
-                ).rowcount
-                == 1
-            )
+            if owned_role(database, account_id, role_id) is None:
+                return False
+            return pack.acquire(database, role_id, data_id, position)
 
     def grant_item(self, account_id, role_id, item_id, quantity):
         """Grant a configured item from server code and publish only committed slot changes."""

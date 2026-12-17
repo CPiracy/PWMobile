@@ -1,8 +1,8 @@
 """Owned artifact packs and equipment selection for an authored Global profile."""
 
 from dataclasses import dataclass, field
-from sqlite3 import IntegrityError
 
+from pwm.db import artifacts as store
 from pwm.game.global_inventory import (
     MAX_ITEM_INTEGER,
     consume_item_stack,
@@ -22,51 +22,7 @@ ARTIFACT_PACK = 11127
 NO_ARTIFACT = -1
 SYNC_ALL = 0
 UPDATE_ONE = 1
-ARTIFACT_SCHEMA = (
-    """
-    CREATE TABLE IF NOT EXISTS global_artifact_shards (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        data_id INTEGER NOT NULL,
-        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, data_id)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS global_artifact_pack (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        pack_pos INTEGER NOT NULL CHECK (pack_pos >= 0),
-        data_id INTEGER NOT NULL CHECK (data_id > 0),
-        PRIMARY KEY (character_id, pack_pos)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS global_active_artifact (
-        character_id INTEGER PRIMARY KEY,
-        applied_max_hp INTEGER NOT NULL DEFAULT 0,
-        pack_pos INTEGER NOT NULL,
-        FOREIGN KEY (character_id, pack_pos)
-            REFERENCES global_artifact_pack (character_id, pack_pos) ON DELETE CASCADE
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS global_artifact_levels (
-        character_id INTEGER NOT NULL,
-        pack_pos INTEGER NOT NULL,
-        base_level INTEGER NOT NULL CHECK (base_level BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, pack_pos),
-        FOREIGN KEY (character_id, pack_pos)
-            REFERENCES global_artifact_pack (character_id, pack_pos) ON DELETE CASCADE
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS global_artifact_sync_levels (
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        data_id INTEGER NOT NULL CHECK (data_id > 0),
-        sync_level INTEGER NOT NULL CHECK (sync_level BETWEEN 1 AND 2147483647),
-        PRIMARY KEY (character_id, data_id)
-    )
-    """,
-)
+ARTIFACT_SCHEMA = store.SCHEMA
 
 
 @dataclass(frozen=True)
@@ -309,26 +265,14 @@ class ArtifactPack:
         data_id, limit, minimum = self.temper[stack.item_id]
         if server_level < minimum or role["level"] < self.artifacts[data_id].minimum_level:
             return 0
-        row = database.execute(
-            """
-            SELECT COALESCE(s.quantity, 0) FROM global_artifact_pack p
-            LEFT JOIN global_artifact_shards s USING (character_id, data_id)
-            WHERE p.character_id=? AND p.data_id=? AND p.pack_pos < ?
-        """,
-            (role["id"], data_id, self.capacity),
-        ).fetchone()
-        if row is None or row[0] >= limit:
+        state = store.type_state(database, role["id"], data_id, self.capacity)
+        if state is None:
             return 0
-        count = min(limit - row[0], stack.quantity)
-        saved = database.execute(
-            """
-            INSERT INTO global_artifact_shards (character_id, data_id, quantity) VALUES (?, ?, ?)
-            ON CONFLICT (character_id, data_id) DO UPDATE SET quantity=quantity+excluded.quantity
-        """,
-            (role["id"], data_id, count),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Artifact shard storage was skipped")
+        stored = state[2] or 0
+        if stored >= limit:
+            return 0
+        count = min(limit - stored, stack.quantity)
+        store.store_shards(database, role["id"], data_id, count)
         return count
 
     def salvage_shards(self, database, role, stack, server_level):
@@ -341,17 +285,10 @@ class ArtifactPack:
         artifact = self.artifacts[data_id]
         if server_level < minimum or role["level"] < artifact.minimum_level:
             return None
-        row = database.execute(
-            """
-            SELECT s.sync_level FROM global_artifact_pack p
-            LEFT JOIN global_artifact_sync_levels s USING (character_id, data_id)
-            WHERE p.character_id=? AND p.data_id=? AND p.pack_pos < ?
-        """,
-            (role["id"], data_id, self.capacity),
-        ).fetchone()
-        if row is None:
+        state = store.type_state(database, role["id"], data_id, self.capacity)
+        if state is None:
             return None
-        level = artifact.initial_sync_level if row[0] is None else row[0]
+        level = artifact.initial_sync_level if state[1] is None else state[1]
         return (reward, quantity) if level >= maximum else None
 
     def acquire(self, database, role_id, data_id, position):
@@ -367,15 +304,7 @@ class ArtifactPack:
         Returns:
             Whether the artifact was inserted into its reserved position.
         """
-        saved = database.execute(
-            """
-            INSERT INTO global_artifact_pack (character_id, pack_pos, data_id)
-            VALUES (?, ?, ?)
-            ON CONFLICT (character_id, pack_pos) DO NOTHING
-        """,
-            (role_id, position, data_id),
-        )
-        return saved.rowcount == 1
+        return store.acquire(database, role_id, position, data_id)
 
     def snapshot(self, database, role_id):
         """Encode the current artifact pack and active position for scene entry.
@@ -388,17 +317,7 @@ class ArtifactPack:
         """
         snapshot = command_type(ARTIFACT_PACK)(f2=SYNC_ALL, f4=self.capacity)
         active = NO_ARTIFACT
-        rows = database.execute(
-            """
-            SELECT p.pack_pos, p.data_id, s.pack_pos IS NOT NULL, l.base_level
-            FROM global_artifact_pack p LEFT JOIN global_active_artifact s
-              ON p.character_id = s.character_id AND p.pack_pos = s.pack_pos
-            LEFT JOIN global_artifact_levels l ON p.character_id = l.character_id AND p.pack_pos = l.pack_pos
-            WHERE p.character_id = ? AND p.pack_pos < ? ORDER BY p.pack_pos
-        """,
-            (role_id, self.capacity),
-        )
-        for position, data_id, selected, level in rows:
+        for position, data_id, selected, level in store.slots(database, role_id, self.capacity):
             if (artifact := self.artifacts.get(data_id)) is None:
                 continue
             snapshot.f1.add(**artifact.pack_entry(data_id, position, level))
@@ -417,26 +336,11 @@ class ArtifactPack:
         Returns:
             True when the active position changed.
         """
-        row = database.execute(
-            """
-            SELECT data_id FROM global_artifact_pack WHERE character_id = ? AND pack_pos = ?
-        """,
-            (role["id"], position),
-        ).fetchone()
+        row = store.slot(database, role["id"], position)
         artifact = self.artifacts.get(row[0]) if row is not None else None
         if artifact is None or role["level"] < artifact.minimum_level:
             return False
-        return (
-            database.execute(
-                """
-            INSERT INTO global_active_artifact (character_id, pack_pos) VALUES (?, ?)
-            ON CONFLICT (character_id) DO UPDATE SET pack_pos = excluded.pack_pos
-            WHERE global_active_artifact.pack_pos <> excluded.pack_pos
-        """,
-                (role["id"], position),
-            ).rowcount
-            == 1
-        )
+        return store.equip(database, role["id"], position)
 
     def upgrade(self, database, role, position, *, default_silver):
         """Spend the authored material and persist one base-level increase.
@@ -452,17 +356,10 @@ class ArtifactPack:
             IntegrityError: A Bag or base-level write failed and needs rollback.
         """
         role_id = role["id"]
-        row = database.execute(
-            """
-            SELECT p.data_id, l.base_level FROM global_artifact_pack p LEFT JOIN global_artifact_levels l
-              ON p.character_id = l.character_id AND p.pack_pos = l.pack_pos
-            WHERE p.character_id = ? AND p.pack_pos = ?
-        """,
-            (role_id, position),
-        ).fetchone()
-        if row is None or row["base_level"] is not None:
+        row = store.slot(database, role_id, position)
+        if row is None or row[1] is not None:
             return None
-        data_id = row["data_id"]
+        data_id = row[0]
         artifact = self.artifacts.get(data_id)
         if artifact is None or artifact.upgrade_material is None or role["level"] < artifact.minimum_level:
             return None
@@ -489,23 +386,11 @@ class ArtifactPack:
                 break
 
         level = artifact.base_level + 1
-        saved = database.execute(
-            """
-            INSERT INTO global_artifact_levels (character_id, pack_pos, base_level) VALUES (?, ?, ?)
-        """,
-            (role_id, position, level),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save the checked artifact base-level increase")
-        active = database.execute(
-            """
-            SELECT p.pack_pos, p.data_id FROM global_active_artifact s JOIN global_artifact_pack p
-              ON s.character_id = p.character_id AND s.pack_pos = p.pack_pos
-            WHERE s.character_id = ? AND p.pack_pos < ?
-        """,
-            (role_id, self.capacity),
-        ).fetchone()
-        equipped = active[0] if active is not None and active[1] in self.artifacts else NO_ARTIFACT
+        store.upgrade(database, role_id, position, level)
+        active = store.active(database, role_id)
+        equipped = NO_ARTIFACT
+        if active is not None and active[3] < self.capacity and active[0] in self.artifacts:
+            equipped = active[3]
         update = command_type(ARTIFACT_PACK)(
             f1=[artifact.pack_entry(data_id, position, level)], f2=UPDATE_ONE, f3=equipped
         ).SerializeToString()
@@ -525,16 +410,7 @@ class ArtifactPack:
 
     def archive(self, database, role_id):
         """Yield one configured archive entry per owned type regardless of equipment."""
-        rows = database.execute(
-            """
-            SELECT DISTINCT p.data_id, s.sync_level, t.quantity FROM global_artifact_pack p
-            LEFT JOIN global_artifact_shards t USING (character_id, data_id)
-            LEFT JOIN global_artifact_sync_levels s USING (character_id, data_id)
-            WHERE p.character_id = ? AND p.pack_pos < ? ORDER BY p.data_id
-        """,
-            (role_id, self.capacity),
-        )
-        for data_id, saved_level, shards in rows:
+        for data_id, saved_level, shards in store.archive(database, role_id, self.capacity):
             artifact = self.artifacts.get(data_id)
             if artifact is not None and artifact.initial_sync_level is not None:
                 yield data_id, artifact.initial_sync_level if saved_level is None else saved_level, shards
@@ -566,15 +442,7 @@ class ArtifactPack:
     def rating(self, database, role_id):
         """Combine the archive with skill and carving points of the active item."""
         total = self.archive_bonus(database, role_id, "sync_rating")
-        row = database.execute(
-            """
-            SELECT p.data_id, l.base_level FROM global_active_artifact s
-            JOIN global_artifact_pack p USING (character_id, pack_pos)
-            LEFT JOIN global_artifact_levels l USING (character_id, pack_pos)
-            WHERE s.character_id = ?
-        """,
-            (role_id,),
-        ).fetchone()
+        row = store.active(database, role_id)
         if row and (artifact := self.artifacts.get(row[0])):
             upgrade = artifact.upgrade_material
             if row[1] is not None and upgrade and upgrade.equipped_rating is not None:
@@ -606,19 +474,8 @@ class ArtifactPack:
         ):
             return None
         role_id = role["id"]
-        if not database.execute(
-            """
-            SELECT 1 FROM global_artifact_pack WHERE character_id = ? AND data_id = ? AND pack_pos < ?
-        """,
-            (role_id, data_id, self.capacity),
-        ).fetchone():
-            return None
-        if database.execute(
-            """
-            SELECT 1 FROM global_artifact_sync_levels WHERE character_id = ? AND data_id = ?
-        """,
-            (role_id, data_id),
-        ).fetchone():
+        state = store.type_state(database, role_id, data_id, self.capacity)
+        if state is None or state[1] is not None:
             return None
         changes, balance = {}, None
         if (cost := artifact.sync_cost) is not None:
@@ -629,58 +486,29 @@ class ArtifactPack:
                 return None
             balance = current_silver - cost.silver_cost
             save_wallet_balance(database, role_id, SILVER_COIN, balance)
-        saved = database.execute(
-            """
-            INSERT INTO global_artifact_sync_levels (character_id, data_id, sync_level) VALUES (?, ?, ?)
-        """,
-            (role_id, data_id, target_level),
-        )
-        if saved.rowcount != 1:
-            raise IntegrityError("Could not save the checked artifact Sync level")
-        stored = database.execute(
-            """
-            SELECT quantity FROM global_artifact_shards WHERE character_id=? AND data_id=?
-        """,
-            (role_id, data_id),
-        ).fetchone()
+        store.upgrade_sync(database, role_id, data_id, target_level)
         return (
             changes,
             balance,
             command_type(ARTIFACT_SYNC_DATA)(
-                f1=[sync_entry(data_id, target_level, stored[0] if stored else None)], f2=UPDATE_ONE
+                f1=[sync_entry(data_id, target_level, state[2])], f2=UPDATE_ONE
             ).SerializeToString(),
         )
 
 
 def initialize_artifacts(database, pack):
     """Restore active bonuses on startup, including profile changes and legacy databases."""
-    if pack is not None:
-        for schema in ARTIFACT_SCHEMA:
-            database.execute(schema)
-    columns = {row[1] for row in database.execute("PRAGMA table_info(global_active_artifact)")}
-    if "applied_max_hp" not in columns:
-        if pack is None:
-            return
-        database.execute("ALTER TABLE global_active_artifact ADD COLUMN applied_max_hp INTEGER NOT NULL DEFAULT 0")
     catalog = pack.artifacts if pack else {}
-    for (role_id,) in database.execute("SELECT character_id FROM global_active_artifact").fetchall():
+    for (role_id,) in store.initialize(database, enabled=pack is not None):
         reconcile_artifact_health(database, role_id, catalog)
 
 
 def reconcile_artifact_health(database, role_id, catalog):
     """Apply the difference from the last committed active bonus in the caller's transaction."""
-    row = database.execute(
-        """
-        SELECT p.data_id, l.base_level, s.applied_max_hp FROM global_active_artifact s
-        JOIN global_artifact_pack p USING (character_id, pack_pos)
-        LEFT JOIN global_artifact_levels l USING (character_id, pack_pos)
-        WHERE s.character_id = ?
-    """,
-        (role_id,),
-    ).fetchone()
+    row = store.active(database, role_id)
     if row is None:
         return False
-    data_id, level, applied = row
+    data_id, level, applied, _ = row
     artifact = catalog.get(data_id)
     bonus = artifact.max_hp_bonus if artifact else 0
     if artifact and level is not None and artifact.upgrade_material:
@@ -690,27 +518,7 @@ def reconcile_artifact_health(database, role_id, catalog):
     delta = bonus - applied
     if not delta:
         return False
-    if (
-        database.execute(
-            """
-        UPDATE global_role_stats SET max_hp = max_hp + ?, hp = MIN(hp, max_hp + ?)
-        WHERE character_id = ? AND max_hp + ? BETWEEN 1 AND 2147483647
-    """,
-            (delta, delta, role_id, delta),
-        ).rowcount
-        != 1
-    ):
-        raise IntegrityError("Could not apply artifact health")
-    if (
-        database.execute(
-            """
-        UPDATE global_active_artifact SET applied_max_hp = ? WHERE character_id = ?
-    """,
-            (bonus, role_id),
-        ).rowcount
-        != 1
-    ):
-        raise IntegrityError("Could not record artifact health")
+    store.apply_health(database, role_id, delta, bonus)
     return True
 
 

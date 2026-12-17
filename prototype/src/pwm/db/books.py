@@ -1,13 +1,13 @@
 """Persist study materials and Sacred Book ownership, progression and board effects."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, delete, func, literal, select, update
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, delete, literal, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.inventory import BagStack
 from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
-from pwm.db.roles import Role, Stats
+from pwm.db.roles import Role, Stats, adjust_max_hp
 
 STUDY_CAPACITY = 99999
 
@@ -111,13 +111,7 @@ def apply_health(database, role_id, book_id, bonus):
     delta = bonus - applied
     if not delta:
         return False
-    maximum = Stats.max_hp + delta
-    statement = (
-        update(Stats.__table__)
-        .where(Stats.character_id == role_id, maximum.between(1, 2147483647))
-        .values(max_hp=maximum, hp=func.min(Stats.hp, maximum))
-    )
-    change_one(database, statement, "Could not save Sacred Book maximum health")
+    adjust_max_hp(database, role_id, delta, "Could not save Sacred Book maximum health")
     saved = update(Book.__table__).where(*key).values(applied_max_hp=bonus)
     change_one(database, saved, "Could not save applied Sacred Book maximum health")
     return True

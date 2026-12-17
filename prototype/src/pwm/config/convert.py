@@ -42,14 +42,12 @@ def _unique(items):
         Unambiguous profile fields.
 
     Raises:
-        ValueError: Encountered duplicate, reserved or sensitive fields.
+        ValueError: Encountered duplicate or sensitive fields.
     """
     result = {}
     for key, value in items:
         if key in result:
             raise ValueError("Duplicate JSON field")
-        if key == JSON_NULL:
-            raise ValueError("Reserved json_null field")
         if key.lower().replace("-", "_") in {
             "password",
             "secret",
@@ -76,13 +74,15 @@ def _encode(value):
         An equivalent TOML value.
 
     Raises:
-        ValueError: A nonfinite number cannot be a setting.
+        ValueError: A number is nonfinite or a field collides with the null marker.
     """
     if value is None:
         return {JSON_NULL: True}
     if isinstance(value, list):
         return [_encode(entry) for entry in value]
     if isinstance(value, dict):
+        if JSON_NULL in value:
+            raise ValueError("Reserved json_null field")
         return {key: _encode(entry) for key, entry in value.items()}
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError("Nonfinite profile number")
@@ -116,7 +116,7 @@ def _embed(source, key, base, external):
                 data["ground_poles"] = _relative(path.parent / data["ground_poles"], base)
         if key == "bigworld_chat" and isinstance(data, dict) and isinstance(data.get("relay_directory"), str):
             data["relay_directory"] = _relative(Path(data["relay_directory"]), base)
-        return _encode(data)
+        return data if key == "vouchers" else _encode(data)
     except ValueError as error:
         raise ValueError(f"{path}: {error}") from error
 

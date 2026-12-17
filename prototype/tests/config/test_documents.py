@@ -328,6 +328,33 @@ def test_resize_independent_crystals(tmp_path):
     assert path.read_bytes() == source.encode()
 
 
+@pytest.mark.parametrize("table_comment", [True, False])
+def test_ambiguous_reorder(tmp_path, table_comment):
+    """Preserve unattached notes on ordinary edits and refuse ambiguous moves.
+
+    Args:
+        tmp_path: Directory for synthetic rules.
+        table_comment: Place the note between reward headers or between items.
+    """
+    before = "[[quests.916.rewards]]" if table_comment else "  { id = 9"
+    offset = REWARDS.rindex(before)
+    source = REWARDS[:offset] + "# Which row?\r\n" + REWARDS[offset:]
+    path = write(tmp_path / "quest.toml", source)
+    files = ConfigFiles.load([path])
+    groups = files.model.quests[916].rewards
+    files.save()
+    assert path.read_bytes() == source.encode()
+    groups[0].items[0].quantity = 8
+    files.save()
+    edited = source.replace("quantity = 1", "quantity = 8", 1).encode()
+    assert path.read_bytes() == edited
+    rows = groups if table_comment else groups[0].items
+    rows.reverse()
+    with pytest.raises(ValueError, match="standalone"):
+        files.save()
+    assert path.read_bytes() == edited
+
+
 def test_resize_ambiguous_comment(tmp_path):
     """A standalone note might refer to the following item or to its entire group."""
     source = "[loot.1]\nitems = [\n  # Crystal\n  {id=9,quantity=1},\n]\n"

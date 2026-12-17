@@ -144,6 +144,54 @@ def test_invalid_inline_data_is_not_written(tmp_path, content):
     assert not path.exists()
 
 
+@pytest.mark.parametrize("amount", [1, 42])
+def test_numeric_voucher_named_json_null(tmp_path, amount):
+    """Keep numeric voucher amounts distinct from explicit nulls across files.
+
+    Args:
+        tmp_path: Temporary exercise directory.
+        amount: Positive credit, including the integer equal to True in Python.
+    """
+    from pwm.config.convert import convert_legacy
+
+    source = tmp_path / "vouchers.json"
+    source.write_text(json.dumps({"json_null": amount}))
+    args = [
+        "--state",
+        "demo.db",
+        "--game-port",
+        "0",
+        "--game-scene",
+        "scene.json",
+        "--game-send-mask-file",
+        "mask.bin",
+        "--game-vouchers",
+        str(source),
+    ]
+    path = tmp_path / "world.toml"
+    files = convert_legacy(path, args, inline=["vouchers"])
+    assert resolve_scenario(files)["game_vouchers"] == {"json_null": amount}
+    other = tmp_path / "other.toml"
+    other.write_bytes(b"scenario.profiles.vouchers.example = 5 # Note\n")
+    files = ConfigFiles.load([other, path])
+    files.model.scenario.profiles.vouchers["json_null"] = 7
+    files.save()
+    assert other.read_bytes() == b"scenario.profiles.vouchers.example = 5 # Note\n"
+    assert resolve_scenario(ConfigFiles.load([path, other]))["game_vouchers"] == {"json_null": 7, "example": 5}
+
+
+def test_boolean_voucher_rejected(tmp_path):
+    """Reject explicit null markers where a positive credit is required.
+
+    Args:
+        tmp_path: Temporary exercise directory.
+    """
+    path = tmp_path / "world.toml"
+    path.write_text("[scenario.profiles.vouchers]\njson_null = true\n")
+    with pytest.raises(ValueError, match="vouchers"):
+        ConfigFiles.load([path])
+
+
 def test_preserve_existing_output(tmp_path):
     """Never overwrite the original launch file.
 

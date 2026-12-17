@@ -8,11 +8,16 @@ from tempfile import NamedTemporaryFile
 import tomlkit
 from pydantic import ValidationError
 from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import AoT, Table
+from tomlkit.items import AoT, Comment, Table
 
 from pwm.config.models import Model, Reward, RewardItem, Settings
 from pwm.config.profile_fields import NullMarker
 from pwm.config.scenario import JSON_NULL
+
+
+def _is_null_marker(value):
+    """Distinguish a boolean null marker from a voucher worth one credit."""
+    return isinstance(value, dict) and len(value) == 1 and value.get(JSON_NULL) is True
 
 
 def _inline_nulls(value):
@@ -20,7 +25,7 @@ def _inline_nulls(value):
     if isinstance(value, list):
         return [_inline_nulls(item) for item in value]
     if isinstance(value, dict):
-        if value == {JSON_NULL: True}:
+        if _is_null_marker(value):
             marker = tomlkit.inline_table()
             marker[JSON_NULL] = True
             return marker
@@ -40,7 +45,7 @@ def _leaves(data, prefix=()):
     """
     for key, value in data.items():
         path = (*prefix, str(key))
-        if isinstance(value, dict) and value and value != {JSON_NULL: True}:
+        if isinstance(value, dict) and value and not _is_null_marker(value):
             yield from _leaves(value, path)
         else:
             yield path, value
@@ -92,7 +97,7 @@ def _load(sources):
             table = merged
             for i, key in enumerate(path, 1):
                 prefix = path[:i]
-                last = i == len(path) and (not isinstance(value, dict) or value == {JSON_NULL: True})
+                last = i == len(path) and (not isinstance(value, dict) or _is_null_marker(value))
                 conflict = owners.get(prefix) or (sections.get(prefix) if last else None)
                 if conflict is not None:
                     raise ValueError(f"{file.name}: Duplicate path {'.'.join(prefix)} in {conflict} and {file}")
@@ -161,8 +166,6 @@ def _resize(node, original, current, key):
         or not all(type(row) is kind for row in (*original, *current))
     ):
         raise ValueError("Editing the number of array entries requires creating a new document")
-    if any(line.lstrip().startswith("#") for line in node.as_string().splitlines()):
-        raise ValueError("Cannot infer the owner of a standalone comment when resizing rows")
     newline = node[-1].trivia.trail if isinstance(node, AoT) else None
     keep = {id(row) for row in current}
     if original and current and not any(id(row) in keep for row in original):
@@ -231,23 +234,29 @@ def _patch(node, current, rows, path):
     if current is None:
         raise ValueError("Removing an existing value requires creating a new document")
     if isinstance(current, NullMarker):
-        if node == {JSON_NULL: True}:
+        if _is_null_marker(node):
             return node
         if isinstance(node, (dict, list)):
             raise ValueError("Replacing a structure with null requires creating a new document")
         return _inline_nulls(current.model_dump())
-    if node == {JSON_NULL: True} and (isinstance(node, Table) or isinstance(current, (Model, list, dict))):
+    if _is_null_marker(node) and (isinstance(node, Table) or isinstance(current, (Model, list, dict))):
         raise ValueError("Restructuring a null table requires creating a new document")
     if isinstance(current, list):
         original = rows[path]
         resized = len(current) != len(node)
-        if resized:
-            original = _resize(node, original, current, path[-1])
         if resized or (
             original
             and all(isinstance(row, (Model, dict, list)) for row in original)
             and any(a is not b for a, b in zip(original, current))
         ):
+            if isinstance(node, AoT):
+                ambiguous = any(isinstance(item, Comment) for table in node for _, item in table.value.body)
+            else:
+                ambiguous = any(line.lstrip().startswith("#") for line in node.as_string().splitlines())
+            if ambiguous:
+                raise ValueError("Cannot infer the owner of a standalone comment when moving rows")
+            if resized:
+                original = _resize(node, original, current, path[-1])
             indices = {id(row): i for i, row in enumerate(original)}
             if set(indices) != {id(row) for row in current} or len(indices) != len(current):
                 raise ValueError("Cannot infer source comments for replaced rows")

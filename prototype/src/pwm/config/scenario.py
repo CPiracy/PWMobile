@@ -194,11 +194,12 @@ class Profiles(Model):
 
     @field_validator("*", mode="before")
     @classmethod
-    def validate_markers(cls, value):
+    def validate_markers(cls, value, info):
         """Check explicit null markers before validating the profile shape.
 
         Args:
             value: Input table, array or path.
+            info: Field name identifying profiles that cannot contain nulls.
 
         Returns:
             Original value with its editable markers.
@@ -206,7 +207,7 @@ class Profiles(Model):
         Raises:
             ValueError: Null is ambiguous or would erase a profile.
         """
-        if value is not None and decode_nulls(value) is None:
+        if info.field_name != "vouchers" and value is not None and decode_nulls(value) is None:
             raise ValueError("A profile cannot be null")
         return value
 
@@ -334,5 +335,5 @@ def resolve_scenario(files):
         elif key == "bigworld_chat" and isinstance(profile.get("relay_directory"), str):
             owner = files.owners[(*source, "relay_directory")]
             profile["relay_directory"] = str((owner.parent / profile["relay_directory"]).resolve())
-        arguments[argument_name(key)] = decode_nulls(profile)
+        arguments[argument_name(key)] = profile if key == "vouchers" else decode_nulls(profile)
     return arguments

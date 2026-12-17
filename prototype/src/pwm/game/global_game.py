@@ -31,6 +31,7 @@ from pwm.db import missions as mission_store
 from pwm.db import partners as partner_store
 from pwm.db import party as party_store
 from pwm.db import practice as practice_store
+from pwm.db import practice_battle as battle_store
 from pwm.db import roles as role_store
 from pwm.db import rounds as round_store
 from pwm.db import tames as tame_store
@@ -644,35 +645,9 @@ TOURNAMENT_LOTTERY_SCHEMA = """
         stone_id INTEGER NOT NULL
     )
 """
-PRACTICE_MATCH_ENTRY_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_match_entries (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        scene_class INTEGER NOT NULL,
-        match_key TEXT NOT NULL,
-        lobby_class INTEGER NOT NULL,
-        is_observer INTEGER CHECK (is_observer IN (0, 1))
-    )
-"""
-PRACTICE_BATTLE_REWARD_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_battle_reward_receipts (
-        scene_class INTEGER NOT NULL,
-        scene_instance INTEGER NOT NULL,
-        start_at INTEGER NOT NULL,
-        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        item_id INTEGER NOT NULL,
-        quantity INTEGER NOT NULL CHECK (quantity > 0),
-        PRIMARY KEY (scene_class, scene_instance, start_at)
-    )
-"""
-PRACTICE_BATTLE_RESULT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS global_practice_battle_results (
-        scene_class INTEGER NOT NULL,
-        scene_instance INTEGER NOT NULL,
-        start_at INTEGER NOT NULL,
-        winner_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
-        PRIMARY KEY (scene_class, scene_instance, start_at)
-    )
-"""
+PRACTICE_MATCH_ENTRY_SCHEMA = battle_store.PRACTICE_MATCH_ENTRY_SCHEMA
+PRACTICE_BATTLE_REWARD_SCHEMA = battle_store.PRACTICE_BATTLE_REWARD_SCHEMA
+PRACTICE_BATTLE_RESULT_SCHEMA = battle_store.PRACTICE_BATTLE_RESULT_SCHEMA
 CREATE_PET = 11851
 PET_SUMMON_REQUEST = 10990
 PET_SUMMON_RESULT = 11872
@@ -1496,21 +1471,10 @@ class PracticeAdmission:
             database: Server startup transaction.
             arena: Configured arena for this match.
         """
-        entries = database.execute(
-            """
-            SELECT character_id FROM global_practice_match_entries
-            WHERE scene_class = ? AND match_key = ? AND is_observer IS NULL
-        """,
-            (arena.class_id, self.battle_entry_key(arena)),
-        ).fetchall()
+        entries = battle_store.pending_entries(database, arena.class_id, self.battle_entry_key(arena))
         for (role_id,) in entries:
             observer = role_id not in self.role_ids or not self.has_assigned_guild(database, role_id)
-            database.execute(
-                """
-                UPDATE global_practice_match_entries SET is_observer = ? WHERE character_id = ?
-            """,
-                (observer, role_id),
-            )
+            battle_store.mark_observer(database, role_id, observer)
 
     def has_assigned_guild(self, database, role_id):
         """Check accepted membership for a role in the configured roster."""
@@ -1539,22 +1503,8 @@ class PracticeAdmission:
         """
         if self.guild_rosters is None:
             return True
-        if database.execute(
-            """
-            SELECT 1 FROM global_practice_match_entries
-            WHERE scene_class=? AND match_key=? AND is_observer=0 LIMIT 1
-        """,
-            (arena.class_id, self.battle_entry_key(arena)),
-        ).fetchone():
-            return (
-                database.execute(
-                    """
-                SELECT 1 FROM global_roles WHERE character_id=? AND scene_class=? AND scene_instance=?
-            """,
-                    (role_id, lobby.class_id, lobby.instance),
-                ).fetchone()
-                is not None
-            )
+        if battle_store.started(database, arena.class_id, self.battle_entry_key(arena)):
+            return battle_store.in_lobby(database, role_id, lobby)
         for members, guild in zip(self.guild_rosters, self.guild_ids, strict=True):
             count = guild_store.in_lobby(database, guild, members, lobby)
             if count != len(members):
@@ -1605,14 +1555,7 @@ class PracticeAdmission:
                 return False
         return (
             not battle.finish_on_target
-            or database.execute(
-                """
-            SELECT 1 FROM global_practice_battle_results
-            WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-        """,
-                (scene.class_id, scene.instance, battle.start_at),
-            ).fetchone()
-            is None
+            or battle_store.winner(database, (scene.class_id, scene.instance, battle.start_at)) is None
         )
 
 
@@ -5080,13 +5023,7 @@ class GameHandler(BaseRequestHandler):
             if now >= admission.battle.deadline:
                 return True
             return (
-                database.execute(
-                    """
-                SELECT 1 FROM global_practice_battle_results
-                WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-            """,
-                    (player.scene.class_id, player.scene.instance, admission.battle.start_at),
-                ).fetchone()
+                battle_store.winner(database, (player.scene.class_id, player.scene.instance, admission.battle.start_at))
                 is not None
             )
 
@@ -13193,12 +13130,7 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute(round_store.CUJU_ENTRY_SCHEMA)
             database.execute(PRACTICE_MATCH_ENTRY_SCHEMA)
             database.execute(global_party.TARGET_SCHEMA)
-            entry_columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_match_entries)")}
-            if "is_observer" not in entry_columns:
-                database.execute("""
-                    ALTER TABLE global_practice_match_entries
-                    ADD COLUMN is_observer INTEGER CHECK (is_observer IN (0, 1))
-                """)
+            battle_store.ensure_observer_column(database)
             for scene_class, admission in self.practice_battles.items():
                 admission.restore_entry_roles(database, self.scenes[scene_class])
             if self.maze_phase_checkpoint is not None:
@@ -13835,31 +13767,13 @@ class GlobalGameServer(ThreadingTCPServer):
             sqlite3.Error: The backpack changes or their receipt could not be saved.
         """
         match = (scene.class_id, scene.instance, battle.start_at)
-        if (
-            database.execute(
-                """
-            SELECT 1 FROM global_practice_battle_reward_receipts
-            WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-        """,
-                match,
-            ).fetchone()
-            is not None
-        ):
+        if battle_store.rewarded(database, match):
             return None
         reward = battle.reward
         slots = add_items(database, winner_role, self.bag, reward["item_id"], reward["quantity"])
         if slots is None:
             return None
-        receipt = database.execute(
-            """
-            INSERT INTO global_practice_battle_reward_receipts
-                (scene_class, scene_instance, start_at, character_id, item_id, quantity)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """,
-            (*match, winner_role, reward["item_id"], reward["quantity"]),
-        )
-        if receipt.rowcount != 1:
-            raise sqlite3.IntegrityError("Could not save the practice battle reward receipt")
+        battle_store.save_receipt(database, match, winner_role, reward["item_id"], reward["quantity"])
         return slots
 
     def publish_practice_score(self, scene, *, listener=None):
@@ -13890,13 +13804,7 @@ class GlobalGameServer(ThreadingTCPServer):
             target_result = None
             if admission.battle.finish_on_target:
                 with self.world.transaction() as database:
-                    target_result = database.execute(
-                        """
-                        SELECT winner_id FROM global_practice_battle_results
-                        WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-                    """,
-                        (scene.class_id, scene.instance, admission.battle.start_at),
-                    ).fetchone()
+                    target_result = battle_store.winner(database, match)
             early_finished = target_result is not None
             finished = now >= admission.battle.deadline or early_finished
             if (
@@ -13909,15 +13817,8 @@ class GlobalGameServer(ThreadingTCPServer):
             winner_role = None
             try:
                 with self.world.transaction(write=finished) as database:
-                    if finished:
-                        if admission.battle.finish_on_target:
-                            target_result = database.execute(
-                                """
-                                SELECT winner_id FROM global_practice_battle_results
-                                WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-                            """,
-                                (scene.class_id, scene.instance, admission.battle.start_at),
-                            ).fetchone()
+                    if finished and admission.battle.finish_on_target:
+                        target_result = battle_store.winner(database, match)
                     players = {
                         role_id
                         for role_id in admission.role_ids
@@ -13925,21 +13826,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     }
                     if listener is not None and listener.role_id not in players:
                         return
-                    scorers = {
-                        role_id
-                        for (role_id,) in database.execute(
-                            """
-                        SELECT character_id FROM global_practice_battle_targets
-                        WHERE scene_class = ? AND scene_instance = ? AND start_at = ? AND server_id = ? AND hp = 0
-                    """,
-                            (*match, admission.battle.score_target),
-                        )
-                    } & set(admission.role_ids)
+                    scorers = battle_store.scorers(database, match, admission.battle.score_target)
                     army_a, army_b = admission.battle.armies
                     points_a, points_b = (len(scorers.intersection(side)) for side in admission.sides)
                     winner = None
                     if target_result is not None:
-                        winner_role = target_result["winner_id"]
+                        winner_role = target_result
                         winner = admission.battle.armies[admission.side_index(winner_role)]
                     elif points_a != points_b:
                         winner = army_a if points_a > points_b else army_b
@@ -15635,14 +15527,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     blocked_score_target = battle.score_target
                 elif (
                     battle.finish_on_target
-                    and database.execute(
-                        """
-                    SELECT 1 FROM global_practice_battle_results
-                    WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
-                """,
-                        (scene.class_id, scene.instance, battle.start_at),
-                    ).fetchone()
-                    is not None
+                    and battle_store.winner(database, (scene.class_id, scene.instance, battle.start_at)) is not None
                 ):
                     blocked_score_target = battle.score_target
             shared_health = {}
@@ -15749,15 +15634,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     global_practice_battle.remember(database, battle_match, admission.battle_entry_key(scene))
                     global_practice_battle.save_health(database, battle_match, role_id, practice_target, remaining)
                     if remaining == 0 and admission.battle.finish_on_target:
-                        saved = database.execute(
-                            """
-                            INSERT INTO global_practice_battle_results (scene_class, scene_instance, start_at, winner_id)
-                            VALUES (?, ?, ?, ?)
-                        """,
-                            (*battle_match, role_id),
-                        )
-                        if saved.rowcount != 1:
-                            raise sqlite3.IntegrityError("Could not save practice target result")
+                        battle_store.finish(database, battle_match, role_id)
             owners = {}
             pools = {}
             for actor, hp, damage in impacts:
@@ -16125,16 +16002,10 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if role_id not in admission.role_ids or arena.class_id in self.practice_battle_conflicts:
             return False
-        entry = database.execute(
-            """
-            SELECT match_key, is_observer FROM global_practice_match_entries
-            WHERE character_id = ? AND scene_class = ?
-        """,
-            (role_id, arena.class_id),
-        ).fetchone()
+        entry = battle_store.entry(database, role_id, arena.class_id)
         if entry is None:
             return admission.guild_ids is None
-        match_key, observer = entry
+        match_key, _, observer = entry
         return match_key == admission.battle_entry_key(arena) and observer == 0
 
     def restore_match_scene(self, role_id, arena):
@@ -16159,15 +16030,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 entry = round_store.cuju_entry(database, role_id)
             else:
                 key = self.practice_battles[arena.class_id].battle_entry_key(arena)
-                entry = database.execute(
-                    """
-                    SELECT match_key, lobby_class FROM global_practice_match_entries
-                    WHERE character_id = ? AND scene_class = ?
-                """,
-                    (role_id, arena.class_id),
-                ).fetchone()
+                entry = battle_store.entry(database, role_id, arena.class_id)
         if entry is not None:
-            saved_key, origin = entry
+            saved_key, origin = entry[:2]
             if saved_key == key and arena.class_id not in self.practice_battle_conflicts:
                 return arena
             if origin in lobbies:
@@ -16243,24 +16108,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 if scene.class_id == CUJU_SCENE and scene.ball_round_id is not None:
                     round_store.save_cuju_entry(database, role["id"], scene.ball_round_id, practice_lobby.class_id)
                 elif admission.battle is not None:
-                    saved = database.execute(
-                        """
-                        INSERT INTO global_practice_match_entries
-                            (character_id, scene_class, match_key, lobby_class, is_observer)
-                        VALUES (?, ?, ?, ?, ?)
-                        ON CONFLICT (character_id) DO UPDATE SET scene_class = excluded.scene_class,
-                            match_key = excluded.match_key, lobby_class = excluded.lobby_class, is_observer = excluded.is_observer
-                    """,
-                        (
-                            role["id"],
-                            scene.class_id,
-                            admission.battle_entry_key(scene),
-                            practice_lobby.class_id,
-                            int(observe_match),
-                        ),
+                    battle_store.save_entry(
+                        database,
+                        role["id"],
+                        scene.class_id,
+                        admission.battle_entry_key(scene),
+                        practice_lobby.class_id,
+                        observe_match,
                     )
-                    if saved.rowcount != 1:
-                        raise sqlite3.IntegrityError("Could not save practice match entry")
             if leaving_cuju:
                 entry = round_store.cuju_entry(database, role["id"])
                 if entry is not None:
@@ -16275,12 +16130,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         )
                     round_store.clear_cuju(database, role["id"])
             if role["scene_class"] != scene.class_id:
-                database.execute(
-                    """
-                    DELETE FROM global_practice_match_entries WHERE character_id = ? AND scene_class = ?
-                """,
-                    (role["id"], role["scene_class"]),
-                )
+                battle_store.clear_entry(database, role["id"], role["scene_class"])
             if position is not None:
                 updated = role_store.update_role_position(
                     database, account_id, role["id"], position, scene, scene.ground_profile

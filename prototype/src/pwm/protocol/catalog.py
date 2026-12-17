@@ -13,6 +13,11 @@ from pwm.protocol.integrity import field_occurrences
 
 
 def _catalog():
+    """Load the packaged descriptors into a dedicated Protobuf pool.
+
+    Returns:
+        Read-only mapping from client and server opcodes to message descriptors.
+    """
     binary = files(__package__).joinpath("catalog.pb").read_bytes()
     [schema] = descriptor_pb2.FileDescriptorSet.FromString(binary).file
     pool = descriptor_pool.DescriptorPool()
@@ -31,6 +36,14 @@ def command_type(number):
 
 
 def _known_fields(message):
+    """Check all populated message levels for unrecognized fields.
+
+    Args:
+        message: Parsed Protobuf model for the command.
+
+    Returns:
+        True if the model and each embedded model use only known fields.
+    """
     if UnknownFieldSet(message):
         return False
     for field, value in message.ListFields():
@@ -72,6 +85,15 @@ def request(number, payload, *, registry=None, strict=False):
 
 
 def _matches_fields(decoded, payload):
+    """Check that parsing preserved field occurrences, values and repeated order.
+
+    Args:
+        decoded: Model supplied by the dispatcher.
+        payload: Unmasked Protobuf payload.
+
+    Returns:
+        Whether the original and canonical bytes agree after ordering distinct field tags.
+    """
     canonical = decoded.SerializeToString()
     if canonical == payload:
         return True

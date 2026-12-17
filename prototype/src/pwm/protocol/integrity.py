@@ -6,6 +6,14 @@ from google.protobuf.unknown_fields import UnknownFieldSet
 
 
 def _varint_size(value):
+    """Compute the minimal encoded length of an unsigned Protobuf integer.
+
+    Args:
+        value: Nonnegative wire value, field key or length.
+
+    Returns:
+        Number of bytes including the last seven-bit group.
+    """
     return max(1, (value.bit_length() + 6) // 7)
 
 

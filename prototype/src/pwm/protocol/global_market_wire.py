@@ -58,22 +58,75 @@ def market_arguments(opcode, payload, *, decoded=None):
 
 
 def _lot(item_id, lot_id, quantity, unit_price, created_at):
+    """Build one listed stack without serializing its enclosing market.
+
+    Args:
+        item_id: Item template being offered.
+        lot_id: Unique inventory stack identifier used by the offer.
+        quantity: Number of units offered.
+        unit_price: Price per unit.
+        created_at: Time at which the lot was listed.
+
+    Returns:
+        A populated market lot message.
+    """
     return MarketLot(f1=unit_price, f2={"f1": item_id, "f2": lot_id, "f3": 0, "f4": quantity, "f5": created_at})
 
 
 def market_lot_message(item_id, lot_id, quantity, unit_price, created_at):
+    """Serialize a single priced stack for the stall.
+
+    Args:
+        item_id: Item template being offered.
+        lot_id: Unique inventory stack identifier used by the offer.
+        quantity: Number of units offered.
+        unit_price: Price per unit.
+        created_at: Time at which the lot was listed.
+
+    Returns:
+        Protobuf bytes describing the listing.
+    """
     return _lot(item_id, lot_id, quantity, unit_price, created_at).SerializeToString()
 
 
 def _offers(lots):
+    """Prepare the repeated offer field without sorting the owner's listings.
+
+    Args:
+        lots: Currently listed stacks in display order.
+
+    Returns:
+        One Protobuf lot model per supplied stack.
+    """
     return [_lot(lot.item_id, lot.guid, lot.quantity, lot.unit_price, lot.listed_at) for lot in lots]
 
 
 def closed_market_message(owner_id):
+    """Mark the owner's public stall as closed.
+
+    Args:
+        owner_id: Character who owns the stall.
+
+    Returns:
+        A market update with no visible stall identifier.
+    """
     return MarketInfo(f1="", f2="", f3=owner_id, f11=-1).SerializeToString()
 
 
 def public_market_message(market, owner_name, profile, scene_class, position, lots):
+    """Describe a stall to visitors using its location and available lots.
+
+    Args:
+        market: Open stall record.
+        owner_name: Display name of the stall owner.
+        profile: Price, capacity and tax settings for the stall.
+        scene_class: Scene in which the stall is located.
+        position: World coordinates of the stall.
+        lots: Currently listed stacks in display order.
+
+    Returns:
+        Public market information encoded for Global.
+    """
     x, y, z = position
     return MarketInfo(
         f1=market.name,
@@ -94,6 +147,21 @@ def public_market_message(market, owner_name, profile, scene_class, position, lo
 
 
 def own_market_message(market, quota, quota_max, profile, scene_class, position, lots, *, available):
+    """Report the owner's stall status, taxes and listing allowance.
+
+    Args:
+        market: Current stall record, or None when the stall is closed.
+        quota: Remaining listing allowance.
+        quota_max: Maximum listing allowance.
+        profile: Price, capacity and tax settings for the stall.
+        scene_class: Scene in which the stall is located.
+        position: World coordinates of the stall.
+        lots: Currently listed stacks in display order.
+        available: Whether the owner can interact with the stall.
+
+    Returns:
+        Owner-specific market information encoded for Global.
+    """
     x, y, z = position
     result = OwnMarketInfo(
         f1=market is not None,

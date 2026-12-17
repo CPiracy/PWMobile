@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; connect-src 'none'; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; object-src 'none'; base-uri 'none'">
+<title>PW Mobile · Конструктор форм</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2316191f' stroke='%23edc482' stroke-width='2' d='M16 2 30 16 16 30 2 16Z M16 9 23 16 16 23 9 16Z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script defer src="assets/catalog.js"></script>
+<script defer src="geometry.js"></script>
+<script defer src="app.js"></script>
+<script defer src="preview.js"></script>
+<script defer src="actions.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16 1 31 16 16 31 1 16Z M8 16 16 8 24 16 16 24Z"/><path d="M16 1v30M1 16h30"/></svg>PW Mobile</div>
+  <span class="crumb">Конструктор форм</span><span class="version">Global 252</span>
+  <div class="spacer"></div><button id="undo" title="Отменить последнее изменение (Ctrl+Z)">↶</button>
+  <button id="reset">Сбросить</button><button id="open">Открыть</button><button id="save" class="accent">Экспорт ↓</button>
+  <input id="file" type="file" accept=".json" hidden>
+</header>
+<main>
+  <aside id="left">
+    <h2>Формы</h2><nav id="forms"></nav>
+    <div class="divider"></div>
+    <h2>Состояние</h2><div id="states"></div>
+    <div class="divider"></div>
+    <h2>Сравнение</h2>
+    <div class="seg"><button id="a">Вариант A</button><button id="b">Вариант B</button></div>
+    <button id="duplicate"></button><p class="note">Тяните заголовок и кнопки по вертикали. Нажмите на рамку или поле для замены спрайта.</p>
+  </aside>
+  <article>
+    <div class="toolbar">
+      <button id="guides" aria-pressed="false">⊞　Сетка</button>
+      <select id="bg" aria-label="Фон"><option value="game">Сцена</option><option value="paper">Нейтральный</option><option value="clear">Без фона</option></select>
+      <div class="spacer"></div>
+      <button id="less" aria-label="Уменьшить">−</button><button id="zoom" title="Вписать в область">100%</button><button id="more" aria-label="Увеличить">+</button>
+    </div>
+    <div id="viewport"><canvas id="canvas" aria-label="Предпросмотр формы Unity"></canvas><div id="wait">Загрузка локальных спрайтов…</div></div>
+    <div id="info"><strong id="metric"></strong><span id="buttonSize"></span><span class="spacer"></span><span id="fit"></span></div>
+    <div class="presets"><span>Размер</span><button data-size="545,300">545 × 300</button><button data-size="545,360">545 × 360</button><button data-size="482,266">482 × 266</button><button data-size="640,360">640 × 360</button></div>
+    <div id="warnings" role="status"></div>
+  </article>
+  <aside id="right">
+    <div class="tabs"><button data-tab="layout">Сетка</button><button data-tab="sprites">Спрайты</button><button data-tab="copy">Текст</button></div>
+    <div id="layout"></div>
+    <div id="sprites" hidden>
+      <label>Элемент<select id="slot"></select></label>
+      <div id="current"></div>
+      <input type="search" id="search" placeholder="Название или #ID" aria-label="Поиск спрайта">
+      <div class="pair"><select id="source" aria-label="Источник"><option value="">Все источники</option><option>APK</option><option>OBB</option><option>CDN</option></select><label><input id="all" type="checkbox"> Все типы</label></div>
+      <div class="pair"><span id="count"></span><div><button id="prev">‹</button><button id="next">›</button></div></div>
+      <div id="options"></div>
+      <p class="note">Выбор спрайта меняет макет. Для APK проверьте наличие атласа до авторизации.</p>
+    </div>
+    <div id="copy" hidden></div>
+  </aside>
+</main>
+<dialog id="exports">
+  <h3>Экспорт варианта <span id="letter"></span></h3>
+  <p>JSON сохраняет весь вариант. Код Python переносит числовые настройки и резерв под ошибки в Layout.</p>
+  <textarea readonly id="python" aria-label="Параметры Layout"></textarea>
+  <div class="pair"><button id="close">Закрыть</button><button id="png">PNG</button><button id="json" class="accent">Скачать JSON</button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

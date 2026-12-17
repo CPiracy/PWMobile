@@ -36,21 +36,29 @@ def test_classification(layouts, direction, number, body, expected):
     assert layouts.classify(direction, number, body) == expected
 
 
-def test_summary_excludes_failures_and_identifiers(tmp_path):
+@pytest.mark.parametrize("inbound", [False, True])
+def test_summary_excludes_failures_and_identifiers(tmp_path, inbound):
+    """Exclude failed tests from both the wire summary and optional variations."""
     output = tmp_path / "result.json"
+    options = {"--global-audit": output}
+    if inbound:
+        options["--global-inbound"] = True
     config = SimpleNamespace(
         global_passed={"success", "failed"},
         global_failed={"failed"},
         global_counts={
-            "success": {("CG", 100, "exact"): 2},
-            "failed": {("GC", 150, "normalised"): 1},
+            "success": {("CG", 100, "exact"): 2, ("profile", 12933, "packed"): 1},
+            "failed": {("GC", 150, "normalised"): 1, ("other", 12933, "packed"): 3},
         },
-        getoption=lambda _: output,
+        getoption=lambda name, default=None: options.get(name, default),
     )
     write_summary(SimpleNamespace(config=config), 1)
-    assert json.loads(output.read_text(encoding="utf-8")) == {
+    expected = {
         "passed": 1,
         "excluded": 1,
         "exit_status": 1,
         "observations": {"CG:100": {"exact": 2}},
     }
+    if inbound:
+        expected["request_variations"] = {"profile": {"12933:packed": 1}}
+    assert json.loads(output.read_text(encoding="utf-8")) == expected

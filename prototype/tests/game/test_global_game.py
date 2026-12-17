@@ -20831,19 +20831,20 @@ class GlobalGameTest(LoopbackCase):
         """
         name = "RetryRole"
         with self.serve() as (web, game):
-            token, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.assertEqual(self.take(client, 10003), {1: 0, 38: 1})
-                with closing(web.connect()) as database:
-                    database.execute("""
-                        CREATE TRIGGER skip_game_role BEFORE INSERT ON global_roles
-                        BEGIN SELECT RAISE(IGNORE); END
-                    """)
-                client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1))
-                self.assertIsNone(client.receive_before_disconnect())
-                self.assertEqual(request(web.server_port, "GET", "/characters", token), (200, {"characters": []}))
-                with closing(web.connect()) as database:
-                    database.execute("DROP TRIGGER skip_game_role")
+            for table in ("characters", "global_roles"):
+                token, ticket = self.ticket(web, TEST_KEY)
+                with self.subTest(table=table), self.connect(game, ticket) as client:
+                    self.assertEqual(self.take(client, 10003), {1: 0, 38: 1})
+                    with closing(web.connect()) as database:
+                        database.execute(f"""
+                            CREATE TRIGGER skip_game_role BEFORE INSERT ON {table}
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1))
+                    self.assertIsNone(client.receive_before_disconnect())
+                    self.assertEqual(request(web.server_port, "GET", "/characters", token), (200, {"characters": []}))
+                    with closing(web.connect()) as database:
+                        database.execute("DROP TRIGGER skip_game_role")
 
         with self.serve() as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)

@@ -9,7 +9,7 @@ from unicodedata import normalize
 from alembic import command
 from alembic.config import Config
 from alembic.util import CommandError
-from sqlalchemy import URL, create_engine, event, select
+from sqlalchemy import URL, create_engine, event, insert, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from sqlalchemy.pool import NullPool
 
@@ -161,12 +161,17 @@ class Accounts:
 
         Returns:
             True after committing a new account, False on a name conflict.
+
+        Raises:
+            sqlite3.OperationalError: The account insert did not produce an identity.
         """
         with transaction(self.engine, write=True) as session:
             owner = select(Character.id).where(Character.account_id == account_id).limit(1)
             if session.get(Account, account_id) is not None or session.scalar(owner) is not None:
                 return False
-            session.add(Account(id=account_id, salt=salt, password_hash=digest))
+            account = insert(Account).values(id=account_id, salt=salt, password_hash=digest)
+            if session.scalar(account.returning(Account.id)) is None:
+                raise sqlite3.OperationalError("Could not register account")
         return True
 
     def credentials(self, account_id):
@@ -202,13 +207,17 @@ class Accounts:
         Raises:
             ValueError: The normalized name is empty, too long or contains control characters.
             sqlite3.IntegrityError: A character already has the same normalized name.
+            sqlite3.OperationalError: The character insert did not produce an identity.
         """
         if isinstance(name, str):
             name = normalize("NFC", name.strip())
         if not isinstance(name, str) or not 1 <= len(name) <= 32 or not name.isprintable():
             raise ValueError("Invalid character name")
         with transaction(self.engine, write=True) as session:
-            role = Character(name=name, name_key=normalize("NFC", name.casefold()), account_id=account_id)
-            session.add(role)
-            session.flush()
-            yield {"id": role.id, "name": role.name}, session
+            role = insert(Character).values(
+                name=name, name_key=normalize("NFC", name.casefold()), account_id=account_id
+            )
+            character_id = session.scalar(role.returning(Character.id))
+            if character_id is None:
+                raise sqlite3.OperationalError("Could not create character")
+            yield {"id": character_id, "name": name}, session

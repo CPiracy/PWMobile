@@ -130,3 +130,35 @@ def test_unknown_revision_is_a_startup_error_without_changing_database(tmp_path)
         Accounts(path).upgrade()
     with closing(sqlite3.connect(path)) as db:
         assert list(db.iterdump()) == before
+
+
+@pytest.mark.parametrize("table", ["registered_accounts", "characters"])
+def test_skipped_identity_is_never_confirmed(tmp_path, table):
+    """Refuse an ignored insert before reporting registration or initializing another role.
+
+    Args:
+        tmp_path: Isolated world database.
+        table: Identity record whose insert is skipped by SQLite.
+    """
+    path = tmp_path / "skipped.db"
+    store = Accounts(path)
+    store.upgrade()
+    assert store.register("owner", b"salt", b"digest")
+    with store.new_character("owner", "Mage") as (first, _):
+        assert first["id"] == 1
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(f"CREATE TRIGGER skip BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END")
+    with pytest.raises(sqlite3.OperationalError):
+        if table == "registered_accounts":
+            store.register("guest", b"other", b"verifier")
+        else:
+            with store.new_character("owner", "Ranger"):
+                pytest.fail("A missing identity reached the role initializer")
+    reopened = Accounts(path)
+    assert reopened.identifiers() == {"owner"}
+    assert reopened.characters("owner") == [first]
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("DROP TRIGGER skip")
+    assert reopened.register("guest", b"other", b"verifier")
+    with reopened.new_character("owner", "Ranger") as (second, _):
+        assert second == {"id": 2, "name": "Ranger"}

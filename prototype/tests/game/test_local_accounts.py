@@ -373,6 +373,29 @@ class LocalAccountTest(unittest.TestCase):
             token = self.login(TEST_KEY, "local")
             self.assertEqual(self.enter(token, role)["campaign"]["position"], [2, 0, 0])
 
+    def test_registration_and_role_creation_do_not_confirm_skipped_rows(self):
+        """Keep ignored writes distinct from conflicts and allow a clean retry."""
+        credentials = {"account_id": "traveler", "password": "only-a-local-test"}
+        with self.serve(allow_registration=True):
+            token = self.login(TEST_KEY, "local")
+            for table, path, key, body in (
+                ("registered_accounts", "/accounts", None, credentials),
+                ("characters", "/characters", token, {"name": "Scout"}),
+            ):
+                with self.subTest(table=table), closing(sqlite3.connect(self.database)) as db:
+                    db.execute(f"CREATE TRIGGER skip BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END")
+                    try:
+                        rejected = self.call("POST", path, key, body, status=503)
+                        self.assertEqual(rejected, {"error": "storage_unavailable"})
+                    finally:
+                        db.execute("DROP TRIGGER skip")
+            self.call("POST", "/session", body=credentials, status=401)
+            self.assertEqual(self.call("GET", "/characters", token), {"characters": []})
+            self.call("POST", "/accounts", body=credentials, status=201)
+            self.assertEqual(self.create(token, "Scout"), {"id": 1, "name": "Scout"})
+            self.call("POST", "/accounts", body=credentials, status=409)
+            self.call("POST", "/characters", token, {"name": "scout"}, status=409)
+
     def test_registered_accounts_can_create_roles_and_return_after_restart(self):
         first = {"account_id": "explorer", "password": "winter-at-the-harbor"}
         second = {"account_id": "cartographer", "password": "winter-at-the-harbor"}

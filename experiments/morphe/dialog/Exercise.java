@@ -6,6 +6,10 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.TextView;
+import java.math.BigInteger;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.Locale;
 
 import static android.content.DialogInterface.*;
@@ -16,8 +20,10 @@ import static lab.pwm.dialog.R.string.*;
 public final class Exercise extends Instrumentation {
     private Lab lab;
     private int checks;
+    private boolean checkObb;
 
     @Override public void onCreate(Bundle args) {
+        checkObb = args != null && "yes".equals(args.getString("obb"));
         super.onCreate(args);
         start();
     }
@@ -163,9 +169,38 @@ public final class Exercise extends Instrumentation {
         stage(DONE, 0);
     }
 
+    /** Read only the tiny synthetic markers prepared for this installation. */
+    private static String marker(Path file, String expected) throws Exception {
+        if (Files.notExists(file)) return "missing";
+        if (!Files.isRegularFile(file) || Files.size(file) > 64) return "invalid";
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file));
+        return expected.equals(String.format(Locale.ROOT, "%064x", new BigInteger(1, digest))) ? "ok" : "invalid";
+    }
+
+    private void verifyObb(Bundle output) throws Exception {
+        var context = getTargetContext();
+        String id = context.getPackageName();
+        int version = context.getPackageManager().getPackageInfo(id, 0).versionCode;
+        if (!id.equals("lab.pwm.practice") || version != 1) throw new AssertionError("Wrong installation");
+        Path directory = context.getObbDir().getCanonicalFile().toPath();
+        if (!directory.endsWith("Android/obb/" + id)) throw new AssertionError("Wrong expansion path");
+        String suffix = "." + version + "." + id + ".obb";
+        String main = marker(directory.resolve("main" + suffix),
+                "d1d7a267c53e41a2365447964a9329ac4d8351b568c148920cb3a14646738c57");
+        String patch = marker(directory.resolve("patch" + suffix),
+                "1dbf53d4fae41aca11e2c8adf4f51671b474c796191d1dacbb940e10ea544b32");
+        boolean valid = main.equals("ok") && patch.equals("ok");
+        output.putString("result", (valid ? "PASS" : "REJECT") + " main=" + main + " patch=" + patch);
+        finish(valid ? -1 : 1, output);
+    }
+
     @Override public void onStart() {
         Bundle output = new Bundle();
         try {
+            if (checkObb) {
+                verifyObb(output);
+                return;
+            }
             var context = getTargetContext();
             Intent entry = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
             if (entry == null || !entry.getComponent().getClassName().equals(Lab.class.getName())) {

@@ -98,6 +98,64 @@ adb -s "$SERIAL" shell am instrument -w lab.pwm.practice/lab.pwm.dialog.Exercise
 
 Для отката выполни `adb -s "$SERIAL" uninstall lab.pwm.practice` и снова проверь пустой список `pm list packages -3`. Новая сборка использует новый одноразовый ключ, поэтому предыдущую учебную копию нужно удалить до следующей установки.
 
+## Проверь путь и содержимое двух учебных OBB
+
+Выполни до удаления учебной установки `lab.pwm.practice` в отдельном чистом AVD Android 14. Обычный прогон без параметров продолжает проверять диалоги. В режиме `-e obb yes` тест проверяет итоговый идентификатор и код версии 1, берёт каталог из `getObbDir()` и ожидает окончание пути `Android/obb/lab.pwm.practice`. Оба имени строятся по сведениям установленного пакета. В файлах только две короткие строки ASCII с переводом строки LF. Приложение читает каждую метку целиком и сверяет SHA-256. Файлы больше 64 байт тест отвергает до чтения.
+
+```bash
+markers=$(mktemp -d)
+printf 'PWM lesson main 1\n' > "$markers/main"
+printf 'PWM lesson patch 1\n' > "$markers/patch"
+sha256sum "$markers/main" "$markers/patch"
+```
+
+| Метка | SHA-256 |
+| --- | --- |
+| `main` | `d1d7a267c53e41a2365447964a9329ac4d8351b568c148920cb3a14646738c57` |
+| `patch` | `1dbf53d4fae41aca11e2c8adf4f51671b474c796191d1dacbb940e10ea544b32` |
+
+Перед отправкой убедись, что первая проверка сообщает `REJECT main=missing patch=missing`. Если обнаружены файлы, остановись и выбери чистый профиль.
+
+```bash
+dir=/sdcard/Android/obb/lab.pwm.practice
+main="$dir/main.1.lab.pwm.practice.obb"
+patch="$dir/patch.1.lab.pwm.practice.obb"
+check_pair() {
+    adb -s "$SERIAL" shell am instrument -w -e obb yes lab.pwm.practice/lab.pwm.dialog.Exercise
+}
+check_pair
+```
+
+```bash
+adb -s "$SERIAL" push "$markers/main" "$main"
+check_pair
+adb -s "$SERIAL" push "$markers/patch" "$patch"
+check_pair
+adb -s "$SERIAL" push "$markers/patch" "$main"
+check_pair
+adb -s "$SERIAL" push "$markers/main" "$main"
+adb -s "$SERIAL" push "$markers/main" "$patch"
+check_pair
+adb -s "$SERIAL" push "$markers/patch" "$patch"
+check_pair
+```
+
+Проверь отсутствие `main` отдельно. Удали учебное приложение из этого одноразового профиля, повторно установи тот же APK, проверь пустой каталог и отправь сначала `patch`.
+
+```bash
+adb -s "$SERIAL" uninstall lab.pwm.practice
+adb -s "$SERIAL" install "$run/first/dialog.apk"
+check_pair
+adb -s "$SERIAL" push "$markers/patch" "$patch"
+check_pair
+adb -s "$SERIAL" push "$markers/main" "$main"
+check_pair
+```
+
+На одноразовом AVD Android 14 API 34 после применения `Lab identity` и `Open offline dialogs` 17 декабря 2026 года получено девять ожидаемых результатов. Три проверки полной пары дали `PASS main=ok patch=ok` и код `-1`. При первом запуске и после переустановки оба файла отсутствовали. Отдельно проверены отсутствие каждой метки и подмена каждой содержимым соседней. Все шесть отрицательных проверок дали `REJECT` с кодом `1`. На той же сборке обычный прогон без `-e obb yes` прошёл 887 проверок диалогов.
+
+Для отката удали только `lab.pwm.practice` из одноразового профиля, закрой AVD без сохранения и убери только созданные метки `$markers/main`, `$markers/patch` и их пустой каталог. Содержимое исходных игровых архивов и загрузка CDN в опыте не проверяются. Результат подтверждает чтение двух маленьких файлов самим учебным APK по пути нового пакета.
+
 ## Результат 17 декабря 2026 года
 
 Android 14. Приложение с отдельным идентификатором, векторным значком и прежними названиями прошло 887 проверок в 20 сценариях для русского и английского языков. В [контрольной сборке](morphe-learning-plan.md#урок-3в-открываем-диалоги-с-иконки-учебного-приложения) до применения патча открылась инструкция, тест штатно отверг эту точку запуска. После применения патча нажатие значка открыло выбор сервера. Проверки включают фактические переходы системных диалогов, две независимые галочки, сохранение прежнего отпечатка при отказе, четыре отрисованные строки SHA-256, порядок и выравнивание ошибок. Пропущенная подсказка о сверке сначала привела к отказу `fingerprint count during TRUST`. После её добавления прогон успешен.

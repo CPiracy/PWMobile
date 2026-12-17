@@ -165,17 +165,22 @@ public class LiveExercise extends Instrumentation {
         check(newRoot.equals(lab.trustedRoot), "confirmed after fixture C");
     }
 
+    LabTransport transport(Locale locale, int index) throws Exception {
+        return new LabTransport(getTargetContext().getAssets());
+    }
+
     @Override public void onStart() {
         Bundle output = new Bundle();
         try {
             var context = getTargetContext();
             lab = (Lab) startActivitySync(new Intent(context, Lab.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             for (Locale locale : new Locale[]{new Locale("ru"), Locale.ENGLISH}) {
-                try (LabTransport local = new LabTransport(context.getAssets())) {
+                try (LabTransport local = transport(locale, 0)) {
                     api = local;
                     runFlow(locale);
                 }
             }
+            output.putInt("pid", android.os.Process.myPid());
             output.putString("result", "PASS " + checks + " dialog checks over loopback HTTPS, RU + EN");
             finish(-1, output);
         } catch (Throwable failure) {

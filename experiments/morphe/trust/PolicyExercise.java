@@ -1,5 +1,6 @@
 package lab.pwm.dialog;
 
+import android.os.Bundle;
 import android.view.View;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -14,6 +15,19 @@ import static lab.pwm.dialog.R.string.*;
 /** Exercise Android's declarative CA policy and separate private bindings for two loopback ports. */
 public final class PolicyExercise extends LiveExercise {
     private Lab.Screen request;
+    private String phase;
+
+    @Override public void onCreate(Bundle args) {
+        phase = args == null ? null : args.getString("phase");
+        super.onCreate(args);
+    }
+
+    @Override LabTransport transport(Locale locale, int index) throws Exception {
+        if (phase == null) return super.transport(locale, index);
+        int port = (locale.equals(Locale.ENGLISH) ? 18643 : 18641) + index;
+        var context = getTargetContext();
+        return new LabTransport(context.getAssets(), context.getNoBackupFilesDir(), port);
+    }
 
     private void press(Lab.Screen expected) {
         request = null;
@@ -79,8 +93,76 @@ public final class PolicyExercise extends LiveExercise {
                     .equals(failure.getMessage()), "unexpected failure");
         }
         check(api.exchangeCount() == start + attempts && !api.hasCandidate(), "unexpected retry");
-        check(previous.equals(api.acceptedFingerprint()), "preserved private binding");
+        check(java.util.Objects.equals(previous, api.acceptedFingerprint()), "preserved private binding");
         stage(SERVER, fixture.equals("systemMismatch") ? bad_name : missing);
+    }
+
+    private void decline() throws Exception {
+        runOnMainSync(() -> lab.current.getButton(BUTTON_NEGATIVE).performClick());
+        api.cancel();
+        stage(SERVER, 0);
+        check(!api.hasCandidate() && api.acceptedFingerprint() == null, "cancel without binding");
+    }
+
+    private void resume(LabTransport origin) throws Exception {
+        String stored = origin.acceptedFingerprint();
+        check(origin.seen() && stored != null, "restored private binding");
+        connect(origin, 200);
+        stage(LOGIN, 0);
+        check(stored.equals(origin.acceptedFingerprint()), "same private root");
+    }
+
+    /** Each phase starts in a fresh Android process and inspects state before the next request. */
+    private void restartFlow(LabTransport other) throws Exception {
+        other.rotate();
+        if (phase.equals("cancel") || phase.equals("enroll")) {
+            check(!api.seen() && !other.seen(), "no history");
+            connect(api, 200);
+            if (phase.equals("cancel")) {
+                stage(TRUST, 0);
+                decline();
+                rejected("systemTest", 503, null, 1);
+                check(!api.seen(), "no visit after cancel or error");
+            } else {
+                String initial = approve(api, first);
+                connect(other, 200);
+                check(!initial.equals(approve(other, first)), "different origins");
+            }
+            return;
+        }
+
+        resume(other);
+        switch (phase) {
+            case "reject":
+                resume(api);
+                rejected("systemTest", 302, api.acceptedFingerprint(), 1);
+                rejected("missingName", 200, api.acceptedFingerprint(), 1);
+                break;
+            case "policy":
+                resume(api);
+                api.present("systemTest");
+                connect(api, 200);
+                stage(LOGIN, 0);
+                check(api.seen() && api.acceptedFingerprint() == null, "policy replaced root");
+                break;
+            case "return":
+                check(api.seen() && api.acceptedFingerprint() == null, "only history restored");
+                connect(api, 200);
+                stage(TRUST, 0);
+                check(lab.scenario == returned && lab.fields.getChildCount() == 3, "ask again");
+                decline();
+                break;
+            case "confirm":
+                check(api.seen() && api.acceptedFingerprint() == null, "cancel kept history");
+                connect(api, 200);
+                approve(api, returned);
+                break;
+            case "reopen":
+                resume(api);
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown lesson phase");
+        }
     }
 
     @Override void runFlow(Locale locale) throws Exception {
@@ -89,7 +171,11 @@ public final class PolicyExercise extends LiveExercise {
             lab.start(first);
             lab.onAction = screen -> request = screen;
         });
-        try (LabTransport other = new LabTransport(getTargetContext().getAssets())) {
+        try (LabTransport other = transport(locale, 1)) {
+            if (phase != null) {
+                restartFlow(other);
+                return;
+            }
             check(!api.address().equals(other.address()), "different ports");
             other.present("systemTest");
             connect(other, 200);
@@ -128,10 +214,7 @@ public final class PolicyExercise extends LiveExercise {
             lab.current.getWindow().getDecorView().findViewsWithText(
                     titles, lab.ui.getString(again), View.FIND_VIEWS_WITH_TEXT);
             check(!titles.isEmpty(), "known address title");
-            runOnMainSync(() -> lab.current.getButton(BUTTON_NEGATIVE).performClick());
-            api.cancel();
-            stage(SERVER, 0);
-            check(!api.hasCandidate() && api.acceptedFingerprint() == null, "cancel after return");
+            decline();
             connect(api, 200);
             check(initial.equals(approve(api, returned)), "confirmed after policy");
         }

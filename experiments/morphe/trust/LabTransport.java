@@ -1,6 +1,9 @@
 package lab.pwm.trust;
 
 import android.content.res.AssetManager;
+import android.util.AtomicFile;
+import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.Proxy;
 import java.net.URL;
@@ -23,6 +26,7 @@ import org.json.JSONObject;
 public final class LabTransport implements AutoCloseable {
     private final AssetManager assets;
     private final LocalServer server;
+    private final AtomicFile history;
     private X509Certificate accepted;
     private X509Certificate candidate;
     private String fixture = "first";
@@ -31,8 +35,48 @@ public final class LabTransport implements AutoCloseable {
     int exchanges;
 
     public LabTransport(AssetManager assets) throws Exception {
+        this(assets, null, 0);
+    }
+
+    /** Restore only this fixed loopback origin, using the two independent public lab anchors. */
+    public LabTransport(AssetManager assets, File folder, int port) throws Exception {
         this.assets = assets;
-        server = new LocalServer(assets);
+        history = folder == null ? null : new AtomicFile(new File(folder, "trust-127.0.0.1-" + port));
+        if (history != null && history.getBaseFile().exists()) {
+            String record = new String(history.readFully(), StandardCharsets.US_ASCII);
+            if (!record.equals("seen")) accepted = restore(record);
+            seen = true;
+        }
+        server = new LocalServer(assets, port);
+    }
+
+    private X509Certificate restore(String record) throws Exception {
+        for (String file : new String[]{"a.pem", "b.pem"}) {
+            try (InputStream input = assets.open(file)) {
+                X509Certificate root = (X509Certificate) CertificateFactory.getInstance("X.509")
+                        .generateCertificate(input);
+                if (record.equals(fingerprint(root))) return root;
+            }
+        }
+        throw new IOException("Unknown lab binding");
+    }
+
+    /** Commit only after validated discovery. A policy success keeps just the visit marker. */
+    private void remember(X509Certificate root) throws Exception {
+        if (history != null && (!seen || !Objects.equals(accepted, root))) {
+            byte[] record = (root == null ? "seen" : fingerprint(root)).getBytes(StandardCharsets.US_ASCII);
+            var output = history.startWrite();
+            try {
+                output.write(record);
+                history.finishWrite(output);
+            } catch (IOException failure) {
+                history.failWrite(output);
+                throw failure;
+            }
+            if (!MessageDigest.isEqual(history.readFully(), record)) throw new IOException("Binding not saved");
+        }
+        accepted = root;
+        seen = true;
     }
 
     public String address() {
@@ -111,10 +155,9 @@ public final class LabTransport implements AutoCloseable {
         try {
             JSONObject reply = exchange("/server", fixtureStatus, null);
             if (!"Offline Lab".equals(reply.opt("server_name"))) {
-                throw new java.io.IOException("Invalid discovery response");
+                throw new IOException("Invalid discovery response");
             }
-            accepted = null;
-            seen = true;
+            remember(null);
             return reply.getString("server_name");
         } catch (SSLHandshakeException failure) {
             Throwable cause = failure;
@@ -152,8 +195,7 @@ public final class LabTransport implements AutoCloseable {
         candidate = null;
         String name = exchange("/server", 200, new TrustTest.Observer(root)).getString("server_name");
         if (!"Offline Lab".equals(name)) throw new AssertionError("Wrong service");
-        accepted = root;
-        seen = true;
+        remember(root);
         return name;
     }
 
@@ -188,7 +230,7 @@ public final class LabTransport implements AutoCloseable {
             int actual = http.getResponseCode();
             expected = path;
             if (actual != status) throw new AssertionError("Unexpected status " + actual);
-            if (path.equals("/server") && actual != 200) throw new java.io.IOException("HTTP " + actual);
+            if (path.equals("/server") && actual != 200) throw new IOException("HTTP " + actual);
             try (InputStream response = actual == 200 ? http.getInputStream() : http.getErrorStream()) {
                 return new JSONObject(new String(response.readAllBytes(), StandardCharsets.UTF_8));
             }
@@ -198,7 +240,7 @@ public final class LabTransport implements AutoCloseable {
         }
     }
 
-    @Override public void close() throws java.io.IOException {
+    @Override public void close() throws IOException {
         server.close();
     }
 }

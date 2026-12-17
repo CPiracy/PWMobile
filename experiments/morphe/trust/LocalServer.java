@@ -6,7 +6,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -23,8 +23,14 @@ final class LocalServer implements AutoCloseable {
     final String origin;
 
     LocalServer(AssetManager assets) throws IOException {
+        this(assets, 0);
+    }
+
+    LocalServer(AssetManager assets, int port) throws IOException {
         this.assets = assets;
-        listener = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        listener = new ServerSocket();
+        listener.setReuseAddress(true);
+        listener.bind(new InetSocketAddress("127.0.0.1", port), 1);
         listener.setSoTimeout(7000);
         origin = "https://127.0.0.1:" + listener.getLocalPort();
     }

@@ -54,9 +54,7 @@ public final class ApiApp extends Application implements Lab.Entry {
             auth = new AuthAdapter(
                     () -> submit(Action.LOGIN),
                     () -> submit(Action.LOGOUT),
-                    () -> offerPlay(0),
-                    ignored -> authReady(),
-                    ignored -> post(LOGIN, 0));
+                    () -> offerPlay(0));
             lab.onAction = screen -> {
                 switch (screen) {
                     case SERVER -> submit(Action.CONNECT);
@@ -116,10 +114,6 @@ public final class ApiApp extends Application implements Lab.Entry {
                 if (screen == LOGIN) lab.rememberSignIn = false;
                 show(screen, error);
             });
-        }
-
-        private void authReady() {
-            lab.runOnUiThread(auth::enterUserCenter);
         }
 
         private void offerPlay(int warning) {
@@ -206,7 +200,7 @@ public final class ApiApp extends Application implements Lab.Entry {
             if (action == Action.LOGOUT) {
                 api.logout();
                 saved.clear();
-                auth.onLogout("");
+                post(LOGIN, 0);
                 return;
             }
             String ticket = api.ticket();
@@ -313,7 +307,7 @@ public final class ApiApp extends Application implements Lab.Entry {
             }
             if (api.renewal() != null) saved.save(api.renewal());
             if (!api.signedIn()) throw new IllegalStateException("Missing session");
-            auth.onLogin(display);
+            lab.runOnUiThread(auth::enterUserCenter);
         }
     }
 }

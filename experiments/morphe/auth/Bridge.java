@@ -95,7 +95,8 @@ public final class Bridge {
      *
      * @param activity the Unity player activity
      */
-    static void init(android.app.Activity activity) {
+    public static void init(android.app.Activity activity) {
+        if (instance != null) return;
         Bridge b = new Bridge(activity.getApplicationContext());
         String cachedFp = b.prefs.getString(KEY_CA_FP, null);
         String cachedCa = b.prefs.getString(KEY_CA, null);
@@ -223,7 +224,7 @@ public final class Bridge {
      * Otherwise performs a fresh login with the fixed test credentials.
      * On success emits {@code onLogin} to Unity with the game ticket.
      */
-    static void login() {
+    public static void login() {
         if (authCompleted) {
             // Pre-login already holds or sent the callback; a doLogin
             // request only releases it, without issuing a second ticket.
@@ -500,18 +501,50 @@ public final class Bridge {
 
     private static void sendOnLogin(String userId, String token) {
         Log.i(TAG, "onLogin -> Unity");
-        UnityPlayer.UnitySendMessage("AndroidHelper", "onLogin",
-                userId + "\t" + token);
+        delivery.login(userId, token);
+    }
+
+    /**
+     * Delivery of the sign-in outcomes to Unity.
+     *
+     * <p>The default mirrors {@code SDKService$3/$4} (direct
+     * {@code UnitySendMessage}). The listener variant replaces it with the
+     * stock callback objects handed over by the patched {@code initSDK},
+     * so the Unity messages stay byte-identical without reimplementation.
+     */
+    public interface Delivery {
+        void login(String userId, String token);
+        void fail(int code, String message);
+        void logout();
+    }
+
+    private static volatile Delivery delivery = new Delivery() {
+        @Override public void login(String userId, String token) {
+            UnityPlayer.UnitySendMessage("AndroidHelper", "onLogin", userId + "\t" + token);
+        }
+        @Override public void fail(int code, String message) {
+            Log.w(TAG, "Login fail " + code + ": " + message);
+        }
+        @Override public void logout() {
+            UnityPlayer.UnitySendMessage("AndroidHelper", "OnSDKLogout", "succeed");
+        }
+    };
+
+    /**
+     * Installs the outcome delivery used by the login flow.
+     *
+     * @param delivery listener-backed or direct delivery implementation
+     */
+    public static void setDelivery(Delivery delivery) {
+        Bridge.delivery = delivery;
     }
 
     private void onLoginFail(int code, String message) {
-        main.post(() -> Log.w(TAG, "Login fail " + code + ": " + message));
+        main.post(() -> delivery.fail(code, message));
     }
 
     private void onLogoutSuccess() {
-        main.post(() -> {
-            UnityPlayer.UnitySendMessage("AndroidHelper", "OnSDKLogout", "succeed");
-        });
+        main.post(delivery::logout);
     }
 
     private void onLogoutFail() {

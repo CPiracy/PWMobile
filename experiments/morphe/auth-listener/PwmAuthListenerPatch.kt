@@ -92,7 +92,6 @@ val pwmAuthListener = patch(
 ) {
     compatibleWith(
         target("Perfect World", "com.pwrd.pwm", "1.799.0"),
-        target("Offline practice", "lab.pwm.dialog", "1.0"),
     )
 
     extendWith("extensions/extension.mpe")

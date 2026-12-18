@@ -285,15 +285,65 @@ int-строку через WPSDK (не null-блокер).
 - [ ] Проверить, что окно анонсов больше не мелькает (пустой notice).
 - [ ] Коммит этапа.
 
+## Прогон варианта 2 (listener3, 19.12 00:02–00:04)
+
+Эквивалентность варианту 1 подтверждена живым прогоном:
+
+```
+00:02:42.503 PwmAuthListener: initSDK: stock callbacks bound to bridge, WPSDK got mocks
+00:02:42.527 TOFU: fingerprint confirmed (CA restored from prefs)
+00:02:42.609 CDN from server: http://127.0.0.1:19544   (resume: /session/refresh)
+00:02:43.288 onLogin held until Unity doLogin
+00:02:50.251 isEnableUpdate -> 0 (loginCompleted=false)
+00:02:52.492 markLoginCompleted (+10 с)
+00:03:13.288 onLogin -> Unity (страховочные 30 с; доставка через штатный $3)
+00:03:53.446 gameGetServerListSuccess (формы до CDN)
+00:04:16     game_login_accepted roles=2
+00:04:26     game_role_selected role_id=1, game_scene_assigned scene=11
+00:04:27     Load Scene Bundle Error: scene/single/launchscene.data (известный стопор мира)
+```
+
+Уроки доступа (два `IllegalAccessError` в listener1/listener2):
+- штатное поле `SDKService.unity3DActivity` — private static: читать только
+  рефлексией (compile-time stub public, рантайм — нет);
+- штатные `SDKService$3/$4` — package-private (access 0x0000): конструировать
+  только рефлексией (`getDeclaredConstructor(SDKService.class)` +
+  `setAccessible`), вызывать через публичный интерфейс WPSDK;
+- d8: не flattening-копировать классы в плоскую папку — одноимённые классы
+  разных пакетов затирают друг друга и ломают nest-hostresolution;
+  передавать файлы из дерева пакетов;
+- self-test `build.sh` применяет бандл к dialog-приложению: патчи авторизации
+  не должны deklarировать совместимость с `lab.pwm.dialog` (убрана из обоих kt).
+
+## Вход в мир: корневая причина (probe 19.12)
+
+- Сцена 11 и сцена 12 (Archosaur из профиля) дают **одинаковый** запрос
+  `scene/single/launchscene.data` → `Load Scene Bundle Error` → SIGABRT
+  UnityMain. Значит `launchscene` — базовый бандл любой сцены, не зависит
+  от scene id; подбор «валидного сцены» гипотезу не подтвердил.
+- `launchscene`/`deps_scene_*` отсутствуют во всём Google Play-комплекте
+  (base.apk, main.252, patch.252), в индексах CDN (зеркало и живые индексы
+  издателя), в литералах il2cpp и во всех 2566 таблицах table.data.
+  По clients.md: patch.252 ⊂ assets AppGallery (32881 из 32882), а
+  main.252 = Sub-контент; недостающие бандлы — дельта AppGallery-пакета,
+  где они встроены. Пилотные входы в мир делались на AppGallery-пакете.
+- Решение: скачать AppGallery APK (прямая ссылка Huawei, 1 974 479 306 байт,
+  SHA-256 409f17d5…), извлечь дельту бандлов и подложить в кэш/ APK.
+- Попутные fixes: `Bridge.tryResume` считал 401-тело ошибки успехом
+  (проверял только null) → после рестарта сервера клиент не перелогинивался;
+  теперь успех только при `access_token` в ответе. `adb reverse` залипает
+  после переустановки APK — пересоздавать туннели перед прогоном.
+
 ## Следующие шаги
 
-1. **final18** (getDeviceUDID → bimac): проверить `CG_LOGIN` →
-   `game_login_accepted` → список ролей → выбор роли.
-2. Докачка Sub/Puf после логина (диалог размера, `SubUpdate.info`, тела с
-   локального CDN). Если UI встаёт на Puffer-бандлах — предзаполнить кэш
-   `work/seed-cache.sh` (проверенный пилотом путь) и повторить.
-3. Вход в мир: сцена 11, координаты (206.42, 323.463, 201.0), кадр.
-4. Коммит этапа: auth-исходники, serve.py, журнал, скрипты сборки/кэша.
+1. ~~Прогон варианта 2 (listener1)~~ — выполнено (listener3), эквивалентность
+   подтверждена; fixes закоммичены.
+2. Вход в мир: извлечь дельту бандлов из AppGallery-пакета
+   (`launchscene`, `deps_scene_*`, далее по ошибкам) и подложить в кэш
+   эмулятора или в APK; повторить вход до кадра мира.
+3. Кнопки домашнего экрана: гейты видимости по
+   [morphe-home-ui-controls.md](morphe-home-ui-controls.md) (после авторизации).
+4. Коммит этапа и пуш ветки `auth`.
 
 ## Команды (цикл итерации)
 

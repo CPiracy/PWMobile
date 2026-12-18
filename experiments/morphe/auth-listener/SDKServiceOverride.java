@@ -3,8 +3,6 @@ package lab.pwm.auth.listener;
 import android.app.Activity;
 import android.util.Log;
 import com.wm.shh.zx.SDKService;
-import com.wm.shh.zx.SDKService$3;
-import com.wm.shh.zx.SDKService$4;
 import com.wpsdk.global.core.GlobalSDKGamePlatform;
 import com.wpsdk.global.core.IGlobalSdkAPICallback.IInitCallback;
 import com.wpsdk.global.core.IGlobalSdkAPICallback.ILoginCallback;
@@ -33,9 +31,27 @@ public final class SDKServiceOverride {
      * the bridge and initializes WPSDK with inert mock callbacks.
      */
     public static void initSDK() {
-        Activity activity = SDKService.unity3DActivity;
-        ILoginCallback login = new SDKService$3(null);
-        ILogoutCallback logout = new SDKService$4(null);
+        Activity activity = null;
+        try {
+            // The stock field is private static; the compile-time stub is
+            // public, so direct access would throw IllegalAccessError.
+            java.lang.reflect.Field field =
+                    SDKService.class.getDeclaredField("unity3DActivity");
+            field.setAccessible(true);
+            activity = (Activity) field.get(null);
+        } catch (Exception e) {
+            Log.w(TAG, "unity3DActivity read failed", e);
+        }
+        if (activity == null) {
+            Log.w(TAG, "initSDK: no activity, skip");
+            return;
+        }
+        ILoginCallback login = newStockCallback("com.wm.shh.zx.SDKService$3", ILoginCallback.class);
+        ILogoutCallback logout = newStockCallback("com.wm.shh.zx.SDKService$4", ILogoutCallback.class);
+        if (login == null || logout == null) {
+            Log.w(TAG, "initSDK: stock callbacks unavailable, skip");
+            return;
+        }
         Bridge.setDelivery(new Bridge.Delivery() {
             @Override public void login(String userId, String token) {
                 login.onLoginSuccess(userId, token, "local");
@@ -55,6 +71,30 @@ public final class SDKServiceOverride {
                 .initSdk(activity, new MockInit(), new MockLogin(), new MockLogout());
         Log.i(TAG, "initSDK: stock callbacks bound to bridge, WPSDK got mocks");
     }
+    /**
+     * Constructs a stock package-private callback with a null outer instance.
+     *
+     * <p>The stock {@code SDKService$3/$4} classes are package-private and
+     * their {@code onLoginSuccess}/{@code onLogoutSuccess} bodies never read
+     * the outer field, so a null outer is safe. Reflection is required both
+     * for the class access and for the constructor.
+     *
+     * @param className binary name of the stock callback class
+     * @param iface public WPSDK callback interface it implements
+     * @return the callback instance, or null when construction fails
+     */
+    private static <T> T newStockCallback(String className, Class<T> iface) {
+        try {
+            Class<?> cls = Class.forName(className);
+            java.lang.reflect.Constructor<?> ctor = cls.getDeclaredConstructor(SDKService.class);
+            ctor.setAccessible(true);
+            return iface.cast(ctor.newInstance((Object) null));
+        } catch (Exception e) {
+            Log.w(TAG, "stock callback construction failed: " + className, e);
+            return null;
+        }
+    }
+
     /** Inert init callback: the stock one only writes a log line. */
     static final class MockInit implements IInitCallback {
         @Override public void finish() {}

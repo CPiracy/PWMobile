@@ -117,7 +117,7 @@ def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler):
             elif mode == "totp-pair":
                 install_pair_clock(world)
             with GlobalGameServer(
-                world, 19546, Scene(11, (206.42, 323.463, 201.0)), send_mask=b"local-lesson-only"
+                world, 19546, Scene(12, (218.12, 353.06, 265.59)), send_mask=b"local-lesson-only"
             ) as game:
                 if roster:
                     seed_roles(game)

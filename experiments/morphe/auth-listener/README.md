@@ -8,8 +8,11 @@
 в `init`, а не к замене тела; `initSDK` — более узкий и безопасный шов.
 
 `SDKServiceOverride.initSDK() (пакет lab.pwm.auth.listener)`:
-- конструирует штатные `SDKService$3`/`$4` с null outer (их `onLoginSuccess`
-  не читает `this$0`: только `uid + "\t" + token` → `AndroidHelper.onLogin`);
+- конструирует штатные `SDKService$3`/`$4` **рефлексией** с null outer:
+  классы package-private (access 0x0000), прямое `new` из нашего пакета
+  даёт `IllegalAccessError`; `onLoginSuccess` не читает `this$0`
+  (только `uid + "\t" + token` → `AndroidHelper.onLogin`), поэтому null
+  outer безопасен; поле `unity3DActivity` тоже читается рефлексией (private);
 - передаёт их в `Bridge.setDelivery` — исходы входа (success/fail/logout)
   идут через штатные callback-объекты, формат Unity-сообщений не
   переопределяется и не дублируется;
@@ -31,9 +34,12 @@ callback-ов: `getCDNUrlList`/`getCDNIP` (CDN только от сервера 
 ## Сборка
 
 ```sh
+export ANDROID_HOME=/data/pwmobile/android-sdk
+export MORPHE_DESKTOP=/data/pwmobile/tools/morphe-desktop-2.7.0-all.jar
+export LAB_PASSWORD=pwm123   # keytool self-test в build.sh
 AUTH_PATCH=$PWD/experiments/morphe/auth-listener/PwmAuthListenerPatch.kt \
   bash experiments/morphe/build.sh <mpp-out>
-VARIANT=listener MPP=<mpp-out> NAME=listener1 \
+VARIANT=listener MPP=<mpp-out> NAME=listener1 REPATCH=1 INSTALL=1 \
   bash experiments/morphe/lab/build-lab-apk.sh
 ```
 

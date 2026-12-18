@@ -395,8 +395,8 @@ public final class Bridge {
         JSONObject reply = exchange("POST", "/session/refresh",
                 new JSONObject().put("refresh_token", renewal),
                 false, 200, 401);
-        if (reply == null) return false;
-        return true;
+        // A 401 parses into an error body, so null alone is not a refusal.
+        return reply != null && reply.has("access_token");
     }
 
     /**

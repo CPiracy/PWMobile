@@ -10,7 +10,9 @@
 flowchart TD
   A[Unity NormalEnterGame] --> B[Unity PlatformHelper.SDKLogin]
   B --> C[Android SDKService.jniCall]
-  C --> D[Android SDKService.doLogin]
+  C --> H1[Android Handler SDKService$1]
+  H1 --> H2[onFuncCall и SDKService$5.run]
+  H2 --> D[Android SDKService.doLogin]
   D --> E[Собственный модуль HTTPS-входа]
   E --> F[Сообщение Unity AndroidHelper.onLogin]
   F --> G[Unity LoginData.SetAccountInfo]
@@ -19,6 +21,8 @@ flowchart TD
 ```
 
 В неизменённом Global метод `SDKService.doLogin()` вызывает форму WPSDK. Тайваньская сборка вызывает в методе с тем же именем `EASdkPlatform.sdkLogin`. Пять публичных методов Android-обвязки, в названиях которых есть `login`, совпадают между двумя сборками. Это подтверждает общую границу игры с региональной реализацией входа. Механизм регистрации нового провайдера внутри WPSDK для такой интеграции не требуется.
+
+Промежуточный Android-маршрут подтверждён в исходном XAPK: `jniCall` посылает Handler сообщение `0x12d`, `SDKService$1` извлекает имя команды и аргумент, затем `onFuncCall` запускает строковый диспетчер `$5` на UI-потоке. Для команды `doLogin` диспетчер вызывает одноимённый метод.
 
 Обе региональные реализации передают успешный вход через `UnityPlayer.UnitySendMessage` объекту `AndroidHelper` и методу `onLogin`. Аргумент содержит идентификатор пользователя и токен, разделённые табуляцией. Global игнорирует третью строку, которую получает от WPSDK. Тайваньская реализация добавляет префикс `5_` к идентификатору. Обработчики отказа и отмены входа в Global не передают Unity результат успеха.
 

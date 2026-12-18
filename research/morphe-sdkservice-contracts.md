@@ -12,8 +12,9 @@
 | `doCall(String function, String paramJson)`, 2473 | Две строки; `void` | Создаёт `Message` с `what=0x12d`, кладёт строки в `Bundle` под ключами `FunctionName` и `paramJson`, отправляет в `handler`. Успех `sendMessage` не проверяет. |
 | `onFuncCall(String function, String paramJson)`, 5637 | Две строки; `void` | Создаёт `SDKService$5` и ставит его `run` на UI-поток через `Activity.runOnUiThread`. |
 | `SDKService$5.run()`, вложенный класс | Сохранённые строки; `void` | Сначала пишет имя команды и весь `paramJson` в Android log, затем сравнивает имя команды со строковым диспетчером. Для известных команд вызывает соответствующий метод `SDKService`; для неизвестной команды пишет сообщение об ошибке. Если `paramJson == null`, вызов `toString()` в записи журнала может завершиться исключением ещё до диспетчеризации. |
+| `SDKService$1.handleMessage(Message message)`, вложенный класс | Сообщение Android; `void` | Обрабатывает `what=0x12d`: читает `FunctionName` и `paramJson` из Bundle и вызывает `SDKService.onFuncCall`. Любое исключение в этой ветке печатает; сообщения с другим `what` игнорирует. |
 
-Цепь `jniCall → doCall` и `onFuncCall → SDKService$5.run` видна непосредственно. Связь между сообщением Handler `0x12d` и `onFuncCall` ещё надо подтвердить в `SDKService$1`, отсутствующем в этой локальной выборке. Диспетчер принимает в том числе `doLogin`, `doLogout`, `enterUserCenter`, `OnRoleLogout`, `notification` и `cleanNotification`; полный набор команд сверяется отдельно. `jniCall` и диспетчер нельзя использовать для передачи пароля или токена без исправления записи аргументов в журнал.
+Вся цепь `jniCall → doCall → SDKService$1.handleMessage → onFuncCall → SDKService$5.run` теперь подтверждена в исходном XAPK. Диспетчер принимает в том числе `doLogin`, `doLogout`, `enterUserCenter`, `OnRoleLogout`, `notification` и `cleanNotification`; полный набор команд сверяется отдельно. `jniCall` и диспетчер нельзя использовать для передачи пароля или токена без исправления записи аргументов в журнал.
 
 ## Вход, выход и кабинет
 

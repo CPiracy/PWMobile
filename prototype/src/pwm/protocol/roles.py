@@ -11,12 +11,33 @@ CreateRoleResult = message_type("CreateRoleResult")
 
 
 def game_ticket(payload):
-    """Read the opaque local ticket from the login projection or reject the request."""
+    """Read the opaque local ticket from either login field.
+
+    The diagnostic login branch places the ticket in field 6 (accountname),
+    while the normal Unity branch places the account name there and the
+    ticket in field 7 (token). Accept whichever field carries the 32-byte
+    ticket so both branches admit the same connection.
+
+    Args:
+        payload: Unmasked CG_LOGIN body.
+
+    Returns:
+        The ticket bytes, or None when no field carries a valid ticket.
+    """
     try:
         request = LocalGameLogin.FromString(payload)
     except DecodeError:
         return None
-    return request.ticket if request.HasField("ticket") else None
+    ticket = request.ticket if request.HasField("ticket") else None
+    if ticket is not None and len(ticket) == 32:
+        return ticket
+    try:
+        for number, wire, value in field_occurrences(payload):
+            if number == 7 and wire == 2 and len(value) == 32:
+                return value
+    except ValueError:
+        return None
+    return ticket
 
 
 def role_request(payload):

@@ -13252,6 +13252,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
         self.tickets = {}
         self.tickets_lock = Lock()
+        self.cdn_address = ""
         self.chat_relay = None
         super().__init__(("127.0.0.1", port), GameHandler)
         try:
@@ -15214,7 +15215,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if value[2] > now and (value[0] is not account or (identity is not None and value[1] != token))
             }
             self.tickets[ticket.encode("ascii")] = (account, token, deadline)
-        return {"ticket": ticket, "expires_in": max(0, int(deadline - now))}
+        reply = {"ticket": ticket, "expires_in": max(0, int(deadline - now))}
+        if self.cdn_address:
+            reply["cdn"] = self.cdn_address
+        return reply
 
     def redeem_ticket(self, ticket, connection):
         """Replace an existing game connection only after a valid ticket is consumed.

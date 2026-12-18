@@ -122,6 +122,7 @@ def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler):
                 if roster:
                     seed_roles(game)
                 world.game = game
+                game.cdn_address = "http://127.0.0.1:19544"
                 listener = Thread(target=game.serve_forever, kwargs={"poll_interval": 0.1})
                 listener.start()
                 try:

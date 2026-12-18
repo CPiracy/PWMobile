@@ -15,6 +15,13 @@ def test_project_local_ticket():
     assert game_ticket(blob(6, b"example")[:-1]) is None
 
 
+def test_normal_branch_ticket_in_token_field():
+    """The normal Unity branch names the account in six and tickets in seven."""
+    ticket = b"a" * 32
+    assert game_ticket(blob(6, b"local") + blob(7, ticket)) == ticket
+    assert game_ticket(blob(6, ticket) + blob(7, b"ignored")) == ticket
+
+
 def test_creation_wire_order():
     """Preserve response field order and tolerate unrelated optional request fields."""
     payload = example_body(10004, "appearance")

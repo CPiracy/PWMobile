@@ -74,7 +74,7 @@
 
 | Метод, строка | Вход и ответ | Наблюдаемое действие |
 |---|---|---|
-| `doPay(String json)`, 2527 | JSON с `roleId`, `gameServerId`, `orderSerial`, `productId`, `payCbUrl`; `void` | Передаёт параметры в `GlobalSDKUIPlatform.gameAddCash` с callback `$6`. Ошибку JSON печатает. |
+| `doPay(String json)`, 2527 | JSON с `roleId`, `gameServerId`, `orderSerial`, `productId`, `payCbUrl`; `void` | Передаёт параметры в `GlobalSDKUIPlatform.gameAddCash` с callback `$6`. Ошибку JSON печатает. У `$6.onPaySuccess`, `onPayFail` и `onPayCancel` пустые тела: этот callback не сообщает Unity результат. |
 | `onPay(JSONObject value)`, 5693 | JSON-объект; `void` | Передаёт его в `onPayCallback`. |
 | `onPayCallback(JSONObject value)`, 5702 | JSON-объект; `void` | Игнорирует содержимое и вызывает `unity3dCallback("onPay", "1")`. Этот путь сообщает Unity успех даже без проверки платежа и не должен вызываться в сборке без покупок. |
 | `GetProductsInfo(String value)`, 3222 | ID продуктов через `;`; `void` | Разбивает строку на список и вызывает `GlobalSDKUIPlatform.getProductList` с callback `$22`. Журнал `getProductList OK` означает только вызов метода, не получение списка. |
@@ -164,8 +164,8 @@
 | `TheVoicePausePlay()`, 1753 | Нет аргументов; `void` | Вызывает `MediaPlayer.pause`, если объект существует. |
 | `TheVoiceSetLooping(boolean enabled)`, 1770 | Флаг; `void` | Задаёт повторение в существующем `MediaPlayer`; иначе молчит. |
 | `TheVoiceSetMediaPlayerListener()`, 1787 | Нет аргументов; `void` | Вызывает две следующие функции регистрации слушателей. |
-| `TheVoiceSetOnPlayerCompletionListener()`, 1799 | Нет аргументов; `void` | При наличии проигрывателя устанавливает callback `$14` завершения. Его сообщение Unity ещё не извлечено. |
-| `TheVoiceSetOnPlayerErrorListener()`, 1820 | Нет аргументов; `void` | При наличии проигрывателя устанавливает callback `$15` ошибки. Его сообщение Unity ещё не извлечено. |
+| `TheVoiceSetOnPlayerCompletionListener()`, 1799 | Нет аргументов; `void` | При наличии проигрывателя устанавливает callback `$14`: по завершении он напрямую отправляет `AndroidHelper.OnTheVoicePlayerComplete` с пустой строкой. |
+| `TheVoiceSetOnPlayerErrorListener()`, 1820 | Нет аргументов; `void` | При наличии проигрывателя устанавливает callback `$15`: при ошибке он напрямую отправляет `AndroidHelper.OnTheVoicePlayerError` с JSON из чисел `what` и `extra`, затем возвращает `false`. |
 | `TheVoiceStartPlay(String path)`, 1841 | Путь к файлу; `void` | Создаёт `MediaPlayer`, ставит оба слушателя, задаёт источник, синхронно вызывает `prepare` и `start`, затем выставляет `mIsVoicePlaying=true`. Ошибки пишет в журнал; прямого сообщения Unity в теле нет. |
 | `TheVoiceStartRecord(String path)`, 1904 | Путь выходного файла; `void` | Проверяет `RECORD_AUDIO`. При отказе посылает `AndroidHelper.OnTheVoiceRecordError` с пустой строкой и не начинает запись. При разрешении создаёт `MediaRecorder`, настраивает источник, формат и кодек, пишет в файл, вызывает `prepare` и `start`, выставляет флаг записи. Ошибки запуска только пишет в журнал. |
 | `TheVoiceStopPlay()`, 2031 | Нет аргументов; `void` | Если проигрыватель есть, сбрасывает флаг, вызывает `stop` и `release`, очищает ссылку. |
@@ -184,7 +184,7 @@
 | `OpenWifiSetting()`, 3384 | Нет аргументов; `void` | Открывает системный `android.settings.WIFI_SETTINGS`, если Activity существует. |
 | `getVersionName()`, 2600 | Нет аргументов; строка | Читает `PackageInfo.versionName` текущего приложения; при `NameNotFoundException` печатает ошибку и возвращает `"1.0.0"`. |
 | `getSaveDirectory()`, 5194 | Нет аргументов; строка пути | Запрашивает `MediaStore.Images.Media.EXTERNAL_CONTENT_URI`, берёт `_data` из первой строки курсора и возвращает его. Метод не выбирает папку и не проверяет пустой ответ; курсор явно не закрывает. |
-| `showQuit(String ignored)`, 5861 | Строка не используется; `void` | Собирает системный `AlertDialog` из строк `exit_title`, `exit_info`, `exit_ok`, `exit_cancel`, ставит обработчики `$7` и `$8`, показывает окно. Действия обработчиков ещё не извлечены. |
+| `showQuit(String ignored)`, 5861 | Строка не используется; `void` | Собирает системный `AlertDialog` из строк `exit_title`, `exit_info`, `exit_ok`, `exit_cancel` и показывает окно. Положительная кнопка `$7` закрывает диалог, завершает Activity и вызывает `System.exit(0)`; отрицательная `$8` только закрывает диалог. |
 
 Эти функции не являются авторизацией. Для требований к приватности важны фактические вызовы `CheckMyPerssion` и чтение MediaStore, а для интерфейса — сообщения Unity и поведение кнопок диалога; контракты вложенных классов требуют отдельной сверки.
 

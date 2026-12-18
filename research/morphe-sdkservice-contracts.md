@@ -22,7 +22,7 @@
 |---|---|---|
 | `doLogin()`, 5160 | Нет аргументов; `void` | Открывает экран входа `GlobalSDKUIPlatform.loginBySdkView(unity3DActivity)`. Сам Unity-ответ здесь не формирует. |
 | `doLogout()`, 2512 | Нет аргументов; `void` | Вызывает `GlobalSDKUIPlatform.logout(unity3DActivity)`. Прямого сообщения Unity в теле нет. |
-| `enterUserCenter()`, 5175 | Нет аргументов; `void` | Открывает кабинет `GlobalSDKUIPlatform.openUserCenterBySdkView` с callback `SDKService$16`. Поведение `$16` ещё не извлечено. |
+| `enterUserCenter()`, 5175 | Нет аргументов; `void` | Открывает кабинет `GlobalSDKUIPlatform.openUserCenterBySdkView` с callback `SDKService$16`. У `$16.onOpenSuccess` и `$16.onOpenFail` тела пустые, поэтому этот callback не сообщает Unity результат. |
 | `onLogin(String value)`, 5653 | Строка; `void` | Передаёт её в `onLoginCallback`. |
 | `onLoginCallback(String value)`, 5662 | Строка; `void` | Вызывает `unity3dCallback("onLogin", value)`, то есть общий маршрут `AndroidHelper.OnCallResult`. |
 | `onLogout(String value)`, 5673 | Строка; `void` | Передаёт её в `onLogoutCallback`. |

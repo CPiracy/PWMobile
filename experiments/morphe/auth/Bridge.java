@@ -76,12 +76,12 @@ public final class Bridge {
     }
 
     // ------------------------------------------------------------------
-    //  Static entry points called by SdkAuthAdapter (via the Morphe patch)
+    //  Static entry points called by the Override classes (via the Morphe patch)
     // ------------------------------------------------------------------
 
     /**
      * Initializes the bridge with TOFU (Trust On First Use) CA handling.
-     * Called from {@code SdkAuthAdapter} after the stock activity is ready.
+     * Called from the Override classes after the stock activity is ready.
      *
      * <p>TOFU flow:
      * <ol>
@@ -108,7 +108,7 @@ public final class Bridge {
         Log.i(TAG, "Bridge initialized (TOFU)");
         // Unity queries isEnableUpdate ~5s after launch; keep the update
         // stage disabled for that query so the login forms come first.
-        main.postDelayed(() -> SdkAuthAdapter.markLoginCompleted(), 10000);
+        main.postDelayed(() -> PlatformHelperOverride.markLoginCompleted(), 10000);
         worker.execute(() -> {
             try {
                 b.bootstrapTofu();
@@ -118,6 +118,40 @@ public final class Bridge {
                 tofuLatch.countDown();
             }
         });
+    }
+
+    /**
+     * Starts the bridge from the stock activity if it is not up yet.
+     *
+     * <p>The stock {@code init()} stores the activity in the private static
+     * {@code SDKService.unity3DActivity} field before any override runs.
+     * The direct variant reaches this from the first jniCall or CDN getter;
+     * the listener variant starts the bridge inside initSDK instead.
+     */
+    public static void ensureStarted() {
+        if (instance != null) return;
+        try {
+            java.lang.reflect.Field field =
+                    com.wm.shh.zx.SDKService.class.getDeclaredField("unity3DActivity");
+            field.setAccessible(true);
+            Object activity = field.get(null);
+            if (activity instanceof android.app.Activity) {
+                init((android.app.Activity) activity);
+                Log.i(TAG, "Bridge initialized (lazy), pre-login");
+                login();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "ensureStarted failed", e);
+        }
+    }
+
+    /**
+     * Whether the bridge instance is up.
+     *
+     * @return true once {@link #init} succeeded
+     */
+    public static boolean isReady() {
+        return instance != null;
     }
 
     /**
@@ -217,7 +251,7 @@ public final class Bridge {
 
     /**
      * Starts the login flow.
-     * Called from {@code SdkAuthAdapter.doLogin()} which replaces
+     * Called from {@code SDKServiceOverride.doLogin()} which replaces
      * {@code SDKService.doLogin()}.
      *
      * <p>If a valid refresh token exists, resumes the session silently.
@@ -265,7 +299,7 @@ public final class Bridge {
 
     /**
      * Starts the logout flow.
-     * Called from {@code SdkAuthAdapter.doLogout()} which replaces
+     * Called from {@code SDKServiceOverride.doLogout()} which replaces
      * {@code SDKService.doLogout()}.
      *
      * <p>On success emits {@code OnSDKLogout} to Unity.
@@ -288,7 +322,7 @@ public final class Bridge {
 
     /**
      * Opens the account cabinet.
-     * Called from {@code SdkAuthAdapter.enterUserCenter()} which replaces
+     * Called from {@code SDKServiceOverride.enterUserCenter()} which replaces
      * {@code SDKService.enterUserCenter()}.
      *
      * <p>For the first test run this is a no-op; the form will be

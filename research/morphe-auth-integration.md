@@ -14,7 +14,7 @@
 
 - Целевой APK: Global Google Play 1.799.0 (vc=252, SHA-256 `aff0d52a…`).
 - Патч Morphe: `experiments/morphe/auth/PwmAuthPatch.kt` — 8 методов (3 SDKService + 5 PlatformHelper).
-- Adapter: `experiments/morphe/auth/SdkAuthAdapter.java` — статический, не связан с транспортом.
+- Override-классы: `experiments/morphe/auth/{SDKServiceOverride,PlatformHelperOverride}.java` — статические, не связаны с транспортом.
 - Bridge: `experiments/morphe/auth/Bridge.java` — HTTPS-клиент контракта #278.
 - Классы auth + zeus-стобы компилируются отдельно (javac + D8) и инжектятся как `classes9.dex`.
 - Сервер: `experiments/morphe/api/serve.py`, порт 19545 (HTTPS API), 19546 (game TCP), 19547 (res).
@@ -48,7 +48,7 @@ DEX из `libzeushttpdownloader.so`). Unity `HttpDownloader.GenAndroidJavaClass`
 
 **Решение (по требованию пользователя): «вешаем хвост на оригинальный jniCall»**.
 Оригинальное тело `jniCall` остаётся полностью, после `Log.d` — хук
-`invoke-static {v2, v3}, SdkAuthAdapter->onJniCall`.
+`invoke-static {v2, v3}, PlatformHelperOverride->onJniCall`.
 
 `SDKService.init(Activity)` НЕ патчится (VerifyError на append).
 Ленивая инициализация: `ensureBridge()` из первого `onJniCall` или `cdnUrlList`.
@@ -103,8 +103,8 @@ APK с patch OBB: ~1.7GB.
 **Проблема:** Unity зацикливается на `GetResVersion` (CDN) и не показывает формы.
 
 **Решение:**
-- `SdkAuthAdapter.isEnableUpdate()` → `"0"` до `markLoginCompleted()`, `"1"` после.
-- `Bridge.onLoginSuccess()` вызывает `SdkAuthAdapter.markLoginCompleted()`.
+- `PlatformHelperOverride.isEnableUpdate()` → `"0"` до `markLoginCompleted()`, `"1"` после.
+- `Bridge.onLoginSuccess()` вызывает `PlatformHelperOverride.markLoginCompleted()`.
 - `PwmAuthPatch.kt`: `PlatformHelper.isEnableUpdate()` → редирект на адаптер.
 
 ## Текущее состояние (18.12, 21:45)
@@ -236,7 +236,7 @@ classes4.dex) = `GlobalSDKGamePlatform.getInstance().getDFUniqueIDs(activity)
 значение в обязательное поле `CG_LOGIN.bimac`.
 
 **Решение (final18):** 8-й Morphe fingerprint
-`PlatformHelperGetDeviceUDIDFingerprint` → `SdkAuthAdapter.deviceUDID()`
+`PlatformHelperGetDeviceUDIDFingerprint` → `PlatformHelperOverride.deviceUDID()`
 (константа `lab-udid-000000000001`). Проверено по дизассемблеру:
 `getChannelName` читает ресурсы (безопасен), `GetChannelId` возвращает
 int-строку через WPSDK (не null-блокер).
@@ -324,7 +324,7 @@ java -jar $MORPHE_DESKTOP patch --unsigned \
 cd /tmp/stubs9
 javac --release 17 -encoding UTF-8 -classpath "$API" -d authbuild \
   com/wm/shh/zx/SDKService.java com/unity3d/player/UnityPlayer.java \
-  /data/pwmobile/PWMobile/experiments/morphe/auth/SdkAuthAdapter.java \
+  /data/pwmobile/PWMobile/experiments/morphe/auth/{SDKServiceOverride,PlatformHelperOverride}.java \
   /data/pwmobile/PWMobile/experiments/morphe/auth/Bridge.java
 cp build/com/unity3d/player/UnityPlayer.class fullbuild/
 cp build/com/zeus/androidkeepalive/KeepAliveManager.class fullbuild/

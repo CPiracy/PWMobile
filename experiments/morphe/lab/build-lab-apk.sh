@@ -28,10 +28,10 @@ STUBS=$WORK/stubs
 rm -rf "$STUBS" && mkdir -p "$STUBS/out"
 EXTRA=()
 if [[ ${VARIANT:-direct} = listener ]]; then
-  EXTRA=("$HERE/auth-listener/stubs/"*.java "$HERE/auth-listener/ListenerAdapter.java")
+  EXTRA=("$HERE/auth-listener/stubs/"*.java "$HERE/auth-listener/"*.java)
 fi
 javac --release 17 -encoding UTF-8 -classpath "$API" -d "$STUBS/out" \
-  "$HERE/auth/stubs/"*.java "$HERE/auth/SdkAuthAdapter.java" "$HERE/auth/Bridge.java" "${EXTRA[@]}"
+  "$HERE/auth/stubs/"*.java "$HERE/auth/"*.java "${EXTRA[@]}"
 find "$STUBS/out" -name '*.class' -exec cp {} "$STUBS/" \;
 $BT/d8 --min-api 26 --lib "$API" --output "$STUBS" "$STUBS"/*.class
 

@@ -8,8 +8,9 @@ import app.morphe.patcher.patch.Compatibility
 import app.morphe.patcher.patch.patch
 import com.android.tools.smali.dexlib2.AccessFlags
 
-private const val ADAPTER = "Llab/pwm/auth/SdkAuthAdapter;"
-private const val LISTENER = "Llab/pwm/auth/listener/ListenerAdapter;"
+private const val SDK = "Llab/pwm/auth/SDKServiceOverride;"
+private const val PH = "Llab/pwm/auth/PlatformHelperOverride;"
+private const val LISTENER = "Llab/pwm/auth/listener/SDKServiceOverride;"
 
 private fun target(name: String, id: String, version: String) = Compatibility(
     name = name,
@@ -100,7 +101,7 @@ val pwmAuthListener = patch(
         SDKServiceDoLoginFingerprint.method.addInstructions(
             0,
             """
-                invoke-static {}, $ADAPTER->doLogin()V
+                invoke-static {}, $SDK->doLogin()V
                 return-void
             """
         )
@@ -108,7 +109,7 @@ val pwmAuthListener = patch(
         SDKServiceDoLogoutFingerprint.method.addInstructions(
             0,
             """
-                invoke-static {}, $ADAPTER->doLogout()V
+                invoke-static {}, $SDK->doLogout()V
                 return-void
             """
         )
@@ -116,7 +117,7 @@ val pwmAuthListener = patch(
         SDKServiceEnterUserCenterFingerprint.method.addInstructions(
             0,
             """
-                invoke-static {}, $ADAPTER->enterUserCenter()V
+                invoke-static {}, $SDK->enterUserCenter()V
                 return-void
             """
         )
@@ -133,7 +134,7 @@ val pwmAuthListener = patch(
         PlatformHelperGetCDNUrlListFingerprint.method.addInstructions(
             0,
             """
-                invoke-static {}, $ADAPTER->cdnUrlList()Ljava/lang/String;
+                invoke-static {}, $PH->cdnUrlList()Ljava/lang/String;
                 move-result-object v0
                 return-object v0
             """
@@ -142,7 +143,7 @@ val pwmAuthListener = patch(
         PlatformHelperGetCDNIPFingerprint.method.addInstructions(
             0,
             """
-                invoke-static {}, $ADAPTER->cdnIp()Ljava/lang/String;
+                invoke-static {}, $PH->cdnIp()Ljava/lang/String;
                 move-result-object v0
                 return-object v0
             """
@@ -151,7 +152,7 @@ val pwmAuthListener = patch(
         PlatformHelperIsEnableUpdateFingerprint.method.addInstructions(
             0,
             """
-                invoke-static {}, $ADAPTER->isEnableUpdate()Ljava/lang/String;
+                invoke-static {}, $PH->isEnableUpdate()Ljava/lang/String;
                 move-result-object v0
                 return-object v0
             """
@@ -160,7 +161,7 @@ val pwmAuthListener = patch(
         PlatformHelperGetDeviceUDIDFingerprint.method.addInstructions(
             0,
             """
-                invoke-static {}, $ADAPTER->deviceUDID()Ljava/lang/String;
+                invoke-static {}, $PH->deviceUDID()Ljava/lang/String;
                 move-result-object v0
                 return-object v0
             """

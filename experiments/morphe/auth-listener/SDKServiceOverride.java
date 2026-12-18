@@ -22,11 +22,11 @@ import lab.pwm.auth.Bridge;
  * delivery path: no Unity message format is reimplemented and no WPSDK
  * interface behavior is overridden.
  */
-public final class ListenerAdapter {
+public final class SDKServiceOverride {
 
     private static final String TAG = "PwmAuthListener";
 
-    private ListenerAdapter() {}
+    private SDKServiceOverride() {}
 
     /**
      * Replaces the stock {@code initSDK} body: binds the stock callbacks to

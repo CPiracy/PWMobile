@@ -7,7 +7,7 @@
 `SetUpConfigAppID`). Прежний сбой верификации D8 относился к **append**-хуку
 в `init`, а не к замене тела; `initSDK` — более узкий и безопасный шов.
 
-`ListenerAdapter.initSDK()`:
+`SDKServiceOverride.initSDK() (пакет lab.pwm.auth.listener)`:
 - конструирует штатные `SDKService$3`/`$4` с null outer (их `onLoginSuccess`
   не читает `this$0`: только `uid + "\t" + token` → `AndroidHelper.onLogin`);
 - передаёт их в `Bridge.setDelivery` — исходы входа (success/fail/logout)

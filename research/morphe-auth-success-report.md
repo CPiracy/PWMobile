@@ -27,7 +27,7 @@
 
 Патч Morphe (`experiments/morphe/auth/PwmAuthPatch.kt`, 8 fingerprint-ов)
 перенаправляет точки входа WPSDK на наш модуль `lab.pwm.auth`
-(`SdkAuthAdapter` + `Bridge`, инжектятся как `classes9.dex`). Штатные
+(`SDKServiceOverride`/`PlatformHelperOverride` + `Bridge`, инжектятся как `classes9.dex`). Штатные
 библиотеки Unity и WPSDK не изменены; WPSDK остаётся в APK, но его пути
 запуска мертвы.
 
@@ -45,14 +45,14 @@ flowchart TD
     end
 
     subgraph Patch["Morphe-патч (classes7.dex)"]
-        J -->|"хвост после Log.d"| H["SdkAuthAdapter.onJniCall(v2, v3)"]
-        DL -->|"замена тела с 0"| A1["SdkAuthAdapter.doLogin()"]
-        DLO -->|"замена тела с 0"| A2["SdkAuthAdapter.doLogout()"]
-        UC -->|"замена тела с 0"| A3["SdkAuthAdapter.enterUserCenter()"]
-        CDN -->|"замена тела с 0"| A4["SdkAuthAdapter.cdnUrlList()"]
-        IP -->|"замена тела с 0"| A5["SdkAuthAdapter.cdnIp()"]
-        EU -->|"замена тела с 0"| A6["SdkAuthAdapter.isEnableUpdate()"]
-        UD -->|"замена тела с 0"| A7["SdkAuthAdapter.deviceUDID()"]
+        J -->|"хвост после Log.d"| H["PlatformHelperOverride.onJniCall(v2, v3)"]
+        DL -->|"замена тела с 0"| A1["SDKServiceOverride.doLogin()"]
+        DLO -->|"замена тела с 0"| A2["SDKServiceOverride.doLogout()"]
+        UC -->|"замена тела с 0"| A3["SDKServiceOverride.enterUserCenter()"]
+        CDN -->|"замена тела с 0"| A4["PlatformHelperOverride.cdnUrlList()"]
+        IP -->|"замена тела с 0"| A5["PlatformHelperOverride.cdnIp()"]
+        EU -->|"замена тела с 0"| A6["PlatformHelperOverride.isEnableUpdate()"]
+        UD -->|"замена тела с 0"| A7["PlatformHelperOverride.deviceUDID()"]
     end
 
     subgraph Ours["classes9.dex (наш модуль)"]
@@ -72,7 +72,7 @@ flowchart TD
 
 | Класс | Метод | Сигнатура / access | Техника | Куда ведёт | Зачем |
 |---|---|---|---|---|---|
-| `SDKService` | `doLogin` | `()V` PUBLIC | замена тела, инструкции с 0 | `SdkAuthAdapter.doLogin` → `Bridge.login` + release | вход без WPSDK-форм |
+| `SDKService` | `doLogin` | `()V` PUBLIC | замена тела, инструкции с 0 | `SDKServiceOverride.doLogin` → `Bridge.login` + release | вход без WPSDK-форм |
 | `SDKService` | `doLogout` | `()V` PRIVATE | замена тела с 0 | `Bridge.logout` | выход и сброс CDN |
 | `SDKService` | `enterUserCenter` | `()V` PUBLIC | замена тела с 0 | `Bridge.userCenter` | кабинет (stub) |
 | `PlatformHelper` | `jniCall` | `(String,String)String` PUBLIC STATIC | **хвост**: `invoke-static {v2,v3}` сразу после ведущего `Log.d`; штатный диспетчер сохраняется | `onJniCall`: lazy-инициализация Bridge + маршрутизация `doLogin/login/doLogout/logout/enterUserCenter` | единственный хук на все вызовы Unity; регистрация `v2=func, v3=json` (сдвиг регистров статического метода) |
@@ -91,7 +91,7 @@ Bridge инициализируется лениво из первого `jniCal
 1. MPP: `bash experiments/morphe/build.sh <outdir>` → `identity.mpp`.
 2. `java -jar morphe-desktop-2.7.0-all.jar patch --unsigned -p identity.mpp -o patched.apk global.apk`
    (переписанные методы попадают в `classes7.dex`).
-3. `classes9.dex`: javac (`--release 17`, android-37) наших `Bridge`/`SdkAuthAdapter`
+3. `classes9.dex`: javac (`--release 17`, android-37) наших `Bridge`/Override-классов
    против stub-ов `SDKService`/`UnityPlayer` + stub-ы Zeus-хелперов
    (`com.zeus.androidkeepalive.KeepAliveManager`, `com.zeus.zeusnativedownloader.*` —
    настоящие Java-классы Zeus отсутствуют в DEX, нативный
@@ -111,7 +111,7 @@ Bridge инициализируется лениво из первого `jniCal
 ```mermaid
 sequenceDiagram
     participant U as Unity
-    participant A as SdkAuthAdapter/Bridge
+    participant A as Override-классы/Bridge
     participant S as serve.py (HTTPS 19545)
     participant C as CDN (HTTP 19544)
     participant G as игровой TCP 19546
@@ -184,7 +184,7 @@ sequenceDiagram
 
 ## 6. Артефакты
 
-- Исходники патча: `experiments/morphe/auth/{PwmAuthPatch.kt,SdkAuthAdapter.java,Bridge.java}`.
+- Исходники патча: `experiments/morphe/auth/{PwmAuthPatch.kt,SDKServiceOverride.java,PlatformHelperOverride.java,Bridge.java}`.
 - Вариант 2 (штатные listener-ы `$3/$4` как доставка, моки в WPSDK, патч
   `initSDK` вместо хвоста `jniCall`): `experiments/morphe/auth-listener/`.
 - Сервер: `experiments/morphe/api/serve.py`; список миров:

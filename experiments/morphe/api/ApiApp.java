@@ -34,6 +34,7 @@ public final class ApiApp extends Application implements Lab.Entry {
     private final class Flow {
         private static final String APPROVED = "approved:" + LessonApi.ADDRESS;
         private final Lab lab;
+        private final AuthAdapter auth;
         private final Renewal saved = new Renewal(ApiApp.this);
         private final SharedPreferences servers = getSharedPreferences("lesson-server", MODE_PRIVATE);
         private final TextView message;
@@ -50,14 +51,22 @@ public final class ApiApp extends Application implements Lab.Entry {
             lab.setContentView(message);
             lab.ui = lab;
             lab.rememberHost = servers.getBoolean(LessonApi.ADDRESS, false);
-            lab.onAction = screen -> submit(switch (screen) {
-                case SERVER -> Action.CONNECT;
-                case TRUST -> Action.APPROVE;
-                case LOGIN -> Action.LOGIN;
-                case CODE -> Action.CODE;
-                case DONE -> Action.LOGOUT;
-                default -> throw new AssertionError("Unexpected action");
-            });
+            auth = new AuthAdapter(
+                    () -> submit(Action.LOGIN),
+                    () -> submit(Action.LOGOUT),
+                    () -> offerPlay(0),
+                    ignored -> authReady(),
+                    ignored -> post(LOGIN, 0));
+            lab.onAction = screen -> {
+                switch (screen) {
+                    case SERVER -> submit(Action.CONNECT);
+                    case TRUST -> submit(Action.APPROVE);
+                    case LOGIN -> auth.doLogin();
+                    case CODE -> submit(Action.CODE);
+                    case DONE -> auth.doLogout();
+                    default -> throw new AssertionError("Unexpected action");
+                }
+            };
             lab.onBack = this::cancel;
             lab.onFinish = this::leave;
         }
@@ -109,6 +118,10 @@ public final class ApiApp extends Application implements Lab.Entry {
             });
         }
 
+        private void authReady() {
+            lab.runOnUiThread(auth::enterUserCenter);
+        }
+
         private void offerPlay(int warning) {
             if (lab.isFinishing() || lab.isDestroyed()) return;
             busy = false;
@@ -118,7 +131,7 @@ public final class ApiApp extends Application implements Lab.Entry {
                     .setTitle(warning == 0 ? signed_in : warning)
                     .setMessage(display)
                     .setPositiveButton(play, (dialog, id) -> submit(Action.PLAY))
-                    .setNegativeButton(sign_out, (dialog, id) -> submit(Action.LOGOUT))
+                    .setNegativeButton(sign_out, (dialog, id) -> auth.doLogout())
                     .setOnCancelListener(dialog -> lab.finish())
                     .show();
         }
@@ -193,7 +206,7 @@ public final class ApiApp extends Application implements Lab.Entry {
             if (action == Action.LOGOUT) {
                 api.logout();
                 saved.clear();
-                post(LOGIN, 0);
+                auth.onLogout("");
                 return;
             }
             String ticket = api.ticket();
@@ -299,7 +312,8 @@ public final class ApiApp extends Application implements Lab.Entry {
                 default -> throw new AssertionError("Unexpected action");
             }
             if (api.renewal() != null) saved.save(api.renewal());
-            lab.runOnUiThread(() -> offerPlay(0));
+            if (!api.signedIn()) throw new IllegalStateException("Missing session");
+            auth.onLogin(display);
         }
     }
 }

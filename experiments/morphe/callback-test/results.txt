@@ -1,0 +1,12 @@
+plain-direct.log.result
+INSTRUMENTATION_RESULT: result=PASS invalid rejected, login, roster=2, logout
+INSTRUMENTATION_CODE: -1
+plain-event.log.result
+INSTRUMENTATION_RESULT: result=PASS invalid rejected, login, roster=2, logout
+INSTRUMENTATION_CODE: -1
+totp-direct.log.result
+INSTRUMENTATION_RESULT: result=PASS invalid rejected, login, roster=2, logout
+INSTRUMENTATION_CODE: -1
+totp-event.log.result
+INSTRUMENTATION_RESULT: result=PASS invalid rejected, login, roster=2, logout
+INSTRUMENTATION_CODE: -1

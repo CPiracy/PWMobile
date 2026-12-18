@@ -4,6 +4,7 @@
 
 - [Журнал проверок и работ до полного запуска](progress.md)
 - [Архитектура будущего выпуска и связанные задачи](server-architecture.md)
+- [Вход в учебном Android-приложении](android-login-experiment.md)
 - [Практикум Morphe](morphe-course.md) · [Проверки учебных APK и Global](morphe-learning-plan.md)
 - [Матрица приёмки интерфейса Android](ui-acceptance.md)
 - [Голосовой чат в группах и подземельях](voice-chat.md)

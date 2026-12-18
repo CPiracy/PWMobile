@@ -451,6 +451,24 @@ Unity получила `ResVersion.txt` со статусом 200, `Update.info`
 `ActivityTransparent`. Другие callbacks и внешние службы остаются предметом
 приёмки до мира и при возврате из фона.
 
+### Контроль с сохранённым Firebase provider
+
+Для отделения аварии Android от поведения входа собран второй однофайловый APK
+с тем же локальным CDN и пустым `SDKService.initSDK`. В нём сохранён
+`FirebaseInitProvider` и не отключены callbacks `onPause`/`onResume` WPSDK.
+После загрузки ресурсов и списка миров Unity вызвала `SDKService.doLogin` в
+05:16:01 МСК. Android открыл `com.wpsdk.global.core.ui.ActivityTransparent`;
+`FATAL EXCEPTION` в журнале нет. На экране появилось окно `Notice` с текстом
+`Network error. Please try a different connection.`
+
+Это подтверждает две независимые границы. Удаление Firebase provider вызвало
+аварию на позднем экране WPSDK, но сохранение provider устраняет именно эту
+аварию. Пустой `SDKService.initSDK` сам по себе не убирает штатный вызов входа
+WPSDK из `doLogin`. Поскольку сеть издателя в опыте была недоступна, одно
+сообщение на экране не позволяет установить, вызвана ли ошибка отсутствующей
+конфигурацией, сетевым отказом или обеими причинами. SHA-256 контрольного APK:
+`5ab4952087eff9a57c14440ea9f0ecacf79a982aa7fe653dc754a1bbdffc69f8`.
+
 ## Что остаётся проверить после раннего запуска
 
 Исходные адреса, форматы основных запросов и ответов, callbacks, стартовые

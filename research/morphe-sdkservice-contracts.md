@@ -14,7 +14,22 @@
 | `SDKService$5.run()`, вложенный класс | Сохранённые строки; `void` | Сначала пишет имя команды и весь `paramJson` в Android log, затем сравнивает имя команды со строковым диспетчером. Для известных команд вызывает соответствующий метод `SDKService`; для неизвестной команды пишет сообщение об ошибке. Если `paramJson == null`, вызов `toString()` в записи журнала может завершиться исключением ещё до диспетчеризации. |
 | `SDKService$1.handleMessage(Message message)`, вложенный класс | Сообщение Android; `void` | Обрабатывает `what=0x12d`: читает `FunctionName` и `paramJson` из Bundle и вызывает `SDKService.onFuncCall`. Любое исключение в этой ветке печатает; сообщения с другим `what` игнорирует. |
 
-Вся цепь `jniCall → doCall → SDKService$1.handleMessage → onFuncCall → SDKService$5.run` теперь подтверждена в исходном XAPK. Диспетчер принимает в том числе `doLogin`, `doLogout`, `enterUserCenter`, `OnRoleLogout`, `notification` и `cleanNotification`; полный набор команд сверяется отдельно. `jniCall` и диспетчер нельзя использовать для передачи пароля или токена без исправления записи аргументов в журнал.
+Вся цепь `jniCall → doCall → SDKService$1.handleMessage → onFuncCall → SDKService$5.run` подтверждена в исходном XAPK. Диспетчер сравнивает имя с **63** строками с учётом регистра:
+
+| Группа | Команды |
+|---|---|
+| Аккаунт | `doLogin`, `doLogout`, `enterUserCenter` |
+| Платежи и окна издателя | `doPay`, `GetProductsInfo`, `ShowRefineGiftBag`, `ShowJingXuan`, `ShowReturnBack`, `ShowContact`, `OpenSurvey`, `OpenUrlBySDK`, `SetSDKLanguage`, `SetUpConfigAppID`, `SetSDKType`, `TranslateBySdk` |
+| Роль и события | `RecordEvent`, `OnRoleCreat`, `OnRoleLogin`, `OnRoleLevelUp`, `OnRoleLogout`, `OnRoleReconnect`, `ShowActivity` |
+| Уведомления | `notification`, `cleanNotification` |
+| Изображения и публикация | `pickImage`, `pickImageOnly`, `ShareMoments`, `ShareWeiChat`, `ShareWeiBo`, `ShareQQZone`, `ShareFacebook`, `ShareLine`, `ShareInstagram`, `ShareVK`, `SaveImageToGallery` |
+| Трансляция | `AnchorDoStart`, `AnchorDoStop`, `AnchorDoStartByRoomId`, `AnchorGetRoomList`, `AnchorSendChat`, `AnchorSendGift` |
+| Устройство | `showQuit`, `CopyToClipboard`, `seeQRCode`, `IsWifiEnable`, `OpenWifiSetting`, `CheckCameraPermmision`, `CheckStorePermmision`, `DoScanMediaPath` |
+| Голос | `TheVoiceStartRecord`, `TheVoiceStopRecord`, `TheVoiceStartPlay`, `TheVoiceStopPlay`, `TheVoicePausePlay`, `TheVoiceContinuePlay`, `TheVoiceGetDuration` |
+| COS | `CosUpload`, `CosDownload`, `CosDeleteFile`, `CosCreateDir`, `CosDeleteDir` |
+| Запись экрана | `beginScreenRecord`, `stopScreenRecord` |
+
+`OnRoleReconnect` в диспетчере ничего не делает. Возвращаемые строки `ShowRefineGiftBag`, `ShowJingXuan`, `ShowReturnBack` и булевы результаты проверок разрешений здесь отбрасываются; синхронного ответа на `jniCall` нет. `ShowCashBox` существует как метод `SDKService`, но этой строки в диспетчере нет. Для неизвестной команды пишется ошибка в Android log. `jniCall` и диспетчер нельзя использовать для передачи пароля или токена без исправления записи аргументов в журнал.
 
 ## Вход, выход и кабинет
 

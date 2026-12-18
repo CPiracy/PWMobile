@@ -18,6 +18,7 @@
    и условия их проверки; одной замены адреса недостаточно.
 
 [Контракт `SDKService`](morphe-sdkservice-contracts.md) ·
+[Сетевой контракт входа WPSDK](morphe-wpsdk-auth-contract.md) ·
 [Путь Android → Unity](morphe-auth-bridge.md) ·
 [Тикет авторизации](https://github.com/CPiracy/PWMobile/issues/37)
 

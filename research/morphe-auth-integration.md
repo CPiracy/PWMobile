@@ -334,6 +334,41 @@ int-строку через WPSDK (не null-блокер).
   теперь успех только при `access_token` в ответе. `adb reverse` залипает
   после переустановки APK — пересоздавать туннели перед прогоном.
 
+## Диск эмулятора 50 ГБ (19.12)
+
+Userdata эмулятора **шифрован at rest** (Android 14): raw-конверт qcow2 не
+содержит ext4-суперблока, `resize2fs` с хоста невозможен. Рабочая процедура:
+1. `adb emu kill` (graceful, fs чистая);
+2. `qemu-img resize userdata-qemu.img.qcow2 50G` (виртуальный диск, данные целы);
+3. `config.ini`: `disk.dataPartition.size=50G`;
+4. холодный boot; при необходимости `su 0 resize2fs <dm-устройство /data>`
+   из гостя (ext4 online resize по расшифрованному mapper-устройству).
+Хостовые sudo/root не нужны. Скрипт: `work/resize-avd-finish.sh`.
+Лабораторный кэш на время работ отложен в `/data/local/tmp/lab-cache-hold/`.
+
+## Прогон оригинала у издателя (19.12, захват состояния)
+
+- Регион: гостевой вход без прокси → `Your region is not supported.(20024869)`.
+  Прокси пользователя (США/НЛ) снимает блокировку.
+- `-http-proxy` эмулятора (даже с валидным auth) → клиент сам себя убивает
+  (SIG 9 себе) через ~2 с после init. Рабочая схема: локальный CONNECT-релей
+  `experiments/morphe/lab/proxy-relay.py <env-file>` на 127.0.0.1:8899 +
+  `settings put global http_proxy 10.0.2.2:8899` + exclusion-list
+  `global_http_proxy_exclusion_list` для localhost/10.0.2.2 и доменов
+  Google/AppsFlyer/Facebook (иначе тоже self-kill). Секреты — только в
+  `/data/pwmobile/proxy.env`, в репозиторий не попадают.
+- Штатный домашний экран показывает полный ряд кнопок: Аккаунт, карточка,
+  видео, поддержка (наушники), Fix Client, New Server, Switch — в лабе не
+  хватает Аккаунт/поддержки/New Server: гейт видимости сидит в состоянии
+  SDK/конфиге, не в наших редиректах.
+- Анонсы издателя: `1799/res_zs/notice_EN/Android_Notice/Android_Notice.txt`,
+  формат NGUI `<TextArea>Maintenance^-1^-1^[ff0000]…`; файл скопирован в
+  `work/cdn-serve/…` — лаба теперь показывает реальные анонсы.
+- Докачка Sub у оригинала: диалог `2002282KB` (~1955.4M), скорость ~1.5 МБ/с;
+  URL тел в RecordEvent не пишутся (только индексы/версии).
+- План: после входа оригинала в мир вынуть его `files/` (VersionData +
+  докачанные бандлы) и `shared_prefs` (su) и воспроизвести состояние в лабе.
+
 ## Следующие шаги
 
 1. ~~Прогон варианта 2 (listener1)~~ — выполнено (listener3), эквивалентность

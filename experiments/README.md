@@ -1995,3 +1995,22 @@ SteamCMD 1794537082 установил сессию Steam Public. Получен
 ## Опыт 09. Покрытие по слоям кэша
 
 `audit_cache_layers.py` повторяет статический аудит подземелий при последовательном добавлении Update, Sub, общих Puffer-бандлов и полного каталога Puffer. Используются исходный APK, сверенный дамп сборки и один профиль CDN. [Команда и результаты RU и Global](../research/cache-layers.md).
+
+## Лабораторный APK Global 252 (Morphe auth bridge)
+
+Сборка патченного APK с собственным HTTPS-входом: `experiments/morphe/lab/build-lab-apk.sh`
+(MPP предварительно собирается `experiments/morphe/build.sh`). Переменные окружения:
+`PWM_ROOT`, `WORK`, `MPP`, `NAME`, `KS`, `MIRROR`, `OBB`, `SRC`, `INSTALL=1`.
+Скрипт компилирует `auth/` против `auth/stubs/` (compile-time stub-ы Unity/Zeus),
+инжектит `classes9.dex` и ассеты OBB, выравнивает и подписывает APK.
+
+CDN-зеркало: `python3 experiments/morphe/lab/cdn-server.py --root <каталог с 1799/>`
+(HTTP по умолчанию; `--cert/--key` включают HTTPS). Список миров берётся из
+`experiments/global-local-world-list.txt` заменой `10.0.2.2\t3345` на игровой адрес.
+Предзаполнение кэша эмулятора: `experiments/morphe/lab/seed-cache.sh`
+(после холостого первого запуска; ловушки очистки кэша описаны в отчёте).
+
+Сервер аккаунтов и игровой TCP: `experiments/morphe/api/serve.py --mode plain --roster`
+(HTTPS 19545, игровой 19546; `game.cdn_address` отдаётся в билете).
+[Отчёт об авторизации](../research/morphe-auth-success-report.md),
+[живой журнал](../research/morphe-auth-integration.md).

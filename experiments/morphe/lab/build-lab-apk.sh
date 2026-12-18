@@ -1,0 +1,70 @@
+#!/bin/bash
+# Build the lab APK: Morphe patch + classes9.dex + embedded OBB assets.
+# Env: PWM_ROOT, WORK, MPP, NAME, KS, MIRROR, OBB, INSTALL (1 to install+launch).
+set -e
+ROOT=${PWM_ROOT:-/data/pwmobile}
+WORK=${WORK:-$ROOT/work/morphe-r12}
+MPP=${MPP:-$ROOT/work/mpp-rebuild5}
+NAME=${NAME:-final18}
+KS=${KS:-$ROOT/work/morphe-global/r7.p12}
+MIRROR=${MIRROR:-"$ROOT/Версия 1.799.0 Perfect World Mobile (Global - Google Play)/Ресурсы CDN ASTC"}
+OBB=${OBB:-$ROOT/work/xapk/Android/obb/com.pwrd.pwm}
+SRC=${SRC:-$ROOT/work/xapk/global.apk}
+export ANDROID_HOME=${ANDROID_HOME:-$ROOT/android-sdk}
+BT=$ANDROID_HOME/build-tools/36.0.0
+API=$ANDROID_HOME/platforms/android-37.0/android.jar
+ADB=$ANDROID_HOME/platform-tools/adb
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+
+mkdir -p "$WORK"
+if [[ ! -f $WORK/patched.apk || ${REPATCH:-0} = 1 ]]; then
+  java -jar "${MORPHE_DESKTOP:-$ROOT/tools/morphe-desktop-2.7.0-all.jar}" patch --unsigned \
+    -p "$MPP/identity.mpp" -o "$WORK/patched.apk" "$SRC"
+fi
+
+# classes9.dex: auth module against compile-time stubs (real classes win at runtime).
+STUBS=$WORK/stubs
+rm -rf "$STUBS" && mkdir -p "$STUBS/out"
+javac --release 17 -encoding UTF-8 -classpath "$API" -d "$STUBS/out" \
+  "$HERE/auth/stubs/"*.java "$HERE/auth/SdkAuthAdapter.java" "$HERE/auth/Bridge.java"
+find "$STUBS/out" -name '*.class' -exec cp {} "$STUBS/" \;
+$BT/d8 --min-api 26 --lib "$API" --output "$STUBS" "$STUBS"/*.class
+
+python3 - "$WORK" "$NAME" "$STUBS/classes.dex" "$OBB" "$MIRROR" <<'EOF'
+import sys, zipfile, os
+work, name, dex, obb, mirror = sys.argv[1:6]
+# This Python emits needless ZIP64 extras past 2 GiB offsets; every value
+# here fits 32 bits and zipalign/Android reject ZIP64.
+zipfile.ZIP64_LIMIT = (1 << 32) - 1
+with open(dex, 'rb') as f: dex_data = f.read()
+patch = zipfile.ZipFile(f'{obb}/patch.252.com.pwrd.pwm.obb')
+main = zipfile.ZipFile(f'{obb}/main.252.com.pwrd.pwm.obb')
+zi = zipfile.ZipFile(f'{work}/patched.apk')
+zo = zipfile.ZipFile(f'{work}/{name}.apk', 'w', zipfile.ZIP_DEFLATED)
+for i in zi.infolist(): zo.writestr(i, zi.read(i.filename))
+zo.writestr('classes9.dex', dex_data)
+seen = set()
+for i in patch.infolist():
+    if i.filename.startswith('assets/'):
+        zo.writestr(i, patch.read(i.filename)); seen.add(i.filename)
+# Android 14 denies OBB mounting: embed the common bundles the login UI needs.
+for i in main.infolist():
+    if i.filename.startswith('assets/ResData/common/') and i.filename not in seen:
+        zo.writestr(i, main.read(i.filename)); seen.add(i.filename)
+common = f'{mirror}/SubResPackage/ResData/sub_ResData/common/'
+for n in sorted(os.listdir(common)):
+    if n.startswith('depstexture_'):
+        with open(common + n, 'rb') as f: zo.writestr('assets/ResData/common/' + n, f.read())
+zo.close(); zi.close(); patch.close(); main.close()
+print(f"APK: {os.path.getsize(f'{work}/{name}.apk')/1e9:.2f} GB")
+EOF
+
+$BT/zipalign -f 4 "$WORK/$NAME.apk" "$WORK/$NAME-aligned.apk"
+$BT/apksigner sign --ks "$KS" --ks-pass pass:pwm123 --key-pass pass:pwm123 --ks-key-alias 1 \
+  --out "$WORK/global-$NAME.apk" "$WORK/$NAME-aligned.apk"
+echo "signed $WORK/global-$NAME.apk"
+if [[ ${INSTALL:-0} = 1 ]]; then
+  $ADB install -r "$WORK/global-$NAME.apk"
+  for p in 19544 19545 19546 19547; do $ADB reverse tcp:$p tcp:$p; done
+  $ADB shell am start -n local.pwrd.pwm/com.wanmei.pwim.UnityPlayerActivity
+fi

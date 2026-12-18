@@ -24,7 +24,7 @@ git clone --quiet --no-local "${MORPHE_TEMPLATE:-https://github.com/MorpheApp/mo
     patches=patches/src/main/kotlin/app/template/patches
     mv "$patches/example" "$work/example"
     mkdir "$patches/lab"
-    cp "$src/LabIdentity.kt" "$src/OpenDialogs.kt" "$patches/lab/"
+    cp "$src/LabIdentity.kt" "$src/OpenDialogs.kt" "$src/auth/PwmAuthPatch.kt" "$patches/lab/"
     if [[ -n ${GRADLE_BIN:-} ]]; then
         "$GRADLE_BIN" --offline clean buildAndroid --no-build-cache
     else

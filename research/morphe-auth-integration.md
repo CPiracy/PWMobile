@@ -1,0 +1,375 @@
+# Интеграция HTTPS-логина в Global 1.799.0 — живой журнал
+
+Живой журнал: что пробовали, что получилось, что нет и почему.
+Обновлять при каждом значимом шаге.
+Итоговый отчёт об успехе авторизации (диаграммы методов, гейт
+«формы до ресурсов», подстановка CDN):
+[morphe-auth-success-report.md](morphe-auth-success-report.md).
+
+## Архитектура
+
+- Целевой APK: Global Google Play 1.799.0 (vc=252, SHA-256 `aff0d52a…`).
+- Патч Morphe: `experiments/morphe/auth/PwmAuthPatch.kt` — 8 методов (3 SDKService + 5 PlatformHelper).
+- Adapter: `experiments/morphe/auth/SdkAuthAdapter.java` — статический, не связан с транспортом.
+- Bridge: `experiments/morphe/auth/Bridge.java` — HTTPS-клиент контракта #278.
+- Классы auth + zeus-стобы компилируются отдельно (javac + D8) и инжектятся как `classes9.dex`.
+- Сервер: `experiments/morphe/api/serve.py`, порт 19545 (HTTPS API), 19546 (game TCP), 19547 (res).
+- CDN-сервер: `work/cdn-https-server.py`, порт 19544 (HTTPS, lab CA).
+
+## Порядок операций (требование пользователя)
+
+1. Логин ДО загрузки ресурсов.
+2. Адрес CDN НЕ хардкодится: на первом запуске кэшировать нечего → старый адрес
+   заменить на invalid-домен (`invalid.invalid`); после логина адрес приходит
+   от сервера в поле `cdn` ответа `/session/ticket`.
+3. Решение: до логина `getCDNUrlList`/`getCDNIP` возвращают `invalid.invalid`
+   (загрузки быстро падают), после логина — серверный адрес.
+4. **Формы авторизации ДО CDN**: Unity должен показать формы перед проверкой
+   обновления ресурсов. `isEnableUpdate` → "0" до `markLoginCompleted()`,
+   "1" после.
+
+## Что сделано
+
+### 1. Загрузка ресурсов (Zeus) — stubs
+
+Java-классы Zeus-даунлоадера отсутствуют во всех 6 штатных DEX (они в companion
+DEX из `libzeushttpdownloader.so`). Unity `HttpDownloader.GenAndroidJavaClass`
+ищет их в рантайме. Создали stub-классы в `classes9.dex`:
+
+- `com.unity3d.player.UnityPlayer`
+- `com.zeus.androidkeepalive.KeepAliveManager`
+- `com.zeus.zeusnativedownloader.*` (6 классов)
+
+### 2. NPE в `SDKService.jniCall` — `doCall` на null
+
+**Решение (по требованию пользователя): «вешаем хвост на оригинальный jniCall»**.
+Оригинальное тело `jniCall` остаётся полностью, после `Log.d` — хук
+`invoke-static {v2, v3}, SdkAuthAdapter->onJniCall`.
+
+`SDKService.init(Activity)` НЕ патчится (VerifyError на append).
+Ленивая инициализация: `ensureBridge()` из первого `onJniCall` или `cdnUrlList`.
+
+### 3. MPP: как вставлять код в методы
+
+- `addInstructions(0, smali)` — полная замена метода (doLogin/doLogout/enterUserCenter/CDN/isEnableUpdate).
+- `addInstructions(index+1, smali)` — хук после инструкции (jniCall).
+- `addInstructions(-1, smali)` — НЕ РАБОТАЕТ (отрицательные индексы не поддерживаются).
+- `returnEarly(smali)` для void — НЕ РАБОТАЕТ (type mismatch).
+
+### 4. TLS: TOFU (Trust On First Use)
+
+Bridge использует TOFU: первый TLS handshake с accept-all `trustAll()`,
+извлечение CA из peer chain, SHA-256 fingerprint → SharedPreferences.
+При повторном запуске: fingerprint сравнение, mismatch = отказ.
+`labTls()` строит trust-only context из кэшированного CA PEM.
+CA **не в APK**, не в коде — только в SharedPreferences после TOFU.
+
+**Проблема (18.12):** `HttpsURLConnection.getSSLSession()` не работает в runtime
+(`NoSuchMethodError`). Заменено на прямой `SSLSocket` через
+`trustAll().getSocketFactory().createSocket(host, port)`.
+
+**Race condition:** `init()` запускает `bootstrapTofu` в фоне, `login()` тоже.
+Fix: `CountDownLatch tofuLatch`, `labTls()` ждёт до 30с.
+
+### 5. Register-shift в хуке `jniCall`
+
+Статический метод с `ins=2`: v2=func (param0), v3=paramJson (param1).
+Было `{v1, v2}` → logcat показывал `onJniCall: SDK` (tag из Log.d, v1).
+Исправлено на `{v2, v3}` → реальные func names.
+
+### 6. TOTP только если настроен
+
+Сервер в `--mode plain` возвращает 201 (success, no TOTP).
+Код: 201 → сразу `finishLogin()`, 202 (с `challenge_id`) → TOTP flow.
+
+### 7. classes9.dex — build-glob bug
+
+`d8 ... fullbuild/*.class` глотаел только верхний уровень. Auth-классы в
+`authbuild/lab/pwm/auth/` не попадал в DEX → `NoClassDefFoundError`.
+Fix: скопировать все `.class` в одну директорию перед d8.
+
+### 8. OBB: patch.252 встраивается в APK
+
+По issue #278: `patch.252.com.pwrd.pwm.obb` (1.8GB, 32881 файлов) — ОБЯЗАТЕЛЬНЫЙ,
+`assets/` встраиваются в APK. `main.252` (2.1GB) — НЕ НУЖЕН.
+APK с patch OBB: ~1.7GB.
+
+### 9. isEnableUpdate: CDN до/после login
+
+**Проблема:** Unity зацикливается на `GetResVersion` (CDN) и не показывает формы.
+
+**Решение:**
+- `SdkAuthAdapter.isEnableUpdate()` → `"0"` до `markLoginCompleted()`, `"1"` после.
+- `Bridge.onLoginSuccess()` вызывает `SdkAuthAdapter.markLoginCompleted()`.
+- `PwmAuthPatch.kt`: `PlatformHelper.isEnableUpdate()` → редирект на адаптер.
+
+## Текущее состояние (18.12, 21:45)
+
+### Подтверждено работающим
+
+```
+TOFU: first trust established, fp=cd611b3c…
+CDN from server: http://127.0.0.1:19544
+cdnUrlList -> http://127.0.0.1:19544
+isEnableUpdate -> 0 (loginCompleted=false)   ← запрос Unity на +5 с
+gameGetServerListBegin  http://127.0.0.1:19544/1799/conf/serverlist/Android_ZS.txt
+gameGetServerListSuccess                     ← final15, CDN GET 200 в журнале
+markLoginCompleted (+15 с в final15)
+```
+
+| Компонент | Статус |
+|---|---|
+| TOFU bootstrap (CA fingerprint) | ✅ |
+| Login (POST /session → 201, TOTP при 202) | ✅ |
+| Ticket (POST /session/ticket → CDN) | ✅ |
+| onLogin → UnitySendMessage | ✅ |
+| Register fix (jniCall {v2,v3}) | ✅ |
+| classes9.dex (auth + zeus stubs) | ✅ |
+| table.data (patch.252 в APK) | ✅ |
+| getCDNUrlList → серверный адрес со схемой | ✅ (final15) |
+| isEnableUpdate=0 на запросе Unity (+5 с) | ✅ (final15) |
+| Список миров с локального CDN (HTTP) | ✅ (final15) |
+| Формы авторизации до докачки ресурсов | ✅ (final16: домашний экран + START до CDN) |
+| Общие бандлы (main.252 common) в APK | ✅ (final16) |
+| depstexture_0..7 в APK | 🟠 final17 |
+| Единый onLogin (без второго билета) | 🟠 final17 |
+| Вход в мир | 🔴 нужны Sub-бандлы после логина |
+
+### Решённые проблемы
+
+#### P1 (решена, final15): Zeus/Unity не подключался к CDN
+
+**Корневая причина:** адрес CDN отдавался БЕЗ схемы (`127.0.0.1:19544`).
+Unity падал локально за ~85 мс (`gameGetServerListError`, errorCode `Can`),
+ни одной TCP-попытки на сервере. Штатное значение `getCDNUrlList` в
+resources.arsc содержит схему (`https://patch.playperfectworld.com`);
+в прошлых успешных опытах адрес тоже был со схемой
+(`https://cdn.pwm-release-local.test`, `http://pwm-cdn.release-x.test:8088`).
+
+**Вторая причина (TLS):** сетевой конфиг APK — только
+`cleartextTrafficPermitted=true`, targetSdk 36 → пользовательские CA не
+доверяются. Unity импортирует корни из Java TrustManagerFactory
+(`libunity.so` RVA 0x836990), т.е. системный store; CA в
+`/data/system/cacerts` и `/data/misc/keychain/trusted` не читается.
+Прошлый успех HTTPS требовал CA без critical Name Constraints в системном
+store ([global-https-and-gameplay-data.md](global-https-and-gameplay-data.md)).
+
+**Решение:** `game.cdn_address = "http://127.0.0.1:19544"` (схема + HTTP),
+CDN-сервер `work/cdn-http-server.py` (plain HTTP, 0.0.0.0:19544).
+HTTPS-вариант сохранён в `work/cdn-https-server.py` для будущих опытов.
+Результат: `gameGetServerListSuccess`, в журнале CDN `GET …Android_ZS.txt 200`.
+
+**Разбор Zeus:** `libzeushttpdownloader.so` — нативный даунлоадер на
+libcurl 7.83.1 + OpenSSL 3.0.3 (JNI_OnLoad, StartDownload, GetLastErrorStr).
+Java-классы `com.zeus.*` — только JNI-хелперы (BackgroundUtil, InternetUtil,
+NotificationUtil), companion DEX внутри .so НЕТ. Наши stub-классы достаточны;
+гипотеза «native socket не ходит через adb reverse» опровергнута:
+`nc 127.0.0.1 19544` из гостя подключается (exit 0).
+
+#### P2 (решена, final16): формы до CDN
+
+`isEnableUpdate=0` на запросе +5 с пропускает проверку обновления:
+`FinishCheckRes` → `LoadServerList` без `gameResReqBegin`. Ранний
+`onLogin` (+0.15 с) заставлял Unity пропускать окна логина.
+**final16:** Bridge аутентифицируется сразу (ticket+CDN), но держит
+`onLogin` до запроса `doLogin` из Unity либо страховочных 30 с.
+`markLoginCompleted` — фиксированно +10 с от init.
+
+**Наблюдение final16 (21:53):** после списка миров и LoadCommonAssets
+открылся домашний экран Unity: логотип, `[1S] Local Lab`, `Select Server`,
+`START` — ДО какой-либо докачки ресурсов (кадр
+`work/final16-screen1.png`). Касание START → `ServerChooseWindow` →
+`jniCall doLogin` → `triggerLogin` → `onLogin -> Unity`.
+Требование «формы до CDN» выполнено.
+
+**Дефект final16:** pre-login и doLogin выдавали ДВА билета и два
+`onLogin` (21:53:16.018 и .071). После этого Unity открыл игровой TCP
+(сессия на сервере есть), но не прислал login-кадр; сервер закрыл сессию
+через 60 с (`game_session_closed TimeoutError`), клиент показал диалог
+«Failed to connect to the server». additionally UILoadQueue не нашёл
+`common/depstexture_*.data` (их нет в main.252, только в Sub).
+**final17:** guard `authCompleted` (doLogin только отпускает held onLogin,
+без второго билета) + `depstexture_0..7` (454 МБ) встраиваются в APK
+(APK 3.71 ГБ < 4 ГБ).
+
+### Проблемы, которые нужно решить
+
+#### P4: общие AssetBundle отсутствуют в APK (final15 стопор на 100%)
+
+**Симптом:** после списка миров `LoadCommonAssets` не может открыть
+`assets/ResData/common/animation_player.data`, `animation_npc.data`,
+`texture.data`, `depstexture_*.data`, `local/en/animation.data`;
+UILoadQueue встаёт на `can not load dep ab:common/texture.data`.
+
+**Причины:**
+- `User denied external storage read permission. Unable to load OBBs.` —
+  Android 14 отказывает в READ/WRITE_EXTERNAL_STORAGE (подтверждено
+  пилотом), OBB с внешнего хранилища Unity не монтирует.
+- `animation_npc/texture/deps_fashion` лежат в **main.252** (984 записи),
+  который раньше считался ненужным; `animation_player/depstexture_*` —
+  только в CDN `SubResPackage/ResData/sub_ResData/common/`.
+
+**Решение (final16):** ассеты main.252 встраиваются в APK вместе с patch.252
+(APK ~3.8 ГБ). Sub-бандлы клиент докачивает после логина
+(`ServerChooseWindow.LoginResult`/`RoleChooseWindow.OnEnable` →
+`TryStartDownLoad`, ветка учитывает isEnableUpdate → к тому моменту "1").
+CDN-дерево уже содержит SubResPackage/PufResPackage.
+Запасной путь — предзаполненный кэш `Android/data/<pkg>/files/`
+([windows-android-pilot.md](windows-android-pilot.md), 8.9 ГБ, 15 ГБ свободно).
+
+#### P5 (решена в final18): CG_LOGIN.bimac = null без WPSDK
+
+**Симптом (final16/17):** после `onLogin` Unity открывает игровой TCP,
+сервер шлёт `GC_SESSION`, но клиент не отправляет `CG_LOGIN`:
+`ArgumentNullException: Required by proto specification. Parameter name: bimac`
+в `CG_LOGIN.Serialize` ← `LoginData.SendLogin` ← `GC_SESSION_Handler`.
+Сессия на сервере умирает через 60 с (`game_session_closed TimeoutError`),
+клиент показывает «Failed to connect to the server».
+
+**Корневая причина:** `PlatformHelper.getDeviceUDID()` (private, ()String,
+classes4.dex) = `GlobalSDKGamePlatform.getInstance().getDFUniqueIDs(activity)
+.get("udid")` — карта WPSDK; без живой WPSDK-сессии null. Unity кладёт это
+значение в обязательное поле `CG_LOGIN.bimac`.
+
+**Решение (final18):** 8-й Morphe fingerprint
+`PlatformHelperGetDeviceUDIDFingerprint` → `SdkAuthAdapter.deviceUDID()`
+(константа `lab-udid-000000000001`). Проверено по дизассемблеру:
+`getChannelName` читает ресурсы (безопасен), `GetChannelId` возвращает
+int-строку через WPSDK (не null-блокер).
+
+**Прочее в final17:** страховочные 30 с отпустили onLogin до касания START
+(ролик пропустили касанием); после START — `NormalEnterGame` → SendLogin →
+тот же bimac-блок. UILoadQueue additionally просит Puffer-бандлы
+(`common/puf_deps_equip.data` и др.) — их нет в APK; после входа клиент
+должен докачать Sub/Puf с CDN либо кэш предзаполняется по
+[windows-android-pilot.md](windows-android-pilot.md).
+
+#### P3: CDN-данные и докачка Sub после логина
+
+**Статус (final18, 22:32):** игровой вход подтверждён сервером:
+`game_login_accepted roles=2` → `RoleChooseWindow` (обе роли, модель
+персонажа) → Enter → `game_role_selected role_id=1` →
+`game_scene_assigned scene=11 instance=1 position=(206.42, 323.463, 201.0)`.
+Билет принят из поля 7 `CG_LOGIN.token` (fallback в `roles.game_ticket`,
+450 тестов прошли).
+
+**Кэш вместо докачки:** клиент не стартовал Sub-докачку сам; сцена требует
+`scene/single/launchscene.data` из Sub. Предзаполнение кэша
+(`Android/data/<pkg>/files/`) по схеме пилота:
+- Sub ResData целиком (3.1 ГБ), Map только `Zc_jianxiancheng.poles` (сцена 11),
+  Puf только три общих бандла (1.4 ГБ); Update на устройстве удалён как
+  ненужный (роль-окно рендерилось и без него), `VersionData/Update.info` —
+  EN-фильтр издательского индекса (65 записей, как в пилоте).
+- Ловушки: (1) места на /data (20 ГБ) не хватает на полный кэш 8.9 ГБ —
+  minimale-набор ~4.6 ГБ; (2) `Utils.CleanCacheSourceByBigVersion` удаляет
+  кэш на ПЕРВОМ запуске после установки (keyAppVersion пуст) — сначала
+  холостой первый запуск, потом seeding; (3) после uninstall+install uid
+  меняется (10214→10215) — chown заново; (4) `rm -rf /data/incremental/*`
+  ломает backing-store установленного APK (incremental-fs mount) —
+  libmain.so not found, лечится переустановкой; НЕ трогать /data/incremental.
+
+**Мелькающие окна при загрузке (наблюдение пользователя):**
+- Системное `GrantPermissionsActivity` (~600 мс): на Android 14 в запросе
+  нет выдаваемых разрешений (legacy STORAGE) → viewModel пуст → авто-закрытие.
+  Косметика; RECORD_AUDIO выдан через `pm grant`.
+- Внутриигровое окно анонсов: клиент тянет
+  `1799/res_zs/notice_EN/Android_Notice/Android_Notice.txt`, получал 404 →
+  окно мелькало. Добавлен пустой файл на CDN (200) — мелькание устранено.
+
+**Осталось:**
+- [ ] Кадр мира после Enter (сцена 11) и подтверждение `game_scene_acknowledged`.
+- [ ] Проверить, что окно анонсов больше не мелькает (пустой notice).
+- [ ] Коммит этапа.
+
+## Следующие шаги
+
+1. **final18** (getDeviceUDID → bimac): проверить `CG_LOGIN` →
+   `game_login_accepted` → список ролей → выбор роли.
+2. Докачка Sub/Puf после логина (диалог размера, `SubUpdate.info`, тела с
+   локального CDN). Если UI встаёт на Puffer-бандлах — предзаполнить кэш
+   `work/seed-cache.sh` (проверенный пилотом путь) и повторить.
+3. Вход в мир: сцена 11, координаты (206.42, 323.463, 201.0), кадр.
+4. Коммит этапа: auth-исходники, serve.py, журнал, скрипты сборки/кэша.
+
+## Команды (цикл итерации)
+
+Полный цикл сборки final16: `bash /data/pwmobile/work/build-final16.sh`
+(javac + d8 → classes9.dex → APK с ассетами patch.252 + common из main.252 →
+zipalign → apksigner → install → launch). APK обязан быть < 4 ГБ:
+zipalign и Android не принимают ZIP64.
+
+```bash
+# 0. Переменные
+export ANDROID_HOME=/data/pwmobile/android-sdk
+export MORPHE_DESKTOP=/data/pwmobile/tools/morphe-desktop-2.7.0-all.jar
+BT=$ANDROID_HOME/build-tools/36.0.0
+ADB=$ANDROID_HOME/platform-tools/adb
+API=$ANDROID_HOME/platforms/android-37.0/android.jar
+
+# 1. MPP (только при смене fingerprints)
+cd /data/pwmobile/PWMobile/experiments/morphe
+bash build.sh /data/pwmobile/work/mpp-rebuildN
+
+# 2. Morphe patch (только при смене MPP)
+WORK=/data/pwmobile/work/morphe-rN
+java -jar $MORPHE_DESKTOP patch --unsigned \
+  -p /data/pwmobile/work/mpp-rebuildN/identity.mpp \
+  -o $WORK/patched.apk /data/pwmobile/work/xapk/global.apk
+
+# 3. DEX (auth + zeus stubs) — внутри build-final16.sh
+cd /tmp/stubs9
+javac --release 17 -encoding UTF-8 -classpath "$API" -d authbuild \
+  com/wm/shh/zx/SDKService.java com/unity3d/player/UnityPlayer.java \
+  /data/pwmobile/PWMobile/experiments/morphe/auth/SdkAuthAdapter.java \
+  /data/pwmobile/PWMobile/experiments/morphe/auth/Bridge.java
+cp build/com/unity3d/player/UnityPlayer.class fullbuild/
+cp build/com/zeus/androidkeepalive/KeepAliveManager.class fullbuild/
+cp build/com/zeus/zeusnativedownloader/*.class fullbuild/
+cp authbuild/lab/pwm/auth/*.class fullbuild/
+$BT/d8 --min-api 26 --lib "$API" --output fullbuild fullbuild/*.class
+
+# 4. APK: patched + classes9.dex + assets patch.252 + assets/ResData/common из main.252
+#    (полный main.252 даёт 4.03 ГБ → ZIP64 → zipalign отказывает)
+
+# 5. Zipalign + sign
+$BT/zipalign -f 4 $WORK/finalN.apk $WORK/finalN-aligned.apk
+$BT/apksigner sign --ks /data/pwmobile/work/morphe-global/r7.p12 \
+  --ks-pass pass:pwm123 --key-pass pass:pwm123 --ks-key-alias 1 \
+  --out $WORK/global-finalN.apk $WORK/finalN-aligned.apk
+
+# 6. Серверы
+cd /data/pwmobile/PWMobile && nohup uv run --project prototype \
+  python3 experiments/morphe/api/serve.py \
+  --folder /data/pwmobile/work/pwm-tls --mode plain --roster \
+  > /data/pwmobile/work/serve.log 2>&1 &
+nohup python3 /data/pwmobile/work/cdn-http-server.py \
+  > /data/pwmobile/work/cdn-http.log 2>&1 &
+
+# 7. Установка + запуск
+$ADB install -r $WORK/global-finalN.apk
+$ADB reverse tcp:19544 tcp:19544
+$ADB reverse tcp:19545 tcp:19545
+$ADB reverse tcp:19546 tcp:19546
+$ADB reverse tcp:19547 tcp:19547
+$ADB shell pm clear local.pwrd.pwm
+$ADB logcat -c
+$ADB shell am start -n local.pwrd.pwm/com.wanmei.pwim.UnityPlayerActivity
+```
+
+## Известные ограничения
+
+- `/system` read-only (verity mode) — CA в system store через `su` не работает.
+- Сетевой конфиг APK: только `cleartextTrafficPermitted=true`, targetSdk 36 →
+  пользовательские CA не доверяются; CDN в лабе отдаётся по HTTP.
+- `adb reverse` работает и для native socket (nc-контроль), гипотеза
+  «Zeus не ходит через reverse» опровергнута.
+- Адрес CDN обязан содержать схему (`http://…`/`https://…`): без схемы
+  Unity падает локально за ~85 мс без сетевых попыток.
+- APK < 4 ГБ и без ZIP64: zipalign/Android не принимают ZIP64. Данный
+  Python 3.10 пишет лишние ZIP64 extra при offset > 2^31 — в сборке
+  поднят `zipfile.ZIP64_LIMIT = (1<<32)-1` (все значения влезают в 32 бита).
+- Android 14 отказывает в READ/WRITE_EXTERNAL_STORAGE → OBB не монтируются;
+  нужные ассеты OBB встраиваются в APK (patch.252 целиком + common main.252).
+- `Log.d` от game process невидим в logcat; использовать `Log.i`+.
+- `/tmp` волатилен — артефакты в `/data/pwmobile/work/`.
+- OBB на эмуляторе (`patch.252.local.pwrd.pwm.obb`) не нужен — assets в APK.

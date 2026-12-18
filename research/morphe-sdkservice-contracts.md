@@ -203,3 +203,17 @@
 | `UTUpdloadPic(String a, String path, String bucket, String fileId, String auth)`, 2136 | Пять строк; `void` | Создаёт Tencent `UploadManager`, `PhotoUploadTask(path)`, задаёт bucket, file ID и auth, вызывает `upload`. Результат вызова не проверяет. |
 
 Оба метода сохранения на API 29+ объявляют изображение как `.jpg` и `image/jpeg`, а фактически кодируют `Bitmap.CompressFormat.PNG`. Unity получает пустую строку в нескольких ветках успеха и исключения, поэтому её нельзя трактовать как надёжный признак успешного сохранения. Ответы `ACTION_PICK` и камеры обрабатывает `UnityPlayerActivity.onActivityResult`, а не `SDKService`; Activity перед своей обработкой также вызывает `GlobalSDKGamePlatform.onActivityResult`. Загрузка и удаление через Tencent являются прямыми внешними операциями, их нельзя оставлять в режиме «только наш сервер» без отдельного решения.
+
+## Запись экрана
+
+| Метод, строка | Вход и ответ | Наблюдаемое действие |
+|---|---|---|
+| `beginScreenRecord()`, 5129 | Нет аргументов; `void` | Если проверка микрофона не прошла или `isRecording` уже истинен, выходит. Иначе вызывает `startScreenCapture` и сразу выставляет `isRecording=true`, не дожидаясь разрешения пользователя и фактического старта записи. |
+| `startScreenCapture()`, 2866 | Нет аргументов; `void` | Проверяет микрофон и хранилище; при отказе выходит без ответа. Иначе получает `MediaProjectionManager`, открывает системный запрос захвата с request code `0x3a99`. |
+| `initRecorder()`, 2645 | Нет аргументов; `void` | Настраивает `MediaRecorder` для аудио и видео, имя файла как текущее время + `.mp4`, выход как `getSaveDirectory() + videoName`, размер из `screenWidth`/`screenHeight`, битрейт и частоту кадров, затем вызывает `prepare`. Ошибку `IOException` печатает, вызывающему результат не передаёт. |
+| `createVirtualDisplay()`, 2436 | Нет аргументов; `void` | Создаёт у `mediaProjection` виртуальный дисплей `MainScreen` с размерами и DPI из `setConfig`, поверхностью `mediaRecorder`, сохраняет ссылку. |
+| `startRecord()`, 6159 | Нет аргументов; `boolean` | При отказе микрофона или хранилища возвращает `false`. Иначе вызывает `initRecorder`, `createVirtualDisplay`, `MediaRecorder.start` и возвращает `true`. Сам не получает согласие MediaProjection. |
+| `stopScreenRecord()`, 6200 | Нет аргументов; `void` | На API 29+ передаёт остановку существующему `ScreenRecorderService` и выходит. На более ранних версиях при активной записи останавливает и сбрасывает рекордер, останавливает проекцию, освобождает дисплей, сбрасывает флаг и вызывает `insertVideoToMediaStore`; если рекордера нет, пишет ошибку в журнал. |
+| `insertVideoToMediaStore(String path)`, 5519 | Путь видео; `void` | Добавляет запись в `MediaStore.Video` с `_data=path` и MIME `video/mp4`; результат `insert` не проверяет. |
+
+`UnityPlayerActivity.onActivityResult` для `0x3a99` сначала передаёт ответ в WPSDK. После согласия он задаёт `setConfig`; на API 29+ запускает `ScreenRecorderService`, а раньше получает `MediaProjection` и вызывает `startRecord`. При отмене Activity выходит раньше этих шагов, но `beginScreenRecord` уже выставил `isRecording=true`; сброс флага в просмотренной ветке отмены не виден. Также `getSaveDirectory` возвращает путь первой фотографии, а не каталог, поэтому формирование выходного имени видео требует отдельной проверки на устройстве. Это не часть входа и не основание менять весь `SDKService`.

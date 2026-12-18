@@ -185,6 +185,8 @@ sequenceDiagram
 ## 6. Артефакты
 
 - Исходники патча: `experiments/morphe/auth/{PwmAuthPatch.kt,SdkAuthAdapter.java,Bridge.java}`.
+- Вариант 2 (штатные listener-ы `$3/$4` как доставка, моки в WPSDK, патч
+  `initSDK` вместо хвоста `jniCall`): `experiments/morphe/auth-listener/`.
 - Сервер: `experiments/morphe/api/serve.py`; список миров:
   `experiments/global-local-world-list.txt`.
 - Сборки: `work/build-final16.sh`, `work/build-final18.sh`, APK

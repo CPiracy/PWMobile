@@ -5,6 +5,10 @@
 Итоговый отчёт об успехе авторизации (диаграммы методов, гейт
 «формы до ресурсов», подстановка CDN):
 [morphe-auth-success-report.md](morphe-auth-success-report.md).
+Управление кнопками домашнего экрана (гейты видимости, рычаги):
+[morphe-home-ui-controls.md](morphe-home-ui-controls.md).
+Вариант 2 адаптера (штатные listener-ы WPSDK как доставка):
+`experiments/morphe/auth-listener/README.md`.
 
 ## Архитектура
 

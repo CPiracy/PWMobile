@@ -14,6 +14,10 @@
 | Astrologian, Earthguard, M | Global AppGallery 1.799.0, US-097 Capricornus | Tellus City, CH 1 | 92 | 299 | 107 | Панорама, полёт под воздушным змеем, приземление (кадров в серии — 75) | нет |
 | Soul Hunter, Human, M | Global AppGallery 1.799.0, US-097 Capricornus | Etherblade, CH 1 | 112 | 299 | 67 | Панорама города, полёт на мече, выход к Guide (кадров в серии — 68) | нет |
 | Dragonblade, Human, M | Global AppGallery 1.799.0, US-097 Capricornus | Etherblade, CH 1 | 112 | 299 | 67 | Панорама города, полёт, возвращение к Guide (кадров в серии — 71) | нет |
+| Cleric, Winged Elf, F | Global AppGallery 1.799.0, US-096 Starfall | City of the Plume, CH 1 | 291 | 299 | 98 | Титр города, деревья, полёт к Guide (кадров в серии — 76) | нет |
+| Occultist, Winged Elf, M | Global AppGallery 1.799.0, US-096 Starfall | City of the Plume, CH 1 | 291 | 299 | 98 | Титр города, полёт над мостом, появление у Guide (кадров в серии — 73) | нет |
+| Stormbringer, Earthguard, M | Global AppGallery 1.799.0, US-096 Starfall | Tellus City, CH 1 | 92 | 299 | 107 | Полёт под воздушным змеем, приземление у водопада (кадров в серии — 73) | нет |
+| Blastsmith, Earthguard, M | Global AppGallery 1.799.0, US-096 Starfall | Tellus City, CH 1 | 92 | 299 | 107 | Полёт под воздушным змеем, приземление у водопада (кадров в серии — 72) | нет |
 
 После заполнения четырёх слотов в Conquest тот же гость создал Wizard в Capricornus без очистки данных. У Wizard и Blademaster совпали все три целочисленные координаты. Это не доказывает совпадение дробной позиции или ID вступления. У Blademaster игровой интерфейс появился до начала панорамы. Город совпал с [предыдущим входом](global-runtime.md#контроль-игрового-соединения). Переносить координаты на другие классы той же расы пока рано.
 
@@ -30,6 +34,10 @@
 | Astrologian | 21:28:11.284 | 21:28:15.184 |
 | Soul Hunter | 21:30:03.779 | 21:30:07.184 |
 | Dragonblade | 21:32:00.397 | 21:32:03.747 |
+| Cleric | 21:34:47.962 | 21:34:51.430 |
+| Occultist | 21:36:39.012 | 21:36:42.445 |
+| Stormbringer | 21:38:28.097 | 21:38:31.468 |
+| Blastsmith | 21:40:18.281 | 21:40:21.631 |
 
 ## Контракт
 

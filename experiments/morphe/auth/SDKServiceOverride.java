@@ -57,7 +57,6 @@ public final class SDKServiceOverride {
      * Matches {@code SDKService.enterUserCenter()} — {@code ()V}.
      */
     public static void enterUserCenter() {
-        Bridge.ensureStarted();
         Bridge.userCenter();
     }
 }

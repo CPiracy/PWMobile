@@ -29,6 +29,10 @@ public final class PlatformHelperOverride {
      * @param paramJson the parameters for the function
      */
     public static void onJniCall(String func, String paramJson) {
+        if ("enterUserCenter".equals(func)) {
+            Bridge.userCenter();
+            return;
+        }
         Bridge.ensureStarted();
         android.util.Log.i("PwmAuth", "onJniCall: " + func + " bridgeReady=" + Bridge.isReady());
         if (Bridge.isReady() && func != null) {
@@ -40,9 +44,6 @@ public final class PlatformHelperOverride {
                 case "doLogout":
                 case "logout":
                     Bridge.logout();
-                    break;
-                case "enterUserCenter":
-                    Bridge.userCenter();
                     break;
                 default:
                     break;

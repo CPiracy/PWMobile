@@ -1,5 +1,7 @@
 package lab.pwm.auth;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -7,6 +9,7 @@ import android.os.Looper;
 import android.util.Log;
 import com.unity3d.player.UnityPlayer;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
@@ -40,6 +43,7 @@ public final class Bridge {
 
     private static final String TAG = "PwmAuth";
     private static final String PREFS = "pwm-auth";
+    private static final String DEFAULT_ADDRESS = "127.0.0.1:19545";
     private static final String KEY_RENEWAL = "renewal";
     private static final String KEY_ACCESS = "access_token";
     private final CdnSelection cdn = new CdnSelection();
@@ -58,6 +62,8 @@ public final class Bridge {
     private static String holdToken;
     private final SharedPreferences prefs;
     private final ServerTrust trust;
+    private static volatile WeakReference<Activity> owner = new WeakReference<>(null);
+    private static WeakReference<AlertDialog> accountWindow = new WeakReference<>(null);
 
     private Bridge(android.app.Activity activity) {
         trust = new ServerTrust(activity);
@@ -72,6 +78,7 @@ public final class Bridge {
     public static synchronized void init(android.app.Activity activity) {
         if (instance == null) instance = new Bridge(activity);
         else instance.trust.attach(activity);
+        owner = new WeakReference<>(activity);
     }
 
     /**
@@ -84,19 +91,27 @@ public final class Bridge {
      */
     public static void ensureStarted() {
         if (instance != null) return;
+        Activity activity = currentActivity();
+        if (activity == null) return;
+        init(activity);
+        login();
+    }
+
+    private static Activity currentActivity() {
+        Activity attached = owner.get();
+        if (attached != null && !attached.isFinishing() && !attached.isDestroyed()) return attached;
         try {
             java.lang.reflect.Field field =
                     com.wm.shh.zx.SDKService.class.getDeclaredField("unity3DActivity");
             field.setAccessible(true);
-            Object activity = field.get(null);
-            if (activity instanceof android.app.Activity) {
-                init((android.app.Activity) activity);
-                Log.i(TAG, "Bridge initialized (lazy), pre-login");
-                login();
+            Object value = field.get(null);
+            if (value instanceof Activity activity && !activity.isFinishing() && !activity.isDestroyed()) {
+                return activity;
             }
-        } catch (Exception e) {
-            Log.w(TAG, "ensureStarted failed", e);
+        } catch (ReflectiveOperationException | SecurityException e) {
+            Log.w(TAG, "Activity unavailable", e);
         }
+        return null;
     }
 
     /**
@@ -195,16 +210,23 @@ public final class Bridge {
         });
     }
 
-    /**
-     * Opens the account cabinet.
-     * Called from {@code SDKServiceOverride.enterUserCenter()} which replaces
-     * {@code SDKService.enterUserCenter()}.
-     *
-     * <p>For the first test run this is a no-op; the form will be
-     * implemented per the approved spec in a later iteration.
-     */
+    /** Show the current server and local sign-in state without starting a login. */
     static void userCenter() {
-        main.post(() -> Log.i(TAG, "User center requested (stub)"));
+        main.post(() -> {
+            Activity activity = currentActivity();
+            if (activity == null) return;
+            AlertDialog current = accountWindow.get();
+            if (current != null && current.isShowing()) return;
+            SharedPreferences settings = activity.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String server = settings.getString("address", DEFAULT_ADDRESS);
+            String state = authCompleted ? "Вход выполнен" : "Вход не выполнен";
+            AlertDialog dialog = new AlertDialog.Builder(activity)
+                    .setTitle("Аккаунт")
+                    .setMessage("Сервер: " + server + "\n" + state)
+                    .setPositiveButton("Закрыть", null)
+                    .show();
+            accountWindow = new WeakReference<>(dialog);
+        });
     }
 
     // ------------------------------------------------------------------
@@ -218,7 +240,7 @@ public final class Bridge {
     }
 
     private String address() {
-        return prefs.getString("address", "127.0.0.1:19545");
+        return prefs.getString("address", DEFAULT_ADDRESS);
     }
 
     /**

@@ -52,7 +52,7 @@ class NativeDyePairTest(unittest.TestCase):
                     else:
                         role = self.create(client, name, profession=4 if index == 0 else 1)
                         roles.append(role)
-                    self.read_scene(client, role, config={587: 0, 801: 1})
+                    self.read_scene(client, role, config={587: 0, 801: 1, 803: 1})
                     client.send(10276, integer(1, 1))
                     packets = self.replies(client)
                     if restored and client is owner:

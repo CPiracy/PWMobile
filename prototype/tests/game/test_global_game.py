@@ -14977,7 +14977,7 @@ class GlobalGameTest(LoopbackCase):
             },
         }
         factory = partial(GlobalGameServer, scene_players=True)
-        config = {587: 0, 801: 1}
+        config = {587: 0, 801: 1, 803: 1}
         enter = integer(1, 1)
         request = bytes.fromhex("08 04 10 04 18 01 20 00")
         with self.serve(bag=bag, game_factory=factory) as (web, game):

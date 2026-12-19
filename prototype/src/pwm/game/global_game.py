@@ -692,6 +692,7 @@ OPEN_PLANET = 1463
 OPEN_STARPLATE = 1281
 STARPLATE_WEEKLY_FEED_LIMIT = 1280
 OPEN_FASHION = 801
+OPEN_DYE_DEPOT = 803
 OPEN_GOD_WEAPON = 942
 OPEN_GOD_WEAPON_SYNC = 957
 OPEN_KITPACK = 921
@@ -11907,6 +11908,8 @@ class GameHandler(BaseRequestHandler):
                 options[OPEN_ACHIEVEMENT] = 1
             if self.server.wardrobe_enabled:
                 options[OPEN_FASHION] = 1
+            if self.server.has_charming_youth and global_costumes.BLACK_DYE_ITEM in self.server.bag.items:
+                options[OPEN_DYE_DEPOT] = 1
             if (artifacts := self.server.artifacts) is not None:
                 options[OPEN_GOD_WEAPON] = 1
                 if any(artifact.initial_sync_level is not None for artifact in artifacts.artifacts.values()):

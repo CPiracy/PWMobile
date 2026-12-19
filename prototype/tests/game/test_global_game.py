@@ -28678,6 +28678,49 @@ class GlobalGameTest(LoopbackCase):
                 self.assertEqual(self.read_scene(client, role, class_id=41), (6, 6, 7))
                 self.flush_commands(client)
 
+    def test_four_configured_origins_survive_disconnect_before_intro_completion(self):
+        """Keep the original location when all profile defaults change between sessions."""
+        from pwm.config.documents import ConfigFiles
+        from pwm.config.scenario import resolve_scenario
+        from pwm.config.world import scenario_scene
+
+        path = self.directory / "origins.toml"
+        accounts = {f"player{i}": f"synthetic-introduction-regression-{i}" for i in range(4)}
+
+        def profiles(offset):
+            """Change both the coordinates and the introductory event through TOML."""
+            tables = []
+            for index in range(4):
+                header = "[[scenario.profiles.extra_scene]]" if index else "[scenario.profiles.scene]"
+                tables.append(
+                    f"{header}\nclass_id = {11 + index}\nspawn = [{index + offset}, 2.5, 3]\n"
+                    f"start_professions = [{index + 1}, {index + 5}]\nintro_cutscene = {8100 + offset + index}\n"
+                )
+            path.write_text("\n".join(tables), encoding="utf-8")
+            options = resolve_scenario(ConfigFiles.load([path]))
+            return scenario_scene(options["game_scene"]), tuple(map(scenario_scene, options["game_extra_scene"]))
+
+        roles = []
+        origin, maps = profiles(0)
+        with self.serve(origin, extra_scenes=maps, accounts=accounts) as (web, game):
+            for index, key in enumerate(accounts.values()):
+                with self.subTest(first=index), self.connect(game, self.ticket(web, key)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, f"Traveler{index}", profession=index + 5)
+                    roles.append(role)
+                    self.assertEqual(self.read_scene(client, role, class_id=11 + index), (index, 2.5, 3))
+                    self.assertEqual(self.take(client, 11370), {1: 8100 + index})
+
+        origin, maps = profiles(100)
+        with self.serve(origin, extra_scenes=maps, accounts=accounts) as (web, game):
+            for index, (role, key) in enumerate(zip(roles, accounts.values(), strict=True)):
+                with self.subTest(returning=index), self.connect(game, self.ticket(web, key)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.assertEqual(self.read_scene(client, role, class_id=11 + index), (index, 2.5, 3))
+                    self.flush_commands(client)
+
     def test_return_to_last_map_after_restart_and_changed_birth_settings(self):
         from pwm.config.documents import ConfigFiles
         from pwm.config.scenario import resolve_scenario

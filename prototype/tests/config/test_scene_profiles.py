@@ -16,6 +16,8 @@ from pwm.game.global_game import parse_scene
 @pytest.mark.parametrize(
     ("key", "invalid"),
     [
+        ("intro_cutscene", 0),
+        ("start_professions", [True]),
         ("npcs", [{"server_id": "11"}]),
         ("duel", {"prepare_seconds": False}),
         ("practice_flight", {"aircraft_id": 1}),
@@ -40,6 +42,8 @@ def test_scene_playback(tmp_path):
     scene = {
         "class_id": 11,
         "spawn": [1, 2, 3],
+        "start_professions": [1, 3],
+        "intro_cutscene": 8123,
         "duel": {"confirm_seconds": 10, "prepare_seconds": 5},
         "npcs": [{"server_id": 7, "data_id": 21, "position": [1, 2, 3], "level": 1, "force": 0}],
         "practice_pet": {

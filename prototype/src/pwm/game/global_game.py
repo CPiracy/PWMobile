@@ -424,6 +424,7 @@ from pwm.game.global_missions import (
     ACCEPTED,
     COMPLETED,
     COPY_SCENE_EVENT_REQUESTS,
+    COPY_SCENE_EVENTS,
     MAX_EXPERIENCE,
     MAX_MISSION_ID,
     MISSION_ABANDON,
@@ -582,8 +583,8 @@ from pwm.protocol.global_wire import (
     transform,
     xor_with_mask,
 )
-from pwm.protocol.messages import message_type
 from pwm.protocol.integrity import field_occurrences
+from pwm.protocol.messages import message_type
 from pwm.protocol.roles import CreateRoleResult, created_role, game_ticket, role_request
 
 ENTER_SCENE = 10954
@@ -1644,6 +1645,8 @@ class Scene:
     abyssal_event_id: int | None = None
     heavenfall_start: bool = False
     abyssal_start_scene: int | None = None
+    start_professions: tuple[int, ...] = ()
+    intro_cutscene: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1668,6 +1671,15 @@ class Scene:
         ):
             raise ValueError("Invalid open dynamic level")
         object.__setattr__(self, "scene_activation", tuple(self.scene_activation))
+        if (
+            not isinstance(self.start_professions, (list, tuple))
+            or not all(map(positive_item_integer, self.start_professions))
+            or len(set(self.start_professions)) != len(self.start_professions)
+        ):
+            raise ValueError("Invalid starting professions")
+        object.__setattr__(self, "start_professions", tuple(self.start_professions))
+        if self.intro_cutscene is not None and not positive_item_integer(self.intro_cutscene):
+            raise ValueError("Invalid introduction cutscene")
         if not valid_position(self.spawn):
             raise ValueError("Invalid scene spawn")
         if self.ball_round_id is not None and (
@@ -10639,6 +10651,9 @@ class GameHandler(BaseRequestHandler):
         self.reply(CREATE_ROLE_RESULT, result)
         record("game_role_created", role_id=role["id"], profession=role["profession"])
         self.enter_scene(role, starting_missions=self.server.starting_missions(role["profession"]))
+        if self.scene.intro_cutscene is not None:
+            _, message = COPY_SCENE_EVENTS["cutscene"]
+            self.reply(message, command_type(message)(f1=self.scene.intro_cutscene).SerializeToString())
         self.entry_friend_list = b""
         self.reply(FULL_FRIEND_LIST, self.entry_friend_list)
         self.reply(FULL_BLACKLIST, b"")
@@ -12987,11 +13002,26 @@ class GlobalGameServer(ThreadingTCPServer):
         admission_counts = Counter(admission.scene_class for admission in admissions.values())
         if any(admission_counts[scene_class] != 1 for scene_class in self.practice_battles):
             raise ValueError("A practice battle requires a dedicated destination scene")
+        self.start_scenes = {}
+        for profile in profiles:
+            if profile.start_professions and (
+                profile.class_id in self.match_lobbies
+                or (self.wedding_route is not None and profile is self.wedding_route[1])
+            ):
+                raise ValueError(f"Invalid starting scene {profile.class_id}")
+            for profession in profile.start_professions:
+                if profession in self.start_scenes:
+                    raise ValueError(f"Multiple starting scenes for profession {profession}")
+                self.start_scenes[profession] = profile
         for quest in self.missions.values():
             if quest.scene_class not in self.scenes:
                 raise ValueError("Mission scene is missing from the game profiles")
-            if quest.start_professions and quest.scene_class != scene.class_id:
-                raise ValueError(f"Starting mission {quest.mission_id} must use the initial scene {scene.class_id}")
+            for profession in quest.start_professions:
+                initial = self.start_scenes.get(profession, scene)
+                if quest.scene_class != initial.class_id:
+                    raise ValueError(
+                        f"Starting mission {quest.mission_id} must use the initial scene {initial.class_id}"
+                    )
         if any(
             (landing := profile.jump_landing) is not None
             and (not self.scene_players or landing.mission_id not in self.missions)
@@ -18359,14 +18389,15 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id = character["id"]
             if role_id >= 2**31:
                 raise ValueError("Role ID cannot be represented in the game protocol")
+            initial = self.start_scenes.get(attributes[1], self.scene)
             insert_role(
                 database,
                 role_id,
                 attributes,
                 struct.pack(f"<{len(appearance)}I", *appearance),
-                self.scene.spawn,
-                self.scene.ground_profile,
-                self.scene.class_id,
+                initial.spawn,
+                initial.ground_profile,
+                initial.class_id,
             )
             self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
             for quest in self.starting_missions(attributes[1]):

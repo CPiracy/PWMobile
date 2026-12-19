@@ -80,6 +80,8 @@ class SceneProfile(Model):
 
     class_id: Id
     spawn: Point
+    start_professions: list[Id] | None = None
+    intro_cutscene: Id | NullMarker | None = None
     instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
     player_data_ids: dict[str, int] | None = None
     move_speed: int | float | NullMarker | None = None

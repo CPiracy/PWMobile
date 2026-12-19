@@ -36,6 +36,42 @@ same game loaders. Those loaders resolve client resources and check
 game rules and dependencies between profiles. Passing `check` alone
 does not establish that the client can play the scenario.
 
+## Choose the starting scene for a new character
+
+Group professions with the same starting location in a scene profile. Use
+the primary scene for the default and add one table per additional location.
+The following example uses illustrative IDs and replaces the scene section
+in the listener example.
+
+```toml
+[scenario.profiles.scene]
+class_id = 11
+spawn = [1, 2, 3]
+start_professions = [1, 2]
+intro_cutscene = 8122
+
+[[scenario.profiles.extra_scene]]
+class_id = 41
+spawn = [5, 6, 7]
+start_professions = [4, 9]
+intro_cutscene = 8123
+```
+
+A profession can occur in only one starting scene. Match arenas and wedding
+venues that redirect players on login cannot be assigned to professions.
+Unlisted professions use the primary scene and its optional introduction.
+Each automatic starting mission must belong to the starting scene of every
+profession it lists. The server saves the scene and position during character creation.
+It sends the optional introduction once after entering that scene. Selecting
+an existing character restores the saved location without replaying the
+introduction, even if the first connection ended before playback finished.
+
+For terrain checks, set `ground_poles`, `derive_spawn_height = true` and
+`require_ground_contact = true` on each participating scene. Supply the
+height of the intended surface at the selected X and Z. On a single surface
+the height hint must be within one grid step. A rounded map label can fall
+outside this range.
+
 ## Convert an existing launch
 
 Run the converter from the same directory as the original command. Pass

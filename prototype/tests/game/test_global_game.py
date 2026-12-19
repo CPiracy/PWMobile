@@ -28615,6 +28615,85 @@ class GlobalGameTest(LoopbackCase):
                     self.assertEqual(self.take(retry, 12432), {1: role, 10: 69})
                 self.flush_commands(observer)
 
+    def test_birth_scene_is_selected_once_and_keeps_saved_position(self):
+        origin = Scene(11, (1, 2, 3))
+        shore = Scene(41, (5, 6, 7), start_professions=[4, 9], intro_cutscene=8123)
+        with self.serve(origin, extra_scenes=(shore,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ShorePlayer", profession=9)
+                self.assertEqual(self.read_scene(client, role, class_id=41), (5, 6, 7))
+                self.assertEqual(self.take(client, 11370), {1: 8123})
+                client.send(10276, integer(1, 1))
+                client.send(11841, integer(1, 8123))
+                client.send(13032, position((6, 6, 7)))
+                self.flush_commands(client)
+
+        with self.serve(origin, extra_scenes=(shore,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=41), (6, 6, 7))
+                self.flush_commands(client)
+
+    def test_birth_scene_rejects_duplicate_professions(self):
+        with self.assertRaises(ValueError):
+            first = Scene(11, (1, 2, 3), start_professions=[1])
+            second = Scene(41, (4, 5, 6), start_professions=[1])
+            with self.serve(first, extra_scenes=(second,)):
+                self.fail("Duplicate starting scene")
+
+    def test_birth_scene_rejects_destinations_that_redirect_on_login(self):
+        for route in (
+            {"wedding_scene_class": 464},
+            {"practice_admission": {"scene_class": 464, "use_active_round": True}},
+        ):
+            with self.subTest(route=route):
+                source = Scene(11, SPAWN, **route)
+                venue = Scene(464, (50, 0, 60), instance=37, exit_to=11, start_professions=[1])
+                with (
+                    self.assertRaisesRegex(ValueError, "Invalid starting scene"),
+                    self.serve(
+                        source,
+                        extra_scenes=(venue,),
+                        game_factory=partial(GlobalGameServer, partnership_snapshots=True),
+                    ),
+                ):
+                    self.fail("Unexpected starting scene")
+
+    def test_birth_scene_checks_each_starting_mission_profession(self):
+        origin = Scene(11, (1, 2, 3))
+        shore = Scene(41, (5, 6, 7), start_professions=[1])
+        starter = dict(
+            LAB_QUEST,
+            mission_id=110,
+            npc=None,
+            turn_in_npc=LAB_QUEST["npc"],
+            start_professions=[1],
+        )
+        with self.serve(origin, extra_scenes=(shore,), quest=starter):
+            pass
+        starter["start_professions"] = [1, 2]
+        with (
+            self.assertRaisesRegex(ValueError, "Starting mission 110"),
+            self.serve(origin, extra_scenes=(shore,), quest=starter),
+        ):
+            self.fail("A mission cannot start in two different scenes")
+
+    def test_birth_scene_falls_back_to_primary_for_other_professions(self):
+        origin = Scene(11, (1, 2, 3))
+        shore = Scene(41, (5, 6, 7), start_professions=[9], intro_cutscene=8123)
+        with self.serve(origin, extra_scenes=(shore,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "RiverPlayer")
+                self.assertEqual(self.read_scene(client, role), (1, 2, 3))
+                self.flush_commands(client)
+
     def test_starter_cannot_be_silently_ignored_in_an_extra_scene(self):
         """Refuse an automatic mission that the new character can never receive."""
         origin = Scene(11, (0.0, 0.0, 0.0))

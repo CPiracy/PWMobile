@@ -17,8 +17,6 @@ package lab.pwm.auth;
  */
 public final class PlatformHelperOverride {
 
-    private static volatile boolean loginCompleted = false;
-
     private PlatformHelperOverride() {}
 
     /**
@@ -52,28 +50,12 @@ public final class PlatformHelperOverride {
         }
     }
 
-    /**
-     * Whether the CDN resource update stage is enabled.
-     *
-     * <p>Returns {@code "0"} until the post-launch gate opens, so Unity
-     * skips the update check and shows the login forms first; afterwards
-     * {@code "1"} allows the server-delivered CDN update check.
-     *
-     * @return {@code "0"} before the gate opens, {@code "1"} after
-     */
+    /** Returns "1" only while the current server has supplied a valid CDN URL. */
     public static String isEnableUpdate() {
         Bridge.ensureStarted();
-        String result = loginCompleted ? "1" : "0";
-        android.util.Log.i("PwmAuth", "isEnableUpdate -> " + result + " (loginCompleted=" + loginCompleted + ")");
+        String result = Bridge.INVALID_CDN.equals(Bridge.cdnUrlList()) ? "0" : "1";
+        android.util.Log.i("PwmAuth", "isEnableUpdate -> " + result);
         return result;
-    }
-
-    /**
-     * Opens the post-launch update gate. Scheduled by {@link Bridge#init}.
-     */
-    static void markLoginCompleted() {
-        loginCompleted = true;
-        android.util.Log.i("PwmAuth", "markLoginCompleted");
     }
 
     /**

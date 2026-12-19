@@ -48,7 +48,7 @@ public final class Bridge {
     private static final String PREFS = "pwm-auth";
     private static final String KEY_RENEWAL = "renewal";
     private static final String KEY_ACCESS = "access_token";
-    private static final String KEY_CDN = "cdn";
+    private final CdnSelection cdn = new CdnSelection();
     /** SHA-256 fingerprint (hex) of the trusted CA, for TOFU change detection. */
     private static final String KEY_CA_FP = "ca_fp";
     /** PEM of the trusted CA, restored on subsequent launches. */
@@ -106,9 +106,6 @@ public final class Bridge {
         }
         instance = b;
         Log.i(TAG, "Bridge initialized (TOFU)");
-        // Unity queries isEnableUpdate ~5s after launch; keep the update
-        // stage disabled for that query so the login forms come first.
-        main.postDelayed(() -> PlatformHelperOverride.markLoginCompleted(), 10000);
         worker.execute(() -> {
             try {
                 b.bootstrapTofu();
@@ -244,9 +241,8 @@ public final class Bridge {
      */
     public static String cdnUrlList() {
         Bridge b = instance;
-        if (b == null) return INVALID_CDN;
-        String cached = b.prefs.getString(KEY_CDN, null);
-        return cached == null ? INVALID_CDN : cached;
+        String url = b == null ? null : b.cdn.urlFor(b.address());
+        return url == null ? INVALID_CDN : url;
     }
 
     /**
@@ -310,7 +306,7 @@ public final class Bridge {
                 Bridge bridge = require();
                 bridge.exchange("DELETE", "/session", null, true, 204);
                 bridge.prefs.edit().remove(KEY_RENEWAL).remove(KEY_ACCESS).apply();
-                bridge.clearCdn();
+                bridge.cdn.clear();
                 authCompleted = false;
                 bridge.onLogoutSuccess();
             } catch (Exception e) {
@@ -405,29 +401,14 @@ public final class Bridge {
      * @throws Exception on network failure or missing ticket
      */
     private void finishLogin() throws Exception {
-        JSONObject reply = exchange("POST", "/session/ticket", null, true, 201);
+        cdn.clear();
+        String server = address();
+        JSONObject reply = exchangeAt(server, "POST", "/session/ticket", null, true, 201);
         String ticket = reply.getString("ticket");
-        if (reply.has("cdn")) {
-            String cdn = reply.getString("cdn");
-            if (cdn != null && !cdn.isBlank()) {
-                prefs.edit().putString(KEY_CDN, cdn).apply();
-                Log.i(TAG, "CDN from server: " + cdn);
-            }
-        } else {
-            Log.w(TAG, "Ticket reply has no cdn field");
-        }
+        Object endpoint = reply.opt("cdn");
+        cdn.update(server, endpoint instanceof String ? (String) endpoint : null);
         authCompleted = true;
         onLoginSuccess("local", ticket);
-    }
-
-    /**
-     * Removes the cached session and CDN address.
-     *
-     * <p>After logout the game must not use the previous CDN, so the value
-     * returns to the invalid domain until the next sign-in.
-     */
-    private void clearCdn() {
-        prefs.edit().remove(KEY_CDN).apply();
     }
 
     /**
@@ -443,7 +424,11 @@ public final class Bridge {
      */
     private JSONObject exchange(String method, String path, JSONObject body,
                                 boolean auth, int... expected) throws Exception {
-        String addr = address();
+        return exchangeAt(address(), method, path, body, auth, expected);
+    }
+
+    private JSONObject exchangeAt(String addr, String method, String path, JSONObject body,
+                                  boolean auth, int... expected) throws Exception {
         URL url = new URL("https://" + addr + path);
         HttpsURLConnection http = (HttpsURLConnection) url.openConnection(Proxy.NO_PROXY);
         http.setSSLSocketFactory(labTls().getSocketFactory());

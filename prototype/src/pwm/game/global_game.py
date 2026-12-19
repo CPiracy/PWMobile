@@ -22,7 +22,7 @@ from google.protobuf.wrappers_pb2 import UInt64Value
 
 from pwm.config.craft import complete_craft
 from pwm.db import combat as combat_store
-from pwm.db import copy_rewards, floors
+from pwm.db import copy_rewards, floors, visits
 from pwm.db import errors as storage_errors
 from pwm.db import flight as flight_store
 from pwm.db import friends as friend_store
@@ -10677,6 +10677,16 @@ class GameHandler(BaseRequestHandler):
             self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
             return
         saved_class = role["scene_class"]
+        if self.server.has_group_visits and saved_class == global_phoenix.DESTINATION:
+            try:
+                role = self.server.restore_group_visit(self.account.id, role)
+            except storage_errors.Error as error:
+                record("game_visit_restore_rejected", role_id=role_id, reason=type(error).__name__)
+                role = None
+            if role is None:
+                self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
+                return
+            saved_class = role["scene_class"]
         home = self.server.home_scene
         if (
             saved_class is not None
@@ -11200,6 +11210,18 @@ class GameHandler(BaseRequestHandler):
             entry_position = (
                 copy_quest.npc.area.position if copy_quest.npc is not None else copy_quest.copy_scene.return_position
             )
+        if self.server.has_group_visits and self.scene.class_id == global_phoenix.DESTINATION:
+            try:
+                with self.server.world.transaction() as database:
+                    visit = visits.current(database, self.role_id)
+            except storage_errors.Error as error:
+                record("game_copy_leave_read_rejected", role_id=self.role_id, reason=type(error).__name__)
+                return
+            if visit is not None:
+                destination = self.server.scenes.get(visit["origin"])
+                entry_position = visits.return_point(visit, destination)
+                if entry_position is None:
+                    return
         self.enter_scene(
             role,
             destination=destination,
@@ -16129,6 +16151,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     round_store.clear_cuju(database, role["id"])
             if role["scene_class"] != scene.class_id:
                 battle_store.clear_entry(database, role["id"], role["scene_class"])
+                if self.has_group_visits and role["scene_class"] == global_phoenix.DESTINATION and position is not None:
+                    visits.finish(database, role["id"])
             if position is not None:
                 updated = role_store.update_role_position(
                     database, account_id, role["id"], position, scene, scene.ground_profile
@@ -17286,7 +17310,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         with self.world.transaction(write=True) as database:
             roles = tuple(owned_role(database, *entry) for entry in entries)
-            minimum = self.scenes[global_phoenix.SOURCE].phoenix_min_level
+            source = self.scenes[global_phoenix.SOURCE]
+            minimum = source.phoenix_min_level
             now = self.world.clock()
             deadline = destination.copy_deadline
             if (
@@ -17295,16 +17320,55 @@ class GlobalGameServer(ThreadingTCPServer):
                 or any(
                     role is None
                     or role["scene_class"] != global_phoenix.SOURCE
+                    or role["scene_instance"] not in (None, source.instance)
+                    or not source.accepts_saved_position(tuple(role[axis] for axis in "xyz"), source.ground_profile)
                     or role["hp"] == 0
                     or role["level"] < minimum
                     for role in roles
                 )
             ):
                 return None
+            memberships = [party_store.party_for(database, role["id"]) for role in roles]
+            if any(member is None or member["id"] != memberships[0]["id"] for member in memberships):
+                return None
+            for role, membership in zip(roles, memberships, strict=True):
+                visits.begin(database, role, membership, source, destination)
             return tuple(
                 self.save_copy_position(database, account_id, role, destination)
                 for (account_id, _), role in zip(entries, roles, strict=True)
             )
+
+    def restore_group_visit(self, account_id, role):
+        """Resume a valid visit or atomically restore its personal origin."""
+        with self.world.transaction(write=True) as database:
+            current = owned_role(database, account_id, role["id"])
+            if current is None or any(current[key] != role[key] for key in ("scene_class", "scene_instance")):
+                return None
+            role = current
+            visit = visits.current(database, role["id"])
+            if visit is None:
+                return role
+            scene = self.scenes.get(visit["destination"])
+            membership = party_store.party_for(database, role["id"])
+            if (
+                scene is not None
+                and role["scene_class"] == visit["destination"]
+                and scene.instance == role["scene_instance"] == visit["instance"]
+                and role["id"] in self.copy_rosters.get(scene.class_id, ())
+                and membership is not None
+                and membership["id"] == visit["party_id"]
+                and membership["membership_id"] == visit["membership_id"]
+                and (scene.copy_deadline is None or self.world.clock() < scene.copy_deadline)
+                and (not scene.copy_progress or self._group_copy_progress(database, scene)["status"] == "active")
+            ):
+                return role
+            source = self.scenes.get(visit["origin"])
+            point = visits.return_point(visit, source)
+            if point is None:
+                return None
+            restored = self.save_copy_position(database, account_id, role, source, position=point)
+            visits.finish(database, role["id"])
+            return restored
 
     def restore_wedding_scene(self, account_id, role):
         """Revalidate a saved wedding instance before advertising the room.

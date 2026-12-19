@@ -10,6 +10,7 @@ import test_global_game as fixture
 import test_global_practice as practice_fixture
 from protocol.fixture_fields import integer, scalar_fields
 
+from pwm.db import roles
 from pwm.game import local_party
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_party import CHANGE_LEADER
@@ -108,6 +109,12 @@ class PhoenixDeadlineTest(unittest.TestCase):
                 for role in roster[1:]:
                     local_party.join(database, role, party)
 
+            origins = [(role + 0.25, 2.5, -role) for role in roster]
+            with web.transaction(write=True) as database:
+                for account, role, origin in zip(accounts, roster, origins, strict=True):
+                    self.assertEqual(
+                        roles.update_role_position(database, account, role, origin, source, source.ground_profile), 1
+                    )
             leader, member, late = clients
             ready_round(leader, OPEN, [1, 0, 0])
             ready_round(member, ANSWER, [1, 1, 0])
@@ -141,12 +148,10 @@ class PhoenixDeadlineTest(unittest.TestCase):
                 rooms = database.execute("""
                     SELECT scene_class, scene_instance, x, y, z FROM global_roles ORDER BY character_id
                 """).fetchall()
-                self.assertEqual([tuple(row) for row in rooms], [(SOURCE, 1, 1, 0, 0)] * 3)
+                self.assertEqual([tuple(row) for row in rooms], [(SOURCE, 1, *origin) for origin in origins])
 
-    def test_ready_window_can_expire_while_waiting_for_the_sqlite_writer(self):
-        """Refuse a late admission and allow a fresh ready check on the same sockets."""
-        roster = (1, 2, 3)
-        source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster)
+    @staticmethod
+    def timed_room():
         target = 9210
         copy = Scene(
             DESTINATION,
@@ -163,6 +168,67 @@ class PhoenixDeadlineTest(unittest.TestCase):
             ],
             "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}],
         }
+        return copy, combat
+
+    def test_restore_personal_points_after_restart_and_membership_change(self):
+        roster = (1, 2, 3)
+        source = Scene(SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=roster)
+        room, combat = self.timed_room()
+        accounts = fixture.ACCOUNTS | {"third": "third-synthetic-return-restart-test-key"}
+        run = partial(
+            self.serve,
+            source,
+            accounts=accounts,
+            extra_scenes=(room,),
+            combat=combat,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        )
+        entries = tuple(zip(accounts, roster, strict=True))
+        walked = (9.5, 8.25, 4)
+        with run() as (web, game):
+            web.clock = lambda: 1000
+            for role, key in zip(roster, accounts.values(), strict=True):
+                with self.connect(game, self.ticket(web, key)[1]) as client:
+                    self.take(client, 10003)
+                    self.assertEqual(self.create(client, f"Return{role}"), role)
+                    self.read_scene(client, role, class_id=SOURCE)
+            with web.transaction(write=True) as db:
+                party = local_party.create(db, roster[0])
+                for role in roster[1:]:
+                    local_party.join(db, role, party)
+            self.assertIsNotNone(game.persist_phoenix_admission(entries, room, ready_deadline=1050))
+            with web.transaction(write=True) as db:
+                self.assertEqual(roles.update_role_position(db, *entries[0], walked, room, room.ground_profile), 1)
+                member = local_party.party_for(db, 2)
+                local_party.leave(db, 2, party, member["membership_id"])
+                local_party.join(db, 2, party)
+
+        def reconnect(index, scene, point):
+            account, role = entries[index]
+            with self.connect(game, self.ticket(web, accounts[account])[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), point)
+
+        with run() as (web, game):
+            web.clock = lambda: 1050
+            reconnect(0, room, walked)
+            reconnect(1, source, source.spawn)
+            stale = game.role(*entries[0])
+            self.assertTrue(game.restore_group_visit(entries[0][0], stale))
+            web.clock = lambda: 1100
+            reconnect(0, source, source.spawn)
+            self.assertIsNone(game.restore_group_visit(entries[0][0], stale))
+        with self.serve(Scene(SOURCE, (100, 200, 300)), accounts=accounts) as (web, game):
+            reconnect(2, source, source.spawn)
+
+    def test_ready_window_can_expire_while_waiting_for_the_sqlite_writer(self):
+        """Refuse a late admission and allow a fresh ready check on the same sockets."""
+        roster = (1, 2, 3)
+        source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster)
+        copy, combat = self.timed_room()
         accounts = fixture.ACCOUNTS | {"third": "third-synthetic-phoenix-ready-writer-key"}
         run = partial(
             self.serve,

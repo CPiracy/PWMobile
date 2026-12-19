@@ -38,6 +38,7 @@ from pwm.db import (
     tames,
     titles,
     token_shop,
+    visits,
     vouchers,
 )
 from pwm.db.query import table_exists
@@ -103,6 +104,11 @@ def _restore_roles(server, database):
         if server.homestead_map:
             ensure_tables(database, homestead.Settlement)
     ensure_tables(database, roles.Stats)
+    server.has_group_visits = bool(server.phoenix_readiness and server.phoenix_readiness.admission_roles)
+    if server.has_group_visits:
+        ensure_tables(database, visits.Visit)
+    else:
+        server.has_group_visits = table_exists(database, visits.Visit)
     for profession, sex in server.starting_stats:
         server.initialize_missing_stats(database, profession, sex)
 

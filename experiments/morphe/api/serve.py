@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import os
 import signal
 import ssl
 from pathlib import Path
@@ -13,6 +14,7 @@ from pwm.api.client import ClientHandler, ClientWorldServer
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.models import Settings
 from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.protocol.global_wire import load_send_mask
 
 
 class LessonHandler(ClientHandler):
@@ -77,7 +79,7 @@ def install_pair_clock(world):
     world.clock = now
 
 
-def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler):
+def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler, mask_file):
     """Offer the exercise routes to a local Android test instance.
 
     Both TOTP modes use a synthetic application clock. The test seed is the
@@ -89,9 +91,13 @@ def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler):
         roster: Initialize two fictional characters in creation order.
         expire: Shorten access or both lifetimes for explicit-action tests only.
         handler: Optional HTTP handler for the isolated response-loss lesson.
+        mask_file: Client inbound XOR mask extracted from the target APK by
+            experiments/inspect_global_receive_mask.py; game frames must use it
+            or the client decodes garbage and falls back to the launch scene.
 
     Raises:
         OSError: Certificate files, TLS setup or local listeners are unavailable.
+        ValueError: The mask file is missing or has an invalid byte length.
     """
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(folder / "server.pem", folder / "server.key")
@@ -117,7 +123,8 @@ def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler):
             elif mode == "totp-pair":
                 install_pair_clock(world)
             with GlobalGameServer(
-                world, 19546, Scene(12, (218.12, 353.06, 265.59)), send_mask=b"local-lesson-only"
+                world, 19546, Scene(int(os.environ.get("PWM_LAB_SCENE", "600")), (322.45001220703125, 309.41, 71.7699966430664), scene_activation=(1,)),
+                send_mask=load_send_mask(mask_file)
             ) as game:
                 if roster:
                     seed_roles(game)
@@ -139,11 +146,13 @@ if __name__ == "__main__":
     parser.add_argument("--mode", required=True, choices=("plain", "totp", "totp-pair"))
     parser.add_argument("--roster", action="store_true", help="show two fictional characters before selection")
     parser.add_argument("--expire", choices=("access", "both"), help="use 10-second lesson deadlines")
+    parser.add_argument("--mask-file", required=True, type=Path,
+                        help="client inbound XOR mask from experiments/inspect_global_receive_mask.py")
     options = parser.parse_args()
     if options.expire and options.mode == "totp":
         parser.error("Use totp-pair or plain for expiry because the single-code clock is fixed")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        run(options.folder, options.mode, roster=options.roster, expire=options.expire)
+        run(options.folder, options.mode, roster=options.roster, expire=options.expire, mask_file=options.mask_file)
     except KeyboardInterrupt:
         pass

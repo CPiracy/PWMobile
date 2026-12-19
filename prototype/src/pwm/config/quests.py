@@ -147,7 +147,7 @@ class Quest(Model):
     prerequisite_any_of: list[MissionId] | None = None
     excluded_missions: list[MissionId] | None = None
     auto_accept_next: MissionId | NullMarker | None = None
-    start_professions: list[Id] | None = None
+    start_professions: list[Count] | None = None
     title_id: Id | NullMarker | None = None
     client_accept: ClientAccept | None = None
     can_abandon: bool | None = None

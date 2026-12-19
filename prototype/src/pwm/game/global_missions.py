@@ -613,7 +613,7 @@ def parse_mission(profile, previous_mission_id):
     start_professions = profile.get("start_professions", [])
     if (
         not isinstance(start_professions, list)
-        or not all(map(positive_item_integer, start_professions))
+        or not all(type(profession) is int and 0 <= profession < 2**31 for profession in start_professions)
         or len(start_professions) != len(set(start_professions))
         or (start_professions and (npc is not None or prerequisites))
     ):

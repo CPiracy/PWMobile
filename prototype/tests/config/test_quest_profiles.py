@@ -65,3 +65,55 @@ def test_authored_missions(tmp_path, source):
                 parse_missions(profile)
     else:
         assert parse_missions(loaded) == parse_missions(original)
+
+
+@pytest.mark.parametrize("profession", range(15))
+def test_starting_mission_profile_profession(profession):
+    """Preserve every nonnegative profession in an authored starter."""
+    profile = {
+        "mission_id": 1,
+        "scene_class": 1,
+        "npc": {"json_null": True},
+        "action": {"complete_on_accept": True},
+        "turn_in_npc": {"data_id": 1, "position": [0, 0, 0], "radius": 1},
+        "start_professions": [profession],
+    }
+    assert Profiles(quest=profile).quest.start_professions == [profession]
+
+
+@pytest.mark.parametrize("profession", range(15))
+def test_starting_mission_selection(profession):
+    """Select a starter for its configured profession, including zero."""
+    from types import SimpleNamespace
+
+    from pwm.game.global_game import GlobalGameServer
+
+    profile = {
+        "mission_id": 1,
+        "scene_class": 1,
+        "npc": None,
+        "action": {"complete_on_accept": True},
+        "turn_in_npc": {"data_id": 1, "position": [0, 0, 0], "radius": 1},
+        "start_professions": [profession],
+    }
+    missions = parse_missions(profile)
+    server = SimpleNamespace(missions=missions)
+    assert GlobalGameServer.starting_missions(server, profession) == (missions[1],)
+    assert GlobalGameServer.starting_missions(server, (profession + 1) % 15) == ()
+
+
+@pytest.mark.parametrize("profession", [-1, 2**31, True, "0"])
+def test_starting_missions_reject_invalid_profession(profession):
+    """Keep the typed and runtime bounds strict when admitting zero."""
+    profile = {
+        "mission_id": 1,
+        "scene_class": 1,
+        "npc": {"json_null": True},
+        "action": {"complete_on_accept": True},
+        "turn_in_npc": {"data_id": 1, "position": [0, 0, 0], "radius": 1},
+        "start_professions": [profession],
+    }
+    with pytest.raises(ValidationError):
+        Profiles(quest=profile)
+    with pytest.raises(ValueError):
+        parse_missions(dict(profile, npc=None))

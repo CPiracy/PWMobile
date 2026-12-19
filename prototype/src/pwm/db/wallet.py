@@ -46,7 +46,7 @@ def save_wallet_balance(database, role_id, currency, balance):
         balance: Final balance, including zero.
 
     Raises:
-        sqlite3.IntegrityError: The balance could not be stored.
+        pwm.db.errors.IntegrityError: The balance could not be stored.
     """
     row = insert(Wallet).values(character_id=role_id, currency_type=currency, balance=balance)
     statement = row.on_conflict_do_update(

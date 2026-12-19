@@ -1,12 +1,11 @@
 """Persist equipped Fate items, their upgrades and deployed companions."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import CheckConstraint, ForeignKey, Text, UniqueConstraint, delete, func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.errors import IntegrityError
 from pwm.db.inventory import BagStack
 from pwm.db.migrations.fate_triggers import install_slot_triggers, install_upgrade_triggers
 from pwm.db.query import change_one, create_table, execute, run_ddl

@@ -107,7 +107,7 @@ def _remove_equipment(database, role_id, guid):
         guid: Unique identifier of the item instance.
 
     Raises:
-        sqlite3.IntegrityError: The requested equipment was not removed exactly once.
+        pwm.db.errors.IntegrityError: The requested equipment was not removed exactly once.
     """
     query = delete(Equipment).where(Equipment.character_id == role_id, Equipment.guid == guid)
     change_one(database, query, "Could not remove the equipped item")

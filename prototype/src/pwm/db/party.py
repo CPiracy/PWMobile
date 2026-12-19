@@ -1,12 +1,11 @@
 """Persist party membership, invitations, recruitment settings and leader actions."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import CheckConstraint, ForeignKey, Index, Text, UniqueConstraint, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
+from pwm.db.errors import IntegrityError
 from pwm.db.query import (
     add_column,
     change_one,

@@ -1,12 +1,11 @@
 """Persist private rounds, team rosters, ball state and seasonal receipts."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import CheckConstraint, ForeignKey, Index, Text, and_, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
+from pwm.db.errors import IntegrityError
 from pwm.db.query import add_column, change_one, create_index, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role
 from pwm.db.schema import migration

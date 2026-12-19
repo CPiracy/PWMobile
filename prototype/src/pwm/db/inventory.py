@@ -1,7 +1,5 @@
 """Persist stacks and their global identity across the backpack and Knapsack."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
@@ -18,6 +16,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.errors import IntegrityError
 from pwm.db.query import change_one, create_table, execute, execute_many, run_ddl, table_exists, table_names
 from pwm.db.roles import Role
 

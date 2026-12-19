@@ -1,11 +1,11 @@
 """Upgrade legacy SQLite lots while preserving profile-specific schema objects."""
 
 import re
-from sqlite3 import IntegrityError
 
 from sqlalchemy import column, delete, func, select, table
 from sqlalchemy.dialects.sqlite import insert
 
+from pwm.db.errors import IntegrityError
 from pwm.db.query import drop_table, execute, run_ddl, table_columns, table_exists, table_sql
 from pwm.db.transaction import savepoint
 

@@ -1,12 +1,11 @@
 """Persist combat impacts, attack timers and character skills."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.errors import IntegrityError
 from pwm.db.query import add_column, change_one, create_table, execute, execute_many, run_ddl, table_columns
 from pwm.db.roles import Role
 

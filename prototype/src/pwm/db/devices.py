@@ -1,12 +1,12 @@
 """Persist independent sign-ins in the local world's SQLite transaction."""
 
-import sqlite3
 from typing import NamedTuple
 
 from sqlalchemy import ForeignKey, delete, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.errors import IntegrityError
 from pwm.db.query import change_one, table_exists
 from pwm.db.schema import ensure_tables
 
@@ -202,7 +202,7 @@ def enroll(db, accounts):
     for account in set(accounts).difference(enrolled):
         db.execute(delete(Device).where(Device.account_id == account))
         if db.scalar(select(Device.id).where(Device.account_id == account).limit(1)) is not None:
-            raise sqlite3.IntegrityError("Earlier sign-ins were not revoked")
+            raise IntegrityError("Earlier sign-ins were not revoked")
         change_one(db, insert(SecondFactor).values(account_id=account), "Enrollment was not recorded")
 
 

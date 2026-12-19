@@ -1,13 +1,12 @@
 """Persist admission, private targets and once-only practice match results."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import CheckConstraint, ForeignKey, Text, delete, select, union, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.combat import PrivateTarget
+from pwm.db.errors import IntegrityError
 from pwm.db.query import add_column, change_one, create_table, execute, execute_many, table_columns
 from pwm.db.roles import Role
 from pwm.db.standings import BattleResult

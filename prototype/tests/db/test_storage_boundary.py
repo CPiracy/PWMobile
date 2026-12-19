@@ -13,6 +13,27 @@ from pwm.db.accounts import Accounts
 from pwm.db.transaction import transaction
 
 
+def test_only_storage_adapters_import_sqlite():
+    """Confine driver imports to connection, statement, transaction and error adapters."""
+    root = Path(pwm.db.__file__).parent.parent
+    adapters = {"db/accounts.py", "db/query.py", "db/transaction.py", "db/errors.py"}
+    violations = []
+    for path in sorted(root.rglob("*.py")):
+        relative = path.relative_to(root).as_posix()
+        if relative in adapters:
+            continue
+        for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
+            if isinstance(node, ast.Import):
+                modules = [name.name for name in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                modules = [node.module or ""]
+            else:
+                continue
+            if any(name.split(".")[0] == "sqlite3" for name in modules):
+                violations.append((relative, node.lineno))
+    assert violations == []
+
+
 @pytest.mark.parametrize("package", ["api", "game", "runtime.py"])
 def test_routes_do_not_execute_sql_or_open_sqlite(package):
     """Report any handler that relies on SQL, table names or engine error codes.
@@ -27,15 +48,6 @@ def test_routes_do_not_execute_sql_or_open_sqlite(package):
     for path in sources:
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                modules = [name.name for name in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                modules = [node.module or ""]
-            else:
-                modules = []
-            for module in modules:
-                if module == "sqlite3" or module.startswith("sqlite3."):
-                    violations.append((path.name, node.lineno, module))
             if isinstance(node, ast.ImportFrom) and node.module == "pwm.db.query":
                 if any(name.name == "run_ddl" for name in node.names):
                     violations.append((path.name, node.lineno, "run_ddl"))

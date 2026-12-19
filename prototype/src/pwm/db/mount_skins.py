@@ -1,12 +1,11 @@
 """Persist permanent and expiring mount appearances for each character."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import ForeignKey, case, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.errors import IntegrityError
 from pwm.db.query import add_column, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 

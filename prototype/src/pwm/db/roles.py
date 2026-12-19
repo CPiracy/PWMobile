@@ -1,11 +1,10 @@
 """Manage account-scoped Global roles, saved positions and progression."""
 
-import sqlite3
-
 from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, func, insert, literal, select, text, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from pwm.db.accounts import Base, Character
+from pwm.db.errors import OperationalError
 from pwm.db.query import change_one, create_table, execute, named
 
 
@@ -110,7 +109,7 @@ def insert_role(database, role_id, attributes, appearance, position, ground_prof
         scene_class: Starting scene identifier.
 
     Raises:
-        sqlite3.OperationalError: The insert was ignored by the database.
+        pwm.db.errors.OperationalError: The insert was ignored by the database.
     """
     sex, profession, hair, face, body = attributes
     x, y, z = position
@@ -131,7 +130,7 @@ def insert_role(database, role_id, attributes, appearance, position, ground_prof
         )
     )
     if saved.rowcount != 1:
-        raise sqlite3.OperationalError("Could not save the game role")
+        raise OperationalError("Could not save the game role")
 
 
 def character_name(database, role_id):
@@ -196,7 +195,7 @@ def initialize_stats(database, profession, sex, stats, role_id=None):
     if role_id is None or inserted.rowcount != 1:
         pending = missing.with_only_columns(Role.character_id).limit(1)
         if execute(database, pending).fetchone() is not None:
-            raise sqlite3.OperationalError("Could not initialize role stats")
+            raise OperationalError("Could not initialize role stats")
 
 
 def levels(database, role_ids):

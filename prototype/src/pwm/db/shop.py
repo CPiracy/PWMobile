@@ -1,13 +1,13 @@
 """Persist time-limited NPC purchases and per-role buyback slots."""
 
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
 from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, bindparam, delete, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.errors import IntegrityError
 from pwm.db.query import change_one, create_table, execute, execute_many
 from pwm.db.roles import Role
 

@@ -1,12 +1,11 @@
 """Map practice pets and the skill books consumed by the tutorial campaign."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import CheckConstraint, ForeignKey, Text, case, column, exists, func, literal, select, table, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
+from pwm.db.errors import IntegrityError
 from pwm.db.inventory import BagStack
 from pwm.db.query import (
     add_column,

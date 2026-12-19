@@ -1,11 +1,11 @@
 """Preserve schema transaction ownership across SQLite tools and the ORM."""
 
-import sqlite3
 from contextlib import contextmanager
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
+from pwm.db.errors import IntegrityError
 from pwm.db.query import create_table, execute, run_ddl
 from pwm.db.transaction import has_transaction, transaction
 
@@ -30,7 +30,7 @@ def fill_membership_ids(database, model, *conditions):
         *conditions: Membership eligibility, excluding pending invitations.
 
     Raises:
-        sqlite3.IntegrityError: At least one eligible row still has no ID.
+        pwm.db.errors.IntegrityError: At least one eligible row still has no ID.
     """
     field = model.membership_id
     missing = or_(field.is_(None), field == "")
@@ -38,7 +38,7 @@ def fill_membership_ids(database, model, *conditions):
     execute(database, changes)
     pending = select(field).where(missing, *conditions).limit(1)
     if execute(database, pending).fetchone() is not None:
-        raise sqlite3.IntegrityError(f"Missing membership ID in {model.__tablename__}")
+        raise IntegrityError(f"Missing membership ID in {model.__tablename__}")
 
 
 @contextmanager

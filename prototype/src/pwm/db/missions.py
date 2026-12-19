@@ -1,12 +1,11 @@
 """Persist per-character mission progress and deadlines in the world transaction."""
 
-import sqlite3
-
 from sqlalchemy import REAL, CheckConstraint, ForeignKey, case, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
+from pwm.db.errors import IntegrityError
 from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
@@ -117,7 +116,7 @@ def mission_timers(database, role_id, now):
     )
     active = execute(database, remaining.order_by(Progress.mission_id)).fetchall()
     if any(deadline <= now for _, deadline in active):
-        raise sqlite3.IntegrityError("Timed mission completion left an elapsed deadline active")
+        raise IntegrityError("Timed mission completion left an elapsed deadline active")
     return completed, active
 
 
@@ -153,7 +152,7 @@ def start_attempt(database, role_id, mission_id, deadline):
     )
     row = execute(database, statement).fetchone()
     if row is None:
-        raise sqlite3.IntegrityError("Could not start the timed story attempt")
+        raise IntegrityError("Could not start the timed story attempt")
     return row[0]
 
 

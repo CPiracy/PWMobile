@@ -1,11 +1,10 @@
 """Persist the original terms of synthetic auctions on the world's SQLite connection."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import CheckConstraint, ForeignKey, and_, bindparam, case, exists, func, insert, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
+from pwm.db.errors import IntegrityError
 from pwm.db.query import add_column, change_one, create_table, execute, execute_many, named, run_ddl, table_columns
 from pwm.db.roles import Role
 
@@ -92,7 +91,7 @@ def hold_delivery(database, lot_id, item_id, *, sack_guid=None, commission_bps=D
         commission_bps: Charge on shared proceeds in hundredths of one percent.
 
     Raises:
-        sqlite3.IntegrityError: The hold could not be recorded.
+        pwm.db.errors.IntegrityError: The hold could not be recorded.
     """
     change_one(
         database,

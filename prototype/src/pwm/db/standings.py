@@ -1,11 +1,10 @@
 """Persist final match scores and query army and guild leaderboards."""
 
-from sqlite3 import IntegrityError
-
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, case, func, insert, select, union_all
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.errors import IntegrityError
 from pwm.db.query import change_one, create_table, execute, named, table_exists
 
 

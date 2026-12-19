@@ -1,0 +1,55 @@
+"""Readiness checks for the authored full-acceptance profile."""
+
+from pwm.game.global_game import parse_starting_stats
+from pwm.game.global_inventory import parse_bag
+from pwm.game.global_missions import parse_missions
+
+
+def acceptance_gaps(scene, options):
+    """Report missing authored components before opening the world.
+
+    Args:
+        scene: The resolved entry scene.
+        options: Resolved game constructor options, including additional scenes.
+
+    Returns:
+        A list of diagnostics for missing data in the acceptance scope.
+
+    Raises:
+        ValueError: A provided profile cannot be parsed by the runtime.
+    """
+    gaps = []
+    scenes = (scene, *options.get("extra_scenes", ()))
+    expected_roles = {key for profile in scenes for key in profile.player_data_ids}
+    professions = {profession for profile in scenes for profession in profile.start_professions}
+    stats = parse_starting_stats(options.get("starting_stats") or None)
+    configured_roles = {f"{profession}:{sex}" for profession, sex in stats}
+    if not stats:
+        gaps.append("--game-starting-stats: supply initial attributes by profession and sex")
+    if missing := expected_roles - configured_roles:
+        gaps.append("--game-starting-stats: missing profiles " + ", ".join(sorted(missing)))
+    if missing := professions - {profession for profession, _ in stats}:
+        gaps.append("--game-starting-stats: missing professions " + ", ".join(map(str, sorted(missing))))
+
+    missions = parse_missions(options.get("quest") or None)
+    if not missions:
+        gaps.append("--game-quest: supply authored missions")
+    mission_professions = {profession for mission in missions.values() for profession in mission.start_professions}
+    if missing := professions - mission_professions:
+        gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
+
+    bag = parse_bag(options.get("bag"))
+    items = list(bag.items.values()) if bag else []
+    if not items:
+        gaps.append("--game-bag: supply a nonempty authored item catalogue")
+    if not any(item.costume for item in items):
+        gaps.append("--game-bag: missing costume items")
+    if not any(item.mount_skin for item in items):
+        gaps.append("--game-mount-skins / --game-bag: missing mount skin items")
+    if not any(item.mount_skin and item.mount_skin.color_count > 1 for item in items):
+        gaps.append("--game-mount-skins / --game-bag: missing mount dye choices")
+    if not options.get("market"):
+        gaps.append("--game-market: supply the authored market profile")
+    if not options.get("recharge_catalog"):
+        gaps.append("--game-recharge-catalog: enable the local catalogue for visibility checks")
+    return gaps

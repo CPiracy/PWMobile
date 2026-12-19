@@ -345,3 +345,14 @@ remove the last table header or resize other lists, create a new file with
 Generation uses a common layout. It cannot infer the original comments.
 Keep a generated replacement outside any directory whose files are loaded
 together with the originals.
+
+## Check the integration profile
+
+Run `pwm --config world.toml --check-acceptance-profile` with the same
+database path and game port as a regular launch. The command checks
+profile inputs without opening the database or starting listeners.
+A missing catalogue or missing profession coverage produces exit code 2.
+The check covers initial attributes, starting quests, inventory, costumes,
+mount colours, market configuration and recharge catalogue visibility.
+It does not run purchases, validate live trading or guarantee client UI
+behaviour. Minimal test worlds may still launch without this check.

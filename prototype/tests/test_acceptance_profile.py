@@ -1,0 +1,113 @@
+"""Check readiness of authored profiles without starting a world."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from typer.testing import CliRunner
+
+from pwm import cli
+
+
+def test_reports_missing_profile_data():
+    """List independent blockers and missing role keys in one report."""
+    from pwm.config.acceptance import acceptance_gaps
+
+    scene = SimpleNamespace(player_data_ids={"1:0": 101, "2:1": 102}, start_professions=(1, 2))
+    options = {
+        "starting_stats": {
+            "1:0": {"max_hp": 100, "max_mp": 50, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}
+        }
+    }
+    report = "\n".join(acceptance_gaps(scene, options))
+    assert "starting-stats" in report and "2:1" in report
+    assert "quest" in report
+    assert "bag" in report
+    assert "mount" in report and "dye" in report
+    assert "market" in report
+    assert "recharge-catalog" in report
+    assert "test-recharges" not in report
+
+
+def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path):
+    """Return a diagnostic before opening listeners or creating a database."""
+    from pwm import runtime
+
+    scene = SimpleNamespace(player_data_ids={}, start_professions=())
+    monkeypatch.setattr(runtime, "world_options", lambda args: {})
+    monkeypatch.setattr(runtime, "game_options", lambda args: (scene, {}))
+    start = Mock(side_effect=AssertionError("listener opened"))
+    monkeypatch.setattr(runtime, "LocalWorldServer", start)
+    database = tmp_path / "state.db"
+    arguments = [
+        "--database",
+        str(database),
+        "--game-port",
+        "0",
+        "--check-acceptance-profile",
+        "--",
+        "--game-scene",
+        "scene.json",
+        "--game-send-mask-file",
+        "mask.bin",
+    ]
+    result = CliRunner().invoke(cli.app, arguments)
+    assert result.exit_code == 2, result.output
+    assert "starting-stats" in result.output and "quest" in result.output
+    assert not database.exists()
+    start.assert_not_called()
+
+
+def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp_path):
+    """Accept configured data without enabling checkout or opening listeners."""
+    from pwm import runtime
+    from pwm.game.global_inventory import BagItem, BagProfile
+    from pwm.game.global_mount_skins import MountSkin
+
+    scene = SimpleNamespace(player_data_ids={"1:0": 101}, start_professions=(1,))
+    options = {
+        "starting_stats": {
+            "1:0": {"max_hp": 100, "max_mp": 50, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}
+        },
+        "quest": {
+            "mission_id": 1,
+            "scene_class": 1,
+            "npc": None,
+            "start_professions": [1],
+            "turn_in_npc": {"data_id": 1, "position": [0, 0, 0], "radius": 2},
+            "action": {"complete_on_accept": True},
+        },
+        "bag": BagProfile(
+            10,
+            {
+                1: BagItem(1, True, costume=1),
+                2: BagItem(1, True, mount_skin=MountSkin(1, 0, 1, 2)),
+            },
+            mount_skins_enabled=True,
+        ),
+        "market": {"scene_class": 1},
+        "recharge_catalog": True,
+    }
+    monkeypatch.setattr(runtime, "world_options", lambda args: {})
+    monkeypatch.setattr(runtime, "game_options", lambda args: (scene, options))
+    start = Mock(side_effect=AssertionError("listener opened"))
+    monkeypatch.setattr(runtime, "LocalWorldServer", start)
+    database = tmp_path / "state.db"
+    result = CliRunner().invoke(
+        cli.app,
+        [
+            "--database",
+            str(database),
+            "--game-port",
+            "0",
+            "--check-acceptance-profile",
+            "--",
+            "--game-scene",
+            "scene.json",
+            "--game-send-mask-file",
+            "mask.bin",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "requirements present" in result.output
+    assert not database.exists()
+    start.assert_not_called()

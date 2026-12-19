@@ -71,6 +71,7 @@ def start_world(
     settings=None,
     scenario=None,
     game_factory=None,
+    check_acceptance_profile=False,
 ) -> None:
     """Start the configured listeners together and close them in reverse order.
 
@@ -85,6 +86,7 @@ def start_world(
         settings: Validated TOML settings for the running world.
         scenario: Independent local exercise settings from TOML.
         game_factory: Alternate game server constructor for laboratory scenarios.
+        check_acceptance_profile: Check authored acceptance data and exit without starting the world.
     """
     parser, args = parse_options(
         arguments,
@@ -92,7 +94,7 @@ def start_world(
         api_port=api_port,
         game_port=game_port,
         allow_registration=allow_registration,
-        require_game=game_factory is not None,
+        require_game=game_factory is not None or check_acceptance_profile,
         scenario=scenario,
     )
     if cdn_root is not None:
@@ -106,6 +108,14 @@ def start_world(
             if settings is not None:
                 world_settings["settings"] = settings
             game_settings = game_options(args) if args.game_port is not None else None
+            if check_acceptance_profile:
+                from pwm.config.acceptance import acceptance_gaps
+
+                gaps = acceptance_gaps(*game_settings)
+                if gaps:
+                    parser.error("Acceptance profile incomplete:\n  " + "\n  ".join(gaps))
+                print("Authored acceptance profile requirements present.")
+                return
             cdn = None
             if cdn_root is not None:
                 cdn = stack.enter_context(ResourceServer(("127.0.0.1", cdn_port), "localhost", [("/", cdn_root)]))

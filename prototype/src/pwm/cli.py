@@ -37,6 +37,9 @@ def serve(
         bool | None,
         typer.Option("--allow-registration/--no-allow-registration", help="Allow local account registration."),
     ] = None,
+    check_acceptance_profile: Annotated[
+        bool, typer.Option(help="Check authored acceptance data without opening listeners or the database.")
+    ] = False,
 ) -> None:
     """Start the local world. Use port 0 for automatic allocation. Pass extra world options after --."""
     try:
@@ -88,5 +91,6 @@ def serve(
         allow_registration=allow_registration,
         cdn_root=cdn_root,
         cdn_port=cdn_port,
+        **({"check_acceptance_profile": True} if check_acceptance_profile else {}),
         **({"settings": files.model, "scenario": resolve_scenario(files)} if config else {}),
     )

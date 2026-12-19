@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base
 from pwm.db.campaign import CampaignState
 from pwm.db.party import Member, Party
-from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl
+from pwm.db.query import change_one, create_index, create_table, execute, named, partial_index, run_ddl
 from pwm.db.schema import migration
 
 
@@ -40,7 +40,7 @@ class Loot(Base):
 _SCHEMA = (
     create_table(Instance),
     create_index(
-        Index("active_instance_by_party", Instance.party_id, unique=True, sqlite_where=Instance.status == "active")
+        partial_index("active_instance_by_party", Instance.party_id, unique=True, where=Instance.status == "active")
     ),
     create_table(Loot),
     create_index(Index("loot_by_instance", Loot.instance_id)),

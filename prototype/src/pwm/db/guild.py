@@ -3,7 +3,6 @@
 from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
-    Index,
     Text,
     UniqueConstraint,
     and_,
@@ -28,6 +27,7 @@ from pwm.db.query import (
     execute,
     insert_key,
     named,
+    partial_index,
     run_ddl,
     table_columns,
     table_exists,
@@ -132,15 +132,15 @@ _SCHEMA = (
     GUILD_SCHEMA,
     create_table(Membership),
     create_index(
-        Index(
+        partial_index(
             "local_guild_members_one_guild",
             Membership.character_id,
             unique=True,
-            sqlite_where=Membership.accepted == 1,
+            where=Membership.accepted == 1,
         )
     ),
     create_index(
-        Index("local_guild_invitations_by_character", Membership.character_id, sqlite_where=Membership.accepted == 0)
+        partial_index("local_guild_invitations_by_character", Membership.character_id, where=Membership.accepted == 0)
     ),
     create_table(Supplies),
     GUILD_STORAGE_SCHEMA,

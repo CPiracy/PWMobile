@@ -2,12 +2,22 @@
 
 from contextlib import contextmanager
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, insert, select, text, update
+from sqlalchemy import CheckConstraint, ForeignKey, insert, select, text, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db import resale
 from pwm.db.accounts import Base
-from pwm.db.query import add_column, change_one, create_index, create_table, execute, insert_key, run_ddl, table_columns
+from pwm.db.query import (
+    add_column,
+    change_one,
+    create_index,
+    create_table,
+    execute,
+    insert_key,
+    partial_index,
+    run_ddl,
+    table_columns,
+)
 from pwm.db.roles import Role
 from pwm.db.transaction import transaction
 
@@ -30,8 +40,8 @@ class MarketRecord(Base):
     closed: Mapped[int] = mapped_column(server_default="0")
 
 
-_ACTIVE_OWNER = Index(
-    "global_market_active_owner", MarketRecord.owner_id, unique=True, sqlite_where=MarketRecord.closed == 0
+_ACTIVE_OWNER = partial_index(
+    "global_market_active_owner", MarketRecord.owner_id, unique=True, where=MarketRecord.closed == 0
 )
 
 

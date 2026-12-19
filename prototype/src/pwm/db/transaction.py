@@ -22,14 +22,13 @@ def write_contention(error, *, include_locked=True):
 
 
 def has_transaction(database):
-    """Check whether storage has opened a transaction on this connection."""
+    """Check the active unit of work, including physical transaction state on SQLite."""
     if isinstance(database, Session):
         if not database.is_active or not database.in_transaction():
             return False
-        connection = database.connection()
-        if connection.dialect.name != "sqlite":
-            return connection.in_transaction()
-        database = connection.connection.driver_connection
+        if database.get_bind().dialect.name != "sqlite":
+            return True
+        database = database.connection().connection.driver_connection
     return database.in_transaction
 
 

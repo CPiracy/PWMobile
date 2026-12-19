@@ -23,7 +23,17 @@ from sqlalchemy.sql.functions import coalesce
 from pwm.db.accounts import Base
 from pwm.db.combat import SharedSpawn
 from pwm.db.party import Member, Party
-from pwm.db.query import add_column, change_one, create_index, create_table, execute, run_ddl, table_columns, upsert
+from pwm.db.query import (
+    add_column,
+    change_one,
+    create_index,
+    create_table,
+    execute,
+    partial_index,
+    run_ddl,
+    table_columns,
+    upsert,
+)
 from pwm.db.roles import Role, Stats
 
 
@@ -73,10 +83,10 @@ class Contribution(Base):
 
 
 GROUND_DROP_SCHEMA = create_table(Drop)
-_DEADLINES = create_index(Index("global_ground_deadlines", Drop.expires_at, sqlite_where=Drop.expires_at.is_not(None)))
-_PUBLIC = create_index(Index("global_ground_public", Drop.public_at, sqlite_where=Drop.public_at.is_not(None)))
+_DEADLINES = create_index(partial_index("global_ground_deadlines", Drop.expires_at, where=Drop.expires_at.is_not(None)))
+_PUBLIC = create_index(partial_index("global_ground_public", Drop.public_at, where=Drop.public_at.is_not(None)))
 _SOURCES = create_index(
-    Index("global_ground_source", Drop.source_guid, unique=True, sqlite_where=Drop.source_guid.is_not(None))
+    partial_index("global_ground_source", Drop.source_guid, unique=True, where=Drop.source_guid.is_not(None))
 )
 _CONTRIBUTION_SCHEMA = create_table(Contribution)
 

@@ -3,7 +3,7 @@
 import sqlite3
 
 from alembic.ddl.base import AddColumn, RenameTable
-from sqlalchemy import Column, MetaData, Table, column, func, select, table
+from sqlalchemy import Column, Index, MetaData, Table, column, func, select, table
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateIndex, CreateTable, DropTable
@@ -60,6 +60,21 @@ def add_column(database, field, *, legacy_default=None):
 def create_table(model):
     """Produce the same SQLite DDL for the world and isolated profile fixtures."""
     return str(CreateTable(model.__table__, if_not_exists=True).compile(dialect=_DIALECT))
+
+
+def partial_index(name, field, *, where, unique=False):
+    """Apply the same row filter to an index in both SQLAlchemy dialects.
+
+    Args:
+        name: Persistent index name.
+        field: Indexed model attribute.
+        where: SQLAlchemy predicate selecting rows to index.
+        unique: Enforce uniqueness only among selected rows.
+
+    Returns:
+        An index attached to the mapped table.
+    """
+    return Index(name, field, unique=unique, sqlite_where=where, postgresql_where=where)
 
 
 def create_index(index):

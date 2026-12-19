@@ -10,8 +10,6 @@ import java.net.Socket;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
-import java.util.Base64;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.SynchronousQueue;
@@ -27,7 +25,6 @@ final class CdnRelay implements AutoCloseable {
             0, 4, 30, TimeUnit.SECONDS, new SynchronousQueue<>());
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final String base;
-    private final String prefix;
     private final SSLSocketFactory tls;
 
     CdnRelay(URL origin, SSLSocketFactory tls) throws IOException {
@@ -37,16 +34,13 @@ final class CdnRelay implements AutoCloseable {
         }
         this.tls = tls;
         base = origin.toExternalForm().replaceFirst("/+$", "");
-        byte[] secret = new byte[24];
-        new SecureRandom().nextBytes(secret);
-        prefix = "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
         listener = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
         new Thread(this::accept, "cdn-loopback").start();
     }
 
-    /** Return the per-instance capability URL. Never log or persist it. */
+    /** Return the loopback origin while the listener owns its port. */
     String baseUrl() {
-        return "http://127.0.0.1:" + listener.getLocalPort() + prefix;
+        return "http://127.0.0.1:" + listener.getLocalPort();
     }
 
     private void accept() {
@@ -74,12 +68,12 @@ final class CdnRelay implements AutoCloseable {
             OutputStream out = client.getOutputStream();
             if (request.length != 3 || !request[2].matches("HTTP/1\\.[01]")) {
                 error(out, 400);
-            } else if (!request[1].startsWith(prefix + "/")) {
-                error(out, 404);
+            } else if (!request[1].startsWith("/")) {
+                error(out, 400);
             } else if (!"GET".equals(request[0]) && !"HEAD".equals(request[0])) {
                 error(out, 405);
             } else {
-                forward(request[0], request[1].substring(prefix.length()), lines, out);
+                forward(request[0], request[1], lines, out);
             }
         } catch (IOException disconnected) {
             return;

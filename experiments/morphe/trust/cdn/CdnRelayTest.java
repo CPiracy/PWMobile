@@ -12,6 +12,11 @@ final class CdnRelayTest {
     static void run(URL origin, SSLSocketFactory tls) throws Exception {
         try (CdnRelay relay = new CdnRelay(origin, tls)) {
             String base = relay.baseUrl();
+            URL local = new URL(base);
+            if (!"127.0.0.1".equals(local.getHost()) || local.getPort() <= 0
+                    || !base.equals("http://127.0.0.1:" + local.getPort())) {
+                throw new IOException("Expected a loopback URL with only a port");
+            }
             expect(base + "/check.txt?rev=1", "GET", null, 200, "cdn-ok\n", null);
             expect(base + "/check.txt", "HEAD", null, 200, "", null);
             expect(base + "/check.txt", "GET", "bytes=1-3", 206, "dn-", "bytes 1-3/7");
@@ -19,8 +24,6 @@ final class CdnRelayTest {
             expect(base + "/missing", "GET", null, 404, null, null);
             expect(base + "/check.txt", "POST", null, 405, null, null);
             expect(base + "/%2e%2e%2fcheck.txt", "GET", null, 400, null, null);
-            expect(base + "wrong/check.txt", "GET", null, 404, null, null);
-            expect(new URL(new URL(base), "/check.txt").toString(), "GET", null, 404, null, null);
         }
     }
 

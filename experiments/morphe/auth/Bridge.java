@@ -514,6 +514,32 @@ public final class Bridge {
     }
 
     /**
+     * Whether a game ticket was already obtained in this process.
+     *
+     * @return true after the first successful sign-in
+     */
+    public static boolean isAuthCompleted() {
+        return authCompleted;
+    }
+
+    /**
+     * Issues a fresh game ticket and delivers it immediately.
+     *
+     * <p>Used when Unity requests doLogin after the pre-login ticket aged
+     * out: tickets are one-use and short-lived, so the login request gets
+     * a new one instead of the stale pre-login ticket.
+     */
+    public static void reissue() {
+        worker.execute(() -> {
+            try {
+                require().finishLogin();
+            } catch (Exception e) {
+                Log.w(TAG, "Ticket reissue failed", e);
+            }
+        });
+    }
+
+    /**
      * Releases a held {@code onLogin} callback.
      *
      * <p>Called when Unity requests {@code doLogin} from its login form,

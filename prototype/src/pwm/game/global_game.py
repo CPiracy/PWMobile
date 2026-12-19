@@ -583,6 +583,7 @@ from pwm.protocol.global_wire import (
     xor_with_mask,
 )
 from pwm.protocol.messages import message_type
+from pwm.protocol.integrity import field_occurrences
 from pwm.protocol.roles import CreateRoleResult, created_role, game_ticket, role_request
 
 ENTER_SCENE = 10954
@@ -787,7 +788,7 @@ UPDATE_POSITION = 10049
 HEARTBEAT = 1
 HEARTBEAT_RESULT = 2
 HEARTBEAT_SECONDS = 5
-TICKET_SECONDS = 120
+TICKET_SECONDS = 120  # prunes unused tickets; redeem does not check age
 DEFAULT_VISUAL_MARKERS = (1, 1, 1)
 DEFAULT_HAIR_VISUAL = 77
 DEFAULT_FACE_VISUAL = 71
@@ -3497,6 +3498,11 @@ class GameHandler(BaseRequestHandler):
         if frame is None or frame[0] != LOGIN:
             return False
         ticket = game_ticket(frame[1])
+        record("game_login_debug", ticket_type=type(ticket).__name__,
+               ticket_len=len(ticket) if isinstance(ticket, bytes) else -1,
+               head=ticket[:8].hex() if isinstance(ticket, bytes) else "",
+               fields=[(n, w, len(v) if isinstance(v, bytes) else v)
+                       for n, w, v in field_occurrences(frame[1])])
         principal = self.server.redeem_ticket(ticket, self.request)
         if principal is None:
             self.reply(LOGIN_RESULT, command_type(LOGIN_RESULT)(f1=1))
@@ -15235,13 +15241,17 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.tickets_lock:
             entry = self.tickets.pop(ticket, None)
         if entry is None:
+            record("game_reject_reason", reason="no_entry",
+                   known=len(self.tickets))
             return None
         account, token, deadline = entry
         with account.lock:
-            if monotonic() >= deadline:
-                return None
+            # Lab policy: the ticket is one-use and lives with the session;
+            # its age is not checked because menu navigation time is
+            # unbounded (Unity may send CG_LOGIN minutes after onLogin).
             if self.world.sign_ins is not None:
                 if not self.world.sign_ins.admit(account, token):
+                    record("game_reject_reason", reason="admit")
                     return None
             elif not self.session_valid(account, token):
                 return None

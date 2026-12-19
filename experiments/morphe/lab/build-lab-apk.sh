@@ -44,25 +44,31 @@ work, name, dex, obb, mirror = sys.argv[1:6]
 # here fits 32 bits and zipalign/Android reject ZIP64.
 zipfile.ZIP64_LIMIT = (1 << 32) - 1
 with open(dex, 'rb') as f: dex_data = f.read()
-patch = zipfile.ZipFile(f'{obb}/patch.252.com.pwrd.pwm.obb')
-main = zipfile.ZipFile(f'{obb}/main.252.com.pwrd.pwm.obb')
 zi = zipfile.ZipFile(f'{work}/patched.apk')
 zo = zipfile.ZipFile(f'{work}/{name}.apk', 'w', zipfile.ZIP_DEFLATED)
-for i in zi.infolist(): zo.writestr(i, zi.read(i.filename))
+drop_guid = os.environ.get('DROP_OBB_GUID', '0') == '1'
+for i in zi.infolist():
+    if drop_guid and i.filename == 'assets/unity_obb_guid':
+        continue
+    zo.writestr(i, zi.read(i.filename))
 zo.writestr('classes9.dex', dex_data)
-seen = set()
-for i in patch.infolist():
-    if i.filename.startswith('assets/'):
-        zo.writestr(i, patch.read(i.filename)); seen.add(i.filename)
-# Android 14 denies OBB mounting: embed the common bundles the login UI needs.
-for i in main.infolist():
-    if i.filename.startswith('assets/ResData/common/') and i.filename not in seen:
-        zo.writestr(i, main.read(i.filename)); seen.add(i.filename)
-common = f'{mirror}/SubResPackage/ResData/sub_ResData/common/'
-for n in sorted(os.listdir(common)):
-    if n.startswith('depstexture_'):
-        with open(common + n, 'rb') as f: zo.writestr('assets/ResData/common/' + n, f.read())
-zo.close(); zi.close(); patch.close(); main.close()
+if os.environ.get('EMBED', '1') != '0':
+    patch = zipfile.ZipFile(f'{obb}/patch.252.com.pwrd.pwm.obb')
+    main = zipfile.ZipFile(f'{obb}/main.252.com.pwrd.pwm.obb')
+    seen = set()
+    for i in patch.infolist():
+        if i.filename.startswith('assets/'):
+            zo.writestr(i, patch.read(i.filename)); seen.add(i.filename)
+    for i in main.infolist():
+        if i.filename.startswith('assets/ResData/common/') and i.filename not in seen:
+            zo.writestr(i, main.read(i.filename)); seen.add(i.filename)
+    common = f'{mirror}/SubResPackage/ResData/sub_ResData/common/'
+    for n in sorted(os.listdir(common)):
+        if n.startswith('depstexture_'):
+            with open(common + n, 'rb') as f:
+                zo.writestr('assets/ResData/common/' + n, f.read())
+    patch.close(); main.close()
+zo.close(); zi.close()
 print(f"APK: {os.path.getsize(f'{work}/{name}.apk')/1e9:.2f} GB")
 EOF
 

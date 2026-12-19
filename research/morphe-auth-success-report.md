@@ -182,6 +182,22 @@ sequenceDiagram
 останавливает вход. CA не в APK и не в коде. `CountDownLatch tofuLatch`
 синхронизирует bootstrap и первый запрос (до 30 с).
 
+## 5a. Билет игрового входа: выдача, доставка, политика
+
+- Выдача при pre-login (+0.2 с); `onLogin` держится до `doLogin` из Unity
+  либо страховочных 30 с, чтобы формы были видны до обмена билета.
+- На GP-ветке `doLogin` вызывает `ServerChooseWindow`; на AG-ветке START
+  шлёт `CG_LOGIN` напрямую из токена, закэшированного при `onLogin`.
+  Поэтому для веток с `doLogin` добавлен `Bridge.reissue()` — свежий билет
+  в момент запроса входа (`triggerLogin` выбирает reissue/login).
+- Политика лаб-сервера: `redeem_ticket` не проверяет возраст билета
+  (навигация в меню не ограничена); билет одноразовый и живёт с сессией
+  (`sign_ins.admit`); `TICKET_SECONDS=120` — только pruning неиспользованных.
+  Симптом старой политики: `game_reject_reason: expired` → диалог
+  «Failed to connect to the server» при паузе в меню > 2 минут.
+- Билет передаётся в поле 7 `CG_LOGIN.token` (32 байта), поле 6 — account;
+  подтверждено временной диагностикой `game_login_debug`.
+
 ## 6. Артефакты
 
 - Исходники патча: `experiments/morphe/auth/{PwmAuthPatch.kt,SDKServiceOverride.java,PlatformHelperOverride.java,Bridge.java}`.

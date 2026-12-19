@@ -27,7 +27,11 @@ public final class SDKServiceOverride {
     public static void triggerLogin() {
         Bridge.ensureStarted();
         android.util.Log.i("PwmAuth", "triggerLogin called");
-        Bridge.login();
+        if (Bridge.isAuthCompleted()) {
+            Bridge.reissue();
+        } else {
+            Bridge.login();
+        }
         Bridge.releaseOnLogin();
     }
 

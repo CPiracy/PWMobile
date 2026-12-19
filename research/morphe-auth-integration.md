@@ -368,6 +368,67 @@ Userdata эмулятора **шифрован at rest** (Android 14): raw-ко�
   URL тел в RecordEvent не пишутся (только индексы/версии).
 - План: после входа оригинала в мир вынуть его `files/` (VersionData +
   докачанные бандлы) и `shared_prefs` (su) и воспроизвести состояние в лабе.
+- **Итог захвата**: оригинал вошёл в мир (гость, США-прокси), кэш 4.2 ГБ и
+  prefs вынуты (`work/stock-state/`, скрипт `work/pull-stock-state.sh`).
+  В кэше оригинала **нет** `launchscene.data`, и в его logcat **нет**
+  `Load Scene Bundle Error` — штатный клиент этот бандл не запрашивает.
+  Лаба (GP-база 85 МБ + встроенные ассеты OBB) запрашивает и падает SIGABRT
+  даже с кэшем и prefs оригинала. Отличие от успешных Windows-пилотов:
+  они собирались на **AppGallery-базе** со встроенными базовыми ресурсами.
+  Гипотеза: путь загрузки сцен зависит от базы пакета (split/OBB-режим GP
+  против embedded AG). Проверка: listener5 = Morphe-патч поверх AG-базы
+  (`EMBED=0`, ассеты не встраиваются), кэш = состояние оригинала.
+- Оригинал, захват logcat и прокси-релей выключены; прокси в госте снят.
+- **Гипотеза OBB (listener6)**: лаба падает на `launchscene.data` и на GP-,
+  и на AG-базе со встроенными ассетами; оригинальный GP-клиент с
+  примонтированными OBB входит в мир. Встраивание ассетов + исключение
+  `unity_obb_guid` не эквивалентно монтированию OBB: ветка разрешения путей
+  бандлов зависит от presence OBB. Сборка «только из Google Play-файлов»:
+  GP-base APK без встраивания (`EMBED=0`), OBB `main.252/patch.252` под
+  именем `local.pwrd.pwm` в `Android/obb/local.pwrd.pwm/`, grants
+  READ/WRITE_EXTERNAL_STORAGE (Unity проверяет флаг permission, хотя на
+  Android 14 свой obb-каталог читается и без них). Проверка: listener6.
+- Диагностика отказа игрового входа: временные `game_login_debug` /
+  `game_reject_reason` в `global_game.py`; отказ оказался маршрутизацией:
+  prefs оригинала `LastIP/LastPort/LastServerID` уводили клиента на
+  «последний сервер» издателя; после их удаления — `game_login_accepted`.
+
+## Жизненный цикл билета и политика сервера
+
+- Билет выдаётся при **pre-login** (+0.2 с от старта), `onLogin` держится до
+  `doLogin` из Unity либо страховочных 30 с. На GP-ветке `doLogin` вызывает
+  `ServerChooseWindow`; на AG-ветке START шлёт `CG_LOGIN` **напрямую** из
+  токена, закэшированного при `onLogin`, без `doLogin` — поэтому
+  перевыпуск по `doLogin` там не срабатывает.
+- Симптом: пользователь проводит в меню > `TICKET_SECONDS` →
+  `game_reject_reason: expired` → диалог «Failed to connect to the server».
+- **Политика лаб-сервера (исправление)**: `redeem_ticket` не проверяет
+  возраст билета; билет одноразовый (pop из store) и живёт вместе с сессией
+  (`sign_ins.admit`). `TICKET_SECONDS = 120` остаётся только для pruning
+  неиспользованных билетов при выдаче. Защита от replay — одноразовость и
+  проверка сессии, а не возраст.
+- Для веток с `doLogin` добавлен `Bridge.reissue()` (свежий билет в момент
+  запроса входа) + `SDKServiceOverride.triggerLogin` выбирает
+  reissue/login по `isAuthCompleted()`.
+- Временная диагностика `game_login_debug` (поля пакета, длина билета)
+  подтвердила: билет 32 байта в поле 7 `CG_LOGIN.token`, поле 6 = account.
+
+## OBB / guid и состояние SDK (находки listener5–7)
+
+- В GP-базе два guid-файла: `assets/bin/Data/unity_app_guid` и
+  `assets/unity_obb_guid`; в AppGallery single-APK **только**
+  `unity_app_guid`. Наличие `unity_obb_guid` переключает Unity в OBB-режим
+  разрешения путей бандлов. Embedded-сборка без удаления этого файла идёт
+  по OBB-ветке и требует `scene/single/launchscene.data`, которого нет ни в
+  одном пакете → SIGABRT. Флаг сборки `DROP_OBB_GUID=1` убирает файл.
+- listener6 (GP + OBB в `Android/obb/local.pwrd.pwm/` + grants) тоже падает
+  на launchscene → одного OBB недостаточно; отличие оригинала — живое
+  состояние WPSDK (конфиг/сессия). Внутренние `files/` и `databases/`
+  оригинала скопированы в лабу (`work/stock-internal/`) — проверка listener7.
+- Анонсы: издательский файл сохранён (`work/notice-publisher.txt.bak`);
+  при 200 окно блокирует тапы, при 404 — мелькает и скрывается (используется
+  в прогонах). Полный ряд кнопок домашнего экрана появляется на AG-базе
+  с воспроизведённым состоянием оригинала.
 
 ## Следующие шаги
 

@@ -4,6 +4,9 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
+import app.morphe.patcher.patch.ApkFileType
+import app.morphe.patcher.patch.AppTarget
+import app.morphe.patcher.patch.Compatibility
 import com.android.tools.smali.dexlib2.AccessFlags
 import org.w3c.dom.Element
 
@@ -36,10 +39,18 @@ private val pushAndRecord = listOf(
     "com.google.android.gms.measurement.AppMeasurementService",
 )
 
+private val pwmCompatibility = Compatibility(
+    name = "Perfect World",
+    packageName = "com.pwrd.pwm",
+    apkFileType = ApkFileType.APK,
+    targets = listOf(AppTarget(version = "1.799.0")),
+)
+
 private val disableTelemetryComponents = resourcePatch(
     name = "Disable telemetry/ads/push components (manifest)",
     description = "Disables SDK init providers, push service, login-record receiver and AppMeasurement components.",
 ) {
+    compatibleWith(pwmCompatibility)
     execute {
         document("AndroidManifest.xml").use { document ->
             val application = document.getElementsByTagName("application").item(0) as? Element
@@ -72,6 +83,7 @@ val disableWpsdkTelemetryInit = bytecodePatch(
         "components. Complements the auth bridge and Google-analytics manifest opt-out; game RecordEvent telemetry " +
         "is separate.",
 ) {
+    compatibleWith(pwmCompatibility)
     dependsOn(disableTelemetryComponents)
 
     execute {

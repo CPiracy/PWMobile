@@ -25,6 +25,11 @@ git clone --quiet --no-local "${MORPHE_TEMPLATE:-https://github.com/MorpheApp/mo
     mv "$patches/example" "$work/example"
     mkdir "$patches/lab"
     cp "$src/LabIdentity.kt" "$src/OpenDialogs.kt" "${AUTH_PATCH:-$src/auth/PwmAuthPatch.kt}" "$patches/lab/"
+    # Optional extra patch sources (space-separated paths), e.g. isolation patches.
+    if [[ -n ${EXTRA_PATCHES:-} ]]; then
+        # shellcheck disable=SC2086
+        cp $EXTRA_PATCHES "$patches/lab/"
+    fi
     if [[ -n ${GRADLE_BIN:-} ]]; then
         "$GRADLE_BIN" --offline clean buildAndroid --no-build-cache
     else

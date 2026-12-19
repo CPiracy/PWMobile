@@ -1,6 +1,9 @@
 package app.template.patches.lab
 
 import app.morphe.patcher.patch.resourcePatch
+import app.morphe.patcher.patch.ApkFileType
+import app.morphe.patcher.patch.AppTarget
+import app.morphe.patcher.patch.Compatibility
 import org.w3c.dom.Element
 
 // Manifest opt-out flags that turn off Firebase / Google Analytics collection
@@ -46,6 +49,14 @@ val disableGoogleAnalytics = resourcePatch(
         "Google ad-id, Facebook ad-id/auto-events; disables declared analytics/ads components. " +
         "WPSDK/game telemetry is NOT covered here and is isolated separately.",
 ) {
+    compatibleWith(
+        Compatibility(
+            name = "Perfect World",
+            packageName = "com.pwrd.pwm",
+            apkFileType = ApkFileType.APK,
+            targets = listOf(AppTarget(version = "1.799.0")),
+        )
+    )
     execute {
         document("AndroidManifest.xml").use { document ->
             val application = document.getElementsByTagName("application").item(0) as? Element

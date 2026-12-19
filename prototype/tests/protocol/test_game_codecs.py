@@ -23,13 +23,13 @@ def test_application_uses_model_codecs_for_packet_fields(package):
     for source in sources:
         tree = ast.parse(source.read_bytes(), filename=str(source))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                if node.module and node.module.split(".")[-1] == "global_wire":
-                    found.extend(
-                        (source.name, node.lineno, alias.name) for alias in node.names if alias.name in helpers | {"*"}
-                    )
-                elif any(alias.name == "global_wire" for alias in node.names):
-                    found.append((source.name, node.lineno, "global_wire"))
-            elif isinstance(node, ast.Import) and any(alias.name.endswith(".global_wire") for alias in node.names):
-                found.append((source.name, node.lineno, "global_wire"))
+            if not isinstance(node, (ast.ImportFrom, ast.Import)):
+                continue
+            module = (node.module or "").split(".")[-1] if isinstance(node, ast.ImportFrom) else ""
+            for alias in node.names:
+                name = alias.name.split(".")[-1]
+                if module == "fixture_fields" or name in {"global_wire", "fixture_fields"}:
+                    found.append((source.name, node.lineno, alias.name))
+                elif module == "global_wire" and name in helpers | {"*"}:
+                    found.append((source.name, node.lineno, alias.name))
     assert found == []

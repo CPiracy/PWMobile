@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db import resale
 from pwm.db.accounts import Base
-from pwm.db.query import add_column, change_one, create_index, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_index, create_table, execute, insert_key, run_ddl, table_columns
 from pwm.db.roles import Role
 from pwm.db.transaction import transaction
 
@@ -143,7 +143,7 @@ def market_quota(database, owner_id, initial):
 def open_market(database, owner_id, name, quota, maximum):
     """Record the new opening and return its public identity."""
     query = insert(MarketRecord).values(owner_id=owner_id, name=name, quota=quota, quota_max=maximum)
-    return change_one(database, query, "Could not open market").lastrowid
+    return insert_key(database, query, "Could not open market")
 
 
 def close_market(database, market_id):
@@ -174,7 +174,7 @@ def list_stack(database, market_id, source_guid, item_id, quantity, unit_price, 
         quota=quota,
         listed_at=now,
     )
-    return change_one(database, query, "Could not reserve market lot").lastrowid
+    return insert_key(database, query, "Could not reserve market lot")
 
 
 def withdraw_lot(database, lot_id):
@@ -195,7 +195,7 @@ def record_sale(database, lot, buyer_id, total, proceeds, now, due):
     query = insert(DealRecord).values(
         lot_id=lot.id, buyer_id=buyer_id, total=total, proceeds=proceeds, bought_at=now, approval_due=due
     )
-    return change_one(database, query, "Could not record market deal").lastrowid
+    return insert_key(database, query, "Could not record market deal")
 
 
 def load_deals(database, market_id):

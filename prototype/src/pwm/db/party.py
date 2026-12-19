@@ -13,6 +13,7 @@ from pwm.db.query import (
     create_table,
     drop_table,
     execute,
+    insert_key,
     named,
     run_ddl,
     table_columns,
@@ -167,7 +168,7 @@ def member_ids(database, party_id):
 def create(database, leader_id, destination):
     """Return a new party ID before recording membership in the same transaction."""
     statement = insert(Party).values(leader_id=leader_id, match_destination=destination)
-    return change_one(database, statement, "Could not create party").lastrowid
+    return insert_key(database, statement, "Could not create party")
 
 
 def exists(database, party_id):

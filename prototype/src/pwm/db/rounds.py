@@ -6,7 +6,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
 from pwm.db.errors import IntegrityError
-from pwm.db.query import add_column, change_one, create_index, create_table, execute, named, run_ddl, table_columns
+from pwm.db.query import (
+    add_column,
+    change_one,
+    create_index,
+    create_table,
+    execute,
+    insert_key,
+    named,
+    run_ddl,
+    table_columns,
+)
 from pwm.db.roles import Role
 from pwm.db.schema import migration
 
@@ -204,7 +214,7 @@ def create_team(database, first, second, deadline, goals):
         ball_holder_id=first[0],
         ball_goals=goals,
     )
-    key = change_one(database, statement, "Could not save team round").lastrowid
+    key = insert_key(database, statement, "Could not save team round")
     members = [
         dict(round_id=key, character_id=role, side=side)
         for side, team in enumerate((first, second), 1)
@@ -389,7 +399,7 @@ def save_receipt(database, season_id, character_id, item):
 def invite(database, first_id, second_id, **settings):
     """Persist all rules at invitation time."""
     statement = insert(Round).values(first_id=first_id, second_id=second_id, **settings)
-    return change_one(database, statement, "Could not save round invitation").lastrowid
+    return insert_key(database, statement, "Could not save round invitation")
 
 
 def schedule(database, round_id, deadline, starts_at):

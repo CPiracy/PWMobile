@@ -26,6 +26,7 @@ from pwm.db.query import (
     create_index,
     create_table,
     execute,
+    insert_key,
     named,
     run_ddl,
     table_columns,
@@ -253,9 +254,9 @@ def invitations(database, character_id):
 
 def enroll_leader(database, name, leader, membership_id, accepted_at):
     """Record the new guild and its founding member together."""
-    result = change_one(database, insert(Guild).values(name=name, leader_id=leader), "Could not create guild")
+    guild_id = insert_key(database, insert(Guild).values(name=name, leader_id=leader), "Could not create guild")
     statement = insert(Membership).values(
-        guild_id=result.lastrowid,
+        guild_id=guild_id,
         character_id=leader,
         accepted=1,
         can_invite=1,

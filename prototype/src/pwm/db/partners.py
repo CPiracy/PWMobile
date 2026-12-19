@@ -4,7 +4,7 @@ from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, case, delete, in
 from sqlalchemy.orm import Mapped, aliased, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import add_column, change_one, create_table, execute, named, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, insert_key, named, run_ddl, table_columns
 from pwm.db.roles import Role
 from pwm.db.schema import migration
 
@@ -279,7 +279,7 @@ def reserve(database, now, partnership_id, guest_id, starts_at, ends_at):
     statement = insert(Appointment).values(
         partnership_id=partnership_id, guest_id=guest_id, starts_at=starts_at, ends_at=ends_at
     )
-    return change_one(database, statement, "Could not reserve partnership appointment").lastrowid
+    return insert_key(database, statement, "Could not reserve partnership appointment")
 
 
 def cancel(database, appointment_id):

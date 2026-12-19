@@ -129,7 +129,7 @@ def change_one(database, statement, error):
         error: Operation-specific explanation for a failed write.
 
     Returns:
-        Write result including the generated row ID for inserts.
+        Write result containing the affected row count.
 
     Raises:
         sqlite3.IntegrityError: The number of affected rows differs from one.
@@ -138,6 +138,25 @@ def change_one(database, statement, error):
     if result.rowcount != 1:
         raise sqlite3.IntegrityError(error)
     return result
+
+
+def insert_key(database, statement, error):
+    """Return the primary key of one required insert.
+
+    Args:
+        database: Current write session or offline SQLite connection.
+        statement: Insert into a table with a single integer primary key.
+        error: Operation-specific explanation if the insert was skipped.
+
+    Returns:
+        The generated or explicitly supplied primary key.
+    Raises:
+        sqlite3.IntegrityError: The insert did not affect exactly one row.
+    """
+    result = change_one(database, statement, error)
+    if isinstance(result, sqlite3.Cursor):
+        return result.lastrowid
+    return result.inserted_primary_key[0]
 
 
 def execute_many(database, statement, parameters):

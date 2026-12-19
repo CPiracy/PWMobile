@@ -17,7 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.errors import IntegrityError
-from pwm.db.query import change_one, create_table, execute, execute_many, run_ddl, table_exists, table_names
+from pwm.db.query import change_one, create_table, execute, execute_many, insert_key, run_ddl, table_exists, table_names
 from pwm.db.roles import Role
 
 KITBAG_SLOTS = 40
@@ -233,7 +233,7 @@ def insert_stack(database, role_id, slot, item_id, bound, quantity, *, guid=None
     query = insert(pack).values(
         guid=guid, character_id=role_id, slot=slot, item_id=item_id, bound=bound, quantity=quantity
     )
-    return change_one(database, query, "Could not insert the owned stack").lastrowid
+    return insert_key(database, query, "Could not insert the owned stack")
 
 
 def load_cooldowns(database, role_id, now_ms):

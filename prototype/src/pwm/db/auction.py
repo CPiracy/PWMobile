@@ -5,7 +5,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
 from pwm.db.errors import IntegrityError
-from pwm.db.query import add_column, change_one, create_table, execute, execute_many, named, run_ddl, table_columns
+from pwm.db.query import (
+    add_column,
+    change_one,
+    create_table,
+    execute,
+    execute_many,
+    insert_key,
+    named,
+    run_ddl,
+    table_columns,
+)
 from pwm.db.roles import Role
 
 DEFAULT_COMMISSION_BPS = 1000
@@ -157,7 +167,7 @@ def initialize_bids(database):
 def create_lot(database, owner_id, expires_at, guild_id, opens_at):
     """Reserve one ledger entry before charging its owner."""
     query = insert(BidLot).values(owner_id=owner_id, expires_at=expires_at, guild_id=guild_id, opens_at=opens_at)
-    return change_one(database, query, "Could not save auction bid lot").lastrowid
+    return insert_key(database, query, "Could not save auction bid lot")
 
 
 def save_roster(database, lot_id, roster):

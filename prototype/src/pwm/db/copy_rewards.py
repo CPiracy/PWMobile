@@ -4,7 +4,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, insert, se
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import create_table, execute, insert_key
 from pwm.db.roles import Role
 
 
@@ -47,4 +47,4 @@ def record(database, scene, role_id, reward):
         item_id=reward["item_id"],
         quantity=reward["quantity"],
     )
-    return change_one(database, statement, "Could not save group-copy reward receipt").lastrowid
+    return insert_key(database, statement, "Could not save group-copy reward receipt")

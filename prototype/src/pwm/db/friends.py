@@ -17,7 +17,16 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import add_column, change_one, create_index, create_table, execute, named, run_ddl, table_columns
+from pwm.db.query import (
+    add_column,
+    create_index,
+    create_table,
+    execute,
+    insert_key,
+    named,
+    run_ddl,
+    table_columns,
+)
 from pwm.db.roles import Role, Stats
 from pwm.db.schema import migration
 
@@ -229,7 +238,7 @@ def save_message(database, sender_id, recipient_id, request_id, text, audio):
     statement = insert(FriendMessage).values(
         sender_id=sender_id, recipient_id=recipient_id, request_id=request_id, text=text, audio=audio
     )
-    return change_one(database, statement, "Could not save friend message").lastrowid
+    return insert_key(database, statement, "Could not save friend message")
 
 
 def _pair(first, second):

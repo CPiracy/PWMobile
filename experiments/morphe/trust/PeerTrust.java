@@ -54,6 +54,15 @@ public final class PeerTrust implements X509TrustManager {
 
     /** Verify the rejected loopback chain against the separately issued public lesson certificate. */
     public X509Certificate verifiedRoot(SSLHandshakeException failure, InputStream reference) throws Exception {
+        X509Certificate root = loopbackCandidate(failure);
+        if (!root.equals(CertificateFactory.getInstance("X.509").generateCertificate(reference))) {
+            throw new SSLPeerUnverifiedException("Unexpected lab root fingerprint");
+        }
+        return root;
+    }
+
+    /** Validate a proposed loopback root without granting trust or sending HTTP data. */
+    X509Certificate loopbackCandidate(SSLHandshakeException failure) throws Exception {
         if (chain == null || chain.length < 2) throw failure;
         X509Certificate root = chain[chain.length - 1];
         root.checkValidity();
@@ -61,9 +70,6 @@ public final class PeerTrust implements X509TrustManager {
         root.verify(root.getPublicKey());
         if (root.getBasicConstraints() < 0 || !root.getSubjectX500Principal().equals(root.getIssuerX500Principal())) {
             throw failure;
-        }
-        if (!root.equals(CertificateFactory.getInstance("X.509").generateCertificate(reference))) {
-            throw new SSLPeerUnverifiedException("Unexpected lab root fingerprint");
         }
         new PeerTrust(root).checkServerTrusted(chain, authType);
         var names = chain[0].getSubjectAlternativeNames();

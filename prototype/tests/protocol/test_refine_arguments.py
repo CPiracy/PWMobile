@@ -1,9 +1,10 @@
 """Exercise distinct signed and unsigned sentinels in refinement orders."""
 
+from protocol.fixture_fields import integer
+
 from pwm.game.global_inventory import BACKPACK
 from pwm.game.lab_refinement import REFINE_EQUIPMENT, RefineRequest, refine_request
 from pwm.protocol.catalog import command_type
-from pwm.protocol.global_wire import integer
 
 
 def test_empty_blessing_and_no_npc_have_different_signed_types():

@@ -5,11 +5,11 @@ from contextlib import closing
 from functools import partial
 
 import test_global_artifacts as fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_artifacts import ARTIFACT_PACK, ARTIFACT_SYNC_DATA, EQUIP_ARTIFACT, UPGRADE_ARTIFACT_SYNC
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import BACKPACK, USE_ITEM
-from pwm.protocol.global_wire import integer, scalar_fields
 
 MATERIAL, OCCUPIED_MATERIAL = 871411, 871412
 PROFILE = fixture.PROFILE | {

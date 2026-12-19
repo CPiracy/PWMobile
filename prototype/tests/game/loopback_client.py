@@ -6,7 +6,9 @@ import unittest
 import zlib
 from contextlib import contextmanager
 
-from pwm.protocol.global_wire import HEADER, scalar_fields, transform, varint, xor_with_mask
+from protocol.fixture_fields import scalar_fields, varint
+
+from pwm.protocol.global_wire import HEADER, transform, xor_with_mask
 
 SPAWN = (206.42, 323.463, 201.0)
 SERVER_MASK = b"separate-server-packet-mask-for-tests"

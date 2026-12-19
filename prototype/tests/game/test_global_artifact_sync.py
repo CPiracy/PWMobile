@@ -7,11 +7,11 @@ from functools import partial
 
 import test_global_artifacts as equipment
 import test_global_practice as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
 
 UNOWNED = 871303
 PROFILE = equipment.PROFILE | {

@@ -1,8 +1,8 @@
 import pytest
+from protocol.fixture_fields import blob, integer, real
 
 from pwm.game import global_homestead as home
 from pwm.protocol.catalog import command_type
-from pwm.protocol.global_wire import blob, integer, real
 
 
 @pytest.mark.parametrize("extra", [b"", integer(1, 4), integer(8, 2), integer(3, 2)])

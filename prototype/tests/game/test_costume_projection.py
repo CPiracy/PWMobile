@@ -4,6 +4,7 @@ import unittest
 from functools import partial
 
 import test_global_game as fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_costumes import (
     BLACK_COLOR,
@@ -20,7 +21,6 @@ from pwm.game.global_costumes import (
     EQUIP_COSTUME,
 )
 from pwm.game.global_game import GlobalGameServer
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class CostumeProjectionTest(unittest.TestCase):

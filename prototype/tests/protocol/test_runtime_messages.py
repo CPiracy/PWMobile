@@ -3,9 +3,10 @@
 import pytest
 from protocol.coverage_report import load_schemas
 from protocol.examples import PACKETS, example_body
+from protocol.fixture_fields import integer
 
 from pwm.game import global_inventory as bag
-from pwm.protocol.global_wire import integer
+from pwm.protocol import global_wire
 from pwm.protocol.messages import DESCRIPTORS, message_type
 
 
@@ -46,3 +47,9 @@ def test_auto_sale_switch_rejects_non_boolean_values(value):
 
     payload = integer(1, 0) + integer(2, value)
     assert global_auto_sell.update(None, 1, global_auto_sell.SELECT, payload) is None
+
+
+def test_server_transport_does_not_export_fixture_codecs():
+    """Keep independent wire fixtures out of the shipped transport."""
+    helpers = {"varint", "read_varint", "scalar_fields", "integer", "blob", "real"}
+    assert helpers.isdisjoint(vars(global_wire))

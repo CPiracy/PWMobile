@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from protocol.examples import PROFILES, example_body, fingerprint
+from protocol.fixture_fields import integer
 from protocol.inbound_cases import INBOUND_CASES, expected_requests, validate_requests, variation
 from protocol.observe_global import Layouts, only_field_order_changed
 from protocol.outbound_cases import OUTBOUND_CASES
@@ -23,7 +24,6 @@ from pwm.game import global_shop as shop
 from pwm.game import global_star_shift as stars
 from pwm.game import global_token_shop as tokens
 from pwm.protocol.catalog import COMMANDS, command_type, request
-from pwm.protocol.global_wire import integer
 
 MODELS = {int(key): command_type(int(key))(**fields) for group in PROFILES.values() for key, fields in group.items()}
 

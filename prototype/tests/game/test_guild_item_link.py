@@ -6,9 +6,9 @@ from functools import partial
 
 import test_authored_meridians
 import test_global_game as fixture
+from protocol.fixture_fields import blob, integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
-from pwm.protocol.global_wire import blob, integer, scalar_fields
 
 
 class GuildItemLinkTest(unittest.TestCase):

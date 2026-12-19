@@ -15,7 +15,7 @@ from protocol.examples import example_body
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import add_items, item_message, load_bag
 from pwm.game.navigation import PoleGrid
-from pwm.protocol.global_wire import integer, scalar_fields
+from protocol.fixture_fields import integer, scalar_fields
 from zone_route_matrix import LAYERS, REPLAY_ROUTES, abyssal_examples
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))

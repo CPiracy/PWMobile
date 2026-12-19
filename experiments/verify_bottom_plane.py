@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pwm.game.global_game import Scene
 from pwm.game.navigation import PoleGrid
-from pwm.protocol.global_wire import integer, scalar_fields
+from protocol.fixture_fields import integer, scalar_fields
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))
 import test_global_game as fixture

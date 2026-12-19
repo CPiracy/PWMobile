@@ -15,7 +15,7 @@ from pwm.game.global_game import load_scene
 from pwm.game.global_inventory import BACKPACK, BAG_SCHEMA, add_items, load_bag
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_shop import BUYBACK_SCHEMA, SILVER_COIN, WALLET_SCHEMA, parse_shop, wallet_balance
-from pwm.protocol.global_wire import scalar_fields
+from protocol.fixture_fields import scalar_fields
 
 
 def _farm(scene, combat, manifest, bag, vendor, item):

@@ -11,11 +11,11 @@ from unittest.mock import patch
 import test_global_game as fixture
 import test_global_practice as practice
 from audit_loot import report
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_exchange import create_exchange_schema, parse_exchange
 from pwm.game.global_inventory import BagItem, BagProfile, load_bag
 from pwm.game.global_shop import BOUNTY_ORDERS, HONOR_COIN
-from pwm.protocol.global_wire import integer, scalar_fields
 
 MISSION = dict(
     fixture.LAB_QUEST,

@@ -10,13 +10,13 @@ from unittest.mock import patch
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+from protocol.fixture_fields import blob, integer, scalar_fields
 
 from pwm.game.global_game import COPY_SCENE_PROGRESS, GlobalGameServer, Scene, SceneNpc, load_scene
 from pwm.game.global_jump import departure_supported
 from pwm.game.global_missions import MissionArea
 from pwm.game.global_phoenix import DESTINATION, SOURCE
 from pwm.game.navigation import PoleGrid
-from pwm.protocol.global_wire import blob, integer, scalar_fields
 
 
 class SceneMissionPortalTest(unittest.TestCase):

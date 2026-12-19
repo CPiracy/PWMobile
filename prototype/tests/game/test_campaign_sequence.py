@@ -3,10 +3,10 @@
 import unittest
 
 import test_global_game as fixture
+from protocol.fixture_fields import integer
 
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import ACCEPTED, COMPLETED, parse_missions
-from pwm.protocol.global_wire import integer
 
 
 class CampaignSequenceTest(unittest.TestCase):

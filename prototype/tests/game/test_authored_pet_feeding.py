@@ -7,10 +7,10 @@ from contextlib import closing
 from functools import partial
 
 import test_global_game as game_tests
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, load_scene
 from pwm.game.global_inventory import load_bag
-from pwm.protocol.global_wire import integer, scalar_fields
 
 SCENE = 739230
 FOOD = 739231

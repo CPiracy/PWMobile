@@ -2,9 +2,10 @@
 
 import pytest
 from protocol.examples import example_body
+from protocol.fixture_fields import blob, integer
 
 from pwm.protocol.catalog import command_type
-from pwm.protocol.global_wire import blob, creation_result, integer
+from pwm.protocol.global_wire import creation_result
 from pwm.protocol.roles import created_role, game_ticket, role_request
 
 

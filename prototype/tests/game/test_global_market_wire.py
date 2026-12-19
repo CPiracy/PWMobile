@@ -1,6 +1,7 @@
 import unittest
 
 from protocol.examples import example_body
+from protocol.fixture_fields import blob, integer, scalar_fields
 
 from pwm.game.global_market import Lot, Market, MarketProfile
 from pwm.protocol.global_market_wire import (
@@ -16,7 +17,6 @@ from pwm.protocol.global_market_wire import (
     own_market_message,
     public_market_message,
 )
-from pwm.protocol.global_wire import blob, integer, scalar_fields
 
 
 class MarketWireTest(unittest.TestCase):

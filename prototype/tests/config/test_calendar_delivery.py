@@ -4,11 +4,11 @@ from contextlib import closing
 
 import test_global_game as fixture
 import test_global_practice as practice
+from protocol.fixture_fields import integer
 
 from pwm.config.documents import ConfigFiles
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_mail import MAIL_UPDATE
-from pwm.protocol.global_wire import integer
 
 
 def test_calendar_rewards(tmp_path):

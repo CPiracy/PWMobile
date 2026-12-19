@@ -9,7 +9,7 @@ import sqlite3
 import struct
 
 from pwm.game.global_game import GlobalGameServer, load_scene, record, valid_position
-from pwm.protocol.global_wire import integer, real
+from protocol.fixture_fields import integer, real
 from pwm.runtime import start_world as run_world
 
 

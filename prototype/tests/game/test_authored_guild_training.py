@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import test_global_game as game_tests
 from protocol.examples import example_body
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game import local_guild
 from pwm.game.global_combat import SHOW_DAMAGE, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL
@@ -16,7 +17,6 @@ from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_guild_training import parse_training
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, BagItem, BagProfile
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
 
 SCENE = Scene(739090, (5.0, 9.0, 14.0))
 INDEX = 4

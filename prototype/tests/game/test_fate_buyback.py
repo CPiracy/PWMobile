@@ -6,11 +6,11 @@ from functools import partial
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_shop import BUYBACK_CAPACITY
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class FateBuybackTest(unittest.TestCase):

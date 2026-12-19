@@ -7,11 +7,11 @@ from functools import partial
 
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game import global_battle_standings, local_guild
 from pwm.game.global_game import GlobalGameServer, PracticeArmy, PracticeBattle, Scene, SceneNpc
 from pwm.game.local_round import configure_seasons
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class PracticeGuildAdmissionTest(unittest.TestCase):

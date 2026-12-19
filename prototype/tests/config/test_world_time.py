@@ -5,6 +5,7 @@ from functools import partial
 
 import pytest
 import test_global_game as fixture
+from protocol.fixture_fields import integer
 from typer.testing import CliRunner
 
 from pwm import cli
@@ -14,7 +15,6 @@ from pwm.game import lab_test_recharges
 from pwm.game.global_common_limit_shop import monday_utc_start
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_starplate import week_started_at
-from pwm.protocol.global_wire import integer
 
 
 @pytest.mark.parametrize("channel", ["private_energy", "world_energy"])

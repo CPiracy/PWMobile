@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from protocol.examples import example_body
+from protocol.fixture_fields import integer
 
 from pwm.db.accounts import Accounts
 from pwm.db.transaction import transaction
@@ -23,7 +24,7 @@ from pwm.game.global_depot import (
 )
 from pwm.game.global_game import GameHandler
 from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
-from pwm.protocol.global_wire import integer, transform
+from pwm.protocol.global_wire import transform
 
 
 class QuickDepotTest(unittest.TestCase):

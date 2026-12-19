@@ -7,13 +7,13 @@ from functools import partial
 import pytest
 import test_global_game as fixture
 import test_global_practice as practice
+from protocol.fixture_fields import integer, scalar_fields
 from pydantic import ValidationError
 
 from pwm.config.models import Game
 from pwm.game import global_ground_items, local_party
 from pwm.game.global_game import DELETE_OBJECT, GlobalGameServer
 from pwm.game.global_inventory import load_bag
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 @pytest.fixture

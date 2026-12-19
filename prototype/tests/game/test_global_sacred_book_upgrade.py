@@ -6,11 +6,11 @@ from dataclasses import replace
 from functools import partial
 
 import test_global_game as fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
 
 FIRST, SECOND = 872002, 872001
 FIRST_ITEM, SECOND_ITEM, MATERIAL = 872101, 872102, 872201

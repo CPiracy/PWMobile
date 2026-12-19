@@ -1,8 +1,9 @@
 """Preserve slot sentinels and the ordering of paired charm materials."""
 
+from protocol.fixture_fields import integer
+
 from pwm.game import global_fate_charms as charms
 from pwm.protocol.catalog import command_type
-from pwm.protocol.global_wire import integer
 
 
 def test_charm_auto_slot_uses_signed_minus_one():

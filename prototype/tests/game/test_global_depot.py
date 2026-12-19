@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from protocol.fixture_fields import blob, integer
+
 from pwm.game.global_depot import (
     DEPOT_SCHEMA,
     DepotProfile,
@@ -12,7 +14,6 @@ from pwm.game.global_depot import (
     move_depot,
 )
 from pwm.game.global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, Stack, add_items, load_bag
-from pwm.protocol.global_wire import blob, integer
 
 
 class GlobalDepotTest(unittest.TestCase):

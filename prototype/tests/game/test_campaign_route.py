@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, WAIT_ENTER_COPY_SCENE
 from pwm.game.navigation import PoleGrid
-from pwm.protocol.global_wire import integer, scalar_fields
 
 JUMP_LOWER = (2.25, 2.5, 0.25)
 JUMP_UPPER = (0.25, 6.0, 0.25)

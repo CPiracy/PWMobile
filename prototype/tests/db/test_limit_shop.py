@@ -3,6 +3,7 @@
 import sqlite3
 
 import pytest
+from protocol.fixture_fields import integer
 
 from pwm.config.models import Settings
 from pwm.db.accounts import Accounts
@@ -13,7 +14,6 @@ from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, load_bag
 from pwm.game.global_mail import inbox, initialize_mail
 from pwm.game.global_shop import BOUND_INGOTS, initialize_wallet, wallet_balance
 from pwm.game.global_world_time import calendar
-from pwm.protocol.global_wire import integer
 
 
 def test_replay_mail_after_failed_quota_and_day_change(tmp_path):

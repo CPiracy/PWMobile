@@ -7,12 +7,12 @@ from functools import partial
 import test_authored_meridians as meridians
 import test_global_game as fixture
 from protocol.examples import example_body
+from protocol.fixture_fields import blob, integer
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_shop import save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import blob, integer
 
 BAG = {
     "slots": 4,

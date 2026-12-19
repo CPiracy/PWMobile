@@ -5,11 +5,11 @@ from contextlib import closing
 
 import pytest
 import test_global_game as fixture
+from protocol.fixture_fields import integer
 
 from pwm.config.documents import ConfigFiles
 from pwm.game.global_game import GlobalGameServer, Scene
 from pwm.game.global_mail import MAIL_UPDATE
-from pwm.protocol.global_wire import integer
 
 
 @pytest.mark.parametrize("policy", ["mail", "bag_or_mail"])

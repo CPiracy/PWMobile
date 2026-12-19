@@ -19,7 +19,7 @@ from pwm.game.global_inventory import (
     parse_bag,
     positive_item_integer,
 )
-from pwm.protocol.global_wire import scalar_fields
+from protocol.fixture_fields import scalar_fields
 
 
 def audit_catalog(stream, database, selected=None):

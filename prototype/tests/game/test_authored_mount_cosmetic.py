@@ -10,6 +10,8 @@ from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+from protocol.fixture_fields import integer, scalar_fields
+
 from pwm.api.local_world import LocalWorldServer
 from pwm.game.global_game import GameHandler, GlobalGameServer, Scene
 from pwm.game.global_inventory import UPDATE_ITEM, parse_bag
@@ -24,7 +26,6 @@ from pwm.game.global_mount_skins import (
     mount_collected,
     mount_data,
 )
-from pwm.protocol.global_wire import integer, scalar_fields
 
 ITEM_ID = 700101
 FASHION_ID = 710101

@@ -7,12 +7,12 @@ from functools import partial
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.examples import example_body
+from protocol.fixture_fields import blob, integer
 from test_global_artifacts import SYNC_CONFIG
 
 from pwm.game.global_artifacts import ArtifactPack
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import load_bag, parse_bag
-from pwm.protocol.global_wire import blob, integer
 
 
 class TemperBagTest(unittest.TestCase):

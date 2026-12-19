@@ -1,9 +1,9 @@
 """Validate bid fields before applying any auction operation."""
 
 import pytest
+from protocol.fixture_fields import integer
 
 from pwm.game import global_auction as auction
-from pwm.protocol.global_wire import integer
 
 
 @pytest.mark.parametrize("guild", [False, True])

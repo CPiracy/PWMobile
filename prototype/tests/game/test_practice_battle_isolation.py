@@ -7,6 +7,7 @@ from functools import partial
 
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game import global_battle_standings, global_practice_battle
 from pwm.game.global_combat import COMBAT_TARGET_SCHEMA
@@ -19,7 +20,6 @@ from pwm.game.global_game import (
     Scene,
     SceneNpc,
 )
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class PracticeBattleIsolationTest(unittest.TestCase):

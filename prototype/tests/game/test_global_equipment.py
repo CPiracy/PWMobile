@@ -4,10 +4,11 @@ import sqlite3
 import unittest
 from contextlib import closing
 
+from protocol.fixture_fields import integer
+
 from pwm.game.global_equipment import EQUIPMENT_PACK, EQUIPMENT_SCHEMA, move_equipment
 from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, EquipmentRule
 from pwm.game.lab_refinement import RefineRequest, refine_request
-from pwm.protocol.global_wire import integer
 
 
 class EquipmentTransferTest(unittest.TestCase):

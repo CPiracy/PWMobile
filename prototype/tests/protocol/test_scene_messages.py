@@ -4,10 +4,10 @@ import struct
 from types import SimpleNamespace
 
 import pytest
+from protocol.fixture_fields import scalar_fields
 
 from pwm.game.global_game import login_roles, npc_message, player_message, scene_message
 from pwm.protocol.catalog import command_type
-from pwm.protocol.global_wire import scalar_fields
 
 
 @pytest.fixture

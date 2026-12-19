@@ -6,6 +6,7 @@ from time import time
 
 import pytest
 import test_global_game as fixture
+from protocol.fixture_fields import integer
 
 from pwm.config.documents import ConfigFiles
 from pwm.game import global_achievements as achievements
@@ -13,7 +14,6 @@ from pwm.game.global_activeness import ACTIVENESS_CLAIM
 from pwm.game.global_delivery import ItemDelivery
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_mail import MAIL_UPDATE
-from pwm.protocol.global_wire import integer
 
 
 def collect(client):

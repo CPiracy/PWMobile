@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
+from protocol.fixture_fields import blob, integer
 
 from pwm.game import global_missions as missions
 from pwm.game.global_game import GameHandler
-from pwm.protocol.global_wire import blob, integer
 
 
 @pytest.mark.parametrize(

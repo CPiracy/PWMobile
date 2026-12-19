@@ -16,6 +16,7 @@ from unittest.mock import ANY, Mock, call, patch
 
 from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, integer, position, text
 from protocol.examples import example_body
+from protocol.fixture_fields import blob, real, scalar_fields, varint
 from test_local_world import TEST_KEY, request
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
@@ -32,7 +33,7 @@ from pwm.game.global_mount_skins import (
     load_mount_skins,
     mark_owned_mount,
 )
-from pwm.protocol.global_wire import HEADER, blob, real, scalar_fields, send_frame, transform, varint, xor_with_mask
+from pwm.protocol.global_wire import HEADER, send_frame, transform, xor_with_mask
 
 WIRE_MINUS_ONE = (1 << 64) - 1
 OTHER_KEY = "second-account-test-key-for-native-protocol"

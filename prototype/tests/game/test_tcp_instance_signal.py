@@ -6,6 +6,7 @@ from functools import partial
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
 from pwm.game import local_party
@@ -19,7 +20,6 @@ from pwm.game.global_phoenix import (
     SOURCE,
     WINDOW_SECONDS,
 )
-from pwm.protocol.global_wire import integer, scalar_fields
 
 SIGNAL = "/world/party/instance/signal"
 PARTY_SIGNAL = "/world/party/signal"

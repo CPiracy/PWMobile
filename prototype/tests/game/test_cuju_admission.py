@@ -7,9 +7,9 @@ from functools import partial
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 from protocol.examples import example_body
+from protocol.fixture_fields import integer, real, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, Scene
-from pwm.protocol.global_wire import integer, real, scalar_fields
 
 
 class CujuAdmissionTest(unittest.TestCase):

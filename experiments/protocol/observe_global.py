@@ -115,7 +115,7 @@ def check_local_cases(layouts):
     Raises:
         ValueError: A local example disagrees with the declared fields or encoding.
     """
-    from pwm.protocol.global_wire import blob, integer, real
+    from protocol.fixture_fields import blob, integer, real
 
     def key(tag, name):
         """Select the field spelling used by this catalog.

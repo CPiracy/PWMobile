@@ -6,9 +6,9 @@ from functools import partial
 
 import test_authored_home as home_tests
 import test_global_game as game_tests
+from protocol.fixture_fields import blob, integer, real, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
-from pwm.protocol.global_wire import blob, integer, real, scalar_fields
 
 
 class HomeUpdateTest(unittest.TestCase):

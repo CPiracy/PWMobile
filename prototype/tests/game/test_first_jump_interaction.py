@@ -4,9 +4,9 @@ import unittest
 from contextlib import closing
 
 import test_global_game as fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import Scene
-from pwm.protocol.global_wire import integer, scalar_fields
 
 MISSION = 311
 FOLLOW_UP = 312

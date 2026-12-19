@@ -5,9 +5,9 @@ from contextlib import closing
 from functools import partial
 
 import test_global_game as game_tests
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, Scene
-from pwm.protocol.global_wire import integer, scalar_fields
 
 MANUAL = 1
 MATERIAL = 9531

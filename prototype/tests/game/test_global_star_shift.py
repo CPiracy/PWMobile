@@ -6,9 +6,9 @@ from functools import partial
 from unittest.mock import patch
 
 import test_global_constellation as constellation
+from protocol.fixture_fields import integer
 
 from pwm.game.global_game import GameHandler, GlobalGameServer
-from pwm.protocol.global_wire import integer
 
 FIRST, SECOND = constellation.FIRST, constellation.SECOND
 ORIGINAL = {"element_id": 871001, "element_value": 7, "base_id": 871002, "base_value": 19}

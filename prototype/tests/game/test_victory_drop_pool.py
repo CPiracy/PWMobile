@@ -9,12 +9,12 @@ from unittest.mock import call, patch
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 from prepare_loot import generate
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.config.documents import ConfigFiles
 from pwm.game.global_combat import VictoryDropPool, parse_combat
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class VictoryDropPoolTest(unittest.TestCase):

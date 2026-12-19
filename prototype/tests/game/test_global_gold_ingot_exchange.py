@@ -5,11 +5,11 @@ from contextlib import closing, contextmanager
 from functools import partial
 
 import test_global_game as fixture
+from protocol.fixture_fields import integer
 from test_local_world import request
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_shop import MAX_BALANCE
-from pwm.protocol.global_wire import integer
 
 
 class GoldIngotExchangeTest(unittest.TestCase):

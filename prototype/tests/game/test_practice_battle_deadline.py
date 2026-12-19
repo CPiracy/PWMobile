@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game import global_battle_standings as standings
 from pwm.game.global_game import PRACTICE_BATTLE_SECONDS, GlobalGameServer, Scene, SceneNpc
 from pwm.game.local_round import configure_seasons
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class PracticeBattleDeadlineTest(unittest.TestCase):

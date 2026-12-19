@@ -1,11 +1,11 @@
 """Validate nested chat metadata through the catalog and dispatch projection."""
 
 import pytest
+from protocol.fixture_fields import blob, integer
 
 from pwm.game.global_game import WORLD_CHAT_CHANNEL, item_link_chat_request
 from pwm.game.global_personal_chat import SEND_WORLD_CHAT
 from pwm.protocol.catalog import field_values
-from pwm.protocol.global_wire import blob, integer
 
 
 @pytest.mark.parametrize("extra", [b"", integer(4, 16), integer(7, 1), integer(3, 8)])

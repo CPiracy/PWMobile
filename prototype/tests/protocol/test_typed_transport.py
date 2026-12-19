@@ -4,11 +4,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from protocol.fixture_fields import blob, integer
 
 from pwm.game.global_game import GameHandler
 from pwm.protocol.catalog import command_type, request
 from pwm.protocol.global_market_wire import BUY_MARKET_ITEM, OPEN_MARKET, market_arguments
-from pwm.protocol.global_wire import blob, integer, transform
+from pwm.protocol.global_wire import transform
 
 
 def test_market_reuses_the_parsed_frame_and_keeps_field_numbers():

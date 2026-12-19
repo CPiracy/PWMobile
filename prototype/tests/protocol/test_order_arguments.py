@@ -1,9 +1,9 @@
 """Validate exact order requests before any payment or delivery."""
 
 import pytest
+from protocol.fixture_fields import integer
 
 from pwm.protocol.catalog import command_type, request, unsigned_arguments
-from pwm.protocol.global_wire import integer
 
 
 @pytest.mark.parametrize(

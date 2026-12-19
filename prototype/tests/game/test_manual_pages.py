@@ -7,11 +7,11 @@ from functools import partial
 import test_authored_meridians as meridians
 import test_global_game as fixture
 from protocol.examples import example_body
+from protocol.fixture_fields import blob, integer
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import load_bag, parse_bag
 from pwm.game.global_meridians import parse_profile
-from pwm.protocol.global_wire import blob, integer
 
 PAGE = 9551
 PROFILE = meridians.PROFILE | {"manual_level": 1, "min_role_level": 99, "page_item_id": PAGE}

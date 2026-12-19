@@ -6,9 +6,9 @@ from functools import partial
 from itertools import product
 
 import test_global_game as game_tests
+from protocol.fixture_fields import blob, integer
 
 from pwm.game.global_game import GlobalGameServer, Scene
-from pwm.protocol.global_wire import blob, integer
 
 SCENE = Scene(739590, (8.0, 17.0, 23.0))
 GUILD_ROUTE = "/world/guild"

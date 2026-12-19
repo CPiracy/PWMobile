@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE
 from pwm.game.navigation import PoleGrid
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class StoryCopyLeaveRetryTest(unittest.TestCase):

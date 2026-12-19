@@ -4,11 +4,11 @@ import struct
 import unittest
 
 import test_global_game as fixture
+from protocol.fixture_fields import integer
 
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE
 from pwm.game.navigation import PoleGrid
-from pwm.protocol.global_wire import integer
 
 
 class AutoCopyEntryTest(unittest.TestCase):

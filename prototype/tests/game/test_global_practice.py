@@ -8,11 +8,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_global_game as fixture
+from protocol.fixture_fields import blob, integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import BagItem, BagProfile, load_bag
 from pwm.game.global_practice import Breakthrough, ensure_practice_schema, node_rank, parse_nodes
-from pwm.protocol.global_wire import blob, integer, scalar_fields
 
 NODE = 70123
 PROFILE = {"node_id": NODE, "min_level": 4, "silver_cost": 37, "luck_bonus": 13}

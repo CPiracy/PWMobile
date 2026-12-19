@@ -7,9 +7,9 @@ from functools import partial
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class PracticeAdmissionTest(unittest.TestCase):

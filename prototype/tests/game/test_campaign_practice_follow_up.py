@@ -6,11 +6,11 @@ from unittest.mock import Mock
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_missions import ACCEPTED, COMPLETED, WAIT_ENTER_COPY_SCENE
 from pwm.game.navigation import PoleGrid
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class CampaignPracticeFollowUpTest(unittest.TestCase):

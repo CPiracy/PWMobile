@@ -6,12 +6,12 @@ from functools import partial
 
 import test_global_game as fixture
 import test_global_practice as practice
+from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import TEST_KEY, request
 
 from pwm.game.global_eidolons import OPEN_SKILL_FIELD
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import item_message
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 class FateQuestRewardTest(unittest.TestCase):

@@ -14,9 +14,10 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic
 
+from protocol.fixture_fields import scalar_fields, varint
 from pwm.protocol.global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, creation_result,
-    load_send_mask, read_frame, scalar_fields, send_frame, transform, varint, xor_with_mask,
+    load_send_mask, read_frame, send_frame, transform, xor_with_mask,
 )
 from pwm.api.local_world import LocalWorldServer
 

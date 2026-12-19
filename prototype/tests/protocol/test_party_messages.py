@@ -4,11 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from protocol.fixture_fields import blob, integer, scalar_fields
 
 from pwm.game import global_party as party
 from pwm.game import global_phoenix as phoenix
 from pwm.protocol.catalog import command_type, request
-from pwm.protocol.global_wire import blob, integer, scalar_fields
 
 
 @pytest.mark.parametrize(

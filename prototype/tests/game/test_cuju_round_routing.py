@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+from protocol.fixture_fields import integer, real, scalar_fields
 from test_local_world import request
 
 from pwm.game import local_party
 from pwm.game.global_game import GlobalGameServer, Scene
-from pwm.protocol.global_wire import integer, real, scalar_fields
 
 LOBBY = 9630
 ARENA = 464

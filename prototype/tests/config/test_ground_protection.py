@@ -5,6 +5,7 @@ from contextlib import closing
 
 import pytest
 import test_global_game as fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.config.documents import ConfigFiles
 from pwm.game.global_game import DELETE_OBJECT, GlobalGameServer, Scene, SceneNpc
@@ -15,7 +16,6 @@ from pwm.game.global_ground_items import (
     place_ground_drop,
 )
 from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
-from pwm.protocol.global_wire import integer, scalar_fields
 
 
 @pytest.mark.parametrize("discard", [False, True])

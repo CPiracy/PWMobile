@@ -6,11 +6,11 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 import test_global_game as fixture
+from protocol.fixture_fields import integer, real, scalar_fields
 from test_global_game import ACCOUNTS, OTHER_KEY, SPAWN, TEST_KEY, request
 
 from pwm.game.global_game import GameHandler, GlobalGameServer, Scene
 from pwm.game.local_round import ROUND_SECONDS, move_ball
-from pwm.protocol.global_wire import integer, real, scalar_fields
 
 
 def collect(client):

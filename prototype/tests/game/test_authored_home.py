@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 import test_global_game as game_tests
 from protocol.examples import example_body
+from protocol.fixture_fields import blob, integer, real, scalar_fields
 
 from pwm.game import global_homestead, local_campaign
 from pwm.game.global_game import GlobalGameServer, Scene, load_scene
-from pwm.protocol.global_wire import blob, integer, real, scalar_fields
 
 START = Scene(732401, (21.0, 5.0, 36.0))
 HOME = Scene(732402, (11.0, 7.0, 81.0), exit_to=START.class_id)

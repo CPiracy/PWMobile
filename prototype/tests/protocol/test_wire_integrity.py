@@ -1,9 +1,9 @@
 """Verify lossless scalar validation against narrow and wide wire types."""
 
 import pytest
+from protocol.fixture_fields import blob, integer
 
 from pwm.protocol.catalog import single_values
-from pwm.protocol.global_wire import blob, integer
 from pwm.protocol.roles import role_request
 
 OVERFLOW = b"\xff" * 9 + b"\x03"

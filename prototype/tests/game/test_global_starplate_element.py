@@ -6,10 +6,10 @@ from dataclasses import replace
 from functools import partial
 
 import test_global_game as fixture
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import EquipmentRule, parse_bag
-from pwm.protocol.global_wire import integer, scalar_fields
 
 MOON_PLATE = 37799
 PROFILE = {"item_id": MOON_PLATE, "min_star_level": 20, "stars": {"1": 20, "2": 1}}

@@ -13,12 +13,12 @@ import test_global_practice as practice
 import test_stone_exchange as exchange
 from audit_loot import report
 from prepare_loot import bounty_rewards, generate
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_combat import parse_combat
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile, load_bag
 from pwm.game.global_shop import BOUNTY_ORDERS
-from pwm.protocol.global_wire import integer, scalar_fields
 
 BOUNTIES = {5: {"m_NpcID": 17108, "m_PlayerMinPerformLevel": 100, "m_RewardItem": [1257, 70133, -1]}}
 SCENE = Scene(41, (0, 0, 0), npcs=tuple(SceneNpc(i, 17108, (1, 0, 0), 100, 2) for i in (301, 302, 303)))

@@ -6,10 +6,10 @@ from functools import partial
 
 import test_global_game as fixture
 import test_global_practice as practice
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, Scene
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
 
 REQUEST = integer(1, 1)
 RESET = 20 * 86400 + 4 * 3600

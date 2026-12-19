@@ -1,10 +1,10 @@
 """Check strict Protobuf decoding before NPC purchases, sales, buyback and exchange."""
 
 import pytest
+from protocol.fixture_fields import blob, integer
 
 from pwm.game.global_exchange import EXCHANGE_BUY
 from pwm.game.global_shop import MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, shop_arguments
-from pwm.protocol.global_wire import blob, integer
 
 
 @pytest.mark.parametrize(

@@ -5,12 +5,12 @@ from contextlib import closing
 from functools import partial
 
 import test_global_artifacts as equipment
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_artifacts import ArtifactPack
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
-from pwm.protocol.global_wire import integer, scalar_fields
 
 MATERIAL = 871411
 BAG = {"slots": 2, "items": {str(MATERIAL): {"max_stack": 2, "bound": True}}}

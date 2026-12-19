@@ -1,10 +1,10 @@
-"""Run a disposable first-party Android lesson on loopback with a private SQLite file."""
+"""Run a first-party Android lesson on loopback with a private SQLite file."""
 
 import argparse
 import base64
-import os
 import signal
 import ssl
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -12,8 +12,11 @@ from time import monotonic, time_ns
 
 from pwm.api.client import ClientHandler, ClientWorldServer
 from pwm.api.local_world import LocalWorldServer
+from pwm.config.documents import ConfigFiles
 from pwm.config.models import Settings
-from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.config.scenario import resolve_scenario
+from pwm.config.world import scenario_scene
+from pwm.game.global_game import GlobalGameServer
 from pwm.protocol.global_wire import load_send_mask
 
 
@@ -79,7 +82,33 @@ def install_pair_clock(world):
     world.clock = now
 
 
-def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler, mask_file):
+@contextmanager
+def lesson_world(config):
+    """Load a lesson's scenes and keep a private world database for its lifetime.
+
+    Args:
+        config: Path to the dedicated lesson TOML profile.
+
+    Yields:
+        The database path, primary scene, extra scenes and creation flag.
+    """
+    files = ConfigFiles.load([config])
+    options = resolve_scenario(files)
+    if "game_scene" not in options:
+        raise ValueError("A lesson requires scenario.profiles.scene")
+    scene = scenario_scene(options["game_scene"])
+    extras = tuple(map(scenario_scene, options.get("game_extra_scene", ())))
+    database = files.model.server.database
+    with TemporaryDirectory(prefix="pwm-lesson-") as directory:
+        path = (config.parent / database).resolve() if database else Path(directory) / "world.db"
+        created = not path.exists()
+        with LocalWorldServer(path, port=0, allow_registration=True) as setup:
+            if created and not setup.create_account("lesson", "only-a-lab-example"):
+                raise RuntimeError("Could not create the lesson profile")
+        yield path, scene, extras, created
+
+
+def run(folder, mode, *, config=None, roster=False, expire=None, handler=LessonHandler, mask_file):
     """Offer the exercise routes to a local Android test instance.
 
     Both TOTP modes use a synthetic application clock. The test seed is the
@@ -88,7 +117,8 @@ def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler, mask_
     Args:
         folder: Private directory with the one-use TLS certificate and key.
         mode: Plain sign-in, a single TOTP step or two timed TOTP steps.
-        roster: Initialize two fictional characters in creation order.
+        config: Dedicated world profile, defaulting to world.toml in the lesson folder.
+        roster: Seed fictional characters only when creating the world.
         expire: Shorten access or both lifetimes for explicit-action tests only.
         handler: Optional HTTP handler for the isolated response-loss lesson.
         mask_file: Client inbound XOR mask extracted from the target APK by
@@ -111,39 +141,41 @@ def run(folder, mode, *, roster=False, expire=None, handler=LessonHandler, mask_
     factors = (
         {"lesson": base64.b32encode(b"12345678901234567890").decode("ascii")} if mode in {"totp", "totp-pair"} else {}
     )
-    with TemporaryDirectory(prefix="pwm-lesson-") as directory:
-        path = Path(directory) / "world.db"
-        with LocalWorldServer(path, port=0, allow_registration=True) as setup:
-            if not setup.create_account("lesson", "only-a-lab-example"):
-                raise RuntimeError("Could not create the disposable lesson profile")
-        with ClientWorldServer(path, port=19545, settings=settings, tls=tls, public_ca=ca, factors=factors) as world:
-            world.RequestHandlerClass = handler
-            if mode == "totp":
-                world.clock = lambda: 59
-            elif mode == "totp-pair":
-                install_pair_clock(world)
-            with GlobalGameServer(
-                world, 19546, Scene(int(os.environ.get("PWM_LAB_SCENE", "600")), (322.45001220703125, 309.41, 71.7699966430664), scene_activation=(1,)),
-                send_mask=load_send_mask(mask_file)
-            ) as game:
-                if roster:
-                    seed_roles(game)
-                world.game = game
-                game.cdn_address = "http://127.0.0.1:19544"
-                listener = Thread(target=game.serve_forever, kwargs={"poll_interval": 0.1})
-                listener.start()
-                try:
-                    print(f"READY {mode} https://127.0.0.1:19545", flush=True)
-                    world.serve_forever(poll_interval=0.1)
-                finally:
-                    game.shutdown()
-                    listener.join()
+    with (
+        lesson_world(config or folder / "world.toml") as (path, scene, extras, created),
+        ClientWorldServer(path, port=19545, settings=settings, tls=tls, public_ca=ca, factors=factors) as world,
+    ):
+        world.RequestHandlerClass = handler
+        if mode == "totp":
+            world.clock = lambda: 59
+        elif mode == "totp-pair":
+            install_pair_clock(world)
+        with GlobalGameServer(
+            world,
+            19546,
+            scene,
+            extra_scenes=extras,
+            send_mask=load_send_mask(mask_file)
+        ) as game:
+            if roster and created:
+                seed_roles(game)
+            world.game = game
+            game.cdn_address = "http://127.0.0.1:19544"
+            listener = Thread(target=game.serve_forever, kwargs={"poll_interval": 0.1})
+            listener.start()
+            try:
+                print(f"READY {mode} https://127.0.0.1:19545", flush=True)
+                world.serve_forever(poll_interval=0.1)
+            finally:
+                game.shutdown()
+                listener.join()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", required=True, type=Path, help="private loopback TLS directory from issue.sh")
     parser.add_argument("--mode", required=True, choices=("plain", "totp", "totp-pair"))
+    parser.add_argument("--config", type=Path, help="lesson world TOML, default: world.toml in --folder")
     parser.add_argument("--roster", action="store_true", help="show two fictional characters before selection")
     parser.add_argument("--expire", choices=("access", "both"), help="use 10-second lesson deadlines")
     parser.add_argument("--mask-file", required=True, type=Path,
@@ -153,6 +185,6 @@ if __name__ == "__main__":
         parser.error("Use totp-pair or plain for expiry because the single-code clock is fixed")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        run(options.folder, options.mode, roster=options.roster, expire=options.expire, mask_file=options.mask_file)
+        run(options.folder, options.mode, config=options.config, roster=options.roster, expire=options.expire, mask_file=options.mask_file)
     except KeyboardInterrupt:
         pass

@@ -72,6 +72,25 @@ height of the intended surface at the selected X and Z. On a single surface
 the height hint must be within one grid step. A rounded map label can fall
 outside this range.
 
+## Reopen a local lesson world
+
+The Android lesson reads the scene tables from `world.toml` in the lesson
+folder or from an explicit `--config` path. Include the primary scene and
+all extra scenes used by the characters. The old `PWM_LAB_SCENE` override
+is no longer used. A missing primary scene is a configuration error.
+
+For a persistent exercise add `database = "lesson.db"` under `[server]`.
+Use a dedicated private lesson database. Relative paths start at the TOML
+directory. The lesson creates the test account and optional roster only
+when it creates the file. Omit the database setting for disposable runs.
+Listener ports and other lesson-specific settings remain separate.
+
+If a saved ordinary map is absent, selection fails without overwriting the
+saved position. Restore that scene to the profile before trying again.
+Changing the spawn alone leaves saved positions valid on the same terrain.
+For saves from older versions, reopen the character with the original spawn
+before changing it so the server can upgrade the saved terrain fingerprint.
+
 ## Convert an existing launch
 
 Run the converter from the same directory as the original command. Pass

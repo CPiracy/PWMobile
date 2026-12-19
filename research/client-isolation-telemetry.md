@@ -150,6 +150,20 @@ adjust/appsflyer/facebook/firebase/gcloud).
   Reverse-DNS полученных IP с хоста называет эндпоинты. Java-телеметрия дополнительно
   видна через logging-CONNECT-прокси при необходимости; native (GCloud/Crashlytics)
   ловится iptables.
+- **Результат изолированного прогона (listener10, 19.12):** изоляция работает —
+  логин/роль-окно проходят через adb-reverse при обрезанном egress. Но телеметрия
+  **всё ещё пытается наружу** (SYN_SENT, заблокировано): GCP
+  `35.230.172.183:3906` (googleusercontent.com), AWS CloudFront
+  `2600:9000:…/54.192.35.122/108.157.229.…:443`, Tencent CN
+  `14.22.7.140/119.147.179.152:80`, NAT64 `64:ff9b::3133:43c8` (49.51.67.200).
+  Патчи подтверждены применёнными (Morphe «Applied: Disable Google/Firebase
+  analytics», «Do not initialize WPSDK…»; строки манифеста в UTF-16). Вывод:
+  **no-init `GlobalSdk.init` + manifest component-disable недостаточны** —
+  телеметрия инициируется и из native (GCloud/DFGA/Crashlytics), Unity-SDK и
+  `androidx.startup.InitializationProvider`; надёжная изоляция = сетевой блок
+  (iptables) + дополнительное отключение init-точек/setters.
+- iptables legacy в госте **без модуля LOG** (`--log-prefix` неизвестен) → захват
+  назначений делаем опросом `/proc/net/tcp{,6}` (SYN_SENT при DROP), не LOG.
 
 ## Карта/движение после входа (отдельный пробел данных)
 

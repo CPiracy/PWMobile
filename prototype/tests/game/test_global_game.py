@@ -2530,6 +2530,73 @@ class GlobalGameTest(LoopbackCase):
                     row = game.role("local", runner_role)
                     self.assertEqual(tuple(row[axis] for axis in "xyz"), attempted)
 
+    def test_slope_mesh_preserves_descent_and_reentry(self):
+        """Keep a supported slope position through reconnect and allow walking back."""
+        from pwm.game.global_game import parse_scene
+
+        start = (0.25, 313.875, 0.53125)
+        end = (0.25, 313.75, 0.375)
+        low = struct.pack("<IBBHH", 0, 1, 0, 31293, 31088)
+        high = struct.pack("<IBBHH", 0, 1, 0, 31428, 31129)
+        ground = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 1.0, 400.0, 1, 2) + low + high
+        (self.directory / "hill.poles").write_bytes(ground)
+        a, b, c, d = (0, 313, 0), (0, 315, 1), (0.5, 315, 1), (0.5, 313, 0)
+        mesh = {"scene_class": 11, "triangles": [[a, b, c], [a, c, d]]}
+        (self.directory / "hill.json").write_text(json.dumps(mesh))
+        profile = dict(class_id=11, spawn=start, ground_poles="hill.poles", require_ground_contact=True)
+        self.assertFalse(parse_scene(profile, directory=self.directory).accepts_move(start, end))
+        scene = parse_scene(dict(profile, ground_mesh="hill.json"), directory=self.directory)
+        self.assertFalse(scene.accepts_move(start, (0.25, 316, 0.375)))
+        with self.serve(scene) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SlopeWalker")
+                self.assertEqual(self.read_scene(client, role), start)
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(end))
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), end)
+        with self.serve(scene) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), end)
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(start))
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), start)
+
+    def test_move_reports_ground_contact_rejection_at_a_steep_boundary(self):
+        """Keep the last accepted position and report the unsupported endpoint of a repeated move."""
+        from pwm.game.navigation import PoleGrid
+
+        start = (0.25, 313.875, 0.525)
+        start = struct.unpack("<fff", struct.pack("<fff", *start))
+        attempted = ((0.275, 313.75, 0.3875), (0.25, 314.125, 0.4875))
+        low = struct.pack("<IBBHH", 0, 1, 0, 31293, 31088)
+        high = struct.pack("<IBBHH", 0, 1, 0, 31428, 31129)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 1.0, 400.0, 1, 2) + low + high)
+        scene = Scene(11, start, ground=ground, require_ground_contact=True)
+        output = StringIO()
+        with redirect_stdout(output), self.serve(scene) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SlopeRunner")
+                self.assertEqual(self.read_scene(client, role), start)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                for point in attempted * 2:
+                    client.send(13032, position(point))
+                    self.assertEqual(self.take(client, 10049), {1: role, 2: 25, 3: 31388, 4: 52})
+                    self.flush_commands(client)
+                    row = game.role("local", role)
+                    self.assertEqual(tuple(row[axis] for axis in "xyz"), start)
+        rejected = [json.loads(line) for line in output.getvalue().splitlines() if '"game_position_rejected"' in line]
+        self.assertEqual(len(rejected), 4)
+        self.assertEqual([event.get("reason") for event in rejected], ["ground_destination"] * 4)
+
     def test_move_corrects_the_client_and_allows_retry_if_sqlite_is_busy(self):
         """Correct the blocked move without closing the sender or updating peers.
 

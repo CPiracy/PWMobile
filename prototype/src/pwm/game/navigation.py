@@ -197,6 +197,20 @@ class PoleGrid:
         floor = self.base_surface(x, z)
         return floor is not None and math.isfinite(y) and y >= wire_interval(floor - self.step, floor)[0]
 
+    def has_simple_ground(self, start, end):
+        """Require one unconditional ground layer in every cell of a short move."""
+        first = self.cell_at(start[0], start[2])
+        last = self.cell_at(end[0], end[2])
+        if first is None or last is None:
+            return False
+        for ix in range(min(first[0], last[0]), max(first[0], last[0]) + 1):
+            for iz in range(min(first[1], last[1]), max(first[1], last[1]) + 1):
+                if CELL.unpack_from(self.payload, self.offsets[ix * self.nz + iz]) != (1, 0):
+                    return False
+                if (2 * ix + 1, 2 * iz + 1) in self.region_cells:
+                    return False
+        return True
+
     def ground_layers(self, x, z):
         """Yield the supported height interval around each ground surface."""
         for height in self.surfaces_at(x, z):

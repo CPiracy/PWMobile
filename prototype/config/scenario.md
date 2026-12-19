@@ -218,3 +218,18 @@ is unreliable. This requires exactly one base surface at the supplied X/Z
 and preserves the normal checks for conditional terrain. City of the Lost
 needed this mode during the four-city check. Other maps use the table
 height as a hint with the normal one-cell tolerance.
+
+## Additional terrain for short steps
+
+For a ground-contact scene, set `ground_mesh` to a local JSON path
+alongside `ground_poles`. Generate the file outside the repository with
+`experiments/prepare_mesh_ground.py` from explicitly reviewed colliders
+for this map. The scene class must match. Regenerate it when terrain
+changes. Keep the same input mounted for reconnects.
+
+The server checks POLE first. A rejected short step can use a continuous
+chain of upward-facing triangles sharing full edges. Each coordinate
+change and the vertical tolerance are capped at one grid step. A hole,
+multiple layers or a conditional interval in any covered cell disables
+this extra check. Saved positions use the same surface check on return.
+Scenes without a mesh retain the original behavior.

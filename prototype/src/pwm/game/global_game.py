@@ -549,6 +549,7 @@ from pwm.game.global_token_shop import (
     token_shop_arguments,
 )
 from pwm.game.local_rules import RuleError, require
+from pwm.game.mesh_navigation import GroundMesh
 from pwm.game.navigation import PoleGrid
 from pwm.protocol import catalog
 from pwm.protocol.catalog import command_type, exact_arguments, first_argument
@@ -1604,6 +1605,7 @@ class Scene:
     player_data_ids: dict[str, int] = field(default_factory=dict)
     move_speed: float | None = None
     ground: PoleGrid | None = None
+    ground_mesh: GroundMesh | None = field(default=None, kw_only=True)
     require_ground_contact: bool = False
     exit_to: int | None = None
     npcs: tuple[SceneNpc, ...] = ()
@@ -1962,8 +1964,9 @@ class Scene:
         if self.require_ground_contact:
             if ground_profile != self.ground_profile:
                 return False
-            return (
-                self.ground.on_ground_or_water(position) if self.allow_pole_swim else self.ground.on_surface(position)
+            supported = self.ground.on_ground_or_water if self.allow_pole_swim else self.ground.on_surface
+            return supported(position) or (
+                self.ground_mesh is not None and self.ground_mesh.supports(self.ground, position, position)
             )
         return self.ground is None or self.ground.allows_walk(position)
 
@@ -1994,7 +1997,9 @@ class Scene:
 
     def accepts_move(self, start, end):
         if self.require_ground_contact:
-            return self.ground.supports_grounded_move(start, end, allow_swim=self.allow_pole_swim)
+            return self.ground.supports_grounded_move(start, end, allow_swim=self.allow_pole_swim) or (
+                self.ground_mesh is not None and self.ground_mesh.supports(self.ground, start, end)
+            )
         return self.ground is None or self.ground.allows_walk(end)
 
     def allows_mount(self, role):
@@ -2036,6 +2041,12 @@ def parse_scene(profile, *, directory=Path(".")):
     if not isinstance(npcs, list):
         raise ValueError("Expected an NPC list")
     ground = PoleGrid((directory / poles).read_bytes()) if poles is not None else None
+    if (mesh := profile.pop("ground_mesh", None)) is not None:
+        if not isinstance(mesh, str) or not mesh or not profile.get("require_ground_contact") or ground is None:
+            raise ValueError("Ground mesh requires a path and ground contact")
+        profile["ground_mesh"] = GroundMesh(
+            json.loads((directory / mesh).read_text(encoding="utf-8")), profile.get("class_id")
+        )
     derive_spawn = profile.pop("derive_spawn_height", False)
     if type(derive_spawn) is not bool and derive_spawn != "surface":
         raise ValueError("Invalid derive_spawn_height setting")
@@ -12257,6 +12268,18 @@ class GameHandler(BaseRequestHandler):
             )
             return
         if completed is None:
+            if allowed:
+                reason = "closed_passage"
+            elif self.practice_aircraft is not None:
+                reason = "air_move"
+            elif not scene.require_ground_contact:
+                reason = "walk_destination"
+            elif not scene.accepts_saved_position(self.position, scene.ground_profile):
+                reason = "ground_origin"
+            elif not scene.accepts_saved_position(position, scene.ground_profile):
+                reason = "ground_destination"
+            else:
+                reason = "ground_segment"
             correction = self.send_position_correction()
             record(
                 "game_position_rejected",
@@ -12264,6 +12287,7 @@ class GameHandler(BaseRequestHandler):
                 scene=scene.class_id,
                 position=position,
                 corrected_to=correction,
+                reason=reason,
             )
             return
         self.position = position

@@ -1,0 +1,112 @@
+import math
+import unittest
+
+from pwm.game.mesh_navigation import supports_mesh_move
+
+
+def strip(left, right, left_y=0.0, right_y=0.0):
+    """Build two upward-facing triangles over a single strip."""
+    a, b = (left, left_y, 0), (left, left_y, 1)
+    c, d = (right, right_y, 1), (right, right_y, 0)
+    return ((a, b, c), (a, c, d))
+
+
+class MeshNavigationTest(unittest.TestCase):
+    def test_move_crosses_shared_edges_and_a_continuous_slope(self):
+        """Traverse a planar incline through adjacent faces in either direction."""
+        faces = strip(0, 1, 0, 3) + strip(1, 2, 3, 6)
+        start, end = (0.25, 0.75, 0.25), (1.75, 5.25, 0.75)
+        for a, b in ((start, end), (end, start)):
+            with self.subTest(start=a):
+                self.assertTrue(supports_mesh_move(faces, a, b, height_tolerance=0.1))
+
+    def test_move_requires_height_contact_throughout_the_segment(self):
+        """Reject crossing an intermediate peak beyond the tolerance at equal endpoint heights."""
+        faces = strip(0, 1, 0, 2) + strip(1, 2, 2, 0)
+        start, end = (0.25, 0.5, 0.5), (1.75, 0.5, 0.5)
+        self.assertFalse(supports_mesh_move(faces, start, end, height_tolerance=0.1))
+        self.assertFalse(supports_mesh_move(strip(0, 2), (0.25, 0, 0.5), (1.75, 0.2, 0.5), height_tolerance=0.1))
+
+    def test_move_does_not_cross_gaps_or_disconnected_overlaps(self):
+        """Demand a shared three-dimensional edge instead of projected coverage alone."""
+        start, end = (0.25, 0, 0.5), (1.75, 0, 0.5)
+        cases = (
+            strip(0, 1) + strip(1.00001, 2),
+            strip(0, 1.2) + strip(0.8, 2),
+            strip(0, 1) + strip(1, 2, 0.01, 0.01),
+        )
+        for faces in cases:
+            with self.subTest(faces=faces):
+                self.assertFalse(supports_mesh_move(faces, start, end, height_tolerance=0.1))
+
+    def test_move_rejects_vertex_only_contact(self):
+        """A shared vertex cannot connect two independent surface triangles."""
+        faces = (((0, 0, 0), (0, 0, 1), (1, 0, 0.5)), ((1, 0, 0.5), (2, 0, 1), (2, 0, 0)))
+        self.assertFalse(supports_mesh_move(faces, (0.25, 0, 0.5), (1.75, 0, 0.5), height_tolerance=0.1))
+
+    def test_move_accepts_travel_on_an_edge_and_exactly_at_a_joint(self):
+        """Keep contact along a shared edge and at either joint endpoint."""
+        faces = strip(0, 1) + strip(1, 2)
+        for start, end in (((1, 0, 0), (1, 0, 1)), ((0, 0, 0), (2, 0, 1)), ((0, 0, 0), (1, 0, 1))):
+            with self.subTest(start=start, end=end):
+                self.assertTrue(supports_mesh_move(faces, start, end, height_tolerance=0.1))
+
+    def test_move_xz_overlap_cannot_switch_surfaces_without_touching_shared_edge(self):
+        """An upward fold with projected overlap must not connect away from its actual common edge."""
+        base = ((0, 0, 0), (0, 0, 2), (2, 0, 0))
+        folded = ((0, 0, 0), (0, 0, 2), (2, 2, 2))
+        self.assertFalse(supports_mesh_move((base, folded), (0.8, 0, 0.1), (0.8, 0.8, 1.9), height_tolerance=0.5))
+
+    def test_move_rejects_ceiling_wall_and_absent_surfaces(self):
+        """Only a surface whose normal has an upward component can support walking."""
+        ceiling = tuple(tuple(reversed(face)) for face in strip(0, 2))
+        wall = (((0, 0, 0), (0, 1, 0), (0, 1, 2)),)
+        for faces in (ceiling, wall, ()):
+            with self.subTest(faces=faces):
+                self.assertFalse(supports_mesh_move(faces, (0, 0, 0.25), (0, 0, 0.75), height_tolerance=0.1))
+
+    def test_move_includes_the_height_limit_without_extending_it(self):
+        """Accept the exact vertical limit and reject its next floating-point value."""
+        faces = strip(0, 1)
+        for height, allowed in ((0.5, True), (math.nextafter(0.5, math.inf), False)):
+            with self.subTest(height=height):
+                self.assertEqual(
+                    supports_mesh_move(faces, (0.25, height, 0.25), (0.75, height, 0.75), height_tolerance=0.5),
+                    allowed,
+                )
+
+    def test_move_rejects_invalid_coordinates_and_tolerances(self):
+        """Reject nonfinite and negative geometry inputs before considering support."""
+        faces = strip(0, 1)
+        for start, tolerance in (
+            ((float("nan"), 0, 0.25), 0.1),
+            ((0.25, 0, 0.25), float("inf")),
+            ((0.25, 0, 0.25), -0.1),
+        ):
+            with self.subTest(start=start, tolerance=tolerance):
+                self.assertFalse(supports_mesh_move(faces, start, (0.75, 0, 0.75), height_tolerance=tolerance))
+
+
+def test_mesh_overlay_requires_simple_ground_and_matching_map():
+    """Reject holes, conditional cells, wrong maps and steps beyond one cell."""
+    import struct
+
+    import pytest
+
+    from pwm.game.mesh_navigation import GroundMesh
+    from pwm.game.navigation import PoleGrid
+
+    data = {"scene_class": 7, "triangles": [[list(v) for v in face] for face in strip(0, 1)]}
+    with pytest.raises(ValueError, match="scene mismatch"):
+        GroundMesh(data, 8)
+    mesh = GroundMesh(data, 7)
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10, 2, 1)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 0, 0)
+    start, end = (0.25, 0, 0.25), (0.75, 0, 0.25)
+    grid = PoleGrid(header + floor * 2)
+    assert mesh.supports(grid, start, end)
+    assert not mesh.supports(grid, start, (0.76, 0, 0.25))
+    grid.region_cells.add((3, 1))
+    assert not mesh.supports(grid, start, end)
+    for cell in (struct.pack("<IBB", 0, 0, 0), struct.pack("<IBBHHHH", 0, 1, 1, 10, 0, 50, 20)):
+        assert not mesh.supports(PoleGrid(header + floor + cell), start, end)

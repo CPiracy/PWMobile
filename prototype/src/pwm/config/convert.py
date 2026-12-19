@@ -112,8 +112,9 @@ def _embed(source, key, base, external):
         if not isinstance(data, (dict, list)):
             raise ValueError("Expected an object or array")
         if key in {"scene", "extra_scene", "home_scene"} and isinstance(data, dict):
-            if isinstance(data.get("ground_poles"), str):
-                data["ground_poles"] = _relative(path.parent / data["ground_poles"], base)
+            for field in ("ground_poles", "ground_mesh"):
+                if isinstance(data.get(field), str):
+                    data[field] = _relative(path.parent / data[field], base)
         if key == "bigworld_chat" and isinstance(data, dict) and isinstance(data.get("relay_directory"), str):
             data["relay_directory"] = _relative(Path(data["relay_directory"]), base)
         return data if key == "vouchers" else _encode(data)

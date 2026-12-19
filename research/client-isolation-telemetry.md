@@ -107,6 +107,27 @@ not-planned; рекомендуется adobo). Референсы:
 - **Проверка:** после патча — logcat (нет FA/Crashlytics/Adjust init) + сетевой
   мониторинг (нет обращений к adjust/appsflyer/facebook/firebase/gcloud).
 
+## Применение google-патча (эксперимент, 19.12)
+
+Применили manifest opt-out (adobo/Morphe-эквивалент) к listener9 через apktool
+(15 meta-data флагов + 15 отключённых analytics-компонентов), пересобрали,
+подписали, установили (`work/global-listener9-noanalytics.apk`), прогнали
+(`work/run-noanalytics.sh`, лог `work/il2cpp/diag-noanalytics.log`):
+- **Firebase Analytics отключён:** `FA: App measurement deactivated via the
+  manifest`. FirebaseApp/Crashlytics/Sessions ещё инициализируются (логи init),
+  но сбор данных выключен флагами; для полного удаления init — strip
+  App Measurement / runtime-setters (приёмы 3–4) или bytecode no-op.
+- **Вход в мир сохранён:** `game_scene_assigned`/`game_scene_acknowledged
+  scene 600`, процесс жив; кадр `work/il2cpp/diag-noanalytics-world.png`.
+- Симптом внешности (голова отдельно от тела) виден на окне ролей — подтверждает
+  инициализацию стенда (см. ниже), не связан с google-патчем.
+- **WPSDK/игровая телеметрия НЕ покрыты:** `RecordEvent`/`wanmeiTrackEvent`,
+  GCloudVoice, Adjust/AppsFlyer/Bugly продолжают работать → изолировать отдельно
+  (наш auth-патч + перехват RecordEvent / no-op телеметрии).
+- Reusable патч для будущих сборок:
+  [`experiments/morphe/auth-listener/DisableGoogleAnalyticsPatch.kt`](../experiments/morphe/auth-listener/DisableGoogleAnalyticsPatch.kt)
+  (resourcePatch, manifest opt-out + component disable).
+
 ## Внешность персонажа — засчитано как инициализация стенда
 
 Голова/тело/движение после входа — не дефект клиента, а инициализация стенда:

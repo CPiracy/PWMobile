@@ -26,8 +26,12 @@ final class Renewal {
     }
 
     Renewal(Context context, File local) {
+        this(context, local, LessonApi.ADDRESS);
+    }
+
+    Renewal(Context context, File local, String origin) {
         file = new AtomicFile(local);
-        binding = (context.getPackageName() + "/" + LessonApi.ADDRESS).getBytes(StandardCharsets.UTF_8);
+        binding = (context.getPackageName() + "/" + origin).getBytes(StandardCharsets.UTF_8);
     }
 
     private SecretKey key(boolean create) throws Exception {

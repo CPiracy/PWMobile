@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="lab.pwm.forms">
+    <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:label="PWMobile · Формы"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="lab.pwm.dialog.FormsActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

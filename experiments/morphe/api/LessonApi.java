@@ -9,10 +9,11 @@ import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocketFactory;
 import org.json.JSONObject;
 
-/** Fixed loopback contract for the two disposable server fixtures. No user-supplied values. */
+/** One HTTPS origin and one candidate session. Use only on the serial network worker. */
 final class LessonApi {
     static final String ADDRESS = "127.0.0.1:19545";
     private final SSLSocketFactory sockets;
+    private final String origin;
     private String challenge;
     private String access;
     private String refresh;
@@ -24,16 +25,22 @@ final class LessonApi {
     }
 
     LessonApi(SSLSocketFactory sockets) {
+        this("https://" + ADDRESS, sockets);
+    }
+
+    LessonApi(String origin, SSLSocketFactory sockets) {
+        if (!origin.startsWith("https://")) throw new IllegalArgumentException("HTTPS required");
+        this.origin = origin;
         this.sockets = sockets;
     }
 
     LessonApi withoutSession() {
-        return new LessonApi(sockets);
+        return new LessonApi(origin, sockets);
     }
 
     private JSONObject exchange(String method, String path, JSONObject body, boolean authorized, int... expected)
             throws Exception {
-        URL url = new URL("https://" + ADDRESS + path);
+        URL url = new URL(origin + path);
         HttpsURLConnection http = (HttpsURLConnection) url.openConnection(Proxy.NO_PROXY);
         try {
             if (sockets != null) http.setSSLSocketFactory(sockets);
@@ -58,10 +65,11 @@ final class LessonApi {
             }
             status = http.getResponseCode();
             if (java.util.Arrays.stream(expected).noneMatch(code -> code == status)) {
-                throw new java.io.IOException("Unexpected HTTP status");
+                throw new Refusal(status);
             }
             if (status == 204) return null;
             try (InputStream stream = status >= 400 ? http.getErrorStream() : http.getInputStream()) {
+                if (stream == null) throw new java.io.IOException("Missing response");
                 byte[] bytes = stream.readNBytes(8193);
                 if (bytes.length > 8192) throw new AssertionError("Oversized response");
                 return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
@@ -96,6 +104,52 @@ final class LessonApi {
 
     String serverName() throws Exception {
         return text(exchange("GET", "/server", null, false, 200), "server_name");
+    }
+
+    static final class Refusal extends java.io.IOException {
+        final int status;
+
+        Refusal(int status) {
+            super("HTTP " + status);
+            this.status = status;
+        }
+    }
+
+    /** Return true only if the server issued a pending second factor. */
+    boolean login(String account, String password, boolean remember) throws Exception {
+        this.remember = remember;
+        JSONObject body = new JSONObject().put("account_id", account)
+                .put("password", password).put("remember", remember);
+        JSONObject result = exchange("POST", "/session", body, false, 201, 202, 401);
+        if (status == 401) {
+            reject(result, "invalid_credentials");
+            throw new Refusal(401);
+        }
+        if (status == 202) {
+            expires(result);
+            if (result.has("access_token") || result.has("refresh_token")) throw new java.io.IOException();
+            challenge = text(result, "challenge_id");
+            return true;
+        }
+        replace(result);
+        return false;
+    }
+
+    /** Keep a rejected code retryable, but discard an expired challenge. */
+    boolean confirmCode(String code) throws Exception {
+        if (challenge == null) throw new IllegalStateException("Challenge required");
+        JSONObject body = new JSONObject().put("challenge_id", challenge).put("code", code);
+        JSONObject result = exchange("POST", "/session/totp", body, false, 201, 401);
+        if (status == 401) {
+            if ("invalid_challenge".equals(result.optString("error"))) {
+                challenge = null;
+                throw new Refusal(401);
+            }
+            reject(result, "invalid_code");
+            return false;
+        }
+        replace(result);
+        return true;
     }
 
     boolean login(boolean remember, boolean invalid) throws Exception {

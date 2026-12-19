@@ -1,6 +1,6 @@
 """Persist checkout order and claim state for the isolated recharge exercise."""
 
-from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, func, insert, select, update
+from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, case, func, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -65,17 +65,16 @@ def weekly_snapshot(database, account_id, week, next_week, limit):
         .scalar_subquery()
     )
     order = RechargeOrder
-    total = func.sum(func.min(order.amount, limit))
+    total = func.sum(case((order.amount > limit, limit), else_=order.amount))
     weekly = total.filter(order.confirmed_at >= week, order.confirmed_at < next_week)
     snapshot = (
-        select(
-            func.coalesce(tab, 0), func.min(func.coalesce(total, 0), limit), func.min(func.coalesce(weekly, 0), limit)
-        )
+        select(func.coalesce(tab, 0), func.coalesce(total, 0), func.coalesce(weekly, 0))
         .select_from(order)
         .join(Character, Character.id == order.character_id)
         .where(Character.account_id == account_id, order.state == "confirmed", order.balance_after_refund.is_(None))
     )
-    return tuple(execute(database, snapshot).fetchone())
+    tab_id, lifetime, subtotal = execute(database, snapshot).fetchone()
+    return tab_id, min(lifetime, limit), min(subtotal, limit)
 
 
 def claim_week(database, account_id, week, tab):

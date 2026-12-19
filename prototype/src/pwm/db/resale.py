@@ -1,6 +1,6 @@
 """Prevent resale until restrictions on the transferred stack or mail expire."""
 
-from sqlalchemy import CheckConstraint, func, select
+from sqlalchemy import CheckConstraint, case, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
@@ -35,8 +35,12 @@ def restrict(database, guid, available_at, *, kind="stack"):
     if not available_at:
         return
     row = upsert(database, Restriction).values(kind=kind, guid=guid, available_at=available_at)
+    later = case(
+        (Restriction.available_at < row.excluded.available_at, row.excluded.available_at),
+        else_=Restriction.available_at,
+    )
     query = row.on_conflict_do_update(
         index_elements=[Restriction.kind, Restriction.guid],
-        set_={"available_at": func.max(Restriction.available_at, row.excluded.available_at)},
+        set_={"available_at": later},
     )
     change_one(database, query, "Could not save the resale deadline")

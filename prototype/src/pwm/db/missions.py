@@ -96,7 +96,7 @@ def credit_defeat(database, role_id, mission_id, award, total):
         update(Progress.__table__)
         .where(_active(role_id, mission_id))
         .values(
-            loot_count=func.min(credited, total),
+            loot_count=case((credited >= total, total), else_=credited),
             stage=case((credited >= total, COMPLETED), else_=Progress.stage),
         )
         .returning(Progress.loot_count, Progress.stage)

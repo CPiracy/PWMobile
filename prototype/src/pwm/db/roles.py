@@ -1,6 +1,6 @@
 """Manage account-scoped Global roles, saved positions and progression."""
 
-from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, func, insert, literal, select, text, update
+from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, case, func, insert, literal, select, text, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -274,6 +274,6 @@ def adjust_max_hp(database, role_id, delta, error):
     statement = (
         update(Stats.__table__)
         .where(Stats.character_id == role_id, maximum.between(1, 2147483647))
-        .values(max_hp=maximum, hp=func.min(Stats.hp, maximum))
+        .values(max_hp=maximum, hp=case((Stats.hp > maximum, maximum), else_=Stats.hp))
     )
     change_one(database, statement, error)

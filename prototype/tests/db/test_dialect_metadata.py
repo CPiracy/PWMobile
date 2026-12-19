@@ -1,12 +1,14 @@
 """Check the SQLAlchemy metadata shared by supported and prospective databases."""
 
+from unittest.mock import Mock
+
 import pytest
 from sqlalchemy import create_mock_engine
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateIndex
 
-from pwm.db import ground_items, guild, market, party_instances
+from pwm.db import ground_items, guild, market, missions, party_instances, recharges, resale, roles
 from pwm.db.transaction import has_transaction
 
 
@@ -38,3 +40,25 @@ def test_logical_transaction_check_does_not_acquire_a_postgresql_connection():
         with session.begin():
             assert has_transaction(session)
         assert not has_transaction(session)
+
+
+def test_row_limits_do_not_compile_as_postgresql_aggregates(monkeypatch):
+    """Check bounded updates and weekly totals against PostgreSQL function signatures."""
+    bind = create_mock_engine("postgresql://", lambda *args, **kwargs: None)
+    statements = []
+
+    def record(statement):
+        statements.append(str(statement.compile(dialect=bind.dialect)).lower())
+        return result
+
+    result = Mock(rowcount=1)
+    result.fetchone.return_value = (1, 2, 3)
+    with Session(bind) as session:
+        monkeypatch.setattr(session, "execute", record)
+        missions.credit_defeat(session, 1, 2, 3, 5)
+        roles.adjust_max_hp(session, 1, 10, "failed to update HP")
+        resale.restrict(session, 1, 123)
+        recharges.weekly_snapshot(session, "owner", 1, 2, 100)
+    assert len(statements) == 4
+    for sql in statements:
+        assert "min(" not in sql and "max(" not in sql

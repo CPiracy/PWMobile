@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="lab.pwm.cdntrust">
     <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:allowBackup="false" android:usesCleartextTraffic="false">
+    <application android:allowBackup="false" android:networkSecurityConfig="@xml/relay_policy">
         <activity android:name="lab.pwm.trust.CdnTrustActivity" android:exported="true"/>
     </application>
 </manifest>

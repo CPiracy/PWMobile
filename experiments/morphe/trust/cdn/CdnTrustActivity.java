@@ -22,6 +22,12 @@ public final class CdnTrustActivity extends Activity {
 
     private void fetch(ServerTrust trust) {
         try {
+            if (getIntent().getBooleanExtra("relay", false)) {
+                URL origin = new URL("https://127.0.0.1:19544");
+                CdnRelayTest.run(origin, trust.forServer(origin));
+                report("Relay checks passed");
+                return;
+            }
             URL url = new URL("https://127.0.0.1:19544/check.txt");
             var connection = (HttpsURLConnection) url.openConnection();
             connection.setSSLSocketFactory(trust.forServer(url));
@@ -41,6 +47,7 @@ public final class CdnTrustActivity extends Activity {
             report("HTTPS 200");
         } catch (Exception error) {
             report("Rejected: " + error.getClass().getSimpleName());
+            Log.i("CdnTrust", "At " + error.getStackTrace()[0]);
         }
     }
 

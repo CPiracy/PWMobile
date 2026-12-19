@@ -47,27 +47,47 @@ with open(dex, 'rb') as f: dex_data = f.read()
 zi = zipfile.ZipFile(f'{work}/patched.apk')
 zo = zipfile.ZipFile(f'{work}/{name}.apk', 'w', zipfile.ZIP_DEFLATED)
 drop_guid = os.environ.get('DROP_OBB_GUID', '0') == '1'
+seen = set()
 for i in zi.infolist():
     if drop_guid and i.filename == 'assets/unity_obb_guid':
         continue
-    zo.writestr(i, zi.read(i.filename))
+    zo.writestr(i, zi.read(i.filename)); seen.add(i.filename)
 zo.writestr('classes9.dex', dex_data)
-if os.environ.get('EMBED', '1') != '0':
+embed = os.environ.get('EMBED', '1')
+if embed != '0':
+    # EMBED=1 mirrors the AppGallery single-APK layout: base + patch assets
+    # only; Sub/Puf content arrives from the CDN. EMBED=2 additionally
+    # embeds main common bundles and depstexture for offline runs.
     patch = zipfile.ZipFile(f'{obb}/patch.252.com.pwrd.pwm.obb')
-    main = zipfile.ZipFile(f'{obb}/main.252.com.pwrd.pwm.obb')
-    seen = set()
     for i in patch.infolist():
-        if i.filename.startswith('assets/'):
+        if i.filename.startswith('assets/') and i.filename not in seen:
             zo.writestr(i, patch.read(i.filename)); seen.add(i.filename)
-    for i in main.infolist():
-        if i.filename.startswith('assets/ResData/common/') and i.filename not in seen:
-            zo.writestr(i, main.read(i.filename)); seen.add(i.filename)
-    common = f'{mirror}/SubResPackage/ResData/sub_ResData/common/'
-    for n in sorted(os.listdir(common)):
-        if n.startswith('depstexture_'):
-            with open(common + n, 'rb') as f:
-                zo.writestr('assets/ResData/common/' + n, f.read())
-    patch.close(); main.close()
+    patch.close()
+    # EMBED=2: main common bundles + depstexture for offline runs.
+    # EMBED=3: EMBED=1 + main scene/single bundles. Morphe strips
+    # unity_obb_guid, so every lab APK runs embedded-mode; world entry
+    # (GC_ENTER_SCENE) needs ResData/scene/single, which GP base and patch
+    # OBB both lack. The AppGallery single-APK embeds scene .data the same
+    # way. Only scene/single is embedded (0.31 GB); the rest of the main
+    # OBB (common, scene/block) is covered by the CDN mirror, and the full
+    # main-OBB variant would exceed the 4 GB APK install limit.
+    if embed == '2':
+        main = zipfile.ZipFile(f'{obb}/main.252.com.pwrd.pwm.obb')
+        for i in main.infolist():
+            if i.filename.startswith('assets/ResData/common/') and i.filename not in seen:
+                zo.writestr(i, main.read(i.filename)); seen.add(i.filename)
+        main.close()
+        common = f'{mirror}/SubResPackage/ResData/sub_ResData/common/'
+        for n in sorted(os.listdir(common)):
+            if n.startswith('depstexture_') and 'assets/ResData/common/' + n not in seen:
+                with open(common + n, 'rb') as f:
+                    zo.writestr('assets/ResData/common/' + n, f.read())
+    if embed == '3':
+        main = zipfile.ZipFile(f'{obb}/main.252.com.pwrd.pwm.obb')
+        for i in main.infolist():
+            if i.filename.startswith('assets/ResData/scene/single/') and i.filename not in seen:
+                zo.writestr(i, main.read(i.filename)); seen.add(i.filename)
+        main.close()
 zo.close(); zi.close()
 print(f"APK: {os.path.getsize(f'{work}/{name}.apk')/1e9:.2f} GB")
 EOF

@@ -39776,6 +39776,69 @@ intro_cutscene = 8123
         self.assertFalse(list(self.directory.glob("*.sock")))
 
     @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
+    def test_bigworld_reconnect_keeps_delivery_current_and_world_local(self):
+        """Restore cross-world delivery after a peer restart without replaying missed chat."""
+        profile = {
+            "server_level": 15,
+            "minimum_server_level": 15,
+            "minimum_role_level": 1,
+            "cooldown_seconds": 0,
+            "relay_directory": str(self.directory),
+            "worlds": [{"id": 1, "name": "Lake"}, {"id": 2, "name": "Hill"}],
+        }
+
+        def join_world(stack, world_id, role=None):
+            """Enter a new or existing role in its own persistent world."""
+            self.database = self.directory / f"reconnect-{world_id}.sqlite3"
+            factory = partial(GlobalGameServer, world_id=world_id, scene_players=True, bigworld_chat=profile)
+            web, game = stack.enter_context(self.serve(world_chat_cooldown=0, game_factory=factory))
+            _, ticket = self.ticket(web, TEST_KEY)
+            client = stack.enter_context(self.connect(game, ticket))
+            self.take(client, 10003)
+            if role is None:
+                role = self.create(client, f"Writer{world_id}")
+            else:
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+            self.take(client, 12035)
+            self.take(client, 12508)
+            self.read_scene(client, role, include_config=False)
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            return role, client
+
+        with ExitStack() as live_world:
+            _, first = join_world(live_world, 1)
+            with ExitStack() as peer_world:
+                reader, second = join_world(peer_world, 2)
+                first.send(10879, text(1, "Before") + integer(2, 22))
+                for client in (first, second):
+                    self.assertEqual(self.take(client, 12560)[1], b"Before")
+                    self.flush_commands(client)
+            self.assertFalse((self.directory / "2.sock").exists())
+            first.send(10879, text(1, "Missed") + integer(2, 22))
+            self.assertEqual(self.take(first, 12560)[1], b"Missed")
+            first.send(10879, text(1, "LocalWhileOffline") + integer(2, 1))
+            self.assertEqual(self.take(first, 12560)[1], b"LocalWhileOffline")
+            self.flush_commands(first)
+
+            with ExitStack() as restored_world:
+                _, second = join_world(restored_world, 2, reader)
+                first.send(10879, text(1, "LakeOnly") + integer(2, 1))
+                second.send(10879, text(1, "HillOnly") + integer(2, 1))
+                for client, expected in ((first, b"LakeOnly"), (second, b"HillOnly")):
+                    message = self.take(client, 12560)
+                    self.assertEqual((message[1], message[2]), (expected, 1))
+                    self.flush_commands(client)
+                for sender, content in ((first, "Current"), (second, "Reply")):
+                    sender.send(10879, text(1, content) + integer(2, 22))
+                    for client in (first, second):
+                        message = self.take(client, 12560)
+                        self.assertEqual((message[1], message[2]), (content.encode(), 22))
+                        self.flush_commands(client)
+        self.assertFalse(list(self.directory.glob("*.sock")))
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
     def test_bigworld_relay_requires_mutual_membership_and_an_exclusive_endpoint(self):
         """Keep unrelated worlds and duplicate listeners out of the conversation."""
         with closing(LocalRelay(self.directory, 1, (2,))) as reader:

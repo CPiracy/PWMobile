@@ -85,7 +85,7 @@ class SceneProfile(Model):
     instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
     player_data_ids: dict[str, int] | None = None
     move_speed: int | float | NullMarker | None = None
-    ground_mesh: Name | None = None
+    ground_mesh: Name | NullMarker | None = None
     ground_poles: Name | NullMarker | None = None
     derive_spawn_height: bool | None = None
     require_ground_contact: bool | None = None

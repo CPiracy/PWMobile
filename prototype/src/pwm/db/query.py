@@ -110,7 +110,7 @@ def execute(database, statement):
     """
     if isinstance(database, sqlite3.Connection):
         compiled = statement.compile(dialect=_DIALECT, compile_kwargs={"render_postcompile": True})
-        return database.execute(compiled.string, compiled.params)
+        return database.execute(compiled.string, compiled.params or {})
     return database.execute(statement)
 
 

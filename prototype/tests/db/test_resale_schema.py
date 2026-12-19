@@ -120,3 +120,26 @@ def test_relisting_ignores_a_declaration_inside_a_literal_or_comment(tmp_path):
         before = table_sql(db, "lots")
         resale.allow_relisting(db, "lots", "sales")
         assert table_sql(db, "lots") == before
+
+
+def test_offline_relisting_preserves_receipts_and_extension_columns(tmp_path):
+    """Upgrade an offline profile twice without losing receipt links or custom fields.
+
+    Args:
+        tmp_path: Temporary directory for the legacy profile.
+    """
+    with closing(sqlite3.connect(tmp_path / "offline.db")) as db:
+        db.executescript(
+            """
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE lots (id INTEGER PRIMARY KEY AUTOINCREMENT, source_guid INTEGER NOT NULL UNIQUE, note TEXT);
+            CREATE TABLE sales (id INTEGER PRIMARY KEY REFERENCES lots(id), price INTEGER);
+            INSERT INTO lots VALUES (1, 42, 'legacy');
+            INSERT INTO sales VALUES (1, 700);
+            """
+        )
+        resale.allow_relisting(db, "lots", "sales")
+        resale.allow_relisting(db, "lots", "sales")
+        db.execute("INSERT INTO lots(source_guid) VALUES (42)")
+        assert db.execute("SELECT note, price FROM lots JOIN sales USING (id)").fetchall() == [("legacy", 700)]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

@@ -4,7 +4,7 @@ from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, func, insert, se
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, named, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -50,22 +50,11 @@ def create_test_recharge_schema(database):
     run_ddl(database, TEST_RECHARGE_SCHEMA)
     columns = table_columns(database, RechargeOrder.__tablename__)
     if "first_bonus" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE lab_test_recharges ADD COLUMN first_bonus INTEGER NOT NULL DEFAULT 0 CHECK (first_bonus >= 0)
-        """,
-        )
+        add_column(database, RechargeOrder.first_bonus)
     if "balance_after_refund" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE lab_test_recharges ADD COLUMN balance_after_refund INTEGER
-                CHECK (balance_after_refund IS NULL OR (balance_after_refund >= 0 AND state = 'confirmed'))
-        """,
-        )
+        add_column(database, RechargeOrder.balance_after_refund)
     if "confirmed_at" not in columns:
-        run_ddl(database, "ALTER TABLE lab_test_recharges ADD COLUMN confirmed_at REAL")
+        add_column(database, RechargeOrder.confirmed_at)
 
 
 def weekly_snapshot(database, account_id, week, next_week, limit):

@@ -2,12 +2,12 @@
 
 from contextlib import contextmanager
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, insert, select, update
+from sqlalchemy import CheckConstraint, ForeignKey, Index, insert, select, text, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db import resale
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_index, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_index, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 from pwm.db.transaction import transaction
 
@@ -101,7 +101,7 @@ def initialize_market(database):
         run_ddl(database, ddl)
     run_ddl(database, create_index(_ACTIVE_OWNER))
     if "approval_due" not in table_columns(database, "global_market_deals"):
-        run_ddl(database, "ALTER TABLE global_market_deals ADD COLUMN approval_due INTEGER NOT NULL DEFAULT 0")
+        add_column(database, DealRecord.approval_due, legacy_default=text("0"))
     resale.allow_relisting(database, LotRecord.__tablename__, DealRecord.__tablename__)
 
 

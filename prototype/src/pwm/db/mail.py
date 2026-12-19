@@ -6,7 +6,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base, Character
 from pwm.db.listings import Listing, Sale
 from pwm.db.market import DealRecord, LotRecord, MarketRecord
-from pwm.db.query import change_one, create_index, create_table, execute, run_ddl, table_columns, table_names
+from pwm.db.query import (
+    add_column,
+    change_one,
+    create_index,
+    create_table,
+    execute,
+    run_ddl,
+    table_columns,
+    table_names,
+)
 from pwm.db.roles import Role
 
 AUCTION_MAIL_BASE = 2**42
@@ -303,27 +312,12 @@ def initialize_mail(database):
     run_ddl(database, PLAYER_SEND_SCHEMA)
     columns = table_columns(database, Letter.__tablename__)
     if "source_guid" not in columns:
-        run_ddl(database, "ALTER TABLE global_mail ADD COLUMN source_guid INTEGER")
+        add_column(database, Letter.source_guid)
         _recover_transfer_sources(database)
     if "bound_ingots" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_mail ADD COLUMN bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0)
-        """,
-        )
+        add_column(database, Letter.bound_ingots)
     if "favorite" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_mail ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
-        """,
-        )
+        add_column(database, Letter.favorite)
     if "unbound_ingots" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_mail ADD COLUMN unbound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (unbound_ingots >= 0)
-        """,
-        )
+        add_column(database, Letter.unbound_ingots)
     run_ddl(database, _BY_ROLE)

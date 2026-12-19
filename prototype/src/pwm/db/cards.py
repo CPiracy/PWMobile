@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_sql
+from pwm.db.query import change_one, create_table, drop_table, execute, rename_table, run_ddl, table_sql
 from pwm.db.roles import Role
 
 
@@ -61,25 +61,25 @@ def initialize(database, *, ranks=False):
     info = func.pragma_table_info(Placement.__tablename__).table_valued("name", "pk")
     columns = dict(execute(database, select(info.c.name, info.c.pk)).fetchall())
     if columns and not columns.get("card_guid"):
-        run_ddl(database, "ALTER TABLE global_card_formation_slot RENAME TO global_card_formation_slot_legacy")
+        rename_table(database, Placement, "global_card_formation_slot_legacy")
         run_ddl(database, SCHEMA)
         names = ("character_id", "array_idx", "card_guid", "slot")
         slots = table("global_card_formation_slot_legacy", *(column(name) for name in names))
         index = slots.c.array_idx if "array_idx" in columns else literal(0)
         source = select(slots.c.character_id, index, slots.c.card_guid, slots.c.slot)
         execute(database, insert(Placement.__table__).from_select(names, source))
-        run_ddl(database, "DROP TABLE global_card_formation_slot_legacy")
+        drop_table(database, "global_card_formation_slot_legacy")
     else:
         run_ddl(database, SCHEMA)
 
     sql = table_sql(database, Selection.__tablename__)
     if sql and "active_idxin(-1,0,1)" not in "".join(sql.lower().split()):
-        run_ddl(database, "ALTER TABLE global_card_formation_active RENAME TO global_card_formation_active_legacy")
+        rename_table(database, Selection, "global_card_formation_active_legacy")
         run_ddl(database, ACTIVE_SCHEMA)
         names = ("character_id", "active_idx")
         active = table("global_card_formation_active_legacy", *(column(name) for name in names))
         execute(database, insert(Selection.__table__).from_select(names, select(active)))
-        run_ddl(database, "DROP TABLE global_card_formation_active_legacy")
+        drop_table(database, "global_card_formation_active_legacy")
     else:
         run_ddl(database, ACTIVE_SCHEMA)
     if ranks:

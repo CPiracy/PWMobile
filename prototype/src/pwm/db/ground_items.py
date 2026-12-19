@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base
 from pwm.db.combat import SharedSpawn
 from pwm.db.party import Member, Party
-from pwm.db.query import change_one, create_index, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_index, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role, Stats
 
 
@@ -95,16 +95,13 @@ def initialize_ground_drops(database):
     run_ddl(database, GROUND_DROP_SCHEMA)
     columns = table_columns(database, Drop.__tablename__)
     if "party_id" not in columns:
-        run_ddl(
-            database,
-            "ALTER TABLE global_ground_drops ADD COLUMN party_id INTEGER REFERENCES parties (id) ON DELETE CASCADE",
-        )
+        add_column(database, Drop.party_id)
     if "expires_at" not in columns:
-        run_ddl(database, "ALTER TABLE global_ground_drops ADD COLUMN expires_at REAL")
+        add_column(database, Drop.expires_at)
     if "public_at" not in columns:
-        run_ddl(database, "ALTER TABLE global_ground_drops ADD COLUMN public_at REAL")
+        add_column(database, Drop.public_at)
     if "source_guid" not in columns:
-        run_ddl(database, "ALTER TABLE global_ground_drops ADD COLUMN source_guid INTEGER")
+        add_column(database, Drop.source_guid)
     run_ddl(database, _DEADLINES)
     run_ddl(database, _PUBLIC)
     run_ddl(database, _SOURCES)
@@ -114,7 +111,7 @@ def initialize_contributions(database):
     """Allow existing shared targets to keep their previous score."""
     run_ddl(database, _CONTRIBUTION_SCHEMA)
     if "opening_bonus" not in table_columns(database, Contribution.__tablename__):
-        run_ddl(database, "ALTER TABLE global_drop_contributions ADD COLUMN opening_bonus INTEGER NOT NULL DEFAULT 0")
+        add_column(database, Contribution.opening_bonus)
     run_ddl(database, _CONTRIBUTOR)
 
 

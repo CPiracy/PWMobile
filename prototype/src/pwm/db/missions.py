@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
 ACCEPTED = 1
@@ -38,27 +38,15 @@ def initialize_missions(database):
     run_ddl(database, MISSION_SCHEMA)
     columns = table_columns(database, Progress.__tablename__)
     if "loot_count" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_missions ADD COLUMN loot_count INTEGER NOT NULL DEFAULT 0
-            CHECK (loot_count BETWEEN 0 AND 2147483647)
-        """,
-        )
+        add_column(database, Progress.loot_count)
     if "copy_event" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_missions ADD COLUMN copy_event INTEGER NOT NULL DEFAULT 0
-            CHECK (copy_event >= 0)
-        """,
-        )
+        add_column(database, Progress.copy_event)
     if "timer_deadline" not in columns:
-        run_ddl(database, "ALTER TABLE global_missions ADD COLUMN timer_deadline REAL")
+        add_column(database, Progress.timer_deadline)
     if "copy_deadline" not in columns:
-        run_ddl(database, "ALTER TABLE global_missions ADD COLUMN copy_deadline INTEGER")
+        add_column(database, Progress.copy_deadline)
     if "copy_result_until" not in columns:
-        run_ddl(database, "ALTER TABLE global_missions ADD COLUMN copy_result_until INTEGER")
+        add_column(database, Progress.copy_result_until)
 
 
 def _key(role_id, mission_id):

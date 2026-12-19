@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.combat import PrivateTarget
-from pwm.db.query import change_one, create_table, execute, execute_many, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, execute_many, table_columns
 from pwm.db.roles import Role
 from pwm.db.standings import BattleResult
 
@@ -87,10 +87,7 @@ UPGRADE_SCHEMA = create_table(Upgrade)
 def ensure_observer_column(database):
     """Leave legacy entries unclassified until the matching roster is known."""
     if "is_observer" not in table_columns(database, MatchEntry.__tablename__):
-        run_ddl(
-            database,
-            "ALTER TABLE global_practice_match_entries ADD COLUMN is_observer INTEGER CHECK (is_observer IN (0, 1))",
-        )
+        add_column(database, MatchEntry.is_observer)
 
 
 def pending_entries(database, mode, key):

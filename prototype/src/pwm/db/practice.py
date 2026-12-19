@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role, Stats
 
 
@@ -65,10 +65,7 @@ def ensure_practice_schema(database):
     """Give every existing learned node rank one on a legacy upgrade."""
     run_ddl(database, PRACTICE_SCHEMA)
     if "rank" not in table_columns(database, Rank.__tablename__):
-        run_ddl(
-            database,
-            "ALTER TABLE global_practice_ranks ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank BETWEEN 1 AND 2147483647)",
-        )
+        add_column(database, Rank.rank)
 
 
 def node_rank(database, role_id, node_id):

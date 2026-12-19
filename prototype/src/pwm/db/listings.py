@@ -5,7 +5,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db import resale
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, named, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -57,7 +57,7 @@ def initialize_auction(database):
     run_ddl(database, BUYOUT_SCHEMA)
     columns = table_columns(database, "lab_auction_sales")
     if "delivered_to_bag" not in columns:
-        run_ddl(database, "ALTER TABLE lab_auction_sales ADD COLUMN delivered_to_bag BOOLEAN NOT NULL DEFAULT 0")
+        add_column(database, Sale.delivered_to_bag)
     resale.allow_relisting(database, Listing.__tablename__, Sale.__tablename__)
 
 

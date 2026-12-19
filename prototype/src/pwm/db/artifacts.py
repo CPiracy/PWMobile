@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role, adjust_max_hp
 
 
@@ -84,7 +84,7 @@ def initialize(database, *, enabled):
     if "applied_max_hp" not in table_columns(database, Active.__tablename__):
         if not enabled:
             return []
-        run_ddl(database, "ALTER TABLE global_active_artifact ADD COLUMN applied_max_hp INTEGER NOT NULL DEFAULT 0")
+        add_column(database, Active.applied_max_hp)
     return execute(database, select(Active.character_id)).fetchall()
 
 

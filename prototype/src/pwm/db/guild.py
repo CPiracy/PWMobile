@@ -20,7 +20,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base, Character
 from pwm.db.auction import BidLot, EventReward
 from pwm.db.party import Member
-from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns, table_exists
+from pwm.db.query import (
+    add_column,
+    change_one,
+    create_index,
+    create_table,
+    execute,
+    named,
+    run_ddl,
+    table_columns,
+    table_exists,
+)
 from pwm.db.roles import Role, Stats
 from pwm.db.schema import fill_membership_ids, migration
 
@@ -152,35 +162,17 @@ def initialize(database):
             run_ddl(database, statement)
         columns = table_columns(database, Membership.__tablename__)
         if "can_withdraw" not in columns:
-            run_ddl(
-                database,
-                """
-                ALTER TABLE local_guild_relationships ADD COLUMN can_withdraw INTEGER NOT NULL DEFAULT 0
-                CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted)
-            """,
-            )
+            add_column(database, Membership.can_withdraw)
         if "storage_officer" not in columns:
-            run_ddl(
-                database,
-                """
-                ALTER TABLE local_guild_relationships ADD COLUMN storage_officer INTEGER NOT NULL DEFAULT 0
-                CHECK (storage_officer IN (0, 1) AND storage_officer <= accepted)
-            """,
-            )
+            add_column(database, Membership.storage_officer)
         if "membership_id" not in columns:
-            run_ddl(database, "ALTER TABLE local_guild_relationships ADD COLUMN membership_id TEXT")
+            add_column(database, Membership.membership_id)
         fill_membership_ids(database, Membership, Membership.accepted == 1)
         if "accepted_at" not in columns:
-            run_ddl(database, "ALTER TABLE local_guild_relationships ADD COLUMN accepted_at INTEGER")
+            add_column(database, Membership.accepted_at)
         columns = table_columns(database, Pact.__tablename__)
         if "kind" not in columns:
-            run_ddl(
-                database,
-                """
-                ALTER TABLE local_guild_pacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'pact'
-                CHECK (kind = 'pact' OR (kind = 'conflict' AND status = 'active'))
-            """,
-            )
+            add_column(database, Pact.kind)
 
 
 def membership(database, character_id):

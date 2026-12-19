@@ -6,7 +6,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, and_, bindparam, case, exist
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, execute_many, named, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, execute_many, named, run_ddl, table_columns
 from pwm.db.roles import Role
 
 DEFAULT_COMMISSION_BPS = 1000
@@ -18,7 +18,6 @@ class BidLot(Base):
 
     __tablename__ = "lab_auction_bid_lots"
     __table_args__ = (
-        CheckConstraint("guild_id > 0"),
         CheckConstraint(
             f"(bidder_id IS NULL AND amount = 0) OR (bidder_id IS NOT NULL AND amount BETWEEN 1 AND {MAX_BID_CREDITS})"
         ),
@@ -32,7 +31,7 @@ class BidLot(Base):
     bidder_id: Mapped[int | None] = mapped_column(ForeignKey(Role.character_id))
     amount: Mapped[int] = mapped_column(server_default="0")
     closed_at: Mapped[int | None]
-    guild_id: Mapped[int | None]
+    guild_id: Mapped[int | None] = mapped_column(CheckConstraint("guild_id > 0"))
 
 
 class BidDelivery(Base):
@@ -43,7 +42,6 @@ class BidDelivery(Base):
         CheckConstraint("item_id BETWEEN 1 AND 2147483647"),
         CheckConstraint(f"price BETWEEN 0 AND {MAX_BID_CREDITS}"),
         CheckConstraint("(recipient_id IS NULL) = (price IS NULL)"),
-        CheckConstraint("commission_bps BETWEEN 0 AND 10000"),
     )
 
     lot_id: Mapped[int] = mapped_column(ForeignKey(BidLot.id, ondelete="CASCADE"), primary_key=True)
@@ -51,7 +49,9 @@ class BidDelivery(Base):
     sack_guid: Mapped[int | None]
     recipient_id: Mapped[int | None] = mapped_column(ForeignKey(Role.character_id))
     price: Mapped[int | None]
-    commission_bps: Mapped[int] = mapped_column(server_default=str(DEFAULT_COMMISSION_BPS))
+    commission_bps: Mapped[int] = mapped_column(
+        CheckConstraint("commission_bps BETWEEN 0 AND 10000"), server_default=str(DEFAULT_COMMISSION_BPS)
+    )
 
 
 class EventShare(Base):
@@ -142,21 +142,17 @@ def initialize_bids(database):
         run_ddl(database, ddl)
     columns = table_columns(database, BidLot.__tablename__)
     if "guild_id" not in columns:
-        run_ddl(database, "ALTER TABLE lab_auction_bid_lots ADD COLUMN guild_id INTEGER CHECK (guild_id > 0)")
+        add_column(database, BidLot.guild_id)
     if "opens_at" not in columns:
-        run_ddl(database, "ALTER TABLE lab_auction_bid_lots ADD COLUMN opens_at INTEGER NOT NULL DEFAULT 0")
+        add_column(database, BidLot.opens_at)
     columns = table_columns(database, BidDelivery.__tablename__)
     if "sack_guid" not in columns:
-        run_ddl(database, "ALTER TABLE lab_auction_bid_deliveries ADD COLUMN sack_guid INTEGER")
+        add_column(database, BidDelivery.sack_guid)
     if "commission_bps" not in columns:
-        run_ddl(
-            database,
-            "ALTER TABLE lab_auction_bid_deliveries ADD COLUMN commission_bps INTEGER NOT NULL "
-            f"DEFAULT {DEFAULT_COMMISSION_BPS} CHECK (commission_bps BETWEEN 0 AND 10000)",
-        )
+        add_column(database, BidDelivery.commission_bps)
 
     if "payout" not in table_columns(database, EventShare.__tablename__):
-        run_ddl(database, "ALTER TABLE lab_auction_event_shares ADD COLUMN payout INTEGER CHECK (payout >= 0)")
+        add_column(database, EventShare.payout)
 
 
 def create_lot(database, owner_id, expires_at, guild_id, opens_at):

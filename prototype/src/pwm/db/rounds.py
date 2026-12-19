@@ -7,14 +7,13 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_index, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role
 from pwm.db.schema import migration
 
 MAX_PREPARATION_SECONDS = 30
 BALL_EDGE = 3
 _POSITION = f"ball_position BETWEEN {1 - BALL_EDGE} AND {BALL_EDGE - 1}"
-BALL_POSITION_SQL = f"INTEGER NOT NULL DEFAULT 0 CHECK ({_POSITION})"
 
 
 class Round(Base):
@@ -123,45 +122,27 @@ def initialize(database):
             run_ddl(database, statement)
         columns = table_columns(database, Round.__tablename__)
         if "finish_on_marker" not in columns:
-            run_ddl(
-                database,
-                """
-                ALTER TABLE local_rounds ADD COLUMN finish_on_marker INTEGER NOT NULL DEFAULT 0
-                CHECK (finish_on_marker IN (0, 1))
-            """,
-            )
+            add_column(database, Round.finish_on_marker)
         if "left_by" not in columns:
-            run_ddl(
-                database,
-                """
-                ALTER TABLE local_rounds ADD COLUMN left_by INTEGER
-                CHECK (left_by IS NULL OR (finished = 1 AND left_by IN (first_id, second_id)))
-            """,
-            )
+            add_column(database, Round.left_by)
         if "season_id" not in columns:
-            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN season_id TEXT")
+            add_column(database, Round.season_id)
         if "ball_version" not in columns:
-            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN ball_version INTEGER CHECK (ball_version >= 0)")
+            add_column(database, Round.ball_version)
         if "ball_holder_id" not in columns:
-            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN ball_holder_id INTEGER")
+            add_column(database, Round.ball_holder_id)
         if "ball_position" not in columns:
-            run_ddl(database, f"ALTER TABLE local_rounds ADD COLUMN ball_position {BALL_POSITION_SQL}")
+            add_column(database, Round.ball_position)
         if "ball_protected_until" not in columns:
-            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN ball_protected_until INTEGER")
+            add_column(database, Round.ball_protected_until)
         if "ball_goals" not in columns:
-            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN ball_goals TEXT")
+            add_column(database, Round.ball_goals)
         if "match_profile" not in columns:
-            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN match_profile TEXT")
+            add_column(database, Round.match_profile)
         if "preparation_seconds" not in columns:
-            run_ddl(
-                database,
-                f"""
-                ALTER TABLE local_rounds ADD COLUMN preparation_seconds INTEGER NOT NULL DEFAULT 0
-                CHECK (preparation_seconds BETWEEN 0 AND {MAX_PREPARATION_SECONDS})
-            """,
-            )
+            add_column(database, Round.preparation_seconds)
         if "starts_at" not in columns:
-            run_ddl(database, "ALTER TABLE local_rounds ADD COLUMN starts_at INTEGER")
+            add_column(database, Round.starts_at)
 
 
 def _leader(roles):

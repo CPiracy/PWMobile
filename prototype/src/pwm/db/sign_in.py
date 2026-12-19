@@ -4,7 +4,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, func, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -39,12 +39,7 @@ def initialize(database, starts_at):
     run_ddl(database, CALENDAR_SCHEMA)
     columns = table_columns(database, CalendarClaim.__tablename__)
     if "claimed_on_day" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_daily_sign_in_claims ADD COLUMN claimed_on_day INTEGER CHECK (claimed_on_day >= day)
-        """,
-        )
+        add_column(database, CalendarClaim.claimed_on_day)
 
 
 def claims(database, role_id, starts_at):

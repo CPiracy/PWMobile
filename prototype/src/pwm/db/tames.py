@@ -8,7 +8,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
 from pwm.db.inventory import BagStack
-from pwm.db.query import change_one, create_table, execute, named, run_ddl, table_columns, table_exists
+from pwm.db.query import (
+    add_column,
+    change_one,
+    create_table,
+    drop_table,
+    execute,
+    named,
+    rename_table,
+    run_ddl,
+    table_columns,
+    table_exists,
+)
 from pwm.db.roles import Role, Stats
 from pwm.db.transaction import savepoint
 
@@ -40,34 +51,22 @@ def initialize(database):
     run_ddl(database, SCHEMA)
     columns = table_columns(database, Tame.__tablename__)
     if "hunger" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_practice_tames ADD COLUMN
-            hunger INTEGER NOT NULL DEFAULT 0 CHECK (hunger BETWEEN 0 AND 2147483647)
-        """,
-        )
+        add_column(database, Tame.hunger)
     if "battle_selected" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_practice_tames ADD COLUMN
-            battle_selected INTEGER NOT NULL DEFAULT 0 CHECK (battle_selected IN (0, 1))
-        """,
-        )
+        add_column(database, Tame.battle_selected)
     if "skill_id" not in columns:
-        run_ddl(database, "ALTER TABLE global_practice_tames ADD COLUMN skill_id TEXT")
+        add_column(database, Tame.skill_id)
     if "skill_slot" not in columns:
-        run_ddl(database, "ALTER TABLE global_practice_tames ADD COLUMN skill_slot TEXT")
+        add_column(database, Tame.skill_slot)
     if "pet_guid" not in columns:
         with savepoint(database):
-            run_ddl(database, "ALTER TABLE global_practice_tames RENAME TO single_tames")
+            rename_table(database, Tame, "single_tames")
             run_ddl(database, SCHEMA)
             names = ("character_id", "data_id", "name", "hunger", "battle_selected", "skill_id", "skill_slot")
             pets = table("single_tames", *(column(name) for name in names))
             source = select(pets, pets.c.character_id)
             execute(database, insert(Tame.__table__).from_select((*names, "pet_guid"), source))
-            run_ddl(database, "DROP TABLE single_tames")
+            drop_table(database, "single_tames")
 
 
 def roster(database, account_id, role_id):

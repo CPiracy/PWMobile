@@ -2,10 +2,11 @@
 
 import sqlite3
 
-from sqlalchemy import column, func, select, table
+from alembic.ddl.base import AddColumn, RenameTable
+from sqlalchemy import Column, MetaData, Table, column, func, select, table
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.orm import Session
-from sqlalchemy.schema import CreateIndex, CreateTable
+from sqlalchemy.schema import CreateIndex, CreateTable, DropTable
 
 _DIALECT = sqlite.dialect(paramstyle="named")
 
@@ -18,6 +19,23 @@ def run_ddl(database, statement):
         database.execute(statement)
 
 
+def add_column(database, field, *, legacy_default=None):
+    """Install a missing mapped column without replacing an existing SQLite table.
+
+    Args:
+        database: Current world session or offline SQLite connection.
+        field: Mapped column attribute, with its inline constraints and defaults.
+        legacy_default: Default needed only when adding a simple, required column
+            to a table that already contains rows.
+    """
+    column = field.property.columns[0]
+    table_name = column.table.name
+    if legacy_default is not None:
+        column = Column(column.name, column.type, nullable=column.nullable, server_default=legacy_default)
+    statement = AddColumn(table_name, column, inline_references=bool(column.foreign_keys))
+    run_ddl(database, str(statement.compile(dialect=_DIALECT)))
+
+
 def create_table(model):
     """Produce the same SQLite DDL for the world and isolated profile fixtures."""
     return str(CreateTable(model.__table__, if_not_exists=True).compile(dialect=_DIALECT))
@@ -26,6 +44,30 @@ def create_table(model):
 def create_index(index):
     """Build SQLite DDL with the mapped columns and any partial-index predicate."""
     return str(CreateIndex(index, if_not_exists=True).compile(dialect=_DIALECT))
+
+
+def rename_table(database, model, name):
+    """Rename an installed table within the startup transaction.
+
+    Args:
+        database: Current write session or offline SQLite connection.
+        model: Mapped model whose table is being renamed.
+        name: New name for the installed table.
+    """
+    run_ddl(database, str(RenameTable(model.__tablename__, name).compile(dialect=_DIALECT)))
+
+
+def drop_table(database, name, *, schema=None, if_exists=False):
+    """Remove a temporary legacy table within the startup transaction.
+
+    Args:
+        database: Current write session or offline SQLite connection.
+        name: Name of the legacy table to drop.
+        schema: Explicit SQLite namespace when a temporary table could shadow the target.
+        if_exists: Allow a missing table during an idempotent upgrade.
+    """
+    statement = DropTable(Table(name, MetaData(), schema=schema), if_exists=if_exists)
+    run_ddl(database, str(statement.compile(dialect=_DIALECT)))
 
 
 _SCHEMA = table("sqlite_schema", column("type"), column("name"), column("sql"))

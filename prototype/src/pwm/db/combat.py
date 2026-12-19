@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, execute_many, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, execute_many, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -33,7 +33,7 @@ def initialize_shared_spawns(database):
     """Keep pending respawns in old worlds without adding a corpse duration."""
     run_ddl(database, SHARED_SPAWN_SCHEMA)
     if "corpse_until_ms" not in table_columns(database, SharedSpawn.__tablename__):
-        run_ddl(database, "ALTER TABLE global_shared_combat_spawns ADD COLUMN corpse_until_ms INTEGER")
+        add_column(database, SharedSpawn.corpse_until_ms)
 
 
 def room_spawns(database, scene_class, scene_instance):

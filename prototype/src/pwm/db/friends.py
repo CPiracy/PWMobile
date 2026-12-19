@@ -17,7 +17,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_index, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role, Stats
 from pwm.db.schema import migration
 
@@ -82,7 +82,7 @@ def initialize(database):
         for statement in _SCHEMA:
             run_ddl(database, statement)
         if "audio" not in table_columns(database, FriendMessage.__tablename__):
-            run_ddl(database, "ALTER TABLE local_friend_messages ADD COLUMN audio TEXT")
+            add_column(database, FriendMessage.audio)
 
 
 def _other(character_id):

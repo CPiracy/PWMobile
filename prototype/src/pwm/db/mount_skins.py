@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -44,9 +44,9 @@ def create_mount_skin_schema(database):
     """Upgrade prior saves without expiring existing permanent appearances."""
     run_ddl(database, MOUNT_SKIN_SCHEMA)
     columns = table_columns(database, Appearance.__tablename__)
-    for column in ("auto_mount_id", "charm_value", "riding", "expires_at"):
-        if column not in columns:
-            run_ddl(database, f"ALTER TABLE global_mount_skins ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+    for column in (Appearance.auto_mount_id, Appearance.charm_value, Appearance.riding, Appearance.expires_at):
+        if column.key not in columns:
+            add_column(database, column)
 
 
 def collect(database, role_id, skin, now):

@@ -7,7 +7,18 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_index, create_table, execute, named, run_ddl, table_columns, table_exists
+from pwm.db.query import (
+    add_column,
+    change_one,
+    create_index,
+    create_table,
+    drop_table,
+    execute,
+    named,
+    run_ddl,
+    table_columns,
+    table_exists,
+)
 from pwm.db.roles import Role, Stats
 from pwm.db.schema import fill_membership_ids, migration
 
@@ -108,17 +119,17 @@ def initialize(database):
             run_ddl(database, statement)
         columns = table_columns(database, Member.__tablename__)
         if "membership_id" not in columns:
-            run_ddl(database, "ALTER TABLE party_members ADD COLUMN membership_id TEXT NOT NULL DEFAULT ''")
+            add_column(database, Member.membership_id, legacy_default="")
         fill_membership_ids(database, Member)
         run_ddl(database, MEMBERSHIP_INDEX)
-        run_ddl(database, "DROP TABLE IF EXISTS main.party_match_queue")
+        drop_table(database, "party_match_queue", schema="main", if_exists=True)
         party_columns = table_columns(database, Party.__tablename__)
         if "match_destination" not in party_columns:
-            run_ddl(database, "ALTER TABLE parties ADD COLUMN match_destination TEXT")
+            add_column(database, Party.match_destination)
         if "leadership_revision" not in party_columns:
-            run_ddl(database, "ALTER TABLE parties ADD COLUMN leadership_revision INTEGER NOT NULL DEFAULT 0")
+            add_column(database, Party.leadership_revision)
         if "is_group" not in party_columns:
-            run_ddl(database, "ALTER TABLE parties ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0")
+            add_column(database, Party.is_group)
 
 
 def party_for(database, character_id):

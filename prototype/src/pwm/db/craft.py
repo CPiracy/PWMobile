@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -59,7 +59,7 @@ def initialize_craft(database):
     run_ddl(database, create_table(DepletedSource))
     columns = table_columns(database, "global_gather_depleted")
     if "ready_at" not in columns:
-        run_ddl(database, "ALTER TABLE global_gather_depleted ADD COLUMN ready_at REAL")
+        add_column(database, DepletedSource.ready_at)
     initialize_craft_ranks(database)
 
 
@@ -68,10 +68,7 @@ def initialize_craft_ranks(database):
     run_ddl(database, create_table(CraftRanks))
     columns = table_columns(database, "global_craft_ranks")
     if "product_drug" not in columns:
-        run_ddl(
-            database,
-            "ALTER TABLE global_craft_ranks ADD COLUMN product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)",
-        )
+        add_column(database, CraftRanks.product_drug)
     run_ddl(database, create_table(Contribution))
 
 

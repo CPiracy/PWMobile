@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.inventory import BagStack
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role, Stats, adjust_max_hp
 
 STUDY_CAPACITY = 99999
@@ -82,20 +82,11 @@ def initialize(database, *, first_slot):
     run_ddl(database, BOOK_SCHEMA)
     columns = table_columns(database, Book.__tablename__)
     if "rank" not in columns:
-        run_ddl(
-            database,
-            "ALTER TABLE global_sacred_books ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2))",
-        )
+        add_column(database, Book.rank)
     if first_slot:
         run_ddl(database, FIRST_SLOT_SCHEMA)
     if "applied_max_hp" not in columns:
-        run_ddl(
-            database,
-            """
-            ALTER TABLE global_sacred_books ADD COLUMN applied_max_hp
-            INTEGER NOT NULL DEFAULT 0 CHECK (applied_max_hp BETWEEN 0 AND 2147483647)
-        """,
-        )
+        add_column(database, Book.applied_max_hp)
 
 
 def owners_with_stats(database, book_id):

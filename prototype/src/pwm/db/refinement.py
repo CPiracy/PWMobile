@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base
 from pwm.db.equipment import Equipment
 from pwm.db.inventory import BagStack
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 
 
 class Refinement(Base):
@@ -26,9 +26,7 @@ def create_refinement_schema(database):
     run_ddl(database, SCHEMA)
     columns = table_columns(database, "lab_item_refinements")
     if "level" not in columns:
-        run_ddl(
-            database, "ALTER TABLE lab_item_refinements ADD COLUMN level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)"
-        )
+        add_column(database, Refinement.level)
 
 
 def _ranks(pack, role_id, item_id, *, include_unranked=False):

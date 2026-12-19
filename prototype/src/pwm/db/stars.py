@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.equipment import Equipment
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role
 
 
@@ -91,20 +91,14 @@ def create_experience_schema(database):
     """Allow previous experience rows to inherit authored starting levels."""
     run_ddl(database, STARPLATE_EXPERIENCE_SCHEMA)
     if "level" not in table_columns(database, Experience.__tablename__):
-        run_ddl(
-            database,
-            "ALTER TABLE global_starplate_experience ADD COLUMN level INTEGER CHECK (level BETWEEN 1 AND 2147483647)",
-        )
+        add_column(database, Experience.level)
 
 
 def initialize_slots(database):
     """Adopt legacy occupied constellation slots as rank one."""
     run_ddl(database, SLOT_SCHEMA)
     if "rank" not in table_columns(database, Slot.__tablename__):
-        run_ddl(
-            database,
-            "ALTER TABLE global_constellation_slots ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank > 0)",
-        )
+        add_column(database, Slot.rank)
 
 
 def equipped(database, role_id, slot, item_id):

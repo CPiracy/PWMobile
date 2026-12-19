@@ -4,7 +4,7 @@ from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, case, delete, in
 from sqlalchemy.orm import Mapped, aliased, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, named, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, named, run_ddl, table_columns
 from pwm.db.roles import Role
 from pwm.db.schema import migration
 
@@ -69,9 +69,9 @@ def initialize(database):
         run_ddl(database, SCHEMA)
         columns = table_columns(database, Partnership.__tablename__)
         if "expires_at" not in columns:
-            run_ddl(database, "ALTER TABLE local_partnerships ADD COLUMN expires_at REAL")
+            add_column(database, Partnership.expires_at)
         if "accepted_at" not in columns:
-            run_ddl(database, "ALTER TABLE local_partnerships ADD COLUMN accepted_at INTEGER")
+            add_column(database, Partnership.accepted_at)
         run_ddl(database, APPOINTMENTS)
         run_ddl(database, RECEIPTS)
 

@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
 from pwm.db.roles import Role, Stats
 
 
@@ -38,10 +38,7 @@ def create_schema(database):
     """Retain the original one-star state when upgrading existing collections."""
     run_ddl(database, SCHEMA)
     if "stars" not in table_columns(database, Card.__tablename__):
-        run_ddl(
-            database,
-            "ALTER TABLE global_pneuma ADD COLUMN stars INTEGER NOT NULL DEFAULT 1 CHECK (stars BETWEEN 1 AND 6)",
-        )
+        add_column(database, Card.stars)
     run_ddl(database, UNIVERSAL_SCHEMA)
 
 

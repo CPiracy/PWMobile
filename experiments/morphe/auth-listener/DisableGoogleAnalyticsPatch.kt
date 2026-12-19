@@ -13,6 +13,7 @@ private val analyticsOffFlags = mapOf(
     "firebase_analytics_collection_deactivated" to "true",
     "firebase_analytics_collection_enabled" to "false",
     "firebase_crashlytics_collection_enabled" to "false",
+    "firebase_messaging_auto_init_enabled" to "false",
     "firebase_sessions_enabled" to "false",
     "firebase_data_collection_default_enabled" to "false",
     "firebase_performance_collection_enabled" to "false",
@@ -24,15 +25,41 @@ private val analyticsOffFlags = mapOf(
     "google_analytics_default_allow_ad_user_data" to "false",
     "google_analytics_default_allow_ad_personalization_signals" to "false",
     // Facebook ads / auto event logging.
+    "com.facebook.sdk.AutoInitEnabled" to "false",
     "com.facebook.sdk.AdvertiserIDCollectionEnabled" to "false",
     "com.facebook.sdk.AutoLogAppEventsEnabled" to "false",
 )
 
-// Declared third-party analytics/ads components to disable in the manifest.
+private val unwantedPermissions = setOf(
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.ACCESS_NOTIFICATION_POLICY",
+    "com.google.android.c2dm.permission.RECEIVE",
+    "com.google.android.gms.permission.AD_ID",
+    "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+    "android.permission.ACCESS_ADSERVICES_AD_ID",
+    "android.permission.ACCESS_ADSERVICES_CUSTOM_AUDIENCE",
+    "android.permission.ACCESS_ADSERVICES_TOPICS",
+    "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+)
+
+private val offlineComponents = setOf(
+    "com.google.firebase.iid.FirebaseInstanceIdReceiver",
+    "com.google.firebase.messaging.FirebaseMessagingService",
+    "com.google.firebase.sessions.SessionLifecycleService",
+    "com.wanmei.pwim.notification.AlarmReceiver",
+    "com.wanmei.pwim.notification.AlarmService",
+    "com.wpsdk.global.core.moudle.record.RoleLoginRecordReceiver",
+    "com.wpsdk.global.core.moudle.push.FMPushService",
+    "com.wpsdk.log.InitPersistentLogProvider",
+    "com.navercorp.nng.android.core.jackpot.JackpotLogCollectJobService",
+)
+
 private fun isAnalyticsComponent(name: String): Boolean =
-    name.startsWith("com.adjust.") ||
+    name in offlineComponents ||
+        name.startsWith("com.google.android.datatransport.") ||
+        name.startsWith("com.adjust.") ||
         name.startsWith("com.appsflyer.") ||
-        name.startsWith("com.facebook.") ||
+        name == "com.facebook.internal.FacebookInitProvider" ||
         name.startsWith("com.moengage.") ||
         name.startsWith("com.comscore.") ||
         name.startsWith("com.amplitude.") ||
@@ -46,8 +73,8 @@ private fun isAnalyticsComponent(name: String): Boolean =
 val disableGoogleAnalytics = resourcePatch(
     name = "Disable Google/Firebase analytics (lab isolation)",
     description = "Manifest opt-out for Firebase Analytics/Crashlytics/Sessions/Performance and " +
-        "Google ad-id, Facebook ad-id/auto-events; disables declared analytics/ads components. " +
-        "WPSDK/game telemetry is NOT covered here and is isolated separately.",
+        "Google and Facebook ad IDs. Disables push, alarm and telemetry components. " +
+        "Direct network calls require separate controls.",
 ) {
     compatibleWith(
         Compatibility(
@@ -61,12 +88,21 @@ val disableGoogleAnalytics = resourcePatch(
         document("AndroidManifest.xml").use { document ->
             val application = document.getElementsByTagName("application").item(0) as? Element
                 ?: error("AndroidManifest.xml has no <application>")
+            val permissions = document.getElementsByTagName("uses-permission")
+            for (i in permissions.length - 1 downTo 0) {
+                val node = permissions.item(i) as Element
+                if (node.getAttribute("android:name") in unwantedPermissions) node.parentNode.removeChild(node)
+            }
             val existing = mutableSetOf<String>()
             val metadata = application.getElementsByTagName("meta-data")
             for (i in 0 until metadata.length) {
                 val node = metadata.item(i) as? Element ?: continue
+                if (node.parentNode != application) continue
                 val name = node.getAttribute("android:name")
-                analyticsOffFlags[name]?.let { node.setAttribute("android:value", it) }
+                analyticsOffFlags[name]?.let {
+                    node.removeAttribute("android:resource")
+                    node.setAttribute("android:value", it)
+                }
                 existing.add(name)
             }
             analyticsOffFlags.forEach { (name, value) ->

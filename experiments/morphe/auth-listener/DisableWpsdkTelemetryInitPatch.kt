@@ -2,91 +2,97 @@ package app.template.patches.lab
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.extensions.InstructionExtensions.removeInstructions
 import app.morphe.patcher.patch.resourcePatch
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import org.w3c.dom.Element
 import app.morphe.patcher.patch.ApkFileType
 import app.morphe.patcher.patch.AppTarget
 import app.morphe.patcher.patch.Compatibility
-import com.android.tools.smali.dexlib2.AccessFlags
-import org.w3c.dom.Element
+import app.morphe.patcher.patch.bytecodePatch
 
-// "Do not initialize" isolation: instead of hooking every telemetry/ads/push
-// method, stop the SDK init entry points so the modules never start.
-// See research/morphe-wpsdk.md: UnityPlayerApplication.onCreate -> GlobalSdk.init
-// (early AppsFlyer/AdvertiseManager, DFGA, Firebase Crashlytics) is separate from
-// SDKService.initSDK; ContentProvider.onCreate runs even before Application.
-// Caveat: late FirebaseCrashlytics.getInstance()/log calls must stay safe — keep
-// the collection-off manifest flags (DisableGoogleAnalyticsPatch) so getInstance
-// works but sends nothing, rather than removing the class outright.
-
-private val initProviders = listOf(
-    "com.google.firebase.provider.FirebaseInitProvider",
-    "com.facebook.internal.FacebookInitProvider",
-    "com.adjust.sdk.SystemLifecycleContentProvider",
-    "com.appsflyer.xiaomi_referrer.XiaomiReferrerInitProvider",
-    "com.appsflyer.huawei_referrer.HuaweiReferrerInitProvider",
-    "com.appsflyer.samsung_referrer.SamsungReferrerInitProvider",
-    "com.vk.api.sdk.internal.VKInitProvider",
-    "com.wpsdk.log.InitPersistentLogProvider",
-    "com.huawei.agconnect.core.provider.AGConnectInitializeProvider",
+private object AdvertisingLibraryAvailable : Fingerprint(
+    definingClass = "Lcom/wpsdk/global/ad/AdvertiseManager;",
+    name = "d",
+    parameters = listOf("I"),
+    returnType = "Z",
 )
 
-private val pushAndRecord = listOf(
-    "com.wpsdk.global.core.moudle.push.FMPushService",
-    "com.wpsdk.global.core.moudle.record.RoleLoginRecordReceiver",
-    "com.google.android.gms.measurement.AppMeasurementJobService",
-    "com.google.android.gms.measurement.AppMeasurementReceiver",
-    "com.google.android.gms.measurement.AppMeasurementService",
+private object DeviceAnalyticsStartup : Fingerprint(
+    definingClass = "Lcom/wpsdk/dfga/sdk/DfgaPlatform;",
+    name = "initAppInfo",
+    returnType = "V",
 )
 
-private val pwmCompatibility = Compatibility(
-    name = "Perfect World",
-    packageName = "com.pwrd.pwm",
-    apkFileType = ApkFileType.APK,
-    targets = listOf(AppTarget(version = "1.799.0")),
+private object DeviceAnalyticsLifecycle : Fingerprint(
+    definingClass = "Lcom/wpsdk/dfga/sdk/DfgaPlatform;",
+    name = "setApplication",
+    parameters = listOf("Landroid/app/Application;"),
+    returnType = "V",
 )
 
-private val disableTelemetryComponents = resourcePatch(
-    name = "Disable telemetry/ads/push components (manifest)",
-    description = "Disables SDK init providers, push service, login-record receiver and AppMeasurement components.",
-) {
-    compatibleWith(pwmCompatibility)
+private const val CRASHLYTICS = "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;"
+
+private val disableCrashReports = resourcePatch {
+    dependsOn(disableGoogleAnalytics)
     execute {
         document("AndroidManifest.xml").use { document ->
-            val application = document.getElementsByTagName("application").item(0) as? Element
-                ?: error("AndroidManifest.xml has no <application>")
-            val targets = (initProviders + pushAndRecord).toSet()
-            for (tag in listOf("provider", "service", "receiver")) {
-                val nodes = application.getElementsByTagName(tag)
-                for (i in 0 until nodes.length) {
-                    val node = nodes.item(i) as? Element ?: continue
-                    if (node.getAttribute("android:name") in targets) {
-                        node.setAttribute("android:enabled", "false")
-                    }
+            val metadata = document.getElementsByTagName("meta-data")
+            for (index in metadata.length - 1 downTo 0) {
+                val node = metadata.item(index) as Element
+                val name = node.getAttribute("android:name")
+                if (name.startsWith("com.google.firebase.components:com.google.firebase.crashlytics.")) {
+                    node.parentNode.removeChild(node)
                 }
             }
         }
     }
 }
 
-object GlobalSdkInitFingerprint : Fingerprint(
-    definingClass = "Lcom/wpsdk/global/core/application/GlobalSdk;",
-    name = "init",
-    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
-    returnType = "V",
-)
-
+/** Suppresses optional advertising and device analytics without skipping SDK application setup. */
 @Suppress("unused")
 val disableWpsdkTelemetryInit = bytecodePatch(
-    name = "Do not initialize WPSDK telemetry/ads/push",
-    description = "No-ops GlobalSdk.init (early AppsFlyer/DFGA/Crashlytics) and disables init providers/push/record " +
-        "components. Complements the auth bridge and Google-analytics manifest opt-out; game RecordEvent telemetry " +
-        "is separate.",
+    name = "Disable advertising and telemetry startup",
+    description = "Disable WPSDK advertising integrations, device analytics and notification components.",
 ) {
-    compatibleWith(pwmCompatibility)
-    dependsOn(disableTelemetryComponents)
-
+    compatibleWith(
+        Compatibility(
+            name = "Perfect World",
+            packageName = "com.pwrd.pwm",
+            apkFileType = ApkFileType.APK,
+            targets = listOf(AppTarget(version = "1.799.0")),
+        )
+    )
+    dependsOn(disableCrashReports)
     execute {
-        GlobalSdkInitFingerprint.method.addInstructions(0, "return-void")
+        AdvertisingLibraryAvailable.method.addInstructions(0, "const/4 v0, 0x0\nreturn v0")
+        DeviceAnalyticsStartup.method.addInstructions(0, "return-void")
+        DeviceAnalyticsLifecycle.method.addInstructions(0, "return-void")
+        val writers = mapOf(
+            "Lcom/wpsdk/global/base/utils/o;" to "log",
+            "Lcom/wpsdk/global/core/application/GlobalSdk;" to "setCustomKey",
+        )
+        for ((owner, operation) in writers) {
+            var removed = 0
+            for (method in mutableClassDefBy(owner).methods) {
+                val code = method.implementation?.instructions?.toList() ?: continue
+                fun calls(index: Int, name: String): Boolean {
+                    val ref = (code[index] as? ReferenceInstruction)?.reference as? MethodReference
+                    return ref?.definingClass == CRASHLYTICS && ref.name == name
+                }
+                for (i in code.indices.reversed()) {
+                    if (!calls(i, "getInstance")) continue
+                    val end = i + if (operation == "log") 2 else 4
+                    check(code[i + 1].opcode == Opcode.MOVE_RESULT_OBJECT)
+                    check((i + 2 until end).all { code[it].opcode == Opcode.CONST_STRING })
+                    check(calls(end, operation))
+                    method.removeInstructions(i, end - i + 1)
+                    removed++
+                }
+            }
+            check(removed == if (operation == "log") 6 else 1) { "Unexpected Crashlytics calls in $owner" }
+        }
     }
 }

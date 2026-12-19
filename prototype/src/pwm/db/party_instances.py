@@ -131,7 +131,7 @@ def remove_loot(database, drop_id):
 def shared(database, instance_id, character_id):
     """Read shared state only for current members of the owning party."""
     query = (
-        select(Instance.status, Instance.phase, Instance.deadline, Instance.monsters)
+        select(Instance.party_id, Instance.scene, Instance.status, Instance.phase, Instance.deadline, Instance.monsters)
         .join(Member, Member.party_id == Instance.party_id)
         .where(Instance.id == instance_id, Member.character_id == character_id)
     )

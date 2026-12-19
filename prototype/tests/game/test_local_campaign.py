@@ -3042,7 +3042,7 @@ class CampaignTest(unittest.TestCase):
             state = self.command("travel", "study-gate")
             instance = state["instance"]
             self.assertEqual((state["scene"], state["position"]), ("lab-vault", [0, 0, 0]))
-            self.assertEqual(instance["return_to"], {"scene": "lab-entry", "position": [0, 0, 3]})
+            self.assertEqual(instance["return_to"], {"scene": "lab-entry", "position": [0, 0, 2]})
             self.assertEqual(self.command("travel", "vault-lift", status=409)["error"], "blocked_position")
 
             self.walk(1, 2)
@@ -3068,7 +3068,7 @@ class CampaignTest(unittest.TestCase):
             self.command("use_skill", "vault-keeper", skill="strike")
             self.command("travel", "vault-descent")
             exit_state = self.command("travel", "vault-exit", key="return-once")
-            self.assertEqual((exit_state["scene"], exit_state["position"]), ("lab-entry", [0, 0, 3]))
+            self.assertEqual((exit_state["scene"], exit_state["position"]), ("lab-entry", [0, 0, 2]))
             self.assertIsNone(exit_state["instance"])
             self.assertEqual(exit_state["last_instance"], {"id": instance["id"], "status": "cleared"})
             self.assertEqual(self.command("travel", "vault-exit", key="return-once"), exit_state)
@@ -3090,9 +3090,9 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(entered["scene"], "lab-annex")
             self.assertEqual(first["phase"], "warden")
             self.assertEqual(first["remaining"], 35)
-            self.assertEqual(first["return_to"], {"scene": "lab-entry", "position": [0, 0, 5]})
+            self.assertEqual(first["return_to"], {"scene": "lab-entry", "position": [0, 0, 4]})
             left = self.command("travel", "annex-exit", key="leave-first-instance")
-            self.assertEqual((left["scene"], left["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertEqual((left["scene"], left["position"]), ("lab-entry", [0, 0, 4]))
             self.assertEqual(left["last_instance"], {"id": first["id"], "status": "abandoned"})
             second = self.command("travel", "annex-gate")["instance"]
             self.assertNotEqual(second["id"], first["id"])
@@ -3102,7 +3102,7 @@ class CampaignTest(unittest.TestCase):
         self.now += 35
         with self.serve():
             expired = self.enter(avatar)
-            self.assertEqual((expired["scene"], expired["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertEqual((expired["scene"], expired["position"]), ("lab-entry", [0, 0, 4]))
             self.assertIsNone(expired["instance"])
             self.assertEqual(expired["last_instance"], {"id": second["id"], "status": "timeout"})
             third = self.command("travel", "annex-gate")["instance"]
@@ -3111,7 +3111,7 @@ class CampaignTest(unittest.TestCase):
             cleared = self.command("use_skill", "annex-guard", skill="strike")
             self.assertEqual(cleared["last_instance"], {"id": third["id"], "status": "cleared"})
             returned = self.command("travel", "annex-exit")
-            self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 4]))
 
     def test_replaying_entry_at_deadline_persists_timeout_and_rejects_delayed_exit(self):
         with self.serve():

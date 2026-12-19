@@ -192,13 +192,14 @@ def pick_loot(database, game, drop_id):
     game.change_item(drop["item"], 1)
 
 
-def synchronize(database, character_id, game):
+def synchronize(database, character_id, game, *, entering_world=False):
     """Refresh a participant from the common phase, health and outcome.
 
     Args:
         database: SQLite connection in the caller's write transaction.
         character_id: Party member refreshing the campaign.
         game: Campaign state loaded for the selected character.
+        entering_world: Whether a defeated member is reconnecting to this run.
 
     Returns:
         Whether the role's campaign state needs to be saved.
@@ -207,13 +208,16 @@ def synchronize(database, character_id, game):
     if not instance or "party_id" not in instance:
         return False
     shared = store.shared(database, instance["id"], character_id)
-    if shared is None:
+    if shared is None or shared["party_id"] != instance["party_id"] or shared["scene"] != game.data["scene"]:
         game.return_from_instance("abandoned")
         return True
 
     expired = shared["status"] == "active" and shared["deadline"] <= game.now
     if expired:
         store.expire(database, instance["id"])
+    if entering_world and instance["status"] == "defeated" and shared["status"] == "cleared":
+        game.return_from_instance("defeated")
+        return True
     if expired or shared["status"] == "timeout":
         instance["deadline"] = min(instance["deadline"], game.now)
         return False

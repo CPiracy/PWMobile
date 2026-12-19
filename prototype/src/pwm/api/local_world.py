@@ -1130,7 +1130,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if revision is not None and revision != campaign.REVISION:
             self.reply(409, {"error": "resource_revision_mismatch", "resource_revision": campaign.REVISION})
             return
-        character, game = self.read_campaign(account, character_id)
+        character, game = self.read_campaign(account, character_id, entering_world=True)
         view = game.view(locale=locale)
         self.server.select_online_role(account, character_id)
         account.locale = locale
@@ -1684,13 +1684,14 @@ class WorldHandler(BaseHTTPRequestHandler):
                     party.cancel_matchmaking(self.server.matchmaking_queue, member["id"])
             return state
 
-    def read_campaign(self, account, character_id, *, include_party_companions=False):
+    def read_campaign(self, account, character_id, *, include_party_companions=False, entering_world=False):
         """Refresh an owned campaign and optionally collect peer identities.
 
         Args:
             account: Authenticated account that owns the character.
             character_id: Role to restore.
             include_party_companions: Whether to read public peer state in this transaction.
+            entering_world: Whether this request selects the character for play.
 
         Returns:
             The character row and the refreshed campaign.
@@ -1705,6 +1706,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 character_id,
                 int(self.server.clock()),
                 story_timing=self.server.story_timing,
+                entering_world=entering_world,
             )
             if include_party_companions:
                 companions = campaign.party_companions(database, character_id, game)

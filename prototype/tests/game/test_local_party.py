@@ -2134,6 +2134,43 @@ class PartyTest(unittest.TestCase):
             next_reward = self.command("north", "turn_in", quest, request_id="station-reward-next-day")
             self.assertEqual((next_reward["xp"], next_reward["coins"]), (8, 7))
 
+    def test_two_parties_keep_independent_runs_and_return_to_their_own_positions(self):
+        """Restore an active run but leave a cleared one after a server restart."""
+        accounts = ACCOUNTS | {"east": "fourth-local-test-account-party-east"}
+        with self.serve(accounts=accounts):
+            self.reach_annex("north", "west", "south", "east")
+            self.command("west", "move", [0, 0, 5])
+            runs = []
+            for leader, peer in (("north", "west"), ("south", "east")):
+                self.join_party(leader, peer)
+                run = self.command(leader, "party_travel", "annex-gate")["instance"]
+                runs.append(run["id"])
+                self.assertEqual(self.command(peer, "party_travel", "annex-gate")["instance"]["id"], run["id"])
+            self.assertNotEqual(*runs)
+            targets = self.world("south")["monsters"]
+            self.command("east", "move", [1, 0, 0])
+            self.call("west", "DELETE", "/session")
+            self.command("north", "move", [1, 0, 0])
+            cleared = self.command("north", "use_skill", "annex-guard", skill="strike")
+            self.assertEqual(cleared["instance"]["status"], "cleared")
+            self.assertEqual(self.world("north")["instance"]["status"], "cleared")
+
+        with self.serve(accounts=accounts):
+            for player, z in (("west", 5), ("north", 4)):
+                with self.subTest(player=player):
+                    returned = self.enter(player)["campaign"]
+                    self.assertIsNone(returned["instance"])
+                    self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, z]))
+                    self.assertEqual(returned["last_instance"], {"id": runs[0], "status": "cleared"})
+                    self.assertEqual(self.world(player)["position"], returned["position"])
+            for player, x in (("south", 0), ("east", 1)):
+                active = self.enter(player)["campaign"]
+                self.assertEqual((active["scene"], active["position"]), ("lab-annex", [x, 0, 0]))
+                self.assertEqual(active["instance"]["id"], runs[1])
+                self.assertEqual(active["instance"]["status"], "active")
+                self.assertEqual(active["monsters"], targets)
+                self.assertEqual(active["xp"], 0)
+
     def test_party_shares_dungeon_outcome_and_has_independent_return_points_after_restart(self):
         with self.serve():
             self.reach_annex("north", "west", "south")
@@ -2178,12 +2215,12 @@ class PartyTest(unittest.TestCase):
 
             self.leave("north", party_id)
             leaving = self.world("north")
-            self.assertEqual((leaving["scene"], leaving["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertEqual((leaving["scene"], leaving["position"]), ("lab-entry", [0, 0, 4]))
             self.assertEqual(leaving["last_instance"], {"id": shared_id, "status": "cleared"})
             self.assertEqual(self.world("west")["instance"]["id"], shared_id)
             self.assertEqual(self.party("west")["party"]["leader_id"], self.roles["west"])
             returned = self.command("west", "travel", "annex-exit")
-            self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 4]))
             self.assertEqual(returned["last_instance"], leaving["last_instance"])
 
     def test_shared_instance_only_exposes_summoned_companions_of_current_members(self):
@@ -2607,7 +2644,7 @@ class PartyTest(unittest.TestCase):
                 returned = self.enter(name)["campaign"]
                 self.assertIsNone(returned["instance"])
                 self.assertEqual(returned["last_instance"], {"id": previous["id"], "status": "timeout"})
-                self.assertEqual(returned["position"], [0, 0, 5])
+                self.assertEqual(returned["position"], [0, 0, 4])
             self.assertEqual(
                 self.command("west", "party_travel", "annex-gate", request_id="old-annex", status=409),
                 {"error": "stale_party_instance_entry"},
@@ -2637,7 +2674,7 @@ class PartyTest(unittest.TestCase):
                 returned = self.world(player)
                 self.assertIsNone(returned["instance"])
                 self.assertEqual(returned["last_instance"], {"id": instance["id"], "status": "timeout"})
-                self.assertEqual(returned["position"], [0, 0, 5])
+                self.assertEqual(returned["position"], [0, 0, 4])
             next_instance = self.command("north", "party_travel", "annex-gate")["instance"]
             self.assertNotEqual(instance["id"], next_instance["id"])
             self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"]["id"], next_instance["id"])
@@ -2740,6 +2777,29 @@ class PartyTest(unittest.TestCase):
             self.assertNotEqual(north["membership_id"], west["membership_id"])
             self.assertIsNone(self.leave("west", party_id)["party"])
             self.assertEqual(self.party("north")["party"]["id"], party_id)
+
+    def test_defeated_player_leaves_a_closed_party_run_on_reentry(self):
+        """Preserve the defeat and the other player's result when the room closes offline."""
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            run = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.command("west", "party_travel", "annex-gate")
+            start = self.command("north", "move", [1, 0, 0])
+            for _ in range(start["health"]):
+                self.command("north", "wait", None)
+            self.assertEqual(self.enter("north")["campaign"]["instance"]["status"], "defeated")
+            self.call("north", "DELETE", "/session")
+            self.command("west", "move", [1, 0, 0])
+            victory = self.command("west", "use_skill", "annex-guard", skill="strike")
+            self.assertEqual(victory["instance"]["status"], "cleared")
+
+        with self.serve():
+            returned = self.enter("north")["campaign"]
+            self.assertIsNone(returned["instance"])
+            self.assertEqual(returned["last_instance"], {"id": run["id"], "status": "defeated"})
+            self.assertEqual((returned["health"], returned["xp"]), (0, start["xp"]))
+            self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 4]))
 
     def test_defeated_member_can_respawn_without_ending_the_shared_dungeon(self):
         with self.serve():
@@ -3023,7 +3083,7 @@ class PartyTest(unittest.TestCase):
                 for portal in (inside, outside):
                     self.assertEqual(self.command("west", "travel", portal, status=409), {"error": "portal_locked"})
                 self.now = first["deadline"]
-                for player, scene, position in (("north", "lab-entry", [0, 0, 3]), ("west", "lab-field", [6, 0, 0])):
+                for player, scene, position in (("north", "lab-entry", [0, 0, 2]), ("west", "lab-field", [6, 0, 0])):
                     expired = self.command(player, "travel", outside)
                     self.assertEqual((expired["scene"], expired["position"]), (scene, position))
                     self.assertEqual(expired["last_instance"], {"id": first["id"], "status": "timeout"})
@@ -3045,9 +3105,8 @@ class PartyTest(unittest.TestCase):
                 for x in (3, 2, 1):
                     self.command("north", "move", [x, 0, 0])
 
-            with self.serve():
                 cleared = {"id": second["id"], "status": "cleared"}
-                restored = self.enter("west")["campaign"]
+                restored = self.world("west")
                 self.assertEqual(restored["last_instance"], cleared)
                 gates = {portal["id"]: portal for portal in restored["portals"]}
                 for portal in (inside, outside):
@@ -3058,7 +3117,6 @@ class PartyTest(unittest.TestCase):
                 returned = self.command("west", "travel", "vault-exit")
                 self.assertEqual((returned["scene"], returned["position"]), ("lab-field", [6, 0, 0]))
                 self.assertEqual(returned["last_instance"], cleared)
-                self.enter("north")
                 departed = self.command("north", "travel", outside)
                 self.assertEqual((departed["scene"], departed["position"]), ("lab-overlook", [1, 0, 0]))
                 self.assertIsNone(departed["instance"])
@@ -3126,7 +3184,7 @@ class PartyTest(unittest.TestCase):
             self.reach_vault("south", "study-gate")
             party = self.join_party("north", "west")
             instance = self.command("north", "party_travel", "study-gate")["instance"]
-            self.assertEqual(instance["return_to"], {"scene": "lab-entry", "position": [0, 0, 3]})
+            self.assertEqual(instance["return_to"], {"scene": "lab-entry", "position": [0, 0, 2]})
             self.assertEqual(
                 self.command("west", "party_travel", "vault-gate")["instance"],
                 instance
@@ -3153,7 +3211,7 @@ class PartyTest(unittest.TestCase):
             }
             self.call("north", "POST", "/world/party", old_leave)
             abandoned = self.world("north")
-            self.assertEqual((abandoned["scene"], abandoned["position"]), ("lab-entry", [0, 0, 3]))
+            self.assertEqual((abandoned["scene"], abandoned["position"]), ("lab-entry", [0, 0, 2]))
             self.assertIsNone(abandoned["instance"])
             self.assertEqual(abandoned["last_instance"], {"id": instance["id"], "status": "abandoned"})
             self.assertEqual(self.party("west")["party"]["leader_id"], self.roles["west"])
@@ -3197,7 +3255,7 @@ class PartyTest(unittest.TestCase):
         """Restore the shared victory and grant each eligible survivor one quest reward."""
         quest = "vault-trial"
         participants = (
-            ("north", "lab-entry", [0, 0, 3]),
+            ("north", "lab-entry", [0, 0, 2]),
             ("west", "lab-field", [6, 0, 0]),
         )
         with self.serve():
@@ -3231,10 +3289,8 @@ class PartyTest(unittest.TestCase):
                 restored = self.enter(player)["campaign"]
                 self.assertEqual(restored["quests"][quest], {"status": "active", "progress": [1]})
                 self.assertEqual(restored["last_instance"], {"id": opened["id"], "status": "cleared"})
-                for x in (3, 2, 1, 0):
-                    self.command(player, "move", [x, 0, 0])
-                returned = self.command(player, "travel", "vault-exit")
-                self.assertEqual((returned["scene"], returned["position"]), (scene, coords))
+                self.assertIsNone(restored["instance"])
+                self.assertEqual((restored["scene"], restored["position"]), (scene, coords))
                 if scene == "lab-field":
                     for x in range(5, 0, -1):
                         self.command(player, "move", [x, 0, 0])

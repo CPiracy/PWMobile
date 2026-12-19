@@ -769,7 +769,7 @@ class Campaign:
                 "phase": "entry" if "sentinel" in rules else "warden",
                 "status": "active",
                 "deadline": self.now + rules["seconds"],
-                "return_to": {"scene": self.data["scene"], "position": portal["at"]},
+                "return_to": {"scene": self.data["scene"], "position": self.data["position"].copy()},
             }
         self.arrive(destination, position)
         self.record("visit", destination)
@@ -2737,7 +2737,7 @@ def clear_party_follow(database, role_ids, removed_role_id):
         store.clear_follow(database, row["character_id"], json.dumps(state))
 
 
-def refresh(database, character_id, now, *, story_timing=None):
+def refresh(database, character_id, now, *, story_timing=None, entering_world=False):
     """Load a campaign and reconcile its saved state.
 
     Check quest deadlines before applying shared instance events, then load
@@ -2748,6 +2748,7 @@ def refresh(database, character_id, now, *, story_timing=None):
         character_id: Character whose campaign is being restored.
         now: Current time in Unix seconds.
         story_timing: Optional author profile for the route-note response.
+        entering_world: Return to the entrance if the saved run has already ended.
 
     Returns:
         The campaign state after reconciling saved timers, movement mode and resource caps.
@@ -2757,7 +2758,11 @@ def refresh(database, character_id, now, *, story_timing=None):
     changed = game.reconcile_flight() or changed
     changed = game.reconcile_companion() or changed
     changed = game.clamp_resources() or changed
-    changed = shared_instance.synchronize(database, character_id, game) or changed
+    changed = shared_instance.synchronize(database, character_id, game, entering_world=entering_world) or changed
+    if entering_world and (instance := game.data["instance"]):
+        if instance["status"] == "cleared" or (instance["status"] == "defeated" and now >= instance["deadline"]):
+            game.return_from_instance(instance["status"])
+            changed = True
     changed = game.respawn_due_monsters() or changed
     if game.expire() or changed:
         save(database, character_id, game)

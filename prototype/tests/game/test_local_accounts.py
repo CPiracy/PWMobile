@@ -573,7 +573,12 @@ class LocalAccountTest(unittest.TestCase):
                 lambda: self.enter(restored_first, left),
                 lambda: self.enter(restored_second, right),
             )
-            self.assertEqual(first_scene["campaign"], cleared)
+            returned = first_scene["campaign"]
+            self.assertIsNone(returned["instance"])
+            origin = left_state["instance"]["return_to"]
+            self.assertEqual((returned["scene"], returned["position"]), (origin["scene"], origin["position"]))
+            for field in ("last_instance", "xp", "items", "quests", "coins", "health", "energy", "equipment"):
+                self.assertEqual(returned[field], cleared[field], field)
             self.assertEqual(second_scene["campaign"], right_state)
 
     def test_public_parcel_claim_has_one_winner_across_accounts_and_restarts(self):

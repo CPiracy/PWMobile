@@ -1,11 +1,10 @@
 """Persist the deployed mount spirit and its quest-bound passive slot."""
 
-from sqlalchemy import ForeignKey, delete, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import ForeignKey, delete, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -40,7 +39,7 @@ def is_deployed(database, role_id, mission_id):
 
 def deploy(database, role_id, mission_id):
     """Save a newly chosen spirit for this character."""
-    row = insert(Deployment).values(character_id=role_id, mission_id=mission_id)
+    row = upsert(database, Deployment).values(character_id=role_id, mission_id=mission_id)
     statement = row.on_conflict_do_update(
         index_elements=[Deployment.character_id], set_={"mission_id": row.excluded.mission_id}
     )

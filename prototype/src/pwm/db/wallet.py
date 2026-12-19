@@ -1,11 +1,10 @@
 """Balances scoped by character and currency."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, select
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -48,7 +47,7 @@ def save_wallet_balance(database, role_id, currency, balance):
     Raises:
         pwm.db.errors.IntegrityError: The balance could not be stored.
     """
-    row = insert(Wallet).values(character_id=role_id, currency_type=currency, balance=balance)
+    row = upsert(database, Wallet).values(character_id=role_id, currency_type=currency, balance=balance)
     statement = row.on_conflict_do_update(
         index_elements=[Wallet.character_id, Wallet.currency_type], set_={"balance": row.excluded.balance}
     )

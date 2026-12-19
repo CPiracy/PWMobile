@@ -1,12 +1,11 @@
 """Persist personal guild training and the current hall's training switch."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, select
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.guild import Guild
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -41,7 +40,7 @@ def guild_addition_is_open(database, guild_id):
 
 def set_addition(database, guild_id, opened):
     """Store the guild leader's decision."""
-    statement = insert(Addition).values(guild_id=guild_id, is_open=int(opened))
+    statement = upsert(database, Addition).values(guild_id=guild_id, is_open=int(opened))
     statement = statement.on_conflict_do_update(
         index_elements=[Addition.guild_id], set_={"is_open": statement.excluded.is_open}
     )
@@ -57,7 +56,7 @@ def personal_rank(database, role_id, index):
 
 def save_rank(database, role_id, index, rank):
     """Store the purchased rank inside the same transaction as both balances."""
-    statement = insert(Rank).values(role_id=role_id, attribute_index=index, rank=rank)
+    statement = upsert(database, Rank).values(role_id=role_id, attribute_index=index, rank=rank)
     statement = statement.on_conflict_do_update(
         index_elements=[Rank.role_id, Rank.attribute_index], set_={"rank": statement.excluded.rank}
     )

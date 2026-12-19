@@ -10,16 +10,20 @@ from sqlalchemy import (
     column,
     delete,
     func,
+    insert,
+    literal_column,
     select,
     table,
 )
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql.elements import Grouping
+from sqlalchemy.sql.functions import coalesce
 
 from pwm.db.accounts import Base
 from pwm.db.combat import SharedSpawn
 from pwm.db.party import Member, Party
-from pwm.db.query import add_column, change_one, create_index, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_index, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role, Stats
 
 
@@ -75,18 +79,31 @@ _SOURCES = create_index(
     Index("global_ground_source", Drop.source_guid, unique=True, sqlite_where=Drop.source_guid.is_not(None))
 )
 _CONTRIBUTION_SCHEMA = create_table(Contribution)
-_CONTRIBUTOR = create_index(
-    Index(
-        "global_drop_contributor",
-        Contribution.scene_class,
-        Contribution.scene_instance,
-        Contribution.actor_id,
-        Contribution.generation,
-        Contribution.character_id,
-        func.ifnull(Contribution.party_id, 0),
-        unique=True,
-    )
+
+
+class _PartyKey(coalesce):
+    """Match the legacy SQLite expression index for ungrouped players."""
+
+    name = "coalesce"
+    inherit_cache = True
+    _register = False
+
+
+@compiles(_PartyKey, "sqlite")
+def _sqlite_party_key(element, compiler, **kwargs):
+    """Keep the original IFNULL spelling required for SQLite index inference."""
+    return compiler.process(func.ifnull(*element.clauses), **kwargs)
+
+
+_CONTRIBUTOR_KEY = (
+    Contribution.scene_class,
+    Contribution.scene_instance,
+    Contribution.actor_id,
+    Contribution.generation,
+    Contribution.character_id,
+    Grouping(_PartyKey(Contribution.party_id, literal_column("0"))),
 )
+_CONTRIBUTOR = create_index(Index("global_drop_contributor", *_CONTRIBUTOR_KEY, unique=True))
 _SEQUENCE = table("sqlite_sequence", column("name"), column("seq"))
 
 
@@ -140,7 +157,7 @@ def _party(role_id):
 def add_contribution(database, role_id, key, amount, bonus):
     """Preserve the bonus from the opening hit only."""
     scene, instance, actor, generation = key
-    row = insert(Contribution).values(
+    row = upsert(database, Contribution).values(
         scene_class=scene,
         scene_instance=instance,
         actor_id=actor,
@@ -150,7 +167,9 @@ def add_contribution(database, role_id, key, amount, bonus):
         amount=amount,
         opening_bonus=bonus,
     )
-    statement = row.on_conflict_do_update(set_={"amount": Contribution.amount + row.excluded.amount})
+    statement = row.on_conflict_do_update(
+        index_elements=_CONTRIBUTOR_KEY, set_={"amount": Contribution.amount + row.excluded.amount}
+    )
     change_one(database, statement, "Could not save the contribution")
 
 

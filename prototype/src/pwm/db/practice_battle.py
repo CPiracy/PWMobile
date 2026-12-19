@@ -1,13 +1,12 @@
 """Persist admission, private targets and once-only practice match results."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Text, delete, select, union, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, Text, delete, insert, select, union, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.combat import PrivateTarget
 from pwm.db.errors import IntegrityError
-from pwm.db.query import add_column, change_one, create_table, execute, execute_many, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, execute_many, table_columns, upsert
 from pwm.db.roles import Role
 from pwm.db.standings import BattleResult
 
@@ -134,7 +133,7 @@ def entry(database, role_id, mode):
 def save_entry(database, role_id, mode, key, lobby, observer):
     """Replace only the selected role's previous match."""
     values = dict(scene_class=mode, match_key=key, lobby_class=lobby, is_observer=int(observer))
-    row = insert(MatchEntry.__table__).values(character_id=role_id, **values)
+    row = upsert(database, MatchEntry.__table__).values(character_id=role_id, **values)
     change_one(
         database,
         row.on_conflict_do_update(index_elements=["character_id"], set_=values),
@@ -170,7 +169,7 @@ def registered_key(database, match):
 
 def remember(database, match, key):
     """Keep the original match definition once combat or settlement begins."""
-    row = insert(Match.__table__).values(**_identity(match), match_key=key)
+    row = upsert(database, Match.__table__).values(**_identity(match), match_key=key)
     execute(database, row.on_conflict_do_nothing())
     if registered_key(database, match) != key:
         raise IntegrityError("Conflicting practice battle definition")
@@ -191,7 +190,7 @@ def previous_starts(database, room):
 def begin_upgrade(database, room):
     """Claim the one-time transfer of attributable target health."""
     mode, instance = room
-    row = insert(Upgrade.__table__).values(scene_class=mode, scene_instance=instance)
+    row = upsert(database, Upgrade.__table__).values(scene_class=mode, scene_instance=instance)
     return execute(database, row.on_conflict_do_nothing()).rowcount == 1
 
 
@@ -228,7 +227,7 @@ def health(database, match, role_id, target):
 
 def save_health(database, match, role_id, target, hp):
     """Store the final HP after an attack in the caller's transaction."""
-    row = insert(Target.__table__).values(**_identity(match), character_id=role_id, server_id=target, hp=hp)
+    row = upsert(database, Target.__table__).values(**_identity(match), character_id=role_id, server_id=target, hp=hp)
     change_one(
         database,
         row.on_conflict_do_update(index_elements=list(Target.__table__.primary_key), set_={"hp": row.excluded.hp}),

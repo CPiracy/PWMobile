@@ -1,11 +1,10 @@
 """Persist gathering deadlines, life skill progress and shared Contribution balances."""
 
 from sqlalchemy import REAL, CheckConstraint, ForeignKey, delete, func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role
 
 
@@ -92,7 +91,7 @@ def save_craft_contribution(database, role_id, contribution):
     if load_ranks(database, role_id) is not None:
         statement = update(CraftRanks).where(CraftRanks.role_id == role_id).values(contribution=contribution)
     else:
-        row = insert(Contribution).values(role_id=role_id, contribution=contribution)
+        row = upsert(database, Contribution).values(role_id=role_id, contribution=contribution)
         statement = row.on_conflict_do_update(
             index_elements=[Contribution.role_id], set_={"contribution": contribution}
         )
@@ -102,7 +101,7 @@ def save_craft_contribution(database, role_id, contribution):
 def save_ranks(database, role_id, gathering, cooking, potion, contribution):
     """Save all ranks before retiring a standalone Contribution deposit."""
     values = dict(gathering=gathering, cooking=cooking, product_drug=potion, contribution=contribution)
-    row = insert(CraftRanks).values(role_id=role_id, **values)
+    row = upsert(database, CraftRanks).values(role_id=role_id, **values)
     statement = row.on_conflict_do_update(index_elements=[CraftRanks.role_id], set_=values)
     change_one(database, statement, "Could not save craft ranks")
     execute(database, delete(Contribution).where(Contribution.role_id == role_id))
@@ -119,7 +118,7 @@ def save_craft_state(database, role_id, state):
     """Update vigor and counters in the transaction that granted the items."""
     vigor, gathered, made = state
     values = dict(vigor=vigor, gathered=gathered, made=made)
-    row = insert(CraftState).values(role_id=role_id, **values)
+    row = upsert(database, CraftState).values(role_id=role_id, **values)
     statement = row.on_conflict_do_update(index_elements=[CraftState.role_id], set_=values)
     change_one(database, statement, "Could not save craft state")
 
@@ -139,7 +138,7 @@ def source_available(database, source, instance, now):
 
 def deplete_source(database, source, instance, ready_at):
     """Mark one scene node as harvested, with an optional respawn time."""
-    row = insert(DepletedSource).values(
+    row = upsert(database, DepletedSource).values(
         scene_class=source.scene_class,
         instance=instance,
         pos_id=source.pos_id,

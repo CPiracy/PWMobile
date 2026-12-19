@@ -1,11 +1,21 @@
 """Store per-array card positions, active selections, ranks and EXP rune stacks."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, column, delete, func, literal, select, table
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    UniqueConstraint,
+    column,
+    delete,
+    func,
+    insert,
+    literal,
+    select,
+    table,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, drop_table, execute, rename_table, run_ddl, table_sql
+from pwm.db.query import change_one, create_table, drop_table, execute, rename_table, run_ddl, table_sql, upsert
 from pwm.db.roles import Role
 
 
@@ -94,7 +104,7 @@ def runes(database, role_id):
 
 def grant(database, role_id, card_id, count):
     """Add to one stack, aborting the transaction when a trigger discards the grant."""
-    row = insert(Rune.__table__).values(character_id=role_id, card_id=card_id, quantity=count)
+    row = upsert(database, Rune.__table__).values(character_id=role_id, card_id=card_id, quantity=count)
     deposit = row.on_conflict_do_update(
         index_elements=[Rune.character_id, Rune.card_id], set_={"quantity": Rune.quantity + row.excluded.quantity}
     )
@@ -122,7 +132,7 @@ def active_index(database, role_id):
 
 def activate(database, role_id, index):
     """Select or close an array and report whether the write succeeded."""
-    row = insert(Selection.__table__).values(character_id=role_id, active_idx=index)
+    row = upsert(database, Selection.__table__).values(character_id=role_id, active_idx=index)
     selection = row.on_conflict_do_update(
         index_elements=[Selection.character_id], set_={"active_idx": row.excluded.active_idx}
     )

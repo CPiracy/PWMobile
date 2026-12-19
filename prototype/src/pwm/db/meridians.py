@@ -1,11 +1,10 @@
 """Store per-character manual learning, progression and meridian nodes."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -82,7 +81,7 @@ def points(database, role_id, manual_id):
 
 def credit_points(database, role_id, manual_id, count):
     """Accumulate collected points in the transaction consuming the pages."""
-    credit = insert(ManualPoints).values(character_id=role_id, manual_id=manual_id, points=count)
+    credit = upsert(database, ManualPoints).values(character_id=role_id, manual_id=manual_id, points=count)
     statement = credit.on_conflict_do_update(
         index_elements=[ManualPoints.character_id, ManualPoints.manual_id],
         set_={"points": ManualPoints.points + credit.excluded.points},
@@ -114,7 +113,7 @@ def learn(database, role_id, manual_id):
 
 def set_rank(database, role_id, manual_id, level):
     """Record the first or a subsequent upgrade in the current transaction."""
-    row = insert(Rank).values(character_id=role_id, manual_id=manual_id, level=level)
+    row = upsert(database, Rank).values(character_id=role_id, manual_id=manual_id, level=level)
     statement = row.on_conflict_do_update(
         index_elements=[Rank.character_id, Rank.manual_id], set_={"level": row.excluded.level}
     )

@@ -1,11 +1,10 @@
 """Persist artifact positions, per-type upgrades and the effective health bonus."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, and_, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, and_, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role, adjust_max_hp
 
 
@@ -90,7 +89,7 @@ def initialize(database, *, enabled):
 
 def acquire(database, role_id, position, data_id):
     """Reserve an empty slot without replacing an earlier acquisition."""
-    row = insert(Slot.__table__).values(character_id=role_id, pack_pos=position, data_id=data_id)
+    row = upsert(database, Slot.__table__).values(character_id=role_id, pack_pos=position, data_id=data_id)
     return (
         execute(database, row.on_conflict_do_nothing(index_elements=[Slot.character_id, Slot.pack_pos])).rowcount == 1
     )
@@ -122,7 +121,7 @@ def slot(database, role_id, position):
 
 def equip(database, role_id, position):
     """Change selection only if the requested position differs from the active one."""
-    row = insert(Active.__table__).values(character_id=role_id, pack_pos=position)
+    row = upsert(database, Active.__table__).values(character_id=role_id, pack_pos=position)
     selection = row.on_conflict_do_update(
         index_elements=[Active.character_id],
         set_={"pack_pos": row.excluded.pack_pos},
@@ -163,7 +162,7 @@ def type_state(database, role_id, data_id, capacity):
 
 def store_shards(database, role_id, data_id, count):
     """Require the deposit to succeed before the caller consumes shards from the bag."""
-    row = insert(Shards.__table__).values(character_id=role_id, data_id=data_id, quantity=count)
+    row = upsert(database, Shards.__table__).values(character_id=role_id, data_id=data_id, quantity=count)
     deposit = row.on_conflict_do_update(
         index_elements=[Shards.character_id, Shards.data_id], set_={"quantity": Shards.quantity + row.excluded.quantity}
     )

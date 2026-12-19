@@ -1,12 +1,11 @@
 """Persist combat impacts, attack timers and character skills."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, delete, func, literal, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, delete, func, insert, literal, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.errors import IntegrityError
-from pwm.db.query import add_column, change_one, create_table, execute, execute_many, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, execute_many, run_ddl, table_columns, upsert
 from pwm.db.roles import Role
 
 
@@ -56,7 +55,7 @@ def save_impact(database, key, hp, max_hp, generation, respawn_at_ms, corpse_unt
     """Save only health and deadlines on subsequent hits."""
     scene, instance, actor_id = key
     changes = dict(hp=hp, respawn_at_ms=respawn_at_ms, corpse_until_ms=corpse_until_ms)
-    row = insert(SharedSpawn).values(
+    row = upsert(database, SharedSpawn).values(
         scene_class=scene, scene_instance=instance, actor_id=actor_id, max_hp=max_hp, generation=generation, **changes
     )
     statement = row.on_conflict_do_update(index_elements=["scene_class", "scene_instance", "actor_id"], set_=changes)
@@ -268,13 +267,13 @@ def reserve_cooldown(database, role_id, group, now, ready_at):
     """Reserve a deadline only if the previous timer has expired."""
     if group is None:
         model = Cooldown
-        row = insert(model.__table__).values(character_id=role_id, ready_at=ready_at)
+        row = upsert(database, model.__table__).values(character_id=role_id, ready_at=ready_at)
     else:
         model = GroupCooldown
         gates = select(literal(role_id), literal(group), literal(ready_at)).where(
             ~_legacy_deadline(role_id, now).exists()
         )
-        row = insert(model.__table__).from_select(["character_id", "cooldown_id", "ready_at"], gates)
+        row = upsert(database, model.__table__).from_select(["character_id", "cooldown_id", "ready_at"], gates)
     statement = row.on_conflict_do_update(
         index_elements=list(model.__table__.primary_key),
         set_={"ready_at": row.excluded.ready_at},
@@ -286,7 +285,7 @@ def reserve_cooldown(database, role_id, group, now, ready_at):
 def save_private_impacts(database, role_id, scene, private):
     """Write all consecutive impacts and reject a partial batch."""
     actor = PrivateTarget.__table__
-    row = insert(actor)
+    row = upsert(database, actor)
     statement = row.on_conflict_do_update(index_elements=list(actor.primary_key), set_={"hp": row.excluded.hp})
     values = [
         dict(

@@ -1,11 +1,10 @@
 """Persist private floors, daily admission limits and individual maze progress."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, delete, select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -52,7 +51,7 @@ def explored(database, role_id, mode, instance, event):
 def open_floor(database, role_id, mode, instance, event):
     """Keep unlock and ticket consumption in the same transaction."""
     values = dict(scene_class=mode, scene_instance=instance, event_id=event)
-    row = insert(AbyssalFloor.__table__).values(character_id=role_id, **values)
+    row = upsert(database, AbyssalFloor.__table__).values(character_id=role_id, **values)
     change_one(
         database,
         row.on_conflict_do_update(index_elements=[AbyssalFloor.character_id], set_=values),
@@ -72,7 +71,7 @@ def reserve(database, role_id, day, limit):
     if limit <= 0:
         return False
     table = HeavenfallAdmission.__table__
-    row = insert(table).values(character_id=role_id, day=day, used=1)
+    row = upsert(database, table).values(character_id=role_id, day=day, used=1)
     change = row.on_conflict_do_update(
         index_elements=list(table.primary_key), set_={"used": table.c.used + 1}, where=table.c.used < limit
     )
@@ -88,7 +87,7 @@ def maze_phase(database, role_id):
 
 def start_maze(database, role_id):
     """Start the initial layout once per visit."""
-    row = insert(MazePhase.__table__).values(character_id=role_id, phase=1)
+    row = upsert(database, MazePhase.__table__).values(character_id=role_id, phase=1)
     return execute(database, row.on_conflict_do_nothing()).rowcount == 1
 
 

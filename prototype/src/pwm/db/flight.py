@@ -1,11 +1,10 @@
 """Persist flights, tutorial receipts and aircraft wardrobe ownership."""
 
-from sqlalchemy import ForeignKey, delete, select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import ForeignKey, delete, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -76,7 +75,7 @@ def owns(database, role_id, fashion_base_id):
 
 def register_flight_fashion(database, role_id, fashion_base_id):
     """Return whether the appearance was newly registered."""
-    row = insert(Appearance.__table__).values(character_id=role_id, fashion_base_id=fashion_base_id)
+    row = upsert(database, Appearance.__table__).values(character_id=role_id, fashion_base_id=fashion_base_id)
     return execute(database, row.on_conflict_do_nothing()).rowcount == 1
 
 

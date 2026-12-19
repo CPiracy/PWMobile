@@ -1,11 +1,10 @@
 """Persist temporary chat frames on the role owner's transaction."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import create_table, execute
+from pwm.db.query import create_table, execute, upsert
 from pwm.db.roles import Role
 
 DEFAULT_STYLE = 1
@@ -33,7 +32,7 @@ def entitlement(database, role_id):
 
 def grant(database, role_id, expires, now):
     """Grant only once, even if another transaction extended the frame first."""
-    statement = insert(ChatFrame).values(character_id=role_id, expires_at=expires, style=DEFAULT_STYLE)
+    statement = upsert(database, ChatFrame).values(character_id=role_id, expires_at=expires, style=DEFAULT_STYLE)
     statement = statement.on_conflict_do_update(
         index_elements=[ChatFrame.character_id],
         set_={"expires_at": statement.excluded.expires_at, "style": statement.excluded.style},

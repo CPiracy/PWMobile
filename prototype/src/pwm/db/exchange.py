@@ -1,11 +1,10 @@
 """Persist the daily allowance for each reward exchange offer."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, column, literal, select, table
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, column, insert, literal, select, table
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, drop_table, execute, rename_table, run_ddl, table_columns
+from pwm.db.query import change_one, create_table, drop_table, execute, rename_table, run_ddl, table_columns, upsert
 from pwm.db.roles import Role
 from pwm.db.transaction import savepoint
 
@@ -56,7 +55,7 @@ def purchased(database, role_id, day, offer_id):
 
 def save_count(database, role_id, day, offer_id, quantity):
     """Write a required counter in the transaction containing the delivery and debit."""
-    row = insert(ExchangeCount).values(character_id=role_id, day=day, offer_id=offer_id, purchased=quantity)
+    row = upsert(database, ExchangeCount).values(character_id=role_id, day=day, offer_id=offer_id, purchased=quantity)
     statement = row.on_conflict_do_update(
         index_elements=[ExchangeCount.character_id, ExchangeCount.day, ExchangeCount.offer_id],
         set_={"purchased": quantity},

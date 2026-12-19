@@ -1,14 +1,13 @@
 """Persist equipped Fate items, their upgrades and deployed companions."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Text, UniqueConstraint, delete, func, select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, Text, UniqueConstraint, delete, func, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.errors import IntegrityError
 from pwm.db.inventory import BagStack
 from pwm.db.migrations.fate_triggers import install_slot_triggers, install_upgrade_triggers
-from pwm.db.query import change_one, create_table, execute, run_ddl
+from pwm.db.query import change_one, create_table, execute, run_ddl, upsert
 from pwm.db.roles import Role
 
 
@@ -85,7 +84,7 @@ def create_upgrade_schema(database):
 def select_preset(database, role_id, preset):
     """Update a changed index only and return the persisted value for the client."""
     if preset is not None:
-        row = insert(Preset).values(character_id=role_id, preset_id=preset)
+        row = upsert(database, Preset).values(character_id=role_id, preset_id=preset)
         statement = row.on_conflict_do_update(
             index_elements=[Preset.character_id],
             set_={"preset_id": row.excluded.preset_id},
@@ -143,7 +142,7 @@ def set_slot(database, role_id, preset, slot, guid):
     )
     if execute(database, duplicate).fetchone() is not None:
         return False
-    row = insert(Slot).values(character_id=role_id, preset_id=preset, slot_id=slot, guid=guid)
+    row = upsert(database, Slot).values(character_id=role_id, preset_id=preset, slot_id=slot, guid=guid)
     statement = row.on_conflict_do_update(
         index_elements=[Slot.character_id, Slot.preset_id, Slot.slot_id], set_={"guid": row.excluded.guid}
     )
@@ -177,7 +176,7 @@ def deploy(database, role_id, position, guid):
     )
     if execute(database, duplicate).fetchone():
         return False
-    row = insert(Companion).values(character_id=role_id, position=position, guid=str(guid))
+    row = upsert(database, Companion).values(character_id=role_id, position=position, guid=str(guid))
     statement = row.on_conflict_do_update(
         index_elements=[Companion.character_id, Companion.position], set_={"guid": row.excluded.guid}
     )

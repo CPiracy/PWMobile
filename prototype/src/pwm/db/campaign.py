@@ -1,11 +1,10 @@
 """Persist the tutorial campaign, action receipts and shared parcel claims."""
 
-from sqlalchemy import ForeignKey, Text, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import ForeignKey, Text, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
-from pwm.db.query import change_one, create_table, execute, named, run_ddl
+from pwm.db.query import change_one, create_table, execute, named, run_ddl, upsert
 from pwm.db.schema import migration
 
 
@@ -62,13 +61,13 @@ def load(database, role):
 
 def save(database, role, state, guided):
     """Save the campaign and record a guide encounter on the same connection."""
-    statement = insert(CampaignState).values(character_id=role, state=state)
+    statement = upsert(database, CampaignState).values(character_id=role, state=state)
     statement = statement.on_conflict_do_update(
         index_elements=[CampaignState.character_id], set_={"state": statement.excluded.state}
     )
     change_one(database, statement, "Could not save campaign state")
     if guided:
-        execute(database, insert(Guide).values(character_id=role).on_conflict_do_nothing())
+        execute(database, upsert(database, Guide).values(character_id=role).on_conflict_do_nothing())
 
 
 def party_states(database, roles):
@@ -107,5 +106,5 @@ def owns_parcel(database, account_id, parcel_id):
 
 def claim_parcel(database, account_id, parcel_id):
     """Preserve any previous assignment on either unique key."""
-    statement = insert(ParcelClaim).values(parcel_id=parcel_id, account_id=account_id)
+    statement = upsert(database, ParcelClaim).values(parcel_id=parcel_id, account_id=account_id)
     execute(database, statement.on_conflict_do_nothing())

@@ -1,7 +1,18 @@
 """Persist party membership, invitations, recruitment settings and leader actions."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, Text, UniqueConstraint, delete, func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Text,
+    UniqueConstraint,
+    delete,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -18,6 +29,7 @@ from pwm.db.query import (
     run_ddl,
     table_columns,
     table_exists,
+    upsert,
 )
 from pwm.db.roles import Role, Stats
 from pwm.db.schema import fill_membership_ids, migration
@@ -238,7 +250,7 @@ def outgoing(database, party_id, now):
 def invite(database, party_id, invitee, now, lifetime):
     """Expire stale invitations and preserve a duplicate's original deadline."""
     execute(database, delete(Invitation).where(Invitation.invitee_id == invitee, Invitation.expires_at <= now))
-    statement = insert(Invitation).values(party_id=party_id, invitee_id=invitee, expires_at=now + lifetime)
+    statement = upsert(database, Invitation).values(party_id=party_id, invitee_id=invitee, expires_at=now + lifetime)
     execute(database, statement.on_conflict_do_nothing(index_elements=[Invitation.invitee_id, Invitation.party_id]))
 
 
@@ -280,7 +292,7 @@ def applicants(database, role, led_party, now):
 def apply(database, party_id, applicant, now, lifetime):
     """Create one request while preserving existing live requests."""
     execute(database, delete(Application).where(Application.applicant_id == applicant, Application.expires_at <= now))
-    statement = insert(Application).values(party_id=party_id, applicant_id=applicant, expires_at=now + lifetime)
+    statement = upsert(database, Application).values(party_id=party_id, applicant_id=applicant, expires_at=now + lifetime)
     execute(database, statement.on_conflict_do_nothing(index_elements=[Application.party_id, Application.applicant_id]))
 
 
@@ -302,7 +314,7 @@ def publish(database, party_id, membership_id, scene, instance_id, x, z, expires
     values = dict(
         leader_membership_id=membership_id, scene=scene, instance_id=instance_id, x=x, z=z, expires_at=expires_at
     )
-    statement = insert(Rally).values(party_id=party_id, **values)
+    statement = upsert(database, Rally).values(party_id=party_id, **values)
     statement = statement.on_conflict_do_update(index_elements=[Rally.party_id], set_=values)
     change_one(database, statement, "Could not save the party rally")
 
@@ -351,7 +363,7 @@ def present(database, party_id, scene, instance):
 def change_target(database, team_id, target, low, high):
     """Set one party's recruitment criteria."""
     values = dict(target_id=target, min_level=low, max_level=high)
-    statement = insert(Target).values(party_id=team_id, **values)
+    statement = upsert(database, Target).values(party_id=team_id, **values)
     return (
         execute(database, statement.on_conflict_do_update(index_elements=[Target.party_id], set_=values)).rowcount == 1
     )

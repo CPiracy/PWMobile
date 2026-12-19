@@ -1,12 +1,11 @@
 """Prevent resale until restrictions on the transferred stack or mail expire."""
 
 from sqlalchemy import CheckConstraint, func, select
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.migrations.relisting import allow_relisting as allow_relisting
-from pwm.db.query import change_one, create_table, execute, table_exists
+from pwm.db.query import change_one, create_table, execute, table_exists, upsert
 
 
 class Restriction(Base):
@@ -35,7 +34,7 @@ def restrict(database, guid, available_at, *, kind="stack"):
     """Retain the latest restriction when quantities are combined."""
     if not available_at:
         return
-    row = insert(Restriction).values(kind=kind, guid=guid, available_at=available_at)
+    row = upsert(database, Restriction).values(kind=kind, guid=guid, available_at=available_at)
     query = row.on_conflict_do_update(
         index_elements=[Restriction.kind, Restriction.guid],
         set_={"available_at": func.max(Restriction.available_at, row.excluded.available_at)},

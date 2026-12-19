@@ -1,11 +1,10 @@
 """Persist the total and latest daily item reputation in one row per role."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, select
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -31,7 +30,7 @@ def counters(database, role_id):
 
 def save(database, role_id, total, day, items):
     """Save both counters in the transaction consuming the item stack."""
-    row = insert(Reputation).values(character_id=role_id, total=total, day=day, items=items)
+    row = upsert(database, Reputation).values(character_id=role_id, total=total, day=day, items=items)
     statement = row.on_conflict_do_update(
         index_elements=[Reputation.character_id],
         set_={"total": row.excluded.total, "day": row.excluded.day, "items": row.excluded["items"]},

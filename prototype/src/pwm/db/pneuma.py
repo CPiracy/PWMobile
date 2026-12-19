@@ -1,11 +1,10 @@
 """Persist Pneuma cards, star levels and the separate grade-wide shard balances."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role, Stats
 
 
@@ -86,7 +85,7 @@ def universal(database, role_id):
 
 def deposit(database, role_id, grade, count):
     """Require a durable credit to the selected grade or roll back the consumed material."""
-    row = insert(Universal.__table__).values(character_id=role_id, grade=grade, shards=count)
+    row = upsert(database, Universal.__table__).values(character_id=role_id, grade=grade, shards=count)
     statement = row.on_conflict_do_update(
         index_elements=[Universal.character_id, Universal.grade],
         set_={"shards": Universal.shards + row.excluded.shards},

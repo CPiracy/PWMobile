@@ -10,11 +10,11 @@ from sqlalchemy import (
     case,
     delete,
     func,
+    insert,
     or_,
     select,
     update,
 )
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -31,6 +31,7 @@ from pwm.db.query import (
     run_ddl,
     table_columns,
     table_exists,
+    upsert,
 )
 from pwm.db.roles import Role, Stats
 from pwm.db.schema import fill_membership_ids, migration
@@ -216,7 +217,7 @@ def storage_quantity(database, guild_id):
 
 def save_storage(database, guild_id, quantity):
     """Write stock within the transaction that changes the character's bag."""
-    statement = insert(Supplies).values(guild_id=guild_id, quantity=quantity)
+    statement = upsert(database, Supplies).values(guild_id=guild_id, quantity=quantity)
     statement = statement.on_conflict_do_update(
         index_elements=[Supplies.guild_id], set_={"quantity": statement.excluded.quantity}
     )
@@ -284,7 +285,7 @@ def clear_invitations(database, character_id):
 def invite(database, guild_id, target):
     """Record only the first invitation per candidate and guild."""
     statement = (
-        insert(Membership)
+        upsert(database, Membership)
         .values(guild_id=guild_id, character_id=target)
         .on_conflict_do_nothing(index_elements=[Membership.guild_id, Membership.character_id])
     )

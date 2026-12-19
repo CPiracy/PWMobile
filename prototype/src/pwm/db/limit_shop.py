@@ -3,11 +3,10 @@
 import json
 
 from sqlalchemy import CheckConstraint, ForeignKey, func, select
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -36,7 +35,7 @@ def daily_counts(database, role_id, day, *, index=None):
 
 def save_daily_count(database, role_id, index, day, quantity):
     """Replace the previous day's counter only after an eligible purchase."""
-    row = insert(DailyPurchase).values(character_id=role_id, goods_index=index, day=day, quantity=quantity)
+    row = upsert(database, DailyPurchase).values(character_id=role_id, goods_index=index, day=day, quantity=quantity)
     statement = row.on_conflict_do_update(
         index_elements=[DailyPurchase.character_id, DailyPurchase.goods_index], set_={"day": day, "quantity": quantity}
     )
@@ -83,7 +82,7 @@ def common_counts(database, role_id, indices, week_start):
 def save_common_count(database, role_id, index, week_start, quantity):
     """Persist the counter in the same scope as the earlier purchase eligibility check."""
     model = CommonPurchase if week_start is None else WeeklyPurchase
-    row = insert(model).values(character_id=role_id, goods_index=index, quantity=quantity)
+    row = upsert(database, model).values(character_id=role_id, goods_index=index, quantity=quantity)
     if week_start is not None:
         row = row.values(week_start=week_start)
     statement = row.on_conflict_do_update(index_elements=list(model.__table__.primary_key), set_={"quantity": quantity})

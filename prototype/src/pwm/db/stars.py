@@ -1,12 +1,11 @@
 """Persist Starplate feeds, selected traits and Constellation slots."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, case, delete, select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, case, delete, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.equipment import Equipment
-from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role
 
 
@@ -118,7 +117,7 @@ def selected(database, role_id):
 def select_trait(database, role_id, star):
     """Set one selected star, or clear the active trait for zero."""
     if star:
-        row = insert(Trait).values(character_id=role_id, star_id=star)
+        row = upsert(database, Trait).values(character_id=role_id, star_id=star)
         statement = row.on_conflict_do_update(index_elements=[Trait.character_id], set_={"star_id": star})
     else:
         statement = delete(Trait).where(Trait.character_id == role_id)
@@ -156,7 +155,7 @@ def save_balance(database, role_id, star, level):
 
 def save_feed(database, role_id, star, points, level, *, week_start):
     """Save experience and consume an optional weekly allowance with the material debit."""
-    row = insert(Experience).values(character_id=role_id, star_id=star, experience=points, level=level)
+    row = upsert(database, Experience).values(character_id=role_id, star_id=star, experience=points, level=level)
     change_one(
         database,
         row.on_conflict_do_update(
@@ -165,7 +164,7 @@ def save_feed(database, role_id, star, points, level, *, week_start):
         "Could not save Starplate experience",
     )
     if week_start is not None:
-        count = insert(Quota).values(character_id=role_id, week_start=week_start, used=1)
+        count = upsert(database, Quota).values(character_id=role_id, week_start=week_start, used=1)
         statement = count.on_conflict_do_update(
             index_elements=[Quota.character_id],
             set_={"week_start": week_start, "used": case((Quota.week_start == week_start, Quota.used + 1), else_=1)},
@@ -189,7 +188,7 @@ def slot_ranks(database, role_id, planet):
 
 def save_slot(database, role_id, planet, slot, rank):
     """Persist the purchased rank inside the cost transaction."""
-    row = insert(Slot).values(character_id=role_id, planet_id=planet, slot_id=slot, rank=rank)
+    row = upsert(database, Slot).values(character_id=role_id, planet_id=planet, slot_id=slot, rank=rank)
     statement = row.on_conflict_do_update(
         index_elements=[Slot.character_id, Slot.planet_id, Slot.slot_id], set_={"rank": rank}
     )
@@ -206,7 +205,7 @@ def shift(database, role_id, planet, slot):
 
 def save_shift(database, role_id, planet, slot, properties):
     """Commit a confirmed shift together with its optional material cost."""
-    row = insert(Shift).values(character_id=role_id, planet_id=planet, slot_id=slot, **properties)
+    row = upsert(database, Shift).values(character_id=role_id, planet_id=planet, slot_id=slot, **properties)
     statement = row.on_conflict_do_update(
         index_elements=[Shift.character_id, Shift.planet_id, Shift.slot_id], set_=properties
     )

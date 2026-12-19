@@ -1,11 +1,10 @@
 """Persist daily gift progress and one-time tournament rewards."""
 
-from sqlalchemy import ForeignKey, select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import ForeignKey, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -52,7 +51,7 @@ def progress(database, role_id):
 
 def mark_claimed(database, role_id, count, day):
     """Advance the count only after every item and currency update succeeded."""
-    row = insert(GiftProgress).values(character_id=role_id, claimed=count, last_day=day)
+    row = upsert(database, GiftProgress).values(character_id=role_id, claimed=count, last_day=day)
     query = row.on_conflict_do_update(
         index_elements=[GiftProgress.character_id],
         set_={"claimed": row.excluded.claimed, "last_day": row.excluded.last_day},

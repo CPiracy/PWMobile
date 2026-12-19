@@ -1,7 +1,19 @@
 """Map practice pets and the skill books consumed by the tutorial campaign."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Text, case, column, exists, func, literal, select, table, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Text,
+    case,
+    column,
+    exists,
+    func,
+    insert,
+    literal,
+    select,
+    table,
+    update,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -18,6 +30,7 @@ from pwm.db.query import (
     run_ddl,
     table_columns,
     table_exists,
+    upsert,
 )
 from pwm.db.roles import Role, Stats
 from pwm.db.transaction import savepoint
@@ -108,7 +121,7 @@ def grant(database, account_id, role_id, data_id, name):
         )
     )
     statement = (
-        insert(Tame)
+        upsert(database, Tame)
         .from_select([Tame.character_id, Tame.data_id, Tame.name, Tame.pet_guid], candidate)
         .on_conflict_do_nothing(index_elements=[Tame.character_id, Tame.data_id])
     )

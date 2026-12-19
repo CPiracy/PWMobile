@@ -4,11 +4,32 @@ import sqlite3
 
 from alembic.ddl.base import AddColumn, RenameTable
 from sqlalchemy import Column, MetaData, Table, column, func, select, table
-from sqlalchemy.dialects import sqlite
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateIndex, CreateTable, DropTable
 
 _DIALECT = sqlite.dialect(paramstyle="named")
+
+
+def upsert(database, target):
+    """Build an insert supporting the active database's conflict handling.
+
+    Args:
+        database: World session or an existing offline SQLite connection.
+        target: Mapped model or SQLAlchemy table receiving the insert.
+
+    Returns:
+        A dialect-specific SQLAlchemy insert with conflict methods.
+
+    Raises:
+        NotImplementedError: No conflict API is defined for the bound dialect.
+    """
+    dialect = "sqlite" if isinstance(database, sqlite3.Connection) else database.get_bind().dialect.name
+    if dialect == "postgresql":
+        return postgresql.insert(target)
+    if dialect == "sqlite":
+        return sqlite.insert(target)
+    raise NotImplementedError(f"Upserts for {dialect}")
 
 
 def run_ddl(database, statement):

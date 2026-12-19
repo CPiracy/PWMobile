@@ -1,12 +1,11 @@
 """Persist study materials and Sacred Book ownership, progression and board effects."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, delete, literal, select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.inventory import BagStack
-from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role, Stats, adjust_max_hp
 
 STUDY_CAPACITY = 99999
@@ -60,7 +59,7 @@ def store_material(database, role_id, item_id, quantity):
     row = execute(database, current).fetchone()
     count = min(STUDY_CAPACITY - (row[0] if row else 0), quantity)
     if count:
-        credit = insert(StudyMaterial).values(character_id=role_id, item_id=item_id, quantity=count)
+        credit = upsert(database, StudyMaterial).values(character_id=role_id, item_id=item_id, quantity=count)
         statement = credit.on_conflict_do_update(
             index_elements=[StudyMaterial.character_id, StudyMaterial.item_id],
             set_={"quantity": StudyMaterial.quantity + credit.excluded.quantity},
@@ -114,7 +113,7 @@ def set_first_slot(database, role_id, book_id):
         execute(database, delete(FirstSlot).where(FirstSlot.character_id == role_id))
         return True
     owned = select(Book.character_id, Book.book_id).where(Book.character_id == role_id, Book.book_id == book_id)
-    row = insert(FirstSlot.__table__).from_select(["character_id", "book_id"], owned)
+    row = upsert(database, FirstSlot.__table__).from_select(["character_id", "book_id"], owned)
     statement = row.on_conflict_do_update(
         index_elements=[FirstSlot.character_id], set_={"book_id": row.excluded.book_id}
     )
@@ -144,7 +143,7 @@ def activate(database, role_id, book_id, item_id):
     """Activate rank one at most once while the player owns the required item."""
     owned = select(BagStack.guid).where(BagStack.character_id == role_id, BagStack.item_id == item_id).exists()
     source = select(literal(role_id), literal(book_id)).where(owned)
-    row = insert(Book.__table__).from_select(["character_id", "book_id"], source)
+    row = upsert(database, Book.__table__).from_select(["character_id", "book_id"], source)
     statement = row.on_conflict_do_nothing(index_elements=[Book.character_id, Book.book_id])
     return execute(database, statement).rowcount == 1
 

@@ -1,13 +1,12 @@
 """Persist full-stack transfers between character, account and guild storage."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Text, UniqueConstraint, delete, select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, Text, UniqueConstraint, delete, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.guild import GuildStack
 from pwm.db.inventory import BagStack, KitbagStack, StackColumns
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -63,7 +62,7 @@ def load_depot_flags(database, role_id):
 def set_flag(database, role_id, group, enabled):
     """Add or clear a validated category preference idempotently."""
     if enabled:
-        row = insert(DepotFlag).values(character_id=role_id, group_id=group)
+        row = upsert(database, DepotFlag).values(character_id=role_id, group_id=group)
         execute(database, row.on_conflict_do_nothing(index_elements=[DepotFlag.character_id, DepotFlag.group_id]))
     else:
         execute(database, delete(DepotFlag).where(DepotFlag.character_id == role_id, DepotFlag.group_id == group))

@@ -1,11 +1,10 @@
 """Persist the selected companion and learned traits for each quest reward."""
 
-from sqlalchemy import ForeignKey, Text, select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import ForeignKey, Text, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -43,7 +42,7 @@ def selection(database, role_id):
 
 def choose(database, role_id, guid, mission_id):
     """Replace the selected companion with the newly earned choice."""
-    row = insert(Selection).values(character_id=role_id, guid=str(guid), mission_id=mission_id)
+    row = upsert(database, Selection).values(character_id=role_id, guid=str(guid), mission_id=mission_id)
     statement = row.on_conflict_do_update(
         index_elements=[Selection.character_id],
         set_={"guid": row.excluded.guid, "mission_id": row.excluded.mission_id},

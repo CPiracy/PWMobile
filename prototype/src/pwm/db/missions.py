@@ -1,12 +1,11 @@
 """Persist per-character mission progress and deadlines in the world transaction."""
 
 from sqlalchemy import REAL, CheckConstraint, ForeignKey, case, delete, func, select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
 from pwm.db.errors import IntegrityError
-from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role
 
 ACCEPTED = 1
@@ -71,7 +70,7 @@ def mission_stage(database, role_id, mission_id):
 
 def accept(database, role_id, mission_id, stage, deadline):
     """Reject duplicate acceptance without changing the saved objective or timer."""
-    row = insert(Progress).values(character_id=role_id, mission_id=mission_id, stage=stage, timer_deadline=deadline)
+    row = upsert(database, Progress).values(character_id=role_id, mission_id=mission_id, stage=stage, timer_deadline=deadline)
     return execute(database, row.on_conflict_do_nothing(index_elements=["character_id", "mission_id"])).rowcount == 1
 
 

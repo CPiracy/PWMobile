@@ -2,13 +2,12 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, bindparam, delete, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, bindparam, delete, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.errors import IntegrityError
-from pwm.db.query import change_one, create_table, execute, execute_many
+from pwm.db.query import change_one, create_table, execute, execute_many, upsert
 from pwm.db.roles import Role
 
 BUYBACK_CAPACITY = 8
@@ -103,7 +102,7 @@ class Counter:
 
     def save(self, database, purchased):
         """Store the updated count after the items and wallet were saved."""
-        row = insert(self.model).values(**self.key, purchased=purchased)
+        row = upsert(database, self.model).values(**self.key, purchased=purchased)
         query = row.on_conflict_do_update(index_elements=list(self.key), set_={"purchased": row.excluded.purchased})
         change_one(database, query, "Could not save the shop purchase count")
 

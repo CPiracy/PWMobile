@@ -1,11 +1,10 @@
 """Persist personal homes and their optional unique plot assignments."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, func, literal, select
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import create_table, execute
+from pwm.db.query import create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -50,7 +49,7 @@ def personal_home_owner(database, home_guid):
 
 def assign(database, role_id):
     """Allocate the home only if a concurrent grant has not already done so."""
-    row = insert(Home.__table__).values(character_id=role_id)
+    row = upsert(database, Home.__table__).values(character_id=role_id)
     execute(database, row.on_conflict_do_nothing(index_elements=[Home.character_id]))
 
 
@@ -63,7 +62,7 @@ def free_home_settlement(database, home_guid):
 def settle(database, role_id, region, plot):
     """Claim a free plot for the character's existing home in a single statement."""
     home = select(Home.home_guid, literal(region), literal(plot)).where(Home.character_id == role_id)
-    row = insert(Settlement.__table__).from_select(["home_guid", "region", "plot"], home)
+    row = upsert(database, Settlement.__table__).from_select(["home_guid", "region", "plot"], home)
     return execute(database, row.on_conflict_do_nothing()).rowcount == 1
 
 

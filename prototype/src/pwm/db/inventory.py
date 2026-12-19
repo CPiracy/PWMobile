@@ -8,16 +8,26 @@ from sqlalchemy import (
     column,
     delete,
     func,
+    insert,
     select,
     table,
     update,
 )
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.errors import IntegrityError
-from pwm.db.query import change_one, create_table, execute, execute_many, insert_key, run_ddl, table_exists, table_names
+from pwm.db.query import (
+    change_one,
+    create_table,
+    execute,
+    execute_many,
+    insert_key,
+    run_ddl,
+    table_exists,
+    table_names,
+    upsert,
+)
 from pwm.db.roles import Role
 
 KITBAG_SLOTS = 40
@@ -144,7 +154,7 @@ def save_receipt(database, role_id, request_id, command, response):
 
 def redeem(database, role_id, run_id, item_id, limit):
     """Reserve one use of a festival offer unless the run limit was reached."""
-    row = insert(FestivalExchange).values(character_id=role_id, run_id=run_id, item_id=item_id, count=1)
+    row = upsert(database, FestivalExchange).values(character_id=role_id, run_id=run_id, item_id=item_id, count=1)
     query = row.on_conflict_do_update(
         index_elements=[FestivalExchange.character_id, FestivalExchange.run_id, FestivalExchange.item_id],
         set_={"count": FestivalExchange.count + 1},
@@ -248,7 +258,7 @@ def load_cooldowns(database, role_id, now_ms):
 
 def start_cooldown(database, role_id, cooldown_id, now_ms, duration):
     """Reserve the cooldown if the previous interval has already ended."""
-    row = insert(Cooldown).values(character_id=role_id, cooldown_id=cooldown_id, expires_at=now_ms + duration)
+    row = upsert(database, Cooldown).values(character_id=role_id, cooldown_id=cooldown_id, expires_at=now_ms + duration)
     query = row.on_conflict_do_update(
         index_elements=[Cooldown.character_id, Cooldown.cooldown_id],
         set_={"expires_at": row.excluded.expires_at},

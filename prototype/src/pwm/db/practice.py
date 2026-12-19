@@ -1,11 +1,10 @@
 """Persist Practice ranks, stage ownership and charge attempts."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, delete, select, text, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, delete, insert, select, text, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role, Stats
 
 
@@ -104,7 +103,7 @@ def opened(database, role_id, stage):
 
 def open_stage(database, role_id, stage):
     """Keep a single open record across duplicate client requests."""
-    row = insert(OpenStage.__table__).values(character_id=role_id, stage=stage)
+    row = upsert(database, OpenStage.__table__).values(character_id=role_id, stage=stage)
     execute(database, row.on_conflict_do_nothing(index_elements=["character_id", "stage"]))
 
 
@@ -133,7 +132,7 @@ def charge(database, role_id, node_id, stage):
 
 def save_charge(database, role_id, node_id, stage, chance):
     """Save the updated chance in the transaction spending the pills."""
-    row = insert(Charge.__table__).values(character_id=role_id, node_id=node_id, stage=stage, chance=chance)
+    row = upsert(database, Charge.__table__).values(character_id=role_id, node_id=node_id, stage=stage, chance=chance)
     change_one(
         database,
         row.on_conflict_do_update(

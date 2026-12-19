@@ -1,11 +1,10 @@
 """Persist the temporary event wallet and per-offer counts by character and version."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, select
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -46,7 +45,7 @@ def wallet(database, role_id, version):
 def save_wallet(database, role_id, version, coins, purchased):
     """Save both counters before the event purchase commits."""
     values = {"coins": coins, "purchased": purchased}
-    row = insert(TokenWallet).values(character_id=role_id, version=version, **values)
+    row = upsert(database, TokenWallet).values(character_id=role_id, version=version, **values)
     statement = row.on_conflict_do_update(index_elements=[TokenWallet.character_id, TokenWallet.version], set_=values)
     change_one(database, statement, "Could not save the token shop wallet")
 
@@ -62,7 +61,7 @@ def counts(database, role_id, version, *, index=None):
 
 def save_count(database, role_id, version, index, purchased):
     """Abort the whole purchase when the item counter cannot be recorded."""
-    row = insert(TokenCount).values(character_id=role_id, version=version, save_index=index, purchased=purchased)
+    row = upsert(database, TokenCount).values(character_id=role_id, version=version, save_index=index, purchased=purchased)
     statement = row.on_conflict_do_update(
         index_elements=[TokenCount.character_id, TokenCount.version, TokenCount.save_index],
         set_={"purchased": purchased},

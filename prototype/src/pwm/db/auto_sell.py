@@ -3,11 +3,10 @@
 import json
 
 from sqlalchemy import CheckConstraint, ForeignKey, Text, select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -37,7 +36,7 @@ def selections(database, role_id):
 
 def save_switch(database, role_id, shop, enabled):
     """Toggle a destination without dropping the existing selection."""
-    row = insert(Preference).values(character_id=role_id, shop=shop, enabled=int(enabled))
+    row = upsert(database, Preference).values(character_id=role_id, shop=shop, enabled=int(enabled))
     statement = row.on_conflict_do_update(
         index_elements=[Preference.character_id, Preference.shop], set_={"enabled": row.excluded.enabled}
     )
@@ -56,7 +55,7 @@ def remove_moved(database, role_id, shop, remaining):
 
 def save_selection(database, role_id, shop, values):
     """Replace a complete ordered selection without changing its switch."""
-    row = insert(Preference).values(character_id=role_id, shop=shop, item_ids=json.dumps(values))
+    row = upsert(database, Preference).values(character_id=role_id, shop=shop, item_ids=json.dumps(values))
     statement = row.on_conflict_do_update(
         index_elements=[Preference.character_id, Preference.shop], set_={"item_ids": row.excluded.item_ids}
     )

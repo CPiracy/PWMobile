@@ -9,11 +9,11 @@ from sqlalchemy import (
     case,
     delete,
     func,
+    insert,
     or_,
     select,
     update,
 )
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -26,6 +26,7 @@ from pwm.db.query import (
     named,
     run_ddl,
     table_columns,
+    upsert,
 )
 from pwm.db.roles import Role, Stats
 from pwm.db.schema import migration
@@ -205,7 +206,7 @@ def blocks_private_chat(database, recipient_id, sender_id):
 def set_block(database, recipient_id, sender_id, blocked):
     """Apply a private block idempotently."""
     if blocked:
-        statement = insert(ChatBlock).values(recipient_id=recipient_id, sender_id=sender_id)
+        statement = upsert(database, ChatBlock).values(recipient_id=recipient_id, sender_id=sender_id)
         statement = statement.on_conflict_do_nothing(index_elements=[ChatBlock.recipient_id, ChatBlock.sender_id])
     else:
         statement = delete(ChatBlock).where(_block(recipient_id, sender_id))
@@ -262,7 +263,7 @@ def confirmed(database, first, second):
 
 def invite(database, first, second, sender):
     """Reserve a pair only if neither side already created it."""
-    statement = insert(Friendship).values(first_id=first, second_id=second, sender_id=sender)
+    statement = upsert(database, Friendship).values(first_id=first, second_id=second, sender_id=sender)
     statement = statement.on_conflict_do_nothing(index_elements=[Friendship.first_id, Friendship.second_id])
     return execute(database, statement).rowcount == 1
 

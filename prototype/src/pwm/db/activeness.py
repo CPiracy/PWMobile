@@ -1,11 +1,10 @@
 """Store per-day progress and individually claimed activity milestones."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -51,7 +50,7 @@ def extra_claims(database, role_id, day):
 
 def increment(database, role_id, day):
     """Record a completed objective without disturbing the claim flags."""
-    row = insert(Progress).values(character_id=role_id, day=day, defeats=1, claimed=0)
+    row = upsert(database, Progress).values(character_id=role_id, day=day, defeats=1, claimed=0)
     statement = row.on_conflict_do_update(
         index_elements=[Progress.character_id, Progress.day], set_={"defeats": Progress.defeats + 1}
     )

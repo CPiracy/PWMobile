@@ -1,11 +1,10 @@
 """Store wardrobe ownership, selection, visibility and permanent colors."""
 
-from sqlalchemy import ForeignKey, ForeignKeyConstraint, delete, select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import ForeignKey, ForeignKeyConstraint, delete, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -63,7 +62,7 @@ COSTUME_DYE_SCHEMA = create_table(Dye)
 
 def unlock_costume(database, role_id, fashion_id):
     """Grant an outfit only once in the item use transaction."""
-    row = insert(Outfit).values(character_id=role_id, fashion_id=fashion_id)
+    row = upsert(database, Outfit).values(character_id=role_id, fashion_id=fashion_id)
     return (
         execute(database, row.on_conflict_do_nothing(index_elements=[Outfit.character_id, Outfit.fashion_id])).rowcount
         == 1
@@ -75,7 +74,7 @@ def equip_costume(database, role_id, fashion_id):
     owned = select(Outfit.character_id, Outfit.fashion_id).where(
         Outfit.character_id == role_id, Outfit.fashion_id == fashion_id
     )
-    row = insert(Selection.__table__).from_select(["character_id", "fashion_id"], owned)
+    row = upsert(database, Selection.__table__).from_select(["character_id", "fashion_id"], owned)
     statement = row.on_conflict_do_update(
         index_elements=[Selection.character_id], set_={"fashion_id": row.excluded.fashion_id}
     )

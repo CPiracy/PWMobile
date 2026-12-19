@@ -1,11 +1,10 @@
 """Store unique title awards separately from the visible title choice."""
 
 from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, select
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
 
@@ -36,7 +35,7 @@ TITLE_SELECTION_SCHEMA = create_table(Selection)
 
 def award_title(database, role_id, title_id, acquired_at):
     """Grant an earned title once, preserving its original acquisition time."""
-    row = insert(Award).values(character_id=role_id, title_id=title_id, acquired_at=acquired_at)
+    row = upsert(database, Award).values(character_id=role_id, title_id=title_id, acquired_at=acquired_at)
     statement = row.on_conflict_do_nothing(index_elements=[Award.character_id, Award.title_id])
     return execute(database, statement).rowcount == 1
 
@@ -58,7 +57,7 @@ def choice(database, role_id):
 
 def choose(database, role_id, title_id):
     """Save an explicit title selection in the active transaction."""
-    row = insert(Selection).values(character_id=role_id, title_id=title_id)
+    row = upsert(database, Selection).values(character_id=role_id, title_id=title_id)
     statement = row.on_conflict_do_update(
         index_elements=[Selection.character_id], set_={"title_id": row.excluded.title_id}
     )

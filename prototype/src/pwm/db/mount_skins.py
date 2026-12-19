@@ -1,12 +1,11 @@
 """Persist permanent and expiring mount appearances for each character."""
 
 from sqlalchemy import ForeignKey, case, func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
 from pwm.db.errors import IntegrityError
-from pwm.db.query import add_column, create_table, execute, run_ddl, table_columns
+from pwm.db.query import add_column, create_table, execute, run_ddl, table_columns, upsert
 from pwm.db.roles import Role
 
 
@@ -51,7 +50,7 @@ def create_mount_skin_schema(database):
 def collect(database, role_id, skin, now):
     """Add or renew an expired appearance and clear competing automatic selections."""
     entry = Appearance
-    row = insert(entry).values(
+    row = upsert(database, entry).values(
         character_id=role_id,
         fashion_id=skin.fashion_id,
         color_index=skin.color_index,

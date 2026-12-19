@@ -1,7 +1,6 @@
 """Persist private rounds, team rosters, ball state and seasonal receipts."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, Text, and_, delete, exists, func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Text, and_, delete, exists, func, insert, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -16,6 +15,7 @@ from pwm.db.query import (
     named,
     run_ddl,
     table_columns,
+    upsert,
 )
 from pwm.db.roles import Role
 from pwm.db.schema import migration
@@ -345,7 +345,9 @@ def save_ball(database, round_id, version, **changes):
 
 def reserve_cast(database, round_id, character_id, action, now, ready_at):
     """Start an action cooldown once its previous deadline has passed."""
-    statement = insert(BallCast).values(round_id=round_id, character_id=character_id, action=action, ready_at=ready_at)
+    statement = upsert(database, BallCast).values(
+        round_id=round_id, character_id=character_id, action=action, ready_at=ready_at
+    )
     statement = statement.on_conflict_do_update(
         index_elements=[BallCast.round_id, BallCast.character_id, BallCast.action],
         set_={"ready_at": statement.excluded.ready_at},
@@ -410,7 +412,7 @@ def schedule(database, round_id, deadline, starts_at):
 
 def save_cuju_entry(database, role_id, round_id, lobby_class):
     """Bind the character's next reconnect to this exact round and source lobby."""
-    statement = insert(CujuEntry).values(character_id=role_id, round_id=round_id, lobby_class=lobby_class)
+    statement = upsert(database, CujuEntry).values(character_id=role_id, round_id=round_id, lobby_class=lobby_class)
     statement = statement.on_conflict_do_update(
         index_elements=[CujuEntry.character_id],
         set_={"round_id": statement.excluded.round_id, "lobby_class": statement.excluded.lobby_class},

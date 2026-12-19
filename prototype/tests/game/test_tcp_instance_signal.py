@@ -11,8 +11,10 @@ import test_phoenix_deadline
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
+from pwm.db.ground_items import Drop
 from pwm.game import local_party
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_inventory import BagItem, BagProfile
 from pwm.game.global_phoenix import (
     ANSWER,
     DESTINATION,
@@ -64,13 +66,20 @@ class TcpInstanceSignalTest(unittest.TestCase):
         """Hold six live participants on one map while each group finishes separately."""
         accounts = {f"user{i}": f"local-two-team-instance-fixture-{i}" for i in range(6)}
         source = Scene(
-            SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=tuple(range(1, 7)), party_instance_size=3
+            SOURCE,
+            (0, 0, 0),
+            phoenix_readiness=True,
+            phoenix_admission_roles=tuple(range(1, 7)),
+            party_instance_size=3,
+            party_floors=(91,),
         )
+        floor = Scene(91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True)
         room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
         with (
             self.serve(
                 source,
-                extra_scenes=(room,),
+                extra_scenes=(room, floor),
+                bag=BagProfile(1, {11002: BagItem(5, False, pickup_bound=True)}),
                 combat=combat,
                 accounts=accounts,
                 starting_stats=fixture.LAB_STARTING_STATS,
@@ -101,6 +110,21 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 for role in range(leader, leader + 3):
                     self.assign(clients[role], room if leader == 1 else replace(room, instance=38))
 
+            self.assertTrue(game.transfer_role("user3", 4, floor.class_id))
+            self.assign(clients[4], replace(floor, instance=38))
+            self.assertTrue(game.transfer_role("user4", 5, floor.class_id))
+            self.assign(clients[5], replace(floor, instance=38))
+            peers = game.team_peers()
+            self.assertIs(peers[4][1].scene, peers[5][1].scene)
+            item = game.spawn_bag_drop("user3", 4, 11002, 1, party=True)
+            self.assertIsNotNone(item)
+            with web.transaction() as database:
+                drop = database.get(Drop, item)
+                self.assertEqual((drop.scene_class, drop.scene_instance), (91, 38))
+            self.assertTrue(game.transfer_role("user4", 5, room.class_id))
+            self.assign(clients[5], replace(room, instance=38))
+            self.assertTrue(game.transfer_role("user3", 4, room.class_id))
+            self.assign(clients[4], replace(room, instance=38))
             for leader in (1, 4):
                 self.assertEqual(game.group_copy_result(f"user{leader - 1}", leader)["status"], "active")
                 clients[leader].send(12890, integer(1, 9212) + integer(2, 9210))
@@ -109,6 +133,10 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 if leader == 1:
                     for role in (4, 5, 6):
                         self.assertNotIn(11977, dict(self.replies(clients[role])))
+            clients[4].send(10449)
+            self.assign(clients[4], source)
+            role = game.role("user3", 4)
+            self.assertEqual(tuple(role[axis] for axis in "xyz"), source.spawn)
 
     def test_native_copy_voice_stops_at_the_deadline(self):
         self.check_instance_voice(victory=False)

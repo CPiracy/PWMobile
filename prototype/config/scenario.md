@@ -86,6 +86,14 @@ uses the next positive signed 32-bit number. A restart or reconnect keeps the
 same number. At 2147483647 further allocations fail. Use a persistent database
 to keep this guarantee across restarts. Fixed public maps retain their own IDs.
 
+Use `party_floors = [91]` on the same admission scene to include map 91
+as an additional floor. Reserve a map with no saved public characters.
+Register that map as an extra scene with an exit to
+the world of origin. Do not assign starting professions or a separate
+deadline to the floor. Server transfers between the entry room and a listed
+floor preserve the instance number, admission deadline and return point.
+This option defines membership in a visit. It does not create portals.
+
 Each member keeps a separate world location until return. A removed room,
 expired deadline, completed run or lost membership sends the character back
 on selection. If the original map or surface is unavailable, selection fails

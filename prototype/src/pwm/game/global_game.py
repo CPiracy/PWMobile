@@ -1618,6 +1618,7 @@ class Scene:
     phoenix_readiness: bool = False
     phoenix_admission_roles: tuple[int, ...] = ()
     party_instance_size: int | None = None
+    party_floors: tuple[int, ...] = ()
     phoenix_min_level: int = 1
     maze_phase_checkpoint: tuple[float, float, float] | None = None
     party_ground_loot: bool = False
@@ -1728,6 +1729,18 @@ class Scene:
             )
         ):
             raise ValueError("Phoenix admission requires readiness and three to six distinct role IDs")
+        if (
+            not isinstance(self.party_floors, (list, tuple))
+            or self.party_floors
+            and (
+                not self.phoenix_admission_roles
+                or not all(positive_item_integer(item) for item in self.party_floors)
+                or len(set(self.party_floors)) != len(self.party_floors)
+                or {self.class_id, global_phoenix.DESTINATION}.intersection(self.party_floors)
+            )
+        ):
+            raise ValueError("Group floors must be distinct additional scene IDs on an admission profile")
+        object.__setattr__(self, "party_floors", tuple(self.party_floors))
         if self.party_instance_size is not None and (
             type(self.party_instance_size) is not int
             or not global_phoenix.MIN_MEMBERS <= self.party_instance_size <= len(self.phoenix_admission_roles)
@@ -10684,7 +10697,7 @@ class GameHandler(BaseRequestHandler):
             self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
             return
         saved_class = role["scene_class"]
-        if self.server.has_group_visits and saved_class == global_phoenix.DESTINATION:
+        if self.server.has_group_visits and saved_class is not None:
             try:
                 role = self.server.restore_group_visit(self.account.id, role)
             except storage_errors.Error as error:
@@ -11217,7 +11230,7 @@ class GameHandler(BaseRequestHandler):
             entry_position = (
                 copy_quest.npc.area.position if copy_quest.npc is not None else copy_quest.copy_scene.return_position
             )
-        if self.server.has_group_visits and self.scene.class_id == global_phoenix.DESTINATION:
+        if self.server.has_group_visits and self.scene.class_id in self.server.visit_maps:
             try:
                 with self.server.world.transaction() as database:
                     visit = visits.current(database, self.role_id)
@@ -11622,9 +11635,10 @@ class GameHandler(BaseRequestHandler):
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
-        if destination is None and self.server.group_admission and saved_class == global_phoenix.DESTINATION:
+        if destination is None and self.server.group_admission and saved_class in self.server.visit_maps:
             with self.server.world.transaction() as database:
-                scene = self.server.assigned_copy(database, role)
+                root = self.server.assigned_copy(database, role)
+                scene = self.server.visit_map(root, saved_class) if root is not None else None
             if scene is None:
                 raise storage_errors.IntegrityError("Group visit changed during scene assignment")
         if destination is None and scene.class_id in self.server.match_lobbies:
@@ -12911,6 +12925,20 @@ class GlobalGameServer(ThreadingTCPServer):
             self.phoenix_readiness = global_phoenix.Readiness(
                 phoenix.phoenix_admission_roles, phoenix.party_instance_size
             )
+        self.visit_maps = {global_phoenix.DESTINATION}
+        if phoenix is not None:
+            for floor_id in phoenix.party_floors:
+                floor = self.scenes.get(floor_id)
+                if (
+                    floor is None
+                    or floor is scene
+                    or floor.exit_to != phoenix.class_id
+                    or floor.start_professions
+                    or floor.copy_deadline is not None
+                    or floor.practice_admission is not None
+                ):
+                    raise ValueError("A group floor requires a separate map with an exit to the original world")
+                self.visit_maps.add(floor_id)
         self.copy_rosters = {}
         self.visit_rooms = WeakValueDictionary()
         self.visit_rooms_lock = Lock()
@@ -15173,26 +15201,33 @@ class GlobalGameServer(ThreadingTCPServer):
                     admitted[role_id] = (membership_id, player)
         return admitted
 
-    def visit_room(self, number, deadline=None):
+    def visit_room(self, number, deadline=None, *, scene_class=global_phoenix.DESTINATION):
         """Share a single scene object among all connections to the same live room."""
-        template = self.scenes[global_phoenix.DESTINATION]
+        template = self.scenes[scene_class]
         if template.copy_deadline is not None:
             deadline = min(deadline, template.copy_deadline) if deadline is not None else template.copy_deadline
         if template.instance == number and deadline == template.copy_deadline:
             return template
+        key = (scene_class, number)
         with self.visit_rooms_lock:
-            scene = self.visit_rooms.get(number)
+            scene = self.visit_rooms.get(key)
             if scene is None:
                 scene = replace(template, instance=number, copy_deadline=deadline)
-                self.visit_rooms[number] = scene
+                self.visit_rooms[key] = scene
             return scene
+
+    def visit_map(self, root, scene_class):
+        """Keep the original admission number on a configured secondary map."""
+        if scene_class == root.class_id:
+            return root
+        return self.visit_room(root.instance, scene_class=scene_class)
 
     def assigned_copy(self, database, role):
         """Resolve the room assigned to this participant for progress and rewards."""
         if role is None:
             return None
         scene = self.scenes.get(role["scene_class"])
-        if scene is None or scene.class_id != global_phoenix.DESTINATION or not self.has_group_visits:
+        if scene is None or scene.class_id not in self.visit_maps or not self.has_group_visits:
             return scene
         visit = visits.current(database, role["id"])
         if visit is None:
@@ -15209,7 +15244,8 @@ class GlobalGameServer(ThreadingTCPServer):
             or membership is None
             or membership["membership_id"] != visit["membership_id"]
             or membership["id"] != visit["party_id"]
-            or visit["destination"] != role["scene_class"]
+            or visit["destination"] != global_phoenix.DESTINATION
+            or role["scene_class"] not in self.visit_maps
             or visit["instance"] != role["scene_instance"]
             or role["id"] not in self.copy_rosters.get(scene.class_id, ())
         ):
@@ -15548,7 +15584,7 @@ class GlobalGameServer(ThreadingTCPServer):
             storage_errors.IntegrityError: A combat state or reward could not be saved.
         """
         seen = visible_shared or {}
-        group_room = self.group_admission and scene.class_id == global_phoenix.DESTINATION
+        group_room = self.group_admission and scene.class_id in self.visit_maps
         if (
             target_id == role_id
             or (not group_room and self.scenes.get(scene.class_id) is not scene)
@@ -15560,8 +15596,12 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None or not role["hp"] or (role["scene_class"] or self.scene.class_id) != scene.class_id:
                 return None
-            if group_room and self.assigned_copy(database, role) is not scene:
-                return None
+            if group_room:
+                root = self.assigned_copy(database, role)
+                if root is None or self.visit_map(root, scene.class_id) is not scene:
+                    return None
+                if root is not scene and not self.visit_active(database, root):
+                    return None
             scene_npcs = scene.npcs
             if (quest := self.copy_event_quests.get(scene.class_id)) is not None:
                 phase = current_copy_event(database, role_id, quest.mission_id)
@@ -16214,7 +16254,17 @@ class GlobalGameServer(ThreadingTCPServer):
                     round_store.clear_cuju(database, role["id"])
             if role["scene_class"] != scene.class_id:
                 battle_store.clear_entry(database, role["id"], role["scene_class"])
-                if self.has_group_visits and role["scene_class"] == global_phoenix.DESTINATION and position is not None:
+                if self.group_admission and scene.class_id in self.visit_maps:
+                    root = self.assigned_copy(database, role)
+                    if (
+                        role["scene_class"] not in self.visit_maps
+                        or root is None
+                        or root.class_id != global_phoenix.DESTINATION
+                        or root.instance != scene.instance
+                        or not self.visit_active(database, root)
+                    ):
+                        raise storage_errors.IntegrityError("Group admission changed before floor transfer")
+                elif self.has_group_visits and role["scene_class"] in self.visit_maps and position is not None:
                     visits.finish(database, role["id"])
             if position is not None:
                 updated = role_store.update_role_position(
@@ -17122,7 +17172,6 @@ class GlobalGameServer(ThreadingTCPServer):
         if (
             scene is None
             or account is None
-            or (self.group_admission and scene_class == global_phoenix.DESTINATION)
             or scene_class in self.practice_battle_conflicts
             or (scene_class == CUJU_SCENE and self.cuju_lobby is not None)
         ):
@@ -17134,6 +17183,14 @@ class GlobalGameServer(ThreadingTCPServer):
             role = self.role(account_id, role_id)
             if role is None or (handler.scene.practice_recovery and role["hp"] == 0):
                 return False
+            if self.group_admission and scene_class in self.visit_maps:
+                if role["scene_class"] not in self.visit_maps:
+                    return False
+                with self.world.transaction() as database:
+                    root = self.assigned_copy(database, role)
+                    if root is None or not self.visit_active(database, root):
+                        return False
+                    scene = self.visit_map(root, scene_class)
             observe_match = scene_class in self.practice_battles and (
                 scene_class != CUJU_SCENE or scene.ball_round_id is None
             )
@@ -17408,8 +17465,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 for (account_id, _), role in zip(entries, roles, strict=True)
             )
 
+    def visit_active(self, database, scene):
+        """Use the original room's deadline and outcome across its floors."""
+        return (scene.copy_deadline is None or self.world.clock() < scene.copy_deadline) and (
+            not scene.copy_progress or self._group_copy_progress(database, scene)["status"] == "active"
+        )
+
     def restore_group_visit(self, account_id, role):
         """Resume a valid visit or atomically restore its personal origin."""
+        if role["scene_class"] not in self.visit_maps:
+            with self.world.transaction() as database:
+                if visits.current(database, role["id"]) is None:
+                    return role
         with self.world.transaction(write=True) as database:
             current = owned_role(database, account_id, role["id"])
             if current is None or any(current[key] != role[key] for key in ("scene_class", "scene_instance")):
@@ -17424,11 +17491,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 return role
             scene = self._visit_scene(database, role, visit)
-            if (
-                scene is not None
-                and (scene.copy_deadline is None or self.world.clock() < scene.copy_deadline)
-                and (not scene.copy_progress or self._group_copy_progress(database, scene)["status"] == "active")
-            ):
+            if scene is not None and self.visit_active(database, scene):
                 return role
             source = self.scenes.get(visit["origin"])
             point = visits.return_point(visit, source)
@@ -17628,8 +17691,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 if role is None:
                     return None
                 scene = self.scenes.get(role["scene_class"] or self.scene.class_id)
-                if self.group_admission and role["scene_class"] == global_phoenix.DESTINATION:
-                    scene = self.assigned_copy(database, role)
+                if self.group_admission and role["scene_class"] in self.visit_maps:
+                    root = self.assigned_copy(database, role)
+                    if root is None or not self.visit_active(database, root):
+                        return None
+                    scene = self.visit_map(root, role["scene_class"])
                 drop_position = tuple(role[axis] for axis in "xyz") if position is None else tuple(position)
                 if scene is None or not scene.accepts_saved_position(drop_position, scene.ground_profile):
                     return None

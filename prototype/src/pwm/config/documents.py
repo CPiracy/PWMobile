@@ -209,6 +209,7 @@ _REFERENCES = {
     "npcs",
     "phoenix_admission_roles",
     "party_instance_size",
+    "party_floors",
     "prerequisite_any_of",
     "requires_any",
     "requires_defeated",

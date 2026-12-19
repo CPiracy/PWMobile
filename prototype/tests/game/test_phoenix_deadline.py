@@ -174,14 +174,15 @@ class PhoenixDeadlineTest(unittest.TestCase):
     def test_restore_personal_points_after_restart_and_membership_change(self):
         """Reopen the same database with an active, expired, then removed room."""
         roster = (1, 2, 3)
-        source = Scene(SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=roster)
+        source = Scene(SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=roster, party_floors=[91])
+        floor = Scene(91, (12, 8, 3), instance=37, exit_to=SOURCE)
         room, combat = self.timed_room()
         accounts = fixture.ACCOUNTS | {"third": "third-synthetic-return-restart-test-key"}
         run = partial(
             self.serve,
             source,
             accounts=accounts,
-            extra_scenes=(room,),
+            extra_scenes=(room, floor),
             combat=combat,
             starting_stats=fixture.LAB_STARTING_STATS,
             game_factory=partial(GlobalGameServer, scene_players=True),
@@ -202,6 +203,7 @@ class PhoenixDeadlineTest(unittest.TestCase):
             self.assertIsNotNone(game.persist_phoenix_admission(entries, room, ready_deadline=1050))
             with web.transaction(write=True) as db:
                 self.assertEqual(roles.update_role_position(db, *entries[0], walked, room, room.ground_profile), 1)
+                self.assertEqual(roles.update_role_position(db, *entries[2], walked, floor, floor.ground_profile), 1)
                 member = local_party.party_for(db, 2)
                 local_party.leave(db, 2, party, member["membership_id"])
                 local_party.join(db, 2, party)
@@ -219,6 +221,7 @@ class PhoenixDeadlineTest(unittest.TestCase):
             web.clock = lambda: 1050
             reconnect(0, room, walked)
             reconnect(1, source, source.spawn)
+            reconnect(2, floor, walked)
             stale = game.role(*entries[0])
             self.assertTrue(game.restore_group_visit(entries[0][0], stale))
             web.clock = lambda: 1100

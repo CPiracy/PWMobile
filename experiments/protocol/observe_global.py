@@ -280,7 +280,9 @@ def observe_client(request):
         send(client, message, body)
         result = layouts.classify("CG", message, body, paths=paths)
         counts["CG", message, result] += 1
-        if inbound and message not in (1, 2, 10002) and result != "exact":
+        from pwm.protocol.global_wire import is_crypto_packet
+
+        if inbound and is_crypto_packet(message) and result != "exact":
             counts[case, message, variation(message, body, result)] += 1
 
     @wraps(receive)

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from protocol.fixture_fields import scalar_fields, varint
 
-from pwm.protocol.global_wire import HEADER, transform, xor_with_mask
+from pwm.protocol.global_wire import HEADER, is_crypto_packet, transform, xor_with_mask
 
 SPAWN = (206.42, 323.463, 201.0)
 SERVER_MASK = b"separate-server-packet-mask-for-tests"
@@ -82,7 +82,7 @@ class Client:
             message: Command number.
             body: Protobuf bytes before the session transformation.
         """
-        if message not in (1, 2, 10002):
+        if is_crypto_packet(message):
             body = transform(body, self.nonce)
         counter = struct.pack("!II", self.sequence, zlib.crc32(body))
         self.sequence += 1
@@ -123,7 +123,7 @@ class Client:
         body = self.stream.read(size - HEADER.size)
         if len(body) != size - HEADER.size:
             raise EOFError("Incomplete game response body")
-        if message not in (1, 2, 10001, 10003):
+        if is_crypto_packet(message):
             body = xor_with_mask(body, SERVER_MASK)
         return message, body
 

@@ -578,6 +578,7 @@ from pwm.protocol.global_wire import (
     LOGIN_RESULT,
     SESSION,
     close_game_socket,
+    is_crypto_packet,
     read_frame,
     send_frame,
     transform,
@@ -2741,7 +2742,7 @@ class GameHandler(BaseRequestHandler):
             self.scene_update_condition.notify()
 
     def write_wire_frame(self, message, body):
-        if message not in (SESSION, LOGIN_RESULT, HEARTBEAT, HEARTBEAT_RESULT):
+        if is_crypto_packet(message):
             body = xor_with_mask(body, self.server.send_mask)
         send_frame(self.request, message, body)
 
@@ -3583,7 +3584,7 @@ class GameHandler(BaseRequestHandler):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
-        payload = transform(body, self.nonce)
+        payload = transform(body, self.nonce) if is_crypto_packet(message) else body
         registry = getattr(self.server, "registry", None)
         if message == CREATE_ROLE:
             if registry is None or catalog.request(message, payload, registry=registry, strict=True) is not None:

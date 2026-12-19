@@ -18,6 +18,9 @@
 | Occultist, Winged Elf, M | Global AppGallery 1.799.0, US-096 Starfall | City of the Plume, CH 1 | 291 | 299 | 98 | Титр города, полёт над мостом, появление у Guide (кадров в серии — 73) | нет |
 | Stormbringer, Earthguard, M | Global AppGallery 1.799.0, US-096 Starfall | Tellus City, CH 1 | 92 | 299 | 107 | Полёт под воздушным змеем, приземление у водопада (кадров в серии — 73) | нет |
 | Blastsmith, Earthguard, M | Global AppGallery 1.799.0, US-096 Starfall | Tellus City, CH 1 | 92 | 299 | 107 | Полёт под воздушным змеем, приземление у водопада (кадров в серии — 72) | нет |
+| Vulpine, Untamed, M | Global AppGallery 1.799.0, US-095 Swordhymn | City of the Lost, CH 1 | 92 | 306 | 360 | Панорама каньона, пролёт под аркой, появление у Guide (кадров в серии — 72) | нет |
+| Barbarian, Untamed, F | Global AppGallery 1.799.0, US-095 Swordhymn | City of the Lost, CH 1 | 92 | 306 | 360 | Титр города, каньон и появление между шатрами (кадров в серии — 74) | нет |
+| Assassin, Untamed, M | Global AppGallery 1.799.0, US-095 Swordhymn | City of the Lost, CH 1 | 92 | 306 | 360 | Панорама каньона, пролёт под аркой, появление у Guide (кадров в серии — 73) | нет |
 
 После заполнения четырёх слотов в Conquest тот же гость создал Wizard в Capricornus без очистки данных. У Wizard и Blademaster совпали все три целочисленные координаты. Это не доказывает совпадение дробной позиции или ID вступления. У Blademaster игровой интерфейс появился до начала панорамы. Город совпал с [предыдущим входом](global-runtime.md#контроль-игрового-соединения). Переносить координаты на другие классы той же расы пока рано.
 
@@ -38,6 +41,9 @@
 | Occultist | 21:36:39.012 | 21:36:42.445 |
 | Stormbringer | 21:38:28.097 | 21:38:31.468 |
 | Blastsmith | 21:40:18.281 | 21:40:21.631 |
+| Vulpine | 21:44:01.047 | 21:44:04.414 |
+| Barbarian | 21:46:04.580 | 21:46:08.012 |
+| Assassin | 21:47:56.713 | 21:48:00.117 |
 
 ## Контракт
 

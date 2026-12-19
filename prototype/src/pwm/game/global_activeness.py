@@ -99,7 +99,7 @@ class Activeness:
             The updated progress packet, or None if the objective cannot count.
 
         Raises:
-            sqlite3.IntegrityError: The eligible objective was not recorded.
+            pwm.db.errors.IntegrityError: The eligible objective was not recorded.
         """
         if role["level"] < self.minimum_level:
             return None
@@ -140,7 +140,7 @@ class Activeness:
             when the reward is unavailable.
 
         Raises:
-            sqlite3.IntegrityError: The claim was not recorded.
+            pwm.db.errors.IntegrityError: The claim was not recorded.
         """
         role_id = role["id"]
         defeats, flags = self.progress(database, role_id, day)

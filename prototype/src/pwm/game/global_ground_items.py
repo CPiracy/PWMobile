@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 from math import dist
 from random import choice
-from sqlite3 import IntegrityError
 from time import time
 
 from pwm.db import ground_items
+from pwm.db.errors import IntegrityError
 from pwm.db.ground_items import GROUND_DROP_SCHEMA as GROUND_DROP_SCHEMA
 from pwm.db.ground_items import expire_ground_drops as expire_ground_drops
 from pwm.db.ground_items import initialize_contributions as initialize_contributions

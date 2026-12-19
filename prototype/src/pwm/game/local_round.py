@@ -3,9 +3,9 @@
 import json
 from collections import defaultdict
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
 from pwm.db import rounds as store
+from pwm.db.errors import IntegrityError
 from pwm.db.roles import account_for_role
 from pwm.db.rounds import BALL_EDGE, MAX_PREPARATION_SECONDS
 from pwm.db.rounds import active_ball_round as active_ball_round

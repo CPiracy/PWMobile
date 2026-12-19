@@ -44,7 +44,7 @@ def snapshot(database, role_id, *, selected=None):
         The encoded Fate Chart snapshot.
 
     Raises:
-        sqlite3.Error: SQLite could not record or read the state.
+        pwm.db.errors.Error: SQLite could not record or read the state.
     """
     preset = fate.select_preset(database, role_id, selected)
     return command_type(SYNC_FATE)(f1=0, f2=0, f3=0, f5=preset).SerializeToString()

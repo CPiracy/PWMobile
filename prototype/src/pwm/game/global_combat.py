@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 from random import random, randrange
-from sqlite3 import IntegrityError, ProgrammingError
 
 from pwm.config.models import Loot
 from pwm.db import combat
@@ -18,6 +17,7 @@ from pwm.db.combat import initialize_shared_spawns as initialize_shared_spawns
 from pwm.db.combat import load_target_health as load_target_health
 from pwm.db.combat import save_practice_skill_learn as save_practice_skill_learn
 from pwm.db.combat import save_practice_skill_rank as save_practice_skill_rank
+from pwm.db.errors import IntegrityError, ProgrammingError
 from pwm.db.transaction import has_transaction
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage

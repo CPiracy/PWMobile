@@ -1,8 +1,7 @@
 """Expose the quest reward Mount Spirit in the client's Fairy collection."""
 
-from sqlite3 import IntegrityError
-
 from pwm.db import mount_spirit as store
+from pwm.db.errors import IntegrityError
 from pwm.db.mount_spirit import SCHEMA as SCHEMA
 from pwm.db.mount_spirit import SKILL_SCHEMA as SKILL_SCHEMA
 from pwm.db.mount_spirit import is_deployed as is_deployed

@@ -1,17 +1,19 @@
 """Keep SQL and DBAPI connection management behind the storage layer."""
 
 import ast
+import sqlite3
 from pathlib import Path
 
 import pytest
 from sqlalchemy.exc import ArgumentError
 
 import pwm.db
+from pwm.db import errors
 from pwm.db.accounts import Accounts
 from pwm.db.transaction import transaction
 
 
-@pytest.mark.parametrize("package", ["api", "game"])
+@pytest.mark.parametrize("package", ["api", "game", "runtime.py"])
 def test_routes_do_not_execute_sql_or_open_sqlite(package):
     """Report any handler that relies on SQL, table names or engine error codes.
 
@@ -19,12 +21,21 @@ def test_routes_do_not_execute_sql_or_open_sqlite(package):
         package: Application or game modules that must call the storage layer.
     """
     root = Path(pwm.db.__file__).parents[1] / package
-    sources = sorted(root.rglob("*.py"))
+    sources = [root] if root.is_file() else sorted(root.rglob("*.py"))
     assert sources
     violations = []
     for path in sources:
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [name.name for name in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                modules = [node.module or ""]
+            else:
+                modules = []
+            for module in modules:
+                if module == "sqlite3" or module.startswith("sqlite3."):
+                    violations.append((path.name, node.lineno, module))
             if isinstance(node, ast.ImportFrom) and node.module == "pwm.db.query":
                 if any(name.name == "run_ddl" for name in node.names):
                     violations.append((path.name, node.lineno, "run_ddl"))
@@ -39,6 +50,16 @@ def test_routes_do_not_execute_sql_or_open_sqlite(package):
             ):
                 violations.append((path.name, node.lineno, ast.unparse(node.func)))
     assert violations == []
+
+
+@pytest.mark.parametrize("name", ["Error", "IntegrityError", "OperationalError", "ProgrammingError"])
+def test_storage_errors_preserve_driver_exception_identity(name):
+    """Keep the established exception contract for callers of the storage layer.
+
+    Args:
+        name: Exported storage error class.
+    """
+    assert getattr(errors, name) is getattr(sqlite3, name)
 
 
 def test_world_session_requires_an_explicit_statement(tmp_path):

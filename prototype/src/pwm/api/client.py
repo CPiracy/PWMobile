@@ -1,11 +1,11 @@
 """Expose the local client's fixed HTTPS routes separately from diagnostic APIs."""
 
-import sqlite3
 import ssl
 from functools import partial
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
 from pwm.api.signins import SignIns
+from pwm.db import errors as storage_errors
 
 
 def _public_certificate(pem):
@@ -65,7 +65,7 @@ class ClientHandler(WorldHandler):
                 return
             try:
                 status, data = self.server.sign_ins.ticket(self.bearer())
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(status, data)
@@ -88,7 +88,7 @@ class ClientHandler(WorldHandler):
             return
         try:
             status, data = operation(body)
-        except sqlite3.Error:
+        except storage_errors.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return
         self.reply(status, data)
@@ -100,7 +100,7 @@ class ClientHandler(WorldHandler):
             return
         try:
             logged_out = self.server.sign_ins.logout(self.bearer())
-        except sqlite3.Error:
+        except storage_errors.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return
         if not logged_out:

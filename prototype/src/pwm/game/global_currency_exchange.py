@@ -42,7 +42,7 @@ class CoinExchange:
             Both saved balances, or None if the source is disabled or a balance is invalid.
 
         Raises:
-            sqlite3.Error: A wallet row could not be saved.
+            pwm.db.errors.Error: A wallet row could not be saved.
         """
         if not 1 <= amount <= MAX_BALANCE:
             return None

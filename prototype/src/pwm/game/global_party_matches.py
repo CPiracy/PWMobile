@@ -1,12 +1,12 @@
 """Match two confirmed parties in the same local lobby."""
 
-import sqlite3
 from contextlib import ExitStack, suppress
 from dataclasses import replace
 from socket import SHUT_RDWR
 from threading import Lock
 from time import monotonic
 
+from pwm.db import errors as storage_errors
 from pwm.db.party import match_roster
 from pwm.events import record
 from pwm.game import local_round
@@ -73,7 +73,7 @@ class PartyMatches:
                 self.queue.offer(
                     entry, monotonic(), valid, lambda first, second: self.admit(server, peers, first, second)
                 )
-            except (sqlite3.Error, RuleError) as error:
+            except (storage_errors.Error, RuleError) as error:
                 record("party_match_unavailable", role_id=handler.role_id, reason=type(error).__name__)
 
     @staticmethod
@@ -104,7 +104,7 @@ class PartyMatches:
             for peer, role in zip(handlers, roles, strict=True):
                 try:
                     peer.enter_scene(role, destination=destination)
-                except (sqlite3.Error, OSError) as error:
+                except (storage_errors.Error, OSError) as error:
                     record("party_match_reconnect", role_id=role["id"], reason=type(error).__name__)
                     with suppress(OSError):
                         peer.request.shutdown(SHUT_RDWR)

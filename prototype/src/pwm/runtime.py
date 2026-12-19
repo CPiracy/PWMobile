@@ -1,7 +1,6 @@
 """Coordinate the local HTTP, game and resource listeners."""
 
 import os
-import sqlite3
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
@@ -10,6 +9,7 @@ from threading import Event, Thread
 from pwm.api.local_world import LocalWorldServer
 from pwm.cdn.server import ResourceServer
 from pwm.config.world import game_options, parse_options, world_options
+from pwm.db import errors as storage_errors
 
 
 def _reserve_worker(stack):
@@ -130,7 +130,7 @@ def start_world(
             )
             if world.game is not None:
                 stack.enter_context(world.game)
-        except (OSError, ValueError, sqlite3.Error) as error:
+        except (OSError, ValueError, storage_errors.Error) as error:
             parser.error(str(error))
 
         if start_game is not None:

@@ -1,11 +1,11 @@
 """Collect Guild League confirmations from a live army at Patriot."""
 
-import sqlite3
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from math import dist
 from socket import SHUT_RDWR
 
+from pwm.db import errors as storage_errors
 from pwm.db.guild import signup_roster
 from pwm.events import record
 from pwm.game import local_party
@@ -185,13 +185,13 @@ def admit(server, poll):
                 ):
                     return
                 roles = server.save_league_entry(database, handlers, destination)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_league_entry_failed", team=poll.team, reason=type(error).__name__)
             return
         for peer, role in zip(handlers, roles, strict=True):
             try:
                 peer.enter_scene(role, destination=destination)
-            except (sqlite3.Error, OSError) as error:
+            except (storage_errors.Error, OSError) as error:
                 record("game_league_reconnect", role_id=role["id"], reason=type(error).__name__)
                 with suppress(OSError):
                     peer.request.shutdown(SHUT_RDWR)

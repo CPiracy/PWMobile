@@ -3,8 +3,8 @@
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from socket import SHUT_RDWR
-from sqlite3 import Error
 
+from pwm.db.errors import Error
 from pwm.db.party import match_roster
 from pwm.db.roles import level
 from pwm.events import record

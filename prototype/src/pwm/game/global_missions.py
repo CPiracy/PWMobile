@@ -332,7 +332,7 @@ class MissionProfile:
             Whether the active mission was removed.
 
         Raises:
-            sqlite3.Error: The mission could not be updated.
+            pwm.db.errors.Error: The mission could not be updated.
         """
         if not self.can_abandon or self.mission_id < MIN_ABANDONABLE_MISSION_ID or self.copy_scene is not None:
             return False

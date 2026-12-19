@@ -336,7 +336,7 @@ class CardFormation:
             Encoded cards and slots, or None if unavailable or refused.
 
         Raises:
-            sqlite3.Error: SQLite could not record or read the placement.
+            pwm.db.errors.Error: SQLite could not record or read the placement.
         """
         if not self.available(database):
             return None

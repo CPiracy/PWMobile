@@ -1,10 +1,10 @@
 """Transactions for the Global Riverside Market lab profile."""
 
 from dataclasses import dataclass
-from sqlite3 import IntegrityError
 
 from pwm.db import inventory, resale
 from pwm.db import market as store
+from pwm.db.errors import IntegrityError
 from pwm.db.market import due_deals as due_deals
 from pwm.db.market import initialize_market as initialize_market
 from pwm.db.market import market_quota as market_quota

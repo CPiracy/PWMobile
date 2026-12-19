@@ -161,7 +161,7 @@ class DailySignIn:
             Updated bag slots and an optional silver balance, or None if the reward cannot fit.
 
         Raises:
-            sqlite3.IntegrityError: The claim mark was not inserted.
+            pwm.db.errors.IntegrityError: The claim mark was not inserted.
         """
         reward = self.rewards[day - FIRST_DAY]
         slots, balance = (), None

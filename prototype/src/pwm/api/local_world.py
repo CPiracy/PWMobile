@@ -4,7 +4,6 @@
 import json
 import re
 import secrets
-import sqlite3
 from collections import deque
 from contextlib import contextmanager, suppress
 from hashlib import pbkdf2_hmac
@@ -15,6 +14,7 @@ from time import monotonic, time
 
 from pwm.config.models import Settings
 from pwm.db import devices
+from pwm.db import errors as storage_errors
 from pwm.db import guild as guild_store
 from pwm.db import party as party_store
 from pwm.db.accounts import Accounts, initialize_accounts, open_database, owned_character
@@ -328,7 +328,7 @@ class WorldHandler(BaseHTTPRequestHandler):
     def list_characters(self, account):
         try:
             characters = self.server.account_store.characters(account.id)
-        except sqlite3.Error:
+        except storage_errors.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return
         self.reply(200, {"characters": characters})
@@ -353,7 +353,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                         result = campaign.enter_public_parcel(database, account.id, parcel_id)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, result)
@@ -399,7 +399,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(200, result)
@@ -414,7 +414,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             try:
                 properties = game.client_properties(account.id, role_id)
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
         if properties is None:
@@ -443,7 +443,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 state = game.fate_charm_state(account, role_id, body)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
@@ -472,7 +472,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 state = game.card_formation_state(account, role_id, upgrade=upgrade)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
@@ -496,7 +496,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(200, inventory)
@@ -552,7 +552,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 state = game.change_inventory_stack(account, role_id, key, action, *(body[name] for name in fields))
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
@@ -564,7 +564,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         credentials = password_credentials(body)
         try:
             account = self.server.authenticate_password(*credentials) if credentials else None
-        except sqlite3.Error:
+        except storage_errors.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return None
         if account is None:
@@ -606,7 +606,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         account_id, password = credentials
         try:
             created = self.server.create_account(account_id, password)
-        except sqlite3.Error:
+        except storage_errors.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return
         if not created:
@@ -746,7 +746,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 state = game.equipped_container_state(account, role_id, operation=operation)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
@@ -763,7 +763,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             game = self.server.game
             try:
                 result = game.group_copy_result(account.id, role_id) if game is not None else None
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             if result is None:
@@ -795,7 +795,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             try:
                 status, result = game.claim_group_copy_reward(account, role_id)
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(status, result)
@@ -834,7 +834,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 state = game.shared_storage_state(account, role_id, transfer=transfer, guild=scope == "guild")
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
@@ -885,7 +885,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(200, state)
@@ -918,7 +918,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 state = game.item_gem_socket(account, role_id, guid, gem_guid=gem_guid)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
@@ -945,7 +945,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(200, state)
@@ -970,7 +970,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(200, receipt)
@@ -995,7 +995,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
         self.reply(200, {"sales": sales})
@@ -1018,7 +1018,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
         self.reply(200, receipt)
@@ -1045,7 +1045,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
         self.reply(200, receipt)
@@ -1068,7 +1068,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
         self.reply(200, result)
@@ -1093,7 +1093,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.world_action(account, character_id, body)
         except campaign.RuleError as error:
             self.reply(error.status, {"error": str(error)})
-        except sqlite3.Error:
+        except storage_errors.Error:
             self.reply(503, {"error": "storage_unavailable"})
 
     def create_character(self, account, name):
@@ -1103,7 +1103,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.reply(400, {"error": "invalid_name"})
             return
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             self.reply(409, {"error": "name_in_use"})
             return
         self.reply(201, character)
@@ -1173,7 +1173,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         except campaign.RuleError as error:
             self.reply(error.status, {"error": str(error)})
             return
-        except sqlite3.Error:
+        except storage_errors.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return
         self.reply(200, result)
@@ -1196,7 +1196,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
         view = game.view(locale=locale)
@@ -1228,7 +1228,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
         online = self.server.online_role_ids() if confirmed else set()
@@ -1291,7 +1291,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             if self.path == "/world/friends" and body is not None and body.get("action") == "block":
@@ -1372,7 +1372,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(201 if publish else 200, result)
@@ -1439,7 +1439,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(201 if samples is not None else 200, result)
@@ -1527,7 +1527,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             if self.server.game is not None and body is not None and body["action"] in ("create", "accept", "leave"):
@@ -1575,7 +1575,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(200, result)
@@ -1632,7 +1632,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             if update and self.server.game is not None and "ball" in result.get("round", {}):
@@ -1851,7 +1851,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
-            except sqlite3.Error:
+            except storage_errors.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(201 if publish else 200, result)

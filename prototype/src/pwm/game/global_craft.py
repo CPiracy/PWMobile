@@ -330,7 +330,7 @@ def make_recipe(database, role_id, bag, recipe, *, grant=add_items):
         Changed backpack slots, or None if the caller must roll back a refusal.
 
     Raises:
-        sqlite3.IntegrityError: An expected backpack write did not take effect.
+        pwm.db.errors.IntegrityError: An expected backpack write did not take effect.
     """
     materials = {
         slot: stack

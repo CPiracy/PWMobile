@@ -83,7 +83,7 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound
         product does not fit. The caller must roll back a refused cycle.
 
     Raises:
-        sqlite3.IntegrityError: A validated material or product write failed.
+        pwm.db.errors.IntegrityError: A validated material or product write failed.
     """
     remaining = {recipe.material: recipe.quantity}
     if recipe.second_material is not None:

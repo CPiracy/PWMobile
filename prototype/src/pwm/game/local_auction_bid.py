@@ -2,12 +2,12 @@
 
 from dataclasses import replace
 from random import sample
-from sqlite3 import IntegrityError
 
 from pwm.db import auction as store
 from pwm.db.auction import DEFAULT_COMMISSION_BPS, MAX_BID_CREDITS, hold_delivery, initialize_bids, settlement_lot
 from pwm.db.auction import item_lot as item_lot
 from pwm.db.auction import sale_rows as sale_rows
+from pwm.db.errors import IntegrityError
 from pwm.db.inventory import stored_elsewhere
 from pwm.db.roles import account_for_role, role_exists
 from pwm.db.transaction import has_transaction, transaction
@@ -67,7 +67,7 @@ def create_bid_lot(
         The identifier of the new bid lot.
     Raises:
         RuleError: The expiry, owner, or requested item is ineligible.
-        sqlite3.Error: The lot could not be saved.
+        pwm.db.errors.Error: The lot could not be saved.
     """
     with transaction(database, write=True) as database:
         now = int(clock())
@@ -364,7 +364,7 @@ def place_bid(
 
     Raises:
         RuleError: The bidder, amount, lot, or funds fail a bid rule.
-        sqlite3.Error: A required write failed.
+        pwm.db.errors.Error: A required write failed.
     """
     require(positive_item_integer(amount), "invalid_auction_bid", 400)
     _require_initial_credits(initial)
@@ -483,7 +483,7 @@ def close_bid_lot(
         Whether the lot was closed by this call.
     Raises:
         RuleError: The item cannot be delivered or the credited balance exceeds its limit.
-        sqlite3.Error: A required write failed.
+        pwm.db.errors.Error: A required write failed.
     """
     _require_initial_credits(initial)
     delivery = None
@@ -616,7 +616,7 @@ def _credit_bid_wallet(database, role_id, amount, initial):
         initial: Profile credits for a role without a wallet row.
     Raises:
         RuleError: The credited balance would exceed its limit.
-        sqlite3.Error: The wallet write failed.
+        pwm.db.errors.Error: The wallet write failed.
     """
     available = wallet_balance(database, role_id, BID_CREDIT_CURRENCY, initial) + amount
     require(available <= MAX_BID_CREDITS, "wallet_balance_limit")

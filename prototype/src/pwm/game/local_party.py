@@ -81,7 +81,7 @@ def join(database, character_id, party_id):
         party_id: Party that the character joins.
 
     Raises:
-        sqlite3.IntegrityError: The membership was not written.
+        pwm.db.errors.IntegrityError: The membership was not written.
     """
     store.join(database, character_id, party_id, secrets.token_hex(16))
 
@@ -122,7 +122,7 @@ def publish_rally(database, character_id, game):
 
     Raises:
         local_rules.RuleError: The character lacks authority or an active location.
-        sqlite3.IntegrityError: The rally was not stored.
+        pwm.db.errors.IntegrityError: The rally was not stored.
     """
     party = party_for(database, character_id)
     require(party is not None and party["leader_id"] == character_id, "leader_required", 403)
@@ -545,7 +545,7 @@ def respond_to_join_request(database, leader_id, request_id, now, accept):
         accept: Whether to admit the applicant.
     Raises:
         local_rules.RuleError: The decision is no longer available to the leader.
-        sqlite3.IntegrityError: The membership was not written.
+        pwm.db.errors.IntegrityError: The membership was not written.
     """
     party = party_for(database, leader_id)
     require(party is not None and party["leader_id"] == leader_id, "leader_required")
@@ -574,7 +574,7 @@ def change_leader(database, party_id, leader_id):
         leader_id: Current member taking over the party.
 
     Raises:
-        sqlite3.IntegrityError: The leadership change or revocation was not stored.
+        pwm.db.errors.IntegrityError: The leadership change or revocation was not stored.
     """
     store.change_leader(database, party_id, leader_id)
 
@@ -592,7 +592,7 @@ def transfer_leadership(database, leader_id, target_id, membership_id):
 
     Raises:
         local_rules.RuleError: The membership, authority or target is invalid.
-        sqlite3.IntegrityError: The leadership change or revocation was not stored.
+        pwm.db.errors.IntegrityError: The leadership change or revocation was not stored.
     """
     require(
         isinstance(membership_id, str) and re.fullmatch(r"[a-f0-9]{32}", membership_id), "invalid_membership_id", 400
@@ -618,7 +618,7 @@ def leave(database, character_id, party_id, membership_id):
 
     Raises:
         local_rules.RuleError: The membership is invalid or has changed.
-        sqlite3.IntegrityError: The membership removal, leadership change, or party deletion was not recorded.
+        pwm.db.errors.IntegrityError: The membership removal, leadership change, or party deletion was not recorded.
     """
     require(
         isinstance(membership_id, str) and re.fullmatch(r"[a-f0-9]{32}", membership_id), "invalid_membership_id", 400
@@ -647,7 +647,7 @@ def kick_member(database, leader_id, target_id):
 
     Raises:
         local_rules.RuleError: The caller is not the current leader or the target is not a member.
-        sqlite3.IntegrityError: The membership removal was not recorded.
+        pwm.db.errors.IntegrityError: The membership removal was not recorded.
     """
     party = party_for(database, leader_id)
     require(party is not None and party["leader_id"] == leader_id, "leader_required", 403)

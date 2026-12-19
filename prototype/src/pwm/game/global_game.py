@@ -4,7 +4,6 @@ import json
 import math
 import re
 import secrets
-import sqlite3
 import struct
 from collections import Counter, deque
 from contextlib import nullcontext, suppress
@@ -24,6 +23,7 @@ from google.protobuf.wrappers_pb2 import UInt64Value
 from pwm.config.craft import complete_craft
 from pwm.db import combat as combat_store
 from pwm.db import copy_rewards, floors
+from pwm.db import errors as storage_errors
 from pwm.db import flight as flight_store
 from pwm.db import friends as friend_store
 from pwm.db import gifts as gift_store
@@ -2619,7 +2619,7 @@ class GameHandler(BaseRequestHandler):
                             self.scene_update_thread.start()
                         self.server.connections.add(self)
                     self.serve_session(stream)
-        except (IndexError, ValueError, OSError, struct.error, sqlite3.Error) as error:
+        except (IndexError, ValueError, OSError, struct.error, storage_errors.Error) as error:
             record("game_session_closed", reason=type(error).__name__)
         finally:
             self.star_shift_draft = None
@@ -2877,7 +2877,7 @@ class GameHandler(BaseRequestHandler):
                 if self.scene_player is recipient and self.account.game_socket is self.request:
                     try:
                         self.server.claim_group_copy_reward(self.account, recipient.role["id"])
-                    except sqlite3.Error:
+                    except storage_errors.Error:
                         record("group_copy_reward_deferred", role_id=recipient.role["id"])
 
     def clear_visible_practice_pet(self):
@@ -3059,7 +3059,7 @@ class GameHandler(BaseRequestHandler):
                             on_sent()
                     if echo is not None:
                         sender.write_reply(*frame, expected_player=sender_player)
-        except (OSError, sqlite3.Error):
+        except (OSError, storage_errors.Error):
             pass
         finally:
             self.stop_scene_updates()
@@ -3463,7 +3463,7 @@ class GameHandler(BaseRequestHandler):
             return
         try:
             selected = self.server.select_owned_practice_pet(self.account.id, self.role_id, guid)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_pet_selection_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
         if selected is None:
@@ -3721,7 +3721,7 @@ class GameHandler(BaseRequestHandler):
                         self.server.fate_charm_state(self.account, self.role_id, native=action)
                     except RuleError:
                         pass
-                    except sqlite3.Error as error:
+                    except storage_errors.Error as error:
                         record("game_fate_action_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if message == global_fate_presets.SELECT_PRESET:
@@ -3730,7 +3730,7 @@ class GameHandler(BaseRequestHandler):
                 if selected is not None:
                     try:
                         self.sync_fate_preset(selected=selected)
-                    except sqlite3.Error as error:
+                    except storage_errors.Error as error:
                         record("game_preset_save_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if message in (PRACTICE_ADMISSION_REQUEST, CUJU_SIGNUP):
@@ -3750,7 +3750,7 @@ class GameHandler(BaseRequestHandler):
                     try:
                         with self.server.world.transaction() as database:
                             match = local_round.active_ball_round(database, self.role_id, self.server.world.clock())
-                    except sqlite3.Error:
+                    except storage_errors.Error:
                         return
                     if not positive_item_integer(match):
                         return
@@ -5085,7 +5085,7 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
 
         Raises:
-            sqlite3.IntegrityError: A balance or the new rank could not be saved.
+            storage_errors.IntegrityError: A balance or the new rank could not be saved.
         """
         skill = practice_skill_upgrade_argument(payload, decoded=decoded)
         if skill is None or self.role_id == self.server.empty_probe_skills_role_id:
@@ -5127,7 +5127,7 @@ class GameHandler(BaseRequestHandler):
             Attributes to publish after saving, or None if either cost cannot be paid.
 
         Raises:
-            sqlite3.IntegrityError: A cost or the new rank could not be saved.
+            storage_errors.IntegrityError: A cost or the new rank could not be saved.
         """
         balance = wallet_balance(database, self.role_id, SILVER_COIN, self.server.wallet_defaults[SILVER_COIN])
         if balance < upgrade.silver_cost:
@@ -5155,7 +5155,7 @@ class GameHandler(BaseRequestHandler):
         """Publish the new skill and backpack state after a committed authored reset.
 
         Raises:
-            sqlite3.IntegrityError: A reset write failed and was rolled back.
+            storage_errors.IntegrityError: A reset write failed and was rolled back.
         """
         if self.role_id == self.server.empty_probe_skills_role_id:
             return
@@ -5190,7 +5190,7 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
 
         Raises:
-            sqlite3.IntegrityError: The new assignment was not saved.
+            storage_errors.IntegrityError: The new assignment was not saved.
         """
         if self.role_id == self.server.empty_probe_skills_role_id or (
             self.scene.ball_round_id is not None and self.scene.shoot_at_opposing_goal
@@ -5280,7 +5280,7 @@ class GameHandler(BaseRequestHandler):
                 elif profile.change_selection(database, self.role_id, star, operation) is None:
                     return
                 packet = profile.packet(database, self.role_id, role["profession"], now=now, sync_type=sync_type)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             return
         if slots:
             self.publish_bag_slots(slots)
@@ -5342,7 +5342,7 @@ class GameHandler(BaseRequestHandler):
             result = self.server.attack(
                 self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen
             )
-        except sqlite3.OperationalError as error:
+        except storage_errors.OperationalError as error:
             if self.scene.class_id not in self.server.practice_scoring or not write_contention(error):
                 raise
             record("game_practice_attack_busy", role_id=self.role_id, skill_id=skill_id)
@@ -5447,7 +5447,7 @@ class GameHandler(BaseRequestHandler):
                     roster = local_round.ball_roster(database, row)
                     ids = [role_id for role_id, _, _ in roster]
                     roles = role_store.participants(database, ids)
-            except (RuleError, sqlite3.Error):
+            except (RuleError, storage_errors.Error):
                 return
             if len(roles) != len(roster):
                 return
@@ -5493,7 +5493,7 @@ class GameHandler(BaseRequestHandler):
             self.server.publish_cuju_score(self.scene.ball_round_id)
         except RuleError:
             return
-        except sqlite3.Error:
+        except storage_errors.Error:
             record("game_ball_skill_unavailable", role_id=self.role_id)
 
     def clear_pending_cast(self):
@@ -5538,7 +5538,7 @@ class GameHandler(BaseRequestHandler):
                     visible_shared=cast.visible_shared,
                     completing=cast,
                 )
-            except sqlite3.Error as error:
+            except storage_errors.Error as error:
                 record(
                     "game_skill_commit_failed",
                     role_id=self.role_id,
@@ -5753,7 +5753,7 @@ class GameHandler(BaseRequestHandler):
                 save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
                 recovered = dict(role, hp=max(role["hp"], role["max_hp"]), mp=max(role["mp"], role["max_mp"]))
                 role_store.save_stats(database, self.role_id, hp=recovered["hp"], mp=recovered["mp"])
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             return
         self.publish_wallet({SILVER_COIN: remaining})
         self.sync_attributes(recovered)
@@ -5793,7 +5793,7 @@ class GameHandler(BaseRequestHandler):
                     result = shop.sell(database, self.role_id, *arguments)
                 else:
                     result = shop.repurchase(database, self.role_id, self.server.bag, *arguments)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             if message == SHOP_BUY or not shop.buyback:
                 raise
             record("game_shop_trade_failed", role_id=self.role_id, operation=operation, reason=type(error).__name__)
@@ -6051,7 +6051,7 @@ class GameHandler(BaseRequestHandler):
                 if result is None:
                     database.rollback()
                     return
-        except sqlite3.Error:
+        except storage_errors.Error:
             record("game_common_limit_shop_write_rejected", role_id=self.role_id)
             return
         trade, snapshot = result
@@ -6107,7 +6107,7 @@ class GameHandler(BaseRequestHandler):
                     now=self.server.world.clock(),
                     grant=grant,
                 )
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_limit_shop_write_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
         if result is not None:
@@ -6197,7 +6197,7 @@ class GameHandler(BaseRequestHandler):
                     role = owned_role(database, self.account.id, self.role_id)
                     if role is not None:
                         balances = profile.settle(database, self.role_id, self.server.wallet_defaults, source, amount)
-            except sqlite3.Error as error:
+            except storage_errors.Error as error:
                 balances = None
                 record("game_currency_exchange_failed", role_id=self.role_id, reason=type(error).__name__)
         if balances is not None:
@@ -6336,7 +6336,7 @@ class GameHandler(BaseRequestHandler):
                         deliver=delivery,
                     )
                 status = gift.status(database, self.role_id, day)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_new_server_gift_unavailable", role_id=self.role_id, reason=type(error).__name__)
             return
         if grant is not None:
@@ -6457,7 +6457,7 @@ class GameHandler(BaseRequestHandler):
                     decoded=decoded,
                     grant=grant,
                 )
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             self.sync_weekly_recharge(now, force=True)
             return
         if slots:
@@ -6682,7 +6682,7 @@ class GameHandler(BaseRequestHandler):
                 ).SerializeToString()
         except RuleError:
             return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record(
                 "game_auction_refresh_failed",
                 role_id=self.role_id,
@@ -6754,7 +6754,7 @@ class GameHandler(BaseRequestHandler):
                 body = global_auction.guild_lot_update(updated, now)
         except RuleError:
             return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_guild_auction_bid_failed", role_id=self.role_id, error=type(error).__name__)
             return
         if self.scene_update_thread is None:
@@ -6796,7 +6796,7 @@ class GameHandler(BaseRequestHandler):
             )
         except RuleError:
             return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_world_auction_bid_failed", role_id=self.role_id, error=type(error).__name__)
             return
         self.reply(global_auction.BUY_RESULT, global_auction.AuctionBuyResult(auction_guid=guid).SerializeToString())
@@ -6846,7 +6846,7 @@ class GameHandler(BaseRequestHandler):
                 )
             except RuleError:
                 return
-            except sqlite3.Error as error:
+            except storage_errors.Error as error:
                 record("game_auction_buyout_failed", role_id=self.role_id, error=type(error).__name__)
                 return
             self.reply(
@@ -7224,7 +7224,7 @@ class GameHandler(BaseRequestHandler):
                     if changed is None:
                         return
                 contents = load_equipped_container(database, sack.guid)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             return
         if changed is not None:
             self.publish_bag_slots(changed)
@@ -7340,7 +7340,7 @@ class GameHandler(BaseRequestHandler):
                         role["level"],
                         include_kitbag=self.server.kitbag_items is not None,
                     )
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             return
         if message == SET_DEPOT_FLAG:
             self.reply(SYNC_DEPOT_FLAGS, flags)
@@ -7489,7 +7489,7 @@ class GameHandler(BaseRequestHandler):
                 slots = dict(owned_bag_stack(database, self.role_id, guid) for guid in request)
         except RuleError:
             return
-        except sqlite3.Error:
+        except storage_errors.Error:
             record("game_refinement_transfer_write_rejected", role_id=self.role_id)
             return
         self.publish_bag_slots(slots, refinement_levels={source: 0, destination: level})
@@ -7513,7 +7513,7 @@ class GameHandler(BaseRequestHandler):
                 if not changes:
                     return
                 slots = lab_gem_socket.role_gem_slots(database, self.role_id)
-        except sqlite3.Error:
+        except storage_errors.Error:
             record("game_role_gem_write_rejected", role_id=self.role_id)
             return
         self.publish_bag_slots(changes)
@@ -7544,7 +7544,7 @@ class GameHandler(BaseRequestHandler):
                 health = reconcile_artifact_health(database, self.role_id, pack.artifacts)
                 if health:
                     role = owned_role(database, self.account.id, self.role_id)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_artifact_equip_rejected", role_id=self.role_id, pack_pos=position)
             return
         record("game_artifact_equipped", role_id=self.role_id, pack_pos=position)
@@ -7576,7 +7576,7 @@ class GameHandler(BaseRequestHandler):
                 health = reconcile_artifact_health(database, self.role_id, pack.artifacts)
                 if health:
                     role = owned_role(database, self.account.id, self.role_id)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_artifact_upgrade_rejected", role_id=self.role_id, pack_pos=position)
             return
         changes, balance, update = upgrade
@@ -7613,7 +7613,7 @@ class GameHandler(BaseRequestHandler):
                 )
                 if upgrade is None:
                     return
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_artifact_sync_rejected", role_id=self.role_id, data_id=request[0])
             return
         changes, balance, update = upgrade
@@ -7639,7 +7639,7 @@ class GameHandler(BaseRequestHandler):
         try:
             with self.server.world.transaction(write=True) as database:
                 snapshot = self.server.card_formation.snapshot(database, rank_up=True)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             return
         if snapshot is not None:
             self.reply(global_card_formation.SYNC_CARD, snapshot)
@@ -7655,7 +7655,7 @@ class GameHandler(BaseRequestHandler):
         try:
             with self.server.world.transaction(write=writing) as database:
                 snapshot = self.server.card_formation.snapshot(database, change=change, active_change=active_change)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             if not writing:
                 raise
             record("game_card_formation_save_failed", role_id=self.role_id, reason=type(error).__name__)
@@ -7692,7 +7692,7 @@ class GameHandler(BaseRequestHandler):
                 replies = spirit.packets(
                     database, self.role_id, self.server.mount_spirit_mission, message, payload, decoded=decoded
                 )
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_mount_spirit_sync_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         for code, body in replies:
@@ -7718,7 +7718,7 @@ class GameHandler(BaseRequestHandler):
         try:
             with self.server.world.transaction(write=True) as database:
                 result = global_pneuma.star_up(database, self.role_id, card, global_pneuma.STAR_COSTS.get(color))
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_pneuma_upgrade_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if result is not None:
@@ -7754,7 +7754,7 @@ class GameHandler(BaseRequestHandler):
                         decoded=decoded,
                     )
                     reply = global_eidolons.LEARNED
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_companion_learn_failed", message=message, role_id=self.role_id, reason=type(error).__name__)
             return
         if result is not None:
@@ -7771,7 +7771,7 @@ class GameHandler(BaseRequestHandler):
                 pack = global_eidolons.pack(
                     database, self.role_id, self.server.eidolon_missions, self.server.eidolon_roster, open_ui=open_ui
                 )
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_eidolon_pack_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if pack is not None:
@@ -7789,7 +7789,7 @@ class GameHandler(BaseRequestHandler):
                 snapshot = global_eidolons.selection(
                     database, self.role_id, self.server.eidolon_missions, payload, decoded=decoded
                 )
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_eidolon_sync_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if snapshot is not None:
@@ -7942,7 +7942,7 @@ class GameHandler(BaseRequestHandler):
                     )
         except RuleError:
             return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_wedding_booking_unavailable", role_id=self.role_id, reason=type(error).__name__)
 
     def change_wedding_scene(self, payload, *, entering, decoded=None):
@@ -7988,7 +7988,7 @@ class GameHandler(BaseRequestHandler):
                         return
                     destination = replace(venue, instance=row["id"])
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             return
         self.enter_scene(role, destination=destination)
 
@@ -8031,7 +8031,7 @@ class GameHandler(BaseRequestHandler):
                 )
             except RuleError:
                 return
-            except sqlite3.Error as error:
+            except storage_errors.Error as error:
                 record(
                     "game_partnership_divorce_failed",
                     role_id=self.role_id,
@@ -8115,7 +8115,7 @@ class GameHandler(BaseRequestHandler):
                     accepted_partner_account = role_store.account_for_role(database, target)
         except RuleError:
             return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_partnership_change_failed", role_id=self.role_id, target_id=target, error=type(error).__name__)
             return
         if proposal_notice is not None:
@@ -8189,7 +8189,7 @@ class GameHandler(BaseRequestHandler):
                     for rule in stages
                     if practice.node_id in rule.required_nodes and rule.unlocked(database, self.role_id, ranks)
                 )
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_practice_write_rejected", role_id=self.role_id)
             return
         self.reply(global_practice.UPGRADE_RESPONSE, practice.rank_payload(rank))
@@ -8226,7 +8226,7 @@ class GameHandler(BaseRequestHandler):
                 if opening:
                     practice_store.open_stage(database, self.role_id, stage)
                     if not rule.opened(database, self.role_id):
-                        raise sqlite3.IntegrityError("Could not open Practice breakthrough")
+                        raise storage_errors.IntegrityError("Could not open Practice breakthrough")
                     update = rule.state_payload(
                         learned=True, completed=False, charge=rule.charge(database, self.role_id)
                     )
@@ -8246,8 +8246,8 @@ class GameHandler(BaseRequestHandler):
                     slots = spend_material(database, self.role_id, rule.pill_id, quantity)
                     update = rule.charge_with_pill(database, role, quantity)
                     if not slots or update is None:
-                        raise sqlite3.IntegrityError("Could not save Practice charge and pill spend")
-        except sqlite3.Error:
+                        raise storage_errors.IntegrityError("Could not save Practice charge and pill spend")
+        except storage_errors.Error:
             record("game_practice_breakthrough_write_rejected", role_id=self.role_id)
             return
         if slots:
@@ -8292,7 +8292,7 @@ class GameHandler(BaseRequestHandler):
                         ranks = global_practice.learned_nodes(database, self.role_id)
                         if following.unlocked(database, self.role_id, ranks):
                             update += following.snapshot(database, self.role_id, ranks)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_practice_breakthrough_write_rejected", role_id=self.role_id)
             return
         if balance is not None:
@@ -8339,7 +8339,7 @@ class GameHandler(BaseRequestHandler):
                     purchased = constellation.upgrade(
                         database, role, slot, starting_silver=self.server.wallet_defaults.get(SILVER_COIN, 0)
                     )
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             purchased = None
             record("game_constellation_write_rejected", role_id=self.role_id, slot_id=slot)
         if purchased is not None:
@@ -8388,7 +8388,7 @@ class GameHandler(BaseRequestHandler):
                     if changes is None:
                         return
                     snapshot = constellation.snapshot(database, role, ranks)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_star_shift_write_rejected", role_id=self.role_id, slot_id=slot)
             return
 
@@ -8407,7 +8407,7 @@ class GameHandler(BaseRequestHandler):
         try:
             with self.server.world.transaction(write=True) as database:
                 result = global_auto_sell.update(database, self.role_id, message, payload)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_auto_sell_settings_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         for code, body in result or ():
@@ -8436,7 +8436,7 @@ class GameHandler(BaseRequestHandler):
                 elif payload:
                     return
                 roster = global_talismans.snapshot(database, self.role_id, catalog, level)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_talisman_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if result is not None:
@@ -8463,7 +8463,7 @@ class GameHandler(BaseRequestHandler):
                 for currency, balance in result.balances.items():
                     save_wallet_balance(database, self.role_id, currency, balance)
                 result.slots.update(sort_bag(database, self.role_id))
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_bag_sort_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         self.publish_bag_slots(result.slots)
@@ -8513,7 +8513,7 @@ class GameHandler(BaseRequestHandler):
                     )
                 result.balances[currency] += price * stack.quantity
                 if result.balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
-                    raise sqlite3.IntegrityError("Automatic sale exceeds the wallet limit")
+                    raise storage_errors.IntegrityError("Automatic sale exceeds the wallet limit")
                 if kitbag:
                     bag_store.set_quantity(database, self.role_id, stack.guid, 0, kitbag=True)
                     result.kitbag_slots[slot] = None
@@ -8530,7 +8530,7 @@ class GameHandler(BaseRequestHandler):
             result: Pending changes for publication after commit.
 
         Raises:
-            sqlite3.IntegrityError: A credit would exceed the balance limit.
+            storage_errors.IntegrityError: A credit would exceed the balance limit.
         """
         mapping = {
             AUTO_USE_SILVER: SILVER_COIN,
@@ -8667,14 +8667,14 @@ class GameHandler(BaseRequestHandler):
                 current = result.pills.get(resource, role[resource] or 0)
                 amount = current + item.restore_amount * stack.quantity
                 if amount > PILL_LIMITS[resource]:
-                    raise sqlite3.IntegrityError("Sorted pills exceed the role limit")
+                    raise storage_errors.IntegrityError("Sorted pills exceed the role limit")
                 result.pills[resource] = amount
             elif is_contribution:
                 if contribution is None:
                     contribution = contribution_balance(database, role["id"], self.server.starting_contribution)
                 contribution += item.restore_amount * stack.quantity
                 if contribution > MAX_ITEM_INTEGER:
-                    raise sqlite3.IntegrityError("Sorted Contribution exceeds the role limit")
+                    raise storage_errors.IntegrityError("Sorted Contribution exceeds the role limit")
             if credit is not None:
                 currency, amount = credit
                 if currency not in balances:
@@ -8683,14 +8683,14 @@ class GameHandler(BaseRequestHandler):
                     )
                 balances[currency] += amount * stack.quantity
                 if balances[currency] > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
-                    raise sqlite3.IntegrityError("Sorted currency exceeds the wallet limit")
+                    raise storage_errors.IntegrityError("Sorted currency exceeds the wallet limit")
             slots.update(consume_item_stack(database, role["id"], slot, stack, stack.quantity))
         for reward_id, amount in salvage_rewards.items():
             if amount > MAX_ITEM_INTEGER:
-                raise sqlite3.IntegrityError("Sort salvage exceeds the item limit")
+                raise storage_errors.IntegrityError("Sort salvage exceeds the item limit")
             added = add_items(database, role["id"], self.server.bag, reward_id, amount)
             if added is None:
-                raise sqlite3.IntegrityError("Sort salvage does not fit in the bag")
+                raise storage_errors.IntegrityError("Sort salvage does not fit in the bag")
             slots.update(added)
         if pages_changed:
             result.manual = global_meridians.manual_snapshot(database, role["id"], manual)
@@ -8733,7 +8733,7 @@ class GameHandler(BaseRequestHandler):
             payload: Encoded request containing a single stack GUID.
 
         Raises:
-            sqlite3.IntegrityError: The validated stack could not be removed.
+            storage_errors.IntegrityError: The validated stack could not be removed.
         """
         policy = self.server.world.settings.game.discard
         if policy == "deny" or (guid := stack_request_guid(payload)) is None:
@@ -8791,7 +8791,7 @@ class GameHandler(BaseRequestHandler):
                 if changes is None:
                     database.rollback()
                     return
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_decompose_write_rejected", role_id=self.role_id)
             return
         self.decompose_sequence = sequence
@@ -8830,7 +8830,7 @@ class GameHandler(BaseRequestHandler):
                 if changes is None:
                     database.rollback()
                     return
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_bag_combine_write_rejected", role_id=self.role_id, recipe_id=recipe_id)
             return
         self.item_combine_sequence = sequence
@@ -8863,7 +8863,7 @@ class GameHandler(BaseRequestHandler):
                     )
                 if result is None:
                     database.rollback()
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             result = None
         if result is not None:
             changes, silver = result
@@ -8910,7 +8910,7 @@ class GameHandler(BaseRequestHandler):
                 if global_sacred_books.apply_master_health(database, self.role_id, book_id, book, rank):
                     role = owned_role(database, self.account.id, self.role_id)
                 books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_sacred_book_write_rejected", role_id=self.role_id, book_id=book_id)
             return
         event = "game_sacred_book_activated" if activating else "game_sacred_book_upgraded"
@@ -8935,7 +8935,7 @@ class GameHandler(BaseRequestHandler):
                 if not global_sacred_books.set_first_slot(database, self.role_id, book_id):
                     return
                 snapshot = global_sacred_books.first_slot_snapshot(database, self.role_id, self.server.sacred_books)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             record("game_sacred_book_slot_write_rejected", role_id=self.role_id)
             return
         self.reply(global_sacred_books.BOARD_SETUP, snapshot)
@@ -8953,7 +8953,7 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
 
         Raises:
-            sqlite3.Error: A validated pickup could not be saved.
+            storage_errors.Error: A validated pickup could not be saved.
         """
         if (obj_id := pickup_object_id(payload, decoded=decoded)) is None:
             return
@@ -9110,7 +9110,7 @@ class GameHandler(BaseRequestHandler):
                     slots.update(spent)
                 global_costumes.save_dye(database, self.role_id, fashion, color)
                 shown = global_costumes.costume_shown(database, self.role_id)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_costume_dye_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         self.publish_bag_slots(slots)
@@ -9481,7 +9481,7 @@ class GameHandler(BaseRequestHandler):
             payload: Protobuf body of the abandonment request.
 
         Raises:
-            sqlite3.Error: The mission change could not be committed.
+            storage_errors.Error: The mission change could not be committed.
         """
         if (mission_id := requested_mission_id(payload, MISSION_ABANDON)) is None:
             return
@@ -9580,7 +9580,7 @@ class GameHandler(BaseRequestHandler):
         quest = self.copy_victory.quest
         try:
             role = self.server.settle_copy_victory(self.account.id, self.role_id, quest, now=now)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_copy_victory_exit_delayed", role_id=self.role_id, reason=type(error).__name__)
             return False
         if role is None:
@@ -9678,7 +9678,7 @@ class GameHandler(BaseRequestHandler):
             mission_id: Accepted mission whose copy scene was requested.
 
         Raises:
-            sqlite3.Error: The role state could not be read or saved.
+            storage_errors.Error: The role state could not be read or saved.
         """
         quest = self.server.missions.get(mission_id)
         if (
@@ -9852,7 +9852,7 @@ class GameHandler(BaseRequestHandler):
                 result = self.server.change_mission(
                     self.account.id, self.role_id, quest, commit=True, from_interaction=True
                 )
-            except sqlite3.Error as error:
+            except storage_errors.Error as error:
                 record("game_mission_interaction_failed", role_id=self.role_id, reason=type(error).__name__)
                 return
             if result is not None:
@@ -9951,7 +9951,7 @@ class GameHandler(BaseRequestHandler):
                 if result is None:
                     database.rollback()
                     return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_achievement_claim_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         slots, balance = result
@@ -10000,7 +10000,7 @@ class GameHandler(BaseRequestHandler):
                     database.rollback()
                     return
                 snapshot = global_achievements.point_reward_snapshot(database, self.role_id)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_achievement_point_reward_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         slots, letters = result
@@ -10206,7 +10206,7 @@ class GameHandler(BaseRequestHandler):
                 if slots is None:
                     return None
                 blocked = local_friends.blocked_chat_recipient_ids(database, self.role_id)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_loudspeaker_failed", role_id=self.role_id, reason=type(error).__name__)
             return None
         self.account.public_chat_deadlines[LOUDSPEAKER_CHANNEL] = now + cooldown
@@ -10227,7 +10227,7 @@ class GameHandler(BaseRequestHandler):
                 saved = global_chat_frames.select_chat_frame(
                     database, self.role_id, style, int(self.server.world.clock())
                 )
-        except sqlite3.Error:
+        except storage_errors.Error:
             return
         if saved:
             record("game_chat_frame_selected", role_id=self.role_id, style=style)
@@ -10438,7 +10438,7 @@ class GameHandler(BaseRequestHandler):
                     local_friends.apply(database, author["id"], self.account.id, {"action": "accept", "target": target})
         except RuleError:
             return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_friend_application_failed", role_id=self.role_id, target_id=target, error=type(error).__name__)
             return
 
@@ -10515,7 +10515,7 @@ class GameHandler(BaseRequestHandler):
                 )
         except (IndexError, ValueError, RuleError):
             return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_friend_removal_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         self.send_friend_removal(role["id"], target)
@@ -10541,7 +10541,7 @@ class GameHandler(BaseRequestHandler):
                 local_friends.apply(database, self.role_id, self.account.id, {"action": action, "target": target})
                 other = blocked_friend_roles(database, self.role_id, target).fetchone()
                 if adding != (other is not None):
-                    raise sqlite3.IntegrityError("Could not save blacklist change")
+                    raise storage_errors.IntegrityError("Could not save blacklist change")
                 response = (
                     (BLACKLIST_ADDED, command_type(BLACKLIST_ADDED)(f1=friend_info(other)))
                     if adding
@@ -10549,7 +10549,7 @@ class GameHandler(BaseRequestHandler):
                 )
         except (IndexError, ValueError, RuleError):
             return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_blacklist_change_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if adding:
@@ -10624,7 +10624,7 @@ class GameHandler(BaseRequestHandler):
         try:
             name, fields, appearance = role_request(payload)
             role = self.server.create_role(self.account.id, name, fields, appearance)
-        except sqlite3.IntegrityError:
+        except storage_errors.IntegrityError:
             self.reply(CREATE_ROLE_RESULT, CreateRoleResult(create_result=2).SerializeToString())
             return
         except ValueError:
@@ -10734,7 +10734,7 @@ class GameHandler(BaseRequestHandler):
                     observer = self.server.friend_presence_handler(friend["id"])
                     if observer is not None:
                         observer.send_presence_update(friend["id"], role)
-            except sqlite3.Error as error:
+            except storage_errors.Error as error:
                 record("game_friend_presence_failed", role_id=changed, error=type(error).__name__)
 
     def send_presence_update(self, observer_id, friend):
@@ -10773,7 +10773,7 @@ class GameHandler(BaseRequestHandler):
         try:
             with self.server.world.transaction() as database:
                 return friend_store.confirmed(database, first, second)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_friend_notification_failed", role_id=role_id, friend_id=friend_id, reason=type(error).__name__)
             return None
 
@@ -10849,7 +10849,7 @@ class GameHandler(BaseRequestHandler):
                 layout.require_plot_access(self.role_id, self.role_id)
         except RuleError:
             return
-        except sqlite3.Error:
+        except storage_errors.Error:
             record("game_home_layout_unavailable", role_id=self.role_id)
             return
         self.home_decoration_guid = guid if begin else None
@@ -10916,7 +10916,7 @@ class GameHandler(BaseRequestHandler):
                 )
         except RuleError:
             return
-        except sqlite3.Error:
+        except storage_errors.Error:
             record("game_home_layout_unavailable", role_id=self.role_id)
             return
         self.reply(message, payload + ownership)
@@ -10969,7 +10969,7 @@ class GameHandler(BaseRequestHandler):
                 ownership = home_furniture_ownership(owned)
         except RuleError:
             return
-        except sqlite3.Error:
+        except storage_errors.Error:
             record("game_home_upgrade_unavailable", role_id=owner)
             return
         try:
@@ -11096,7 +11096,7 @@ class GameHandler(BaseRequestHandler):
                 ):
                     return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_floor_entry_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
         ground = destination.ground
@@ -11131,7 +11131,7 @@ class GameHandler(BaseRequestHandler):
                 if not self.floor_cleared(database, role):
                     return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_floor_choice_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
         self.enter_scene(role, destination=destination)
@@ -11201,7 +11201,7 @@ class GameHandler(BaseRequestHandler):
                     self.enter_scene(role, destination=self.server.scenes[MAZE_SCENE_CLASS])
             else:
                 self.leave_scene()
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_maze_scene_write_rejected", role_id=self.role_id, reason=type(error).__name__)
 
     def use_mission_portal(self, portal_id):
@@ -11249,7 +11249,7 @@ class GameHandler(BaseRequestHandler):
                     != 1
                 ):
                     return
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_mission_portal_write_rejected", role_id=role_id, reason=type(error).__name__)
             return
         self.position = portal.destination
@@ -11290,7 +11290,7 @@ class GameHandler(BaseRequestHandler):
         try:
             with self.server.world.transaction(write=True) as database:
                 saved = floors.start_maze(database, self.role_id)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_maze_phase_write_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
         if saved:
@@ -11445,7 +11445,7 @@ class GameHandler(BaseRequestHandler):
                 self.server.save_position(
                     self.account.id, self.role_id, endpoint, scene=self.scene, ground_profile=self.scene.ground_profile
                 )
-            except sqlite3.Error as error:
+            except storage_errors.Error as error:
                 record("game_airbus_arrival_write_rejected", role_id=self.role_id, reason=type(error).__name__)
                 return
             self.position = endpoint
@@ -11468,7 +11468,7 @@ class GameHandler(BaseRequestHandler):
         and native lottery result.
 
         Raises:
-            sqlite3.IntegrityError: The reward or its receipt could not be saved.
+            storage_errors.IntegrityError: The reward or its receipt could not be saved.
         """
         profile = self.server.tournament_lottery
         if self.scene.class_id != profile["scene_class"] or not any(
@@ -11541,7 +11541,7 @@ class GameHandler(BaseRequestHandler):
             explicit_leave: Whether the player requested a retryable exit from the current scene.
 
         Raises:
-            sqlite3.Error: Scene entry failed outside the retryable write.
+            storage_errors.Error: Scene entry failed outside the retryable write.
         """
         saved_class = role["scene_class"]
         if (
@@ -11553,7 +11553,7 @@ class GameHandler(BaseRequestHandler):
                 settled = self.server.settle_copy_victory(
                     self.account.id, role["id"], quest, now=self.server.world.clock()
                 )
-            except sqlite3.Error as error:
+            except storage_errors.Error as error:
                 record("game_copy_victory_exit_delayed", role_id=role["id"], reason=type(error).__name__)
             else:
                 if settled is not None:
@@ -11648,7 +11648,7 @@ class GameHandler(BaseRequestHandler):
                 observe_match=observe_match,
                 explicit_leave=explicit_leave,
             )
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             if explicit_leave:
                 record("game_copy_leave_write_rejected", role_id=self.role_id, reason=type(error).__name__)
                 return
@@ -12082,7 +12082,7 @@ class GameHandler(BaseRequestHandler):
                     return
                 grant = self.item_delivery("reward", "Flight Tutorial")
                 slots = save_flight_tutorial_reward(database, self.role_id, self.server.bag, reward, grant=grant)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_flight_tutorial_claim_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if slots is not None:
@@ -12104,7 +12104,7 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
 
         Raises:
-            sqlite3.Error: The move could not be saved for a reason other than contention.
+            storage_errors.Error: The move could not be saved for a reason other than contention.
         """
         attempt, self.jump_attempt = self.jump_attempt, None
         if self.airbus_ride is not None and self.airbus_ride.arrival is not None:
@@ -12149,7 +12149,7 @@ class GameHandler(BaseRequestHandler):
                     move_from=self.position if landing is None else None,
                     maze_walk=landing is None and self.scene_acknowledged and moved and fields.get(5, 0) == 0,
                 )
-        except sqlite3.OperationalError as error:
+        except storage_errors.OperationalError as error:
             if not write_contention(error, include_locked=False):
                 raise
             correction = self.send_position_correction()
@@ -13332,7 +13332,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             peer.write_reply(message, payload, expected_player=peer.scene_player)
                     except OSError:
                         pass
-        except sqlite3.Error:
+        except storage_errors.Error:
             record("game_home_layout_unavailable", role_id=author.role_id)
 
     def broadcast_market_stall(self, scene, market, *, opened):
@@ -13371,7 +13371,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     mail = approve_market_purchase(database, deal_id, now)
                 if mail is not None:
                     self.notify_market_seller(mail, now)
-            except (sqlite3.Error, ValueError) as error:
+            except (storage_errors.Error, ValueError) as error:
                 record("market_payout_failed", deal_id=deal_id, error=str(error))
 
     def notify_market_seller(self, mail, now):
@@ -13641,7 +13641,7 @@ class GlobalGameServer(ThreadingTCPServer):
             Changed slots and staged letters, or None if no items were granted.
 
         Raises:
-            sqlite3.Error: The backpack changes or their receipt could not be saved.
+            storage_errors.Error: The backpack changes or their receipt could not be saved.
         """
         match = (scene.class_id, scene.instance, battle.start_at)
         if battle_store.rewarded(database, match):
@@ -13729,7 +13729,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     if finished and winner_role is not None and admission.battle.reward is not None:
                         if listener is None or listener.role_id == winner_role:
                             prize = self.grant_practice_winner_reward(database, scene, admission.battle, winner_role)
-            except sqlite3.Error:
+            except storage_errors.Error:
                 return
             sides = (army_a, points_a), (army_b, points_b)
             for role_id in peers.keys() & players:
@@ -14197,7 +14197,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 for leader_id in tuple(self.team_join_requests):
                     updates = self.reconcile_team_join_requests(database, leader_id, peers, now)
                     self.send_team_updates(peers, updates)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_team_join_queue_read_delayed", reason=type(error).__name__)
 
     def request_team_join(self, applicant_id, target_id, peers):
@@ -14283,7 +14283,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                     if joined:
                         updates = self.team_updates(database, request.team_id, peers)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record(
                 "game_team_join_write_rejected",
                 leader_id=leader_id,
@@ -14321,7 +14321,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if payload not in global_party.CANCEL_AUTO_TEAM_REQUESTS:
                     try:
                         updates = global_phoenix.match_solo(self, peers, role_id, payload, decoded=decoded)
-                    except (RuleError, sqlite3.Error):
+                    except (RuleError, storage_errors.Error):
                         return
                     self.send_team_updates(peers, updates)
                     return
@@ -14578,7 +14578,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             Whether the destination is still an accepted member.
         """
-        with suppress(sqlite3.Error), self.world.transaction() as database:
+        with suppress(storage_errors.Error), self.world.transaction() as database:
             membership = local_guild.membership(database, role_id)
             return membership is not None and membership["id"] == guild_id
         return False
@@ -14626,7 +14626,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 slots = spend_material(database, role_id, material_item_id, 1) if material_item_id is not None else None
                 if material_item_id is not None and slots is None:
                     return
-        except sqlite3.Error:
+        except storage_errors.Error:
             return
         body = chat_delivery(content, channel, author)
         if material_item_id is not None:
@@ -14869,7 +14869,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.last_market_review = current_second
                 try:
                     self.settle_market_deals(current_second)
-                except sqlite3.Error as error:
+                except storage_errors.Error as error:
                     record("market_review_failed", error=str(error))
         if self.timed_ground_items:
             ground_now = self.world.clock()
@@ -14877,7 +14877,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 try:
                     self.advance_ground_drops(ground_now)
                     self.last_ground_review = ground_now
-                except sqlite3.Error as error:
+                except storage_errors.Error as error:
                     record("ground_review_failed", error=str(error))
         global_guild_signup.expire(self)
         if self.phoenix_readiness is not None:
@@ -14934,7 +14934,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     or (self.has_cuju_round and handler.cuju_deadline_due(wall_time))
                 ):
                     continue
-            except sqlite3.OperationalError as error:
+            except storage_errors.OperationalError as error:
                 if not write_contention(error):
                     raise
                 continue
@@ -14943,7 +14943,7 @@ class GlobalGameServer(ThreadingTCPServer):
             else:
                 try:
                     handler.periodic_update()
-                except sqlite3.Error as error:
+                except storage_errors.Error as error:
                     record("game_session_closed", reason=type(error).__name__, role_id=handler.role_id)
                     handler.stop_scene_updates()
                 except OSError:
@@ -15016,7 +15016,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     restored = restore_due_shared_spawns(database, *room, now)
                     if removed or restored:
                         changed.add(room)
-        except sqlite3.Error as error:
+        except storage_errors.Error as error:
             record("game_shared_respawn_delayed", reason=type(error).__name__)
             return
         self.refresh_shared_rooms(changed)
@@ -15099,7 +15099,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The shared outcome, or None when this role has no matching copy.
 
         Raises:
-            sqlite3.Error: The saved assignment or progress could not be read.
+            storage_errors.Error: The saved assignment or progress could not be read.
         """
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
@@ -15149,7 +15149,7 @@ class GlobalGameServer(ThreadingTCPServer):
             An HTTP status and JSON-ready claim result.
 
         Raises:
-            sqlite3.Error: The result or reward transaction could not be saved.
+            storage_errors.Error: The result or reward transaction could not be saved.
         """
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account.id, role_id)
@@ -15411,7 +15411,7 @@ class GlobalGameServer(ThreadingTCPServer):
             outward object ID. Return None if the attack was rejected.
 
         Raises:
-            sqlite3.IntegrityError: A combat state or reward could not be saved.
+            storage_errors.IntegrityError: A combat state or reward could not be saved.
         """
         seen = visible_shared or {}
         if (
@@ -15671,7 +15671,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             public_at=self.ground_release(reward.item_id),
                         )
                         if drop is None:
-                            raise sqlite3.IntegrityError("Could not allocate a victory drop object ID")
+                            raise storage_errors.IntegrityError("Could not allocate a victory drop object ID")
                         if drop.party_id is None:
                             drops.append(drop)
                     continue
@@ -15829,7 +15829,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The saved position, or None if the transition is ineligible.
 
         Raises:
-            sqlite3.Error: The position or flight state could not be saved.
+            storage_errors.Error: The position or flight state could not be saved.
         """
         profile = scene.practice_flight
         if (
@@ -15889,7 +15889,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
                 != 1
             ):
-                raise sqlite3.IntegrityError("Could not save practice flight")
+                raise storage_errors.IntegrityError("Could not save practice flight")
             return destination
 
     def recover_practice_role(self, account_id, role_id, scene, *, onsite=False):
@@ -15909,7 +15909,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or None when the request is ineligible.
 
         Raises:
-            sqlite3.Error: A required read or write could not be completed.
+            storage_errors.Error: A required read or write could not be completed.
         """
         if not scene.practice_recovery or self.scenes.get(scene.class_id) is not scene:
             return None
@@ -16018,7 +16018,7 @@ class GlobalGameServer(ThreadingTCPServer):
             PRACTICE_ADMISSION_DENIED for a refused match entry.
 
         Raises:
-            sqlite3.Error: The scene or mount update could not be committed.
+            storage_errors.Error: The scene or mount update could not be committed.
         """
         leaving_cuju = role["scene_class"] == CUJU_SCENE and scene.class_id != CUJU_SCENE
         if (
@@ -16082,7 +16082,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     database, account_id, role["id"], position, scene, scene.ground_profile
                 )
                 if updated != 1:
-                    raise sqlite3.IntegrityError("Could not save scene position")
+                    raise storage_errors.IntegrityError("Could not save scene position")
             if clear_flight:
                 flight_store.land(database, role["id"])
             if reset_story is not None and reset_story.copy_scene.time_limit_seconds is not None:
@@ -16104,7 +16104,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The selected mount appearance for the destination, if available.
 
         Raises:
-            sqlite3.Error: The mount could not be read or updated.
+            storage_errors.Error: The mount could not be read or updated.
         """
         if self.bag is None or not self.bag.mount_skins_enabled:
             return None
@@ -16114,7 +16114,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if skin is not None and skin.riding and not scene.allows_mount(role):
             skin = update_mount_riding(database, role["id"], skin.auto_mount_id, False, now=now)
             if skin is None:
-                raise sqlite3.IntegrityError("Could not clear riding on scene entry")
+                raise storage_errors.IntegrityError("Could not clear riding on scene entry")
         return skin if scene.mount_min_level is not None else None
 
     def mark_mount(self, account_id, role_id, mount_id):
@@ -16215,7 +16215,7 @@ class GlobalGameServer(ThreadingTCPServer):
             when no authored attack is configured.
 
         Raises:
-            sqlite3.Error: The equipped item could not be read.
+            storage_errors.Error: The equipped item could not be read.
         """
         if self.bag is None or (base := self.bag.physical_attack_base) is None:
             return None
@@ -16675,7 +16675,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The redemption is ineligible.
-            sqlite3.Error: The balance or receipt could not be saved.
+            storage_errors.Error: The balance or receipt could not be saved.
         """
         with self.world.transaction(write=True) as database:
             receipt, changed = lab_vouchers.redeem(
@@ -16703,7 +16703,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The role, order action, or resulting balance is ineligible.
-            sqlite3.Error: The order or wallet could not be saved.
+            storage_errors.Error: The order or wallet could not be saved.
         """
         with self.world.transaction(write=True) as database:
             receipt, changed = lab_test_recharges.apply_test_recharge(
@@ -16755,7 +16755,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The role, request, or available balance is ineligible.
-            sqlite3.Error: A lot or wallet update could not be saved.
+            storage_errors.Error: A lot or wallet update could not be saved.
         """
         action, lot_id = body.get("action"), body.get("lot_id")
         fields = {
@@ -16880,7 +16880,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The lot or account is ineligible.
-            sqlite3.Error: The purchase could not be saved.
+            storage_errors.Error: The purchase could not be saved.
         """
         with self.world.transaction(write=True) as database:
             receipt, delivery, payout = global_auction.buy_out(
@@ -16928,7 +16928,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The role or mail request cannot be used.
-            sqlite3.Error: A required write failed.
+            storage_errors.Error: A required write failed.
         """
         with self.world.transaction(write=True) as database:
             receipt, slots, balances, mail, recipient_id = send_player_attachment(
@@ -16965,7 +16965,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The role or title is unavailable.
-            sqlite3.Error: The title state could not be read or saved.
+            storage_errors.Error: The title state could not be read or saved.
         """
         with self.world.transaction(write=body is not None) as database:
             state, changed = title_state(database, account.id, role_id, body)
@@ -17018,7 +17018,7 @@ class GlobalGameServer(ThreadingTCPServer):
             a tuple of rewards and follow-up data for hand-in, or None on refusal.
 
         Raises:
-            sqlite3.Error: A database operation in the transaction failed.
+            storage_errors.Error: A database operation in the transaction failed.
         """
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
@@ -17077,7 +17077,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.skill_soul:
                 try:
                     role_store.save_pill_balance(database, role_id, "skill_soul", skill_soul)
-                except sqlite3.IntegrityError:
+                except storage_errors.IntegrityError:
                     database.rollback()
                     return None
                 role = dict(role, skill_soul=skill_soul)
@@ -17118,7 +17118,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The role fields after the award and any resulting increases.
 
         Raises:
-            sqlite3.IntegrityError: The role's progression row was not updated.
+            storage_errors.IntegrityError: The role's progression row was not updated.
             ValueError: The award exceeds the experience limit.
         """
         experience = role["experience"] + amount
@@ -17150,14 +17150,14 @@ class GlobalGameServer(ThreadingTCPServer):
             Role data with the saved destination and ground profile.
 
         Raises:
-            sqlite3.Error: The scene or mount update could not be committed.
+            storage_errors.Error: The scene or mount update could not be committed.
         """
         position = position or scene.spawn
         updated = role_store.update_role_position(
             database, account_id, role["id"], position, scene, scene.ground_profile
         )
         if updated != 1:
-            raise sqlite3.IntegrityError("Could not save scene position")
+            raise storage_errors.IntegrityError("Could not save scene position")
         self.restore_mount(database, role, scene)
         return dict(
             role,
@@ -17179,14 +17179,14 @@ class GlobalGameServer(ThreadingTCPServer):
             Updated role records in roster order.
 
         Raises:
-            sqlite3.IntegrityError: A role lost eligibility before admission.
+            storage_errors.IntegrityError: A role lost eligibility before admission.
         """
         roles = []
         for handler in handlers:
             account = handler.account.id
             role = owned_role(database, account, handler.role_id)
             if role is None or role["scene_class"] != destination.exit_to or not role["hp"]:
-                raise sqlite3.IntegrityError("Guild League participant unavailable")
+                raise storage_errors.IntegrityError("Guild League participant unavailable")
             roles.append(self.save_copy_position(database, account, role, destination))
         return roles
 
@@ -17202,14 +17202,14 @@ class GlobalGameServer(ThreadingTCPServer):
             Updated role records for publication after commit.
 
         Raises:
-            sqlite3.IntegrityError: A participant is no longer eligible or cannot be saved.
+            storage_errors.IntegrityError: A participant is no longer eligible or cannot be saved.
         """
         roles = []
         for handler in handlers:
             account_id = handler.account.id
             role = owned_role(database, account_id, handler.role_id)
             if role is None or role["scene_class"] != self.cuju_lobby.class_id or role["hp"] == 0:
-                raise sqlite3.IntegrityError("Party member unavailable for admission")
+                raise storage_errors.IntegrityError("Party member unavailable for admission")
             round_store.save_cuju_entry(database, role["id"], destination.ball_round_id, self.cuju_lobby.class_id)
             roles.append(self.save_copy_position(database, account_id, role, destination))
         return roles
@@ -17230,7 +17230,7 @@ class GlobalGameServer(ThreadingTCPServer):
             Saved role records in roster order, or None if entry is unavailable.
 
         Raises:
-            sqlite3.Error: A roster query or scene write failed.
+            storage_errors.Error: A roster query or scene write failed.
         """
         with self.world.transaction(write=True) as database:
             roles = tuple(owned_role(database, *entry) for entry in entries)
@@ -17284,7 +17284,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The persistent deadline in Unix seconds.
 
         Raises:
-            sqlite3.IntegrityError: The accepted objective could not be updated.
+            storage_errors.IntegrityError: The accepted objective could not be updated.
         """
         with self.world.transaction(write=True) as database:
             deadline = math.ceil(now) + quest.copy_scene.time_limit_seconds
@@ -17310,7 +17310,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The saved role in the return scene, or None if no return is due.
 
         Raises:
-            sqlite3.Error: The mission result or return position could not be saved.
+            storage_errors.Error: The mission result or return position could not be saved.
         """
         copy = quest.copy_scene
         with self.world.transaction(write=True) as database:
@@ -17343,7 +17343,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or None when the request cannot advance the saved state.
 
         Raises:
-            sqlite3.Error: The event or return position could not be committed.
+            storage_errors.Error: The event or return position could not be committed.
         """
         copy = quest.copy_scene
         with self.world.transaction(write=True) as database:
@@ -17501,7 +17501,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The role, profile, slot, or upgrade is unavailable.
-            sqlite3.Error: The database could not read or save the set.
+            storage_errors.Error: The database could not read or save the set.
         """
         if self.fate_charms is None or native is not None and not self.native_fate_operations:
             raise RuleError("fate_charms_unavailable", 404)
@@ -17560,7 +17560,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The role, material, or one-rank upgrade is unavailable.
-            sqlite3.Error: SQLite could not read or save the card state.
+            storage_errors.Error: SQLite could not read or save the card state.
         """
         formation = self.card_formation
         if formation is None or formation.upgrade_material_id is None or role_id != formation.role_id:
@@ -17640,7 +17640,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The backpack, role, request or destination is unavailable.
-            sqlite3.Error: A required database operation failed.
+            storage_errors.Error: A required database operation failed.
         """
         if self.bag is None:
             raise RuleError("inventory_unavailable", 404)
@@ -17705,7 +17705,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             RuleError: The profile, role, item or upgrade requirements are unavailable.
-            sqlite3.Error: A required database operation failed.
+            storage_errors.Error: A required database operation failed.
         """
         if self.bag is None or self.bag.refinement is None:
             raise RuleError("refinement_unavailable", 404)
@@ -17765,7 +17765,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The receipt containing the source, destination, item ID and moved rank.
         Raises:
             RuleError: The profile, role, items or replay request are unavailable.
-            sqlite3.Error: A required database operation failed.
+            storage_errors.Error: A required database operation failed.
         """
         if self.bag is None or self.bag.refinement is None or not self.bag.refinement.allow_transfer:
             raise RuleError("refinement_transfer_unavailable", 404)
@@ -17839,7 +17839,7 @@ class GlobalGameServer(ThreadingTCPServer):
             The target GUID, item ID and installed gem item ID or None.
         Raises:
             RuleError: The profile, role, item or installation order is unavailable.
-            sqlite3.Error: A required database operation failed.
+            storage_errors.Error: A required database operation failed.
         """
         if self.gem_socket is None or self.native_role_socket:
             raise RuleError("gem_socket_unavailable", 404)
@@ -18100,7 +18100,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if changes is None:
                     database.rollback()
                 return changes
-        except sqlite3.Error:
+        except storage_errors.Error:
             return None
 
     def item_credit(self, database, role, item):
@@ -18161,7 +18161,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, 1)
                     return dict(role, practice_charge=update), slots, item, {}
-                except sqlite3.IntegrityError:
+                except storage_errors.IntegrityError:
                     database.rollback()
                     return None
             if box is not None and stack.item_id == box.item_id:
@@ -18176,7 +18176,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     slots = consume_item_stack(database, role_id, slot, stack, count)
                     update = global_meridians.manual_snapshot(database, role_id, self.meridians)
                     return dict(role, manual_update=update), slots, item, {}
-                except sqlite3.IntegrityError:
+                except storage_errors.IntegrityError:
                     database.rollback()
                     return None
             if item.exp_rune_card is not None:
@@ -18186,7 +18186,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
                     return dict(role, rune_update=formation.snapshot(database)), slots, item, {}
-                except sqlite3.IntegrityError:
+                except storage_errors.IntegrityError:
                     database.rollback()
                     return None
             intro_scroll = self.pneuma and stack.item_id == global_pneuma.SNOWFOX_ITEM
@@ -18208,7 +18208,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     if update is None:
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
-                except sqlite3.IntegrityError:
+                except storage_errors.IntegrityError:
                     database.rollback()
                     return None
                 return dict(role, pneuma_update=update), slots, item, {}
@@ -18225,7 +18225,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
                     database.commit()
-                except sqlite3.Error as error:
+                except storage_errors.Error as error:
                     database.rollback()
                     record("game_flight_wardrobe_write_rejected", role_id=role_id, reason=type(error).__name__)
                     return None
@@ -18237,7 +18237,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
                     pack = self.artifacts.snapshot(database, role_id)
-                except sqlite3.IntegrityError:
+                except storage_errors.IntegrityError:
                     database.rollback()
                     return None
                 return dict(role, acquired_artifact=data_id, artifact_pack_update=pack), slots, item, {}
@@ -18247,7 +18247,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     if expires is None:
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
-                except sqlite3.Error:
+                except storage_errors.Error:
                     database.rollback()
                     return None
                 return dict(role, chat_frame_expires=expires), slots, item, {}
@@ -18278,7 +18278,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     if update is None:
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
-                except sqlite3.IntegrityError:
+                except storage_errors.IntegrityError:
                     database.rollback()
                     return None
                 return dict(role, reputation_update=update), slots, item, {}
@@ -18346,8 +18346,8 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Raises:
             ValueError: The name or role attributes are invalid.
-            sqlite3.IntegrityError: The name is already in use.
-            sqlite3.OperationalError: The game role or its mandatory starting state was not recorded.
+            storage_errors.IntegrityError: The name is already in use.
+            storage_errors.OperationalError: The game role or its mandatory starting state was not recorded.
         """
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:
             raise ValueError("Missing role attributes")
@@ -18371,7 +18371,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
             for quest in self.starting_missions(attributes[1]):
                 if not quest.accept(database, role_id, now=self.world.clock()):
-                    raise sqlite3.OperationalError("Could not initialize starting mission")
+                    raise storage_errors.OperationalError("Could not initialize starting mission")
             return owned_role(database, account_id, role_id)
 
     def save_position(
@@ -18403,7 +18403,7 @@ class GlobalGameServer(ThreadingTCPServer):
             None if the move crossed a closed passage.
 
         Raises:
-            sqlite3.IntegrityError: The position update did not affect exactly one row.
+            storage_errors.IntegrityError: The position update did not affect exactly one row.
         """
         scene = scene or self.scene
         quests = ()
@@ -18437,7 +18437,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
             updated = role_store.update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if updated != 1:
-                raise sqlite3.IntegrityError("Could not save role position")
+                raise storage_errors.IntegrityError("Could not save role position")
             if crossed_maze_checkpoint and floors.advance_maze(database, role_id):
                 maze_event = 2
             completed = tuple(

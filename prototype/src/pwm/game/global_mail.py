@@ -3,10 +3,10 @@
 import re
 import secrets
 from dataclasses import dataclass, replace
-from sqlite3 import IntegrityError
 
 from pwm.db import mail as store
 from pwm.db import resale as global_resale
+from pwm.db.errors import IntegrityError
 from pwm.db.mail import AUCTION_MAIL_BASE as AUCTION_MAIL_BASE
 from pwm.db.mail import MAIL_SCHEMA as MAIL_SCHEMA
 from pwm.db.mail import MARKET_MAIL_BASE as MARKET_MAIL_BASE

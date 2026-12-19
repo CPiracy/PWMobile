@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 from heapq import merge
-from sqlite3 import IntegrityError
 
 from pwm.db import listings
+from pwm.db.errors import IntegrityError
 from pwm.db.inventory import owned_stack, stored_elsewhere
 from pwm.db.listings import BUYOUT_SCHEMA as BUYOUT_SCHEMA
 from pwm.db.listings import SCHEMA as SCHEMA

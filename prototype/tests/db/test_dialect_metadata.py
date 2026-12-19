@@ -3,12 +3,13 @@
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import create_mock_engine
+from sqlalchemy import create_engine, create_mock_engine, insert, select
 from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy.schema import CreateIndex
+from sqlalchemy.schema import CreateIndex, CreateTable
 
-from pwm.db import ground_items, guild, market, missions, party_instances, recharges, resale, roles
+from pwm.db import combat, ground_items, guild, market, missions, party_instances, recharges, resale, roles
 from pwm.db.transaction import has_transaction
 
 
@@ -62,3 +63,29 @@ def test_row_limits_do_not_compile_as_postgresql_aggregates(monkeypatch):
     assert len(statements) == 4
     for sql in statements:
         assert "min(" not in sql and "max(" not in sql
+
+
+def test_postgresql_creation_uses_native_binary_and_integer_types():
+    """Keep SQLite literal syntax and storage-class checks out of PostgreSQL DDL."""
+    dialect = postgresql.dialect()
+    role = str(CreateTable(roles.Role.__table__).compile(dialect=dialect))
+    spawn = str(CreateTable(combat.SharedSpawn.__table__).compile(dialect=dialect))
+    assert "BYTEA" in role and "X''" not in role
+    assert "typeof(" not in spawn and "generation > 0" in spawn
+
+
+def test_sqlite_creation_preserves_empty_blob_and_integral_generations():
+    """Maintain the SQLite storage type of defaults and reject fractional generations."""
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        roles.Role.__table__.create(connection)
+        combat.SharedSpawn.__table__.create(connection)
+        connection.execute(
+            insert(roles.Role).values(character_id=1, sex=0, profession=1, hair=0, face=0, body=0, x=1, y=1, z=1)
+        )
+        assert connection.scalar(select(roles.Role.appearance)) == b""
+        row = insert(combat.SharedSpawn).values(scene_class=1, scene_instance=1, actor_id=1, hp=1, max_hp=1)
+        with pytest.raises(IntegrityError):
+            connection.execute(row.values(generation=1.5))
+        connection.execute(row.values(generation=1))
+        assert connection.scalar(select(combat.SharedSpawn.generation)) == 1

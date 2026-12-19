@@ -1,6 +1,19 @@
 """Manage account-scoped Global roles, saved positions and progression."""
 
-from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, case, func, insert, literal, select, text, update
+from sqlalchemy import (
+    REAL,
+    CheckConstraint,
+    ForeignKey,
+    LargeBinary,
+    Text,
+    case,
+    cast,
+    func,
+    insert,
+    literal,
+    select,
+    update,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -23,7 +36,7 @@ class Role(Base):
     x: Mapped[float] = mapped_column(REAL)
     y: Mapped[float] = mapped_column(REAL)
     z: Mapped[float] = mapped_column(REAL)
-    appearance: Mapped[bytes] = mapped_column(server_default=text("X''"))
+    appearance: Mapped[bytes] = mapped_column(server_default=cast(literal(""), LargeBinary))
     ground_profile: Mapped[str | None] = mapped_column(Text)
     scene_class: Mapped[int | None]
     scene_instance: Mapped[int | None]

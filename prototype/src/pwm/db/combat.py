@@ -13,13 +13,14 @@ class SharedSpawn(Base):
     """One row per stable actor identity, reused across generations."""
 
     __tablename__ = "global_shared_combat_spawns"
+    __table_args__ = (CheckConstraint("typeof(generation) = 'integer'").ddl_if(dialect="sqlite"),)
 
     scene_class: Mapped[int] = mapped_column(primary_key=True)
     scene_instance: Mapped[int] = mapped_column(primary_key=True)
     actor_id: Mapped[int] = mapped_column(primary_key=True)
     hp: Mapped[int] = mapped_column(CheckConstraint("hp BETWEEN 0 AND max_hp"))
     max_hp: Mapped[int] = mapped_column(CheckConstraint("max_hp BETWEEN 1 AND 2147483647"))
-    generation: Mapped[int] = mapped_column(CheckConstraint("typeof(generation) = 'integer' AND generation > 0"))
+    generation: Mapped[int] = mapped_column(CheckConstraint("generation > 0"))
     respawn_at_ms: Mapped[int | None] = mapped_column(CheckConstraint("(hp = 0) = (respawn_at_ms IS NOT NULL)"))
     corpse_until_ms: Mapped[int | None]
 

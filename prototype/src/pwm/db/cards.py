@@ -1,6 +1,6 @@
 """Store per-array card positions, active selections, ranks and EXP rune stacks."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, delete, func, select
+from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, column, delete, func, literal, select, table
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -63,14 +63,11 @@ def initialize(database, *, ranks=False):
     if columns and not columns.get("card_guid"):
         run_ddl(database, "ALTER TABLE global_card_formation_slot RENAME TO global_card_formation_slot_legacy")
         run_ddl(database, SCHEMA)
-        index = "array_idx" if "array_idx" in columns else "0"
-        run_ddl(
-            database,
-            f"""
-            INSERT INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
-            SELECT character_id, {index}, card_guid, slot FROM global_card_formation_slot_legacy
-        """,
-        )
+        names = ("character_id", "array_idx", "card_guid", "slot")
+        slots = table("global_card_formation_slot_legacy", *(column(name) for name in names))
+        index = slots.c.array_idx if "array_idx" in columns else literal(0)
+        source = select(slots.c.character_id, index, slots.c.card_guid, slots.c.slot)
+        execute(database, insert(Placement.__table__).from_select(names, source))
         run_ddl(database, "DROP TABLE global_card_formation_slot_legacy")
     else:
         run_ddl(database, SCHEMA)
@@ -79,13 +76,9 @@ def initialize(database, *, ranks=False):
     if sql and "active_idxin(-1,0,1)" not in "".join(sql.lower().split()):
         run_ddl(database, "ALTER TABLE global_card_formation_active RENAME TO global_card_formation_active_legacy")
         run_ddl(database, ACTIVE_SCHEMA)
-        run_ddl(
-            database,
-            """
-            INSERT INTO global_card_formation_active (character_id, active_idx)
-            SELECT character_id, active_idx FROM global_card_formation_active_legacy
-        """,
-        )
+        names = ("character_id", "active_idx")
+        active = table("global_card_formation_active_legacy", *(column(name) for name in names))
+        execute(database, insert(Selection.__table__).from_select(names, select(active)))
         run_ddl(database, "DROP TABLE global_card_formation_active_legacy")
     else:
         run_ddl(database, ACTIVE_SCHEMA)

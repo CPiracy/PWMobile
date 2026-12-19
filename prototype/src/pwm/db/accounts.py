@@ -9,7 +9,7 @@ from unicodedata import normalize
 from alembic import command
 from alembic.config import Config
 from alembic.util import CommandError
-from sqlalchemy import URL, create_engine, event, insert, select
+from sqlalchemy import URL, create_engine, event, func, insert, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from sqlalchemy.pool import NullPool
 
@@ -65,7 +65,8 @@ def _validate_schema(connection):
         ("registered_accounts", "id", set(Account.__table__.columns.keys())),
         ("met_guide", "character_id", {"character_id"}),
     ):
-        columns = connection.exec_driver_sql("SELECT name, pk, type FROM pragma_table_info(?)", (table,)).all()
+        info = func.pragma_table_info(table).table_valued("name", "pk", "type")
+        columns = connection.execute(select(info)).all()
         missing = required.difference(column.name for column in columns)
         if missing:
             raise sqlite3.OperationalError(f"Incompatible {table}: missing {', '.join(sorted(missing))}")
@@ -75,13 +76,14 @@ def _validate_schema(connection):
         if table == "characters" and primary[0].type.upper() != "INTEGER":
             raise sqlite3.OperationalError("Incompatible characters: expected INTEGER PRIMARY KEY")
 
-    indexes = connection.exec_driver_sql(
-        """SELECT name, origin FROM pragma_index_list('characters') WHERE "unique" = 1 AND partial = 0"""
-    ).all()
+    listing = func.pragma_index_list("characters").table_valued("name", "origin", "unique", "partial")
+    query = select(listing.c.name, listing.c.origin).where(listing.c.unique == 1, listing.c.partial == 0)
+    indexes = connection.execute(query).all()
     if any(index.origin == "pk" for index in indexes):
         raise sqlite3.OperationalError("Incompatible characters: id must be an alias for rowid")
     for name, _ in indexes:
-        keys = connection.exec_driver_sql("SELECT name FROM pragma_index_info(?)", (name,)).scalars()
+        index = func.pragma_index_info(name).table_valued("name")
+        keys = connection.scalars(select(index.c.name))
         if list(keys) == ["name_key"]:
             return
     raise sqlite3.OperationalError("Incompatible characters: expected unique name_key")

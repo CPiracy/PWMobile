@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from pwm.db.accounts import Accounts
+from pwm.db.transaction import transaction
 from pwm.game import global_card_formation as cards
 from pwm.protocol.catalog import command_type
 
@@ -91,3 +92,30 @@ def test_rejected_rank_undoes_the_runes_in_the_same_transaction(tmp_path):
     with Session(engine) as db:
         assert formation.card_rank(db) == 0
         assert db.connection().exec_driver_sql("SELECT count(*) FROM global_exp_runes").scalar_one() == 0
+
+
+def test_failed_legacy_copy_preserves_original_card_layout(tmp_path):
+    """Keep the old layout and data if a new slot constraint rejects the copy."""
+    engine = Accounts(tmp_path / "cards.db").engine
+    ddl = "CREATE TABLE global_card_formation_slot(character_id INTEGER PRIMARY KEY, card_guid, slot)"
+    with transaction(engine, write=True) as db:
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES(12)")
+        connection.exec_driver_sql(ddl)
+        connection.exec_driver_sql("INSERT INTO global_card_formation_slot VALUES(12, 401, 5)")
+    with pytest.raises(sqlite3.IntegrityError), transaction(engine, write=True) as db:
+        cards.initialize(db)
+    with transaction(engine, write=True) as db:
+        connection = db.connection()
+        stored = connection.exec_driver_sql(
+            "SELECT sql FROM sqlite_schema WHERE name = 'global_card_formation_slot'"
+        ).scalar_one()
+        assert stored == ddl
+        assert connection.exec_driver_sql("SELECT * FROM global_card_formation_slot").one() == (12, 401, 5)
+        assert connection.exec_driver_sql(
+            "SELECT name FROM sqlite_schema WHERE name = 'global_card_formation_slot_legacy'"
+        ).first() is None
+        connection.exec_driver_sql("UPDATE global_card_formation_slot SET slot = 4")
+        cards.initialize(db)
+        assert connection.exec_driver_sql("SELECT * FROM global_card_formation_slot").one() == (12, 0, 401, 4)

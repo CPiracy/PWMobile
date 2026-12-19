@@ -2,7 +2,7 @@
 
 from sqlite3 import IntegrityError
 
-from sqlalchemy import CheckConstraint, ForeignKey, Text, case, exists, func, literal, select, update
+from sqlalchemy import CheckConstraint, ForeignKey, Text, case, column, exists, func, literal, select, table, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -63,15 +63,10 @@ def initialize(database):
         with savepoint(database):
             run_ddl(database, "ALTER TABLE global_practice_tames RENAME TO single_tames")
             run_ddl(database, SCHEMA)
-            run_ddl(
-                database,
-                """
-                INSERT INTO global_practice_tames
-                    (character_id, data_id, name, hunger, battle_selected, skill_id, skill_slot, pet_guid)
-                SELECT character_id, data_id, name, hunger, battle_selected, skill_id, skill_slot, character_id
-                FROM single_tames
-            """,
-            )
+            names = ("character_id", "data_id", "name", "hunger", "battle_selected", "skill_id", "skill_slot")
+            pets = table("single_tames", *(column(name) for name in names))
+            source = select(pets, pets.c.character_id)
+            execute(database, insert(Tame.__table__).from_select((*names, "pet_guid"), source))
             run_ddl(database, "DROP TABLE single_tames")
 
 

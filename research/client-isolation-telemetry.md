@@ -107,6 +107,32 @@ not-planned; рекомендуется adobo). Референсы:
 - **Проверка:** после патча — logcat (нет FA/Crashlytics/Adjust init) + сетевой
   мониторинг (нет обращений к adjust/appsflyer/facebook/firebase/gcloud).
 
+## Подход «не инициализировать» (WPSDK/телеметрия/реклама/уведомления)
+
+Вместо перехвата каждого метода телеметрии — **не запускать init-точки**
+(подтверждено [morphe-wpsdk.md](morphe-wpsdk.md)):
+- `UnityPlayerApplication.onCreate → GlobalSdk.init`
+  (`com.wpsdk.global.core.application.GlobalSdk`, classes3.dex) — ранние
+  AppsFlyer через `AdvertiseManager`, контекст DFGA, Firebase Crashlytics.
+  **Отдельная точка от `SDKService.initSDK`**; пустой `initSDK` её не отключает.
+- `ContentProvider.onCreate` (раньше Application): `FirebaseInitProvider`,
+  `FacebookInitProvider`, `Adjust SystemLifecycleContentProvider`, три
+  `AppsFlyer *ReferrerInitProvider`, `VKInitProvider`,
+  `wpsdk.log.InitPersistentLogProvider`, `AGConnectInitializeProvider`.
+- Push/учёт: `wpsdk…push.FMPushService` (токен → AppsFlyer
+  updateServerUninstallToken), `wpsdk…record.RoleLoginRecordReceiver`
+  (событие входа + AlarmManager 24ч), `gms.measurement.AppMeasurement*`.
+
+Реализация: [`DisableWpsdkTelemetryInitPatch.kt`](../experiments/morphe/auth-listener/DisableWpsdkTelemetryInitPatch.kt)
+— no-op `GlobalSdk.init` (head-redirect `return-void`) + resource-патч
+`android:enabled=false` для init-провайдеров/push/receiver/AppMeasurement.
+**Оговорка:** поздние `FirebaseCrashlytics.getInstance()/log` должны оставаться
+безопасными — оставляем collection-off флаги (DisableGoogleAnalyticsPatch), чтобы
+getInstance работал, но ничего не слал; полное удаление класса может дать ошибку
+вместо тихого отключения. Игровая телеметрия `RecordEvent`/`wanmeiTrack` — отдельно.
+Проверка: запуск/вход/мир/возврат из фона + сетевой захват (нет обращений к
+adjust/appsflyer/facebook/firebase/gcloud).
+
 ## Применение google-патча (эксперимент, 19.12)
 
 Применили manifest opt-out (adobo/Morphe-эквивалент) к listener9 через apktool

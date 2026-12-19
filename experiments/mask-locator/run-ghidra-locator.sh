@@ -7,7 +7,7 @@ ROOT=/data/pwmobile
 GHIDRA=$ROOT/work/ghidra/ghidra_12.2_PUBLIC
 WORK=$ROOT/work/il2cpp/locate
 PRE=$ROOT/work/ghidra-pre
-mkdir -p "$OUT" "$WORK" "$PRE"
+mkdir -p "$OUT" "$WORK" "$PRE" "$ROOT/work/ghidra-proj"
 python3 - "$APK" "$WORK" <<'EOF'
 import sys, zipfile
 from pathlib import Path
@@ -26,6 +26,8 @@ sed -e 's/^import json/import json, os/' \
     -e 's|^f = askFile(.*|f = java.io.File(os.environ["IL2CPP_SCRIPT_JSON"])|' \
     "$ROOT/work/il2cpp/dumper/ghidra.py" > "$PRE/il2cpp_import.py"
 export IL2CPP_SCRIPT_JSON="$WORK/out/script.json"
+# Ghidra 12.2 requires JDK 25; prefer the locally installed Temurin 25.
+if [ -x "$ROOT/work/jdk25/bin/java" ]; then export JAVA_HOME="$ROOT/work/jdk25"; fi
 export JAVA_HOME="${JAVA_HOME:-$(java -XshowSettings:properties -version 2>&1 | awk -F'= ' '/java.home/{print $2}')}"
 "$GHIDRA/support/analyzeHeadless" "$ROOT/work/ghidra-proj" pwm \
   -import "$WORK/libil2cpp.so" \

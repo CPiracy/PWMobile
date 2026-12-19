@@ -122,17 +122,19 @@ def test_relisting_ignores_a_declaration_inside_a_literal_or_comment(tmp_path):
         assert table_sql(db, "lots") == before
 
 
-def test_offline_relisting_preserves_receipts_and_extension_columns(tmp_path):
+@pytest.mark.parametrize("sequence", ["", "AUTOINCREMENT"])
+def test_offline_relisting_preserves_receipts_and_extension_columns(tmp_path, sequence):
     """Upgrade an offline profile twice without losing receipt links or custom fields.
 
     Args:
         tmp_path: Temporary directory for the legacy profile.
+        sequence: Whether the profile tracks the highest allocated lot ID.
     """
     with closing(sqlite3.connect(tmp_path / "offline.db")) as db:
         db.executescript(
-            """
+            f"""
             PRAGMA foreign_keys=ON;
-            CREATE TABLE lots (id INTEGER PRIMARY KEY AUTOINCREMENT, source_guid INTEGER NOT NULL UNIQUE, note TEXT);
+            CREATE TABLE lots (id INTEGER PRIMARY KEY {sequence}, source_guid INTEGER NOT NULL UNIQUE, note TEXT);
             CREATE TABLE sales (id INTEGER PRIMARY KEY REFERENCES lots(id), price INTEGER);
             INSERT INTO lots VALUES (1, 42, 'legacy');
             INSERT INTO sales VALUES (1, 700);

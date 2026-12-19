@@ -6,7 +6,7 @@ from sqlite3 import IntegrityError
 from sqlalchemy import column, delete, func, select, table
 from sqlalchemy.dialects.sqlite import insert
 
-from pwm.db.query import drop_table, execute, run_ddl, table_columns, table_sql
+from pwm.db.query import drop_table, execute, run_ddl, table_columns, table_exists, table_sql
 from pwm.db.transaction import savepoint
 
 _SCHEMA = table("sqlite_schema", column("tbl_name"), column("type"), column("sql"))
@@ -56,7 +56,9 @@ def allow_relisting(database, lots, sales):
             _SCHEMA.c.sql.is_not(None),
         )
         definitions = execute(database, extras).fetchall()
-        sequences = execute(database, select(_SEQUENCE).where(_SEQUENCE.c.name.in_((lots, sales)))).fetchall()
+        sequences = []
+        if table_exists(database, _SEQUENCE.name):
+            sequences = execute(database, select(_SEQUENCE).where(_SEQUENCE.c.name.in_((lots, sales)))).fetchall()
         for name, saved in ((sales, "saved_sales"), (lots, "saved_lots")):
             source = table(name, *(column(key) for key in sorted(table_columns(database, name))))
             execute(database, select(source).into(saved, temporary=True))

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import socket
 import sqlite3
@@ -19357,6 +19358,36 @@ class GlobalGameTest(LoopbackCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role), start)
 
+    def test_grounded_return_survives_a_changed_spawn_on_the_same_surface(self):
+        poles = self.directory / "level.poles"
+        poles.write_bytes(
+            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 0.0, 3, 1)
+            + struct.pack("<IBBHH", 0, 1, 0, 600, 590) * 3
+        )
+        settings = {"class_id": 11, "ground_poles": str(poles), "require_ground_contact": True}
+        start = (0.25, 6, 0.25)
+        walked = (0.75, 6, 0.25)
+        profile = self.directory / "level.json"
+        profile.write_text(json.dumps(settings | {"spawn": start}), encoding="utf-8")
+        with self.serve(load_scene(profile)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "HillWalker")
+                self.assertEqual(self.read_scene(client, role), start)
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(walked))
+                self.flush_commands(client)
+
+        profile.write_text(json.dumps(settings | {"spawn": (1.25, 6, 0.25)}), encoding="utf-8")
+        with self.serve(load_scene(profile)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), walked)
+
     def test_restored_legacy_position_requires_a_single_unconditional_ground_surface(self):
         spawn = (0.25, 6.0, 0.25)
         saved = (0.75, 6.125, 0.25)
@@ -19390,12 +19421,14 @@ class GlobalGameTest(LoopbackCase):
         profile.write_text(json.dumps(settings | {"require_ground_contact": True}), encoding="utf-8")
         scene = load_scene(profile)
         original = self.database
+        legacy = hashlib.sha256(scene.ground.payload + struct.pack("<ii3d", class_id, scene.instance, *spawn))
         cases = (
             ("verified", None, saved),
+            ("previous_profile", (*saved, class_id, legacy.hexdigest()), saved),
             ("ambiguous", (1.25, 6.0, 0.25, class_id, None), spawn),
             ("conditional", (1.75, 6.0, 0.25, class_id, None), spawn),
             ("invalid_height", (0.75, 6.75, 0.25, class_id, None), spawn),
-            ("wrong_scene", (*saved, 593, None), spawn),
+            ("missing_scene", (*saved, 593, None), None),
             ("unknown_scene", (*saved, None, None), spawn),
             ("unknown_profile", (*saved, class_id, "0" * 64), spawn),
         )
@@ -19422,7 +19455,13 @@ class GlobalGameTest(LoopbackCase):
                         with self.connect(game, ticket) as client:
                             self.take(client, 10003)
                             client.send(11271, integer(1, role))
-                            self.take(client, 12354)
+                            selected = self.take(client, 12354)
+                            if expected is None:
+                                self.assertEqual(selected[1], 1)
+                                row = game.role("local", role)
+                                fields = ("x", "y", "z", "scene_class", "ground_profile")
+                                self.assertEqual(tuple(row[k] for k in fields), saved_row)
+                                continue
                             self.assertEqual(self.read_scene(client, role, class_id=class_id), expected)
                         row = game.role("local", role)
                         self.assertEqual(
@@ -28637,6 +28676,67 @@ class GlobalGameTest(LoopbackCase):
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role, class_id=41), (6, 6, 7))
+                self.flush_commands(client)
+
+    def test_return_to_last_map_after_restart_and_changed_birth_settings(self):
+        from pwm.config.documents import ConfigFiles
+        from pwm.config.scenario import resolve_scenario
+        from pwm.config.world import scenario_scene
+
+        path = self.directory / "world.toml"
+
+        def profiles(start):
+            path.write_text(
+                f"""[scenario.profiles.scene]
+class_id = 11
+spawn = [{start}, 2, 3]
+start_professions = [1]
+intro_cutscene = 8122
+
+[[scenario.profiles.extra_scene]]
+class_id = 12
+spawn = [5, 6, 7]
+intro_cutscene = 8123
+""",
+                encoding="utf-8",
+            )
+            options = resolve_scenario(ConfigFiles.load([path]))
+            return scenario_scene(options["game_scene"]), tuple(map(scenario_scene, options["game_extra_scene"]))
+
+        origin, maps = profiles(1)
+        walked = (6.25, 6.5, 7.75)
+        with self.serve(origin, extra_scenes=maps) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Traveler")
+                self.assertEqual(self.read_scene(client, role), (1, 2, 3))
+                self.assertEqual(self.take(client, 11370), {1: 8122})
+                client.send(10276, integer(1, 1))
+                client.send(11841, integer(1, 8122))
+                self.flush_commands(client)
+                self.assertTrue(game.transfer_role("local", role, 12))
+                self.assertEqual(self.read_scene(client, role, class_id=12, include_config=False), (5, 6, 7))
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(walked))
+                self.flush_commands(client)
+
+        origin, maps = profiles(90)
+        with self.serve(origin) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354)[1], 1)
+                self.flush_commands(client)
+
+        with self.serve(origin, extra_scenes=maps) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=12), walked)
                 self.flush_commands(client)
 
     def test_birth_scene_rejects_duplicate_professions(self):

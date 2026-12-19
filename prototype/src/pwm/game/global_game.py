@@ -1649,6 +1649,7 @@ class Scene:
     start_professions: tuple[int, ...] = ()
     intro_cutscene: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
+    legacy_ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
         """Normalize scene profiles and validate their authored actors and rules.
@@ -1880,7 +1881,10 @@ class Scene:
             if self.ground is None or not self.ground.on_surface(self.spawn):
                 raise ValueError("Ground-contact scene requires a spawn on a base surface")
             digest = sha256(self.ground.payload)
-            digest.update(struct.pack("<ii3d", self.class_id, self.instance, *self.spawn))
+            digest.update(struct.pack("<ii", self.class_id, self.instance))
+            legacy = digest.copy()
+            legacy.update(struct.pack("<3d", *self.spawn))
+            object.__setattr__(self, "legacy_ground_profile", legacy.hexdigest())
             object.__setattr__(self, "ground_profile", digest.hexdigest())
         elif self.ground is not None and not self.ground.allows_walk(self.spawn):
             raise ValueError("Scene spawn is outside the ground or below it")
@@ -10672,6 +10676,17 @@ class GameHandler(BaseRequestHandler):
         if role is None:
             self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
             return
+        saved_class = role["scene_class"]
+        home = self.server.home_scene
+        if (
+            saved_class is not None
+            and role["scene_instance"] is not None
+            and saved_class not in self.server.scenes
+            and (home is None or home.class_id != saved_class)
+        ):
+            record("game_saved_scene_unavailable", role_id=role_id, scene_class=saved_class)
+            self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
+            return
         if self.role_id is not None and self.role_id != role_id:
             self.server.clear_world_chat_links_for_handler(self)
         if self.server.shop is not None and self.server.shop.buyback:
@@ -11617,8 +11632,14 @@ class GameHandler(BaseRequestHandler):
             destination is None
             and not wrong_scene
             and saved_class is not None
-            and role["ground_profile"] is None
-            and scene.accepts_legacy_saved_position(position)
+            and (
+                (role["ground_profile"] is None and scene.accepts_legacy_saved_position(position))
+                or (
+                    scene.legacy_ground_profile is not None
+                    and role["ground_profile"] == scene.legacy_ground_profile
+                    and scene.accepts_saved_position(position, scene.ground_profile)
+                )
+            )
         ):
             position_to_save = position
         elif aircraft is None and (

@@ -6,7 +6,7 @@ api=$ANDROID_HOME/platforms/android-35/android.jar
 mkdir -- "$1"
 cd "$1"
 mkdir classes
-javac --release 17 -encoding UTF-8 -cp "$api" -d classes "$src/../PeerTrust.java" "$src/CdnTrustActivity.java"
+javac --release 17 -encoding UTF-8 -cp "$api" -d classes "$src/../PeerTrust.java" "$src/../ServerTrust.java" "$src/CdnTrustActivity.java"
 jar cf check.jar -C classes .
 "$tools/d8" --lib "$api" --min-api 35 check.jar
 "$tools/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" -o check.apk

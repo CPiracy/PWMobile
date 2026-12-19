@@ -31,7 +31,7 @@ if [[ ${VARIANT:-direct} = listener ]]; then
   EXTRA=("$HERE/auth-listener/stubs/"*.java "$HERE/auth-listener/"*.java)
 fi
 javac --release 17 -encoding UTF-8 -classpath "$API" -d "$STUBS/out" \
-  "$HERE/auth/stubs/"*.java "$HERE/auth/"*.java "${EXTRA[@]}"
+  "$HERE/trust/PeerTrust.java" "$HERE/trust/ServerTrust.java" "$HERE/auth/stubs/"*.java "$HERE/auth/"*.java "${EXTRA[@]}"
 # Keep package directories: flat copying would collide same-named classes
 # from different packages and break D8 nest-host resolution.
 mapfile -t CLASSES < <(find "$STUBS/out" -name '*.class')

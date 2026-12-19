@@ -63,6 +63,17 @@ public final class PeerTrust implements X509TrustManager {
 
     /** Validate a proposed loopback root without granting trust or sending HTTP data. */
     X509Certificate loopbackCandidate(SSLHandshakeException failure) throws Exception {
+        X509Certificate root = candidate(failure);
+        var names = chain[0].getSubjectAlternativeNames();
+        if (names == null || names.stream().noneMatch(entry ->
+                Integer.valueOf(7).equals(entry.get(0)) && "127.0.0.1".equals(entry.get(1)))) {
+            throw new SSLPeerUnverifiedException("Expected this fixture's loopback IP");
+        }
+        return root;
+    }
+
+    /** Validate the private chain. The caller must separately verify the requested hostname. */
+    X509Certificate candidate(SSLHandshakeException failure) throws Exception {
         if (chain == null || chain.length < 2) throw failure;
         X509Certificate root = chain[chain.length - 1];
         root.checkValidity();
@@ -72,11 +83,6 @@ public final class PeerTrust implements X509TrustManager {
             throw failure;
         }
         new PeerTrust(root).checkServerTrusted(chain, authType);
-        var names = chain[0].getSubjectAlternativeNames();
-        if (names == null || names.stream().noneMatch(entry ->
-                Integer.valueOf(7).equals(entry.get(0)) && "127.0.0.1".equals(entry.get(1)))) {
-            throw new SSLPeerUnverifiedException("Expected this fixture's loopback IP");
-        }
         return root;
     }
 }

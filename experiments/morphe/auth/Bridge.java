@@ -11,16 +11,10 @@ import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSession;
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.TrustManagerFactory;
-import javax.net.ssl.X509TrustManager;
+import lab.pwm.trust.ServerTrust;
 import org.json.JSONObject;
 
 /**
@@ -49,16 +43,11 @@ public final class Bridge {
     private static final String KEY_RENEWAL = "renewal";
     private static final String KEY_ACCESS = "access_token";
     private final CdnSelection cdn = new CdnSelection();
-    /** SHA-256 fingerprint (hex) of the trusted CA, for TOFU change detection. */
-    private static final String KEY_CA_FP = "ca_fp";
-    /** PEM of the trusted CA, restored on subsequent launches. */
-    private static final String KEY_CA = "ca_pem";
     /** Domain returned as CDN address before the user signs in. */
     static final String INVALID_CDN = "invalid.invalid";
 
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static final java.util.concurrent.CountDownLatch tofuLatch = new java.util.concurrent.CountDownLatch(1);
 
     private static volatile Bridge instance;
     /** Set when Unity requests doLogin; until then onLogin is held back. */
@@ -68,53 +57,21 @@ public final class Bridge {
     private static String holdUser;
     private static String holdToken;
     private final SharedPreferences prefs;
-    /** PEM CA fetched from the server, null until the first /server/ca pull. */
-    private volatile String caPem;
+    private final ServerTrust trust;
 
-    private Bridge(Context context) {
-        this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    private Bridge(android.app.Activity activity) {
+        trust = new ServerTrust(activity);
+        this.prefs = activity.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     // ------------------------------------------------------------------
     //  Static entry points called by the Override classes (via the Morphe patch)
     // ------------------------------------------------------------------
 
-    /**
-     * Initializes the bridge with TOFU (Trust On First Use) CA handling.
-     * Called from the Override classes after the stock activity is ready.
-     *
-     * <p>TOFU flow:
-     * <ol>
-     *   <li>If a CA fingerprint is cached, compare it against the server's
-     *       current CA. A mismatch stops sign-in (root changed).</li>
-     *   <li>If no fingerprint is cached (first launch), the first TLS
-     *       handshake trusts the presented chain and the leaf/CA is cached.</li>
-     *   <li>Subsequent exchanges use a trust-only context built from the
-     *       cached CA, so a later root change is detected.</li>
-     * </ol>
-     *
-     * @param activity the Unity player activity
-     */
-    public static void init(android.app.Activity activity) {
-        if (instance != null) return;
-        Bridge b = new Bridge(activity.getApplicationContext());
-        String cachedFp = b.prefs.getString(KEY_CA_FP, null);
-        String cachedCa = b.prefs.getString(KEY_CA, null);
-        if (cachedCa != null && !cachedCa.isBlank()) {
-            b.caPem = cachedCa;
-            Log.i(TAG, "CA restored from prefs, fp=" + cachedFp);
-        }
-        instance = b;
-        Log.i(TAG, "Bridge initialized (TOFU)");
-        worker.execute(() -> {
-            try {
-                b.bootstrapTofu();
-            } catch (Exception e) {
-                Log.w(TAG, "TOFU bootstrap failed", e);
-            } finally {
-                tofuLatch.countDown();
-            }
-        });
+    /** Attach the current activity. Verify TLS on the worker before the first request. */
+    public static synchronized void init(android.app.Activity activity) {
+        if (instance == null) instance = new Bridge(activity);
+        else instance.trust.attach(activity);
     }
 
     /**
@@ -149,84 +106,6 @@ public final class Bridge {
      */
     public static boolean isReady() {
         return instance != null;
-    }
-
-    /**
-     * Performs the TOFU bootstrap: connects to the server with an
-     * accept-all TLS context, extracts the CA from the presented chain,
-     * and either confirms the cached fingerprint or records a new one.
-     *
-     * @throws Exception on network error or a CA fingerprint mismatch
-     */
-    private void bootstrapTofu() throws Exception {
-        String addr = address();
-        int colon = addr.lastIndexOf(':');
-        String host = colon > 0 ? addr.substring(0, colon) : addr;
-        int port = colon > 0 ? Integer.parseInt(addr.substring(colon + 1)) : 443;
-
-        SSLSocket socket = (SSLSocket) trustAll().getSocketFactory().createSocket(host, port);
-        socket.setSoTimeout(2500);
-        socket.startHandshake();
-        try {
-            SSLSession session = socket.getSession();
-            java.security.cert.Certificate[] chain = session.getPeerCertificates();
-            if (chain.length == 0) throw new Exception("Empty peer chain");
-            java.security.cert.Certificate ca = chain[chain.length - 1];
-            byte[] caDer = ca.getEncoded();
-            String caPem = "-----BEGIN CERTIFICATE-----\n"
-                    + java.util.Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.UTF_8))
-                        .encodeToString(caDer)
-                    + "\n-----END CERTIFICATE-----\n";
-            String fp = sha256Hex(caDer);
-            String cachedFp = prefs.getString(KEY_CA_FP, null);
-            if (cachedFp != null && !cachedFp.equals(fp)) {
-                Log.w(TAG, "TOFU: CA fingerprint changed! cached=" + cachedFp + " new=" + fp);
-                throw new Exception("CA fingerprint changed (TOFU)");
-            }
-            if (cachedFp == null) {
-                Log.i(TAG, "TOFU: first trust established, fp=" + fp);
-            } else {
-                Log.i(TAG, "TOFU: fingerprint confirmed, fp=" + fp);
-            }
-            prefs.edit().putString(KEY_CA_FP, fp).putString(KEY_CA, caPem).apply();
-            this.caPem = caPem;
-        } finally {
-            socket.close();
-        }
-    }
-
-    /**
-     * Builds an accept-all TLS context for the TOFU bootstrap handshake.
-     *
-     * @return the accept-all TLS context
-     * @throws Exception if the TLS setup fails
-     */
-    private static SSLContext trustAll() throws Exception {
-        TrustManager[] tms = new TrustManager[]{
-            new X509TrustManager() {
-                public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
-                public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
-                public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
-            }
-        };
-        SSLContext ctx = SSLContext.getInstance("TLS");
-        ctx.init(null, tms, new java.security.SecureRandom());
-        return ctx;
-    }
-
-    /**
-     * Computes the SHA-256 fingerprint of a DER-encoded certificate.
-     *
-     * @param der the DER encoding
-     * @return lowercase hex string
-     * @throws Exception on digest failure
-     */
-    private static String sha256Hex(byte[] der) throws Exception {
-        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-        byte[] hash = md.digest(der);
-        StringBuilder sb = new StringBuilder();
-        for (byte b : hash) sb.append(String.format("%02x", b));
-        return sb.toString();
     }
 
     /**
@@ -338,43 +217,6 @@ public final class Bridge {
         return b;
     }
 
-    /**
-     * Builds a TLS context that trusts the lab CA.
-     *
-     * <p>The CA is fetched from the server's /server/ca endpoint (bootstrap
-     * using platform trust) or restored from SharedPreferences on a
-     * subsequent launch. The client never hard-codes a certificate.
-     *
-     * @return the trust-only TLS context
-     * @throws Exception if no CA is available or the TLS setup fails
-     */
-    private static SSLContext labTls() throws Exception {
-        Bridge b = instance;
-        if (b == null) throw new Exception("Bridge not initialized");
-        if (b.caPem == null) {
-            try {
-                if (!tofuLatch.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
-                    throw new Exception("TOFU bootstrap timeout");
-                }
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                throw new Exception("TOFU bootstrap interrupted");
-            }
-            if (b.caPem == null) throw new Exception("CA not available");
-        }
-        byte[] der = b.caPem.getBytes(StandardCharsets.UTF_8);
-        KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
-        store.load(null, null);
-        store.setEntry("pwm-ca", new KeyStore.TrustedCertificateEntry(
-                (java.security.cert.Certificate) java.security.cert.CertificateFactory
-                        .getInstance("X.509").generateCertificate(new java.io.ByteArrayInputStream(der))), null);
-        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        tmf.init(store);
-        SSLContext ctx = SSLContext.getInstance("TLS");
-        ctx.init(null, tmf.getTrustManagers(), null);
-        return ctx;
-    }
-
     private String address() {
         return prefs.getString("address", "127.0.0.1:19545");
     }
@@ -431,7 +273,7 @@ public final class Bridge {
                                   boolean auth, int... expected) throws Exception {
         URL url = new URL("https://" + addr + path);
         HttpsURLConnection http = (HttpsURLConnection) url.openConnection(Proxy.NO_PROXY);
-        http.setSSLSocketFactory(labTls().getSocketFactory());
+        http.setSSLSocketFactory(trust.forServer(url));
         try {
             http.setConnectTimeout(2500);
             http.setReadTimeout(3500);

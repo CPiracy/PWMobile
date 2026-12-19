@@ -1,5 +1,7 @@
 # Собственный патч Morphe за три правки
 
+[Практикум живых форм Android](morphe-live-forms.md) показывает ввод реальных данных и проверку ответов локального API в самостоятельном приложении.
+
 [Глава 5. Layout, резервирование ошибок, HTTPS и загрузка CDN](morphe-centered.md)
 
 [К задаче #278](https://github.com/CPiracy/PWMobile/issues/278) · [Сводка и ограничения](morphe-learning-plan.md) · [Глава 2. Global 252](morphe-global-252.md)

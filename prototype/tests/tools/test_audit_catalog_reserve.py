@@ -2,8 +2,10 @@
 
 from dataclasses import replace
 
+import audit_catalog_reserve
 import pytest
 from audit_catalog_reserve import replay
+from protocol.fixture_fields import blob, integer, varint
 
 from pwm.game.global_common_limit_shop import parse_common_limit_shop
 from pwm.game.global_game import Scene, SceneNpc
@@ -66,3 +68,17 @@ def test_repeat_sales_and_purchase_after_three_trips(level, expected):
         list(replay(scene, combat, dict(manifest, walk_routes=[]), bag, vendor, offers, 6000))
     with pytest.raises(ValueError):
         list(replay(scene, combat, manifest, bag, vendor, replace(offers, starting_silver=5), 6000))
+
+
+def test_displayed_items_preserve_packed_offer_order():
+    """Pair repeated identifiers by position across compatible Protobuf encodings."""
+    payload = blob(7, varint(41) + varint(40)) + integer(2, 6202) + integer(2, 6203)
+    assert audit_catalog_reserve.displayed_items(payload) == {41: 6202, 40: 6203}
+
+
+@pytest.mark.parametrize("indices", [[41], [41, 41], [41, 42, 43]])
+def test_displayed_items_reject_ambiguous_offers(indices):
+    """Fail the audit if an offer is missing or shadows another row."""
+    payload = b"".join(integer(7, index) for index in indices) + integer(2, 6202) + integer(2, 6203)
+    with pytest.raises(ValueError):
+        audit_catalog_reserve.displayed_items(payload)

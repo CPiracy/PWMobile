@@ -13,13 +13,14 @@ from tempfile import TemporaryDirectory
 from pwm.game.global_inventory import (
     BACKPACK,
     BAG_SCHEMA,
+    UPDATE_ITEM,
     add_items,
     item_message,
     load_bag,
     parse_bag,
     positive_item_integer,
 )
-from protocol.fixture_fields import scalar_fields
+from pwm.protocol.catalog import command_type
 
 
 def audit_catalog(stream, database, selected=None):
@@ -95,9 +96,10 @@ def probe_grant(database, item_id, max_stack):
         if changed != saved or saved.keys() != {0}:
             raise RuntimeError(f"Unexpected saved Bag slots for item {item_id}")
         stack = saved[0]
-        update = dict(scalar_fields(item_message(0, stack), wire_types={1: 0, 2: 0, 3: 2, 4: 0}))
-        item = dict(scalar_fields(update.pop(3), wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
-        if update != {1: BACKPACK, 2: 0, 4: 0} or item != {1: item_id, 2: stack.guid, 3: 0, 4: 1}:
+        slot_type = command_type(UPDATE_ITEM)
+        update = slot_type.FromString(item_message(0, stack))
+        expected = slot_type(f1=BACKPACK, f2=0, f3={"f1": item_id, "f2": stack.guid, "f3": 0, "f4": 1}, f4=False)
+        if update != expected:
             raise RuntimeError(f"Unexpected Bag slot update for item {item_id}")
         return True
     finally:

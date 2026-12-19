@@ -1,21 +1,33 @@
 """Audit an optional rotating catalog against one continuous farm and sale route."""
 
 import argparse
+import json
+import sqlite3
 from collections import defaultdict
 from contextlib import closing
-import json
+from itertools import pairwise
 from pathlib import Path
-import sqlite3
 
 from audit_loot import _start_targets, _walk_positions
 from pwm.game.global_combat import parse_combat
-from pwm.game.global_common_limit_shop import (PAVILION_SHOP_TYPE, PURCHASE_SCHEMA, WEEKLY_PURCHASE_SCHEMA,
-                                              parse_common_limit_shop)
+from pwm.game.global_common_limit_shop import (
+    PAVILION_SHOP_TYPE,
+    PURCHASE_SCHEMA,
+    SYNC_COMMON_LIMIT_SHOP,
+    WEEKLY_PURCHASE_SCHEMA,
+    parse_common_limit_shop,
+)
 from pwm.game.global_game import load_scene
 from pwm.game.global_inventory import BACKPACK, BAG_SCHEMA, add_items, load_bag
 from pwm.game.global_item_data import backpack_from_tables
-from pwm.game.global_shop import BUYBACK_SCHEMA, SILVER_COIN, WALLET_SCHEMA, parse_shop, wallet_balance
-from protocol.fixture_fields import scalar_fields
+from pwm.game.global_shop import (
+    BUYBACK_SCHEMA,
+    SILVER_COIN,
+    WALLET_SCHEMA,
+    parse_shop,
+    wallet_balance,
+)
+from pwm.protocol.catalog import command_type
 
 
 def _farm(scene, combat, manifest, bag, vendor, item):
@@ -25,7 +37,7 @@ def _farm(scene, combat, manifest, bag, vendor, item):
         raise ValueError("Expected one starter route to the selected vendor")
     positions = _walk_positions(scene, manifest)
     if not vendor.nearby(scene, positions[-1]) or not all(
-        scene.accepts_move(b, a) for a, b in zip(positions, positions[1:])
+        scene.accepts_move(b, a) for a, b in pairwise(positions)
     ):
         raise ValueError("Expected a reversible route to the vendor")
     currency, price = vendor.resale.get(item, (None, 0))
@@ -35,9 +47,12 @@ def _farm(scene, combat, manifest, bag, vendor, item):
     _, targets, _ = parse_combat(combat, {scene.class_id: scene}, {})
     for key in sorted(active):
         target = targets[key]
-        if target.shared_respawn_ms and target.min_solo_drop_level <= 1:
-            if any(drop.item_id == item and drop.quantity == 1 for drop in target.victory_drop_options()):
-                return key, price
+        if (
+            target.shared_respawn_ms
+            and target.min_solo_drop_level <= 1
+            and any(drop.item_id == item and drop.quantity == 1 for drop in target.victory_drop_options())
+        ):
+            return key, price
     raise ValueError("No accessible repeatable unit drop")
 
 
@@ -52,6 +67,25 @@ def _fund(db, bag, vendor, material, amount):
         amount -= batch
         trips += 1
     return trips
+
+
+def displayed_items(payload):
+    """Match each displayed offer index to its item in transmission order.
+
+    Args:
+        payload: Serialized common shop snapshot.
+
+    Returns:
+        Item IDs keyed by unique offer index.
+
+    Raises:
+        ValueError: The parallel lists differ in length or reuse an index.
+    """
+    snapshot = command_type(SYNC_COMMON_LIMIT_SHOP).FromString(payload)
+    offers = dict(zip(snapshot.f7, snapshot.f2, strict=True))
+    if len(offers) != len(snapshot.f7):
+        raise ValueError("Duplicate displayed offer index")
+    return offers
 
 
 def replay(scene, combat, manifest, bag, vendor, shop, material):
@@ -90,8 +124,7 @@ def replay(scene, combat, manifest, bag, vendor, shop, material):
             page = offset // rotation.page_size
             now = rotation.starts_at + page * rotation.period_seconds
             if offset % rotation.page_size == 0:
-                fields = list(scalar_fields(shop.snapshot(db, role, PAVILION_SHOP_TYPE, now)))
-                shown = dict(zip([v for t, v in fields if t == 7], [v for t, v in fields if t == 2], strict=True))
+                shown = displayed_items(shop.snapshot(db, role, PAVILION_SHOP_TYPE, now))
             if shown.get(index) != index:
                 yield {"item_id": index, "source_type": "reserve", "status": "missing", "reason": "Offer not displayed"}
             else:

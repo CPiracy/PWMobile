@@ -251,7 +251,7 @@ def purchase_from_engine(engine, profile, buyer_id, market_id, lot_guid, quantit
     """Run one purchase and return the owner and outcome after commit.
 
     Args:
-        engine: SQLite engine for the current world.
+        engine: Account store or SQLAlchemy engine for this world.
         profile: Market rules and initial wallet balances.
         buyer_id: Character buying the listing.
         market_id: Market selected by the buyer.

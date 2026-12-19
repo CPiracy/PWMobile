@@ -6557,7 +6557,7 @@ class GameHandler(BaseRequestHandler):
 
         if message == BUY_MARKET_ITEM:
             owner_id, result = purchase_market_item(
-                self.server.world.account_store.engine, lab.catalog, self.role_id, *request, now
+                self.server.world.account_store, lab.catalog, self.role_id, *request, now
             )
         else:
             with self.server.world.transaction(write=True) as database:
@@ -6651,7 +6651,7 @@ class GameHandler(BaseRequestHandler):
                     return
             if lot["closed_at"] is None and lot["expires_at"] <= now:
                 local_auction_bid.close_bid_lot(
-                    self.server.world.account_store.engine,
+                    self.server.world.account_store,
                     lot_id,
                     clock,
                     initial=self.server.test_bid_credits,
@@ -6726,7 +6726,7 @@ class GameHandler(BaseRequestHandler):
                 if lot is None or lot["item_id"] != request[5]:
                     return
             local_auction_bid.place_bid(
-                self.server.world.account_store.engine,
+                self.server.world.account_store,
                 lot_id,
                 self.role_id,
                 request[3],
@@ -6770,7 +6770,7 @@ class GameHandler(BaseRequestHandler):
         now = int(self.server.world.clock())
         try:
             lot = local_auction_bid.read_bid_lot_for(
-                self.server.world.account_store.engine,
+                self.server.world.account_store,
                 lot_id,
                 self.role_id,
                 role_selected=role_selected,
@@ -6785,7 +6785,7 @@ class GameHandler(BaseRequestHandler):
             ):
                 return
             local_auction_bid.place_bid(
-                self.server.world.account_store.engine,
+                self.server.world.account_store,
                 lot_id,
                 self.role_id,
                 amount,
@@ -15263,11 +15263,11 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def roles(self, account_id):
         """List the account's playable characters."""
-        return list_roles(self.world.account_store.engine, account_id)
+        return list_roles(self.world.account_store, account_id)
 
     def role(self, account_id, role_id):
         """Read one playable character owned by this account."""
-        return get_role(self.world.account_store.engine, account_id, role_id)
+        return get_role(self.world.account_store, account_id, role_id)
 
     def practice_pet_roster(self, account_id, role_id, *, database=None):
         """Read the owner's companions in stable GUID order from one snapshot.
@@ -16787,12 +16787,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     available = wallet_balance(database, role_id, local_auction_bid.BID_CREDIT_CURRENCY, initial)
                     return {"available": available}
                 return {"sales": local_auction_bid.sale_history(database, role_id)}
-        engine = self.world.account_store.engine
+        store = self.world.account_store
         if action == "create":
             guild_only = body.get("guild_only", False)
             require(not guild_only or role_selected, "enter_world_first")
             lot = local_auction_bid.create_bid_lot(
-                engine,
+                store,
                 role_id,
                 body["expires_at"],
                 clock,
@@ -16802,10 +16802,10 @@ class GlobalGameServer(ThreadingTCPServer):
             )
             return {"lot_id": lot}
         if action == "read":
-            lot = local_auction_bid.read_bid_lot_for(engine, lot_id, role_id, role_selected=role_selected)
+            lot = local_auction_bid.read_bid_lot_for(store, lot_id, role_id, role_selected=role_selected)
             if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
                 local_auction_bid.close_bid_lot(
-                    engine,
+                    store,
                     lot_id,
                     clock,
                     initial=initial,
@@ -16816,12 +16816,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     publish_delivery=self.publish_bid_delivery,
                     sale_delivery=self.world.settings.economy.delivery.get("auction", "bag"),
                 )
-                lot = local_auction_bid.read_bid_lot_for(engine, lot_id, role_id, role_selected=role_selected)
+                lot = local_auction_bid.read_bid_lot_for(store, lot_id, role_id, role_selected=role_selected)
             return lot
         if action == "bid":
             amount = body["amount"]
             balance = local_auction_bid.place_bid(
-                engine,
+                store,
                 lot_id,
                 role_id,
                 amount,
@@ -16833,7 +16833,7 @@ class GlobalGameServer(ThreadingTCPServer):
             )
             return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
         closed = local_auction_bid.close_bid_lot(
-            engine,
+            store,
             lot_id,
             clock,
             initial=initial,

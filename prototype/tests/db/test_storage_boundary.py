@@ -52,7 +52,7 @@ def test_routes_do_not_execute_sql_or_open_sqlite(package):
                 if any(name.name == "run_ddl" for name in node.names):
                     violations.append((path.name, node.lineno, "run_ddl"))
             if isinstance(node, ast.Attribute) and (
-                node.attr in {"__tablename__", "sqlite_errorcode"} or node.attr.startswith("SQLITE_")
+                node.attr in {"__tablename__", "sqlite_errorcode", "engine"} or node.attr.startswith("SQLITE_")
             ):
                 violations.append((path.name, node.lineno, node.attr))
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):

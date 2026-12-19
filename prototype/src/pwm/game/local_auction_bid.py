@@ -55,7 +55,7 @@ def create_bid_lot(
     transaction samples posting time and reserves the offered item.
 
     Args:
-        database: World engine or standalone SQLite connection outside a transaction.
+        database: Account store, engine or standalone SQLite connection outside a transaction.
         owner_id: Role creating the lot.
         expires_at: Future expiration time in Unix seconds.
         clock: Callable returning Unix seconds after the write transaction begins.
@@ -349,7 +349,7 @@ def place_bid(
     When enabled, the membership age uses that same time sample.
 
     Args:
-        database: World engine or standalone SQLite connection outside a transaction.
+        database: Account store, engine or standalone SQLite connection outside a transaction.
         lot_id: Identifier of the bid lot.
         role_id: Bidder's role in the synthetic profile.
         amount: New total bid.
@@ -466,7 +466,7 @@ def close_bid_lot(
     single unbound item remains deliverable if the catalogue drops its ID.
 
     Args:
-        database: World engine or standalone SQLite connection outside a transaction.
+        database: Account store, engine or standalone SQLite connection outside a transaction.
         lot_id: Identifier of the bid lot.
         clock: Callable returning Unix seconds after the write transaction begins.
         initial: Profile credits for a role without a wallet row.

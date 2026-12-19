@@ -36,6 +36,7 @@ def test_role_projection(tmp_path, stats):
         with closing(world.connect()) as database:
             expected = [dict(row) for row in database.execute(ROLE_COLUMNS + " ORDER BY c.id", ("local",))]
         assert list_roles(world.account_store.engine, "local") == expected
+        assert list_roles(world.account_store, "local") == expected
         assert game.roles("local") == expected
         assert game.role("local", expected[1]["id"]) == expected[1]
         assert game.role("second", expected[0]["id"]) is None

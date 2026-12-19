@@ -1,11 +1,12 @@
 """Manage account-scoped Global roles, saved positions and progression."""
 
 from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, func, insert, literal, select, text, update
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
 from pwm.db.errors import OperationalError
 from pwm.db.query import change_one, create_table, execute, named
+from pwm.db.transaction import transaction
 
 
 class Role(Base):
@@ -70,7 +71,7 @@ _ROLES = (
 def list_roles(engine, account_id):
     """Return all selectable roles for this account in stable creation order."""
     query = _ROLES.where(Character.account_id == account_id).order_by(Character.id)
-    with Session(engine) as session:
+    with transaction(engine) as session:
         return [dict(row) for row in session.execute(query).mappings()]
 
 
@@ -92,7 +93,7 @@ def owned_role(database, account_id, role_id):
 
 def get_role(engine, account_id, role_id):
     """Return a saved role or None if absent or owned by another account."""
-    with Session(engine) as session:
+    with transaction(engine) as session:
         return owned_role(session, account_id, role_id)
 
 

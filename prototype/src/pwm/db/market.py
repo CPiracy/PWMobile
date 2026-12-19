@@ -260,7 +260,7 @@ def sale_transaction(engine, market_id, lot_id):
     """Lock a listing before reading it and share the transaction with both deliveries.
 
     Args:
-        engine: SQLite engine for the current world.
+        engine: Account store or SQLAlchemy engine for this world.
         market_id: Market selected by the buyer.
         lot_id: Database identifier of the requested listing.
 

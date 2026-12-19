@@ -2196,7 +2196,7 @@ class LocalWorldServer(ThreadingHTTPServer):
 
     def transaction(self, *, write=False):
         """Keep all reads and writes of one world action on the same connection."""
-        return transaction(self.account_store.engine, write=write)
+        return transaction(self.account_store, write=write)
 
     def connect(self):
         """Provide a single SQLite connection to the world engine or maintenance tools."""

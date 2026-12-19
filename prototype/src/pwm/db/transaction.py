@@ -1,4 +1,4 @@
-"""Own one SQLAlchemy session and one SQLite transaction per world operation."""
+"""Own one storage transaction per world operation."""
 
 import sqlite3
 from contextlib import contextmanager
@@ -22,11 +22,14 @@ def write_contention(error, *, include_locked=True):
 
 
 def has_transaction(database):
-    """Check whether SQLite has actually opened a transaction on this connection."""
+    """Check whether storage has opened a transaction on this connection."""
     if isinstance(database, Session):
         if not database.is_active or not database.in_transaction():
             return False
-        database = database.connection().connection.driver_connection
+        connection = database.connection()
+        if connection.dialect.name != "sqlite":
+            return connection.in_transaction()
+        database = connection.connection.driver_connection
     return database.in_transaction
 
 
@@ -35,12 +38,16 @@ def transaction(engine, *, write=False):
     """Acquire the SQLite snapshot or write lock before reading game state.
 
     Args:
-        engine: SQLAlchemy engine or the caller-owned connection of a standalone SQLite tool.
+        engine: Account store, SQLAlchemy engine or standalone SQLite connection.
         write: Reserve the single writer before checking game preconditions.
 
     Yields:
         The active session. Escaping exceptions roll back the entire operation.
     """
+    from pwm.db.accounts import Accounts
+
+    if isinstance(engine, Accounts):
+        engine = engine.engine
     begin = "BEGIN IMMEDIATE" if write else "BEGIN"
     if isinstance(engine, sqlite3.Connection):
         engine.execute(begin)
@@ -48,7 +55,8 @@ def transaction(engine, *, write=False):
             yield engine
         return
     with Session(engine) as session, session.begin():
-        session.connection().exec_driver_sql(begin)
+        if engine.dialect.name == "sqlite":
+            session.connection().exec_driver_sql(begin)
         yield session
 
 

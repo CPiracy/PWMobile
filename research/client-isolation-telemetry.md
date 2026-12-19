@@ -1,0 +1,116 @@
+# Изоляция клиента: WPSDK, телеметрия, реклама, уведомления
+
+Статус: исследование. Цель — понять, что наш Morphe-патч уже изолирует, а что
+продолжает «звонить домой» (телеметрия/реклама/уведомления), и как это отключить
+стандартными приёмами Morphe. Связано:
+[world-entry-investigation.md](world-entry-investigation.md),
+[apk-endpoints.md](apk-endpoints.md), [morphe-auth-integration.md](morphe-auth-integration.md).
+
+## Что изолирует наш патч (listener-вариант)
+
+Перехваты (`experiments/morphe/auth-listener/PwmAuthListenerPatch.kt`):
+- `SDKService.doLogin/doLogout/enterUserCenter` → наш Bridge (локальный HTTPS);
+- `SDKService.initSDK` → целиком замена: штатные колбэки `$3/$4` отдаются Bridge,
+  WPSDK получает инертные моки;
+- `PlatformHelper.getCDNUrlList/getCDNIP` → CDN только после логина;
+- `PlatformHelper.isEnableUpdate`, `getDeviceUDID` → лабораторные значения.
+
+То есть изолированы **аутентификация, CDN-адрес, обновление, UDID**. Всё остальное
+SDK/телеметрия работает штатно.
+
+## Что остаётся активным (улики, diag-maskfix.log, pid игры)
+
+- **Firebase:** `FirebaseApp … initializing all Firebase APIs`,
+  `FirebaseCrashlytics 19.4.0`, `FirebaseSessions`, `FA … debug.firebase.analytics.app
+  local.pwrd.pwm` → **Firebase Analytics (FA) активен**.
+- **Facebook SDK:** `UserSettingsManager … AdvertiserIDCollectionEnabled` не задан →
+  сбор рекламного ID/аналитики по умолчанию.
+- **GCloudVoice** (голос/телеметрия Tencent): инициализация движка, config.json.
+- **Adjust / AppsFlyer / Bugly / Crashlytics:** присутствуют в APK и логах
+  (см. также [apk-endpoints.md](apk-endpoints.md): adjust/appsflyer/facebook/firebase/gcloud).
+- **Телеметрия игры:** `RecordEvent` / `wanmeiTrackEvent` (18+ вызовов) → штатный
+  сбор событий через `SDKService.jniCall:RecordEvent` (не перехвачен).
+- **Уведомления/анонсы:** `Notice`/`notification` — издательские анонсы и push;
+  модальное окно анонсов блокирует тапы при 200 (см. world-entry-investigation).
+
+Вывод: **изоляция неполная** — auth/CDN закрыты, но телеметрия (FA/Crashlytics/
+Sessions/Adjust/AppsFlyer/Facebook/Bugly/GCloud/RecordEvent), реклама (ad-id) и
+уведомления продолжают работать и могут слать данные издателям/третьим сторонам.
+
+## Стандартные приёмы Morphe для отключения аналитики
+
+Уже учтено в [apk-repackaging-engines.md](apk-repackaging-engines.md): для Morphe
+есть **Adobo** (правила Firebase Analytics/Performance, метрики WebView) и набор
+**Kondratjev** (отключение компонентов/вызовов аналитики; у Crashlytics флаг сбора,
+покрытие всех каналов отправки на Global требует проверки). Официального
+**универсального** патча «disable Google analytics» в Morphe нет
+([issue #3552](https://github.com/MorpheApp/morphe-patches/issues/3552) закрыт
+not-planned; рекомендуется adobo). Референсы:
+
+**Adobo Universal** ([PATCHES.md](https://github.com/jkennethcarino/adobo/blob/main/PATCHES.md))
+— апп-агностик, применим к нашей игре:
+- **Deactivate Firebase Analytics** — деактивирует FA + удаляет его broadcast
+  receivers и services;
+- **Deactivate Firebase Performance Monitoring**;
+- **Disable metrics collection in WebView** / **Disable Google Safe Browsing in WebView**;
+- **Block ads, trackers, and analytics** — hosts-файл (опции: hosts, redirect IP, wildcard);
+- **Disable mobile ads** — AdMob/AppLovin/BIGO и др.;
+- **Spoof Advertising ID** — нулевой ad-id;
+- **Spoof Firebase certificate hash** — сохраняет push/remote-config после репака
+  (важно: мы меняем пакет на `local.pwrd.pwm`, иначе Firebase Installations/push
+  ломаются);
+- **Remove internet permission** (для офлайн-способных приложений).
+
+**Morphe «Disable trackers» / universal DisableAnalytics (dh6k)** — manifest opt-out
++ отключение объявленных компонентов + runtime-setters:
+
+1. **Manifest opt-out (resource patch)** — «Disable trackers» (Reddit) и
+   универсальный `DisableAnalyticsPatch` (dh6k/morphe-patches). Мета-данные
+   `<application>`:
+   - `firebase_analytics_collection_deactivated=true`,
+     `firebase_analytics_collection_enabled=false`,
+     `firebase_crashlytics_collection_enabled=false`,
+     `firebase_sessions_enabled=false`,
+     `firebase_data_collection_default_enabled=false`,
+     `google_analytics_adid_collection_enabled=false`,
+     `google_analytics_ssaid_collection_enabled=false`,
+     `google_analytics_default_allow_analytics_storage/ad_storage/ad_user_data/ad_personalization_signals=false`,
+     `firebase_performance_collection_enabled=false` (+`_deactivated=true`),
+     `io.sentry.enabled=false`, `io.appmetrica.analytics.auto_tracking_enabled=false`.
+   Отключает сбор Firebase/Google Analytics **без байткод-правок**.
+2. **Отключение объявленных компонентов** (universal `isAnalyticsComponent`):
+   `com.adjust.*`, `com.appsflyer.*`, `com.facebook.*`, `com.moengage.*`,
+   `com.comscore.*`, `com.amplitude.*`, `com.mixpanel.*`,
+   `com.google.android.gms.analytics.*`, `com.google.android.gms.tagmanager.*`,
+   `io.sentry.*`, `com.my.tracker.*` — disabled в манифесте.
+3. **Runtime-setters (bytecode)**: `FirebaseCrashlytics.setCrashlyticsCollectionEnabled(false)`,
+   `FirebasePerformance.setPerformanceCollectionEnabled(false)`,
+   `MyTracker init → return-void`; AppsFlyer `stop(true, ctx)` вместо init.
+4. **Strip App Measurement** (Salaat First/DeviceInfo): удалить сервисы/ресиверы
+   `com.google.android.gms.measurement.*` / `AppMeasurement*`, убрать permission
+   `ACCESS_ADSERVICES_AD_ID`/`ATTRIBUTION` и `uses-library android.ext.adservices`.
+5. **Facebook ad-id:** мета `com.facebook.sdk.AdvertiserIDCollectionEnabled=false`
+   (+ `AutoLogAppEventsEnabled=false`).
+
+## Применимость к нашему APK и план
+
+- Наш APK содержит Firebase (FA/Crashlytics/Sessions), Facebook, Adjust, AppsFlyer,
+  Bugly, GCloud → приёмы 1–5 применимы.
+- **Шаг 1 (дёшево, безопасно):** resource-патч manifest opt-out (приём 1) +
+  Facebook ad-id (приём 5) + отключение объявленных analytics-компонентов (приём 2).
+  Добавить в наш Morphe identity как отдельный patch (не смешивать с auth).
+- **Шаг 2:** при необходимости runtime-setters/strip App Measurement (приёмы 3–4)
+  и перехват `RecordEvent`/`wanmeiTrack` (игровая телеметрия) на наш логгер/no-op.
+- **Уведомления:** решить, глушить ли FCM/push и издательские анонсы (notice 404
+  уже используется в прогонах); для лаборатории — отключить авто-инициализацию
+  messaging, оставив локальные окна.
+- **Проверка:** после патча — logcat (нет FA/Crashlytics/Adjust init) + сетевой
+  мониторинг (нет обращений к adjust/appsflyer/facebook/firebase/gcloud).
+
+## Внешность персонажа — засчитано как инициализация стенда
+
+Голова/тело/движение после входа — не дефект клиента, а инициализация стенда:
+`serve.py seed_roles` создаёт роли с пустой внешностью `()`. Known-class:
+[bug-evidence.md:10-11](bug-evidence.md), фикс `d40064cf` (нормализация модели/
+внешности). Принято как ограничение инициализации; для полного вида сид должен
+передавать нормализованную внешность. Клиентский дефект не засчитывается.

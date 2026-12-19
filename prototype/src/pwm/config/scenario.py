@@ -100,6 +100,7 @@ class SceneProfile(Model):
     practice_maze: bool | None = None
     phoenix_readiness: bool | None = None
     phoenix_admission_roles: list[int] | None = None
+    party_instance_size: int | NullMarker | None = None
     phoenix_min_level: int | None = None
     maze_phase_checkpoint: Point | NullMarker | None = None
     party_ground_loot: bool | None = None

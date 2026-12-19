@@ -152,6 +152,7 @@ class PhoenixDeadlineTest(unittest.TestCase):
 
     @staticmethod
     def timed_room():
+        """Build one shared target with an absolute completion deadline."""
         target = 9210
         copy = Scene(
             DESTINATION,
@@ -171,6 +172,7 @@ class PhoenixDeadlineTest(unittest.TestCase):
         return copy, combat
 
     def test_restore_personal_points_after_restart_and_membership_change(self):
+        """Reopen the same database with an active, expired, then removed room."""
         roster = (1, 2, 3)
         source = Scene(SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=roster)
         room, combat = self.timed_room()
@@ -205,6 +207,7 @@ class PhoenixDeadlineTest(unittest.TestCase):
                 local_party.join(db, 2, party)
 
         def reconnect(index, scene, point):
+            """Check the destination on a fresh connection."""
             account, role = entries[index]
             with self.connect(game, self.ticket(web, accounts[account])[1]) as client:
                 self.take(client, 10003)

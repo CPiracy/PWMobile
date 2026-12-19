@@ -208,6 +208,7 @@ _REFERENCES = {
     "known_skills",
     "npcs",
     "phoenix_admission_roles",
+    "party_instance_size",
     "prerequisite_any_of",
     "requires_any",
     "requires_defeated",

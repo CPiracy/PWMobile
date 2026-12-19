@@ -2,10 +2,12 @@
 
 import unittest
 from contextlib import ExitStack, closing
+from dataclasses import replace
 from functools import partial
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
+import test_phoenix_deadline
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
@@ -57,6 +59,56 @@ class TcpInstanceSignalTest(unittest.TestCase):
         self.assertEqual((fields[1], fields[2]), (scene.class_id, scene.instance))
         client.send(10276, integer(1, 1))
         self.replies(client)
+
+    def test_two_live_parties_complete_independent_instances(self):
+        """Hold six live participants on one map while each group finishes separately."""
+        accounts = {f"user{i}": f"local-two-team-instance-fixture-{i}" for i in range(6)}
+        source = Scene(
+            SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=tuple(range(1, 7)), party_instance_size=3
+        )
+        room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        with (
+            self.serve(
+                source,
+                extra_scenes=(room,),
+                combat=combat,
+                accounts=accounts,
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            ) as (web, game),
+            ExitStack() as stack,
+        ):
+            web.clock = lambda: 1000
+            clients = {}
+            for role, key in enumerate(accounts.values(), 1):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                clients[role] = client
+                self.take(client, 10003)
+                self.assertEqual(self.create(client, f"Member{role}"), role)
+                self.read_scene(client, role, class_id=SOURCE)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+            for leader in (1, 4):
+                with web.transaction(write=True) as db:
+                    party = local_party.create(db, leader)
+                    for role in (leader + 1, leader + 2):
+                        local_party.join(db, role, party)
+                for index, command in enumerate((OPEN, ANSWER, ANSWER)):
+                    client = clients[leader + index]
+                    client.send(command, OPEN_PAYLOAD)
+                    if index < 2:
+                        self.assertIn(11354, dict(self.replies(client)))
+                for role in range(leader, leader + 3):
+                    self.assign(clients[role], room if leader == 1 else replace(room, instance=38))
+
+            for leader in (1, 4):
+                self.assertEqual(game.group_copy_result(f"user{leader - 1}", leader)["status"], "active")
+                clients[leader].send(12890, integer(1, 9212) + integer(2, 9210))
+                for role in range(leader, leader + 3):
+                    self.assertEqual(self.wait_fields(clients[role], 11977)[1], 1)
+                if leader == 1:
+                    for role in (4, 5, 6):
+                        self.assertNotIn(11977, dict(self.replies(clients[role])))
 
     def test_native_copy_voice_stops_at_the_deadline(self):
         self.check_instance_voice(victory=False)
@@ -145,14 +197,14 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 self.assertEqual(result, status, reply)
                 return reply
 
-            def admit():
+            def admit(expected):
                 """Complete the authored native ready check and acknowledge every arrival."""
                 for role, opcode in zip(roster, (OPEN, ANSWER, ANSWER), strict=True):
                     clients[role].send(opcode, OPEN_PAYLOAD)
                     if role != roster[-1]:
                         self.assertIn(11354, dict(self.replies(clients[role])))
                 for client in clients.values():
-                    self.assign(client, copy)
+                    self.assign(client, expected)
 
             def enter(role, key):
                 """Create the TCP role and select it for HTTP without entering the copy."""
@@ -178,7 +230,7 @@ class TcpInstanceSignalTest(unittest.TestCase):
                     local_party.join(database, role, party)
 
             self.assertEqual(signal(1, status=409), INACTIVE)
-            admit()
+            admit(copy)
             for role in roster:
                 self.assertEqual(signal(role), MUTED)
             self.assertEqual(signal(1, body={"enabled": True}), ENABLED)
@@ -192,8 +244,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 enter(visitor, accounts["visitor"])
                 with closing(web.connect()) as database, database:
                     local_party.join(database, visitor, party)
-                self.assertTrue(game.transfer_role("visitor", visitor, copy.class_id))
-                self.assign(clients[visitor], copy)
+                self.assertFalse(game.transfer_role("visitor", visitor, copy.class_id))
+                self.assertEqual(game.role("visitor", visitor)["scene_class"], SOURCE)
                 self.assertEqual(signal(1, path=PARTY_SIGNAL, body={"enabled": True}), ENABLED)
                 self.assertEqual(signal(visitor, path=PARTY_SIGNAL, body={"receive_only": True}), ENABLED)
                 self.assertEqual(signal(1, path=PARTY_SIGNAL, body=SAMPLE, status=201), {"status": "sent"})
@@ -210,7 +262,7 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 self.assign(client, source)
             self.assertEqual(signal(1, status=409), INACTIVE)
             now += WINDOW_SECONDS + RETRY_BUFFER_SECONDS
-            admit()
+            admit(replace(copy, instance=38))
             for role in (1, 2):
                 self.assertEqual(signal(role), MUTED)
             self.assertEqual(signal(1, body=SAMPLE, status=409), {"error": "group_signal_disabled"})

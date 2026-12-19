@@ -98,7 +98,7 @@ def _solo_candidates(database, peers, role_id, queue, bounds, now):
         ):
             roster.append(role)
             accounts.add(candidate.account_id)
-            if len(roster) + 1 == (len(required) or MIN_MEMBERS):
+            if len(roster) + 1 == (player.scene.party_instance_size or len(required) or MIN_MEMBERS):
                 return roster
     return []
 
@@ -184,10 +184,11 @@ class Admission:
 class Readiness:
     """Own transient ready checks and the optional authored copy admission."""
 
-    def __init__(self, admission_roles=()):
+    def __init__(self, admission_roles=(), party_size=None):
         """Start with no window and the optional fixed admission roster."""
         self.attempts = {}
         self.admission_roles = frozenset(admission_roles)
+        self.party_size = party_size or len(self.admission_roles)
 
     def handle(self, server, handler, message, payload, *, decoded=None):
         """Open an authored check or process one answer from its active connection.
@@ -242,6 +243,10 @@ class Readiness:
                         attempt.publish(server)
                 return
 
+    def accepts(self, roles):
+        """Check the complete team against the configured pool and party size."""
+        return len(roles) == self.party_size and self.admission_roles.issuperset(roles)
+
     def _open_check(self, server, handler, now, peers):
         """Start a single ready check for the current eligible party.
 
@@ -260,7 +265,7 @@ class Readiness:
         if state is None:
             return
         party, signature, roster = state
-        if self.admission_roles and roster.keys() != self.admission_roles:
+        if self.admission_roles and not self.accepts(roster):
             return
         if roster[leader][0] is not handler or any(
             party == existing or roster.keys() & attempt.peers.keys() for existing, attempt in self.attempts.items()
@@ -308,6 +313,7 @@ class Readiness:
                 record("game_phoenix_admission_unavailable", party_id=party, reason=type(error).__name__)
                 return
 
+            destination = server.visit_room(roles[0]["scene_instance"])
             record("game_phoenix_party_admitted", party_id=party, instance=destination.instance)
             for peer, role in zip(handlers, roles, strict=True):
                 try:

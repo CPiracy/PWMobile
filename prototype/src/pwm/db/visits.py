@@ -1,11 +1,86 @@
 """Keep a personal return point independently of the current role position."""
 
-from sqlalchemy import REAL, ForeignKey, Text, delete, insert, select
+from sqlalchemy import REAL, CheckConstraint, ForeignKey, Text, delete, func, insert, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import execute, named
+from pwm.db.combat import PrivateTarget, SharedSpawn
+from pwm.db.copy_rewards import CopyReward
+from pwm.db.errors import IntegrityError
+from pwm.db.ground_items import Drop
+from pwm.db.query import execute, named, table_exists, upsert
 from pwm.db.roles import Role
+
+
+class InstanceCounter(Base):
+    """High-water mark shared across all generated rooms in the world database."""
+
+    __tablename__ = "global_instance_counter"
+
+    id: Mapped[int] = mapped_column(CheckConstraint("id = 1"), primary_key=True)
+    last_id: Mapped[int] = mapped_column(CheckConstraint("last_id BETWEEN 0 AND 2147483647"))
+
+
+def initialize_counter(database, template):
+    """Reserve the configured lower bound and existing persisted room numbers on upgrade."""
+    used = select(func.max(Visit.instance)).where(Visit.destination == template.class_id)
+    high = max(0, template.instance - 1, execute(database, used).fetchone()[0] or 0)
+    high = max(high, execute(database, select(func.max(RoomOwner.instance))).fetchone()[0] or 0)
+    for model in (Role, PrivateTarget, SharedSpawn, CopyReward, Drop):
+        if table_exists(database, model):
+            query = select(func.max(model.scene_instance)).where(model.scene_class == template.class_id)
+            high = max(high, execute(database, query).fetchone()[0] or 0)
+    statement = upsert(database, InstanceCounter).values(id=1, last_id=high)
+    execute(
+        database,
+        statement.on_conflict_do_update(
+            index_elements=["id"], set_={"last_id": high}, where=InstanceCounter.last_id < high
+        ),
+    )
+
+
+def allocate(database):
+    """Issue a positive int32 within the admission transaction without wrapping."""
+    counter = InstanceCounter.__table__
+    statement = update(counter).where(counter.c.id == 1, counter.c.last_id < 2147483647)
+    result = execute(database, statement.values(last_id=counter.c.last_id + 1).returning(counter.c.last_id))
+    row = result.fetchone()
+    if row is None:
+        raise IntegrityError("No available group instance ID")
+    return row[0]
+
+
+class RoomOwner(Base):
+    """Bind the issued number to its team independently of personal return records."""
+
+    __tablename__ = "global_group_rooms"
+
+    instance: Mapped[int] = mapped_column(CheckConstraint("instance BETWEEN 1 AND 2147483647"), primary_key=True)
+    party_id: Mapped[int]
+    destination: Mapped[int]
+    deadline: Mapped[int | None]
+
+
+def open_room(database, party_id, destination):
+    """Reserve the new room in the same transaction as the group transfer."""
+    number = allocate(database)
+    execute(
+        database,
+        insert(RoomOwner).values(
+            instance=number, party_id=party_id, destination=destination.class_id, deadline=destination.copy_deadline
+        ),
+    )
+    return number
+
+
+def owner(database, visit):
+    """Reject stale personal references even if the map and room numbers match."""
+    query = select(RoomOwner.__table__).where(
+        RoomOwner.instance == visit["instance"],
+        RoomOwner.party_id == visit["party_id"],
+        RoomOwner.destination == visit["destination"],
+    )
+    return named(database, query).fetchone()
 
 
 class Visit(Base):
@@ -59,4 +134,9 @@ def return_point(visit, source):
 
 def finish(database, character_id):
     """Forget the origin only when the return is persisted."""
-    execute(database, delete(Visit).where(Visit.character_id == character_id))
+    removed = execute(
+        database, delete(Visit.__table__).where(Visit.character_id == character_id).returning(Visit.instance)
+    ).fetchone()
+    if removed is not None:
+        occupied = select(Visit.character_id).where(Visit.instance == removed[0]).exists()
+        execute(database, delete(RoomOwner.__table__).where(RoomOwner.instance == removed[0], ~occupied))

@@ -72,6 +72,27 @@ height of the intended surface at the selected X and Z. On a single surface
 the height hint must be within one grid step. A rounded map label can fall
 outside this range.
 
+## Isolate temporary group rooms
+
+On the source scene, set `phoenix_readiness = true` and list the allowed
+characters in `phoenix_admission_roles`. By default they enter as one team.
+With six allowed characters, set `party_instance_size = 3` to admit two
+independent teams of three. Each team must match the configured size and
+every member must be on the list. Readiness without a list does not open a room.
+
+The destination's configured `instance` is a lower bound for new numbers.
+The world database retains the highest issued number. Each new admission
+uses the next positive signed 32-bit number. A restart or reconnect keeps the
+same number. At 2147483647 further allocations fail. Use a persistent database
+to keep this guarantee across restarts. Fixed public maps retain their own IDs.
+
+Each member keeps a separate world location until return. A removed room,
+expired deadline, completed run or lost membership sends the character back
+on selection. If the original map or surface is unavailable, selection fails
+without overwriting the saved position. Restore the original profile before
+retrying. Older saves without a recorded visit cannot recover an unknown
+origin. Finish old runs before enabling group admission on an existing world.
+
 ## Reopen a local lesson world
 
 The Android lesson reads the scene tables from `world.toml` in the lesson

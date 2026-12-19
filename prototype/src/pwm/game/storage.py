@@ -48,6 +48,7 @@ from pwm.game import (
     global_card_formation,
     global_constellation,
     global_fate_presets,
+    global_phoenix,
     global_pneuma,
     global_practice,
     global_practice_battle,
@@ -104,11 +105,12 @@ def _restore_roles(server, database):
         if server.homestead_map:
             ensure_tables(database, homestead.Settlement)
     ensure_tables(database, roles.Stats)
-    server.has_group_visits = bool(server.phoenix_readiness and server.phoenix_readiness.admission_roles)
+    server.group_admission = bool(server.phoenix_readiness and server.phoenix_readiness.admission_roles)
+    server.has_group_visits = server.group_admission or table_exists(database, visits.Visit)
     if server.has_group_visits:
-        ensure_tables(database, visits.Visit)
-    else:
-        server.has_group_visits = table_exists(database, visits.Visit)
+        ensure_tables(database, visits.Visit, visits.InstanceCounter, visits.RoomOwner)
+    if server.group_admission:
+        visits.initialize_counter(database, server.scenes[global_phoenix.DESTINATION])
     for profession, sex in server.starting_stats:
         server.initialize_missing_stats(database, profession, sex)
 

@@ -27,7 +27,7 @@ final class CdnRelayTest {
         }
     }
 
-    private static void expect(String address, String method, String range, int code,
+    static void expect(String address, String method, String range, int code,
                                String body, String interval) throws Exception {
         var request = (HttpURLConnection) new URL(address).openConnection(Proxy.NO_PROXY);
         request.setRequestMethod(method);

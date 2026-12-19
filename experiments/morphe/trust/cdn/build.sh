@@ -7,7 +7,8 @@ mkdir -- "$1"
 cd "$1"
 mkdir classes
 javac --release 17 -encoding UTF-8 -cp "$api" -d classes "$src/../PeerTrust.java" "$src/../ServerTrust.java" "$src/CdnTrustActivity.java" \
-    "$src/CdnRelay.java" "$src/CdnRelayTest.java"
+    "$src/CdnRelay.java" "$src/CdnRelayTest.java" \
+    "$src/CdnStartup.java" "$src/CdnStartupTest.java"
 jar cf check.jar -C classes .
 "$tools/d8" --lib "$api" --min-api 35 check.jar
 "$tools/aapt2" compile --dir "$src/res" -o resources.zip

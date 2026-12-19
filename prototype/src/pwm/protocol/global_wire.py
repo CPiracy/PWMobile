@@ -106,6 +106,30 @@ def xor_with_mask(body, mask):
     return bytes(byte ^ mask[index % len(mask)] for index, byte in enumerate(body))
 
 
+def is_crypto_packet(message):
+    """Mirror the client's NetworkLogic.IsCryptoPacket XOR exceptions.
+
+    The Global 1.799.0 client (libil2cpp RVA 0x4DC9E3C) exchanges heartbeat,
+    handshake and role-management opcodes without XOR in both directions and
+    masks every other opcode. The 1007/1008 window reproduces the client's
+    carry-based range check (`(id - 1009) + 3`, branch on carry and not zero)
+    exactly, so the classification matches the APK for every 16-bit opcode.
+
+    Args:
+        message: Wire opcode from the frame header.
+
+    Returns:
+        True when the frame body must be XOR-masked.
+    """
+    mid = message & 0xFFFF
+    if mid <= 1005:
+        return not (1000 <= mid <= 1005 or mid in (1, 2))
+    if mid in (10001, 10002, 10003):
+        return False
+    total = ((mid - 1009) & 0xFFFFFFFF) + 3
+    return not (total > 0xFFFFFFFF and total & 0xFFFFFFFF != 0)
+
+
 def transform(body, nonce):
     return xor_with_mask(body, str(nonce).encode("ascii"))
 

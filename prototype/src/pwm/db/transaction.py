@@ -32,6 +32,17 @@ def has_transaction(database):
     return database.in_transaction
 
 
+def ensure_write_transaction(session):
+    """Start SQLite writes before a savepoint or schema change can commit independently.
+
+    Args:
+        session: SQLAlchemy session whose owner will commit or roll back.
+    """
+    connection = session.connection()
+    if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
 @contextmanager
 def transaction(engine, *, write=False):
     """Acquire the SQLite snapshot or write lock before reading game state.
@@ -54,7 +65,9 @@ def transaction(engine, *, write=False):
             yield engine
         return
     with Session(engine) as session, session.begin():
-        if engine.dialect.name == "sqlite":
+        if write:
+            ensure_write_transaction(session)
+        elif engine.dialect.name == "sqlite":
             session.connection().exec_driver_sql(begin)
         yield session
 
@@ -70,10 +83,13 @@ def savepoint(database):
         A callback that discards just the work since the savepoint.
     """
     if isinstance(database, Session):
+        ensure_write_transaction(database)
         with database.begin_nested() as nested:
             yield nested.rollback
         return
 
+    if not database.in_transaction and database.isolation_level is not None:
+        database.execute("BEGIN IMMEDIATE")
     database.execute("SAVEPOINT world_operation")
     try:
         yield lambda: database.execute("ROLLBACK TO world_operation")

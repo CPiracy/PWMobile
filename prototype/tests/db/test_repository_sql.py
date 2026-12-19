@@ -11,7 +11,7 @@ def test_repositories_leave_sql_to_schema_migrations():
     """Catch SQL literals in feature repositories, excluding documentation."""
     statement = re.compile(
         r"^\s*(?:(?:ALTER|CREATE|DROP)\s+(?:TEMP\s+)?(?:TABLE|INDEX|TRIGGER)\b"
-        r"|SELECT\s|INSERT\s+INTO\b|DELETE\s+FROM\b|UPDATE\s+\w+\s+SET\b)",
+        r"|OR\s+(?:REPLACE|IGNORE)\b|SELECT\s|INSERT\s+INTO\b|DELETE\s+FROM\b|UPDATE\s+\w+\s+SET\b)",
         re.IGNORECASE,
     )
     violations = []

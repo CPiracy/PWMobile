@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from pwm.db.errors import IntegrityError
 from pwm.db.query import create_table, execute, run_ddl
-from pwm.db.transaction import has_transaction, transaction
+from pwm.db.transaction import ensure_write_transaction, has_transaction, transaction
 
 
 def ensure_tables(database, *models):
@@ -50,9 +50,7 @@ def migration(database):
     first schema statement. The session owner remains responsible for commit.
     """
     if isinstance(database, Session):
-        database.connection()
-        if not has_transaction(database):
-            run_ddl(database, "BEGIN IMMEDIATE")
+        ensure_write_transaction(database)
     elif not has_transaction(database):
         with transaction(database, write=True):
             yield

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pwm.db.accounts import Base
 from pwm.db.query import change_one, create_table, drop_table, execute, rename_table, run_ddl, table_sql, upsert
 from pwm.db.roles import Role
+from pwm.db.transaction import savepoint
 
 
 class Placement(Base):
@@ -157,9 +158,33 @@ def occupant(database, role_id, array, slot):
 
 
 def equip(database, role_id, array, guid, slot):
-    """Move a checked card and replace a stale occupant in one statement."""
-    row = insert(Placement.__table__).prefix_with("OR REPLACE")
-    return execute(database, row.values(character_id=role_id, array_idx=array, card_guid=guid, slot=slot)).rowcount == 1
+    """Move a checked card, restoring the old occupant if the move is refused.
+
+    A card and its destination slot have separate unique keys. Clearing a
+    stale slot and moving the card must succeed together.
+
+    Args:
+        database: Current write session or offline SQLite connection.
+        role_id: Owner of the formation.
+        array: Formation number.
+        guid: Card being moved.
+        slot: Validated destination slot.
+
+    Returns:
+        Whether the destination was saved.
+    """
+    target = Placement.__table__
+    stale = delete(target).where(
+        target.c.character_id == role_id, target.c.array_idx == array, target.c.slot == slot, target.c.card_guid != guid
+    )
+    row = upsert(database, target).values(character_id=role_id, array_idx=array, card_guid=guid, slot=slot)
+    move = row.on_conflict_do_update(index_elements=list(target.primary_key), set_={"slot": slot})
+    with savepoint(database) as rollback:
+        execute(database, stale)
+        if execute(database, move).rowcount != 1:
+            rollback()
+            return False
+    return True
 
 
 def remove(database, role_id, array, guid, slot):

@@ -1,10 +1,12 @@
 """Exercise old formation layouts and ordinary ORM operations together."""
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 from sqlalchemy.orm import Session
 
+from pwm.db import cards as storage
 from pwm.db.accounts import Accounts
 from pwm.db.transaction import transaction
 from pwm.game import global_card_formation as cards
@@ -119,3 +121,44 @@ def test_failed_legacy_copy_preserves_original_card_layout(tmp_path):
         connection.exec_driver_sql("UPDATE global_card_formation_slot SET slot = 4")
         cards.initialize(db)
         assert connection.exec_driver_sql("SELECT * FROM global_card_formation_slot").one() == (12, 0, 401, 4)
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_move_card_over_stale_occupant_is_atomic(tmp_path, offline):
+    """Leave both slots unchanged when the replacement write is ignored."""
+    engine = Accounts(tmp_path / "slots.db").engine
+    with transaction(engine, write=True) as db:
+        connection = db.connection()
+        connection.exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO global_roles VALUES (1)")
+        storage.initialize(db)
+        target = connection.connection.driver_connection if offline else db
+        assert storage.equip(target, 1, 0, 10, 0)
+        assert storage.equip(target, 1, 0, 20, 1)
+        assert storage.equip(target, 1, 1, 20, 1)
+        connection.exec_driver_sql(
+            "CREATE TRIGGER skip_move BEFORE INSERT ON global_card_formation_slot BEGIN SELECT RAISE(IGNORE); END"
+        )
+        assert not storage.equip(target, 1, 0, 10, 1)
+        assert storage.occupant(target, 1, 0, 0) == 10
+        assert storage.occupant(target, 1, 0, 1) == 20
+        connection.exec_driver_sql("DROP TRIGGER skip_move")
+        assert storage.equip(target, 1, 0, 10, 1)
+        assert storage.occupant(target, 1, 0, 0) is None
+        assert storage.occupant(target, 1, 0, 1) == 10
+        assert storage.occupant(target, 1, 1, 1) == 20
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_first_card_write_obeys_outer_session_rollback(tmp_path, offline):
+    """Do not let a nested write commit before its owning session."""
+    engine = Accounts(tmp_path / "rollback.db").engine
+    with transaction(engine, write=True) as db:
+        db.connection().exec_driver_sql("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        db.connection().exec_driver_sql("INSERT INTO global_roles VALUES (1)")
+        storage.initialize(db)
+    with closing(sqlite3.connect(tmp_path / "rollback.db")) if offline else Session(engine) as db:
+        assert storage.equip(db, 1, 0, 10, 0)
+        db.rollback()
+    with Session(engine) as db:
+        assert storage.occupant(db, 1, 0, 0) is None

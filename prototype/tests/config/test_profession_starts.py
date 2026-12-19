@@ -1,0 +1,91 @@
+"""Check mounted profession data through the normal world loader."""
+
+import struct
+
+import pytest
+
+from pwm.config.documents import ConfigFiles
+from pwm.config.scenario import resolve_scenario
+from pwm.config.world import game_options, parse_options
+
+HEADER = "Id\tDefaultSceneClassId\tDefaultScenePosX\tDefaultScenePosY\tDefaultScenePosZ\tDataId0\tDataId1\n"
+ROWS = "0\t17\t0.25\t2.1\t0.25\t0\t31\n4\t18\t0.75\t4\t0.25\t41\t42\n"
+
+
+@pytest.fixture
+def world(tmp_path):
+    """Prepare a two-city world with independent localization files."""
+    for language in ("en", "fr"):
+        directory = tmp_path / "UpdateResPackage" / "ResData" / language / "Table"
+        directory.mkdir(parents=True)
+        (directory / "ProfessionConfig_Com_JD.txt").write_text(HEADER + ROWS)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    (tmp_path / "map.poles").write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10, 2, 1) + floor * 2)
+    (tmp_path / "test.bin").write_bytes(b"synthetic")
+    path = tmp_path / "world.toml"
+    path.write_text("""
+[scenario.inputs]
+profession_cdn_root = "."
+send_mask_file = "test.bin"
+[scenario.profiles.scene]
+class_id = 17
+spawn = "cdn"
+ground_poles = "map.poles"
+intro_cutscene = 301
+[[scenario.profiles.extra_scene]]
+class_id = 18
+spawn = "cdn-surface"
+ground_poles = "map.poles"
+intro_cutscene = 302
+""")
+    _, args = parse_options(
+        [],
+        database=":memory:",
+        api_port=0,
+        game_port=0,
+        allow_registration=False,
+        require_game=True,
+        scenario=resolve_scenario(ConfigFiles.load([path])),
+    )
+    return args
+
+
+def test_reload_profession_table(world):
+    """Use updated starts and models on a second launch with unchanged TOML."""
+    scene, options = game_options(world)
+    (other,) = options["extra_scenes"]
+    assert tuple(scene.spawn) == (0.25, 2.5, 0.25)
+    assert scene.start_professions == (0,)
+    assert scene.player_data_ids == {"0:0": 0, "0:1": 31}
+    assert tuple(other.spawn) == (0.75, 2.5, 0.25)
+    assert other.intro_cutscene == 302
+    for table in world.game_profession_cdn_root.rglob("*.txt"):
+        table.write_text(HEADER + ROWS.replace("0.25\t2.1", "0.75\t2.1").replace("31", "77"))
+    updated, _ = game_options(world)
+    assert updated.spawn[0] == 0.75
+    assert updated.player_data_ids["0:1"] == 77
+    assert scene.player_data_ids["0:1"] == 31
+
+
+@pytest.mark.parametrize("change", ["different", "missing", "duplicate", "unmapped", "invalid", "manual", "height"])
+def test_invalid_profession_world(world, change):
+    """Reject ambiguous starts before opening a listener."""
+    tables = sorted(world.game_profession_cdn_root.rglob("*.txt"))
+    if change == "different":
+        tables[0].write_text(HEADER + ROWS.replace("31", "88"))
+    elif change == "manual":
+        world.game_scene["start_professions"] = [5]
+    elif change == "height":
+        world.game_extra_scene[0]["spawn"] = "cdn"
+    else:
+        for path in tables:
+            if change == "missing":
+                path.unlink()
+            elif change == "duplicate":
+                path.write_text(HEADER + ROWS + ROWS)
+            elif change == "invalid":
+                path.write_text(HEADER + ROWS.replace("2.1", "nan"))
+            else:
+                path.write_text(HEADER + ROWS.replace("18", "19"))
+    with pytest.raises(ValueError):
+        game_options(world)

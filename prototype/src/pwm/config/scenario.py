@@ -79,7 +79,7 @@ class SceneProfile(Model):
     """Authored settings for one scene, with an external path for terrain."""
 
     class_id: Id
-    spawn: Point
+    spawn: Point | Literal["cdn", "cdn-surface"]
     start_professions: list[Id] | None = None
     intro_cutscene: Id | NullMarker | None = None
     instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
@@ -142,6 +142,7 @@ class Inputs(Model):
     tls_key: Name | None = None
     schemas: Name | None = None
     send_mask_file: Name | None = None
+    profession_cdn_root: Name | None = None
     bag_data: Name | None = None
     mount_skins: Name | None = None
     knapsack_catalog: Name | None = None

@@ -54,6 +54,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
         type=Path,
         help="check incoming gameplay commands against a local Global 17990 schema directory",
     )
+    parser.add_argument("--game-profession-cdn-root", type=Path, help="mounted resource root for profession starts")
     parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
     parser.add_argument(
         "--game-extra-scene", type=Path, action="append", help="additional scene profile for the game listener"
@@ -500,8 +501,12 @@ def game_options(args):
             raise ValueError("--game-mail requires a JSON list")
     market = load_object(args.game_market, "--game-market", encoding="utf-8")
     auction = load_object(args.game_auction, "--game-auction", encoding="utf-8-sig")
-    scene = scenario_scene(args.game_scene)
-    extra_scenes = [scenario_scene(path) for path in (args.game_extra_scene or ())]
+    profiles = [args.game_scene, *(args.game_extra_scene or ())]
+    if args.game_profession_cdn_root is not None:
+        from pwm.config.profession_starts import profession_scenes
+
+        profiles = profession_scenes(args.game_profession_cdn_root, profiles)
+    scene, *extra_scenes = map(scenario_scene, profiles)
     depot = None
     if args.game_depot_slots is not None:
         from pwm.game.global_depot import depot_from_tables

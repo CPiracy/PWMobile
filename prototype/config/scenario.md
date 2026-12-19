@@ -150,7 +150,7 @@ To replace an existing scalar with an explicit null in the editor, assign
 the scalar later. Python `None` means the field is absent. Use a new document
 for structural edits such as replacing a section and its comments with null.
 
-The following mapping covers all 87 original options. Replace hyphens
+The following mapping covers all 88 options. Replace hyphens
 with underscores and remove the initial `game_` within `scenario`.
 For example, `--game-world-chat-cooldown 0` becomes
 `world_chat_cooldown = 0` under `[scenario]`. Use `true` for a switch.
@@ -161,7 +161,7 @@ A repeated `--game-extra-scene` replaces the complete array.
 | --- | ---: | --- |
 | `server` | 4 | `--state` becomes `database`, `--port` becomes `api_port`, plus `game_port` and `allow_registration`. The management CLI also supports `cdn_root` and `cdn_port`. |
 | `scenario` | 30 | Boolean flags, numbers and feature thresholds. Keep test credits and lab switches out of routine launches. |
-| `scenario.inputs` | 8 | Paths only for `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
+| `scenario.inputs` | 9 | Paths only for `profession_cdn_root`, `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
 | `scenario.profiles` | 45 | A path to an existing JSON file or the authored data as a table or array. |
 
 See the [option inventory](../../research/toml-registry.md) and
@@ -197,3 +197,24 @@ extra_scene = [
 
 To return to the previous launch, use the original flags with the
 original profiles. The converter leaves the inputs in place.
+
+## Read character starts from mounted resources
+
+Set `scenario.inputs.profession_cdn_root` to the local directory containing
+`UpdateResPackage`. Relative paths use the directory of the defining TOML
+file. In each inline starting scene, keep the map key, terrain path and
+intro cutscene. Set `spawn = "cdn"` and omit `start_professions`,
+`player_data_ids` and `derive_spawn_height`. Other maps may still use
+ordinary numeric spawns.
+
+At startup the server reads every available
+`UpdateResPackage/ResData/*/Table/ProfessionConfig_Com_JD.txt` and compares
+profession IDs, map assignments, coordinates and both model IDs across
+localizations. Each starting map needs one unambiguous start. Changes take
+effect on restart. A saved position takes precedence on return.
+
+Use `spawn = "cdn-surface"` only for a reviewed map where the table height
+is unreliable. This requires exactly one base surface at the supplied X/Z
+and preserves the normal checks for conditional terrain. City of the Lost
+needed this mode during the four-city check. Other maps use the table
+height as a hint with the normal one-cell tolerance.

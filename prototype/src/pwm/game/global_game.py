@@ -1678,7 +1678,7 @@ class Scene:
         object.__setattr__(self, "scene_activation", tuple(self.scene_activation))
         if (
             not isinstance(self.start_professions, (list, tuple))
-            or not all(map(positive_item_integer, self.start_professions))
+            or not all(type(i) is int and 0 <= i < 2**31 for i in self.start_professions)
             or len(set(self.start_professions)) != len(self.start_professions)
         ):
             raise ValueError("Invalid starting professions")
@@ -2037,12 +2037,21 @@ def parse_scene(profile, *, directory=Path(".")):
         raise ValueError("Expected an NPC list")
     ground = PoleGrid((directory / poles).read_bytes()) if poles is not None else None
     derive_spawn = profile.pop("derive_spawn_height", False)
-    if type(derive_spawn) is not bool:
+    if type(derive_spawn) is not bool and derive_spawn != "surface":
         raise ValueError("Invalid derive_spawn_height setting")
     if derive_spawn:
         if ground is None:
             raise ValueError("derive_spawn_height requires ground_poles")
-        profile["spawn"] = ground.resolve_entry(profile.get("spawn"))
+        point = profile.get("spawn")
+        if derive_spawn == "surface":
+            if not valid_position(point):
+                raise ValueError("Invalid surface entry")
+            x, _, z = point
+            heights = set(ground.surfaces_at(x, z))
+            if len(heights) != 1:
+                raise ValueError("Surface entry requires one base height")
+            point = (x, heights.pop(), z)
+        profile["spawn"] = ground.resolve_entry(point)
     try:
         return Scene(**profile, ground=ground, npcs=tuple(SceneNpc(**npc) for npc in npcs))
     except TypeError as error:

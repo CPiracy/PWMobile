@@ -74,7 +74,7 @@ class Mall(Model):
     """Mall catalog and starting YuanBao balance."""
 
     starting_yuanbao: Balance
-    offers: dict[IdKey, MallOffer]
+    offers: dict[IdKey, MallOffer] = Field(min_length=1)
 
 
 class DailyOffer(PricedStack):
@@ -93,7 +93,7 @@ class LimitShop(Model):
 
     version: Id
     starting_bound_ingots: Balance
-    offers: dict[IndexKey, DailyOffer]
+    offers: dict[IndexKey, DailyOffer] = Field(min_length=1)
     enabled: bool | None = None
 
 
@@ -123,7 +123,7 @@ class CommonLimitShop(Model):
 
     starting_silver: Balance
     starting_zhenbao_coin: Balance | None = None
-    offers: dict[IdKey, LimitOffer]
+    offers: dict[IdKey, LimitOffer] = Field(min_length=1)
     weekly_quota: bool | None = None
     rotation: ShopRotation | None = None
 

@@ -158,6 +158,24 @@ def test_daily_offer_switch_survives_toml_reload(tmp_path, enabled):
         assert shop.offers[0].item_id == 9
 
 
+@pytest.mark.parametrize(
+    ("name", "flags"),
+    [("mall", {}), ("common_limit_shop", {}), ("limit_shop", {"enabled": True}), ("limit_shop", {"enabled": False})],
+)
+def test_empty_storefronts_fail_at_the_offer_field(name, flags):
+    """Reject missing merchandise before resolving inventory or starting the world.
+
+    Args:
+        name: Storefront that requires at least one configured offer.
+        flags: Optional availability settings for the catalog.
+    """
+    catalog = TRADE[name] | flags
+    assert getattr(Profiles(**{name: catalog}), name).offers
+    with pytest.raises(ValidationError) as error:
+        Profiles(**{name: catalog | {"offers": {}}})
+    assert any(issue["loc"][-1] == "offers" for issue in error.value.errors())
+
+
 @pytest.mark.parametrize("change", [{"enabled": 0}, {"enabled": False, "offers": {}}])
 def test_disabled_limit_shop_still_validates_its_catalogue(change):
     """Reject invalid switches and empty offer maps before publishing a sale."""

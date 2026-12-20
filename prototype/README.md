@@ -102,6 +102,35 @@ put the file in `./cdn` and run the following command instead of the quick start
 uv run --locked pwm --database data.db --allow-registration --cdn-root ./cdn --cdn-port 8080
 ```
 
+The optional `server.notice` settings generate login notices at
+`/1799/res_zs/notice_<locale>/Android_Notice/Android_Notice.txt`:
+
+```toml
+[server.notice]
+mode = "localized"
+
+[server.notice.translations.EN]
+title = "Town hall"
+body = "Server news."
+
+[server.notice.translations.FR]
+title = "Événement"
+body = "À bientôt !"
+```
+
+Both fields accept nonempty printable plain text without markup, control
+characters or field delimiters. Locale keys are uppercase, two or three
+letters. The response is UTF-8 without a BOM. An unconfigured locale returns
+404, even if a static notice exists for it.
+
+For HTTP testing, set `mode = "no-content"` and omit the translations.
+This returns HTTP 204. The tested Android build still shows its built-in
+welcome message on 204 and briefly displays an empty window on 404.
+Supply a translation for every supported language. Without the
+`server.notice` section, existing static files are served as usual.
+For the standalone resource service, pass the same TOML document to
+`experiments/serve_resources.py --notice-config notice.toml` alongside the mounts.
+
 For all three listeners, provide your own [scene and protocol files](../experiments/README.md#локальный-сервер-global).
 Options after `--` go to the existing world server.
 

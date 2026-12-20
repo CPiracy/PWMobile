@@ -97,6 +97,20 @@ class ResourceHandler(BaseHTTPRequestHandler):
 
         try:
             parts = path_parts(unquote(self.path.partition("?")[0], errors="strict"))
+        except ValueError:
+            self.send_error(404)
+            return
+        if (
+            self.server.notice is not None
+            and len(parts) == 5
+            and parts[:2] == ("1799", "res_zs")
+            and parts[2].startswith("notice_")
+            and parts[3:] == ("Android_Notice", "Android_Notice.txt")
+        ):
+            self.serve_notice(parts[2].removeprefix("notice_"), send_body=send_body)
+            return
+
+        try:
             path = self.server.lookup(parts)
             stream = path.open("rb") if path is not None and path.is_file() else None
         except (OSError, RuntimeError, ValueError):
@@ -109,29 +123,63 @@ class ResourceHandler(BaseHTTPRequestHandler):
             size = os.fstat(stream.fileno()).st_size
             if self.server.world_status is not None and parts[-3:] == ("conf", "serverlist", "Android_HW.txt"):
                 stream = BytesIO(update_world_status(stream.read(), *self.server.world_status))
-            use_range = send_body and "If-Range" not in self.headers
-            range_header = self.headers.get("Range", "") if use_range else ""
-            try:
-                interval = byte_interval(range_header, size)
-            except ValueError:
-                self.send_response(416)
-                self.send_header("Content-Range", f"bytes */{size}")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-
-            start, stop = interval if interval is not None else (0, size)
             content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            self.resource_metadata = {"content_length": stop - start, "content_type": content_type}
-            self.send_response(206 if interval is not None else 200)
-            self.send_header("Content-Length", str(stop - start))
-            self.send_header("Content-Type", content_type)
-            self.send_header("Accept-Ranges", "bytes")
-            if interval is not None:
-                self.send_header("Content-Range", f"bytes {start}-{stop - 1}/{size}")
+            self.serve_stream(stream, size, content_type, send_body=send_body)
+
+    def serve_notice(self, locale, *, send_body):
+        """Generate one locale's notice or serve an explicit empty response.
+
+        Args:
+            locale: Locale from the requested notice resource path.
+            send_body: Whether to include the notice body in the response.
+        """
+        notice = self.server.notice
+        if re.fullmatch(r"[A-Z]{2,3}", locale) is None:
+            self.send_error(404)
+            return
+        if notice.mode == "no-content":
+            self.send_response(204)
             self.end_headers()
-            if send_body:
-                self.send_bytes(stream, start, stop)
+            return
+        translation = notice.translations.get(locale)
+        if translation is None:
+            self.send_error(404)
+            return
+        data = f"<TextArea>{translation.title}^-1^-1^{translation.body}\r\n</TextArea>".encode()
+        with BytesIO(data) as stream:
+            self.serve_stream(stream, len(data), "text/plain; charset=utf-8", send_body=send_body)
+
+    def serve_stream(self, stream, size, content_type, *, send_body):
+        """Send an entire representation or its requested byte interval.
+
+        Args:
+            stream: Seekable byte stream supplying the response.
+            size: Complete representation size in bytes.
+            content_type: MIME type of the representation.
+            send_body: Whether to include the response body.
+        """
+        use_range = send_body and "If-Range" not in self.headers
+        range_header = self.headers.get("Range", "") if use_range else ""
+        try:
+            interval = byte_interval(range_header, size)
+        except ValueError:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        start, stop = interval if interval is not None else (0, size)
+        self.resource_metadata = {"content_length": stop - start, "content_type": content_type}
+        self.send_response(206 if interval is not None else 200)
+        self.send_header("Content-Length", str(stop - start))
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        if interval is not None:
+            self.send_header("Content-Range", f"bytes {start}-{stop - 1}/{size}")
+        self.end_headers()
+        if send_body:
+            self.send_bytes(stream, start, stop)
 
     def send_bytes(self, stream, start, stop):
         try:
@@ -164,8 +212,18 @@ class ResourceHandler(BaseHTTPRequestHandler):
 class ResourceServer(ThreadingHTTPServer):
     world_status = None
 
-    def __init__(self, address, host, mounts, files=()):
+    def __init__(self, address, host, mounts, files=(), *, notice=None):
+        """Configure resource mounts and optional localized notice generation.
+
+        Args:
+            address: Network address and port for the listener.
+            host: Accepted HTTP Host header without the port.
+            mounts: URL prefixes and corresponding filesystem directories.
+            files: Explicit URL and file overrides.
+            notice: Optional validated configuration for generated notices.
+        """
         self.host = host.lower()
+        self.notice = notice
         self.mounts = {}
         self.files = {}
         for prefix, root in mounts:

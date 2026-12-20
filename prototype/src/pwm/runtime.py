@@ -145,7 +145,14 @@ def start_world(
                     return
             cdn = None
             if cdn_root is not None:
-                cdn = stack.enter_context(ResourceServer(("127.0.0.1", cdn_port), "localhost", [("/", cdn_root)]))
+                cdn = stack.enter_context(
+                    ResourceServer(
+                        ("127.0.0.1", cdn_port),
+                        "localhost",
+                        [("/", cdn_root)],
+                        notice=settings.server.notice if settings is not None else None,
+                    )
+                )
             factory = LocalWorldServer
             if settings is not None and settings.server.client is not None:
                 from pwm.api.client import ClientWorldServer

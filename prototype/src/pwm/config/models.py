@@ -64,6 +64,55 @@ class ClientSettings(Model):
         return value
 
 
+NoticeLocale = Annotated[str, Field(pattern=r"^[A-Z]{2,3}$")]
+
+
+class NoticeText(Model):
+    """Provide one plain-text translation with no record delimiters."""
+
+    title: Name
+    body: Name
+
+    @field_validator("title", "body")
+    @classmethod
+    def validate_text(cls, value):
+        """Reject markup, control characters, empty text, and field separators.
+
+        Args:
+            value: A translated title or body.
+
+        Returns:
+            Validated text.
+
+        Raises:
+            ValueError: The text cannot be embedded in the notice record.
+        """
+        if not value.strip() or not value.isprintable() or any(char in value for char in "<>&^"):
+            raise ValueError("Notice text must be printable plain text without markup or delimiters")
+        return value
+
+
+class NoticeSettings(Model):
+    """Control the generated notice represented by the public resource endpoint."""
+
+    mode: Literal["localized", "no-content"]
+    translations: dict[NoticeLocale, NoticeText] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_mode(self):
+        """Require translations only for the localized response mode.
+
+        Returns:
+            The validated notice settings.
+
+        Raises:
+            ValueError: The mode and translation mapping disagree.
+        """
+        if (self.mode == "localized") != bool(self.translations):
+            raise ValueError("Localized notices require translations; no-content accepts none")
+        return self
+
+
 class Server(Model):
     """Optional launch settings without runtime defaults."""
 
@@ -74,6 +123,7 @@ class Server(Model):
     game_port: Port | None = None
     cdn_port: Port | None = None
     cdn_root: Name | None = None
+    notice: NoticeSettings | None = None
     allow_registration: bool | None = None
     require_acceptance_profile: bool | None = None
     world_status: Literal["unlabeled", "smooth", "full", "offline"] | None = None

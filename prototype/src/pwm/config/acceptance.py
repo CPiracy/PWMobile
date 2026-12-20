@@ -35,6 +35,9 @@ def acceptance_gaps(scene, options, *, economy=None):
         raise ValueError("Duplicate scene class")
     missions = parse_missions(options.get("quest") or None)
     professions = starting_routes(scene, registered, missions).keys()
+    for profile in scenes:
+        if profile.start_professions and profile.intro_cutscene is None:
+            gaps.append(f"--game-scene: missing intro_cutscene for starting scene {profile.class_id}")
     stats = parse_starting_stats(options.get("starting_stats") or None)
     configured_roles = {f"{profession}:{sex}" for profession, sex in stats}
     if not stats:

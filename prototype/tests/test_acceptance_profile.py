@@ -13,7 +13,9 @@ def test_reports_missing_profile_data():
     """List independent blockers and missing role keys in one report."""
     from pwm.config.acceptance import acceptance_gaps
 
-    scene = SimpleNamespace(class_id=11, player_data_ids={"1:0": 101, "2:1": 102}, start_professions=(1, 2))
+    scene = SimpleNamespace(
+        class_id=11, player_data_ids={"1:0": 101, "2:1": 102}, start_professions=(1, 2), intro_cutscene=None
+    )
     options = {
         "starting_stats": {
             "1:0": {"max_hp": 100, "max_mp": 50, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}
@@ -76,7 +78,11 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
     from pwm.game.global_mount_skins import MountSkin
 
     scene = SimpleNamespace(
-        class_id=1, npcs=(SimpleNamespace(data_id=612),), player_data_ids={"1:0": 101}, start_professions=(1,)
+        class_id=1,
+        npcs=(SimpleNamespace(data_id=612),),
+        player_data_ids={"1:0": 101},
+        start_professions=(1,),
+        intro_cutscene=110,
     )
     options = {
         "starting_stats": {
@@ -277,3 +283,17 @@ def test_fate_checks_catalogue_and_slot_requirements_before_launch():
     charms["slot_missions"] = {"0": 7115}
     with pytest.raises(ValueError, match="Fate slot"):
         acceptance_gaps(scene, options)
+
+
+@pytest.mark.parametrize("intro", [None, 281])
+def test_preflight_checks_intros_only_for_starting_scenes(intro):
+    """Report a missing city introduction once, excluding ordinary destinations."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+
+    city = Scene(11, (0, 0, 0), start_professions=(0,), intro_cutscene=279)
+    other = Scene(38, (0, 0, 0), start_professions=(2, 3), intro_cutscene=intro)
+    market = Scene(1333, (0, 0, 0))
+    gaps = acceptance_gaps(city, {"extra_scenes": (other, market)})
+    messages = [message for message in gaps if "intro_cutscene" in message]
+    assert messages == (["--game-scene: missing intro_cutscene for starting scene 38"] if intro is None else [])

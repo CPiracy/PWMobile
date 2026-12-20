@@ -15888,25 +15888,6 @@ class GlobalGameServer(ThreadingTCPServer):
         }
         return 201, response, (grant, slots)
 
-    def listing_status(self, full_at):
-        """Report selected characters as load without restricting admission.
-
-        Args:
-            full_at: Count at which the listing shows Full, or None to disable it.
-
-        Returns:
-            World ID and the display value for Smooth, Full or Offline.
-        """
-        with self.connections_lock:
-            if self.scene_connections_closed:
-                return self.world_id, 3
-            if full_at is not None:
-                roles = {peer.role_id for peer in self.connections}
-                roles.discard(None)
-                if len(roles) >= full_at:
-                    return self.world_id, 2
-            return self.world_id, 1
-
     def server_close(self):
         """Close active game sessions before releasing the listening socket."""
         with self.connections_lock:

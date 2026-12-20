@@ -23,7 +23,6 @@ api_port = 0
 game_port = 0
 cdn_port = 0
 cdn_root = "assets"
-world_full_at = 1
 allow_registration = true
 
 [scenario]
@@ -70,11 +69,12 @@ items = [{id=10, quantity=1}]
 }
 
 
-def probe(installed_world, paths):
+def probe(installed_world, paths, code):
     """Check all three listeners with the same files the editor reads.
 
     Args:
         installed_world: Launch the installed pwm command and return listening URLs.
+        code: Expected status digit in the local listing.
         paths: TOML files passed to the command in this order.
     """
     with installed_world(paths, listeners=3) as (cdn, api, game):
@@ -85,16 +85,21 @@ def probe(installed_world, paths):
         with urlopen(f"{cdn}/version", timeout=5) as response:
             assert response.read() == b"ok"
         with urlopen(f"{cdn}/1799/conf/serverlist/Android_HW.txt", timeout=5) as response:
-            assert response.read() == WORLD_LIST.replace(b"Local\tloopback\t1234\t2", b"Local\tloopback\t1234\t1")
+            assert response.read() == WORLD_LIST.replace(
+                b"Local\tloopback\t1234\t2", f"Local\tloopback\t1234\t{code}".encode()
+            )
         with socket.create_connection(("127.0.0.1", int(game.rsplit(":", 1)[1])), timeout=5):
             pass
 
 
-def test_installed_world_after_edits(tmp_path, installed_world):
+@pytest.mark.parametrize("status, code", [(None, 2), ("unlabeled", 0), ("smooth", 1), ("full", 2), ("offline", 3)])
+def test_installed_world_after_edits(tmp_path, installed_world, status, code):
     """Edit a running preset offline and reload its files in reverse order.
 
     Args:
         tmp_path: Temporary working directory for one isolated world.
+        status: Optional manual listing choice.
+        code: Expected display digit.
         installed_world: Launch the installed command outside its source directory.
     """
     world = tmp_path / "test world"
@@ -115,9 +120,12 @@ def test_installed_world_after_edits(tmp_path, installed_world):
     (lists / "Android_HW.txt").write_bytes(WORLD_LIST)
     (world / "assets/version").write_bytes(b"ok")
     paths = [world / f"{section}.toml" for section in DOCUMENTS]
+    documents = DOCUMENTS.copy()
+    if status:
+        documents["server"] = documents["server"].replace("[server]", f'[server]\nworld_status = "{status}"')
     for path in paths:
-        path.write_bytes(DOCUMENTS[path.stem].encode())
-    probe(installed_world, paths)
+        path.write_bytes(documents[path.stem].encode())
+    probe(installed_world, paths, code)
     assert (world / "first.db").stat().st_size > 0
     files = ConfigFiles.load(paths)
     files.model.server.database = "second.db"
@@ -128,11 +136,11 @@ def test_installed_world_after_edits(tmp_path, installed_world):
     files.model.events[9].limit = 2
     files.save()
     for path in paths:
-        before = DOCUMENTS[path.stem].splitlines()
+        before = documents[path.stem].splitlines()
         after = path.read_text().splitlines()
         assert sum(old != new for old, new in zip(before, after, strict=True)) == 1, path.name
     assert ConfigFiles.load(reversed(paths)).model == files.model
-    probe(installed_world, reversed(paths))
+    probe(installed_world, reversed(paths), code)
     assert (world / "second.db").stat().st_size > 0
 
 

@@ -21498,24 +21498,6 @@ class GlobalGameTest(LoopbackCase):
                 return_to_roles(client)
                 self.assertEqual(select(client, 0), completed)
 
-    def test_listing_load_counts_selected_roles_without_blocking_entry(self):
-        """Report load only while a role occupies the world and keep admission independent."""
-        with self.serve() as (web, game):
-            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as player:
-                self.take(player, 10003)
-                self.assertEqual(game.listing_status(1), (9999, 1))
-                role = self.create(player, "ListedRole")
-                self.read_scene(player, role)
-                self.assertEqual(game.listing_status(None), (9999, 1))
-                self.assertEqual(game.listing_status(1), (9999, 2))
-                self.assertEqual(game.listing_status(2), (9999, 1))
-                with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as peer:
-                    self.take(peer, 10003)
-                player.send(11386, integer(1, 2))
-                self.assertEqual(self.take(player, 12737), {1: 2})
-                self.assertEqual(game.listing_status(1), (9999, 1))
-        self.assertEqual(game.listing_status(1), (9999, 3))
-
     def test_return_to_roles_removes_scene_and_world_presence(self):
         """Stop publishing the old role when it returns to the character list."""
         factory = partial(GlobalGameServer, scene_players=True)

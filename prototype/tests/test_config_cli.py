@@ -34,7 +34,15 @@ def test_launch_from_split_configuration(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(
     "line",
-    ["database=2", "api_port=99999", "world_full_at=0", "world_full_at=true", "allow_registration=1", "unknown=0"],
+    [
+        "database=2",
+        "api_port=99999",
+        "world_status=0",
+        "world_status=true",
+        'world_status="auto"',
+        "allow_registration=1",
+        "unknown=0",
+    ],
 )
 def test_bad_file_reports_path_before_opening_database(tmp_path, line):
     """Resolve and validate all launch settings before starting any listener."""

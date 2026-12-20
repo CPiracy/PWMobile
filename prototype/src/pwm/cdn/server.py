@@ -47,7 +47,7 @@ def update_world_status(data, world_id, status):
     Args:
         data: Main list bytes, including any language sections.
         world_id: Local world to update.
-        status: One-digit display code returned by the game listener.
+        status: One-digit display code selected in the server configuration.
 
     Returns:
         List bytes with the same offsets as the source for range requests.
@@ -108,7 +108,7 @@ class ResourceHandler(BaseHTTPRequestHandler):
         with stream:
             size = os.fstat(stream.fileno()).st_size
             if self.server.world_status is not None and parts[-3:] == ("conf", "serverlist", "Android_HW.txt"):
-                stream = BytesIO(update_world_status(stream.read(), *self.server.world_status()))
+                stream = BytesIO(update_world_status(stream.read(), *self.server.world_status))
             use_range = send_body and "If-Range" not in self.headers
             range_header = self.headers.get("Range", "") if use_range else ""
             try:

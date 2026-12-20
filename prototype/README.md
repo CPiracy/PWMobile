@@ -136,8 +136,16 @@ The wheel check copies that helper into its temporary test directory after
 the runtime import check. The installation step needs a package index or a
 populated cache even if the development environment is already installed.
 
-### Диагностика запросов
+### Request diagnostics
 
-Для проверки сценария добавьте `--game-request-diagnostics` к игровым параметрам после `--`. По умолчанию дополнительный вывод выключен. На каждый игровой сервер выводится до 20 разных сочетаний операции, результата, причины и изменения состояния за 60 секунд. Повторы в этом окне подавляются для всех подключений. Такой журнал не подходит для подсчёта запросов. Прежние события пишутся как раньше.
+Set `request_diagnostics = true` in `[scenario]` or add
+`--game-request-diagnostics` after the CLI separator `--`. The default is off.
+Each game listener logs up to 20 distinct outcomes per 60-second window.
+Repeated outcomes across sessions are suppressed. Use the existing events
+for individual requests.
 
-Событие `game_request_rejected` различает отсутствующее задание (`mission_not_found`), недоступное задание (`mission_not_available`), отключённый профиль рынка (`profile_disabled`), другую карту, расписание и расстояние. Для неизвестных действий выводится `unknown`, для известных по схеме без обработчика — номер команды. `game_request_accepted` показывает создание записи задания со статусом принятия или завершения. В эти дополнительные события не включаются поля пакета и идентификаторы пользователя.
+`game_request_rejected` distinguishes missing missions, failed eligibility
+checks, disabled market profiles, closed markets, wrong scenes and distance
+limits. Known commands without a handler carry their command number.
+`game_request_accepted` records the transition to an accepted or completed
+mission. Neither event includes account identifiers or request payloads.

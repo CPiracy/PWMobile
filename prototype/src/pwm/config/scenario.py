@@ -240,6 +240,7 @@ class Scenario(Model):
     account_storage_slots: PositiveInt | None = None
     daily_sign_in: bool | None = None
     recharge_catalog: bool | None = None
+    request_diagnostics: bool | None = None
     homestead_map: bool | None = None
     guild_alliance_accept: bool | None = None
     guild_alliance_propose: bool | None = None

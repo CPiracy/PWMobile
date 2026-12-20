@@ -2651,9 +2651,7 @@ class GlobalGameTest(LoopbackCase):
         from pwm.runtime import _reserve_worker
 
         start, attempted = (0.25, 0.0, 0.25), (0.75, 0.0, 0.25)
-        factory = partial(
-            GlobalGameServer, port=0, scene=Scene(11, start), send_mask=SERVER_MASK, scene_players=True
-        )
+        factory = partial(GlobalGameServer, port=0, scene=Scene(11, start), send_mask=SERVER_MASK, scene_players=True)
         with ExitStack() as stack:
             web = stack.enter_context(LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, start_game=factory))
             game = stack.enter_context(web.game)
@@ -7730,7 +7728,9 @@ class GlobalGameTest(LoopbackCase):
                 with patch("pwm.game.global_game.purchase_market_item", wraps=purchase_from_engine) as buy:
                     buyer.send(11762, purchase)
                     self.assertIsNone(buyer.receive())
-                buy.assert_called_once_with(web.account_store, game.market.catalog, buyer_id, market_id, lot_guid, 2, ANY)
+                buy.assert_called_once_with(
+                    web.account_store, game.market.catalog, buyer_id, market_id, lot_guid, 2, ANY
+                )
 
             with closing(web.connect()) as database:
                 self.assertEqual([tuple(row) for row in database.execute(wallet_query)], balances_before)
@@ -7748,7 +7748,9 @@ class GlobalGameTest(LoopbackCase):
                 with patch("pwm.game.global_game.purchase_market_item", wraps=purchase_from_engine) as buy:
                     buyer.send(11762, purchase)
                     self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 100})
-                buy.assert_called_once_with(web.account_store, game.market.catalog, buyer_id, market_id, lot_guid, 2, ANY)
+                buy.assert_called_once_with(
+                    web.account_store, game.market.catalog, buyer_id, market_id, lot_guid, 2, ANY
+                )
                 received = self.take(buyer, 10041)
                 self.assertEqual(dict(scalar_fields(received[16]))[1], 2301)
                 self.assertNotIn(9, self.take(buyer, 10486))
@@ -19483,8 +19485,7 @@ class GlobalGameTest(LoopbackCase):
     def test_grounded_return_survives_a_changed_spawn_on_the_same_surface(self):
         poles = self.directory / "level.poles"
         poles.write_bytes(
-            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 0.0, 3, 1)
-            + struct.pack("<IBBHH", 0, 1, 0, 600, 590) * 3
+            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 0.0, 3, 1) + struct.pack("<IBBHH", 0, 1, 0, 600, 590) * 3
         )
         settings = {"class_id": 11, "ground_poles": str(poles), "require_ground_contact": True}
         start = (0.25, 6, 0.25)

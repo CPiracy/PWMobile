@@ -22,13 +22,26 @@ from pwm.game.global_missions import parse_missions
 from pwm.runtime import _reserve_worker
 
 
-def wait_for(client, command):
-    """Read through background updates, rejecting a repeated introduction."""
+def wait_for(client, command, *, repeated=False):
+    """Read through background updates while checking movement and entry.
+
+    Args:
+        client: Connected loopback client for the selected character.
+        command: Expected server command.
+        repeated: Preserve ordered fields for collections with repeated entries.
+
+    Returns:
+        The decoded field list or mapping for the expected command.
+
+    Raises:
+        AssertionError: The connection closes or a correction or repeated intro arrives.
+    """
     for opcode, payload in iter(client.receive, None):
         assert opcode != 11370, "Unexpected introduction"
         assert opcode != 10049, "Server corrected a validated walking step"
         if opcode == command:
-            return dict(scalar_fields(payload))
+            fields = scalar_fields(payload)
+            return list(fields) if repeated else dict(fields)
         if opcode == 1:
             client.send(2)
     raise AssertionError(f"Disconnected while waiting for {command}")
@@ -119,6 +132,8 @@ def test_starter_routes_after_restart(tmp_path):
             assert case.take(client, 11370)[1] == scene.intro_cutscene
             client.send(10276, integer(1, 1))
             client.send(11841, integer(1, scene.intro_cutscene))
+            wardrobe = wait_for(client, 10431, repeated=True)
+            assert wardrobe == [(2, 2**64 - 1)] * 9 + [(3, 0)] * 9, key
             point = walk_to_guide(client, scene, mission)
             for success in (1, 0):
                 client.send(12895, integer(1, mission.mission_id))

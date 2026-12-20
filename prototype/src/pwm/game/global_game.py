@@ -2162,24 +2162,26 @@ class Scene:
         return self.mount_min_level is not None and role["level"] >= self.mount_min_level and bool(role["hp"])
 
 
-def load_scene(path):
+def load_scene(path, *, grids=None):
     """Read an existing scene file with terrain relative to that file.
 
     Args:
         path: Local JSON profile.
+        grids: Optional terrain cache scoped to one world load.
 
     Returns:
         Validated scene.
     """
-    return parse_scene(json.loads(path.read_text(encoding="utf-8")), directory=path.parent)
+    return parse_scene(json.loads(path.read_text(encoding="utf-8")), directory=path.parent, grids=grids)
 
 
-def parse_scene(profile, *, directory=Path(".")):
+def parse_scene(profile, *, directory=Path("."), grids=None):
     """Build a scene without consuming fields from the caller's profile.
 
     Args:
         profile: Decoded local scene settings.
         directory: Base directory for a relative terrain path.
+        grids: Optional mapping of resolved paths to shared read-only grids.
 
     Returns:
         Validated scene.
@@ -2196,7 +2198,14 @@ def parse_scene(profile, *, directory=Path(".")):
         raise ValueError("Expected a path for ground_poles")
     if not isinstance(npcs, list):
         raise ValueError("Expected an NPC list")
-    ground = PoleGrid((directory / poles).read_bytes()) if poles is not None else None
+    ground = None
+    if poles is not None:
+        path = (directory / poles).resolve(strict=True)
+        if grids is None:
+            grids = {}
+        if path not in grids:
+            grids[path] = PoleGrid(path.read_bytes())
+        ground = grids[path]
     if (mesh := profile.pop("ground_mesh", None)) is not None:
         if not isinstance(mesh, str) or not mesh or not profile.get("require_ground_contact") or ground is None:
             raise ValueError("Ground mesh requires a path and ground contact")

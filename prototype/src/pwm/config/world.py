@@ -391,18 +391,19 @@ def load_object(path, option, *, encoding):
     return data
 
 
-def scenario_scene(source):
+def scenario_scene(source, *, grids=None):
     """Load an external or inline scene.
 
     Args:
         source: Existing file or decoded scene with resolved terrain paths.
+        grids: Optional terrain cache scoped to one world load.
 
     Returns:
         An initialized scene.
     """
     from pwm.game.global_game import load_scene, parse_scene
 
-    return load_scene(source) if isinstance(source, Path) else parse_scene(source)
+    return load_scene(source, grids=grids) if isinstance(source, Path) else parse_scene(source, grids=grids)
 
 
 def game_options(args):
@@ -514,7 +515,8 @@ def game_options(args):
         from pwm.config.profession_starts import profession_scenes
 
         profiles, creation_models = profession_scenes(args.game_profession_cdn_root, profiles)
-    scenes = list(map(scenario_scene, profiles))
+    grids = {}
+    scenes = [scenario_scene(profile, grids=grids) for profile in profiles]
     if args.game_starter_rewards is not None:
         from pwm.config.starter_missions import starter_missions
 
@@ -636,7 +638,10 @@ def game_options(args):
         **({"guild_alliance_propose": True} if args.game_guild_alliance_propose else {}),
         **({"league_ranking_ui": True} if args.game_league_rankings else {}),
         **(
-            {"home_scene": scenario_scene(args.game_home_scene), "home_min_level": args.game_home_min_level}
+            {
+                "home_scene": scenario_scene(args.game_home_scene, grids=grids),
+                "home_min_level": args.game_home_min_level,
+            }
             if args.game_home_scene is not None
             else {}
         ),

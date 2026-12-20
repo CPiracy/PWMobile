@@ -1,5 +1,6 @@
 """Check mounted profession data through the normal world loader."""
 
+import json
 import struct
 
 import pytest
@@ -210,3 +211,37 @@ def test_authored_chain_follows_only_explicit_starters(world, tmp_path, route, e
     world.game_quest = dict(first, mission_id=901)
     with pytest.raises(ValueError, match="Duplicate mission ID"):
         game_options(world)
+
+
+def test_shared_terrain_is_reloaded_with_the_world(world):
+    """Reuse a grid within one world but observe a terrain update on reload."""
+    first, options = game_options(world)
+    (other,) = options["extra_scenes"]
+    assert first.ground is other.ground
+    assert first.class_id != other.class_id and first.spawn != other.spawn
+
+    path = world.game_profession_cdn_root / "map.poles"
+    path.write_bytes(path.read_bytes().replace(struct.pack("<HH", 250, 200), struct.pack("<HH", 240, 200)))
+    updated, options = game_options(world)
+    assert updated.ground is options["extra_scenes"][0].ground
+    assert updated.ground is not first.ground
+    assert updated.spawn[1] == 2.4 and first.spawn[1] == 2.5
+
+
+def test_external_scene_cache_distinguishes_relative_terrain_paths(world, tmp_path):
+    """Resolve relative files per scene and avoid collisions between map directories."""
+    from pwm.config.world import scenario_scene
+
+    grids = {}
+    scenes = []
+    data = (world.game_profession_cdn_root / "map.poles").read_bytes()
+    for number, name in enumerate(("east", "west", "east"), start=1):
+        directory = tmp_path / name
+        directory.mkdir(exist_ok=True)
+        (directory / "map.poles").write_bytes(data)
+        path = directory / "scene.json"
+        path.write_text(json.dumps(dict(class_id=number, spawn=[0.25, 2.5, 0.25], ground_poles="map.poles")))
+        scenes.append(scenario_scene(path, grids=grids))
+    assert scenes[0].ground is scenes[2].ground
+    assert scenes[0].ground is not scenes[1].ground
+    assert len(grids) == 2

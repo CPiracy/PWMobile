@@ -2,7 +2,7 @@
 
 import csv
 import re
-from collections import Counter
+from collections import Counter, deque
 
 from pwm.config.scene_sources import local_scene_sources
 from pwm.events import record
@@ -237,6 +237,62 @@ def read_mission_links(root):
     return catalog
 
 
+def starting_chain_frontiers(catalog, missions):
+    """Trace the first structural gaps for each authored starting mission.
+
+    Traverse all published positive successor links in breadth-first order,
+    including client-only rows. The examples describe catalog paths and do
+    not establish branch activation conditions for any profession.
+
+    Args:
+        catalog: Validated mission links indexed by mission ID.
+        missions: Resolved server missions indexed by ID.
+
+    Returns:
+        Per-start counts and up to ten shortest path examples, plus the
+        combined sets of absent catalog rows and absent server profiles.
+    """
+    frontiers, missing_rows, missing_profiles = [], set(), set()
+    for start_id, mission in sorted(missions.items()):
+        if not mission.start_professions:
+            continue
+        pending = deque([start_id])
+        previous = {start_id: None}
+        counts = Counter()
+        examples = []
+        while pending:
+            key = pending.popleft()
+            if key not in catalog:
+                kind = "catalog_row"
+                missing_rows.add(key)
+            elif not catalog[key][0] and key not in missions:
+                kind = "server_mission"
+                missing_profiles.add(key)
+            else:
+                _, targets, _ = catalog[key]
+                for target in sorted(set(targets.values()) - previous.keys()):
+                    previous[target] = key
+                    pending.append(target)
+                continue
+
+            counts[kind] += 1
+            if len(examples) < 10:
+                path = [key]
+                while previous[path[-1]] is not None:
+                    path.append(previous[path[-1]])
+                examples.append({"kind": kind, "mission_id": key, "path": list(reversed(path))})
+        frontiers.append(
+            {
+                "start_mission_id": start_id,
+                "start_professions": sorted(mission.start_professions),
+                "missing_catalog_rows": counts["catalog_row"],
+                "missing_server_missions": counts["server_mission"],
+                "examples": examples,
+            }
+        )
+    return frontiers, missing_rows, missing_profiles
+
+
 def mission_chain_gaps(root, missions):
     """Identify broken starting branches and unconfigured server missions.
 
@@ -260,6 +316,7 @@ def mission_chain_gaps(root, missions):
     missing_targets = {target for _, links, _ in catalog.values() for target in links.values()} - catalog.keys()
     missing = server.difference(missions)
     missing_by_type = Counter(catalog[key][2] for key in missing)
+    frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions)
     record(
         "acceptance_mission_coverage",
         catalog_rows=len(catalog),
@@ -273,20 +330,8 @@ def mission_chain_gaps(root, missions):
         ],
         outside_catalog=len(missions.keys() - catalog.keys()),
         configured_client_only=len(client.intersection(missions)),
+        starting_chain_frontiers=frontiers,
     )
-    pending = {key for key, mission in missions.items() if mission.start_professions}
-    visited, missing_rows, missing_profiles = set(), set(), set()
-    while pending:
-        key = pending.pop()
-        visited.add(key)
-        if key not in catalog:
-            missing_rows.add(key)
-            continue
-        client_only, targets, _ = catalog[key]
-        if not client_only and key not in missions:
-            missing_profiles.add(key)
-            continue
-        pending.update(set(targets.values()) - visited)
     gaps = [
         f"CDN starting chains ({len(missions)} configured, {len(catalog)} catalog rows): missing {kind}: "
         + ", ".join(map(str, sorted(keys)))

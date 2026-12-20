@@ -491,7 +491,7 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
         "Id\tIsClientMis\tNextMisID0\n11\t0\t12\n12\t1\t13\n13\t0\t14\n14\t0\t0\n15\t0\t0\n",
         encoding="utf-8",
     )
-    missions = {key: SimpleNamespace(start_professions=key == 11) for key in (11, 12, 14, 99)}
+    missions = {key: SimpleNamespace(start_professions=(1,) if key == 11 else ()) for key in (11, 12, 14, 99)}
     gap, other = mission_chain_gaps(tmp_path, missions)
     assert gap.endswith("missing server missions: 13")
     assert other == "CDN additional missing server missions: 1, first IDs: 15"
@@ -530,6 +530,87 @@ def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
         {"mis_type": 2, "logic_type": 5, "count": 1},
         {"mis_type": 5, "logic_type": 3, "count": 1},
     ]
+
+
+def test_starting_chain_frontiers_show_shortest_structural_examples(tmp_path, capsys):
+    """Report each start and its professions, stopping at the first missing row or profile."""
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tNextClassMisID0\tNextMisID1\n"
+        "1\t0\t3\t2\t5\n2\t1\t7\t1\t0\n3\t0\t7\t8\t0\n"
+        "5\t1\t6\t0\t0\n6\t1\t7\t0\t0\n7\t0\t9\t0\t0\n"
+        "9\t0\t0\t0\t0\n20\t0\t3\t0\t0\n30\t0\t0\t0\t0\n",
+        encoding="utf-8",
+    )
+    missions = {
+        20: SimpleNamespace(start_professions=(8,)),
+        3: SimpleNamespace(start_professions=()),
+        1: SimpleNamespace(start_professions=(4, 0)),
+        30: SimpleNamespace(start_professions=(9,)),
+    }
+    assert mission_chain_gaps(tmp_path, missions) == [
+        "CDN starting chains (4 configured, 9 catalog rows): missing catalog rows: 8",
+        "CDN starting chains (4 configured, 9 catalog rows): missing server missions: 7",
+        "CDN additional missing server missions: 1, first IDs: 9",
+    ]
+    event = json.loads(capsys.readouterr().out)
+    assert event["starting_chain_frontiers"] == [
+        {
+            "start_mission_id": 1,
+            "start_professions": [0, 4],
+            "missing_catalog_rows": 1,
+            "missing_server_missions": 1,
+            "examples": [
+                {"kind": "server_mission", "mission_id": 7, "path": [1, 2, 7]},
+                {"kind": "catalog_row", "mission_id": 8, "path": [1, 3, 8]},
+            ],
+        },
+        {
+            "start_mission_id": 20,
+            "start_professions": [8],
+            "missing_catalog_rows": 1,
+            "missing_server_missions": 1,
+            "examples": [
+                {"kind": "server_mission", "mission_id": 7, "path": [20, 3, 7]},
+                {"kind": "catalog_row", "mission_id": 8, "path": [20, 3, 8]},
+            ],
+        },
+        {
+            "start_mission_id": 30,
+            "start_professions": [9],
+            "missing_catalog_rows": 0,
+            "missing_server_missions": 0,
+            "examples": [],
+        },
+    ]
+
+
+def test_starting_chain_frontier_limits_examples_without_hiding_counts(tmp_path, capsys):
+    """Keep the exact number of missing profiles with bounded deterministic path examples."""
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    ids = list(range(11, 23))
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    rows = [
+        ["Id", "IsClientMis", *(f"NextMisID{i}" for i in range(len(ids)))],
+        ["1", "0", *map(str, reversed(ids))],
+        *([str(key), "0", *("0" for _ in ids)] for key in ids),
+    ]
+    path.write_text("\n".join("\t".join(row) for row in rows), encoding="utf-8")
+    (gap,) = mission_chain_gaps(tmp_path, {1: SimpleNamespace(start_professions=(0,))})
+    assert gap.endswith("missing server missions: " + ", ".join(map(str, ids)))
+    (frontier,) = json.loads(capsys.readouterr().out)["starting_chain_frontiers"]
+    assert frontier["missing_catalog_rows"] == 0
+    assert frontier["missing_server_missions"] == len(ids)
+    assert frontier["examples"] == [{"kind": "server_mission", "mission_id": key, "path": [1, key]} for key in ids[:10]]
 
 
 @pytest.mark.parametrize("change", ["mismatch", "missing", "duplicate", "truncated"])
@@ -586,7 +667,7 @@ def test_orphan_targets_outside_starting_chains(tmp_path, capsys):
         "Id\tIsClientMis\tNextMisID0\tNextClassMisID0\n1\t0\t0\t-1\n2\t1\t8\t7\n3\t0\t7\t0\n",
         encoding="utf-8",
     )
-    missions = {key: SimpleNamespace(start_professions=key == 1) for key in (1, 3)}
+    missions = {key: SimpleNamespace(start_professions=(1,) if key == 1 else ()) for key in (1, 3)}
     assert mission_chain_gaps(tmp_path, missions) == ["CDN additional missing catalog rows: 2, first IDs: 7, 8"]
     event = json.loads(capsys.readouterr().out)
     assert event["missing_link_targets"] == 2

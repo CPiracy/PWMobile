@@ -143,6 +143,11 @@ deadline to the floor. Server transfers between the entry room and a listed
 floor preserve the instance number, admission deadline and return point.
 This option defines membership in a visit. It does not create portals.
 
+A shared victory portal on the admission map can use the live roster even
+without a reward. Leaving and rejoining a party does not renew access to
+that visit. Movement and loot require current participation on each floor.
+Leave remains available after the deadline or a membership change.
+
 Each member keeps a separate world location until return. A removed room,
 expired deadline, completed run or lost membership sends the character back
 on selection. If the original map or surface is unavailable, selection fails

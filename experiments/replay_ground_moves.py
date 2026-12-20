@@ -1,4 +1,4 @@
-"""Replay saved movement corrections against one local scene without starting the server."""
+"""Check a recovery point or replay movement corrections without starting the server."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
+from pwm.config.starter_missions import localized_rows
 from pwm.config.world import game_options, parse_options
 from pwm.game.navigation import wire_height
 
@@ -25,6 +26,41 @@ def valid_return(scene, start, centimetres):
     """
     point = tuple(wire_height(v / 100) for v in centimetres)
     return scene.accepts_move(start, point) and scene.accepts_saved_position(point, scene.ground_profile)
+
+
+def check_safe_point(scene, root):
+    """Check the catalog recovery coordinates against a single ground layer.
+
+    Args:
+        scene: Loaded scene with ground contact checks.
+        root: Mounted CDN with localized scene tables.
+
+    Returns:
+        Source coordinates, projected position and restoration checks.
+
+    Raises:
+        ValueError: Missing or ambiguous data prevents a unique projection.
+        OSError: A scene table cannot be read.
+    """
+    if root is None or not scene.require_ground_contact:
+        raise ValueError("A mounted CDN and checked ground are required")
+    columns = ("Safe_x", "Safe_y", "Safe_z")
+    row = localized_rows(root, "SceneClass", {scene.class_id}, columns)[scene.class_id]
+    source = tuple(float(row[key]) for key in columns)
+    if not all(math.isfinite(value) for value in source):
+        raise ValueError("Invalid safe coordinates")
+    x, _, z = source
+    heights = set(scene.ground.surfaces_at(x, z))
+    if len(heights) != 1:
+        raise ValueError("Safe point requires one base height")
+    position = scene.ground.resolve_entry((x, heights.pop(), z))
+    return dict(
+        scene=scene.class_id,
+        source=source,
+        position=position,
+        restorable=scene.accepts_saved_position(position, scene.ground_profile),
+        valid_return=valid_return(scene, position, scene.ground_correction(position)),
+    )
 
 
 def replay(scene, lines):
@@ -109,11 +145,13 @@ def replay(scene, lines):
 
 
 def main():
-    """Load the selected profile and print aggregate movement counts."""
+    """Load the selected profile and print the requested terrain check."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, action="append", required=True, help="Local TOML file, repeatable")
     parser.add_argument("--scene", type=int, required=True, help="Scene class to check")
-    parser.add_argument("--log", type=Path, required=True, help="Path to a local world log")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--log", type=Path, help="Path to a local world log")
+    mode.add_argument("--check-safe-point", action="store_true", help="Check the mounted scene recovery point")
     args = parser.parse_args()
     _, options = parse_options(
         [],
@@ -129,6 +167,9 @@ def main():
     scene = next((entry for entry in scenes if entry.class_id == args.scene), None)
     if scene is None:
         parser.error(f"Scene {args.scene} is missing from this profile")
+    if args.check_safe_point:
+        print(json.dumps(check_safe_point(scene, options.game_profession_cdn_root)))
+        return
     with args.log.open(encoding="utf-8-sig") as lines:
         print(json.dumps(replay(scene, lines)))
 

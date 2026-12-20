@@ -1,10 +1,11 @@
 """Check replay counts with synthetic world events."""
 
 import json
+import struct
 from types import SimpleNamespace
 
 import pytest
-from replay_ground_moves import replay
+from replay_ground_moves import check_safe_point, replay
 
 
 def floor():
@@ -105,3 +106,29 @@ def test_replay_rejects_invalid_recorded_coordinates(value):
     line = json.dumps(dict(json.loads(refusal([3, 0, 0])), correction_cm=value))
     with pytest.raises(ValueError, match="line 1"):
         replay(floor(), [line])
+
+
+@pytest.mark.parametrize("top", [(), (243,), (243, 417)])
+def test_safe_point_requires_one_unambiguous_surface(tmp_path, top):
+    """Project a stale catalog height only on a single unconditional floor."""
+    from pwm.game.global_game import Scene
+    from pwm.game.navigation import PoleGrid
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text("Id\tSafe_x\tSafe_y\tSafe_z\n91\t0.25\t4.5\t0.25\n", encoding="utf-8")
+    grid = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 18.0, 2, 1)
+    target = struct.pack("<IBB", 0, len(top), 0) + b"".join(struct.pack("<HH", y, y - 10) for y in top)
+    ground = PoleGrid(grid + target + struct.pack("<IBBHH", 0, 1, 0, 243, 181))
+    scene = Scene(91, (0.75, 2.43, 0.25), ground=ground, require_ground_contact=True)
+    if len(top) != 1:
+        with pytest.raises(ValueError, match="one base"):
+            check_safe_point(scene, tmp_path)
+        return
+    report = check_safe_point(scene, tmp_path)
+    assert report["source"] == (0.25, 4.5, 0.25)
+    assert report["position"] == (0.25, 2.43, 0.25)
+    assert report["restorable"] and report["valid_return"]
+    assert scene.spawn == (0.75, 2.43, 0.25)
+    with pytest.raises(ValueError, match="differs"):
+        ground.resolve_entry(report["source"])

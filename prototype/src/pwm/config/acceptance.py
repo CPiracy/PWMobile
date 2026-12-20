@@ -2,6 +2,7 @@
 
 import csv
 import re
+from collections import Counter
 
 from pwm.config.starter_missions import localized_rows
 from pwm.events import record
@@ -193,14 +194,14 @@ def read_mission_links(root):
         root: Mounted CDN directory.
 
     Returns:
-        Client-only flag and positive successor IDs by branch for each task.
+        Client-only flag, positive successor IDs by branch, and optional type pair for each task.
 
     Raises:
         ValueError: A link is malformed, duplicated or inconsistent across locales.
         OSError: A mounted table cannot be read.
     """
     catalog = None
-    branch_names = None
+    column_names = None
     for path in sorted((root / "UpdateResPackage/ResData").glob("*/Table/MisBase_JD.txt")):
         links = {}
         with path.open(encoding="utf-8-sig", newline="") as stream:
@@ -209,19 +210,22 @@ def read_mission_links(root):
             branches = [key for key in headers if re.fullmatch(r"Next\w*MisID\d+", key)]
             if not branches or not {"Id", "IsClientMis"}.issubset(headers):
                 raise ValueError(f"Missing mission link columns in {path}")
-            if any(headers.count(key) != 1 for key in ("Id", "IsClientMis", *branches)):
-                raise ValueError(f"Duplicate mission link columns in {path}")
-            if branch_names is not None and set(branches) != branch_names:
+            types = ("MisType", "LogicType") if {"MisType", "LogicType"}.intersection(headers) else ()
+            columns = ("Id", "IsClientMis", *branches, *types)
+            if any(headers.count(key) != 1 for key in columns):
+                raise ValueError(f"Missing or duplicate mission link columns in {path}")
+            if column_names is not None and set(columns) != column_names:
                 raise ValueError(f"Inconsistent mission link columns in {path}")
-            branch_names = set(branches)
+            column_names = set(columns)
             for row in rows:
                 if not row["Id"].isdecimal():
                     continue
                 key = int(row["Id"])
-                if key in links or row["IsClientMis"] not in ("0", "1") or any(row[b] is None for b in branches):
+                if key in links or row["IsClientMis"] not in ("0", "1") or any(row[b] is None for b in columns):
                     raise ValueError(f"Invalid mission links for {key} in {path}")
                 targets = {name: target for name in branches if (target := int(row[name])) > 0}
-                links[key] = row["IsClientMis"] == "1", targets
+                type_pair = tuple(int(row[name]) for name in types) if types else (None, None)
+                links[key] = row["IsClientMis"] == "1", targets, type_pair
         if catalog is not None and links != catalog:
             raise ValueError(f"Inconsistent mission links in {path}")
         catalog = links
@@ -249,16 +253,22 @@ def mission_chain_gaps(root, missions):
         OSError: A mounted table cannot be read.
     """
     catalog = read_mission_links(root)
-    client = {key for key, (client_only, _) in catalog.items() if client_only}
+    client = {key for key, (client_only, _, _) in catalog.items() if client_only}
     server = catalog.keys() - client
-    missing_targets = {target for _, links in catalog.values() for target in links.values()} - catalog.keys()
+    missing_targets = {target for _, links, _ in catalog.values() for target in links.values()} - catalog.keys()
+    missing = server.difference(missions)
+    missing_by_type = Counter(catalog[key][2] for key in missing)
     record(
         "acceptance_mission_coverage",
         catalog_rows=len(catalog),
         missing_link_targets=len(missing_targets),
         client_only=len(client),
         server_configured=len(server.intersection(missions)),
-        server_missing=len(server.difference(missions)),
+        server_missing=len(missing),
+        server_missing_by_type=[
+            {"mis_type": mis_type, "logic_type": logic_type, "count": count}
+            for (mis_type, logic_type), count in sorted(missing_by_type.items())
+        ],
         outside_catalog=len(missions.keys() - catalog.keys()),
         configured_client_only=len(client.intersection(missions)),
     )
@@ -270,7 +280,7 @@ def mission_chain_gaps(root, missions):
         if key not in catalog:
             missing_rows.add(key)
             continue
-        client_only, targets = catalog[key]
+        client_only, targets, _ = catalog[key]
         if not client_only and key not in missions:
             missing_profiles.add(key)
             continue

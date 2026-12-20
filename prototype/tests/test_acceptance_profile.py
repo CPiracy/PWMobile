@@ -501,8 +501,54 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
     assert event["client_only"] == 1
     assert event["server_configured"] == 2
     assert event["server_missing"] == 2
+    assert event["server_missing_by_type"] == [{"mis_type": None, "logic_type": None, "count": 2}]
     assert event["outside_catalog"] == 1
     assert event["configured_client_only"] == 1
+
+
+def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
+    """Classify only missing server rows by their mounted mission and logic types."""
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tMisType\tLogicType\n"
+        "11\t0\t12\t2\t5\n12\t1\t13\t2\t3\n13\t0\t14\t2\t3\n"
+        "14\t0\t0\t2\t3\n15\t0\t0\t2\t5\n16\t0\t0\t5\t3\n",
+        encoding="utf-8",
+    )
+    missions = {11: SimpleNamespace(start_professions=(1,))}
+    mission_chain_gaps(tmp_path, missions)
+    event = json.loads(capsys.readouterr().out)
+    assert event["server_missing"] == 4
+    assert event["server_missing_by_type"] == [
+        {"mis_type": 2, "logic_type": 3, "count": 2},
+        {"mis_type": 2, "logic_type": 5, "count": 1},
+        {"mis_type": 5, "logic_type": 3, "count": 1},
+    ]
+
+
+@pytest.mark.parametrize("change", ["mismatch", "missing", "duplicate", "truncated"])
+def test_mission_coverage_rejects_ambiguous_types(tmp_path, change):
+    """Require agreement when catalogued mission types are available."""
+    from pwm.config.acceptance import mission_chain_gaps
+
+    source = "Id\tIsClientMis\tNextMisID0\tMisType\tLogicType\n11\t0\t0\t2\t3\n"
+    changed = {
+        "mismatch": source.replace("2\t3", "2\t5"),
+        "missing": source.replace("\tLogicType", "").replace("\t3\n", "\n"),
+        "duplicate": source.replace("LogicType", "MisType"),
+        "truncated": source.replace("\t3\n", "\n"),
+    }[change]
+    for language, data in (("EN", source), ("FR", changed)):
+        path = tmp_path / "UpdateResPackage/ResData" / language / "Table/MisBase_JD.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text(data, encoding="utf-8")
+    with pytest.raises(ValueError, match="mission link"):
+        mission_chain_gaps(tmp_path, {})
 
 
 @pytest.mark.parametrize("configured", [None, 150000, 150220])

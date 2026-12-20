@@ -36,7 +36,8 @@ def check_safe_point(scene, root):
         root: Mounted CDN with localized scene tables.
 
     Returns:
-        Source coordinates, projected position and restoration checks.
+        Source coordinates, projected position, restoration checks and
+        reversible half-unit steps to restorable neighbors.
 
     Raises:
         ValueError: Missing or ambiguous data prevents a unique projection.
@@ -54,9 +55,22 @@ def check_safe_point(scene, root):
     if len(heights) != 1:
         raise ValueError("Safe point requires one base height")
     position = scene.ground.resolve_entry((x, heights.pop(), z))
+    steps = []
+    for direction, dx, dz in (("+x", 0.5, 0), ("-x", -0.5, 0), ("+z", 0, 0.5), ("-z", 0, -0.5)):
+        try:
+            target = scene.ground.resolve_entry((x + dx, position[1], z + dz))
+        except ValueError:
+            continue
+        if (
+            scene.accepts_move(position, target)
+            and scene.accepts_move(target, position)
+            and scene.accepts_saved_position(target, scene.ground_profile)
+        ):
+            steps.append(direction)
     return dict(
         scene=scene.class_id,
         source=source,
+        round_trip_steps=steps,
         position=position,
         restorable=scene.accepts_saved_position(position, scene.ground_profile),
         valid_return=valid_return(scene, position, scene.ground_correction(position)),

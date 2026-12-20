@@ -129,6 +129,7 @@ def test_safe_point_requires_one_unambiguous_surface(tmp_path, top):
     assert report["source"] == (0.25, 4.5, 0.25)
     assert report["position"] == (0.25, 2.43, 0.25)
     assert report["restorable"] and report["valid_return"]
+    assert report["round_trip_steps"] == ["+x"]
     assert scene.spawn == (0.75, 2.43, 0.25)
     with pytest.raises(ValueError, match="differs"):
         ground.resolve_entry(report["source"])

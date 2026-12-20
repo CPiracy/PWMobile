@@ -73,7 +73,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
     interval = int(os.environ.get("PWM_ACCEPTANCE_RECONNECT_SECONDS", "180"))
     if rounds < 0 or interval <= 0:
         pytest.fail("Use non-negative reconnect rounds and a positive interval in seconds")
-    files = ConfigFiles.load([Path(os.environ["PWM_ACCEPTANCE_PROFILE"]).resolve()])
+    paths = os.environ["PWM_ACCEPTANCE_PROFILE"].split(os.pathsep)
+    files = ConfigFiles.load([Path(path).resolve() for path in paths])
     _, args = parse_options(
         [],
         database=":memory:",

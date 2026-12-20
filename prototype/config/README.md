@@ -400,6 +400,13 @@ uv run --locked pwm --database acceptance.sqlite3 --game-port 0 --config "$PWM_A
 uv run --locked python -m pytest -q tests/game/acceptance_starts.py
 ```
 
+For a split profile, pass each file to the server with a separate
+`--config`. In the route test, set `PWM_ACCEPTANCE_PROFILE` to the same
+ordered paths, separated by the platform path separator. For example,
+use `base.toml:maps.toml:catalogs.toml` on Linux. The test checks the
+starter routes only. Run the full profile check separately to find
+missing missions outside those routes.
+
 The first command validates a single resolved profile without creating the
 database. The second runs two cases with disposable accounts and temporary
 databases. One turns in the guide mission directly. The other restarts

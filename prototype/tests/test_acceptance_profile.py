@@ -202,3 +202,39 @@ def test_practice_breakthrough_requires_usable_pills_in_the_same_bag():
         acceptance_gaps(scene, options)
     items[2075] = BagItem(10, True)
     assert not any("pill" in gap for gap in acceptance_gaps(scene, options))
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_required_acceptance_profile_controls_normal_startup(monkeypatch, tmp_path, complete):
+    """Stop an incomplete launch before binding, or continue through the normal factory."""
+    from pwm import runtime
+    from pwm.config import acceptance
+
+    config = tmp_path / "acceptance.toml"
+    config.write_text("[server]\nrequire_acceptance_profile = true\ngame_port = 0\n", encoding="utf-8")
+    database = tmp_path / "world.db"
+    monkeypatch.setattr(runtime, "game_options", lambda args: (object(), {}))
+    monkeypatch.setattr(runtime, "world_options", lambda args: {})
+    check = Mock(return_value=[] if complete else ["missing starting stats"])
+    monkeypatch.setattr(acceptance, "acceptance_gaps", check)
+    start = Mock(side_effect=OSError("test world factory reached"))
+    monkeypatch.setattr(runtime, "LocalWorldServer", start)
+    result = CliRunner().invoke(
+        cli.app,
+        [
+            "--config",
+            str(config),
+            "--database",
+            str(database),
+            "--",
+            "--game-scene",
+            "scene.json",
+            "--game-send-mask-file",
+            "local.bin",
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert ("test world factory reached" if complete else "missing starting stats") in result.output
+    assert not database.exists()
+    check.assert_called_once()
+    assert start.call_count == int(complete)

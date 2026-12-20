@@ -59,6 +59,22 @@ profiles and arguments together.
 
 Each listener uses a separate loopback port. Use `0` to let the OS choose a free port.
 
+## Integration checks
+
+Set `require_acceptance_profile = true` in the `[server]` section of the
+integration world. Each launch checks the resolved game settings before
+opening the database or starting listeners. Leave this option out of small
+test scenarios. To check a profile and exit, run:
+
+```sh
+uv run --locked pwm --config local.toml --config game.toml --check-acceptance-profile
+```
+
+The check covers starter routes, health and mana profiles, starting quests,
+inventory, dye materials, mount skins, Riverside market access and catalogue
+visibility. It also checks Practice pills when Practice is configured.
+Client screens and the remaining cross-profile rules still need a live test.
+
 ## Client sign-in
 
 Add the [client HTTPS settings](config/client.md) to use the dedicated

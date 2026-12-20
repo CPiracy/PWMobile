@@ -61,6 +61,23 @@ class RoomOwner(Base):
     deadline: Mapped[int | None]
 
 
+def cap_deadlines(database, destination):
+    """Keep earlier group deadlines binding across profile changes and restarts.
+
+    Args:
+        database: Transaction configuring the world.
+        destination: Registered group dungeon template.
+    """
+    deadline = destination.copy_deadline
+    if deadline is not None:
+        rooms = RoomOwner.__table__
+        statement = update(rooms).where(
+            rooms.c.destination == destination.class_id,
+            rooms.c.deadline.is_(None) | (rooms.c.deadline > deadline),
+        )
+        execute(database, statement.values(deadline=deadline))
+
+
 def open_room(database, party_id, destination):
     """Reserve the new room in the same transaction as the group transfer."""
     number = allocate(database)

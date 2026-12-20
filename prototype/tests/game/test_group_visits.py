@@ -210,3 +210,87 @@ def test_closed_visit_keeps_origin_until_return_is_possible(tmp_path, unavailabl
         with web.transaction() as db:
             assert visits.current(db, role) is None
         assert game.restore_group_visit(account, restored) == restored
+
+
+@pytest.fixture
+def admitted_party(tmp_path):
+    """Start three of four eligible characters in a timed room on a persistent world."""
+    accounts = {f"user{i}": f"synthetic-repeated-party-room-key-{i}" for i in range(4)}
+    entries = tuple(zip(accounts, range(1, 5), strict=True))
+    source = Scene(
+        SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=(1, 2, 3, 4), party_instance_size=3
+    )
+    room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+    launch = partial(
+        GlobalGameServer,
+        port=0,
+        scene=source,
+        extra_scenes=(room,),
+        combat=combat,
+        send_mask=fixture.SERVER_MASK,
+        scene_players=True,
+        starting_stats=fixture.LAB_STARTING_STATS,
+    )
+    server = partial(LocalWorldServer, tmp_path / "timeout.db", port=0, accounts=accounts)
+    with server() as web, launch(web) as game:
+        web.clock = lambda: 1000
+        for account, role in entries:
+            assert game.create_role(account, f"Visitor{role}", {2: 0, 3: 1}, [])["id"] == role
+        with web.transaction(write=True) as db:
+            party = local_party.create(db, 1)
+            for _, member in entries[1:3]:
+                local_party.join(db, member, party)
+        assert game.persist_phoenix_admission(entries[:3], room, ready_deadline=1050)
+
+    return server, launch, room, entries, party
+
+
+def test_shortened_deadline_stays_closed_after_profile_restored(admitted_party):
+    """Keep the room closed for an offline participant after a timeout was observed."""
+    server, launch, room, entries, _ = admitted_party
+    with server() as web, launch(web, extra_scenes=(replace(room, copy_deadline=1030),)) as game:
+        web.clock = lambda: 1031
+        assert game.group_copy_result(*entries[0])["status"] == "timeout"
+        account, role = entries[0]
+        returned = game.restore_group_visit(account, game.role(account, role))
+        assert returned["scene_class"] == SOURCE
+
+    with server() as web, launch(web) as game:
+        web.clock = lambda: 1040
+        account, role = entries[1]
+        returned = game.restore_group_visit(account, game.role(account, role))
+        assert returned["scene_class"] == SOURCE
+
+
+def test_old_offline_membership_cannot_enter_new_room_of_same_party(admitted_party):
+    """Keep the old visit separate when a party replaces a member and opens another room."""
+    server, launch, room, entries, party = admitted_party
+    first = entries[:3]
+    second = (entries[0], entries[2], entries[3])
+    with server() as web, launch(web) as game:
+        web.clock = lambda: 1000
+        with web.transaction(write=True) as db:
+            combat_store.save_impact(db, (DESTINATION, 37, 9210), 0, 1, 1, 1100000, 1000100)
+            former = local_party.party_for(db, 2)
+            local_party.leave(db, 2, party, former["membership_id"])
+            local_party.join(db, 4, party)
+        for account, role in (first[0], first[2]):
+            assert game.restore_group_visit(account, game.role(account, role))["scene_class"] == SOURCE
+        assert game.persist_phoenix_admission(second, room, ready_deadline=1050)
+        assert game.group_copy_result(*second[0])["instance"] == 38
+        with web.transaction(write=True) as db:
+            replaced = local_party.party_for(db, 4)
+            local_party.leave(db, 4, party, replaced["membership_id"])
+            local_party.join(db, 2, party)
+
+    with server() as web, launch(web) as game:
+        web.clock = lambda: 1020
+        account, role = first[1]
+        old = game.role(account, role)
+        assert old["scene_instance"] == 37
+        assert game.group_copy_result(account, role) is None
+        assert game.restore_group_visit(account, old)["scene_class"] == SOURCE
+        for account, role in (second[0], second[1]):
+            assert game.restore_group_visit(account, game.role(account, role))["scene_instance"] == 38
+        account, role = second[2]
+        assert game.restore_group_visit(account, game.role(account, role))["scene_class"] == SOURCE

@@ -112,6 +112,8 @@ def _restore_roles(server, database):
     server.has_group_visits = server.group_admission or table_exists(database, visits.Visit)
     if server.has_group_visits:
         ensure_tables(database, visits.Visit, visits.InstanceCounter, visits.RoomOwner)
+        if destination := server.scenes.get(global_phoenix.DESTINATION):
+            visits.cap_deadlines(database, destination)
     if server.group_admission:
         visits.initialize_counter(database, server.scenes[global_phoenix.DESTINATION])
     for profession, sex in server.starting_stats:

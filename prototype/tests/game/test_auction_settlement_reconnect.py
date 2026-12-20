@@ -133,6 +133,37 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             world_duration=600,
         )
 
+    def test_guild_winner_can_collect_a_paid_item_after_leaving_without_listing_access(self):
+        """Keep the original buyer's receipt independent of current guild visibility."""
+        with self.world(90) as (web, game):
+            seller, buyer = self.create_participants(web, game, ("FormerSeller", "FormerBuyer"))
+            with web.transaction(write=True) as db:
+                local_guild.create(db, seller[1], "AuctionGuild", clock=web.clock)
+                local_guild.apply(db, seller[1], "local", {"action": "invite", "target": buyer[1]})
+                guild_id = local_guild.membership(db, seller[1])["id"]
+                local_guild.accept(db, buyer[1], guild_id, clock=web.clock)
+            self.assertTrue(game.grant_item("local", seller[1], ITEM, 1))
+            (stack,) = self.inventory(web, seller)
+            lot = local_auction_bid.create_bid_lot(
+                web.account_store, seller[1], 200, web.clock, bag=game.bag, item_guid=stack["guid"], guild_only=True
+            )
+            web.clock = lambda: 160
+            local_auction_bid.place_bid(web.account_store, lot, buyer[1], 30, web.clock, initial=100, bag=game.bag)
+            with web.transaction(write=True) as db:
+                local_guild.leave(db, local_guild.membership(db, buyer[1]), buyer[1])
+            self.assertEqual(self.action(web, buyer, "read", lot_id=lot)[0], 404)
+            self.assertEqual(self.action(web, buyer, "history"), (200, {"sales": []}))
+            self.assertEqual(self.inventory(web, buyer), [])
+        with self.world(201) as (web, game):
+            seller, buyer = self.relogin(web, (seller, buyer))
+            for _ in range(2):
+                self.assertEqual(self.action(web, buyer, "read", lot_id=lot)[0], 404)
+                self.assertEqual(len(self.action(web, buyer, "history")[1]["sales"]), 1)
+                (received,) = self.inventory(web, buyer)
+                self.assertEqual((received["item_id"], received["quantity"]), (ITEM, 1))
+            self.assertEqual(self.action(web, seller, "balance")[1]["available"], 130)
+            self.assertEqual(self.action(web, buyer, "balance")[1]["available"], 70)
+
     def test_records_recover_an_unsold_item_only_for_its_seller_after_restart(self):
         """Return one expired personal listing without its old ID or a sale."""
         with self.world(90) as (web, game):

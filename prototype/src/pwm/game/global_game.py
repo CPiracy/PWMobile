@@ -17365,7 +17365,7 @@ class GlobalGameServer(ThreadingTCPServer):
             with suppress(OSError):
                 handler.publish_wallet({BOUND_INGOTS: balance})
 
-    def settle_viewed_bid(self, account, role_id, lot_id, *, guild_id=None):
+    def settle_viewed_bid(self, account, role_id, lot_id, *, guild_id=None, receipt_only=False):
         """Apply the same deadline and delivery rules for list, receipt and history reads.
 
         Args:
@@ -17373,6 +17373,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Character viewing the lot.
             lot_id: Candidate lot, checked again during settlement.
             guild_id: Required current guild for a guild listing refresh.
+            receipt_only: Limit history recovery to this role's personal deliveries.
 
         Raises:
             RuleError: A delivery rule prevented settlement.
@@ -17386,6 +17387,7 @@ class GlobalGameServer(ThreadingTCPServer):
             viewer_id=role_id,
             bag=self.bag,
             required_guild_id=guild_id,
+            receipt_only=receipt_only,
             role_selected=account.character_id == role_id,
             guild_storage_slots=self.guild_storage_slots,
             publish_delivery=self.publish_bid_delivery,
@@ -17409,7 +17411,7 @@ class GlobalGameServer(ThreadingTCPServer):
             lots = local_auction_bid.pending_deliveries(database, role_id, int(clock()))
         for lot in lots:
             try:
-                self.settle_viewed_bid(account, role_id, lot)
+                self.settle_viewed_bid(account, role_id, lot, receipt_only=True)
             except storage_errors.Error as error:
                 record("game_auction_delivery_storage_error", role_id=role_id, lot_id=lot, error=type(error).__name__)
             except RuleError as error:

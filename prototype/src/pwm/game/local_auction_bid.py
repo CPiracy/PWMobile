@@ -467,6 +467,7 @@ def close_bid_lot(
     bag=None,
     role_selected=True,
     required_guild_id=None,
+    receipt_only=False,
     publish_delivery=None,
     guild_storage_slots=None,
     sale_delivery="bag",
@@ -489,6 +490,7 @@ def close_bid_lot(
         bag: Catalogue used to deliver or return an item to a backpack.
         role_selected: Whether the actor is the session's selected role.
         required_guild_id: Require current membership in this guild for a native refresh.
+        receipt_only: Settle only a due personal delivery for the viewer.
         guild_storage_slots: Capacity for unsold public event rewards.
         publish_delivery: Optional callback receiving the owner account, recipient role and changed
             backpack slots or a letter after the item delivery commits.
@@ -512,6 +514,13 @@ def close_bid_lot(
         actor_id = owner_id if owner_id is not None else viewer_id
         if required_guild_id is not None:
             if guild_id != required_guild_id or not role_selected or not _is_guild_member(database, guild_id, actor_id):
+                return False
+        elif receipt_only:
+            if owner_id is not None or item_id is None or now < expires_at:
+                return False
+            if bidder_id is None and store.is_event(database, lot_id):
+                return False
+            if viewer_id != (bidder_id if bidder_id is not None else seller):
                 return False
         elif not _can_view(database, guild_id, seller, actor_id, role_selected):
             return False

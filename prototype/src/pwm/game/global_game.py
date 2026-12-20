@@ -500,7 +500,6 @@ from pwm.game.global_shop import (
     BUYBACK_PACK,
     CURRENCY_BALANCE_LIMITS,
     GED_COIN,
-    GLORY_COIN,
     GOLD_COIN,
     HONOR_COIN,
     MAX_BALANCE,
@@ -517,6 +516,7 @@ from pwm.game.global_shop import (
     parse_shop,
     save_wallet_balance,
     shop_arguments,
+    store_balances,
     wallet_balance,
 )
 from pwm.game.global_star_shift import (
@@ -13260,37 +13260,17 @@ class GlobalGameServer(ThreadingTCPServer):
         if mail is None and (self.market is not None or self.auction is not None or item_mail):
             mail = []
         self.mail = parse_mail(mail, self.bag, int(time()))
-        self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
-        if self.common_limit_shop is not None:
-            silver = self.common_limit_shop.starting_silver
-            if self.wallet_defaults.setdefault(SILVER_COIN, silver) != silver:
-                raise ValueError("Common Limit Shop and NPC shop require the same starting silver")
-            if self.common_limit_shop.starting_zhenbao_coin is not None:
-                self.wallet_defaults[ZHENBAO_COIN] = self.common_limit_shop.starting_zhenbao_coin
-        if self.limit_shop is not None:
-            initial = self.limit_shop.starting_bound_ingots
-            if self.wallet_defaults.setdefault(BOUND_INGOTS, initial) != initial:
-                raise ValueError("Limit Shop and NPC shop require the same starting bound ingots")
-        if self.market is not None:
-            for currency, balance in self.market.catalog.starting_balances.items():
-                if self.wallet_defaults.setdefault(currency, balance) != balance:
-                    raise ValueError("Shop and market need the same starting wallet balances")
-        if self.bag is not None:
-            for shop in self.bag.auto_sell:
-                self.wallet_defaults.setdefault(SILVER_INGOTS if shop == 0 else ZHENBAO_COIN, 0)
-        for yuanbao_shop in (self.mall, self.token_shop):
-            if yuanbao_shop is not None:
-                initial = yuanbao_shop.starting_yuanbao
-                if self.wallet_defaults.setdefault(YUANBAO, initial) != initial:
-                    raise ValueError("Shop profiles disagree on the initial YuanBao balance")
-        if self.auction is not None:
-            self.auction.apply_starting_balances(self.wallet_defaults)
-        if self.exchange is not None:
-            initial = self.exchange.starting_glory_coins
-            if self.wallet_defaults.setdefault(GLORY_COIN, initial) != initial:
-                raise ValueError("Exchange and NPC shop profiles disagree on the initial GloryCoins balance")
-            for offer in self.exchange.offers.values():
-                self.wallet_defaults.setdefault(offer.currency, 0)
+        self.wallet_defaults = store_balances(
+            bag=self.bag,
+            shop=self.shop,
+            common_limit_shop=self.common_limit_shop,
+            limit_shop=self.limit_shop,
+            market=self.market,
+            mall=self.mall,
+            token_shop=self.token_shop,
+            auction=self.auction,
+            exchange=self.exchange,
+        )
         if self.currency_exchange is not None:
             self.wallet_defaults.setdefault(GOLD_COIN, 0)
             self.wallet_defaults.setdefault(SILVER_COIN, 0)

@@ -264,6 +264,60 @@ class Shop:
         return Trade({slot: Stack(item_id, guid, bool(bound), quantity)}, currency, balance, {buyback_slot: None})
 
 
+def store_balances(*, bag, shop, common_limit_shop, limit_shop, market, mall, token_shop, auction, exchange):
+    """Merge parsed store balances without silently replacing a currency amount.
+
+    Args:
+        bag: Backpack profile with automatic sales.
+        shop: NPC shop providing the base wallet.
+        common_limit_shop: Rotating offers with personal quotas.
+        limit_shop: Offers paid with bound ingots.
+        market: Player stalls sharing the wallet.
+        mall: Mall with an initial YuanBao balance.
+        token_shop: Event store using YuanBao.
+        auction: Auction with starting bids and buyout funds.
+        exchange: Daily exchange with Glory Coins.
+
+    Returns:
+        A fresh wallet mapping for the enabled profiles.
+
+    Raises:
+        ValueError: Two stores disagree about an initial balance.
+    """
+    balances = dict(shop.starting_balances) if shop is not None else {}
+    if common_limit_shop is not None:
+        silver = common_limit_shop.starting_silver
+        if balances.setdefault(SILVER_COIN, silver) != silver:
+            raise ValueError("Common Limit Shop and NPC shop require the same starting silver")
+        if common_limit_shop.starting_zhenbao_coin is not None:
+            balances[ZHENBAO_COIN] = common_limit_shop.starting_zhenbao_coin
+    if limit_shop is not None:
+        initial = limit_shop.starting_bound_ingots
+        if balances.setdefault(BOUND_INGOTS, initial) != initial:
+            raise ValueError("Limit Shop and NPC shop require the same starting bound ingots")
+    if market is not None:
+        for currency, balance in market.catalog.starting_balances.items():
+            if balances.setdefault(currency, balance) != balance:
+                raise ValueError("Shop and market need the same starting wallet balances")
+    if bag is not None:
+        for shop_id in bag.auto_sell:
+            balances.setdefault(SILVER_INGOTS if shop_id == 0 else ZHENBAO_COIN, 0)
+    for yuanbao_shop in (mall, token_shop):
+        if yuanbao_shop is not None:
+            initial = yuanbao_shop.starting_yuanbao
+            if balances.setdefault(YUANBAO, initial) != initial:
+                raise ValueError("Shop profiles disagree on the initial YuanBao balance")
+    if auction is not None:
+        auction.apply_starting_balances(balances)
+    if exchange is not None:
+        initial = exchange.starting_glory_coins
+        if balances.setdefault(GLORY_COIN, initial) != initial:
+            raise ValueError("Exchange and NPC shop profiles disagree on the initial GloryCoins balance")
+        for offer in exchange.offers.values():
+            balances.setdefault(offer.currency, 0)
+    return balances
+
+
 def parse_shop(config, bag, *, offers=None):
     if config is None:
         if offers:

@@ -15,7 +15,7 @@ from pwm.game.global_limit_shop import parse_limit_shop
 from pwm.game.global_mall import parse_mall
 from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_missions import parse_missions
-from pwm.game.global_shop import parse_shop
+from pwm.game.global_shop import parse_shop, store_balances
 from pwm.game.global_token_shop import parse_token_shop
 
 
@@ -69,12 +69,12 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
     )
-    parse_shop(options.get("shop"), bag, offers=economy.shop if economy else None)
-    parse_common_limit_shop(options.get("common_limit_shop"), bag)
-    parse_limit_shop(options.get("limit_shop"), bag)
-    parse_mall(options.get("mall"), bag)
-    parse_exchange(options.get("exchange"), bag)
-    parse_token_shop(options.get("token_shop"), bag)
+    shop = parse_shop(options.get("shop"), bag, offers=economy.shop if economy else None)
+    common_limit_shop = parse_common_limit_shop(options.get("common_limit_shop"), bag)
+    limit_shop = parse_limit_shop(options.get("limit_shop"), bag)
+    mall = parse_mall(options.get("mall"), bag)
+    exchange = parse_exchange(options.get("exchange"), bag)
+    token_shop = parse_token_shop(options.get("token_shop"), bag)
     if (charms := options.get("fate_charms")) is not None:
         companions = options.get("eidolon_missions")
         required = global_eidolons.parse(companions, missions)[0] if companions is not None else {}
@@ -99,6 +99,7 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
     if not any(item.mount_skin and item.mount_skin.color_count > 1 for item in items):
         gaps.append("--game-mount-skins / --game-bag: missing mount dye choices")
     auction = parse_auction(options.get("auction"), bag, tables=options.get("auction_tables"))
+    market = None
     if not options.get("market"):
         gaps.append("--game-market: supply the authored market profile")
     else:
@@ -109,8 +110,17 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
             stall_commission=economy.stall_commission if economy else None,
         )
         market.validate_entrance(registered)
-        if auction is not None:
-            auction.apply_starting_balances(dict(market.catalog.starting_balances))
+    store_balances(
+        bag=bag,
+        shop=shop,
+        common_limit_shop=common_limit_shop,
+        limit_shop=limit_shop,
+        market=market,
+        mall=mall,
+        token_shop=token_shop,
+        auction=auction,
+        exchange=exchange,
+    )
     return gaps
 
 

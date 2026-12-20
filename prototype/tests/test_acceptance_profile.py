@@ -64,17 +64,19 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("change", "error"),
+    ("change", "mall_balance", "error"),
     [
-        ({}, None),
-        ({"starting_balances": {"0": 100, "2": 300}}, "same starting silver"),
-        ({"starting_balances": {"0": 200000, "2": 75}}, "initial wallet balance"),
-        ({"scene_class": 2}, "Market entrance NPC"),
-        ({"npc_data_id": 404}, "Market entrance NPC"),
-        ({"items": {}}, "eligible items"),
+        ({}, None, None),
+        ({}, 300, None),
+        ({}, 301, "initial YuanBao balance"),
+        ({"starting_balances": {"0": 100, "2": 300}}, None, "same starting silver"),
+        ({"starting_balances": {"0": 200000, "2": 75}}, None, "initial wallet balance"),
+        ({"scene_class": 2}, None, "Market entrance NPC"),
+        ({"npc_data_id": 404}, None, "Market entrance NPC"),
+        ({"items": {}}, None, "eligible items"),
     ],
 )
-def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp_path, change, error):
+def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp_path, change, mall_balance, error):
     """Accept configured data without enabling checkout or opening listeners."""
     from pwm import runtime
     from pwm.game.global_inventory import BagItem, BagProfile
@@ -137,6 +139,11 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
             **change,
         },
     }
+    if mall_balance is not None:
+        offer = dict(
+            item_id=24535, stack=1, price=5, discount=3, sell_start=-1, sell_end=-1, sale_start=-1, sale_end=-1
+        )
+        options["mall"] = {"starting_yuanbao": mall_balance, "offers": {"1": offer}}
     monkeypatch.setattr(runtime, "world_options", lambda args: {})
     monkeypatch.setattr(runtime, "game_options", lambda args: (scene, options))
     start = Mock(side_effect=AssertionError("listener opened"))

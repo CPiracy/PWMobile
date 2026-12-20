@@ -1,7 +1,7 @@
 """Verify the instance voice route from a native party admission."""
 
 import unittest
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from functools import partial
 from unittest.mock import patch
@@ -77,7 +77,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
         """Keep a renewed member out of the old visit until a new admission."""
         self.check_two_live_parties(named=True, renew=True)
 
-    def check_two_live_parties(self, *, named, renew=False):
+    @contextmanager
+    def two_live_parties(self, *, named, renew=False):
         """Hold six live participants on one map while each group finishes separately."""
         accounts = {f"user{i}": f"local-two-team-instance-fixture-{i}" for i in range(6)}
         origins = {role: (role * 1.25, 2.5, 3.75) for role in range(1, 7)}
@@ -110,9 +111,10 @@ class TcpInstanceSignalTest(unittest.TestCase):
             ExitStack() as stack,
         ):
             web.clock = lambda: 1000
-            clients = {}
+            clients, tokens = {}, {}
             for role, key in enumerate(accounts.values(), 1):
-                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                tokens[role], ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
                 clients[role] = client
                 self.take(client, 10003)
                 self.assertEqual(self.create(client, f"Member{role}"), role)
@@ -136,6 +138,51 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 for role in range(leader, leader + 3):
                     self.assign(clients[role], room if leader == 1 else replace(room, instance=38))
 
+            yield web, game, clients, tokens, origins
+
+    def test_instance_audio_isolated_across_two_live_parties(self):
+        """Keep both talkers and listeners in their own visit through a group victory."""
+        with self.two_live_parties(named=False) as (web, game, clients, tokens, _):
+
+            def signal(role, body=None, status=200):
+                """Read or publish a synthetic signal in the selected character's visit."""
+                method = "POST" if body is not None else "GET"
+                code, data = request(web.server_port, method, SIGNAL, tokens[role], body)
+                self.assertEqual(code, status, data)
+                return data
+
+            for role in clients:
+                status, _ = request(
+                    web.server_port, "POST", "/world/enter", tokens[role], {"character_id": role, "locale": "EN"}
+                )
+                self.assertEqual(status, 200)
+                option = {"receive_only": True} if role in (3, 6) else {"enabled": True}
+                self.assertEqual(signal(role, option), ENABLED)
+            for role in (1, 4, 2, 5):
+                self.assertEqual(signal(role, SAMPLE, 201), {"status": "sent"})
+            for first in (1, 4):
+                for role in (first, first + 1, first + 2):
+                    expected = [SAMPLE | {"sender_id": i} for i in (first, first + 1) if i != role]
+                    self.assertEqual(signal(role)["samples"], expected)
+            clients[1].send(12890, integer(1, 9212) + integer(2, 9210))
+            self.assertEqual(self.wait_fields(clients[1], 11977)[1], 1)
+            for role in (1, 2, 3):
+                self.assertEqual(signal(role, status=409), INACTIVE)
+            self.assertEqual(signal(4, SAMPLE, 201), {"status": "sent"})
+            self.assertEqual([frame["sender_id"] for frame in signal(6)["samples"]], [4, 5, 4])
+            with web.transaction(write=True) as db:
+                member = local_party.party_for(db, 6)
+                local_party.leave(db, 6, member["id"], member["membership_id"])
+                local_party.join(db, 6, member["id"])
+            self.assertEqual(signal(6, status=409), INACTIVE)
+            self.assertEqual(signal(6, {"receive_only": True}, 409), INACTIVE)
+
+    def check_two_live_parties(self, *, named, renew=False):
+        """Exercise transfers, rewards and individual exits after group admission."""
+        with self.two_live_parties(named=named, renew=renew) as (web, game, clients, _, origins), ExitStack() as stack:
+            source, room, floor = (game.scenes[key] for key in (SOURCE, DESTINATION, 91))
+            with web.transaction() as db:
+                party = local_party.party_for(db, 4)["id"]
             if renew:
                 with web.transaction(write=True) as db:
                     membership = local_party.party_for(db, 6)

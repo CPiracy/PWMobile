@@ -353,3 +353,18 @@ and credit commit together. Reconnecting to an existing run, changing floors
 or entering after the daily cap gives no extra points. The calendar uses
 one daily counter per role. Change the objective at a day boundary or use
 a fresh test database to avoid carrying progress between objectives.
+
+## Deferred entrance after automatic acceptance
+
+An automatic follow-up with prerequisites can set
+`action.copy_scene.entry_area = { position = [12.5, 3.0, 7.5], radius = 2.0 }`
+in its mission definition. Use coordinates in the source scene. The
+server verifies the center against the source ground and checks the
+saved position on entry. Omit the area to keep the existing route.
+NPC acceptance, client acceptance, immediate entry and dedicated solo
+challenges do not use this option.
+
+For a first floor with dedicated admission, accept a defeat objective
+without scripted entry events. Only the challenge enters the floor.
+Defeating the targets completes the objective and leaves the character
+on the floor. Leave the instance to turn in the mission in town.

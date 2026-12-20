@@ -265,6 +265,26 @@ def lot_state(database, lot_id):
     return execute(database, query).fetchone()
 
 
+def pending_wins(database, role_id, now):
+    """List expired item lots whose leading bidder still awaits delivery.
+
+    Args:
+        database: Read transaction used to collect candidates before settlement.
+        role_id: Character opening their own records.
+        now: Current time in Unix seconds.
+
+    Returns:
+        Open lot IDs in deadline order, excluding credit-only holds.
+    """
+    query = (
+        select(BidLot.id)
+        .join(BidDelivery)
+        .where(BidLot.bidder_id == role_id, BidLot.closed_at.is_(None), BidLot.expires_at <= now)
+        .order_by(BidLot.expires_at, BidLot.id)
+    )
+    return [lot_id for (lot_id,) in execute(database, query)]
+
+
 def active_lots(database, guild_id, now):
     """List current world or guild offers in creation order."""
     query = (

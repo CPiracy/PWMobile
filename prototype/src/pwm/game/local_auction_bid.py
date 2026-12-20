@@ -6,6 +6,7 @@ from random import sample
 from pwm.db import auction as store
 from pwm.db.auction import DEFAULT_COMMISSION_BPS, MAX_BID_CREDITS, hold_delivery, initialize_bids, settlement_lot
 from pwm.db.auction import item_lot as item_lot
+from pwm.db.auction import pending_wins as pending_wins
 from pwm.db.auction import sale_rows as sale_rows
 from pwm.db.errors import IntegrityError
 from pwm.db.inventory import stored_elsewhere

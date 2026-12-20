@@ -133,6 +133,55 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             world_duration=600,
         )
 
+    def test_records_retry_an_expired_win_after_freeing_space_and_restarting(self):
+        """Recover a held purchase without an old listing ID or a second charge."""
+        from pwm.game.global_inventory import consume_item_stack, load_bag
+
+        with self.world(90) as (web, game):
+            seller, buyer = self.create_participants(web, game, ("HeldSeller", "HeldBuyer"))
+            self.assertTrue(game.grant_item("local", seller[1], ITEM, 1))
+            self.assertTrue(game.grant_item("second", buyer[1], ITEM, 10))
+            (stack,) = self.inventory(web, seller)
+            status, created = self.action(web, seller, "create", expires_at=200, item_guid=stack["guid"])
+            self.assertEqual(status, 200)
+            lot = created["lot_id"]
+            self.assertEqual(self.action(web, buyer, "bid", lot_id=lot, amount=30)[0], 200)
+            web.clock = lambda: 200
+            self.assertEqual(self.action(web, seller, "read", lot_id=lot)[0], 409)
+            self.assertEqual(self.action(web, seller, "balance")[1]["available"], 100)
+            self.assertEqual(self.action(web, buyer, "balance")[1]["available"], 70)
+
+        with self.world(201) as (web, game):
+            token, ticket = self.ticket(web, fixture.OTHER_KEY)
+            buyer = token, buyer[1]
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, buyer[1]))
+                self.take(client, 12354)
+                self.read_scene(client, buyer[1])
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                client.send(11627)
+                self.assertEqual(self.take(client, 12867), {})
+                with web.transaction(write=True) as db:
+                    held = load_bag(db, buyer[1])
+                    consume_item_stack(db, buyer[1], 0, held[0], 1)
+                (seller,) = self.relogin(web, (seller,))
+                self.assertEqual(self.action(web, seller, "history"), (200, {"sales": []}))
+                client.send(11627)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 5)
+                history = self.take(client, 12867)
+                self.assertTrue(history)
+                client.send(11627)
+                self.assertEqual(self.take(client, 12867), history)
+            with web.transaction() as db:
+                self.assertEqual(len(local_auction_bid.sale_history(db, buyer[1])), 1)
+                self.assertEqual(sum(slot.quantity for slot in load_bag(db, buyer[1]).values()), 10)
+            self.assertEqual(self.action(web, seller, "balance")[1]["available"], 130)
+            self.assertEqual(self.action(web, buyer, "balance")[1]["available"], 70)
+
     def test_guild_bid_waiting_for_write_cannot_follow_lot_to_world(self):
         """Reject the original guild request when the item changes markets before the write."""
         from pwm.db.wallet import wallet_balance

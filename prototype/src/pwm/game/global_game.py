@@ -6874,19 +6874,7 @@ class GameHandler(BaseRequestHandler):
                 if lot is None:
                     return
             if lot["closed_at"] is None and lot["expires_at"] <= now:
-                local_auction_bid.close_bid_lot(
-                    self.server.world.account_store,
-                    lot_id,
-                    clock,
-                    initial=self.server.test_bid_credits,
-                    viewer_id=self.role_id,
-                    bag=self.server.bag,
-                    required_guild_id=guild_id,
-                    role_selected=self.account.character_id == self.role_id,
-                    guild_storage_slots=self.server.guild_storage_slots,
-                    publish_delivery=self.server.publish_bid_delivery,
-                    sale_delivery=self.server.world.settings.economy.delivery.get("auction", "bag"),
-                )
+                self.server.settle_viewed_bid(self.account, self.role_id, lot_id, guild_id=guild_id)
             with self.server.world.transaction() as database:
                 if guild_auction:
                     member = local_guild.membership(database, self.role_id)
@@ -7037,6 +7025,8 @@ class GameHandler(BaseRequestHandler):
         bids = self.server.test_bid_credits is not None
         if not (buyouts or bids):
             return
+        if bids:
+            self.server.retry_auction_wins(self.account, self.role_id)
         with self.server.world.transaction() as database:
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:
@@ -17338,6 +17328,54 @@ class GlobalGameServer(ThreadingTCPServer):
             with suppress(OSError):
                 handler.publish_wallet({BOUND_INGOTS: balance})
 
+    def settle_viewed_bid(self, account, role_id, lot_id, *, guild_id=None):
+        """Apply the same deadline and delivery rules for list, receipt and history reads.
+
+        Args:
+            account: Authenticated viewer.
+            role_id: Character viewing the lot.
+            lot_id: Candidate lot, checked again during settlement.
+            guild_id: Required current guild for a guild listing refresh.
+
+        Raises:
+            RuleError: A delivery rule prevented settlement.
+            storage_errors.Error: The settlement could not be saved.
+        """
+        local_auction_bid.close_bid_lot(
+            self.world.account_store,
+            lot_id,
+            self.world.clock,
+            initial=self.test_bid_credits,
+            viewer_id=role_id,
+            bag=self.bag,
+            required_guild_id=guild_id,
+            role_selected=account.character_id == role_id,
+            guild_storage_slots=self.guild_storage_slots,
+            publish_delivery=self.publish_bid_delivery,
+            sale_delivery=self.world.settings.economy.delivery.get("auction", "bag"),
+        )
+
+    def retry_auction_wins(self, account, role_id):
+        """Settle outstanding purchases even after their listings have vanished.
+
+        Each settlement rechecks eligibility and commits separately so a full
+        bag cannot undo a different delivery or hide the existing records.
+
+        Args:
+            account: Authenticated account requesting records.
+            role_id: Owned character whose wins should be retried.
+        """
+        clock = self.world.clock
+        with self.world.transaction() as database:
+            if owned_role(database, account.id, role_id) is None:
+                return
+            lots = local_auction_bid.pending_wins(database, role_id, int(clock()))
+        for lot in lots:
+            try:
+                self.settle_viewed_bid(account, role_id, lot)
+            except RuleError as error:
+                record("game_auction_win_pending", role_id=role_id, lot_id=lot, reason=str(error))
+
     def test_bid_action(self, account, role_id, body):
         """Apply an isolated test bid action for an owned role.
 
@@ -17381,6 +17419,8 @@ class GlobalGameServer(ThreadingTCPServer):
         role_selected = account.character_id == role_id
         clock = self.world.clock
         initial = self.test_bid_credits
+        if action == "history":
+            self.retry_auction_wins(account, role_id)
         if action in ("balance", "history"):
             with self.world.transaction() as database:
                 if action == "balance":
@@ -17404,18 +17444,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if action == "read":
             lot = local_auction_bid.read_bid_lot_for(store, lot_id, role_id, role_selected=role_selected)
             if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
-                local_auction_bid.close_bid_lot(
-                    store,
-                    lot_id,
-                    clock,
-                    initial=initial,
-                    viewer_id=role_id,
-                    bag=self.bag,
-                    role_selected=role_selected,
-                    guild_storage_slots=self.guild_storage_slots,
-                    publish_delivery=self.publish_bid_delivery,
-                    sale_delivery=self.world.settings.economy.delivery.get("auction", "bag"),
-                )
+                self.settle_viewed_bid(account, role_id, lot_id)
                 lot = local_auction_bid.read_bid_lot_for(store, lot_id, role_id, role_selected=role_selected)
             return lot
         if action == "bid":

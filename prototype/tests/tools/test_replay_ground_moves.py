@@ -41,6 +41,8 @@ def test_one_way_and_unsavable_moves_do_not_count_as_recovered():
         "scene": 91,
         "requests": 5,
         "distinct_moves": 4,
+        "repeated_correction_runs": 1,
+        "longest_correction_run": 5,
         "forward": 4,
         "bidirectional": 3,
         "recoverable": 2,
@@ -56,6 +58,31 @@ def test_bad_event_fails_without_exposing_log_values(point):
     """Reject malformed position data instead of silently improving the rate."""
     with pytest.raises(ValueError, match="line 2$"):
         replay(floor(), [refusal([1, 0, 0]), refusal(point)])
+
+
+@pytest.mark.parametrize("event", ["game_position_saved", "game_scene_assigned"])
+def test_correction_runs_are_scoped_to_one_role_and_reset_on_progress(event):
+    """Distinguish repeated wall contact from isolated corrections in a shared log."""
+    rejected = dict(json.loads(refusal([1, 0, 0])), role_id=1, instance=1)
+    events = [
+        rejected,
+        dict(rejected, role_id=2),
+        dict(rejected, position=[2, 0, 0]),
+        dict(rejected, event=event),
+        rejected,
+        dict(rejected, instance=2),
+        dict(rejected, corrected_to=[1, 0, 0]),
+        dict(rejected, corrected_to=[1, 0, 0]),
+    ]
+    report = replay(floor(), map(json.dumps, events))
+    assert report["repeated_correction_runs"] == 2
+    assert report["longest_correction_run"] == 2
+
+
+def test_invalid_role_does_not_merge_unrelated_runs():
+    """Reject malformed role identifiers without including their contents."""
+    with pytest.raises(ValueError, match="line 1$"):
+        replay(floor(), ['{"event":"game_position_saved","role_id":[]}'])
 
 
 def test_replay_needs_real_samples_and_surface_validation():

@@ -47,6 +47,8 @@ def replay(scene, lines):
 
     Returns:
         Counts weighted by request frequency and the number of distinct moves.
+        Runs count consecutive refusals at the same origin per role and instance.
+        An anonymous log is treated as one role. Saves and scene assignments reset runs.
         Return counts simulate grounded replies at float32 precision. They
         are independent of whether the original requested move was legal.
 
@@ -57,6 +59,8 @@ def replay(scene, lines):
         raise ValueError("The scene must require ground contact")
     moves = Counter()
     recorded = Counter()
+    runs = {}
+    repeated = longest = 0
     for number, line in enumerate(lines, 1):
         if not line.lstrip().startswith("{"):
             continue
@@ -64,7 +68,17 @@ def replay(scene, lines):
             event = json.loads(line)
         except json.JSONDecodeError:
             raise ValueError(f"Invalid world event on line {number}") from None
-        if event.get("event") != "game_position_rejected" or event.get("scene") != scene.class_id:
+        role = event.get("role_id")
+        kind = event.get("event")
+        if kind not in ("game_scene_assigned", "game_position_saved", "game_position_rejected"):
+            continue
+        if role is not None and type(role) is not int:
+            raise ValueError(f"Invalid role on line {number}")
+        if kind != "game_position_rejected":
+            runs.pop(role, None)
+            continue
+        if event.get("scene") != scene.class_id:
+            runs.pop(role, None)
             continue
         start, end = event.get("corrected_to"), event.get("position")
         for point in (start, end):
@@ -74,6 +88,13 @@ def replay(scene, lines):
                 or not all(type(x) in (float, int) and math.isfinite(x) for x in point)
             ):
                 raise ValueError(f"Invalid movement on line {number}")
+        origin = event.get("instance"), tuple(start)
+        previous, length = runs.get(role, (None, 0))
+        length = length + 1 if origin == previous else 1
+        runs[role] = origin, length
+        if length == 2:
+            repeated += 1
+        longest = max(longest, length)
         moves[tuple(start), tuple(end)] += 1
         if (reply := event.get("correction_cm")) is not None:
             if (
@@ -107,6 +128,8 @@ def replay(scene, lines):
         scene=scene.class_id,
         requests=moves.total(),
         distinct_moves=len(moves),
+        repeated_correction_runs=repeated,
+        longest_correction_run=longest,
         forward=forward,
         bidirectional=bidirectional,
         recoverable=recoverable,

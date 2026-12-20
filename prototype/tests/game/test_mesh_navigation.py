@@ -1,7 +1,10 @@
 import math
+import struct
 import unittest
 
-from pwm.game.mesh_navigation import supports_mesh_move
+import pytest
+from pwm.game.mesh_navigation import GroundMesh, supports_mesh_move
+from pwm.game.navigation import PoleGrid
 
 
 def strip(left, right, left_y=0.0, right_y=0.0):
@@ -89,13 +92,6 @@ class MeshNavigationTest(unittest.TestCase):
 
 def test_mesh_overlay_requires_simple_ground_and_matching_map():
     """Reject holes, conditional cells, wrong maps and steps beyond one cell."""
-    import struct
-
-    import pytest
-
-    from pwm.game.mesh_navigation import GroundMesh
-    from pwm.game.navigation import PoleGrid
-
     data = {"scene_class": 7, "triangles": [[list(v) for v in face] for face in strip(0, 1)]}
     with pytest.raises(ValueError, match="scene mismatch"):
         GroundMesh(data, 8)
@@ -110,3 +106,27 @@ def test_mesh_overlay_requires_simple_ground_and_matching_map():
     assert not mesh.supports(grid, start, end)
     for cell in (struct.pack("<IBB", 0, 0, 0), struct.pack("<IBBHHHH", 0, 1, 1, 10, 0, 50, 20)):
         assert not mesh.supports(PoleGrid(header + floor + cell), start, end)
+
+
+def test_mesh_overlay_rejects_switch_between_disconnected_levels_across_short_steps():
+    """Keep a POLE-supported origin on its own level, even when only the upper mesh is exported."""
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 0.5, 10, 1, 1)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 0, 0)
+    grid = PoleGrid(header + floor)
+    origin, middle, upper = (0.125, 0, 0.25), (0.25, 0.5, 0.25), (0.375, 1, 0.25)
+    assert grid.supports_grounded_move(origin, middle)
+    assert not grid.supports_grounded_move(middle, upper)
+    upper_faces = strip(0, 0.5, 1, 1)
+    for faces in (strip(0, 0.5) + upper_faces, upper_faces, strip(0, 0.5, -0.5, -0.5) + upper_faces):
+        data = {"scene_class": 7, "triangles": [[list(v) for v in face] for face in faces]}
+        mesh = GroundMesh(data, 7)
+        assert not mesh.supports(grid, middle, upper)
+        assert not mesh.supports(grid, upper, middle)
+
+
+def test_mesh_move_rejects_endpoint_with_two_unrelated_mesh_supports():
+    """A position in two height tolerance bands cannot initiate or terminate an ambiguous handoff."""
+    faces = strip(0, 1, 2, 2) + strip(0, 1, 3, 3)
+    lower, middle, upper = (0.125, 2, 0.25), (0.25, 2.5, 0.25), (0.375, 3, 0.25)
+    for a, b in ((lower, middle), (middle, upper), (middle, lower), (upper, middle)):
+        assert not supports_mesh_move(faces, a, b, height_tolerance=0.5)

@@ -3,7 +3,7 @@
 import math
 from collections import defaultdict
 from fractions import Fraction
-from heapq import heappop, heappush
+from heapq import heapify, heappop, heappush
 
 
 def _projected_area(a, b, point):
@@ -75,7 +75,33 @@ def _face_contact(face, start, end, tolerance):
     return interval, contacts
 
 
-def supports_mesh_move(triangles, start, end, *, height_tolerance):
+def _endpoint_faces(faces, shared_edges, parameter):
+    """Find one unambiguous group of faces supporting a segment endpoint.
+
+    Args:
+        faces: Contact intervals and edge crossings for each supporting face.
+        shared_edges: Faces indexed by their exact shared 3D edges.
+        parameter: Segment endpoint, zero or one.
+
+    Returns:
+        Face indices if all endpoint supports are connected at that point, otherwise an empty set.
+    """
+    candidates = {index for index, (interval, _) in enumerate(faces) if interval[0] <= parameter <= interval[1]}
+    if not candidates:
+        return set()
+    connected = {next(iter(candidates))}
+    pending = list(connected)
+    for index in pending:
+        for edge, (left, right) in faces[index][1].items():
+            if left <= parameter <= right:
+                for neighbor, (next_left, next_right) in shared_edges[edge]:
+                    if neighbor not in connected and next_left <= parameter <= next_right:
+                        connected.add(neighbor)
+                        pending.append(neighbor)
+    return connected if connected == candidates else set()
+
+
+def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_heights=(None, None)):
     """Check that a straight move stays supported by edge-connected upward-facing faces.
 
     Each candidate face must support the segment within the supplied vertical
@@ -84,24 +110,35 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance):
     overlaps, gaps, vertical walls and downward-facing ceilings cannot supply
     contact. Exact vertex coordinates identify edges; callers should supply a
     bounded local set of triangles with consistent world-space coordinates.
+    Both endpoints must have unambiguous connected support so a later short
+    move cannot switch between unrelated faces in overlapping height bands.
 
     Args:
         triangles: Iterable of oriented triples of finite world-space XYZ vertices.
         start: Movement origin in world coordinates.
         end: Movement destination in world coordinates.
         height_tolerance: Finite nonnegative maximum vertical error from a face.
+        reference_heights: Optional base-surface heights at the origin and destination.
+            A chosen endpoint face must support the corresponding height at the same XZ.
 
     Returns:
         Whether continuous supported contact covers the entire movement segment.
     """
     if not math.isfinite(height_tolerance) or height_tolerance < 0 or not all(map(math.isfinite, (*start, *end))):
         return False
+    if len(reference_heights) != 2 or any(
+        height is not None and not math.isfinite(height) for height in reference_heights
+    ):
+        return False
     start, end = tuple(map(Fraction, start)), tuple(map(Fraction, end))
     tolerance = Fraction(height_tolerance)
+    references = tuple(
+        None if height is None else (point[0], Fraction(height), point[2])
+        for point, height in zip((start, end), reference_heights)
+    )
+    reference_matches = (set(), set())
     faces = []
     shared_edges = defaultdict(list)
-    frontier = []
-    reachable = {}
     for vertices in triangles:
         if not all(math.isfinite(value) for vertex in vertices for value in vertex):
             continue
@@ -114,16 +151,25 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance):
         faces.append(contact)
         for edge, crossing in edges.items():
             shared_edges[edge].append((index, crossing))
-        if interval[0] == 0:
-            reachable[index] = interval[0]
-            heappush(frontier, (interval[0], index))
+        for endpoint, reference in enumerate(references):
+            if interval[endpoint] == endpoint and (
+                reference is None or _face_contact(face, reference, reference, tolerance) is not None
+            ):
+                reference_matches[endpoint].add(index)
 
+    origin_faces = _endpoint_faces(faces, shared_edges, 0) & reference_matches[0]
+    destination_faces = _endpoint_faces(faces, shared_edges, 1) & reference_matches[1]
+    if not origin_faces or not destination_faces:
+        return False
+    reachable = dict.fromkeys(origin_faces, Fraction(0))
+    frontier = [(parameter, index) for index, parameter in reachable.items()]
+    heapify(frontier)
     while frontier:
         parameter, index = heappop(frontier)
         if parameter != reachable[index]:
             continue
-        interval, edges = faces[index]
-        if interval[1] == 1:
+        _, edges = faces[index]
+        if index in destination_faces:
             return True
         for edge, (left, right) in edges.items():
             for neighbor, (next_left, next_right) in shared_edges[edge]:
@@ -213,4 +259,7 @@ class GroundMesh:
                 for i in (0, 2)
             )
         )
-        return supports_mesh_move(candidates, start, end, height_tolerance=grid.step)
+        references = tuple(
+            grid.base_surface(point[0], point[2]) if grid.on_surface(point) else None for point in (start, end)
+        )
+        return supports_mesh_move(candidates, start, end, height_tolerance=grid.step, reference_heights=references)

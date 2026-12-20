@@ -301,3 +301,86 @@ def test_mission_access_refusal(monkeypatch, ready, scene, distance, reason):
     events.assert_called_once_with(
         "game_request_rejected", operation="mission_accept", result="rejected", reason=reason, transition="unchanged"
     )
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_paused_sale_diagnostics(enabled, monkeypatch):
+    """Explain ignored catalog and order requests without publishing private fields."""
+    from pwm.game import global_limit_shop
+
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    handler = object.__new__(GameHandler)
+    handler.server = SimpleNamespace(
+        auto_probe_role_id=None, limit_shop=None, request_diagnostics=RequestDiagnostics() if enabled else None
+    )
+    handler.role_id = 1234567
+    handler.role_selection_pending = False
+    handler.scene_acknowledged = True
+    handler.nonce = 123
+    handler.store_trade_sequence = None
+    handler.reply = Mock()
+    for seq in (11, 12):
+        handler.dispatch(global_limit_shop.REQUEST, b"", sequence=seq)
+        handler.trade_at_store(global_limit_shop.BUY, b"private order", seq)
+    expected = [
+        call("game_request_rejected", operation=operation, result="rejected", reason="profile_disabled")
+        for operation in ("list_limit_shop", "buy_limit_shop")
+    ]
+    assert events.call_args_list == (expected if enabled else [])
+    assert handler.store_trade_sequence is None
+    handler.reply.assert_not_called()
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_sale_catalog_outcome_tracks_synchronization(ready):
+    """Report a catalog reply only when the scene can receive it."""
+    from pwm.game import global_limit_shop
+
+    handler = object.__new__(GameHandler)
+    log = Mock()
+    handler.server = SimpleNamespace(auto_probe_role_id=None, limit_shop=object(), request_diagnostics=log)
+    handler.role_id = 1
+    handler.role_selection_pending = False
+    handler.scene_acknowledged = ready
+    handler.nonce = 123
+    handler.sync_limit_shop = Mock()
+    handler.dispatch(global_limit_shop.REQUEST, b"")
+    if ready:
+        handler.sync_limit_shop.assert_called_once_with()
+        log.report.assert_called_once_with("list_limit_shop", "accepted", transition="catalog_sent")
+    else:
+        handler.sync_limit_shop.assert_not_called()
+        log.report.assert_called_once_with("list_limit_shop", "rejected", reason="scene_not_ready", transition=None)
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+def test_sale_order_diagnostics_follow_commit(monkeypatch, accepted):
+    """Report the final order outcome without disclosing any purchase data."""
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    monkeypatch.setattr("pwm.game.global_game.owned_role", Mock(return_value=object()))
+    trade = SimpleNamespace(bag_slots=(), currency=4, balance=247)
+    shop = Mock()
+    shop.buy.return_value = (trade, b"private order") if accepted else None
+    handler = object.__new__(GameHandler)
+    handler.account = SimpleNamespace(id=1)
+    handler.role_id = 1
+    handler.item_delivery = Mock(return_value=SimpleNamespace(letters=[]))
+    handler.reply = Mock()
+    handler.publish_wallet = Mock()
+    handler.publish_bag_slots = Mock()
+    world = SimpleNamespace(transaction=Mock(return_value=nullcontext()), clock=lambda: 0)
+    handler.server = SimpleNamespace(request_diagnostics=RequestDiagnostics(), world=world, limit_shop=shop, bag=None)
+    handler.buy_at_limit_shop(b"private order")
+    if accepted:
+        handler.publish_wallet.assert_called_once_with({4: 247})
+        events.assert_called_once_with(
+            "game_request_accepted", operation="buy_limit_shop", result="accepted", transition="purchase_committed"
+        )
+    else:
+        handler.publish_wallet.assert_not_called()
+        handler.reply.assert_not_called()
+        events.assert_called_once_with(
+            "game_request_rejected", operation="buy_limit_shop", result="rejected", reason="transaction_rejected"
+        )

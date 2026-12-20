@@ -2731,6 +2731,8 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
         GET_MARKET: "get_market",
         VISIT_MARKET: "visit_market",
         BUY_MARKET_ITEM: "buy_market_item",
+        global_limit_shop.REQUEST: "list_limit_shop",
+        global_limit_shop.BUY: "buy_limit_shop",
     }.get(message, f"command_{message}" if known else "unknown")
     if accepted_transition is not None:
         diagnostics.report(operation, "accepted", transition=accepted_transition)
@@ -4520,8 +4522,15 @@ class GameHandler(BaseRequestHandler):
             self.sync_common_limit_shop(payload, decoded=decoded)
             return
         if message == global_limit_shop.REQUEST:
-            if self.scene_acknowledged and not self.role_selection_pending and not payload:
+            if not self.scene_acknowledged or self.role_selection_pending:
+                diagnose_request(self.server, message, "scene_not_ready")
+            elif payload:
+                diagnose_request(self.server, message, "invalid_request")
+            elif self.server.limit_shop is None:
+                diagnose_request(self.server, message, "profile_disabled")
+            else:
                 self.sync_limit_shop()
+                diagnose_request(self.server, message, accepted_transition="catalog_sent")
             return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, payload, sequence, decoded=decoded)
@@ -6149,7 +6158,9 @@ class GameHandler(BaseRequestHandler):
         elif message == limited_shop.BUY_COMMON_LIMIT_SHOP and self.server.common_limit_shop is not None:
             self.store_trade_sequence = sequence
             self.buy_at_common_limit_shop(payload, decoded=decoded)
-        elif message == global_limit_shop.BUY and self.server.limit_shop is not None:
+        elif message == global_limit_shop.BUY:
+            if self.server.limit_shop is None:
+                return diagnose_request(self.server, message, "profile_disabled")
             self.store_trade_sequence = sequence
             self.buy_at_limit_shop(payload, decoded=decoded)
 
@@ -6401,7 +6412,7 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None:
-                    return
+                    return diagnose_request(self.server, global_limit_shop.BUY, "role_unavailable")
                 grant = self.item_delivery("purchase", "Limit Shop")
                 result = self.server.limit_shop.buy(
                     database,
@@ -6414,14 +6425,16 @@ class GameHandler(BaseRequestHandler):
                 )
         except storage_errors.Error as error:
             record("game_limit_shop_write_rejected", role_id=self.role_id, reason=type(error).__name__)
-            return
-        if result is not None:
-            trade, body = result
-            self.publish_bag_slots(trade.bag_slots)
-            self.publish_wallet({trade.currency: trade.balance})
-            self.reply(global_limit_shop.SYNC, body)
-            if grant.letters:
-                self.sync_deliveries(grant.letters, grant.now)
+            return diagnose_request(self.server, global_limit_shop.BUY, "storage_error")
+        if result is None:
+            return diagnose_request(self.server, global_limit_shop.BUY, "transaction_rejected")
+        diagnose_request(self.server, global_limit_shop.BUY, accepted_transition="purchase_committed")
+        trade, body = result
+        self.publish_bag_slots(trade.bag_slots)
+        self.publish_wallet({trade.currency: trade.balance})
+        self.reply(global_limit_shop.SYNC, body)
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
 
     def buy_at_mall(self, payload, *, decoded=None):
         """Validate a mall purchase and publish the resulting inventory changes.

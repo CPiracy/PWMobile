@@ -1,6 +1,7 @@
 """Readiness checks for the authored full-acceptance profile."""
 
 from pwm.game import global_practice
+from pwm.game.global_auction import parse_auction
 from pwm.game.global_character_names import read_name_table
 from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_game import parse_starting_stats, starting_routes
@@ -66,6 +67,7 @@ def acceptance_gaps(scene, options, *, economy=None):
         gaps.append("--game-mount-skins / --game-bag: missing mount skin items")
     if not any(item.mount_skin and item.mount_skin.color_count > 1 for item in items):
         gaps.append("--game-mount-skins / --game-bag: missing mount dye choices")
+    auction = parse_auction(options.get("auction"), bag, tables=options.get("auction_tables"))
     if not options.get("market"):
         gaps.append("--game-market: supply the authored market profile")
     else:
@@ -76,6 +78,8 @@ def acceptance_gaps(scene, options, *, economy=None):
             stall_commission=economy.stall_commission if economy else None,
         )
         market.validate_entrance(registered)
+        if auction is not None:
+            auction.apply_starting_balances(dict(market.catalog.starting_balances))
     if not options.get("recharge_catalog"):
         gaps.append("--game-recharge-catalog: enable the local catalogue for visibility checks")
     return gaps

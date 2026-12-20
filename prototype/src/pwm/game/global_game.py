@@ -13012,10 +13012,6 @@ class GlobalGameServer(ThreadingTCPServer):
             for currency, balance in self.market.catalog.starting_balances.items():
                 if self.wallet_defaults.setdefault(currency, balance) != balance:
                     raise ValueError("Shop and market need the same starting wallet balances")
-        if self.auction is not None:
-            silver = self.auction.starting_silver
-            if self.wallet_defaults.setdefault(SILVER_COIN, silver) != silver:
-                raise ValueError("World Auction requires the same starting silver as the shops and market")
         if self.bag is not None:
             for shop in self.bag.auto_sell:
                 self.wallet_defaults.setdefault(SILVER_INGOTS if shop == 0 else ZHENBAO_COIN, 0)
@@ -13024,10 +13020,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 initial = yuanbao_shop.starting_yuanbao
                 if self.wallet_defaults.setdefault(YUANBAO, initial) != initial:
                     raise ValueError("Shop profiles disagree on the initial YuanBao balance")
-        if self.auction is not None and self.auction.buyout_starting_balance is not None:
-            initial = self.auction.buyout_starting_balance
-            if self.wallet_defaults.setdefault(YUANBAO, initial) != initial:
-                raise ValueError("Auction and shop profiles disagree on the initial wallet balance")
+        if self.auction is not None:
+            self.auction.apply_starting_balances(self.wallet_defaults)
         if self.exchange is not None:
             initial = self.exchange.starting_glory_coins
             if self.wallet_defaults.setdefault(GLORY_COIN, initial) != initial:

@@ -84,6 +84,21 @@ class AuctionProfile:
     presentation_seconds: int
     buyout_starting_balance: int | None = None
 
+    def apply_starting_balances(self, balances):
+        """Add auction balances to a shared wallet without changing earlier amounts.
+
+        Args:
+            balances: Mutable currency defaults for the configured shops and market.
+
+        Raises:
+            ValueError: A previously configured balance disagrees with the auction.
+        """
+        if balances.setdefault(SILVER_COIN, self.starting_silver) != self.starting_silver:
+            raise ValueError("World Auction requires the same starting silver as the shops and market")
+        initial = self.buyout_starting_balance
+        if initial is not None and balances.setdefault(YUANBAO, initial) != initial:
+            raise ValueError("Auction and shop profiles disagree on the initial wallet balance")
+
     def quote(self, item_id):
         """Return the World Auction price limits and sale preview."""
         return command_type(SELL_QUOTE)(

@@ -458,3 +458,8 @@ This catalogue uses the local bound-ingot wallet.
 During acceptance checks, `acceptance_limit_shop` reports `missing` for
 an omitted catalogue, `disabled` for a paused one, and `configured` for
 an enabled one. The offer count includes future and expired entries.
+`active_by_type` counts only offers in their sale window at check time.
+Type 0 covers Timed Offer. Types 1 and 3 use the Time Store timer.
+An empty object with `state = "configured"` means no offer is currently
+scheduled for sale. These counts do not account for a character's level
+or remaining quota.

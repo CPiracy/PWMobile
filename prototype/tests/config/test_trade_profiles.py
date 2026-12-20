@@ -182,3 +182,37 @@ def test_preflight_distinguishes_limit_shop_states(enabled, expected, capsys):
     (status,) = [event for event in events if event["event"] == "acceptance_limit_shop"]
     assert status["state"] == expected
     assert status["offer_count"] == (0 if enabled is None else 1)
+    if not enabled:
+        assert status["active_by_type"] == {}
+
+
+@pytest.mark.parametrize(
+    "now, expected",
+    [(99999, {}), (100000, {"0": 1}), (150000, {"0": 1, "1": 2}), (200000, {"1": 2}), (210000, {})],
+)
+def test_preflight_separates_active_sale_types(now, expected, capsys, monkeypatch):
+    """Report each storefront's scheduled offers at the same instant.
+
+    Args:
+        now: Unix time at the schedule boundary.
+        expected: Active counts keyed by shop type.
+        capsys: Captured server diagnostics.
+        monkeypatch: Temporary clock replacement.
+    """
+    import json
+    from types import SimpleNamespace
+
+    from pwm.config.acceptance import acceptance_gaps
+
+    monkeypatch.setattr("time.time", lambda: now)
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    base = TRADE["limit_shop"]
+    ordinary = base["offers"]["0"]
+    timed = ordinary | {"shop_type": 1, "starts_at": 150000, "expires_at": 210000}
+    profile = base | {"offers": {"0": ordinary, "1": timed, "2": timed | {"show_sort": 3}}}
+    acceptance_gaps(scene, {"limit_shop": profile, "bag": BagProfile(4, {9: BagItem(99, False)})})
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    (status,) = [event for event in events if event["event"] == "acceptance_limit_shop"]
+    assert status["offer_count"] == 3
+    assert status["state"] == "configured"
+    assert status["active_by_type"] == expected

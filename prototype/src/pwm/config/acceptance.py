@@ -2,6 +2,7 @@
 
 import csv
 import re
+import time
 from collections import Counter, deque
 
 from pwm.config.scene_sources import local_scene_sources
@@ -138,7 +139,14 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
     catalog = options.get("limit_shop")
     limit_shop = parse_limit_shop(catalog, bag)
     state = "missing" if catalog is None else "disabled" if limit_shop is None else "configured"
-    record("acceptance_limit_shop", state=state, offer_count=len(catalog["offers"]) if catalog is not None else 0)
+    now = time.time()
+    offers = limit_shop.offers.values() if limit_shop is not None else ()
+    record(
+        "acceptance_limit_shop",
+        state=state,
+        offer_count=len(catalog["offers"]) if catalog is not None else 0,
+        active_by_type=Counter(offer.shop_type for offer in offers if offer.active_at(now)),
+    )
     mall = parse_mall(options.get("mall"), bag)
     exchange = parse_exchange(options.get("exchange"), bag)
     token_shop = parse_token_shop(options.get("token_shop"), bag)

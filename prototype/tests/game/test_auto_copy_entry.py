@@ -6,8 +6,9 @@ import unittest
 import test_global_game as fixture
 from protocol.fixture_fields import integer
 
+from pwm.config.quests import Instance
 from pwm.game.global_game import Scene
-from pwm.game.global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE
+from pwm.game.global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE, parse_missions
 from pwm.game.navigation import PoleGrid
 
 
@@ -24,6 +25,19 @@ class AutoCopyEntryTest(unittest.TestCase):
     assert_mission_entry = fixture.GlobalGameTest.assert_mission_entry
 
     def test_follow_up_waits_for_copy_entry_and_restores_the_assigned_layer(self):
+        """Keep the existing unrestricted automatic route."""
+        self.check_follow_up_copy_entry(restricted=False)
+
+    def test_automatic_copy_entry_requires_its_separately_configured_area(self):
+        """Enter only at the separately authored lower-layer approach point."""
+        self.check_follow_up_copy_entry(restricted=True)
+
+    def check_follow_up_copy_entry(self, *, restricted):
+        """Exercise the same automatic chain with an optional entrance area.
+
+        Args:
+            restricted: Whether to configure a separate entrance area.
+        """
         source_id, copy_id = 9011, 9012
         first_id, next_id = 7621, 7622
         source_position, copy_position = (0.25, 2.5, 0.25), (0.75, 4.5, 0.25)
@@ -49,6 +63,12 @@ class AutoCopyEntryTest(unittest.TestCase):
                 "copy_scene": {"scene_class": copy_id, "min_level": 1, "profession": 1, "excluded_missions": []}
             },
         }
+        entrance = (0.75, 2.5, 0.25)
+        if restricted:
+            route = follow_up["action"]["copy_scene"]
+            route["entry_area"] = {"position": list(entrance), "radius": 0.125}
+            self.assertEqual(Instance.model_validate(route).model_dump(exclude_none=True), route)
+            self.check_entry_area_profile(source, destination, predecessor, follow_up)
         options = dict(extra_scenes=(destination,), quest=[predecessor, follow_up])
         first, next_mission = integer(1, first_id), integer(1, next_id)
 
@@ -73,6 +93,10 @@ class AutoCopyEntryTest(unittest.TestCase):
                 client.send(12895, first)
                 self.assertEqual(self.take(client, 12550), {1: first_id, 2: 0})
                 self.flush_commands(client)
+                if restricted:
+                    client.send(11385, next_mission)
+                    self.flush_commands(client)
+                    self.assertEqual(game.role("local", role)["scene_class"], source_id)
 
         with self.serve(source, **options) as (web, game):
             with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as client:
@@ -90,6 +114,15 @@ class AutoCopyEntryTest(unittest.TestCase):
                 self.assertEqual(self.read_scene(client, role, class_id=source_id), source_position)
                 client.send(10276, integer(1, 1))
                 self.assert_mission_entry(self.take(client, 11306)[1], next_id, WAIT_ENTER_COPY_SCENE)
+                if restricted:
+                    client.send(11385, next_mission)
+                    self.flush_commands(client)
+                    row = game.role("local", role)
+                    self.assertEqual(
+                        (row["scene_class"], tuple(row[axis] for axis in "xyz")), (source_id, source_position)
+                    )
+                    client.send(13032, fixture.position(entrance))
+                    self.flush_commands(client)
                 client.send(11385, next_mission)
                 self.assertEqual(self.take(client, 11827), {1: next_id, 2: 0, 3: ACCEPTED})
                 self.assertEqual(self.read_scene(client, role, class_id=copy_id, include_config=False), copy_position)
@@ -104,3 +137,53 @@ class AutoCopyEntryTest(unittest.TestCase):
             self.assertEqual(self.read_scene(client, role, class_id=copy_id), copy_position)
             client.send(10276, integer(1, 1))
             self.assert_mission_entry(self.take(client, 11306)[1], next_id, ACCEPTED)
+
+    def check_entry_area_profile(self, source, destination, predecessor, follow_up):
+        """Reject entrance areas on routes that cannot use a delayed automatic entry.
+
+        Args:
+            source: Validated source scene.
+            destination: Validated ordinary mission copy.
+            predecessor: Automatic prerequisite mission profile.
+            follow_up: Automatic mission copy profile with a valid entrance area.
+        """
+        route = follow_up["action"]["copy_scene"]
+
+        def changed_route(**fields):
+            """Return a follow-up with the specified copy profile fields changed."""
+            return follow_up | {"action": {"copy_scene": route | fields}}
+
+        for area in (None, {"position": [0, 0, 0]}, {"position": [0, 0, 0], "radius": 0}):
+            with self.subTest(area=area), self.assertRaises(ValueError):
+                parse_missions([predecessor, changed_route(entry_area=area)])
+        scripted = changed_route(events=[{"story": 17}], enter_on_accept=True, return_position=list(source.spawn))
+        client_accepted = changed_route(
+            events=[{"story": 17}], enter_on_accept=False, return_position=list(source.spawn)
+        ) | {"client_accept": {"logic_id": 17, "min_level": 1, "profession": 1}}
+        for invalid in (follow_up | {"npc": predecessor["npc"]}, scripted, client_accepted):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "automatic predecessor and delayed"):
+                parse_missions([predecessor, invalid])
+
+        with (
+            self.assertRaisesRegex(ValueError, "entry_area requires checked ground"),
+            self.serve(
+                source,
+                extra_scenes=(destination,),
+                quest=[predecessor, changed_route(entry_area={"position": [0.75, 3.5, 0.25], "radius": 0.125})],
+            ),
+        ):
+            self.fail("Server accepted an entrance area off the source surface")
+        solo = Scene(
+            3503,
+            destination.spawn,
+            exit_to=source.class_id,
+            ground=source.ground,
+            require_ground_contact=True,
+            abyssal_start=True,
+            copy_deadline=1100,
+        )
+        with (
+            self.assertRaisesRegex(ValueError, "solo challenge cannot use a mission copy entry_area"),
+            self.serve(source, extra_scenes=(solo,), quest=[predecessor, changed_route(scene_class=solo.class_id)]),
+        ):
+            self.fail("Server accepted an entrance area on a solo challenge")

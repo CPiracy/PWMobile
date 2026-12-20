@@ -83,6 +83,7 @@ class Instance(Model):
     min_level: Id
     profession: Count
     excluded_missions: list[MissionId]
+    entry_area: Area | None = None
     defeat_targets: list[Id] | None = None
     events: list[Story | Cutscene | Trigger | Interaction] | None = None
     return_position: Point | None = None

@@ -9821,7 +9821,8 @@ class GameHandler(BaseRequestHandler):
         """Enter an accepted copy from its configured source scene.
 
         Check the NPC radius for NPC routes and the role requirements for
-        client-accepted routes that do not have an entrance NPC.
+        client-accepted routes that do not have an entrance NPC. An automatic
+        follow-up may define its own entrance area independently of acceptance.
         Apply the configured counter buff restriction before changing scenes.
 
         Args:
@@ -9847,6 +9848,10 @@ class GameHandler(BaseRequestHandler):
                 or (self.scene.practice_recovery and role["hp"] == 0)
                 or (quest.client_accept is not None and not quest.client_accept.admits(role))
                 or not quest.copy_scene.admits(database, role)
+                or (
+                    quest.copy_scene.entry_area is not None
+                    and not quest.copy_scene.entry_area.contains(tuple(role[axis] for axis in "xyz"))
+                )
                 or not quest.prerequisite_met(database, self.role_id)
                 or mission_stage(database, self.role_id, mission_id) != ACCEPTED
             ):
@@ -13367,6 +13372,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
+                if copy.entry_area is not None:
+                    if destination.requires_solo_admission:
+                        raise ValueError("A solo challenge cannot use a mission copy entry_area")
+                    if not source.accepts_saved_position(copy.entry_area.position, source.ground_profile):
+                        raise ValueError("Mission copy entry_area requires checked ground in its source scene")
                 if destination.requires_solo_admission and copy.events:
                     raise ValueError("A solo challenge cannot start a scripted mission copy")
                 if destination.extra_lines:

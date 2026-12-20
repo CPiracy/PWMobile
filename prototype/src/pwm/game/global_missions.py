@@ -195,6 +195,7 @@ class MissionCopyScene:
     victory_exit_seconds: int | None = None
     time_limit_seconds: int | None = None
     enter_on_accept: bool = True
+    entry_area: MissionArea | None = None
 
     def admits(self, database, role):
         return (
@@ -670,6 +671,7 @@ def parse_mission(profile, previous_mission_id):
             "victory_exit_seconds",
             "time_limit_seconds",
             "enter_on_accept",
+            "entry_area",
         }
         if not isinstance(values, dict) or values.keys() - optional_copy_fields != {
             "scene_class",
@@ -702,6 +704,14 @@ def parse_mission(profile, previous_mission_id):
         enter_on_accept = values.get("enter_on_accept", bool(events))
         if type(enter_on_accept) is not bool or (enter_on_accept and not events):
             raise ValueError("Immediate mission copy entry requires scripted events")
+        entry_area = None
+        if "entry_area" in values:
+            entrance = values["entry_area"]
+            if not isinstance(entrance, dict) or entrance.keys() != {"position", "radius"}:
+                raise ValueError("Mission copy entry_area requires a position and radius")
+            if npc is not None or "client_accept" in profile or not prerequisites or enter_on_accept:
+                raise ValueError("Mission copy entry_area requires an automatic predecessor and delayed entry")
+            entry_area = parse_area(entrance["position"], entrance["radius"])
         if events and "return_position" not in values:
             raise ValueError("Scripted mission copies require a return position")
         if set(defeat_targets).intersection(npc_id for event in events for npc_id in event.npc_ids):
@@ -740,6 +750,7 @@ def parse_mission(profile, previous_mission_id):
             victory_exit_seconds=victory_exit,
             time_limit_seconds=limit,
             enter_on_accept=enter_on_accept,
+            entry_area=entry_area,
         )
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True

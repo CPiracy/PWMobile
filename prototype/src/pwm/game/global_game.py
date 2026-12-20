@@ -2108,12 +2108,14 @@ class Scene:
         cell = self.ground.cell_at(position[0], position[2])
         if cell is None:
             return rounded
-        other_x = x + (1 if position[0] * 100 > x else -1)
-        other_z = z + (1 if position[2] * 100 > z else -1)
-        for cx, cz in ((x, z), (other_x, z), (x, other_z), (other_x, other_z)):
-            point = (wire_height(cx / 100), wire_height(y / 100), wire_height(cz / 100))
-            if self.ground.cell_at(point[0], point[2]) == cell and self.accepts_move(position, point):
-                return cx, y, cz
+        other_x, other_y, other_z = (
+            value + (1 if coordinate * 100 > value else -1) for coordinate, value in zip(position, rounded)
+        )
+        for cy in (y, other_y):
+            for cx, cz in ((x, z), (other_x, z), (x, other_z), (other_x, other_z)):
+                point = (wire_height(cx / 100), wire_height(cy / 100), wire_height(cz / 100))
+                if self.ground.cell_at(point[0], point[2]) == cell and self.accepts_move(position, point):
+                    return cx, cy, cz
         return rounded
 
     def accepts_move(self, start, end):

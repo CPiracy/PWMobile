@@ -2591,6 +2591,26 @@ class GlobalGameTest(LoopbackCase):
             with self.subTest(x=x, z=z):
                 self.assertEqual(scene.ground_correction((x, 1.1, z)), expected)
 
+    def test_ground_correction_preserves_mesh_height_tolerance(self):
+        """Keep the corrected position on a mesh at either vertical contact limit."""
+        from pwm.game.mesh_navigation import GroundMesh
+        from pwm.game.navigation import PoleGrid, wire_height
+
+        floor = struct.pack("<IBBHH", 0, 1, 0, 31000, 30900)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 0.5, 400.0, 1, 1) + floor)
+        for h, y, expected in ((312.508, 313.007, 31300), (312.502, 312.003, 31201)):
+            with self.subTest(y=y):
+                face = [[0, h, 0], [0, h, 0.5], [0.5, h, 0]]
+                mesh = GroundMesh({"scene_class": 11, "triangles": [face]}, 11)
+                start = (0.125, wire_height(y), 0.125)
+                scene = Scene(11, (0.25, 310, 0.25), ground=ground, ground_mesh=mesh, require_ground_contact=True)
+                self.assertTrue(scene.accepts_move(start, start))
+                reply = scene.ground_correction(start)
+                self.assertEqual(reply[1], expected)
+                end = tuple(wire_height(value / 100) for value in reply)
+                self.assertTrue(scene.accepts_move(start, end))
+                self.assertTrue(scene.accepts_saved_position(end, scene.ground_profile))
+
     def test_ground_correction_keeps_the_client_on_the_saved_side_of_a_cliff(self):
         """Keep a rounded correction walkable and allow the next step away from the cliff."""
         from pwm.game.navigation import PoleGrid

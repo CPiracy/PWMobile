@@ -45,6 +45,8 @@ def test_one_way_and_unsavable_moves_do_not_count_as_recovered():
         "recoverable": 2,
         "invalid_nearest_returns": 0,
         "invalid_ground_returns": 0,
+        "recorded_returns": 0,
+        "invalid_recorded_returns": 0,
     }
 
 
@@ -83,3 +85,23 @@ def test_invalid_rounded_corrections_are_separate_from_refused_moves():
     assert report["forward"] == 0
     assert report["invalid_nearest_returns"] == 2
     assert report["invalid_ground_returns"] == 0
+
+
+def test_replay_measures_recorded_corrections_independently_of_simulations():
+    """Do not infer the old server reply from the current correction algorithm."""
+    old = refusal([3, 0, 0])
+    entry = json.loads(old)
+    valid = json.dumps(dict(entry, correction_cm=[0, 0, 0]))
+    invalid = json.dumps(dict(entry, correction_cm=[0, 0, 1]))
+    report = replay(floor(), [old, valid, invalid, invalid])
+    assert report["requests"] == 4 and report["distinct_moves"] == 1
+    assert report["recorded_returns"] == 3 and report["invalid_recorded_returns"] == 2
+    assert report["invalid_ground_returns"] == 0
+
+
+@pytest.mark.parametrize("value", [[0, 0], [1.1, 0, 1], [True, 1, 2], "abc", [0, 0, 2**31]])
+def test_replay_rejects_invalid_recorded_coordinates(value):
+    """Report malformed centimetre values rather than rounding them again."""
+    line = json.dumps(dict(json.loads(refusal([3, 0, 0])), correction_cm=value))
+    with pytest.raises(ValueError, match="line 1"):
+        replay(floor(), [line])

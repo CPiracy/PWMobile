@@ -12,6 +12,21 @@ from pwm.config.world import game_options, parse_options
 from pwm.game.navigation import wire_height
 
 
+def valid_return(scene, start, centimetres):
+    """Check that the client can reach and persist a decoded correction.
+
+    Args:
+        scene: Loaded terrain profile.
+        start: Authoritative position before correction.
+        centimetres: Integer coordinates sent or simulated for the client.
+
+    Returns:
+        Whether the decoded position supports movement and a subsequent login.
+    """
+    point = tuple(wire_height(v / 100) for v in centimetres)
+    return scene.accepts_move(start, point) and scene.accepts_saved_position(point, scene.ground_profile)
+
+
 def replay(scene, lines):
     """Count requests accepted in both directions with a restorable destination.
 
@@ -30,6 +45,7 @@ def replay(scene, lines):
     if not scene.require_ground_contact:
         raise ValueError("The scene must require ground contact")
     moves = Counter()
+    recorded = Counter()
     for number, line in enumerate(lines, 1):
         if not line.lstrip().startswith("{"):
             continue
@@ -48,6 +64,14 @@ def replay(scene, lines):
             ):
                 raise ValueError(f"Invalid movement on line {number}")
         moves[tuple(start), tuple(end)] += 1
+        if (reply := event.get("correction_cm")) is not None:
+            if (
+                not isinstance(reply, list)
+                or len(reply) != 3
+                or not all(type(v) is int and -(2**31) <= v < 2**31 for v in reply)
+            ):
+                raise ValueError(f"Invalid correction on line {number}")
+            recorded[tuple(start), tuple(reply)] += 1
     if not moves:
         raise ValueError(f"No corrections for scene {scene.class_id}")
     invalid_nearest = invalid_ground = 0
@@ -55,13 +79,12 @@ def replay(scene, lines):
     for (start, end), count in moves.items():
         nearest = tuple(round(v * 100) for v in start)
         ground = scene.ground_correction(start)
-        for correction in {nearest, ground}:
-            point = tuple(wire_height(v / 100) for v in correction)
-            if not scene.accepts_move(start, point) or not scene.accepts_saved_position(point, scene.ground_profile):
-                if correction == nearest:
-                    invalid_nearest += count
-                if correction == ground:
-                    invalid_ground += count
+        nearest_ok = valid_return(scene, start, nearest)
+        if not nearest_ok:
+            invalid_nearest += count
+        ground_ok = nearest_ok if ground == nearest else valid_return(scene, start, ground)
+        if not ground_ok:
+            invalid_ground += count
         if not scene.accepts_move(start, end):
             continue
         forward += count
@@ -78,6 +101,10 @@ def replay(scene, lines):
         recoverable=recoverable,
         invalid_nearest_returns=invalid_nearest,
         invalid_ground_returns=invalid_ground,
+        recorded_returns=recorded.total(),
+        invalid_recorded_returns=sum(
+            count for (start, reply), count in recorded.items() if not valid_return(scene, start, reply)
+        ),
     )
 
 

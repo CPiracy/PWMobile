@@ -72,6 +72,22 @@ height of the intended surface at the selected X and Z. On a single surface
 the height hint must be within one grid step. A rounded map label can fall
 outside this range.
 
+## Configure public scene lines
+
+For an ordinary open scene, set `extra_lines` to the number of additional
+public instances. The configured `instance` is the primary one. Omit
+`extra_lines` to keep a single instance. Additional lines use consecutive
+instance numbers after the primary one and share that scene's geometry
+and authored actors. Player visibility and shared target health are scoped
+to the assigned instance. Character progression follows the role.
+
+The local server can switch a confirmed role to an enabled line through
+`GlobalGameServer.switch_public_line`. Its saved position and line are
+restored on selection. If that line is removed, a valid saved position
+is reused in the primary instance. This server operation does not define
+a client Switch CH request. Dungeon and other authored admission routes
+use their existing separate instance rules.
+
 ## Isolate temporary group rooms
 
 On the source scene, set `phoenix_readiness = true` and list the allowed

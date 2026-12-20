@@ -9,7 +9,7 @@ from pwm.config.base import Model, Name
 from pwm.config.combat import Combat
 from pwm.config.inventory import Bag
 from pwm.config.practice import AirBus, Letter, Practice
-from pwm.config.profile_fields import Amount, Id, IdKey, IndexKey, NullMarker, Point, VoucherCode
+from pwm.config.profile_fields import Amount, Count, Id, IdKey, IndexKey, NullMarker, Point, VoucherCode
 from pwm.config.progress import (
     BigWorldChat,
     ChatEnergy,
@@ -84,6 +84,7 @@ class SceneProfile(Model):
     start_professions: list[Id] | None = None
     intro_cutscene: Id | NullMarker | None = None
     instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
+    extra_lines: Count | None = None
     player_data_ids: dict[str, int] | None = None
     move_speed: int | float | NullMarker | None = None
     ground_mesh: Name | NullMarker | None = None

@@ -19748,6 +19748,62 @@ class GlobalGameTest(LoopbackCase):
                 self.assertEqual((row["scene_class"], *(row[axis] for axis in "xyz")), (11, *landed))
                 self.assertEqual(row["ground_profile"], scene.ground_profile)
 
+    def test_public_line_reconnect_and_removal_preserve_the_position(self):
+        """Keep the chosen public line and reject a failed or unavailable switch."""
+        from dataclasses import replace
+
+        from pwm.db import roles
+        from pwm.game.navigation import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        scene = Scene(11, (0.25, 2.5, 0.25), instance=1, extra_lines=1, ground=ground, require_ground_contact=True)
+        point = (1.25, 2.5, 0.25)
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(scene, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LineVisitor")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                client.send(13032, position(point))
+                self.flush_commands(client)
+                self.assertTrue(game.switch_public_line("local", role, 2))
+                entry = self.take(client, 10954)
+                self.assertEqual((entry[1], entry[2]), (11, 2))
+                self.take(client, 12507)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                before = game.role("local", role)
+                self.assertEqual((before["scene_instance"], tuple(before[axis] for axis in "xyz")), (2, point))
+                for account, instance in (("local", 2), ("local", 3), ("second", 1)):
+                    self.assertFalse(game.switch_public_line(account, role, instance))
+                    self.assertEqual(game.role("local", role), before)
+                    self.flush_commands(client)
+                with patch.object(roles, "update_role_position", return_value=0):
+                    self.assertFalse(game.switch_public_line("local", role, 1))
+                self.assertEqual(game.role("local", role), before)
+                self.flush_commands(client)
+
+        for profile, expected in ((scene, 2), (replace(scene, extra_lines=0), 1)):
+            with self.serve(profile, game_factory=factory) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.take(client, 12035)
+                    assignment = self.take(client, 10954)
+                    self.assertEqual((assignment[1], assignment[2]), (11, expected))
+                    self.assertEqual(tuple(struct.unpack("<f", assignment[field])[0] for field in (6, 7, 8)), point)
+                    self.take(client, 12507)
+                    saved = game.role("local", role)
+                    self.assertEqual((saved["scene_instance"], tuple(saved[axis] for axis in "xyz")), (expected, point))
+                    with web.transaction() as database:
+                        self.assertEqual(roles.has_public_line(database, role), expected == 2)
+
     def test_reassigned_instance_does_not_restore_coordinates_from_the_old_room(self):
         """Keep the saved instance aligned with the assignment before the first move."""
         old = Scene(3552, (12, 4, 6), instance=21, environment_id=231)
@@ -25986,7 +26042,9 @@ class GlobalGameTest(LoopbackCase):
 
     def test_shared_target_snapshot_is_isolated_across_active_scene_transfers(self):
         scene_id, actor_id, skill_id = 1201, 77021, 77022
-        scene = Scene(scene_id, (0, 0, 0), instance=1, npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),))
+        scene = Scene(
+            scene_id, (0, 0, 0), instance=1, extra_lines=1, npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),)
+        )
         separate = Scene(scene_id, (0, 0, 0), instance=2, npcs=scene.npcs)
         combat = {
             "attacks": [
@@ -26023,11 +26081,8 @@ class GlobalGameTest(LoopbackCase):
                 self.assertEqual(self.take(second, 12507)[4], first_role)
                 self.assertEqual(self.take(first, 12507)[4], second_role)
 
-                account = web.account_for_session("second")
                 for destination, hp in ((separate, 5), (scene, 2)):
-                    with account.lock:
-                        handler = game.active_handler(account, second_role)
-                        handler.enter_scene(game.role(account.id, second_role), destination=destination)
+                    self.assertTrue(game.switch_public_line("second", second_role, destination.instance))
                     if destination is separate:
                         self.assertEqual(self.take(second, 10528), {1: first_role})
                         self.assertEqual(self.take(first, 10528), {1: second_role})

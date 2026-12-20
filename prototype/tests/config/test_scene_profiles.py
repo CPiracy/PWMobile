@@ -85,3 +85,16 @@ def test_original_scenes(tmp_path, source):
     if "ground_poles" in original:
         original["ground_poles"] = str((source.parent / original["ground_poles"]).resolve())
     assert loaded == original
+
+
+def test_extra_public_lines_are_optional_and_bounded():
+    """Load a single open template with an explicit extra line count."""
+    profile = {"class_id": 11, "spawn": [1, 2, 3], "instance": 0, "extra_lines": 2}
+    authored = SceneProfile.model_validate(profile).model_dump(exclude_none=True)
+    assert parse_scene(authored).extra_lines == 2
+    assert parse_scene({"class_id": 11, "spawn": [1, 2, 3]}).extra_lines == 0
+    for count in (-1, True, 2**31):
+        with pytest.raises(ValidationError):
+            SceneProfile.model_validate(profile | {"extra_lines": count})
+    with pytest.raises(ValueError):
+        parse_scene(profile | {"exit_to": 12})

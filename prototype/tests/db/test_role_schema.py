@@ -33,8 +33,8 @@ def test_upgrade_only_existing_role_tables_and_preserve_rows(tmp_path):
     accounts.upgrade()
     with closing(sqlite3.connect(path)) as db:
         assert db.execute(
-            "SELECT x, appearance, ground_profile, scene_class, scene_instance, skill_soul, divinity FROM global_roles"
-        ).fetchone() == (0.5, b"", None, None, None, None, None)
+            "SELECT x, appearance, ground_profile, scene_class, scene_instance, skill_soul, divinity, public_line FROM global_roles"
+        ).fetchone() == (0.5, b"", None, None, None, None, None, None)
         assert db.execute("SELECT level, experience, luck FROM global_role_stats").fetchone() == (11, 124, None)
         assert db.execute("SELECT account_id FROM characters").fetchone() == ("local",)
         with pytest.raises(sqlite3.IntegrityError):

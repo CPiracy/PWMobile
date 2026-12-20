@@ -40,6 +40,7 @@ class Role(Base):
     ground_profile: Mapped[str | None] = mapped_column(Text)
     scene_class: Mapped[int | None]
     scene_instance: Mapped[int | None]
+    public_line: Mapped[bool | None]
     skill_soul: Mapped[int | None] = mapped_column(CheckConstraint("skill_soul BETWEEN 0 AND 2147483647"))
     divinity: Mapped[int | None] = mapped_column(CheckConstraint("divinity >= 0"))
 
@@ -71,7 +72,7 @@ _ROLES = (
     select(
         Character.id,
         Character.name,
-        *[column for column in Role.__table__.columns if column.name != "character_id"],
+        *[column for column in Role.__table__.columns if column.name not in {"character_id", "public_line"}],
         func.coalesce(Stats.level, 1).label("level"),
         *[column for column in Stats.__table__.columns if column.name not in {"character_id", "level"}],
     )
@@ -247,9 +248,30 @@ def update_role_position(database, account_id, role_id, position, scene, ground_
     statement = (
         update(Role.__table__)
         .where(Role.character_id == role_id, owner)
-        .values(x=x, y=y, z=z, ground_profile=ground_profile, scene_class=scene.class_id, scene_instance=scene.instance)
+        .values(
+            x=x,
+            y=y,
+            z=z,
+            ground_profile=ground_profile,
+            scene_class=scene.class_id,
+            scene_instance=scene.instance,
+            public_line=True if scene.extra_lines else None,
+        )
     )
     return execute(database, statement).rowcount
+
+
+def has_public_line(database, role_id):
+    """Check whether the saved position was assigned by a public line profile.
+
+    Args:
+        database: Transaction holding the saved character.
+        role_id: Character whose position is being restored.
+
+    Returns:
+        True if the saved position came from an enabled line profile.
+    """
+    return bool(execute(database, select(Role.public_line).where(Role.character_id == role_id)).scalar())
 
 
 def save_stats(database, role_id, **attributes):

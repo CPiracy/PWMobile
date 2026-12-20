@@ -13,6 +13,7 @@ def ensure_role_columns(operations):
             sa.Column("ground_profile", sa.Text),
             sa.Column("scene_class", sa.Integer),
             sa.Column("scene_instance", sa.Integer),
+            sa.Column("public_line", sa.Boolean),
             sa.Column("skill_soul", sa.Integer, sa.CheckConstraint("skill_soul BETWEEN 0 AND 2147483647")),
             sa.Column("divinity", sa.Integer, sa.CheckConstraint("divinity >= 0")),
         ):

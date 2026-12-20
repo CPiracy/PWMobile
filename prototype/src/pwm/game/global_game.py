@@ -1604,6 +1604,7 @@ class Scene:
     class_id: int
     spawn: tuple[float, float, float]
     instance: int = 1
+    extra_lines: int = field(default=0, kw_only=True)
     player_data_ids: dict[str, int] = field(default_factory=dict)
     move_speed: float | None = None
     ground: PoleGrid | None = None
@@ -1671,6 +1672,10 @@ class Scene:
             or not 0 <= self.instance < 2**31
         ):
             raise ValueError("Invalid scene class or instance")
+        if type(self.extra_lines) is not int or not 0 <= self.extra_lines < 2**31:
+            raise ValueError("Invalid extra line count")
+        if self.extra_lines and not self.supports_public_lines:
+            raise ValueError("Additional lines require an open scene")
         if not isinstance(self.scene_activation, (list, tuple)) or any(
             type(value) is not int or not 0 <= value < 2**31 for value in self.scene_activation
         ):
@@ -1961,6 +1966,25 @@ class Scene:
         if isinstance(self.mission_portal, (list, tuple)):
             return self.mission_portal
         return (self.mission_portal,)
+
+    @property
+    def supports_public_lines(self):
+        """Identify ordinary map profiles without an instance admission or outcome."""
+        return not (
+            self.exit_to is not None
+            or self.copy_deadline is not None
+            or self.copy_progress
+            or self.copy_reward
+            or self.solo_floor is not None
+            or self.abyssal_start
+            or self.heavenfall_start
+            or self.ball_round_id is not None
+            or self.practice_maze
+            or self.practice_admission is not None
+            or self.phoenix_readiness
+            or self.wedding_scene_class is not None
+            or self.mission_portal
+        )
 
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
@@ -11732,6 +11756,21 @@ class GameHandler(BaseRequestHandler):
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        saved_public_line = False
+        if destination is None and saved_class == scene.class_id and scene.supports_public_lines:
+            with self.server.world.transaction() as database:
+                saved_public_line = role_store.has_public_line(database, role["id"])
+            if saved_public_line:
+                restored = self.server.public_line_scene(scene, role["scene_instance"])
+                if restored is not None:
+                    scene = restored
+                elif type(role["scene_instance"]) is int and 0 <= role["scene_instance"] < 2**31:
+                    saved_position = tuple(role[axis] for axis in "xyz")
+                    previous = replace(scene, instance=role["scene_instance"])
+                    if previous.accepts_saved_position(
+                        saved_position, role["ground_profile"]
+                    ) and scene.accepts_saved_position(saved_position, scene.ground_profile):
+                        entry_position = saved_position
         if destination is None and self.server.group_admission and saved_class in self.server.visit_maps:
             with self.server.world.transaction() as database:
                 root = self.server.assigned_copy(database, role)
@@ -11804,12 +11843,16 @@ class GameHandler(BaseRequestHandler):
             previous_position = position
             position = arrival
             role = dict(role) | dict(zip("xyz", position))
-        elif role["scene_instance"] != scene.instance and (
-            scene.copy_progress
-            or scene.solo_floor
-            or scene.abyssal_start
-            or scene.heavenfall_start
-            or scene.mission_portal
+        elif (saved_public_line and not scene.extra_lines) or (
+            role["scene_instance"] != scene.instance
+            and (
+                scene.extra_lines
+                or scene.copy_progress
+                or scene.solo_floor
+                or scene.abyssal_start
+                or scene.heavenfall_start
+                or scene.mission_portal
+            )
         ):
             position_to_save = position
         try:
@@ -13026,6 +13069,10 @@ class GlobalGameServer(ThreadingTCPServer):
             if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None
         }
         self.scenes = {profile.class_id: profile for profile in profiles}
+        if any(profile.instance + profile.extra_lines >= 2**31 for profile in profiles):
+            raise ValueError("Public line range exceeds signed int32")
+        self.public_lines = WeakValueDictionary()
+        self.public_lines_lock = Lock()
         tower = self.scenes.get(global_heavenfall.SCENE)
         self.heavenfall_tower = tower if tower is not None and tower.heavenfall_start else None
         phoenix = self.scenes.get(global_phoenix.SOURCE)
@@ -13082,6 +13129,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if home_scene is not None and (
             not isinstance(home_scene, Scene)
             or home_scene.class_id in self.scenes
+            or home_scene.extra_lines
             or (home_scene.exit_to is not None and home_scene.exit_to not in self.scenes)
             or home_scene.party_ground_loot
             or any((home_scene.practice_recovery, home_scene.practice_flight, home_scene.practice_pet, home_scene.duel))
@@ -13173,6 +13221,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.party_matches = None
         for origin, admission in admissions.items():
             arena = self.scenes[admission.scene_class]
+            if arena.extra_lines:
+                raise ValueError("A practice admission destination cannot have public lines")
             if (
                 admission.battle is not None
                 and admission.battle.spawn_at_home
@@ -13263,6 +13313,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
+                if destination.extra_lines:
+                    raise ValueError("A mission copy cannot have public lines")
                 if destination.practice_recovery:
                     raise ValueError("Practice recovery cannot be used in a mission copy")
                 if destination.practice_flight is not None:
@@ -17287,6 +17339,74 @@ class GlobalGameServer(ThreadingTCPServer):
                 if self.title_luck_bonuses:
                     handler.sync_attributes(self.role(account.id, role_id))
         return state
+
+    def public_line_scene(self, scene, instance):
+        """Resolve one of an open template's configured public instances.
+
+        Args:
+            scene: Registered primary scene profile.
+            instance: Requested configured instance number.
+        Returns:
+            The shared scene object, or None for an unavailable line.
+        """
+        if (
+            not scene.supports_public_lines
+            or type(instance) is not int
+            or not scene.instance <= instance <= scene.instance + scene.extra_lines
+        ):
+            return None
+        if instance == scene.instance:
+            return scene
+        key = (scene.class_id, instance)
+        with self.public_lines_lock:
+            current = self.public_lines.get(key)
+            if current is None:
+                current = replace(scene, instance=instance)
+                self.public_lines[key] = current
+            return current
+
+    def switch_public_line(self, account_id, role_id, instance):
+        """Move a ready role to an enabled line without changing its map or position.
+
+        Args:
+            account_id: Account expected to own the current role.
+            role_id: Selected online character.
+            instance: Destination instance of the same public scene.
+        Returns:
+            True when the destination is committed and assigned, otherwise False.
+        """
+        account = self.world.account_for_session(account_id)
+        if account is None:
+            return False
+        with account.lock:
+            handler = self.active_handler(account, role_id)
+            if handler is None or handler.practice_aircraft is not None or handler.airbus_ride is not None:
+                return False
+            scene = self.scenes.get(handler.scene.class_id)
+            if scene is None or not scene.extra_lines or handler.scene.instance == instance:
+                return False
+            destination = self.public_line_scene(scene, instance)
+            role = self.role(account_id, role_id)
+            if (
+                destination is None
+                or role is None
+                or (role["scene_class"], role["scene_instance"]) != (scene.class_id, handler.scene.instance)
+            ):
+                return False
+            point = tuple(role[axis] for axis in "xyz")
+            if not handler.scene.accepts_saved_position(
+                point, role["ground_profile"]
+            ) or not destination.accepts_saved_position(point, destination.ground_profile):
+                return False
+            try:
+                handler.enter_scene(role, destination=destination, entry_position=point)
+            except storage_errors.Error:
+                committed = self.role(account_id, role_id)
+                return committed is not None and (committed["scene_class"], committed["scene_instance"]) == (
+                    destination.class_id,
+                    destination.instance,
+                )
+            return handler.scene is destination
 
     def transfer_role(self, account_id, role_id, scene_class):
         """Move a confirmed online role to a registered map from server code."""

@@ -428,3 +428,24 @@ def test_preflight_validates_the_coin_exchange_profile(fee):
     scene = SimpleNamespace(class_id=1, player_data_ids={}, start_professions=())
     with pytest.raises(ValueError, match="Currency exchange"):
         acceptance_gaps(scene, {"currency_exchange": {"rate": 10, "fee": fee}})
+
+
+@pytest.mark.parametrize(
+    ("catalog", "error"),
+    [
+        ("shop", "local shop"),
+        ("mall", "local Mall"),
+        ("common_limit_shop", "Common Limit Shop"),
+        ("exchange", "Hero's Order"),
+        ("token_shop", "Token Exchange"),
+    ],
+)
+def test_preflight_validates_configured_store_catalogs(catalog, error):
+    """Reject incomplete store definitions before opening the world database."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(class_id=1, player_data_ids={}, start_professions=())
+    bag = BagProfile(10, {9: BagItem(1, True)})
+    with pytest.raises(ValueError, match=error):
+        acceptance_gaps(scene, {"bag": bag, catalog: {"offers": {}}})

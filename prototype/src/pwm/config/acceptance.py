@@ -6,12 +6,17 @@ import re
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
 from pwm.game.global_character_names import read_name_table
+from pwm.game.global_common_limit_shop import parse_common_limit_shop
 from pwm.game.global_costumes import dye_depot_enabled
+from pwm.game.global_exchange import parse_exchange
 from pwm.game.global_game import parse_starting_stats, starting_routes
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_limit_shop import parse_limit_shop
+from pwm.game.global_mall import parse_mall
 from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_missions import parse_missions
+from pwm.game.global_shop import parse_shop
+from pwm.game.global_token_shop import parse_token_shop
 
 
 def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
@@ -64,7 +69,12 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
     )
+    parse_shop(options.get("shop"), bag, offers=economy.shop if economy else None)
+    parse_common_limit_shop(options.get("common_limit_shop"), bag)
     parse_limit_shop(options.get("limit_shop"), bag)
+    parse_mall(options.get("mall"), bag)
+    parse_exchange(options.get("exchange"), bag)
+    parse_token_shop(options.get("token_shop"), bag)
     if (charms := options.get("fate_charms")) is not None:
         companions = options.get("eidolon_missions")
         required = global_eidolons.parse(companions, missions)[0] if companions is not None else {}

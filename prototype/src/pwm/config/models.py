@@ -76,6 +76,7 @@ class Server(Model):
     cdn_root: Name | None = None
     allow_registration: bool | None = None
     require_acceptance_profile: bool | None = None
+    world_full_at: PositiveInt | None = None
     client: ClientSettings | None = None
 
     @field_validator("database")

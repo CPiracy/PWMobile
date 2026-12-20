@@ -433,3 +433,19 @@ Check `market`, `mall`, `limit_shop` and `common_limit_shop` separately.
 The acceptance example enables the local coin exchange at ten silver per
 gold coin with no fee. It leaves ingot conversion and cash checkout off.
 See [coin exchange observations](../../research/inventory.md#обмен-монет-в-исходном-conquest).
+
+### World list load
+
+When the same process serves both the game and CDN, a request ending
+in `/conf/serverlist/Android_HW.txt` refreshes the sixth field of the
+matching world in `[serverlist]`. Use a local list under the public root.
+The source file remains unchanged. The separate static template uses 0
+(no label) because a standalone file server has no live player count.
+
+Set `world_full_at` under `[server]` to a positive number of distinct
+selected roles. The world displays Smooth below that count and Full
+at or above it. Without a threshold a running world displays Smooth.
+Character selection does not contribute to the count. Full is informational
+and does not prevent login. A closed game listener reports Offline if the
+file service is still running. Stopping the whole process also stops HTTP.
+The client can reuse a cached list until the next launch.

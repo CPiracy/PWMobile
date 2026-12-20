@@ -1,7 +1,7 @@
 [hotserver]
 9999	EU
 [serverlist]
-1	9999	Local Lab	10.0.2.2	3345	2	0	10.0.2.2	3345
+1	9999	Local Lab	10.0.2.2	3345	0	0	10.0.2.2	3345
 [testlist]
 [forceupdate]
 

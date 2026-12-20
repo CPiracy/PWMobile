@@ -166,6 +166,9 @@ def start_world(
             )
             if world.game is not None:
                 stack.enter_context(world.game)
+                if cdn is not None:
+                    threshold = settings.server.world_full_at if settings else None
+                    cdn.world_status = partial(world.game.listing_status, threshold)
         except (OSError, ValueError, storage_errors.Error) as error:
             parser.error(str(error))
 

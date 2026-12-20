@@ -4,6 +4,7 @@ import mimetypes
 import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -40,6 +41,37 @@ def byte_interval(header, size):
     return start, stop
 
 
+def update_world_status(data, world_id, status):
+    """Update a single display field without re-encoding localized names.
+
+    Args:
+        data: Main list bytes, including any language sections.
+        world_id: Local world to update.
+        status: One-digit display code returned by the game listener.
+
+    Returns:
+        List bytes with the same offsets as the source for range requests.
+    """
+    lines = data.splitlines(keepends=True)
+    in_servers = False
+    for index, line in enumerate(lines):
+        header = line.removeprefix(b"\xef\xbb\xbf").strip()
+        if header.startswith(b"["):
+            in_servers = header == b"[serverlist]"
+        elif in_servers:
+            fields = line.split(b"\t")
+            if (
+                len(fields) >= 7
+                and fields[0].isdigit()
+                and fields[1] == str(world_id).encode()
+                and fields[5].isdigit()
+                and len(fields[5]) == 1
+            ):
+                fields[5] = str(status).encode()
+                lines[index] = b"\t".join(fields)
+    return b"".join(lines)
+
+
 class ResourceHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 20
@@ -64,7 +96,8 @@ class ResourceHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            path = self.server.lookup(path_parts(unquote(self.path.partition("?")[0], errors="strict")))
+            parts = path_parts(unquote(self.path.partition("?")[0], errors="strict"))
+            path = self.server.lookup(parts)
             stream = path.open("rb") if path is not None and path.is_file() else None
         except (OSError, RuntimeError, ValueError):
             stream = None
@@ -74,6 +107,8 @@ class ResourceHandler(BaseHTTPRequestHandler):
 
         with stream:
             size = os.fstat(stream.fileno()).st_size
+            if self.server.world_status is not None and parts[-3:] == ("conf", "serverlist", "Android_HW.txt"):
+                stream = BytesIO(update_world_status(stream.read(), *self.server.world_status()))
             use_range = send_body and "If-Range" not in self.headers
             range_header = self.headers.get("Range", "") if use_range else ""
             try:
@@ -127,6 +162,8 @@ class ResourceHandler(BaseHTTPRequestHandler):
 
 
 class ResourceServer(ThreadingHTTPServer):
+    world_status = None
+
     def __init__(self, address, host, mounts, files=()):
         self.host = host.lower()
         self.mounts = {}

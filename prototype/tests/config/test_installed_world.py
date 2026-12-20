@@ -9,6 +9,13 @@ import pytest
 
 from pwm.config.documents import ConfigFiles
 
+WORLD_LIST = (
+    b"\xef\xbb\xbf[serverlist]\r\n"
+    b"1\t9999\tLocal\tloopback\t1234\t2\t0\r\n"
+    b"2\t1111\tOther\tloopback\t1235\t2\t0\r\n"
+    b"[testlist]\r\n1\t9999\tTest\tloopback\t1236\t2\t0\r\n"
+)
+
 DOCUMENTS = {
     "server": """[server]
 database = "first.db" # relative to this document
@@ -16,6 +23,7 @@ api_port = 0
 game_port = 0
 cdn_port = 0
 cdn_root = "assets"
+world_full_at = 1
 allow_registration = true
 
 [scenario]
@@ -76,6 +84,8 @@ def probe(installed_world, paths):
             assert json.load(response)["world"] == "lab"
         with urlopen(f"{cdn}/version", timeout=5) as response:
             assert response.read() == b"ok"
+        with urlopen(f"{cdn}/1799/conf/serverlist/Android_HW.txt", timeout=5) as response:
+            assert response.read() == WORLD_LIST.replace(b"Local\tloopback\t1234\t2", b"Local\tloopback\t1234\t1")
         with socket.create_connection(("127.0.0.1", int(game.rsplit(":", 1)[1])), timeout=5):
             pass
 
@@ -100,7 +110,9 @@ def test_installed_world_after_edits(tmp_path, installed_world):
         "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
     )
     (world / "mask.bin").write_bytes(b"synthetic")
-    (world / "assets").mkdir()
+    lists = world / "assets/1799/conf/serverlist"
+    lists.mkdir(parents=True)
+    (lists / "Android_HW.txt").write_bytes(WORLD_LIST)
     (world / "assets/version").write_bytes(b"ok")
     paths = [world / f"{section}.toml" for section in DOCUMENTS]
     for path in paths:

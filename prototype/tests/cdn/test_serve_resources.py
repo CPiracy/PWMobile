@@ -97,6 +97,21 @@ class ResourceServerTest(unittest.TestCase):
                 self.assertEqual((status, body), (200, expected))
                 self.assertEqual(int(headers["Content-Length"]), len(expected))
 
+    def test_world_status_updates_only_the_selected_world_without_writing_the_file(self):
+        """Refresh only the status field on each request and preserve byte ranges."""
+        original = WORLD_LIST.read_bytes()
+        self.assertIn(b"3345\t0\t0", original)
+        for value in (1, 2, 3, 1):
+            self.server.world_status = lambda: (9999, value)
+            expected = original.replace(b"3345\t0\t0", f"3345\t{value}\t0".encode())
+            self.assertEqual(self.request("GET", LIST)[2], expected)
+            offset = expected.index(b"3345") + 5
+            status, _, data = self.request("GET", LIST, headers={"Range": f"bytes={offset}-{offset}"})
+            self.assertEqual((status, data), (206, str(value).encode()))
+        self.server.world_status = lambda: (777, 1)
+        self.assertEqual(self.request("GET", LIST)[2], original)
+        self.assertEqual(WORLD_LIST.read_bytes(), original)
+
     def test_local_world_list_exposes_all_global_languages(self):
         status, _, body = self.request("GET", LIST)
         self.assertEqual(status, 200)

@@ -74,7 +74,11 @@ The check covers starter routes, health and mana profiles, starting quests,
 inventory, dye materials, mount skins, and Riverside market access.
 When the CDN supplies starting quests, the check requires a server definition
 for every mission row marked for server processing. It reports the first gaps
-on starting branches separately from other missing IDs. Client-only rows
+on starting branches separately from other missing IDs. In
+`acceptance_mission_coverage`, `missing_link_targets` counts distinct
+successor IDs absent from the mounted tables, including links outside
+the starting branches. `server_missing` counts existing rows without
+a required server definition. Client-only rows
 and local test missions do not count toward server coverage.
 The recharge catalogue is optional and hidden by default. The check also
 validates Practice pills when Practice is configured.

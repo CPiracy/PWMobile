@@ -251,9 +251,11 @@ def mission_chain_gaps(root, missions):
     catalog = read_mission_links(root)
     client = {key for key, (client_only, _) in catalog.items() if client_only}
     server = catalog.keys() - client
+    missing_targets = {target for _, links in catalog.values() for target in links.values()} - catalog.keys()
     record(
         "acceptance_mission_coverage",
         catalog_rows=len(catalog),
+        missing_link_targets=len(missing_targets),
         client_only=len(client),
         server_configured=len(server.intersection(missions)),
         server_missing=len(server.difference(missions)),
@@ -279,8 +281,11 @@ def mission_chain_gaps(root, missions):
         for kind, keys in (("catalog rows", missing_rows), ("server missions", missing_profiles))
         if keys
     ]
-    additional = server.difference(missions, missing_profiles)
-    if additional:
-        sample = ", ".join(map(str, sorted(additional)[:10]))
-        gaps.append(f"CDN additional missing server missions: {len(additional)}, first IDs: {sample}")
+    for kind, additional in (
+        ("catalog rows", missing_targets - missing_rows),
+        ("server missions", server.difference(missions, missing_profiles)),
+    ):
+        if additional:
+            sample = ", ".join(map(str, sorted(additional)[:10]))
+            gaps.append(f"CDN additional missing {kind}: {len(additional)}, first IDs: {sample}")
     return gaps

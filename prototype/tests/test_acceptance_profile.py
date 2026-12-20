@@ -371,6 +371,7 @@ def test_cdn_mission_coverage(tmp_path, following, expected):
     assert not any("CDN" in gap for gap in acceptance_gaps(scene, options))
     gaps = [gap for gap in acceptance_gaps(scene, options, mission_root=tmp_path) if "CDN" in gap]
     assert gaps.pop() == "CDN additional missing server missions: 1, first IDs: 400"
+    assert gaps.pop() == "CDN additional missing catalog rows: 1, first IDs: 401"
     if expected is None:
         assert not gaps
     else:
@@ -496,6 +497,7 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
     event = json.loads(capsys.readouterr().out)
     assert event["event"] == "acceptance_mission_coverage"
     assert event["catalog_rows"] == 5
+    assert event["missing_link_targets"] == 0
     assert event["client_only"] == 1
     assert event["server_configured"] == 2
     assert event["server_missing"] == 2
@@ -523,6 +525,25 @@ def test_preflight_validates_mission_reward_items(configured):
     else:
         with pytest.raises(ValueError, match="Mission reward item.*150220.*7115"):
             acceptance_gaps(scene, {"quest": quest, "bag": bag})
+
+
+def test_orphan_targets_outside_starting_chains(tmp_path, capsys):
+    """Count each missing successor once even with complete server coverage."""
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tNextClassMisID0\n1\t0\t0\t-1\n2\t1\t8\t7\n3\t0\t7\t0\n",
+        encoding="utf-8",
+    )
+    missions = {key: SimpleNamespace(start_professions=key == 1) for key in (1, 3)}
+    assert mission_chain_gaps(tmp_path, missions) == ["CDN additional missing catalog rows: 2, first IDs: 7, 8"]
+    event = json.loads(capsys.readouterr().out)
+    assert event["missing_link_targets"] == 2
+    assert event["server_missing"] == 0
 
 
 @pytest.mark.parametrize("configured", [True, False])

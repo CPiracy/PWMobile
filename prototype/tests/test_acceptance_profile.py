@@ -456,3 +456,21 @@ def test_preflight_validates_configured_store_catalogs(catalog, error):
     bag = BagProfile(10, {9: BagItem(1, True)})
     with pytest.raises(ValueError, match=error):
         acceptance_gaps(scene, {"bag": bag, catalog: {"offers": {}}})
+
+
+@pytest.mark.parametrize(("level", "required"), [(1, None), (1, 200), (2, None)])
+def test_level_gate_requires_loaded_rules_and_missions(level, required):
+    """Check level gates against the same transitions and quests as normal startup."""
+    from pwm.config.acceptance import acceptance_gaps
+
+    scene = SimpleNamespace(class_id=1, player_data_ids={}, start_professions=())
+    gate = dict(
+        max_auto_level=level, server_level=3, season_prepare_start_level=3, unlock_time=1, required_mission=required
+    )
+    rules = {"1": {"exp_required": 2, "stat_increases": {"strength": 1}}}
+    options = dict(level_gate=gate, progression=rules)
+    if level == 1 and required is None:
+        acceptance_gaps(scene, options)
+    else:
+        with pytest.raises(ValueError, match="manual level gate"):
+            acceptance_gaps(scene, options)

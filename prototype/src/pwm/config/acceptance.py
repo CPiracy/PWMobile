@@ -9,7 +9,7 @@ from pwm.game.global_character_names import read_name_table
 from pwm.game.global_common_limit_shop import parse_common_limit_shop
 from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_exchange import parse_exchange
-from pwm.game.global_game import parse_starting_stats, starting_routes
+from pwm.game.global_game import ManualLevelGate, parse_starting_stats, progression_rules, starting_routes
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_limit_shop import parse_limit_shop
 from pwm.game.global_mall import parse_mall
@@ -44,6 +44,8 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
     if len(registered) != len(scenes):
         raise ValueError("Duplicate scene class")
     missions = parse_missions(options.get("quest") or None)
+    _, transitions = progression_rules(options.get("progression"))
+    ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     professions = starting_routes(scene, registered, missions).keys()
     for profile in scenes:
         if profile.start_professions and profile.intro_cutscene is None:

@@ -1038,6 +1038,25 @@ def parse_starting_stats(config):
     return profiles
 
 
+def progression_rules(config):
+    """Resolve both progression modes without modifying the supplied profile.
+
+    Args:
+        config: Optional per-level transitions and automatic progression settings.
+
+    Returns:
+        Automatic progression settings and manual transitions keyed by level.
+
+    Raises:
+        ValueError: A transition or automatic progression setting is invalid.
+    """
+    automatic = None
+    if isinstance(config, dict) and "automatic" in config:
+        automatic = AutomaticProgression.parse(config["automatic"])
+        config = {key: rule for key, rule in config.items() if key != "automatic"} or None
+    return automatic, parse_progression(config)
+
+
 def parse_progression(config):
     if config is None:
         return {}
@@ -12978,14 +12997,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.nearby_chat_radius = nearby_chat_radius
         self.voice_input = voice_input
         self.scene_connections_closed = False
-        self.automatic_progression = None
-        if isinstance(progression, dict) and "automatic" in progression:
-            self.automatic_progression = AutomaticProgression.parse(progression["automatic"])
-            progression = {key: rule for key, rule in progression.items() if key != "automatic"} or None
+        self.automatic_progression, self.progression = progression_rules(progression)
         self.show_achievement_level = (
             self.automatic_progression is not None and self.automatic_progression.show_achievement_level
         )
-        self.progression = parse_progression(progression)
         self.creation_models = creation_models
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)

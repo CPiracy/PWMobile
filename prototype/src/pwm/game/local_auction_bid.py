@@ -338,7 +338,17 @@ def sale_history(database, role_id):
 
 
 def place_bid(
-    database, lot_id, role_id, amount, clock, *, initial, bag=None, role_selected=True, guild_membership_24h=False
+    database,
+    lot_id,
+    role_id,
+    amount,
+    clock,
+    *,
+    initial,
+    bag=None,
+    role_selected=True,
+    guild_membership_24h=False,
+    expected_guild_id=None,
 ):
     """Reserve a strictly higher bid and release a replaced bidder's hold.
 
@@ -358,6 +368,7 @@ def place_bid(
         bag: Current catalogue used to verify an escrowed item is still offered.
         role_selected: Whether the bidder is the session's selected HTTP role.
         guild_membership_24h: Whether Guild League bids require one full day of membership.
+        expected_guild_id: Guild named by the listing, if this request requires a guild sale.
 
     Returns:
         The bidder's remaining available balance.
@@ -374,6 +385,8 @@ def place_bid(
         lot = store.current_bid(database, lot_id, now)
         require(lot is not None, "auction_lot_unavailable", 404)
         owner_id, previous_bidder, previous_amount, item_id, guild_id, event = lot
+        if expected_guild_id is not None:
+            require(guild_id == expected_guild_id, "auction_lot_unavailable", 404)
         if guild_id is not None:
             accepted_by = now - GUILD_LEAGUE_MEMBERSHIP_SECONDS if guild_membership_24h else None
             require(

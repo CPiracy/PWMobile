@@ -117,23 +117,70 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             delivered.assert_called_once()
             self.assertEqual(len(lost), 1)
 
+    @staticmethod
+    def record_event(db, game, guild_id, seller, member):
+        """Create or retry the same prize for its original participants."""
+        return local_auction_bid.create_event_reward(
+            db,
+            "league-event",
+            guild_id,
+            [seller[1], member[1]],
+            ITEM,
+            game.bag,
+            90,
+            200,
+            exclusive=False,
+            world_duration=600,
+        )
+
+    def test_guild_bid_waiting_for_write_cannot_follow_lot_to_world(self):
+        """Reject the original guild request when the item changes markets before the write."""
+        from pwm.db.wallet import wallet_balance
+        from pwm.game.global_inventory import MAX_BAG_GUID
+
+        with self.world(90) as (web, game):
+            seller, member = self.create_participants(web, game, ("AuctionSeller", "AuctionMember"))
+            with web.transaction(write=True) as db:
+                local_guild.create(db, seller[1], "AuctionGuild", clock=web.clock)
+                local_guild.apply(db, seller[1], "local", {"action": "invite", "target": member[1]})
+                guild_id = local_guild.membership(db, seller[1])["id"]
+                local_guild.accept(db, member[1], guild_id, clock=web.clock)
+                lot = self.record_event(db, game, guild_id, seller, member)
+
+            now = 199
+            web.clock = lambda: now
+            game.test_guild_auction = True
+            place = local_auction_bid.place_bid
+
+            def cross_reset(*args, **kwargs):
+                """Move to the World opening after the guild listing has been read."""
+                nonlocal now
+                now = 14400
+                return place(*args, **kwargs)
+
+            _, ticket = self.ticket(web, fixture.OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, member[1]))
+                self.take(client, 12354)
+                self.read_scene(client, member[1], config={587: 0, 484: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                bid = integer(1, 0) + integer(2, MAX_BAG_GUID + lot) + integer(3, 70) + integer(4, 0) + integer(5, ITEM)
+                with patch.object(local_auction_bid, "place_bid", side_effect=cross_reset) as write:
+                    client.send(12500, bid)
+                    client.send(1)
+                    self.take(client, 2)
+                    write.assert_called_once()
+            with web.transaction(write=True) as db:
+                local_auction_bid.advance_event_rewards(db, now)
+                state = local_auction_bid.read_bid_lot(db, lot)
+                self.assertNotIn("guild_id", state)
+                self.assertIsNone(state["bidder_id"])
+                self.assertEqual(wallet_balance(db, member[1], local_auction_bid.BID_CREDIT_CURRENCY, 100), 100)
+
     def test_public_event_sale_is_committed_before_lost_reply_and_reentry(self):
         """Restore migrated lot, saved shares and winning delivery without repeating settlement."""
-
-        def record_event(db, game, guild_id, seller, member):
-            """Create or retry the same prize for its original participants."""
-            return local_auction_bid.create_event_reward(
-                db,
-                "league-event",
-                guild_id,
-                [seller[1], member[1]],
-                ITEM,
-                game.bag,
-                90,
-                200,
-                exclusive=False,
-                world_duration=600,
-            )
 
         with self.world(90) as (web, game):
             participants = self.create_participants(web, game, ("AuctionSeller", "AuctionMember", "AuctionWinner"))
@@ -143,7 +190,7 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
                 local_guild.apply(db, seller[1], "local", {"action": "invite", "target": member[1]})
                 guild_id = local_guild.membership(db, seller[1])["id"]
                 local_guild.accept(db, member[1], guild_id, clock=web.clock)
-                lot = record_event(db, game, guild_id, seller, member)
+                lot = self.record_event(db, game, guild_id, seller, member)
             self.assertFalse(
                 local_auction_bid.close_bid_lot(
                     web.account_store, lot, web.clock, initial=100, owner_id=seller[1], bag=game.bag, role_selected=True
@@ -201,7 +248,7 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             (item,) = self.inventory(web, winner)
             self.assertEqual((item["item_id"], item["quantity"]), (ITEM, 1))
             with web.transaction(write=True) as db:
-                self.assertEqual(record_event(db, game, guild_id, seller, member), lot)
+                self.assertEqual(self.record_event(db, game, guild_id, seller, member), lot)
 
     def test_return_after_cancel_is_not_repeated_when_close_reply_is_lost(self):
         """Restore a cancelled personal lot and its single returned item after restart."""

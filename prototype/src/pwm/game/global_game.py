@@ -6936,6 +6936,7 @@ class GameHandler(BaseRequestHandler):
                 initial=self.server.test_bid_credits,
                 bag=self.server.bag,
                 role_selected=self.account.character_id == self.role_id,
+                expected_guild_id=guild_id,
                 guild_membership_24h=self.server.test_guild_auction_membership_24h,
             )
             now = int(self.server.world.clock())

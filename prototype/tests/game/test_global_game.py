@@ -20842,6 +20842,15 @@ class GlobalGameTest(LoopbackCase):
             self.assertEqual(self.take_body(client, 10005), example_body(10005, "created"))
             self.read_scene(client, 1)
 
+    def test_login_log_only_records_outcome_and_role_count(self):
+        """Keep ticket bytes and packet details out of the acceptance logs."""
+        with patch("pwm.game.global_game.record") as events, self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+        fields = [set(event.kwargs) for event in events.call_args_list if event.args[0].startswith("game_login")]
+        self.assertEqual(fields, [{"roles"}])
+
     def test_tickets_and_role_ownership_are_isolated(self):
         """Reject foreign roles, reused tickets, and a name held by another account."""
         with self.serve() as (web, game):

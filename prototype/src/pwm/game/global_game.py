@@ -586,7 +586,6 @@ from pwm.protocol.global_wire import (
     transform,
     xor_with_mask,
 )
-from pwm.protocol.integrity import field_occurrences
 from pwm.protocol.messages import message_type
 from pwm.protocol.roles import CreateRoleResult, created_role, game_ticket, role_request
 
@@ -3556,11 +3555,6 @@ class GameHandler(BaseRequestHandler):
         if frame is None or frame[0] != LOGIN:
             return False
         ticket = game_ticket(frame[1])
-        record("game_login_debug", ticket_type=type(ticket).__name__,
-               ticket_len=len(ticket) if isinstance(ticket, bytes) else -1,
-               head=ticket[:8].hex() if isinstance(ticket, bytes) else "",
-               fields=[(n, w, len(v) if isinstance(v, bytes) else v)
-                       for n, w, v in field_occurrences(frame[1])])
         principal = self.server.redeem_ticket(ticket, self.request)
         if principal is None:
             self.reply(LOGIN_RESULT, command_type(LOGIN_RESULT)(f1=1))

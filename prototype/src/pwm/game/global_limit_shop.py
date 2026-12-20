@@ -72,15 +72,9 @@ class LimitShop:
             now: World clock time in Unix seconds.
 
         Returns:
-            The ordinary tab state or None if this catalog has no ordinary offers.
+            Whether at least one ordinary offer is in its sale window.
         """
-        state = None
-        for offer in self.offers.values():
-            if offer.shop_type == ORDINARY_SHOP_TYPE:
-                if offer.active_at(now):
-                    return True
-                state = False
-        return state
+        return any(offer.shop_type == ORDINARY_SHOP_TYPE and offer.active_at(now) for offer in self.offers.values())
 
     def snapshot(self, database, role_id, now, *, bought=False):
         """Encode columns in the same offer order expected by the client.

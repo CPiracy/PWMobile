@@ -448,3 +448,7 @@ The combined server replaces only the sixth field of the local world
 in the `[serverlist]` section of responses ending in
 `/conf/serverlist/Android_HW.txt`. The source file stays unchanged.
 The label is independent of player count and admission rules.
+
+### Timed Offer visibility
+
+Set `enabled = false` on a prepared `limit_shop` to hide Timed Offer and reject stale orders without seeding the wallet. Omitting the entire catalog leaves the visibility field unset. When enabled, the server checks the ordinary sale windows at login and catalog synchronization. Time Store alone does not open Timed Offer.

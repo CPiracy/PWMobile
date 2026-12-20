@@ -8348,7 +8348,7 @@ class GlobalGameTest(LoopbackCase):
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "SaleClosed")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 690: 0})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.flush_commands(client)
@@ -8507,7 +8507,7 @@ class GlobalGameTest(LoopbackCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-            self.read_scene(client, role)
+            self.read_scene(client, role, config={587: 0, 690: 0})
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
             self.take_body(client, 10408)

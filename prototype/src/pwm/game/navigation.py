@@ -197,19 +197,40 @@ class PoleGrid:
         floor = self.base_surface(x, z)
         return floor is not None and math.isfinite(y) and y >= wire_interval(floor - self.step, floor)[0]
 
-    def has_simple_ground(self, start, end):
-        """Require one unconditional ground layer in every cell of a short move."""
+    def mesh_height_limit(self, start, end):
+        """Bound the overhead geometry of a short step by the mapped layers.
+
+        Args:
+            start: Last confirmed position.
+            end: Requested position or the same saved point.
+
+        Returns:
+            Infinity for single-layer ground or a ceiling bound for a lower
+            passage. Holes, water, conditional cells and nearby upper layers
+            disable the mesh fallback by returning None.
+        """
         first = self.cell_at(start[0], start[2])
         last = self.cell_at(end[0], end[2])
         if first is None or last is None:
-            return False
+            return None
+        clearance = max(start[1], end[1]) + 2 * self.step
+        limit = math.inf
         for ix in range(min(first[0], last[0]), max(first[0], last[0]) + 1):
             for iz in range(min(first[1], last[1]), max(first[1], last[1]) + 1):
-                if CELL.unpack_from(self.payload, self.offsets[ix * self.nz + iz]) != (1, 0):
-                    return False
-                if (2 * ix + 1, 2 * iz + 1) in self.region_cells:
-                    return False
-        return True
+                offset = self.offsets[ix * self.nz + iz]
+                main, water = CELL.unpack_from(self.payload, offset)
+                if not main or water or (2 * ix + 1, 2 * iz + 1) in self.region_cells:
+                    return None
+                if main == 1:
+                    continue
+                spans = [
+                    INTERVAL.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)
+                    for index in range(main)
+                ]
+                if spans[0][1] / 100 > clearance or any(bottom / 100 <= clearance for _, bottom in spans[1:]):
+                    return None
+                limit = min(limit, max(top for top, _ in spans) / 100 + self.step)
+        return limit
 
     def ground_layers(self, x, z):
         """Yield the supported height interval around each ground surface."""

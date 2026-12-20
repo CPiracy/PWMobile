@@ -3,6 +3,7 @@ import struct
 import unittest
 
 import pytest
+
 from pwm.game.mesh_navigation import GroundMesh, supports_mesh_move
 from pwm.game.navigation import PoleGrid
 
@@ -130,3 +131,43 @@ def test_mesh_move_rejects_endpoint_with_two_unrelated_mesh_supports():
     lower, middle, upper = (0.125, 2, 0.25), (0.25, 2.5, 0.25), (0.375, 3, 0.25)
     for a, b in ((lower, middle), (middle, upper), (middle, lower), (upper, middle)):
         assert not supports_mesh_move(faces, a, b, height_tolerance=0.5)
+
+
+def test_ground_mesh_underpass_requires_a_clear_lower_path_and_overhead_geometry():
+    """Follow a terrain strip below a merged column without opening nearby walls or holes."""
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 20, 2, 1)
+    lower = struct.pack("<IBBHHHH", 0, 2, 0, 200, 150, 1000, 900)
+    merged = struct.pack("<IBBHHHH", 0, 2, 0, 1000, 150, 1500, 1420)
+    grid = PoleGrid(header + lower + merged)
+    a, b = (0.25, 2, 0.25), (0.625, 2, 0.25)
+    floor = strip(0, 1, 2, 2)
+    ceiling = ((0, 9, 0), (2, 9, 0), (0, 9, 2))
+    wall = ((0.5, 1, 0), (0.5, 3, 0), (0.5, 3, 1))
+    low = ((0, 2.4, 0), (2, 2.4, 0), (0, 2.4, 2))
+
+    def overlay(*faces):
+        """Create a scene with exactly the supplied collision faces."""
+        return GroundMesh({"scene_class": 7, "triangles": [[list(v) for v in face] for face in faces]}, 7)
+
+    mesh = overlay(*floor, ceiling)
+    assert not grid.supports_grounded_move(a, b)
+    for start, end in ((a, b), (b, a), (b, b)):
+        assert mesh.supports(grid, start, end)
+    seam = tuple(tuple(reversed(face)) for face in strip(0, 1, 9, 9))
+    slanted = strip(0.5, 0.51, 1, 3)
+    for start, end in (((0.25, 2, 0.4), (0.625, 2, 0.4)), ((0.625, 2, 0.4), (0.25, 2, 0.4))):
+        assert overlay(*floor, *seam).supports(grid, start, end)
+        assert not overlay(*floor, ceiling, *slanted).supports(grid, start, end)
+    unrelated_roof = ((0, 50, 0), (2, 50, 0), (0, 50, 2))
+    assert not overlay(*floor, unrelated_roof).supports(grid, a, b)
+    assert not overlay(*floor).supports(grid, a, b)
+    assert not overlay(*floor, ceiling, wall).supports(grid, a, b)
+    assert not overlay(*floor, ceiling, low).supports(grid, a, b)
+    assert not overlay(*strip(0, 0.45, 2, 2), *strip(0.55, 1, 2, 2), ceiling).supports(grid, a, b)
+    assert not mesh.supports(grid, b, (0.625, 2.51, 0.25))
+    near = struct.pack("<IBBHHHH", 0, 2, 0, 200, 150, 270, 230)
+    assert not mesh.supports(PoleGrid(header + lower + near), a, b)
+    wet = struct.pack("<IBBHHHHHH", 0, 2, 1, 1000, 150, 1500, 1420, 215, 150)
+    assert not mesh.supports(PoleGrid(header + lower + wet), a, b)
+    grid.region_cells.add((3, 1))
+    assert not mesh.supports(grid, a, b)

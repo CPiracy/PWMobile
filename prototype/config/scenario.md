@@ -324,8 +324,14 @@ changes. Keep the same input mounted for reconnects.
 The server checks POLE first. A rejected short step can use a continuous
 chain of upward-facing triangles sharing full edges. Each coordinate
 change and the vertical tolerance are capped at one grid step. A hole,
-multiple layers or a conditional interval in any covered cell disables
-this extra check. Saved positions use the same surface check on return.
+water or a conditional interval disables this extra check. Every contact
+along the segment must belong to one connected surface.
+
+For a lower passage under stacked geometry, include both the walkable
+floor and the overhead structure in the same local input. A continuous
+downward-facing roof must cover the entire step inside the mapped height
+limit. A nearby upper layer, wall or gap blocks the fallback. The server
+checks saved positions against the same geometry after a restart.
 Scenes without a mesh retain the original behavior.
 
 ## Daily credit for solo admission

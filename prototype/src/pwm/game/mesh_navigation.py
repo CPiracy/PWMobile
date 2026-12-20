@@ -3,7 +3,7 @@
 import math
 from collections import defaultdict
 from fractions import Fraction
-from heapq import heapify, heappop, heappush
+from itertools import pairwise
 
 
 def _projected_area(a, b, point):
@@ -75,16 +75,16 @@ def _face_contact(face, start, end, tolerance):
     return interval, contacts
 
 
-def _endpoint_faces(faces, shared_edges, parameter):
-    """Find one unambiguous group of faces supporting a segment endpoint.
+def _connected_faces(faces, shared_edges, parameter):
+    """Find one unambiguous group of faces supporting a segment position.
 
     Args:
         faces: Contact intervals and edge crossings for each supporting face.
         shared_edges: Faces indexed by their exact shared 3D edges.
-        parameter: Segment endpoint, zero or one.
+        parameter: Exact position along the segment.
 
     Returns:
-        Face indices if all endpoint supports are connected at that point, otherwise an empty set.
+        Face indices if all active supports are connected at that point, otherwise an empty set.
     """
     candidates = {index for index, (interval, _) in enumerate(faces) if interval[0] <= parameter <= interval[1]}
     if not candidates:
@@ -106,12 +106,10 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_hei
 
     Each candidate face must support the segment within the supplied vertical
     tolerance. A transition is possible only at the traversed common 3D edge.
-    Reachability proceeds in increasing segment parameter order so disconnected
-    overlaps, gaps, vertical walls and downward-facing ceilings cannot supply
-    contact. Exact vertex coordinates identify edges; callers should supply a
-    bounded local set of triangles with consistent world-space coordinates.
-    Both endpoints must have unambiguous connected support so a later short
-    move cannot switch between unrelated faces in overlapping height bands.
+    The active faces only change at contact boundaries. Check every boundary
+    and each open interval between them for one connected support. This
+    rejects unrelated surfaces crossing an otherwise continuous path even
+    when both endpoints have a unique floor.
 
     Args:
         triangles: Iterable of oriented triples of finite world-space XYZ vertices.
@@ -136,7 +134,7 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_hei
         None if height is None else (point[0], Fraction(height), point[2])
         for point, height in zip((start, end), reference_heights)
     )
-    reference_matches = (set(), set())
+    reference_matches = [False, False]
     faces = []
     shared_edges = defaultdict(list)
     for vertices in triangles:
@@ -155,30 +153,14 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_hei
             if interval[endpoint] == endpoint and (
                 reference is None or _face_contact(face, reference, reference, tolerance) is not None
             ):
-                reference_matches[endpoint].add(index)
+                reference_matches[endpoint] = True
 
-    origin_faces = _endpoint_faces(faces, shared_edges, 0) & reference_matches[0]
-    destination_faces = _endpoint_faces(faces, shared_edges, 1) & reference_matches[1]
-    if not origin_faces or not destination_faces:
+    if not all(reference_matches):
         return False
-    reachable = dict.fromkeys(origin_faces, Fraction(0))
-    frontier = [(parameter, index) for index, parameter in reachable.items()]
-    heapify(frontier)
-    while frontier:
-        parameter, index = heappop(frontier)
-        if parameter != reachable[index]:
-            continue
-        _, edges = faces[index]
-        if index in destination_faces:
-            return True
-        for edge, (left, right) in edges.items():
-            for neighbor, (next_left, next_right) in shared_edges[edge]:
-                crossing = max(parameter, left, next_left)
-                if crossing > min(right, next_right) or crossing >= reachable.get(neighbor, math.inf):
-                    continue
-                reachable[neighbor] = crossing
-                heappush(frontier, (crossing, neighbor))
-    return False
+    boundaries = sorted({value for interval, _ in faces for value in interval})
+    return all(_connected_faces(faces, shared_edges, t) for t in boundaries) and all(
+        _connected_faces(faces, shared_edges, (left + right) / 2) for left, right in pairwise(boundaries)
+    )
 
 
 class GroundMesh:
@@ -199,6 +181,7 @@ class GroundMesh:
         if not isinstance(data.get("triangles"), list) or not data["triangles"]:
             raise ValueError("Missing ground mesh triangles")
         self.tiles = defaultdict(list)
+        self.obstacles = defaultdict(list)
         for vertices in data["triangles"]:
             if (
                 not isinstance(vertices, list)
@@ -211,11 +194,10 @@ class GroundMesh:
                 )
             ):
                 raise ValueError("Invalid ground mesh triangle")
-            if _projected_area(*vertices) <= 0:
-                continue
+            index = self.tiles if _projected_area(*vertices) > 0 else self.obstacles
             face = tuple(tuple(vertex) for vertex in vertices)
             for tile in self._tiles(face):
-                self.tiles[tile].append(face)
+                index[tile].append(face)
         if not self.tiles:
             raise ValueError("No upward-facing ground mesh triangles")
 
@@ -231,6 +213,37 @@ class GroundMesh:
             for row in rows:
                 yield column, row
 
+    def _clear_underpass(self, start, end, step, limit):
+        """Require a continuous roof and no intersecting wall bounds.
+
+        Args:
+            start: Last confirmed position.
+            end: Proposed position.
+            step: Grid height tolerance.
+            limit: Highest mapped roof over this segment.
+
+        Returns:
+            Whether the collision mesh distinguishes the lower passage.
+        """
+        roof = set()
+        for tile in self._tiles((start, end)):
+            for face in self.obstacles.get(tile, ()):
+                if any(
+                    min(p[i] for p in face) > max(start[i], end[i]) or max(p[i] for p in face) < min(start[i], end[i])
+                    for i in (0, 2)
+                ):
+                    continue
+                bottom = min(p[1] for p in face)
+                if bottom > max(start[1], end[1]) + 2 * step:
+                    if _projected_area(*face) < 0 and max(p[1] for p in face) <= limit:
+                        roof.add(tuple(reversed(face)))
+                elif max(p[1] for p in face) >= min(start[1], end[1]) - step:
+                    return False
+        if not roof:
+            return False
+        clearance = max(p[1] for face in roof for p in face) - min(start[1], end[1])
+        return supports_mesh_move(roof, start, end, height_tolerance=clearance)
+
     def supports(self, grid, start, end):
         """Check short moves over unambiguous terrain only.
 
@@ -244,7 +257,8 @@ class GroundMesh:
         """
         if any(abs(a - b) > grid.step for a, b in zip(start, end)):
             return False
-        if not grid.has_simple_ground(start, end):
+        limit = grid.mesh_height_limit(start, end)
+        if limit is None or (math.isfinite(limit) and not self._clear_underpass(start, end, grid.step, limit)):
             return False
         faces = set()
         for tile in self._tiles((start, end)):

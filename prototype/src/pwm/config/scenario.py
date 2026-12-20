@@ -85,7 +85,7 @@ class SceneProfile(Model):
     intro_cutscene: Id | NullMarker | None = None
     instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
     extra_lines: Count | None = None
-    line_limit: Id | None = None
+    line_limit: Id | NullMarker | None = None
     player_data_ids: dict[str, int] | None = None
     move_speed: int | float | NullMarker | None = None
     ground_mesh: Name | NullMarker | None = None

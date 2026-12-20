@@ -1,5 +1,6 @@
 """Exercise database-backed group isolation across game service restarts."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import replace
@@ -142,8 +143,14 @@ def test_allocations_serialize_and_never_wrap(tmp_path):
 
 
 @pytest.mark.parametrize("unavailable", ["missing", "instance", "surface"])
-def test_closed_visit_keeps_origin_until_return_is_possible(tmp_path, unavailable):
-    """Retry a closed visit after a missing or invalid return map is restored."""
+def test_closed_visit_keeps_origin_until_return_is_possible(tmp_path, unavailable, capsys):
+    """Retry a closed visit after a missing or invalid return map is restored.
+
+    Args:
+        tmp_path: Persistent database directory across service launches.
+        unavailable: Failure affecting the recorded return route.
+        capsys: Captured server diagnostics.
+    """
     accounts = fixture.ACCOUNTS | {"third": "third-group-origin-retry-test-key"}
     entries = tuple(zip(accounts, range(1, 4), strict=True))
     header = pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1)
@@ -203,6 +210,10 @@ def test_closed_visit_keeps_origin_until_return_is_possible(tmp_path, unavailabl
         web.clock = lambda: 1020
         assert game.restore_group_visit(account, game.role(account, role)) is None
         assert game.role(account, role) == saved
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+        (blocked,) = [row for row in events if row["event"] == "game_visit_restore_rejected"]
+        assert blocked["reason"] == f"origin_{unavailable}"
+        assert (blocked["role_id"], blocked["origin"], blocked["origin_instance"]) == (role, SOURCE, 1)
         with web.transaction() as db:
             assert dict(visits.current(db, role)) == visit
             assert dict(visits.owner(db, visit)) == room_owner

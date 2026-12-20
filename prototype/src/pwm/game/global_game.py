@@ -18505,7 +18505,17 @@ class GlobalGameServer(ThreadingTCPServer):
         )
 
     def restore_group_visit(self, account_id, role):
-        """Resume a valid visit or atomically restore its personal origin."""
+        """Resume an active visit or restore its personal origin atomically.
+
+        A blocked return retains the visit so a corrected map can be retried.
+
+        Args:
+            account_id: Account that owns the character.
+            role: Character selected for reconnection.
+
+        Returns:
+            The restored character, or None when the visit cannot be resolved.
+        """
         if role["scene_class"] not in self.visit_maps:
             with self.world.transaction() as database:
                 if visits.current(database, role["id"]) is None:
@@ -18529,6 +18539,19 @@ class GlobalGameServer(ThreadingTCPServer):
             source = self.scenes.get(visit["origin"])
             point = visits.return_point(visit, source)
             if point is None:
+                if source is None:
+                    reason = "origin_missing"
+                elif source.instance != visit["origin_instance"]:
+                    reason = "origin_instance"
+                else:
+                    reason = "origin_surface"
+                record(
+                    "game_visit_restore_rejected",
+                    role_id=role["id"],
+                    origin=visit["origin"],
+                    origin_instance=visit["origin_instance"],
+                    reason=reason,
+                )
                 return None
             restored = self.save_copy_position(database, account_id, role, source, position=point)
             visits.finish(database, role["id"])

@@ -46,6 +46,7 @@ def test_catalog_bag_rejects_duplicate_id():
 @pytest.mark.parametrize("change", ["absent_zero", "extra_item_field", "wrong_quantity"])
 def test_grant_rejects_inconsistent_slot_message(monkeypatch, change):
     """Distinguish omitted defaults and extra nested data from an exact update."""
+
     def inconsistent(slot, stack):
         update = command_type(UPDATE_ITEM).FromString(item_message(slot, stack))
         if change == "absent_zero":

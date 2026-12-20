@@ -292,7 +292,9 @@ def applicants(database, role, led_party, now):
 def apply(database, party_id, applicant, now, lifetime):
     """Create one request while preserving existing live requests."""
     execute(database, delete(Application).where(Application.applicant_id == applicant, Application.expires_at <= now))
-    statement = upsert(database, Application).values(party_id=party_id, applicant_id=applicant, expires_at=now + lifetime)
+    statement = upsert(database, Application).values(
+        party_id=party_id, applicant_id=applicant, expires_at=now + lifetime
+    )
     execute(database, statement.on_conflict_do_nothing(index_elements=[Application.party_id, Application.applicant_id]))
 
 

@@ -70,7 +70,9 @@ def mission_stage(database, role_id, mission_id):
 
 def accept(database, role_id, mission_id, stage, deadline):
     """Reject duplicate acceptance without changing the saved objective or timer."""
-    row = upsert(database, Progress).values(character_id=role_id, mission_id=mission_id, stage=stage, timer_deadline=deadline)
+    row = upsert(database, Progress).values(
+        character_id=role_id, mission_id=mission_id, stage=stage, timer_deadline=deadline
+    )
     return execute(database, row.on_conflict_do_nothing(index_elements=["character_id", "mission_id"])).rowcount == 1
 
 

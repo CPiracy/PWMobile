@@ -115,9 +115,12 @@ def test_failed_legacy_copy_preserves_original_card_layout(tmp_path):
         ).scalar_one()
         assert stored == ddl
         assert connection.exec_driver_sql("SELECT * FROM global_card_formation_slot").one() == (12, 401, 5)
-        assert connection.exec_driver_sql(
-            "SELECT name FROM sqlite_schema WHERE name = 'global_card_formation_slot_legacy'"
-        ).first() is None
+        assert (
+            connection.exec_driver_sql(
+                "SELECT name FROM sqlite_schema WHERE name = 'global_card_formation_slot_legacy'"
+            ).first()
+            is None
+        )
         connection.exec_driver_sql("UPDATE global_card_formation_slot SET slot = 4")
         cards.initialize(db)
         assert connection.exec_driver_sql("SELECT * FROM global_card_formation_slot").one() == (12, 0, 401, 4)

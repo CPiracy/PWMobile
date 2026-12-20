@@ -61,7 +61,9 @@ def counts(database, role_id, version, *, index=None):
 
 def save_count(database, role_id, version, index, purchased):
     """Abort the whole purchase when the item counter cannot be recorded."""
-    row = upsert(database, TokenCount).values(character_id=role_id, version=version, save_index=index, purchased=purchased)
+    row = upsert(database, TokenCount).values(
+        character_id=role_id, version=version, save_index=index, purchased=purchased
+    )
     statement = row.on_conflict_do_update(
         index_elements=[TokenCount.character_id, TokenCount.version, TokenCount.save_index],
         set_={"purchased": purchased},

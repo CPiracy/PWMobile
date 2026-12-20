@@ -11908,7 +11908,7 @@ class GameHandler(BaseRequestHandler):
                 options[OPEN_ACHIEVEMENT] = 1
             if self.server.wardrobe_enabled:
                 options[OPEN_FASHION] = 1
-            if self.server.has_charming_youth and global_costumes.BLACK_DYE_ITEM in self.server.bag.items:
+            if self.server.dye_depot_enabled:
                 options[OPEN_DYE_DEPOT] = 1
             if (artifacts := self.server.artifacts) is not None:
                 options[OPEN_GOD_WEAPON] = 1
@@ -12672,6 +12672,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.has_charming_youth = (
             self.costume_visuals.get(global_costumes.CHARMING_YOUTH) == global_costumes.CHARMING_YOUTH_VISUAL
         )
+        self.dye_depot_enabled = global_costumes.dye_depot_enabled(self.bag)
         self.wardrobe_enabled = self.costumes_enabled or (self.bag is not None and self.bag.mount_skins_enabled)
         self.starplate = global_starplate.Starplate.parse(starplate, self.bag)
         self.daily_sign_in = global_daily_sign_in.parse_daily_sign_in(daily_sign_in, self.bag)

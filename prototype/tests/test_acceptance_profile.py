@@ -79,7 +79,8 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
         "bag": BagProfile(
             10,
             {
-                1: BagItem(1, True, costume=1),
+                1: BagItem(1, True, costume=4, costume_visual=131),
+                24535: BagItem(99, True),
                 2: BagItem(1, True, mount_skin=MountSkin(1, 0, 1, 2)),
             },
             mount_skins_enabled=True,
@@ -111,3 +112,17 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
     assert "requirements present" in result.output
     assert not database.exists()
     start.assert_not_called()
+
+
+def test_dye_readiness_requires_a_supported_recipe():
+    """Detect unavailable Dye even with a functioning mount catalogue."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_costumes import BLACK_DYE_ITEM, CHARMING_YOUTH, CHARMING_YOUTH_VISUAL
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(player_data_ids={}, start_professions=())
+    items = {1: BagItem(1, True, costume=CHARMING_YOUTH, costume_visual=CHARMING_YOUTH_VISUAL)}
+    options = {"bag": BagProfile(10, items)}
+    assert "Dye Depot" in "\n".join(acceptance_gaps(scene, options))
+    items[BLACK_DYE_ITEM] = BagItem(99, True)
+    assert "Dye Depot" not in "\n".join(acceptance_gaps(scene, options))

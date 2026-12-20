@@ -1,5 +1,6 @@
 """Readiness checks for the authored full-acceptance profile."""
 
+from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_game import parse_starting_stats
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
@@ -44,6 +45,8 @@ def acceptance_gaps(scene, options):
         gaps.append("--game-bag: supply a nonempty authored item catalogue")
     if not any(item.costume for item in items):
         gaps.append("--game-bag: missing costume items")
+    if not dye_depot_enabled(bag):
+        gaps.append("--game-bag: Dye Depot requires a supported costume visual and dye material")
     if not any(item.mount_skin for item in items):
         gaps.append("--game-mount-skins / --game-bag: missing mount skin items")
     if not any(item.mount_skin and item.mount_skin.color_count > 1 for item in items):

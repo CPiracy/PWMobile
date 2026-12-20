@@ -104,7 +104,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         or not key.isdecimal()
         or key.startswith("0")
         or not isinstance(entry, dict)
-        or entry.keys() - {"strength_bonus", "discardable", "equipment_slot", "physical_attack_bonus"} != {"bound"}
+        or entry.keys() - {"strength_bonus", "discardable", "equipment_slot", "physical_attack_bonus", "costume_visual"}
+        != {"bound"}
         or type(entry["bound"]) is not bool
         for key, entry in items.items()
     ):
@@ -312,7 +313,25 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             "discardable": entry.get("discardable", False),
         }
         result[key] = item
-        if key == box_key:
+        if "costume_visual" in entry:
+            use = uses.get(key, {})
+            if (
+                entry.keys() - {"bound", "discardable", "costume_visual"}
+                or (row.get("ClassID"), row.get("SubClassID"), row["MaxStackSize"]) != ("7", "1", "1")
+                or (row["CanUse"], row["NeedXiuZhenLv"], row["IsSeasonLimit"], row["ProfessionRequire"], row["SexReq"])
+                != ("1", "-1", "0", "-1", "-1")
+                or (use.get("ScriptId"), use.get("IsSkillUse"), use.get("ConsumeFlag"), use.get("CoolDownId"))
+                != (FASHION_ITEM_SCRIPT, "-1", "1", "-1")
+                or tuple(use.get(f"UseParam{field}") for field in "BCDEF") != ("0", "-1", "0", "0", "0")
+            ):
+                raise ValueError(f"Unsupported permanent costume item {key}")
+            item.update(
+                costume=int(use["UseParamA"]),
+                costume_visual=entry["costume_visual"],
+                min_level=int(row["MinLevelRequire"]),
+                max_level=int(row["MaxLevelRequire"]),
+            )
+        elif key == box_key:
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         elif key in restorative:
             use = restorative[key]

@@ -27,6 +27,7 @@ class Item(Model):
 class SelectedItem(Item):
     """Server decisions for an item whose metadata is supplied by the CDN."""
 
+    costume_visual: Id | None = None
     equipment_slot: Count | None = None
     strength_bonus: Id | None = None
     physical_attack_bonus: Pair | None = None

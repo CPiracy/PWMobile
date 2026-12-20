@@ -40,6 +40,25 @@ WHITE_DYE_CHARM = 8
 FASHION_COLOR_COUNT = 50
 
 
+def dye_depot_enabled(bag):
+    """Check whether the bag supports at least one configured dye recipe.
+
+    Args:
+        bag: Parsed backpack or None for a world without inventory.
+
+    Returns:
+        True if the supported body costume and its required dye are present.
+    """
+    return (
+        bag is not None
+        and BLACK_DYE_ITEM in bag.items
+        and any(
+            item.costume == CHARMING_YOUTH and item.costume_visual == CHARMING_YOUTH_VISUAL
+            for item in bag.items.values()
+        )
+    )
+
+
 def costume_argument(payload, *, command=EQUIP_COSTUME, decoded=None):
     """Read the single positive ID used by wardrobe selection and visibility.
 

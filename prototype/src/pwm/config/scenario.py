@@ -81,7 +81,7 @@ class SceneProfile(Model):
 
     class_id: Id
     spawn: Point | Literal["cdn", "cdn-surface"]
-    start_professions: list[Id] | None = None
+    start_professions: list[Count] | None = None
     intro_cutscene: Id | NullMarker | None = None
     instance: Annotated[int, Field(ge=0, lt=2**31)] | None = None
     extra_lines: Count | None = None

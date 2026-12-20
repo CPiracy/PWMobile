@@ -523,6 +523,11 @@ def parse_copy_mount(config):
     return MissionCopyMount(**(config | {"position": parse_area(config["position"], 1).position}))
 
 
+def valid_profession(value):
+    """Include profession zero while excluding booleans and out-of-range identifiers."""
+    return type(value) is int and 0 <= value < 2**31
+
+
 def parse_mission(profile, previous_mission_id):
     """Validate and parse one mission profile.
 
@@ -613,7 +618,7 @@ def parse_mission(profile, previous_mission_id):
     start_professions = profile.get("start_professions", [])
     if (
         not isinstance(start_professions, list)
-        or not all(type(profession) is int and 0 <= profession < 2**31 for profession in start_professions)
+        or not all(map(valid_profession, start_professions))
         or len(start_professions) != len(set(start_professions))
         or (start_professions and (npc is not None or prerequisites))
     ):
@@ -677,7 +682,8 @@ def parse_mission(profile, previous_mission_id):
             values[key] for key in ("scene_class", "min_level", "profession", "excluded_missions")
         )
         if (
-            not all(map(positive_item_integer, (destination, level, profession)))
+            not all(map(positive_item_integer, (destination, level)))
+            or not valid_profession(profession)
             or destination == scene_class
             or not isinstance(excluded, list)
             or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in excluded)
@@ -760,7 +766,9 @@ def parse_mission(profile, previous_mission_id):
             or not (requires_interaction or scripted_copy)
             or not isinstance(values, dict)
             or values.keys() != {"logic_id", "min_level", "profession"}
-            or not all(map(positive_item_integer, values.values()))
+            or not positive_item_integer(values["logic_id"])
+            or not positive_item_integer(values["min_level"])
+            or not valid_profession(values["profession"])
         ):
             raise ValueError("A client acceptance requires a prerequisite and an interaction or scripted copy")
         client_accept = MissionClientAccept(**values)

@@ -29,7 +29,7 @@ class ClientAccept(Model):
 
     logic_id: Id
     min_level: Id
-    profession: Id
+    profession: Count
 
 
 class Mount(Model):
@@ -81,7 +81,7 @@ class Instance(Model):
 
     scene_class: Id
     min_level: Id
-    profession: Id
+    profession: Count
     excluded_missions: list[MissionId]
     defeat_targets: list[Id] | None = None
     events: list[Story | Cutscene | Trigger | Interaction] | None = None

@@ -9,6 +9,7 @@ from pathlib import Path
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
+from pwm.game.navigation import wire_height
 
 
 def replay(scene, lines):
@@ -20,6 +21,8 @@ def replay(scene, lines):
 
     Returns:
         Counts weighted by request frequency and the number of distinct moves.
+        Return counts simulate grounded replies at float32 precision. They
+        are independent of whether the original requested move was legal.
 
     Raises:
         ValueError: The profile, log or selected corrections cannot be evaluated.
@@ -47,8 +50,18 @@ def replay(scene, lines):
         moves[tuple(start), tuple(end)] += 1
     if not moves:
         raise ValueError(f"No corrections for scene {scene.class_id}")
+    invalid_nearest = invalid_ground = 0
     forward = bidirectional = recoverable = 0
     for (start, end), count in moves.items():
+        nearest = tuple(round(v * 100) for v in start)
+        ground = scene.ground_correction(start)
+        for correction in {nearest, ground}:
+            point = tuple(wire_height(v / 100) for v in correction)
+            if not scene.accepts_move(start, point) or not scene.accepts_saved_position(point, scene.ground_profile):
+                if correction == nearest:
+                    invalid_nearest += count
+                if correction == ground:
+                    invalid_ground += count
         if not scene.accepts_move(start, end):
             continue
         forward += count
@@ -63,6 +76,8 @@ def replay(scene, lines):
         forward=forward,
         bidirectional=bidirectional,
         recoverable=recoverable,
+        invalid_nearest_returns=invalid_nearest,
+        invalid_ground_returns=invalid_ground,
     )
 
 

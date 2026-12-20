@@ -13,6 +13,7 @@ def floor():
         class_id=91,
         require_ground_contact=True,
         ground_profile="test",
+        ground_correction=lambda p: tuple(round(x * 100) for x in p),
         accepts_move=lambda a, b: b[0] - a[0] <= 1,
         accepts_saved_position=lambda position, profile: position[2] == 0,
     )
@@ -42,6 +43,8 @@ def test_one_way_and_unsavable_moves_do_not_count_as_recovered():
         "forward": 4,
         "bidirectional": 3,
         "recoverable": 2,
+        "invalid_nearest_returns": 0,
+        "invalid_ground_returns": 0,
     }
 
 
@@ -60,3 +63,23 @@ def test_replay_needs_real_samples_and_surface_validation():
     scene.require_ground_contact = False
     with pytest.raises(ValueError, match="ground contact"):
         replay(scene, [refusal([1, 0, 0])])
+
+
+def test_invalid_rounded_corrections_are_separate_from_refused_moves():
+    """Count returns across a cliff independently of steps into the obstruction."""
+    import struct
+
+    from pwm.game.global_game import Scene
+    from pwm.game.navigation import PoleGrid
+
+    low = struct.pack("<IBBHH", 0, 1, 0, 110, 50)
+    high = struct.pack("<IBBHH", 0, 1, 0, 630, 600)
+    grid = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 8.0, 2, 1) + low + high)
+    scene = Scene(91, (0.25, 1.1, 0.25), ground=grid, require_ground_contact=True)
+    event = json.loads(refusal([0.75, 6.3, 0.25]))
+    lines = [json.dumps(dict(event, corrected_to=[x, 1.1, 0.25])) for x in (0.499, 0.499, 0.25)]
+    report = replay(scene, lines)
+    assert report["requests"] == 3
+    assert report["forward"] == 0
+    assert report["invalid_nearest_returns"] == 2
+    assert report["invalid_ground_returns"] == 0

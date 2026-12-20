@@ -168,6 +168,7 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
     assert (error or "requirements present") in result.output
     assert '"mission_count": 1' in result.output
     assert '"market": true' in result.output and '"recharge_catalog": false' in result.output
+    assert '"test_recharges": false' in result.output
     assert not database.exists()
     start.assert_not_called()
 

@@ -127,6 +127,7 @@ def start_world(
                             "currency_exchange",
                             "limit_shop",
                             "common_limit_shop",
+                            "test_recharges",
                             "level_gate",
                         )
                     },

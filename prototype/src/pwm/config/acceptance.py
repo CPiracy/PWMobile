@@ -87,6 +87,10 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
         OSError: The selected name table is unavailable.
     """
     gaps = []
+    if options.get("recharge_catalog"):
+        gaps.append("--game-recharge-catalog is for isolated visibility checks only")
+    if options.get("test_recharges") is not None:
+        gaps.append("--game-test-recharges is for isolated checkout tests only")
     if options.get("random_names"):
         read_name_table(options["random_names"])
     scenes = (scene, *options.get("extra_scenes", ()))

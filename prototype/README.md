@@ -81,7 +81,8 @@ the starting branches. `server_missing` counts existing rows without
 a required server definition. `server_missing_by_type` groups those rows by
 the mounted `MisType` and `LogicType` pair (both null for link-only tables).
 Client-only rows and local test missions do not count toward server coverage.
-The recharge catalogue is optional and hidden by default. The check also
+The acceptance check rejects an enabled recharge catalogue or a configured
+test checkout. Both default to off in ordinary worlds. The check also
 validates Practice pills when Practice is configured.
 Client screens and the remaining cross-profile rules still need a live test.
 See the [four-city integration example](config/README.md#repeat-the-four-city-check) for the two restart scenarios.

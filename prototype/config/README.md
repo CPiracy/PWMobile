@@ -360,7 +360,9 @@ A missing catalogue or missing profession coverage produces exit code 2.
 The check covers initial attributes, starting quests, inventory, costumes,
 mount colours and market configuration. Keep the recharge catalogue hidden
 by default. Set `recharge_catalog = true` in `[scenario]` only for an isolated
-visibility check. This setting does not enable checkout.
+visibility check. This setting does not enable checkout. Full acceptance
+rejects both a visible recharge catalogue and a configured `test_recharges`
+profile. Test them independently in isolated worlds.
 It does not run purchases, validate live trading or guarantee client UI
 behaviour. Minimal test worlds may still launch without this check.
 

@@ -141,6 +141,30 @@ def test_old_and_new_launches_agree(tmp_path):
     assert files.model == ConfigFiles.load([first, second]).model
 
 
+@pytest.mark.parametrize("catalog", [None, False, True])
+@pytest.mark.parametrize("checkout", [False, True])
+def test_recharge_catalog_and_test_checkout_are_independent(tmp_path, catalog, checkout):
+    """Keep recharge visibility and synthetic checkout independent through TOML launch."""
+    from pwm.config.acceptance import acceptance_gaps
+
+    (tmp_path / "test.bin").write_bytes(b"synthetic")
+    config = tmp_path / "world.toml"
+    visibility = "" if catalog is None else f"recharge_catalog={str(catalog).lower()}\n"
+    products = "test_recharges={trial=17}\n" if checkout else ""
+    config.write_text(
+        "[server]\ngame_port=0\n"
+        "[scenario]\n" + visibility + "[scenario.inputs]\nsend_mask_file='test.bin'\n"
+        "[scenario.profiles]\n" + products + "[scenario.profiles.scene]\nclass_id=11\nspawn=[1,2,3]\n",
+        encoding="utf-8",
+    )
+    scene, options = game_options(configured_options(ConfigFiles.load([config])))
+    assert options.get("recharge_catalog", False) is (catalog is True)
+    assert options.get("test_recharges") == ({"trial": 17} if checkout else None)
+    report = "\n".join(acceptance_gaps(scene, options))
+    assert ("--game-recharge-catalog" in report) is (catalog is True)
+    assert ("--game-test-recharges" in report) is checkout
+
+
 def test_cli_arguments_replace_scenario_fields(monkeypatch, tmp_path):
     """Keep command-line paths relative to the caller and replace complete arrays.
 

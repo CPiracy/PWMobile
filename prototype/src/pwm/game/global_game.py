@@ -2587,6 +2587,7 @@ class GameHandler(BaseRequestHandler):
         """
         self.account = None
         self.role_id = None
+        self.unavailable_commands = set()
         self.scene_acknowledged = False
         self.supreme_calendar_config = None
         self.supreme_calendar_active = False
@@ -4574,6 +4575,9 @@ class GameHandler(BaseRequestHandler):
             lab_refinement.INHERIT_REFINEMENT,
             lab_gem_socket.OPERATE_GEM,
         ):
+            if self.scene_acknowledged and message not in self.unavailable_commands:
+                self.unavailable_commands.add(message)
+                record("game_route_unavailable", command=message)
             return
         if message == SELECT_ROLE:
             self.select_role(first_argument(decoded))

@@ -20848,6 +20848,24 @@ class GlobalGameTest(LoopbackCase):
             self.assertEqual(self.take_body(client, 10005), example_body(10005, "created"))
             self.read_scene(client, 1)
 
+    def test_unhandled_gameplay_logs_only_distinct_command_numbers(self):
+        """Distinguish Firm actions from an inactive Riverside route without logging their contents."""
+        with patch("pwm.game.global_game.record") as events, self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TradeTest")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                for command in (11219, 11363, 11634, 11219):
+                    client.send(command, integer(1, 12345))
+                self.flush_commands(client)
+        self.assertEqual(
+            [event.kwargs for event in events.call_args_list if event.args == ("game_route_unavailable",)],
+            [{"command": command} for command in (11219, 11363, 11634)],
+        )
+
     def test_login_log_only_records_outcome_and_role_count(self):
         """Keep ticket bytes and packet details out of the acceptance logs."""
         with patch("pwm.game.global_game.record") as events, self.serve() as (web, game):

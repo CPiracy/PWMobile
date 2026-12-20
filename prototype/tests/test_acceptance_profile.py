@@ -370,6 +370,7 @@ def test_cdn_mission_coverage(tmp_path, following, expected):
     options = {"quest": mission}
     assert not any("CDN" in gap for gap in acceptance_gaps(scene, options))
     gaps = [gap for gap in acceptance_gaps(scene, options, mission_root=tmp_path) if "CDN" in gap]
+    assert gaps.pop() == "CDN additional missing server missions: 1, first IDs: 400"
     if expected is None:
         assert not gaps
     else:
@@ -489,8 +490,9 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
         encoding="utf-8",
     )
     missions = {key: SimpleNamespace(start_professions=key == 11) for key in (11, 12, 14, 99)}
-    (gap,) = mission_chain_gaps(tmp_path, missions)
+    gap, other = mission_chain_gaps(tmp_path, missions)
     assert gap.endswith("missing server missions: 13")
+    assert other == "CDN additional missing server missions: 1, first IDs: 15"
     event = json.loads(capsys.readouterr().out)
     assert event["event"] == "acceptance_mission_coverage"
     assert event["catalog_rows"] == 5
@@ -521,3 +523,25 @@ def test_preflight_validates_mission_reward_items(configured):
     else:
         with pytest.raises(ValueError, match="Mission reward item.*150220.*7115"):
             acceptance_gaps(scene, {"quest": quest, "bag": bag})
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_complete_start_chain_does_not_hide_unrelated_missions(tmp_path, configured):
+    """Check all mounted server rows without requiring client-only missions."""
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\n1\t0\t2\n2\t1\t-1\n" + "".join(f"{key}\t0\t-1\n" for key in range(25, 10, -1)),
+        encoding="utf-8",
+    )
+    missions = {1: SimpleNamespace(start_professions=(1,))}
+    if configured:
+        missions.update({key: SimpleNamespace(start_professions=()) for key in range(11, 26)})
+    gaps = mission_chain_gaps(tmp_path, missions)
+    if configured:
+        assert not gaps
+    else:
+        (gap,) = gaps
+        assert gap == "CDN additional missing server missions: 15, first IDs: 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"

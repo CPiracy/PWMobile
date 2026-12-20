@@ -72,6 +72,10 @@ uv run --locked pwm --config local.toml --config game.toml --check-acceptance-pr
 
 The check covers starter routes, health and mana profiles, starting quests,
 inventory, dye materials, mount skins, and Riverside market access.
+When the CDN supplies starting quests, the check requires a server definition
+for every mission row marked for server processing. It reports the first gaps
+on starting branches separately from other missing IDs. Client-only rows
+and local test missions do not count toward server coverage.
 The recharge catalogue is optional and hidden by default. The check also
 validates Practice pills when Practice is configured.
 Client screens and the remaining cross-profile rules still need a live test.

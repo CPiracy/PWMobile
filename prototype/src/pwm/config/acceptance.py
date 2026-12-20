@@ -179,7 +179,7 @@ def read_mission_links(root):
 
 
 def mission_chain_gaps(root, missions):
-    """Report the first unavailable records on each branch from a starting mission.
+    """Identify broken starting branches and unconfigured server missions.
 
     Client-only links need no server entry but can lead back to a server task.
     Stop at a missing task so one broken link does not obscure other branches.
@@ -220,9 +220,14 @@ def mission_chain_gaps(root, missions):
             missing_profiles.add(key)
             continue
         pending.update(set(targets.values()) - visited)
-    return [
+    gaps = [
         f"CDN starting chains ({len(missions)} configured, {len(catalog)} catalog rows): missing {kind}: "
         + ", ".join(map(str, sorted(keys)))
         for kind, keys in (("catalog rows", missing_rows), ("server missions", missing_profiles))
         if keys
     ]
+    additional = server.difference(missions, missing_profiles)
+    if additional:
+        sample = ", ".join(map(str, sorted(additional)[:10]))
+        gaps.append(f"CDN additional missing server missions: {len(additional)}, first IDs: {sample}")
+    return gaps

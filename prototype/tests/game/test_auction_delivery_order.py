@@ -2,6 +2,7 @@
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from functools import partial
 from threading import Event
 from unittest.mock import patch
@@ -13,7 +14,7 @@ from protocol.fixture_fields import integer, scalar_fields
 from pwm.game import local_auction_bid
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import load_bag
-from pwm.game.global_shop import wallet_balance
+from pwm.game.global_shop import YUANBAO, wallet_balance
 
 
 class AuctionDeliveryOrderTest(unittest.TestCase):
@@ -145,3 +146,87 @@ class AuctionDeliveryOrderTest(unittest.TestCase):
                 quantities = [update[4] for update in updates]
                 self.assertEqual(quantities, sorted(quantities))
                 self.assertEqual(quantities[-1], saved_stack.quantity)
+
+    def test_distinct_buyouts_do_not_rewind_the_sellers_balance(self):
+        """Publish the current proceeds when the first buyer finishes notifying last."""
+        bag = {"slots": 2, "items": {"2245": {"max_stack": 10, "bound": False}}}
+        auction = {
+            "items": [2245],
+            "starting_silver": 100,
+            "max_lots": 2,
+            "base_min": 10,
+            "base_max": 50,
+            "buyout_min": 20,
+            "buyout_max": 100,
+            "fee_rate": 3,
+            "max_fee": 22,
+            "step_percent": 5,
+            "presentation_seconds": 90,
+            "buyout_starting_balance": 75,
+        }
+        third_key = "auction-third-account-key-used-by-this-test"
+        keys = (fixture.TEST_KEY, fixture.OTHER_KEY, third_key)
+        accounts = fixture.ACCOUNTS | {"third": third_key}
+        scene_config = {485: 1, 587: 0, 2147: 1}
+
+        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game), ExitStack() as connections:
+            members = []
+            for key, name in zip(keys, ("SellingRole", "BuyerNorth", "BuyerWest")):
+                token, ticket = self.ticket(web, key)
+                client = connections.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, config=scene_config)
+                if key == fixture.TEST_KEY:
+                    seller = client
+                    seller.send(10276, integer(1, 1))
+                    self.take(seller, 11606)
+                    self.assertEqual(self.take(seller, 12432), {1: role, 10: 100, 12: 75, 51: 0})
+                members.append((token, role))
+
+            lots = []
+            seller_id = members[0][1]
+            for _ in range(2):
+                self.assertTrue(game.grant_item("local", seller_id, 2245, 1))
+                guid = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
+                seller.send(12061, integer(1, guid) + integer(2, 10) + integer(3, 30))
+                listing = dict(self.replies(seller))[12276]
+                lots.append(dict(scalar_fields(dict(scalar_fields(listing))[1]))[1])
+
+            def buy(index):
+                """Buy a separate fixed-price lot through the owner's HTTP route."""
+                token, role = members[index]
+                return fixture.request(
+                    web.server_port,
+                    "POST",
+                    f"/characters/{role}/auction/buyout",
+                    token,
+                    {"lot_id": lots[index - 1], "price": 30},
+                )
+
+            first_sale, release = Event(), Event()
+            lookup = game.active_handler
+
+            def delay_first_seller_lookup(account, role_id=None):
+                """Let the second sale publish before the first one reaches the seller."""
+                if role_id == seller_id and not first_sale.is_set():
+                    first_sale.set()
+                    self.assertTrue(release.wait(5))
+                return lookup(account, role_id)
+
+            with (
+                patch.object(game, "active_handler", side_effect=delay_first_seller_lookup),
+                ThreadPoolExecutor(1) as pool,
+            ):
+                first = pool.submit(buy, 1)
+                try:
+                    self.assertTrue(first_sale.wait(3))
+                    self.assertEqual(buy(2)[0], 200)
+                finally:
+                    release.set()
+                self.assertEqual(first.result(timeout=5)[0], 200)
+            self.assertEqual(buy(1)[0], 200)
+            with web.transaction() as db:
+                self.assertEqual(wallet_balance(db, seller_id, YUANBAO, 0), 135)
+            updates = [dict(scalar_fields(body))[12] for opcode, body in self.replies(seller) if opcode == 12432]
+            self.assertEqual(updates[-1], 135)

@@ -6684,6 +6684,28 @@ class GameHandler(BaseRequestHandler):
             fields.update((tag, pills[name]) for name, tag in PILL_FIELDS.items() if name in pills)
         self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
 
+    def publish_auction_balance(self, role_id):
+        """Publish the current balance after a completed fixed-price sale.
+
+        Buyers commit independently. Keep the read and send ordered on this
+        connection without holding a second player's account lock.
+
+        Args:
+            role_id: Exact participant credited or charged by the sale.
+        """
+        with self.send_lock:
+            if self.server.active_handler(self.account, role_id) is not self:
+                return
+            try:
+                with self.server.world.transaction() as database:
+                    balance = wallet_balance(database, role_id, YUANBAO, self.server.wallet_defaults[YUANBAO])
+            except storage_errors.OperationalError as error:
+                if not write_contention(error, include_locked=False):
+                    raise
+                record("game_auction_refresh_busy", role_id=role_id)
+                return
+            self.write_reply(SYNC_ATTRIBUTES, encode_attributes({1: role_id, WALLET_FIELDS[YUANBAO]: balance}))
+
     def publish_market_stall(self, market):
         object_id = MARKET_OBJECT_GROUP + market.id
         npc = SceneNpc(object_id, MARKET_OBJECT_DATA_ID, self.scene.spawn, 10, 1)
@@ -17475,7 +17497,7 @@ class GlobalGameServer(ThreadingTCPServer):
             )
         if delivery is not None and (handler := self.active_handler(account, role_id)) is not None:
             try:
-                handler.publish_wallet({YUANBAO: receipt["balance_after"]})
+                handler.publish_auction_balance(role_id)
                 if isinstance(delivery, Mail):
                     handler.publish_mail(delivery)
                 else:
@@ -17483,11 +17505,11 @@ class GlobalGameServer(ThreadingTCPServer):
             except OSError:
                 pass
         if payout is not None:
-            seller_account_id, seller_id, seller_balance = payout
+            seller_account_id, seller_id, _ = payout
             seller_account = self.world.account_for_session(seller_account_id)
             if seller_account is not None and (seller := self.active_handler(seller_account, seller_id)) is not None:
                 with suppress(OSError):
-                    seller.publish_wallet({YUANBAO: seller_balance})
+                    seller.publish_auction_balance(seller_id)
         return receipt
 
     def send_mail_attachment(self, account, role_id, body):

@@ -135,3 +135,9 @@ The isolated protocol tests use `../experiments/protocol/fixture_fields.py`.
 The wheel check copies that helper into its temporary test directory after
 the runtime import check. The installation step needs a package index or a
 populated cache even if the development environment is already installed.
+
+### Диагностика запросов
+
+Для проверки сценария добавьте `--game-request-diagnostics` к игровым параметрам после `--`. По умолчанию дополнительный вывод выключен. На каждый игровой сервер выводится до 20 разных сочетаний операции, результата, причины и изменения состояния за 60 секунд. Повторы в этом окне подавляются для всех подключений. Такой журнал не подходит для подсчёта запросов. Прежние события пишутся как раньше.
+
+Событие `game_request_rejected` различает отсутствующее задание (`mission_not_found`), недоступное задание (`mission_not_available`), отключённый профиль рынка (`profile_disabled`), другую карту, расписание и расстояние. Для неизвестных действий выводится `unknown`, для известных по схеме без обработчика — номер команды. `game_request_accepted` показывает создание записи задания со статусом принятия или завершения. В эти дополнительные события не включаются поля пакета и идентификаторы пользователя.

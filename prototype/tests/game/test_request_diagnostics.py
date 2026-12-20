@@ -1,0 +1,231 @@
+"""Exercise optional request refusal diagnostics without logging input data."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+
+import pytest
+
+from pwm.api.local_world import LocalWorldServer
+from pwm.config.world import game_options, option_parser
+from pwm.db.missions import ACCEPTED, COMPLETED, mission_stage
+from pwm.events import RequestDiagnostics
+from pwm.game.global_game import (
+    GET_MARKET,
+    MISSION_ACCEPT,
+    MISSION_ACCEPT_RESULT,
+    AcceptMissionResult,
+    GameHandler,
+    GlobalGameServer,
+    Scene,
+)
+from pwm.protocol.catalog import command_type
+from pwm.protocol.global_wire import transform
+from pwm.protocol.messages import message_type
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_request_refusals(tmp_path, monkeypatch, enabled):
+    """Report only stable operation and refusal details across multiple sessions."""
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    now = Mock(return_value=100)
+    monkeypatch.setattr("pwm.events.monotonic", now, raising=False)
+
+    quest = {
+        "scene_class": 41,
+        "mission_id": 701,
+        "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 1},
+        "action": {"position": [3, 0, 0], "radius": 0.5},
+        "experience": 7,
+    }
+    with (
+        LocalWorldServer(tmp_path / "world.db", port=0, allow_registration=True) as world,
+        GlobalGameServer(
+            world, 0, Scene(41, (0, 0, 0)), send_mask=b"x", request_diagnostics=enabled, quest=quest
+        ) as game,
+    ):
+        for index in range(2):
+            handler = object.__new__(GameHandler)
+            handler.server = game
+            handler.scene = game.scene
+            handler.scene_acknowledged = True
+            handler.role_id = 1
+            handler.unavailable_commands = set()
+            handler.nonce = 123
+            handler.reply = Mock()
+            request = message_type("AcceptMission")(mission_id=7654321).SerializeToString()
+            handler.dispatch(MISSION_ACCEPT, transform(request, handler.nonce))
+            handler.reply.assert_called_once_with(
+                MISSION_ACCEPT_RESULT, AcceptMissionResult(result=0).SerializeToString()
+            )
+            handler.dispatch(12537, transform(b"", handler.nonce))
+            handler.dispatch(65000 + index, transform(b"private account token", handler.nonce))
+            handler.dispatch(MISSION_ACCEPT, transform(b"\xff", handler.nonce))
+            market_request = command_type(GET_MARKET)(f1=12345).SerializeToString()
+            handler.dispatch(GET_MARKET, transform(market_request, handler.nonce))
+
+        expected = [
+            call(
+                "game_request_rejected",
+                operation="mission_accept",
+                result="rejected",
+                reason="mission_not_found",
+                transition="unchanged",
+            ),
+            call("game_request_rejected", operation="command_12537", result="rejected", reason="unsupported_command"),
+            call("game_request_rejected", operation="unknown", result="rejected", reason="unsupported_command"),
+            call(
+                "game_request_rejected",
+                operation="mission_accept",
+                result="rejected",
+                reason="invalid_request",
+                transition="unchanged",
+            ),
+            call("game_request_rejected", operation="get_market", result="rejected", reason="profile_disabled"),
+        ]
+        assert events.call_args_list == (expected if enabled else [])
+
+        now.return_value = 161
+        handler.mission_request(MISSION_ACCEPT, request)
+        assert events.call_args_list == (expected + expected[:1] if enabled else [])
+
+
+def test_request_diagnostics_global_limit(monkeypatch):
+    """Bound even a stream of distinct rejected operations within a window."""
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    now = Mock(return_value=100)
+    monkeypatch.setattr("pwm.events.monotonic", now)
+    diagnostics = RequestDiagnostics()
+    for number in range(25):
+        diagnostics.report(f"command_{number}", "rejected", reason="invalid_request")
+    assert events.call_count == 20
+    now.return_value = 160
+    diagnostics.report("command_24", "rejected", reason="invalid_request")
+    assert events.call_count == 21
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_request_diagnostics_option(tmp_path, enabled):
+    """Allow operators to enable diagnostics explicitly in listener options."""
+    scene = tmp_path / "scene.json"
+    scene.write_text('{"class_id": 11, "spawn": [1, 2, 3]}', encoding="utf-8")
+    mask = tmp_path / "mask"
+    mask.write_bytes(b"x")
+    parser = option_parser(database=tmp_path / "world.db", game_port=0)
+    args = parser.parse_args(
+        ["--game-scene", str(scene), "--game-send-mask-file", str(mask)]
+        + (["--game-request-diagnostics"] if enabled else [])
+    )
+    assert game_options(args)[1].get("request_diagnostics", False) is enabled
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("complete_on_accept", [False, True])
+def test_mission_acceptance_transition(tmp_path, capsys, monkeypatch, enabled, complete_on_accept):
+    """Diagnose actual committed state changes without personal or request data."""
+    monkeypatch.setattr("pwm.events.monotonic", lambda: 100)
+    quest = {
+        "scene_class": 41,
+        "mission_id": 701,
+        "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 1},
+        "action": {"position": [3, 0, 0], "radius": 0.5},
+        "experience": 7,
+    }
+    if complete_on_accept:
+        quest["action"] = {"complete_on_accept": True}
+    stage = COMPLETED if complete_on_accept else ACCEPTED
+    account = "private-account"
+    with (
+        LocalWorldServer(tmp_path / "world.db", port=0, accounts={account: "x" * 32}) as world,
+        GlobalGameServer(
+            world, 0, Scene(41, (0, 0, 0)), send_mask=b"x", request_diagnostics=enabled, quest=quest
+        ) as game,
+    ):
+        for name in ("PrivateOne", "PrivateTwo"):
+            role = game.create_role(account, name, {2: 0, 3: 1}, [])
+            handler = object.__new__(GameHandler)
+            handler.server = game
+            handler.account = world.accounts[account]
+            handler.scene = game.scene
+            handler.position = game.scene.spawn
+            handler.scene_acknowledged = True
+            handler.role_id = role["id"]
+            handler.nonce = 123
+            handler.reply = Mock()
+            request = message_type("AcceptMission")(mission_id=quest["mission_id"]).SerializeToString()
+            missing = message_type("AcceptMission")(mission_id=7654321).SerializeToString()
+            with world.transaction() as database:
+                assert mission_stage(database, handler.role_id, quest["mission_id"]) is None
+            handler.mission_request(MISSION_ACCEPT, request)
+            assert AcceptMissionResult.FromString(handler.reply.call_args_list[0].args[1]).result == 1
+            with world.transaction() as database:
+                assert mission_stage(database, handler.role_id, quest["mission_id"]) == stage
+            handler.mission_request(MISSION_ACCEPT, request)
+            assert AcceptMissionResult.FromString(handler.reply.call_args.args[1]).result == 0
+            handler.mission_request(MISSION_ACCEPT, missing)
+            assert AcceptMissionResult.FromString(handler.reply.call_args.args[1]).result == 0
+            with world.transaction() as database:
+                assert mission_stage(database, handler.role_id, quest["mission_id"]) == stage
+                assert mission_stage(database, handler.role_id, 7654321) is None
+
+    emitted = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    diagnostics = [
+        {k: v for k, v in event.items() if k != "time"}
+        for event in emitted
+        if event["event"].startswith("game_request_")
+    ]
+    legacy = [event for event in emitted if event["event"] == "game_mission_accepted"]
+    if enabled:
+        assert diagnostics == [
+            {
+                "event": "game_request_accepted",
+                "operation": "mission_accept",
+                "result": "accepted",
+                "transition": "absent_to_completed" if complete_on_accept else "absent_to_accepted",
+            },
+            {
+                "event": "game_request_rejected",
+                "operation": "mission_accept",
+                "result": "rejected",
+                "reason": "mission_not_available",
+                "transition": "unchanged",
+            },
+            {
+                "event": "game_request_rejected",
+                "operation": "mission_accept",
+                "result": "rejected",
+                "reason": "mission_not_found",
+                "transition": "unchanged",
+            },
+        ]
+    else:
+        assert diagnostics == []
+    assert len(legacy) == 2
+
+
+@pytest.mark.parametrize(
+    ("request_args", "market_scene", "open_now", "distance", "reason"),
+    [
+        (None, 1, True, 0, "invalid_request"),
+        ((1,), 2, True, 0, "wrong_scene"),
+        ((1,), 1, False, 0, "market_closed"),
+        ((1,), 1, True, 3, "out_of_range"),
+    ],
+)
+def test_market_access_diagnostics(monkeypatch, request_args, market_scene, open_now, distance, reason):
+    """Distinguish closed, remote and malformed market requests without replying."""
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    handler = GameHandler.__new__(GameHandler)
+    handler.server = SimpleNamespace(
+        request_diagnostics=RequestDiagnostics(),
+        market=SimpleNamespace(scene_class=market_scene, is_open=lambda now: open_now),
+    )
+    handler.scene = Scene(1, (0, 0, 0))
+    handler.position = (distance, 0, 0)
+    handler.reply = Mock()
+    handler.trade_at_market(GET_MARKET, request_args)
+    handler.reply.assert_not_called()
+    events.assert_called_once_with("game_request_rejected", operation="get_market", result="rejected", reason=reason)

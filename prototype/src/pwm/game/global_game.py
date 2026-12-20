@@ -46,7 +46,7 @@ from pwm.db.market import open_owner
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
 from pwm.db.shop import clear_buyback
 from pwm.db.transaction import write_contention
-from pwm.events import record
+from pwm.events import RequestDiagnostics, record
 from pwm.game import (
     global_abyssal,
     global_achievements,
@@ -2678,6 +2678,45 @@ class CopyVictory:
     until_ms: int
 
 
+def diagnose_request(server, message, reason=None, *, accepted_transition=None):
+    """Report a request outcome without including request fields or session details.
+
+    Args:
+        server: The game listener holding the optional shared diagnostic state.
+        message: Command number from the game frame.
+        reason: Fixed reason if known; otherwise distinguish unknown commands
+            from malformed requests based on reviewed schemas.
+        accepted_transition: The state transition on successful acceptance.
+    """
+    diagnostics = getattr(server, "request_diagnostics", None)
+    if diagnostics is None:
+        return
+    registry = getattr(server, "registry", None)
+    if registry is None:
+        descriptor = catalog.COMMANDS.get(message)
+    else:
+        model = registry.get(message)
+        descriptor = model.DESCRIPTOR if model is not None else None
+    known = descriptor is not None and descriptor.name.startswith("CG_")
+    operation = {
+        CREATE_ROLE: "create_role",
+        MISSION_ACCEPT: "mission_accept",
+        MISSION_COMMIT: "mission_commit",
+        GET_MARKET: "get_market",
+        VISIT_MARKET: "visit_market",
+        BUY_MARKET_ITEM: "buy_market_item",
+    }.get(message, f"command_{message}" if known else "unknown")
+    if accepted_transition is not None:
+        diagnostics.report(operation, "accepted", transition=accepted_transition)
+    else:
+        diagnostics.report(
+            operation,
+            "rejected",
+            reason=reason or ("invalid_request" if known else "unsupported_command"),
+            transition="unchanged" if message == MISSION_ACCEPT else None,
+        )
+
+
 class GameHandler(BaseRequestHandler):
     def handle(self):
         """Serve the game session and refresh party presence when it closes.
@@ -3775,9 +3814,12 @@ class GameHandler(BaseRequestHandler):
         if message == CREATE_ROLE:
             if registry is None or catalog.request(message, payload, registry=registry, strict=True) is not None:
                 self.create_role(payload)
+            else:
+                diagnose_request(self.server, message)
             return
         decoded = catalog.request(message, payload, registry=registry, strict=registry is not None)
         if decoded is None:
+            diagnose_request(self.server, message)
             return
         if message in global_league_ranking.COMMANDS:
             global_league_ranking.publish(self, message, payload, decoded=decoded)
@@ -4718,9 +4760,12 @@ class GameHandler(BaseRequestHandler):
             lab_refinement.INHERIT_REFINEMENT,
             lab_gem_socket.OPERATE_GEM,
         ):
-            if self.scene_acknowledged and message not in self.unavailable_commands:
-                self.unavailable_commands.add(message)
-                record("game_route_unavailable", command=message)
+            if self.scene_acknowledged:
+                reason = "profile_disabled" if message in MARKET_REQUESTS else "unsupported_command"
+                diagnose_request(self.server, message, reason)
+                if message not in self.unavailable_commands:
+                    self.unavailable_commands.add(message)
+                    record("game_route_unavailable", command=message)
             return
         if message == SELECT_ROLE:
             self.select_role(first_argument(decoded))
@@ -5036,8 +5081,11 @@ class GameHandler(BaseRequestHandler):
                     self.send_role_view(role)
         elif message == MOVE and self.role_id is not None and (self.scene_acknowledged or len(self.server.scenes) == 1):
             self.move(payload, decoded=decoded)
-        elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.missions:
-            self.mission_request(message, payload)
+        elif message in (MISSION_ACCEPT, MISSION_COMMIT):
+            if self.server.missions:
+                self.mission_request(message, payload)
+            else:
+                diagnose_request(self.server, message, "mission_not_found")
         elif message == MISSION_ABANDON and self.server.missions:
             self.abandon_mission(payload)
         elif message == MISSION_SPECIAL_OPERATE and self.scene_acknowledged:
@@ -6785,16 +6833,20 @@ class GameHandler(BaseRequestHandler):
         """
         lab = self.server.market
         now = int(time())
-        if request is None or self.scene.class_id != lab.scene_class or not lab.is_open(now):
-            return
+        if request is None:
+            return diagnose_request(self.server, message, "invalid_request")
+        if self.scene.class_id != lab.scene_class:
+            return diagnose_request(self.server, message, "wrong_scene")
+        if not lab.is_open(now):
+            return diagnose_request(self.server, message, "market_closed")
         if message in (GET_MARKET, VISIT_MARKET, BUY_MARKET_ITEM):
             if math.dist(self.position, self.scene.spawn) > 2:
-                return
+                return diagnose_request(self.server, message, "out_of_range")
         elif not any(
             npc.data_id == lab.npc_data_id and math.dist(self.position, npc.position) <= lab.radius
             for npc in self.scene.npcs
         ):
-            return
+            return diagnose_request(self.server, message, "out_of_range")
         if message == GET_MARKET:
             self.reply(MARKET_INFO, self.market_snapshot(now, request[0]))
             return
@@ -9641,6 +9693,7 @@ class GameHandler(BaseRequestHandler):
             payload: Protobuf request containing the mission ID.
         """
         if (mission_id := requested_mission_id(payload, message)) is None:
+            diagnose_request(self.server, message, "invalid_request")
             return
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
@@ -9666,6 +9719,16 @@ class GameHandler(BaseRequestHandler):
                         mission_id=mission_id,
                         **source,
                     )
+                    if not commit:
+                        diagnose_request(
+                            self.server,
+                            message,
+                            accepted_transition="absent_to_completed"
+                            if quest.complete_on_accept
+                            else "absent_to_accepted",
+                        )
+        if result is None:
+            diagnose_request(self.server, message, "mission_not_found" if quest is None else "mission_not_available")
         if not commit:
             if isinstance(result, dict):
                 self.publish_mission_acceptance(quest, entering_copy=True)
@@ -12693,6 +12756,7 @@ class GlobalGameServer(ThreadingTCPServer):
         *,
         send_mask,
         registry=None,
+        request_diagnostics=False,
         startup_database=None,
         world_id=9999,
         random_names=None,
@@ -12779,6 +12843,7 @@ class GlobalGameServer(ThreadingTCPServer):
             send_mask: Configured encoding mask for outgoing game frames.
             startup_database: Existing startup transaction when the API and game start together.
             registry: Optional reviewed Global schema map for validating gameplay requests.
+            request_diagnostics: Enable rate-limited diagnostic events for request outcomes.
             world_id: Identifier advertised to clients for this game world.
             random_names: Optional localized name table on disk.
             creation_models: Optional allowed (profession, sex) pairs for new characters only.
@@ -12881,6 +12946,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("Loudspeaker requires scene players, a configured item ID and World cooldown")
         self.world = world
+        self.request_diagnostics = RequestDiagnostics() if request_diagnostics else None
         self.scene = scene
         self.scene_players = scene_players
         self.league_ranking_ui = league_ranking_ui

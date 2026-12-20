@@ -7,6 +7,7 @@ from dataclasses import replace
 from functools import partial
 from struct import pack, unpack
 from threading import Barrier
+from unittest.mock import patch
 
 import pytest
 import test_global_game as fixture
@@ -142,7 +143,7 @@ def test_allocations_serialize_and_never_wrap(tmp_path):
                 visits.allocate(db)
 
 
-@pytest.mark.parametrize("unavailable", ["missing", "instance", "surface"])
+@pytest.mark.parametrize("unavailable", ["missing", "instance", "surface", "safe"])
 def test_closed_visit_keeps_origin_until_return_is_possible(tmp_path, unavailable, capsys):
     """Retry a closed visit after a missing or invalid return map is restored.
 
@@ -198,34 +199,42 @@ def test_closed_visit_keeps_origin_until_return_is_possible(tmp_path, unavailabl
             room_owner = dict(visits.owner(db, visit))
         assert (visit["origin"], visit["origin_instance"], tuple(visit[axis] for axis in "xyz")) == (SOURCE, 1, origin)
 
+    safe = (0.75, 2.5, 0.25)
     if unavailable == "missing":
         changed = {"scene": Scene(11, (0, 0, 0)), "extra_scenes": (), "combat": None}
     elif unavailable == "instance":
-        changed = {"scene": replace(source, instance=2)}
+        changed = {"scene": replace(source, instance=2, recovery_point=safe), "recovery_cast_ms": 6000}
     else:
         raised = pack("<IBBHH", 0, 1, 0, 425, 400)
         changed = {"scene": replace(source, ground=PoleGrid(header + cell * 2 + raised))}
+        if unavailable == "safe":
+            changed.update(scene=replace(changed["scene"], recovery_point=safe), recovery_cast_ms=6000)
 
     with server() as web, launch(web, **changed) as game:
         web.clock = lambda: 1020
-        assert game.restore_group_visit(account, game.role(account, role)) is None
+        if unavailable == "safe":
+            with patch.object(roles, "update_role_position", return_value=0), pytest.raises(IntegrityError):
+                game.restore_group_visit(account, saved)
+        else:
+            assert game.restore_group_visit(account, saved) is None
+            events = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+            (blocked,) = [row for row in events if row["event"] == "game_visit_restore_rejected"]
+            assert blocked["reason"] == f"origin_{unavailable}"
+            assert (blocked["role_id"], blocked["origin"], blocked["origin_instance"]) == (role, SOURCE, 1)
         assert game.role(account, role) == saved
-        events = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
-        (blocked,) = [row for row in events if row["event"] == "game_visit_restore_rejected"]
-        assert blocked["reason"] == f"origin_{unavailable}"
-        assert (blocked["role_id"], blocked["origin"], blocked["origin_instance"]) == (role, SOURCE, 1)
         with web.transaction() as db:
             assert dict(visits.current(db, role)) == visit
             assert dict(visits.owner(db, visit)) == room_owner
 
-    with server() as web, launch(web) as game:
+    retry = changed["scene"] if unavailable == "safe" else replace(source, recovery_point=safe)
+    with server() as web, launch(web, scene=retry, recovery_cast_ms=6000) as game:
         web.clock = lambda: 1030
         assert game.group_copy_result(account, role)["status"] == "cleared"
         restored = game.restore_group_visit(account, game.role(account, role))
         assert (restored["scene_class"], restored["scene_instance"], tuple(restored[axis] for axis in "xyz")) == (
             SOURCE,
             1,
-            origin,
+            safe if unavailable == "safe" else origin,
         )
         assert game.role(account, role) == restored
         with web.transaction() as db:
@@ -267,6 +276,46 @@ def admitted_party(tmp_path, request):
         assert game.persist_phoenix_admission(entries[:3], room, ready_deadline=1050)
 
     return server, launch, room, entries, party
+
+
+def test_invalid_origin_uses_same_instance_safe_only_when_leaving(admitted_party):
+    """Preserve active visits and use the checked return for departure and expiry.
+
+    Args:
+        admitted_party: A persisted admission before the source terrain changes.
+    """
+    server, launch, room, entries, _ = admitted_party
+    cell = pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+    safe = (0.75, 2.5, 0.25)
+    source = replace(
+        launch.keywords["scene"],
+        spawn=(0.25, 2.5, 0.25),
+        ground=ground,
+        require_ground_contact=True,
+        recovery_point=safe,
+    )
+    with server() as web, launch(web, scene=source, recovery_cast_ms=6000) as game:
+        web.clock = lambda: 1020
+        account, role = entries[0]
+        saved = game.role(account, role)
+        assert game.restore_group_visit(account, saved) == saved
+        with pytest.raises(IntegrityError):
+            game.persist_scene_entry(account, saved, source, position=source.spawn)
+        assert game.role(account, role) == saved
+        with web.transaction() as db:
+            visit = visits.current(db, role)
+            assert visits.return_point(visit, replace(source, recovery_point=(7.0, 2.5, 0.25))) is None
+        game.persist_scene_entry(account, saved, source, position=safe)
+        web.clock = lambda: room.copy_deadline + 1
+        for account, role in entries[1:3]:
+            assert game.restore_group_visit(account, game.role(account, role)) is not None
+        for account, role in entries[:3]:
+            returned = game.role(account, role)
+            assert (returned["scene_class"], returned["scene_instance"]) == (SOURCE, source.instance)
+            assert tuple(returned[axis] for axis in "xyz") == safe
+            with web.transaction() as db:
+                assert visits.current(db, role) is None
 
 
 def test_shortened_deadline_stays_closed_after_profile_restored(admitted_party):

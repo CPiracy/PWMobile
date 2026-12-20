@@ -216,10 +216,14 @@ Leave remains available after the deadline or a membership change.
 
 Each member keeps a separate world location until return. A removed room,
 expired deadline, completed run or lost membership sends the character back
-on selection. If the original map or surface is unavailable, selection fails
-without overwriting the saved position. Restore the original profile before
-retrying. Older saves without a recorded visit cannot recover an unknown
-origin. Finish old runs before enabling group admission on an existing world.
+on selection. Return to the recorded coordinates whenever they remain valid.
+If the terrain no longer supports that point, use the verified recovery point
+on the same original map and instance. Do not select another instance or use
+the creation position. If the map or instance is unavailable or neither point
+is usable, keep the visit and retry after restoring the profile. A failed
+write also preserves the visit. Older saves without a recorded visit cannot
+recover an unknown origin. Finish old runs before enabling group admission
+on an existing world.
 
 ## Reopen a local lesson world
 

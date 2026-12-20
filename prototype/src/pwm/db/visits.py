@@ -142,11 +142,24 @@ def current(database, character_id):
 
 
 def return_point(visit, source):
-    """Validate the saved point against the currently configured original map."""
+    """Prefer the personal origin, then the same instance's verified recovery point.
+
+    Args:
+        visit: Persisted visit with its original scene, instance and position.
+        source: Current source scene, or None if the map is unavailable.
+
+    Returns:
+        A restorable point on the original instance, or None to retain the visit.
+    """
     if source is None or source.class_id != visit["origin"] or source.instance != visit["origin_instance"]:
         return None
     point = tuple(visit[axis] for axis in "xyz")
-    return point if source.accepts_saved_position(point, source.ground_profile) else None
+    if source.accepts_saved_position(point, source.ground_profile):
+        return point
+    safe = source.recovery_point
+    if safe is not None and source.accepts_saved_position(safe, source.ground_profile):
+        return safe
+    return None
 
 
 def finish(database, character_id):

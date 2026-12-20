@@ -2702,6 +2702,10 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
         CREATE_ROLE: "create_role",
         MISSION_ACCEPT: "mission_accept",
         MISSION_COMMIT: "mission_commit",
+        OPEN_MARKET: "open_market",
+        CLOSE_MARKET: "close_market",
+        RESERVE_MARKET_ITEM: "reserve_market_item",
+        RETURN_MARKET_ITEM: "return_market_item",
         GET_MARKET: "get_market",
         VISIT_MARKET: "visit_market",
         BUY_MARKET_ITEM: "buy_market_item",
@@ -6853,12 +6857,13 @@ class GameHandler(BaseRequestHandler):
         if message == VISIT_MARKET:
             with self.server.world.transaction() as database:
                 owner_id = open_owner(database, request[0] - MARKET_OBJECT_GROUP)
-            if owner_id is not None:
-                self.reply(MARKET_INFO, self.market_snapshot(now, owner_id))
+            if owner_id is None:
+                return diagnose_request(self.server, message, "stall_unavailable")
+            self.reply(MARKET_INFO, self.market_snapshot(now, owner_id))
             return
         quota = lab.seller_quotas.get(self.role_id, 0)
         if message != BUY_MARKET_ITEM and not quota:
-            return
+            return diagnose_request(self.server, message, "seller_quota_missing")
 
         if message == BUY_MARKET_ITEM:
             owner_id, result = purchase_market_item(
@@ -6876,7 +6881,7 @@ class GameHandler(BaseRequestHandler):
                     closing_market = market_for_owner(database, self.role_id)
                     result = close_market(database, self.role_id, now)
         if result is None:
-            return
+            return diagnose_request(self.server, message, "transaction_rejected")
 
         if message == RESERVE_MARKET_ITEM:
             self.publish_bag_slots(result.bag_slots)

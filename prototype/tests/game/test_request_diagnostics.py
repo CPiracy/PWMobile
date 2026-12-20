@@ -1,6 +1,7 @@
 """Exercise optional request refusal diagnostics without logging input data."""
 
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -11,9 +12,12 @@ from pwm.config.world import game_options, option_parser
 from pwm.db.missions import ACCEPTED, COMPLETED, mission_stage
 from pwm.events import RequestDiagnostics
 from pwm.game.global_game import (
+    BUY_MARKET_ITEM,
     GET_MARKET,
     MISSION_ACCEPT,
     MISSION_ACCEPT_RESULT,
+    OPEN_MARKET,
+    VISIT_MARKET,
     AcceptMissionResult,
     GameHandler,
     GlobalGameServer,
@@ -229,3 +233,35 @@ def test_market_access_diagnostics(monkeypatch, request_args, market_scene, open
     handler.trade_at_market(GET_MARKET, request_args)
     handler.reply.assert_not_called()
     events.assert_called_once_with("game_request_rejected", operation="get_market", result="rejected", reason=reason)
+
+
+@pytest.mark.parametrize(
+    ("command", "operation", "reason"),
+    [
+        (VISIT_MARKET, "visit_market", "stall_unavailable"),
+        (OPEN_MARKET, "open_market", "seller_quota_missing"),
+        (BUY_MARKET_ITEM, "buy_market_item", "transaction_rejected"),
+    ],
+)
+def test_market_refusal_after_access(monkeypatch, command, operation, reason):
+    """Report refused market operations without exposing the request or changing replies."""
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    monkeypatch.setattr("pwm.game.global_game.open_owner", lambda database, market_id: None)
+    monkeypatch.setattr("pwm.game.global_game.purchase_market_item", lambda *args: (None, None))
+    handler = GameHandler.__new__(GameHandler)
+    handler.role_id = 42
+    handler.position = (1, 0, 0)
+    npc = SimpleNamespace(data_id=5, position=handler.position)
+    handler.scene = SimpleNamespace(class_id=1, spawn=handler.position, npcs=[npc])
+    handler.server = SimpleNamespace(
+        request_diagnostics=RequestDiagnostics(),
+        world=SimpleNamespace(transaction=nullcontext, account_store=None),
+        market=SimpleNamespace(
+            scene_class=1, is_open=lambda now: True, npc_data_id=5, radius=2, seller_quotas={}, catalog={}
+        ),
+    )
+    handler.reply = Mock()
+    handler.trade_at_market(command, (12345,))
+    handler.reply.assert_not_called()
+    events.assert_called_once_with("game_request_rejected", operation=operation, result="rejected", reason=reason)

@@ -1,15 +1,17 @@
 """Exercise database-backed group isolation across game service restarts."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import replace
 from functools import partial
-from struct import pack
+from struct import pack, unpack
 from threading import Barrier
 
 import pytest
 import test_global_game as fixture
 import test_phoenix_deadline
-from sqlalchemy import update
+from protocol.fixture_fields import integer
+from sqlalchemy import select, update
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.db import combat as combat_store
@@ -21,6 +23,7 @@ from pwm.game import local_party
 from pwm.game.global_game import GlobalGameServer, Scene
 from pwm.game.global_phoenix import DESTINATION, SOURCE
 from pwm.game.navigation import PoleGrid
+from pwm.runtime import _reserve_worker
 
 
 def test_parallel_visits_share_a_template_but_never_a_room(tmp_path):
@@ -294,3 +297,105 @@ def test_old_offline_membership_cannot_enter_new_room_of_same_party(admitted_par
             assert game.restore_group_visit(account, game.role(account, role))["scene_instance"] == 38
         account, role = second[2]
         assert game.restore_group_visit(account, game.role(account, role))["scene_class"] == SOURCE
+
+
+@pytest.mark.parametrize(
+    "batches",
+    (((1, 2, 3), (4, 5, 6, 7)), ((4, 5, 6, 7), (1, 2, 3)), ((1, 2, 3, 4, 5, 6, 7),)),
+)
+def test_restart_expired_and_active_groups_with_replaced_member(tmp_path, batches):
+    """Reconnect an expired group and a changed active group in independent orders."""
+    accounts = {f"user{i}": f"synthetic-order-group-visit-key-{i}" for i in range(1, 8)}
+    entries = tuple(zip(accounts, range(1, 8), strict=True))
+    source = Scene(
+        SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=tuple(range(1, 7)), party_instance_size=3
+    )
+    room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+    extended = replace(room, copy_deadline=1300)
+    launch = partial(
+        GlobalGameServer,
+        port=0,
+        scene=source,
+        extra_scenes=(room,),
+        combat=combat,
+        send_mask=fixture.SERVER_MASK,
+        scene_players=True,
+        starting_stats=fixture.LAB_STARTING_STATS,
+    )
+    server = partial(LocalWorldServer, tmp_path / "ordered-visits.db", port=0, accounts=accounts)
+    first, second = entries[:3], entries[3:6]
+    points = {role: (role, 2.5, 3) for _, role in entries}
+    inside = {role: (role, 0.5, 1) for _, role in second}
+
+    with server(start_game=launch) as web, web.game as game:
+        web.clock = lambda: 1000
+        for account, role in entries:
+            assert game.create_role(account, f"Visitor{role}", {2: 0, 3: 1}, [])["id"] == role
+        with web.transaction(write=True) as db:
+            for group in (first, second):
+                party = local_party.create(db, group[0][1])
+                for _, role in group[1:]:
+                    local_party.join(db, role, party)
+            for account, role in entries:
+                assert roles.update_role_position(db, account, role, points[role], source, source.ground_profile) == 1
+        assert game.persist_phoenix_admission(first, room, ready_deadline=1050)
+
+    launch_extended = partial(launch, extra_scenes=(extended,))
+    with server(start_game=launch_extended) as web, web.game as game:
+        web.clock = lambda: 1020
+        assert game.persist_phoenix_admission(second, extended, ready_deadline=1050)
+        active_room = replace(extended, instance=38)
+        with web.transaction(write=True) as db:
+            for account, role in second:
+                assert (
+                    roles.update_role_position(db, account, role, inside[role], active_room, active_room.ground_profile)
+                    == 1
+                )
+            member = local_party.party_for(db, 5)
+            local_party.leave(db, 5, member["id"], member["membership_id"])
+            local_party.join(db, 7, member["id"])
+
+    with ExitStack() as stack:
+        web = stack.enter_context(server(start_game=launch_extended))
+        game = stack.enter_context(web.game)
+        web.clock = lambda: 1150
+        _reserve_worker(stack)(web)
+        _reserve_worker(stack)(game)
+        case = fixture.GlobalGameTest()
+        tickets = {role: case.ticket(web, accounts[account])[1] for account, role in entries}
+
+        def reconnect(role, barrier):
+            """Read the persisted assignment through native role selection."""
+            with case.connect(game, tickets[role]) as client:
+                case.take(client, 10003)
+                barrier.wait(timeout=10)
+                client.send(11271, integer(1, role))
+                assert case.take(client, 12354) == {1: 0, 2: role}
+                case.take(client, 12035)
+                scene = case.take(client, 10954)
+                point = tuple(unpack("<f", scene[field])[0] for field in (6, 7, 8))
+                expected = (
+                    (DESTINATION, 38, inside[role]) if role in (4, 6) else (SOURCE, source.instance, points[role])
+                )
+                assert (scene[1], scene[2], point) == expected
+                case.take(client, 12507)
+
+        for batch in batches:
+            barrier = Barrier(len(batch))
+            with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                for future in [pool.submit(reconnect, role, barrier) for role in batch]:
+                    future.result(timeout=15)
+
+        with web.transaction() as db:
+            assert set(db.scalars(select(visits.Visit.character_id))) == {4, 6}
+            assert set(db.scalars(select(visits.RoomOwner.instance))) == {38}
+            assert db.scalars(select(visits.InstanceCounter.last_id)).one() == 38
+        for account, role in entries:
+            saved = game.role(account, role)
+            assert game.restore_group_visit(account, saved) == saved
+            assert game.role(account, role) == saved
+            if role in (4, 6):
+                result = game.group_copy_result(account, role)
+                assert (result["status"], result["instance"]) == ("active", 38)
+            else:
+                assert game.group_copy_result(account, role) is None

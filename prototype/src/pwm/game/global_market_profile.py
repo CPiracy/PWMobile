@@ -19,6 +19,19 @@ class MarketLab:
     open_windows: tuple[tuple[int, int], ...]
     offset_minutes: int
 
+    def validate_entrance(self, scenes):
+        """Check that the configured market can be reached in this world.
+
+        Args:
+            scenes: Loaded scenes indexed by class ID.
+
+        Raises:
+            ValueError: The target scene or its market NPC is absent.
+        """
+        scene = scenes.get(self.scene_class)
+        if scene is None or all(npc.data_id != self.npc_data_id for npc in scene.npcs):
+            raise ValueError("Market entrance NPC is missing from the game scene")
+
     def is_open(self, now):
         minute = (now // 60 + self.offset_minutes) % (24 * 60)
         return any(start <= minute < end for start, end in self.open_windows)

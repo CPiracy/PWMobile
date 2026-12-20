@@ -3,15 +3,17 @@
 from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_game import parse_starting_stats
 from pwm.game.global_inventory import parse_bag
+from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_missions import parse_missions
 
 
-def acceptance_gaps(scene, options):
+def acceptance_gaps(scene, options, *, economy=None):
     """Report missing authored components before opening the world.
 
     Args:
         scene: The resolved entry scene.
         options: Resolved game constructor options, including additional scenes.
+        economy: Optional world rates and commission settings.
 
     Returns:
         A list of diagnostics for missing data in the acceptance scope.
@@ -53,6 +55,14 @@ def acceptance_gaps(scene, options):
         gaps.append("--game-mount-skins / --game-bag: missing mount dye choices")
     if not options.get("market"):
         gaps.append("--game-market: supply the authored market profile")
+    else:
+        market = parse_market_lab(
+            options["market"],
+            bag,
+            silver_per_ingot=economy.silver_per_ingot if economy else None,
+            stall_commission=economy.stall_commission if economy else None,
+        )
+        market.validate_entrance({profile.class_id: profile for profile in scenes})
     if not options.get("recharge_catalog"):
         gaps.append("--game-recharge-catalog: enable the local catalogue for visibility checks")
     return gaps

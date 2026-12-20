@@ -111,7 +111,7 @@ def start_world(
             if check_acceptance_profile:
                 from pwm.config.acceptance import acceptance_gaps
 
-                gaps = acceptance_gaps(*game_settings)
+                gaps = acceptance_gaps(*game_settings, economy=settings.economy if settings else None)
                 if gaps:
                     parser.error("Acceptance profile incomplete:\n  " + "\n  ".join(gaps))
                 print("Authored acceptance profile requirements present.")

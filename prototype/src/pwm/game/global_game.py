@@ -13299,9 +13299,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise ValueError("Tournament lottery requires Conrad in the configured scene")
             self.tournament_lottery = dict(tournament_lottery)
         if self.market is not None:
-            market_scene = self.scenes.get(self.market.scene_class)
-            if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
-                raise ValueError("Market entrance NPC is missing from the game scene")
+            self.market.validate_entrance(self.scenes)
         self.auto_probe_role_id = self.empty_probe_skills_role_id = None
         if isinstance(combat, dict) and "auto_probe" in combat:
             probe = combat["auto_probe"]

@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
 from typer.testing import CliRunner
 
 from pwm import cli
@@ -57,13 +58,24 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path):
     start.assert_not_called()
 
 
-def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({}, None),
+        ({"scene_class": 2}, "Market entrance NPC"),
+        ({"npc_data_id": 404}, "Market entrance NPC"),
+        ({"items": {}}, "eligible items"),
+    ],
+)
+def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp_path, change, error):
     """Accept configured data without enabling checkout or opening listeners."""
     from pwm import runtime
     from pwm.game.global_inventory import BagItem, BagProfile
     from pwm.game.global_mount_skins import MountSkin
 
-    scene = SimpleNamespace(player_data_ids={"1:0": 101}, start_professions=(1,))
+    scene = SimpleNamespace(
+        class_id=1, npcs=(SimpleNamespace(data_id=612),), player_data_ids={"1:0": 101}, start_professions=(1,)
+    )
     options = {
         "starting_stats": {
             "1:0": {"max_hp": 100, "max_mp": 50, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}
@@ -85,7 +97,20 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
             },
             mount_skins_enabled=True,
         ),
-        "market": {"scene_class": 1},
+        "market": {
+            "scene_class": 1,
+            "npc_data_id": 612,
+            "radius": 2,
+            "seller_quotas": {"1": 60},
+            "open_windows": [[0, 1440]],
+            "offset_minutes": 0,
+            "slots": 2,
+            "listing_tax": 10,
+            "deal_tax": 10,
+            "starting_balances": {"0": 200000, "2": 300},
+            "items": {"24535": {"quota": 10, "currency": 2, "price_min": 100, "price_max": 800, "price_step": -1}},
+            **change,
+        },
         "recharge_catalog": True,
     }
     monkeypatch.setattr(runtime, "world_options", lambda args: {})
@@ -108,8 +133,8 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
             "mask.bin",
         ],
     )
-    assert result.exit_code == 0, result.output
-    assert "requirements present" in result.output
+    assert result.exit_code == (2 if error else 0), result.output
+    assert (error or "requirements present") in result.output
     assert not database.exists()
     start.assert_not_called()
 

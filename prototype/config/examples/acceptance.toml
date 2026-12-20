@@ -1,0 +1,80 @@
+[server]
+require_acceptance_profile = true
+
+[game]
+world_energy = 10
+breakthrough_bonus = 0.50
+
+[scenario]
+scene_players = true
+party_follow = true
+world_chat_cooldown = 1
+recharge_catalog = true
+fate_presets = true
+fate_min_level = 239
+
+[scenario.profiles]
+eidolon_missions = "companions.json"
+quest = "quests.json"
+auction = "auction.json"
+fate_charms = "charms.json"
+practice = "practice.json"
+mail = []
+market = "market.json"
+bag = "bag.json"
+starting_stats = "stats.json"
+
+[scenario.inputs]
+bag_data = "cdn/UpdateResPackage/ResData/EN/Table"
+mount_skins = "mount-skins.json"
+profession_cdn_root = "cdn"
+starter_rewards = "starter-rewards.json"
+send_mask_file = "synthetic.bin"
+
+[scenario.profiles.scene]
+class_id = 91
+ground_mesh = "ground91.json"
+spawn = "cdn-surface"
+ground_poles = "cdn/SubResPackage/Map/zc_wanhuacheng.poles"
+intro_cutscene = 280
+require_ground_contact = true
+move_speed = 3.6
+
+[[scenario.profiles.extra_scene]]
+class_id = 11
+spawn = "cdn"
+ground_poles = "cdn/SubResPackage/Map/Zc_jianxiancheng.poles"
+intro_cutscene = 279
+require_ground_contact = true
+move_speed = 3.6
+
+[[scenario.profiles.extra_scene]]
+class_id = 38
+spawn = "cdn"
+ground_poles = "cdn/SubResPackage/Map/Zc_Jiyucheng.poles"
+intro_cutscene = 281
+require_ground_contact = true
+move_speed = 3.6
+
+[[scenario.profiles.extra_scene]]
+class_id = 592
+spawn = "cdn"
+ground_poles = "cdn/SubResPackage/Map/Zc_lingxicheng_x.poles"
+intro_cutscene = 584
+require_ground_contact = true
+move_speed = 3.6
+
+[[scenario.profiles.extra_scene]]
+class_id = 1333
+spawn = [151.5, 398.23, 45]
+ground_poles = "cdn/SubResPackage/Map/kf_02_wanliucheng.poles"
+move_speed = 4
+require_ground_contact = true
+derive_spawn_height = true
+
+[[scenario.profiles.extra_scene.npcs]]
+server_id = 2006774
+data_id = 3788
+position = [153, 398.23, 45]
+level = 10
+force = 1

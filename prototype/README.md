@@ -74,6 +74,7 @@ The check covers starter routes, health and mana profiles, starting quests,
 inventory, dye materials, mount skins, Riverside market access and catalogue
 visibility. It also checks Practice pills when Practice is configured.
 Client screens and the remaining cross-profile rules still need a live test.
+See the [four-city integration example](config/README.md#repeat-the-four-city-check) for the two restart scenarios.
 
 ## Client sign-in
 

@@ -360,3 +360,37 @@ The check covers initial attributes, starting quests, inventory, costumes,
 mount colours, market configuration and recharge catalogue visibility.
 It does not run purchases, validate live trading or guarantee client UI
 behaviour. Minimal test worlds may still launch without this check.
+
+### Repeat the four-city check
+
+Start with a clean checkout. Keep `experiments/protocol` and
+`experiments/progression_profiles` beside `prototype` in sparse checkouts.
+Copy [acceptance.toml](examples/acceptance.toml) to a private directory.
+Resolve paths relative to that copy, or replace them with absolute paths.
+The example contains the world settings. Supply your own files for each
+input before starting the check.
+
+| Input | Requirements |
+| --- | --- |
+| `cdn` | Mounted resource root containing the profession and guide tables under `UpdateResPackage` and five named terrain grids under `SubResPackage/Map`. Keep the case of each filename. |
+| `starter-rewards.json`, `stats.json` | [Guide reward preparation](scenario.md#first-guide-objectives) and initial attributes for each profession and model. Keep the four city spawns linked to the profession tables. |
+| `ground91.json` | Checked [terrain triangles](scenario.md#additional-terrain-for-short-steps) for the starting area. The fifth scene is the market fixture. Align its NPC and location with your market data. |
+| `bag.json`, `mount-skins.json`, `market.json`, `auction.json` | Use compatible items, wardrobe and dye materials, mount colours and starting balances. |
+| `practice.json`, `quests.json`, `charms.json`, `companions.json` | Register all mission dependencies and materials. Set `"prerequisite_id": null` on an independent branch after another quest. |
+| `synthetic.bin` | Local test input required by the scenario loader. The loopback test uses its own fixture settings. |
+
+Run these commands from `prototype` with the path to your copy.
+
+```sh
+export PWM_ACCEPTANCE_PROFILE=/absolute/path/to/acceptance.toml
+uv run --locked pwm --database acceptance.sqlite3 --game-port 0 --config "$PWM_ACCEPTANCE_PROFILE" --check-acceptance-profile
+uv run --locked python -m pytest -q tests/game/acceptance_starts.py
+```
+
+The first command validates a single resolved profile without creating the
+database. The second runs two cases with disposable accounts and temporary
+databases. One turns in the guide mission directly. The other restarts
+before turn-in. Both cover four cities, creation eligibility for 15
+professions and two models each, and saved positions after restart.
+A successful start check does not exercise every configured activity or
+verify the visual result in a game client.

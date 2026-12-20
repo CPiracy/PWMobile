@@ -394,3 +394,22 @@ before turn-in. Both cover four cities, creation eligibility for 15
 professions and two models each, and saved positions after restart.
 A successful start check does not exercise every configured activity or
 verify the visual result in a game client.
+
+For a longer check, keep the same profile and run the direct case with
+repeated reconnects. The example schedules 40 rounds at three-minute
+intervals, then restarts the server and checks the same roles again.
+The default is zero extra rounds. Use a positive interval in seconds.
+
+```sh
+PWM_ACCEPTANCE_RECONNECT_ROUNDS=40 PWM_ACCEPTANCE_RECONNECT_SECONDS=180 \
+  uv run --locked python -m pytest -qs tests/game/acceptance_starts.py -k direct
+```
+
+The independent group test uses a synthetic world with two parties.
+One wins while the other waits on two floors with one player offline.
+The default deadline is 15 seconds. Use the command below for a 55-minute
+run with real elapsed time. Each test uses a separate temporary database.
+
+```sh
+PWM_ACCEPTANCE_ROOM_SECONDS=3300 uv run --locked python -m pytest -qs tests/game/acceptance_groups.py
+```

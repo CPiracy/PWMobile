@@ -2600,7 +2600,8 @@ class GlobalGameTest(LoopbackCase):
         high = struct.pack("<IBBHH", 0, 1, 0, 31641, 31129)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 1.0, 400.0, 1, 2) + low + high)
         scene = Scene(11, start, ground=ground, require_ground_contact=True)
-        with self.serve(scene) as (web, game):
+        output = StringIO()
+        with redirect_stdout(output), self.serve(scene) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -2618,6 +2619,9 @@ class GlobalGameTest(LoopbackCase):
                 client.send(13032, position((0.25, 311.20, 0.25)))
                 self.flush_commands(client)
                 self.assertEqual(game.role("local", role)["z"], 0.25)
+        (event,) = (json.loads(line) for line in output.getvalue().splitlines() if '"game_position_rejected"' in line)
+        self.assertEqual(event["corrected_to"], list(start))
+        self.assertEqual(event["correction_cm"], [reply[field] for field in (2, 3, 4)])
 
     def test_move_reports_ground_contact_rejection_at_a_steep_boundary(self):
         """Keep the last accepted position and report the unsupported endpoint of a repeated move."""

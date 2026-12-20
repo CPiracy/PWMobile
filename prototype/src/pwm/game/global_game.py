@@ -12477,7 +12477,7 @@ class GameHandler(BaseRequestHandler):
         """Send the current position when the client has confirmed its scene.
 
         Returns:
-            The authoritative position sent, or None before scene confirmation.
+            The integer centimetres sent, or None before scene confirmation.
         """
         if not self.scene_acknowledged:
             return None
@@ -12488,7 +12488,7 @@ class GameHandler(BaseRequestHandler):
             x, y, z = (round(coordinate * 100) for coordinate in correction)
         body = command_type(UPDATE_POSITION)(f1=self.role_id, f2=x, f3=y, f4=z)
         self.reply(UPDATE_POSITION, body)
-        return correction
+        return x, y, z
 
     def change_fast_flight(self, payload, *, decoded=None):
         """Acknowledge the manual speed mode for the active pilot.
@@ -12677,7 +12677,8 @@ class GameHandler(BaseRequestHandler):
                 role_id=self.role_id,
                 scene=scene.class_id,
                 position=position,
-                corrected_to=correction,
+                corrected_to=self.position if correction is not None else None,
+                correction_cm=correction,
                 sqlite_error=getattr(error, "sqlite_errorname", type(error).__name__),
             )
             return
@@ -12700,7 +12701,8 @@ class GameHandler(BaseRequestHandler):
                 role_id=self.role_id,
                 scene=scene.class_id,
                 position=position,
-                corrected_to=correction,
+                corrected_to=self.position if correction is not None else None,
+                correction_cm=correction,
                 reason=reason,
             )
             return

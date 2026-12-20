@@ -28,7 +28,7 @@ python -m pwm.config.convert check listener.toml world.toml
 pwm --config world.toml --config listener.toml
 ```
 
-All 45 profile options accept a file path or a typed inline value.
+All 46 profile options accept a file path or a typed inline value.
 `check` validates the inline fields, including nested scene settings,
 before the server starts. It does not open the database or external files.
 For a path it checks only the reference. At startup both paths reach the
@@ -150,7 +150,7 @@ To replace an existing scalar with an explicit null in the editor, assign
 the scalar later. Python `None` means the field is absent. Use a new document
 for structural edits such as replacing a section and its comments with null.
 
-The following mapping covers all 89 options. Replace hyphens
+The following mapping covers all 90 options. Replace hyphens
 with underscores and remove the initial `game_` within `scenario`.
 For example, `--game-world-chat-cooldown 0` becomes
 `world_chat_cooldown = 0` under `[scenario]`. Use `true` for a switch.
@@ -162,7 +162,7 @@ A repeated `--game-extra-scene` replaces the complete array.
 | `server` | 4 | `--state` becomes `database`, `--port` becomes `api_port`, plus `game_port` and `allow_registration`. The management CLI also supports `cdn_root` and `cdn_port`. |
 | `scenario` | 30 | Boolean flags, numbers and feature thresholds. Keep test credits and lab switches out of routine launches. |
 | `scenario.inputs` | 10 | Paths only for `profession_cdn_root`, `starter_rewards`, `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
-| `scenario.profiles` | 45 | A path to an existing JSON file or the authored data as a table or array. |
+| `scenario.profiles` | 46 | A path to an existing JSON file or the authored data as a table or array. |
 
 See the [option inventory](../../research/toml-registry.md) and
 [typed fields](../src/pwm/config/scenario.py). For a machine-readable list,
@@ -176,6 +176,27 @@ for group in (Scenario, Inputs, Profiles):
         if name not in ("inputs", "profiles"):
             print(group.__name__, name, "--" + argument_name(name).replace("_", "-"))
 ```
+
+## Set chat energy costs
+
+World text messages cost 10 energy and BigWorld text messages cost 20 by
+default. The chat energy profile supports the following settings.
+
+```toml
+[scenario.profiles.chat_energy]
+world_cost = 10
+bigworld_cost = 20
+daily_amount = 100
+daily_min_level = 15
+limit = 5000
+per_activity_point = 1
+```
+
+Daily replenishment applies from the configured minimum role level. The
+limit bounds the energy balance, and each activity point replenishes the
+configured amount. Omitted values keep their defaults. For a free text chat
+exercise, explicitly set `world_cost = 0` and `bigworld_cost = 0` here.
+The legacy `--game-chat-energy` option accepts an equivalent JSON profile.
 
 ## Source paths and precedence
 

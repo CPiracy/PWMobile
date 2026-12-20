@@ -60,7 +60,11 @@ World time determines the day boundary. Weekdays use 1 for Monday through
 7 for Sunday. Set `day_start` to change the hour and minute of daily and
 weekly world resets. An explicit calendar in a content profile keeps its
 own schedule. Without settings, each feature preserves its original reset.
-The CLI accepts only zero chat costs until characters have an energy balance.
+The game server uses `world_energy` for World messages when no [chat energy
+profile](scenario.md) is supplied. An explicit profile replaces the legacy
+setting. The default rates are 10 for World and 20 for BigWorld. Set
+both to zero in the profile for a free lab. Paid private chat is not yet
+available, so keep `private_energy` at zero.
 
 An explicit `invite_seconds` sets
 the HTTP invitation lifetime and the response window for a displayed team

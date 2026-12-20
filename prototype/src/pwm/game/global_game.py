@@ -22,6 +22,8 @@ from google.protobuf.message import Message
 from google.protobuf.wrappers_pb2 import UInt64Value
 
 from pwm.config.craft import complete_craft
+from pwm.config.progress import ChatEnergy
+from pwm.db import chat_energy as energy_store
 from pwm.db import combat as combat_store
 from pwm.db import copy_rewards, floors, visits
 from pwm.db import errors as storage_errors
@@ -2637,6 +2639,7 @@ class GameHandler(BaseRequestHandler):
         self.cuju_score_snapshot = None
         self.loudspeaker_sequence = None
         self.guild_horn_sequence = None
+        self.paid_chat_sequence = None
         self.refine_sequence = None
         self.pending_cast = None
         self.practice_score_snapshot = None
@@ -4008,7 +4011,7 @@ class GameHandler(BaseRequestHandler):
                 and self.server.world_chat_cooldown is not None
                 and (linked_chat := item_link_chat_request(values, WORLD_CHAT_CHANNEL)) is not None
             ):
-                return self.prepare_item_link_chat(linked_chat, WORLD_CHAT_CHANNEL)
+                return self.prepare_item_link_chat(linked_chat, WORLD_CHAT_CHANNEL, sequence=sequence)
             if (
                 self.server.loudspeaker_item_id is not None
                 and (horn := plain_chat_request(values, LOUDSPEAKER_CHANNEL)) is not None
@@ -4079,19 +4082,24 @@ class GameHandler(BaseRequestHandler):
                     global_bigworld_chat.CHANNEL,
                     bigworld.cooldown_seconds,
                     minimum_level=bigworld.minimum_role_level,
+                    sequence=sequence,
                 )
             elif (
                 self.server.world_chat_cooldown is not None
                 and (chat := plain_chat_request(values, WORLD_CHAT_CHANNEL)) is not None
             ):
-                return self.prepare_public_chat(chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown)
+                return self.prepare_public_chat(
+                    chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown, sequence=sequence
+                )
             elif (
                 self.server.voice_input
                 and self.server.world_chat_cooldown is not None
                 and (voice := voice_chat_request(values, WORLD_CHAT_CHANNEL)) is not None
             ):
                 chat, file_id, duration = voice
-                message_body = self.prepare_public_chat(chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown)
+                message_body = self.prepare_public_chat(
+                    chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown, sequence=sequence
+                )
                 if message_body is not None:
                     index = next(self.server.voice_indices)
                     return PreparedWorldVoice(
@@ -10102,7 +10110,39 @@ class GameHandler(BaseRequestHandler):
         if advanced and announce_unlocks:
             self.sync_mission_function_unlocks(role)
 
-    def prepare_public_chat(self, chat, channel, cooldown, *, minimum_level=0):
+    def accept_chat_charge(self, role, channel, sequence):
+        """Debit an accepted request before any local or remote fanout.
+
+        Args:
+            role: Sender with a confirmed scene and validated channel access.
+            channel: World or BigWorld channel.
+            sequence: Request sequence on the current connection.
+
+        Returns:
+            Whether the message can be published. Listener count is irrelevant.
+        """
+        policy = self.server.chat_energy
+        cost = policy.world_cost if channel == WORLD_CHAT_CHANNEL else policy.bigworld_cost
+        if not cost:
+            return True
+        previous = self.paid_chat_sequence
+        if sequence is None or previous is not None and not 0 < (sequence - previous) % (2**32) < 2**31:
+            return False
+        world = self.server.world
+        try:
+            with world.transaction(write=True) as database:
+                if policy.daily_amount and role["level"] >= policy.daily_min_level:
+                    day = global_world_time.world_day(world.clock())
+                    energy_store.grant_daily(database, role["id"], day, policy.daily_amount, limit=policy.limit)
+                if not energy_store.spend(database, role["id"], cost):
+                    return False
+        except storage_errors.Error as error:
+            record("game_chat_charge_rejected", role_id=role["id"], reason=type(error).__name__)
+            return False
+        self.paid_chat_sequence = sequence
+        return True
+
+    def prepare_public_chat(self, chat, channel, cooldown, *, minimum_level=0, sequence=None):
         """Prepare a public message from the current role in a confirmed scene.
 
         Each channel has its own cooldown so sending in BigWorld leaves ordinary
@@ -10115,6 +10155,7 @@ class GameHandler(BaseRequestHandler):
             channel: Channel to encode in the outgoing message.
             cooldown: Minimum interval in seconds for this channel and account.
             minimum_level: Lowest role level allowed to send in this channel.
+            sequence: Connection sequence used for paid message deduplication.
 
         Returns:
             The broadcast payload, or None if the request was rejected.
@@ -10130,13 +10171,18 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction() as database:
                 style, _ = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
         message = chat_delivery(content, channel, role, style=style)
-        if channel == WORLD_CHAT_CHANNEL:
-            self.world_chat_author = (role["id"], role["level"])
+        remote = None
         if channel == global_bigworld_chat.CHANNEL and self.server.chat_relay:
             if not 0 < role["id"] < 2**32:
                 return None
             remote_id = (self.server.world_id << 32) | role["id"]
-            self.server.chat_relay.send(chat_delivery(content, channel, dict(role, id=remote_id), style=style))
+            remote = chat_delivery(content, channel, dict(role, id=remote_id), style=style)
+        if not self.accept_chat_charge(role, channel, sequence):
+            return None
+        if channel == WORLD_CHAT_CHANNEL:
+            self.world_chat_author = (role["id"], role["level"])
+        if remote is not None:
+            self.server.chat_relay.send(remote)
         self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 
@@ -10183,12 +10229,13 @@ class GameHandler(BaseRequestHandler):
             expected_player=self.scene_player,
         )
 
-    def prepare_item_link_chat(self, chat, channel):
+    def prepare_item_link_chat(self, chat, channel, *, sequence=None):
         """Prepare one owned item link for Nearby, Guild or World chat.
 
         Args:
             chat: Validated text, frame style, item ID and bag GUID.
             channel: Nearby, Guild or World chat channel.
+            sequence: Connection sequence for paid World links.
 
         Returns:
             The prepared link, or None when the role or item is invalid.
@@ -10214,6 +10261,8 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction() as database:
                 style, _ = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
         if channel == WORLD_CHAT_CHANNEL:
+            if not self.accept_chat_charge(role, channel, sequence):
+                return None
             self.account.public_chat_deadlines[channel] = now + self.server.world_chat_cooldown
             self.world_chat_author = (role["id"], role["level"])
         return PreparedItemLinkChat(content, chat_actor(role), item_id, item_guid, role["id"], self, style, channel)
@@ -11914,7 +11963,7 @@ class GameHandler(BaseRequestHandler):
                 options[OPEN_KITPACK] = 1
             if self.server.world_chat_cooldown is not None:
                 options[OPEN_WORLD_CHAT] = 1
-                options[WORLD_CHAT_ENERGY_COST] = 0
+                options[WORLD_CHAT_ENERGY_COST] = self.server.chat_energy.world_cost
                 options[WORLD_CHAT_COOLDOWN] = self.server.world_chat_cooldown
             if (bigworld := self.server.bigworld_chat) is not None:
                 extension = bigworld.config_packet()
@@ -12346,6 +12395,7 @@ class GlobalGameServer(ThreadingTCPServer):
         quest=None,
         starting_stats=None,
         world_chat_cooldown=None,
+        chat_energy=None,
         homestead_map=False,
         bag=None,
         shop=None,
@@ -12428,6 +12478,7 @@ class GlobalGameServer(ThreadingTCPServer):
             quest: Mission and copy-scene configuration.
             starting_stats: Initial role attributes by profession and profile.
             world_chat_cooldown: Minimum interval between World messages.
+            chat_energy: Public channel rates, reset allowance and earning limits.
             bigworld_chat: Authored BigWorld chat levels and independent cooldown.
             homestead_map: Enable the homestead map branch on this server.
             bag: Backpack catalog and capacity.
@@ -12765,7 +12816,12 @@ class GlobalGameServer(ThreadingTCPServer):
         ingot_rate = world.settings.economy.silver_per_ingot
         self.currency_exchange = global_currency_exchange.parse_profile(currency_exchange, silver_per_ingot=ingot_rate)
         self.token_shop = parse_token_shop(token_shop, self.bag)
+        if chat_energy is None and world.settings.game.world_energy is not None:
+            chat_energy = {"world_cost": world.settings.game.world_energy}
+        self.chat_energy = ChatEnergy.model_validate({} if chat_energy is None else chat_energy)
         self.activeness = parse_activeness(activeness, self.bag)
+        if self.activeness is not None and (world_chat_cooldown is not None or bigworld_chat is not None):
+            self.activeness = replace(self.activeness, chat_energy=self.chat_energy)
         if self.daily_sign_in and self.daily_sign_in.late_sign_in and self.activeness is None:
             raise ValueError("Late Sign-in requires an authored Activeness profile")
         self.recharge_catalog = recharge_catalog

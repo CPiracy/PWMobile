@@ -5,6 +5,7 @@ from pwm.db import (
     activeness,
     auto_sell,
     books,
+    chat_energy,
     chat_frames,
     combat,
     copy_rewards,
@@ -80,6 +81,8 @@ def initialize_game(server, database):
         database: Write session owned by the caller.
     """
     _restore_roles(server, database)
+    if server.world_chat_cooldown is not None or server.bigworld_chat is not None:
+        chat_energy.ensure_schema(database)
     _initialize_progress(server, database)
     _initialize_combat(server, database)
     _initialize_backpack(server, database)

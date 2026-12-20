@@ -161,7 +161,7 @@ uv run --project prototype --locked python -B experiments/local_world.py \
   --tls-cert "$world_cert" --tls-key "$world_key" \
   --game-port 3345 --game-send-mask-file "$lab/client-receive-mask.bin" \
   --game-scene "$lab/scenes/11.json" --game-extra-scene "$lab/scenes/12.json" \
-  --game-world-chat-cooldown 0
+  --game-world-chat-cooldown 0 --game-chat-energy prototype/config/examples/free-chat.json
 ```
 
 Профили собираются из `SceneClass_JD`, `DarkShadowCopyscene_JD`, реестра проверенных входов и оригинальных файлов POLE. Обычно сервер рассчитывает высоту из сетки. Профиль Archosaur City использует координаты из живого прогона, поскольку таблица сцены указывает на другой слой. Скорость 4,0 и профиль внешности `4:0 → 2` относятся к лабораторному персонажу. Возврат в Etherblade из подготовленных экземпляров служит маршрутом стенда. [Расчёт точки](../research/map-destinations.md#расчёт-точки-из-pole), [первый игровой вход](../research/client-entry.md#постоянный-локальный-вход).
@@ -222,6 +222,11 @@ JSON для `--game-home-scene` может содержать необязате
 [Проверка TCP](../prototype/tests/game/test_authored_home.py) · [#24](https://github.com/CPiracy/PWMobile/issues/24)
 
 ### Текстовый BigWorld
+
+При проверке доставки без начисления энергии подключите
+`--game-chat-energy prototype/config/examples/free-chat.json` в обоих процессах.
+В остальных случаях применяются [тарифы чата](../research/world-chat.md#энергия-чата).
+Нулевая задержка разрешает писать без паузы и не меняет тариф.
 
 Передайте файл JSON через `--game-bigworld-chat`, чтобы включить канал 22
 на локальном сервере. Например:

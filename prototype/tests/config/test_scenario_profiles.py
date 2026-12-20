@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from skills_examples import SKILLS
 from trade_examples import TRADE
 
@@ -60,6 +61,7 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         "currency_exchange": {"rate": 25, "fee": 0, "allow_gold_ingots": True},
         "tournament_lottery": {"scene_class": 11, "radius": 4.5, "stone_id": 9},
         "bigworld_chat": {"server_level": 2, "minimum_server_level": 1, "minimum_role_level": 1, "cooldown_seconds": 5},
+        "chat_energy": {"world_cost": 0, "bigworld_cost": 0},
         "scene": {"class_id": 11, "spawn": [1, 2, 3]},
         "extra_scene": {"class_id": 12, "spawn": [1, 2, 3]},
         "home_scene": {"class_id": 13, "spawn": [1, 2, 3]},
@@ -97,7 +99,7 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         flags.extend(["--" + argument_name(key).replace("_", "-"), str(profile)])
     output = tmp_path / "all.toml"
     files = convert_legacy(output, flags, inline=Profiles.model_fields)
-    assert len(files.model.scenario.profiles.model_dump(exclude_none=True)) == 45
+    assert len(files.model.scenario.profiles.model_dump(exclude_none=True)) == 46
     options = dict(api_port=8060, game_port=0, allow_registration=False, require_game=False)
     _, original = parse_options(flags, database=None, **options)
     _, converted = parse_options([], database=":memory:", scenario=resolve_scenario(files), **options)
@@ -149,3 +151,45 @@ def test_relay_directory_remains_relative_to_original_working_directory(tmp_path
     values = resolve_scenario(ConfigFiles.load([output]))
     assert resolve_scenario(loaded) == values
     assert Path(values["game_bigworld_chat"]["relay_directory"]) == tmp_path / "peers"
+
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_chat_energy_is_optional_and_resolves_defaults(tmp_path, inline):
+    """Keep default startup independent of the profile and match JSON with TOML."""
+    scene = tmp_path / "scene.json"
+    scene.write_text('{"class_id": 11, "spawn": [1, 2, 3]}', encoding="utf-8")
+    mask = tmp_path / "mask.bin"
+    mask.write_bytes(b"synthetic")
+    profile = tmp_path / "energy.json"
+    profile.write_text('{"world_cost": 0, "bigworld_cost": 0, "limit": 600}', encoding="utf-8")
+    flags = ["--state", "test.db", "--game-scene", str(scene), "--game-send-mask-file", str(mask), "--game-port", "0"]
+    settings = dict(api_port=8060, game_port=0, allow_registration=False, require_game=False)
+    _, args = parse_options(flags, database=None, **settings)
+    assert "chat_energy" not in game_options(args)[1]
+
+    flags += ["--game-chat-energy", str(profile)]
+    expected = {
+        "world_cost": 0,
+        "bigworld_cost": 0,
+        "daily_amount": 100,
+        "daily_min_level": 15,
+        "limit": 600,
+        "per_activity_point": 1,
+    }
+    _, args = parse_options(flags, database=None, **settings)
+    assert game_options(args)[1]["chat_energy"] == expected
+    files = convert_legacy(tmp_path / "world.toml", flags, inline=["chat_energy"] if inline else [])
+    _, args = parse_options([], database="test.db", scenario=resolve_scenario(files), **settings)
+    assert game_options(args)[1]["chat_energy"] == expected
+
+    override = tmp_path / "override.json"
+    override.write_text('{"bigworld_cost": 3}', encoding="utf-8")
+    _, args = parse_options(
+        ["--game-chat-energy", str(override)], database="test.db", scenario=resolve_scenario(files), **settings
+    )
+    assert game_options(args)[1]["chat_energy"] == expected | {"world_cost": 10, "bigworld_cost": 3, "limit": 5000}
+
+    profile.write_text('{"world_cost": -1}', encoding="utf-8")
+    _, args = parse_options(flags, database=None, **settings)
+    with pytest.raises(ValueError):
+        game_options(args)

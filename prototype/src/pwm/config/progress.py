@@ -138,3 +138,14 @@ class BigWorldChat(Model):
     cooldown_seconds: Count
     worlds: list[ChatWorld] | None = None
     relay_directory: Name | NullMarker | None = None
+
+
+class ChatEnergy(Model):
+    """Role chat costs and energy replenishment rules."""
+
+    world_cost: Count = 10
+    bigworld_cost: Count = 20
+    daily_amount: Count = 100
+    daily_min_level: Count = 15
+    limit: Id = 5000
+    per_activity_point: Count = 1

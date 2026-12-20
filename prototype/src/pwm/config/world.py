@@ -6,6 +6,7 @@ import ssl
 from pathlib import Path
 
 from pwm.api.local_world import read_account_file
+from pwm.config.progress import ChatEnergy
 from pwm.protocol.global_wire import load_send_mask
 from pwm.protocol.registry import load_registry
 
@@ -184,9 +185,10 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument(
         "--game-world-chat-cooldown",
         type=int,
-        help="enable free local World chat with an interval in seconds (0 for no interval)",
+        help="enable local World chat with an interval in seconds (0 for no interval)",
     )
     parser.add_argument("--game-bigworld-chat", type=Path, help="JSON profile for local BigWorld text chat")
+    parser.add_argument("--game-chat-energy", type=Path, help="JSON profile for World and BigWorld energy rules")
     parser.add_argument(
         "--game-voice-input",
         action="store_true",
@@ -530,6 +532,7 @@ def game_options(args):
     charms = load_object(args.game_fate_charms, "--game-fate-charms", encoding="utf-8-sig")
     cards = load_object(args.game_card_formations, "--game-card-formations", encoding="utf-8-sig")
     bigworld_chat = load_object(args.game_bigworld_chat, "--game-bigworld-chat", encoding="utf-8-sig")
+    chat_energy = load_object(args.game_chat_energy, "--game-chat-energy", encoding="utf-8-sig")
     return scene, dict(
         world_id=args.game_world_id,
         send_mask=load_send_mask(args.game_send_mask_file),
@@ -541,6 +544,7 @@ def game_options(args):
         world_chat_cooldown=args.game_world_chat_cooldown,
         bag=bag,
         **({"bigworld_chat": bigworld_chat} if bigworld_chat is not None else {}),
+        **({"chat_energy": ChatEnergy.model_validate(chat_energy).model_dump()} if chat_energy is not None else {}),
         **({"title_luck_bonuses": title_luck_bonuses} if title_luck_bonuses is not None else {}),
         **({"practice": practice} if practice is not None else {}),
         **({"cultivation": cultivation} if cultivation is not None else {}),

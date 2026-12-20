@@ -17,19 +17,21 @@ from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_starplate import week_started_at
 
 
-@pytest.mark.parametrize("channel", ["private_energy", "world_energy"])
-def test_paid_channel_without_balance(tmp_path, channel):
-    """Reject unsupported charges before any database or listener opens.
-
-    Args:
-        tmp_path: Temporary settings directory.
-        channel: Channel cost to configure.
-    """
+@pytest.mark.parametrize("channel,allowed", [("private_energy", False), ("world_energy", True)])
+def test_paid_channel_support(tmp_path, monkeypatch, channel, allowed):
+    """Allow a configured World price while private chat remains unpriced."""
     path = tmp_path / "chat.toml"
     path.write_text(f"[game]\n{channel}=1")
-    result = CliRunner().invoke(cli.app, ["--config", str(path)])
-    assert result.exit_code == 2
-    assert channel in result.output
+    calls = []
+    monkeypatch.setattr(cli, "start_world", lambda args, **opts: calls.append(opts["settings"].game))
+    result = CliRunner().invoke(cli.app, ["--config", str(path), "--database", str(tmp_path / "unused.db")])
+    if allowed:
+        assert result.exit_code == 0
+        assert calls[0].world_energy == 1
+    else:
+        assert result.exit_code == 2
+        assert channel in result.output
+        assert not calls
 
 
 def test_per_world_weekdays():
@@ -85,3 +87,22 @@ def test_independent_world_clocks(tmp_path):
             client.send(10276, integer(1, 1))
             harness.take(client, 11606)
             assert dict(harness.take(client, 11823, repeated=True))[15] == expected_day
+
+
+@pytest.mark.parametrize(
+    "legacy,profile,expected", [(None, None, 10), (0, None, 0), (5, None, 5), (5, {"world_cost": 3}, 3)]
+)
+def test_world_energy_precedence(tmp_path, legacy, profile, expected):
+    """Resolve the public rate on the actual constructor without test defaults."""
+    with fixture.LocalWorldServer(tmp_path / "chat.db", port=0, accounts=fixture.ACCOUNTS) as web:
+        web.settings.game.world_energy = legacy
+        with GlobalGameServer(
+            web,
+            0,
+            fixture.Scene(11, fixture.SPAWN),
+            send_mask=fixture.SERVER_MASK,
+            world_chat_cooldown=0,
+            chat_energy=profile,
+        ) as game:
+            assert game.chat_energy.world_cost == expected
+            assert game.chat_energy.bigworld_cost == 20

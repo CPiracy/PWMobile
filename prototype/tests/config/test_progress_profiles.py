@@ -23,6 +23,12 @@ from pwm.config.scenario import Profiles, resolve_scenario
         ("currency_exchange", {"rate": 25, "fee": 0, "allow_gold_ingots": 1}),
         ("tournament_lottery", {"scene_class": 1, "radius": -1, "stone_id": 41}),
         ("bigworld_chat", {"server_level": 1}),
+        ("chat_energy", {"world_cost": -1}),
+        ("chat_energy", {"bigworld_cost": True}),
+        ("chat_energy", {"daily_amount": 2**31}),
+        ("chat_energy", {"daily_min_level": "15"}),
+        ("chat_energy", {"limit": 0}),
+        ("chat_energy", {"per_activity_point": -1}),
     ],
 )
 def test_invalid_profiles(key, invalid):
@@ -100,3 +106,22 @@ required_mission = {json_null = true}
     options = resolve_scenario(ConfigFiles.load([source]))
     assert options["game_level_gate"]["required_mission"] is None
     assert options["game_progression"] == {"1": {"exp_required": 30, "stat_increases": {"max_hp": 5}}}
+
+
+def test_chat_energy_profile_defaults(tmp_path):
+    """Keep the six default economy values explicit for an empty profile."""
+    from pwm.config.progress import ChatEnergy
+
+    expected = {
+        "world_cost": 10,
+        "bigworld_cost": 20,
+        "daily_amount": 100,
+        "daily_min_level": 15,
+        "limit": 5000,
+        "per_activity_point": 1,
+    }
+    assert ChatEnergy().model_dump() == expected
+    assert Profiles.model_validate({"chat_energy": {}}).chat_energy.model_dump() == expected
+    profile = tmp_path / "energy.toml"
+    profile.write_text("[scenario.profiles.chat_energy]\n", encoding="utf-8")
+    assert resolve_scenario(ConfigFiles.load([profile]))["game_chat_energy"] == expected

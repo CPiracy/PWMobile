@@ -104,6 +104,7 @@ class GlobalGameTest(LoopbackCase):
         quest=None,
         starting_stats=None,
         world_chat_cooldown=None,
+        chat_energy=None,
         bag=None,
         shop=None,
         level_gate=None,
@@ -131,6 +132,11 @@ class GlobalGameTest(LoopbackCase):
                 quest=quest,
                 starting_stats=starting_stats,
                 world_chat_cooldown=world_chat_cooldown,
+                **(
+                    {"chat_energy": chat_energy if chat_energy is not None else {"world_cost": 0, "bigworld_cost": 0}}
+                    if world_chat_cooldown is not None or chat_energy is not None
+                    else {}
+                ),
                 bag=bag,
                 **({"shop": shop} if shop is not None else {}),
                 **({"level_gate": level_gate} if level_gate is not None else {}),
@@ -39652,6 +39658,7 @@ intro_cutscene = 8123
         handler = object.__new__(GameHandler)
         handler.account = Mock(id="local", public_chat_deadlines={})
         handler.server = Mock(world_id=2**31 - 1, chat_frame=None)
+        handler.server.chat_energy.bigworld_cost = 0
         handler.scene_acknowledged = True
         for role_id in (2**32, 2**32 - 1):
             handler.role_id = role_id
@@ -39671,6 +39678,101 @@ intro_cutscene = 8123
                 self.assertEqual(dict(scalar_fields(dict(scalar_fields(packet))[5]))[1], role_id)
                 (remote,) = handler.server.chat_relay.send.call_args.args
                 self.assertEqual(dict(scalar_fields(dict(scalar_fields(remote))[5]))[1], 2**63 - 1)
+
+    def test_paid_chat_debits_at_acceptance_in_an_empty_world(self):
+        """Charge once for accepted messages and leave rejected attempts free."""
+        profile = dict(server_level=15, minimum_server_level=15, minimum_role_level=1, cooldown_seconds=0)
+        factory = partial(GlobalGameServer, bigworld_chat=profile)
+        with self.serve(world_chat_cooldown=0, game_factory=factory, chat_energy={"daily_min_level": 1}) as (web, game):
+            web.clock = lambda: 5 * 3600
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SoloWriter")
+                self.assertEqual(self.take(client, 12035)[592], 10)
+                self.read_scene(client, role, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.flush_commands(client)
+                public = text(1, "World") + integer(2, 1)
+                cross = text(1, "BigWorld") + integer(2, 22)
+                client.send(10879, text(1, " ") + integer(2, 22))
+                self.flush_commands(client)
+                client.send(10879, public)
+                self.assertEqual(self.take(client, 12560)[1], b"World")
+                client.sequence -= 1
+                client.send(10879, public)
+                self.flush_commands(client)
+                for _ in range(4):
+                    client.send(10879, cross)
+                    self.assertEqual(self.take(client, 12560)[1], b"BigWorld")
+                client.send(10879, cross)
+                self.flush_commands(client)
+                client.send(10879, public)
+                self.assertEqual(self.take(client, 12560)[1], b"World")
+                client.send(10879, public)
+                self.flush_commands(client)
+                web.clock = lambda: 29 * 3600
+                client.send(10879, cross)
+                self.assertEqual(self.take(client, 12560)[1], b"BigWorld")
+                from pwm.db import chat_energy
+
+                with web.transaction() as database:
+                    self.assertEqual(chat_energy.balance(database, role), 80)
+
+    def test_activity_energy_rolls_back_and_cooldown_does_not_spend(self):
+        """Use only committed activity for a low-level writer below the daily threshold."""
+        from pwm.db import chat_energy
+
+        activity = {
+            "day_start_hour_utc": 16,
+            "minimum_level": 1,
+            "defeat": {"npc_data_id": 1007, "activity_id": 20, "points": 20, "limit": 1},
+            "reward": {"award_index": 0, "required_points": 20, "item_id": 802, "quantity": 1},
+        }
+        bag = {"slots": 2, "items": {"802": {"max_stack": 10, "bound": True}}}
+        rates = {"world_cost": 7, "per_activity_point": 2, "limit": 30}
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(10001, 1007, (0, 0, 1), 28, 3),))
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": 42100, "min_level": 1, "damage": 5, "radius": 4, "cooldown_ms": 1}
+            ],
+            "targets": [{"scene_class": 11, "server_id": 10001, "hp": 5}],
+        }
+        with self.serve(
+            scene,
+            combat=combat,
+            world_chat_cooldown=60,
+            chat_energy=rates,
+            bag=bag,
+            activeness=activity,
+            starting_stats=LAB_STARTING_STATS,
+        ) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ActiveWriter")
+                self.assertEqual(self.take(client, 12035)[592], 7)
+                self.read_scene(client, role, include_config=False)
+                client.send(10276, integer(1, 1))
+                client.send(1)
+                while client.receive()[0] != 2:
+                    pass
+                payload = text(1, "Local") + integer(2, 1)
+                client.send(10879, payload)
+                self.flush_commands(client)
+                writer = game.role("local", role)
+                with self.assertRaisesRegex(RuntimeError, "rollback"), web.transaction(write=True) as db:
+                    game.activeness.award_defeat(db, writer, 1, 1007)
+                    self.assertEqual(chat_energy.balance(db, role), 30)
+                    raise RuntimeError("rollback")
+                with web.transaction(write=True) as db:
+                    self.assertEqual(chat_energy.balance(db, role), 0)
+                    game.activeness.award_defeat(db, writer, 1, 1007)
+                client.send(10879, payload)
+                self.assertEqual(self.take(client, 12560)[1], b"Local")
+                client.send(10879, payload)
+                self.flush_commands(client)
+                with web.transaction() as db:
+                    self.assertEqual(chat_energy.balance(db, role), 23)
 
     def test_authored_bigworld_chat_checks_levels_and_keeps_its_own_cooldown(self):
         """Deliver channel 22 between ready roles and keep its interval separate from World."""
@@ -39796,11 +39898,16 @@ intro_cutscene = 8123
             "worlds": [{"id": 1, "name": "Lake"}, {"id": 2, "name": "Hill"}],
         }
 
+        from pwm.db import chat_energy
+
         def join_world(stack, world_id, role=None):
             """Enter a new or existing role in its own persistent world."""
             self.database = self.directory / f"reconnect-{world_id}.sqlite3"
             factory = partial(GlobalGameServer, world_id=world_id, scene_players=True, bigworld_chat=profile)
-            web, game = stack.enter_context(self.serve(world_chat_cooldown=0, game_factory=factory))
+            web, game = stack.enter_context(
+                self.serve(world_chat_cooldown=0, game_factory=factory, chat_energy={"daily_min_level": 1})
+            )
+            web.clock = lambda: 5 * 3600
             _, ticket = self.ticket(web, TEST_KEY)
             client = stack.enter_context(self.connect(game, ticket))
             self.take(client, 10003)
@@ -39814,12 +39921,12 @@ intro_cutscene = 8123
             self.read_scene(client, role, include_config=False)
             client.send(10276, integer(1, 1))
             self.take(client, 12432)
-            return role, client
+            return web, role, client
 
         with ExitStack() as live_world:
-            _, first = join_world(live_world, 1)
+            origin, writer, first = join_world(live_world, 1)
             with ExitStack() as peer_world:
-                reader, second = join_world(peer_world, 2)
+                _, reader, second = join_world(peer_world, 2)
                 first.send(10879, text(1, "Before") + integer(2, 22))
                 for client in (first, second):
                     self.assertEqual(self.take(client, 12560)[1], b"Before")
@@ -39831,8 +39938,10 @@ intro_cutscene = 8123
             self.assertEqual(self.take(first, 12560)[1], b"LocalWhileOffline")
             self.flush_commands(first)
 
+            with origin.transaction() as database:
+                self.assertEqual(chat_energy.balance(database, writer), 50)
             with ExitStack() as restored_world:
-                _, second = join_world(restored_world, 2, reader)
+                peer, _, second = join_world(restored_world, 2, reader)
                 first.send(10879, text(1, "LakeOnly") + integer(2, 1))
                 second.send(10879, text(1, "HillOnly") + integer(2, 1))
                 for client, expected in ((first, b"LakeOnly"), (second, b"HillOnly")):
@@ -39845,6 +39954,10 @@ intro_cutscene = 8123
                         message = self.take(client, 12560)
                         self.assertEqual((message[1], message[2]), (content.encode(), 22))
                         self.flush_commands(client)
+                with origin.transaction() as database:
+                    self.assertEqual(chat_energy.balance(database, writer), 20)
+                with peer.transaction() as database:
+                    self.assertEqual(chat_energy.balance(database, reader), 70)
         self.assertFalse(list(self.directory.glob("*.sock")))
 
     @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")

@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 
+from pwm.config.progress import ChatEnergy
 from pwm.db import activeness as store
+from pwm.db import chat_energy
 from pwm.db.activeness import ACTIVENESS_SCHEMA as ACTIVENESS_SCHEMA
 from pwm.db.activeness import ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA as ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
@@ -40,6 +42,7 @@ class Activeness:
     rule: ActivityRule
     reward: Milestone
     additional_rewards: tuple[Milestone, ...]
+    chat_energy: ChatEnergy | None = None
 
     def day(self, now):
         return world_day(now, hour_utc=self.day_start_hour_utc)
@@ -108,6 +111,9 @@ class Activeness:
         if defeats >= self.rule.limit:
             return None
         store.increment(database, role_id, day)
+        if self.chat_energy is not None and self.chat_energy.per_activity_point:
+            amount = self.rule.points * self.chat_energy.per_activity_point
+            chat_energy.credit(database, role_id, min(amount, self.chat_energy.limit), limit=self.chat_energy.limit)
         return self.packet(defeats + 1, flags)
 
     def claim_by_id(self, claim_id):

@@ -49,9 +49,10 @@ def serve(
     for path, source in files.owners.items():
         if path[0] == "quests":
             raise typer.BadParameter(f"{source.name}: {'.'.join(path)} is editor-only.", param_hint="--config")
-    for channel in ("world_energy", "private_energy"):
-        if getattr(files.model.game, channel):
-            raise typer.BadParameter(f"game.{channel} must be 0 until chat energy is available.", param_hint="--config")
+    if files.model.game.private_energy:
+        raise typer.BadParameter(
+            "game.private_energy must be 0 until private chat supports payment.", param_hint="--config"
+        )
     server = files.model.server
     if database is None and server.database:
         database = files.owners["server", "database"].parent / server.database

@@ -12,6 +12,7 @@ from pwm.config.practice import AirBus, Letter, Practice
 from pwm.config.profile_fields import Amount, Id, IdKey, IndexKey, NullMarker, Point, VoucherCode
 from pwm.config.progress import (
     BigWorldChat,
+    ChatEnergy,
     Cultivation,
     CurrencyExchange,
     LevelGate,
@@ -196,6 +197,7 @@ class Profiles(Model):
     market: trade.Market | Name | None = None
     auction: trade.Auction | Name | None = None
     bigworld_chat: BigWorldChat | Name | None = None
+    chat_energy: ChatEnergy | Name | None = None
     talismans: dict[IndexKey, skills.Talisman] | Name | None = None
     artifacts: skills.Artifacts | Name | None = None
 

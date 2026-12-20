@@ -10,8 +10,10 @@ import test_global_practice as practice
 from protocol.examples import example_body
 from protocol.fixture_fields import integer, scalar_fields
 
-from pwm.game import global_battle_standings, local_guild, local_party
+from pwm.game import global_battle_standings, local_auction_bid, local_guild, local_party
 from pwm.game.global_game import GlobalGameServer, PracticeAdmission, Scene, SceneNpc
+from pwm.game.global_inventory import MAX_BAG_GUID, load_bag
+from pwm.game.global_shop import wallet_balance
 from pwm.game.local_round import configure_seasons
 
 
@@ -78,7 +80,7 @@ class GuildSignupTest(unittest.TestCase):
         self.check_league_route(full_rosters=False)
 
     def test_two_confirmed_rosters_enter_and_receive_all_member_rows(self):
-        """Route both complete 18-player sides and let the last recruit score."""
+        """Route both complete sides, award the event lot and settle it across logins."""
         self.check_league_route(full_rosters=True)
 
     def check_league_route(self, *, full_rosters):
@@ -127,29 +129,33 @@ class GuildSignupTest(unittest.TestCase):
             },
         )
         peers = {}
-        factory = partial(GlobalGameServer, scene_players=True, **settings)
-        with (
-            self.serve(
-                city,
-                accounts=accounts,
-                game_factory=factory,
-                extra_scenes=(lounge, arena),
-                combat=combat,
-                bag=bag,
-                starting_stats=fixture.LAB_STARTING_STATS,
-            ) as (web, game),
-            ExitStack() as stack,
-        ):
+        serve = partial(
+            self.serve,
+            city,
+            accounts=accounts,
+            game_factory=partial(GlobalGameServer, scene_players=True, **settings),
+            extra_scenes=(lounge, arena),
+            combat=combat,
+            bag=bag,
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
+        with serve() as (web, game), ExitStack() as stack:
             game.daemon_threads = False
             web.clock = lambda: 1000
             for index, key in enumerate(accounts.values()):
-                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                token, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
                 self.take(client, 10003)
                 role = self.create(client, "Route" + chr(65 + index // 18) + chr(65 + index % 18))
                 self.read_scene(client, role, class_id=6, config={587: 0, 484: 1} if full_rosters else None)
                 client.send(10276, integer(1, 1))
                 self.replies(client)
                 peers[role] = client
+                if full_rosters and role in (1, 19, 36):
+                    status, state = fixture.request(
+                        web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+                    )
+                    self.assertEqual(status, 200, state)
             for leader, name in ((1, "Cedar"), (19, "Birch")):
                 members = range(leader, leader + 18)
                 with closing(web.connect()) as db, db:
@@ -278,30 +284,176 @@ class GuildSignupTest(unittest.TestCase):
                     )
                     self.assertEqual([row[0] for row in members], rosters[1])
                     self.assertFalse(db.execute("SELECT 1 FROM global_bag WHERE item_id = 71001").fetchone())
-                return
-            peers[1].send(13032, fixture.position((0.5, 0, 0)))
-            self.replies(peers[1])
-            peers[1].send(12890, attack)
-            self.assertTrue({10672, 13057, 10943}.isdisjoint(dict(self.replies(peers[1]))))
-            web.clock = lambda: 1010
-            peers[19].send(12890, attack)
-            self.assertTrue({10672, 13057, 10943}.isdisjoint(dict(self.replies(peers[19]))))
-            peers[1].send(12890, attack)
-            for role in (1, 19):
-                frames = self.replies(peers[role])
-                board = [(code, body) for code, body in frames if code in (12487, 10943)]
-                self.assertEqual(
-                    board,
-                    [
-                        (12487, example_body(12487, "cedar")),
-                        (12487, example_body(12487, "birch")),
-                        (10943, example_body(10943, "cedar_wins")),
-                    ],
-                )
-                score = dict(scalar_fields(dict(frames)[13057]))
-                self.assertEqual((score[2], score[4]), (1, 0) if role == 1 else (0, 1))
-            for role in (2, 20):
-                self.assertTrue({11155, 13057, 12487, 10943}.isdisjoint(dict(self.replies(peers[role]))))
+                lot_id = lot["lot_id"]
+                settled = self.settle_league_reward(web, peers, lot_id)
+            else:
+                peers[1].send(13032, fixture.position((0.5, 0, 0)))
+                self.replies(peers[1])
+                peers[1].send(12890, attack)
+                self.assertTrue({10672, 13057, 10943}.isdisjoint(dict(self.replies(peers[1]))))
+                web.clock = lambda: 1010
+                peers[19].send(12890, attack)
+                self.assertTrue({10672, 13057, 10943}.isdisjoint(dict(self.replies(peers[19]))))
+                peers[1].send(12890, attack)
+                for role in (1, 19):
+                    frames = self.replies(peers[role])
+                    board = [(code, body) for code, body in frames if code in (12487, 10943)]
+                    self.assertEqual(
+                        board,
+                        [
+                            (12487, example_body(12487, "cedar")),
+                            (12487, example_body(12487, "birch")),
+                            (10943, example_body(10943, "cedar_wins")),
+                        ],
+                    )
+                    score = dict(scalar_fields(dict(frames)[13057]))
+                    self.assertEqual((score[2], score[4]), (1, 0) if role == 1 else (0, 1))
+                for role in (2, 20):
+                    self.assertTrue({11155, 13057, 12487, 10943}.isdisjoint(dict(self.replies(peers[role]))))
+        if full_rosters:
+            with serve() as (web, game), ExitStack() as stack:
+                web.clock = lambda: 1311
+                for role in (1, 20, 36):
+                    token, ticket = self.ticket(web, accounts[f"player{role - 1}"])
+                    client = stack.enter_context(self.connect(game, ticket))
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.take(client, 12035)
+                    self.assertEqual(self.take(client, 10954)[5], role)
+                    self.take(client, 12507)
+                    client.send(10276, integer(1, 1))
+                    self.replies(client)
+                    status, state = fixture.request(
+                        web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"}
+                    )
+                    self.assertEqual(status, 200, state)
+                    for action, expected in (
+                        ("balance", {"available": settled[role][0]}),
+                        ("history", {"sales": settled[role][1]}),
+                    ):
+                        self.assertEqual(
+                            fixture.request(
+                                web.server_port,
+                                "POST",
+                                f"/characters/{role}/auction/test-bids",
+                                token,
+                                {"action": action},
+                            ),
+                            (200, expected),
+                        )
+                    if role == 36:
+                        client.send(11955, integer(1, 0) + integer(2, MAX_BAG_GUID + lot_id))
+                        row = dict(scalar_fields(self.take(client, 10771)[2]))
+                        self.assertEqual((row[1], row[2], row[5]), (MAX_BAG_GUID + lot_id, 2, 0))
+                self.assertEqual(self.league_reward_state(web, lot_id), settled)
+
+    def settle_league_reward(self, web, peers, lot_id):
+        """Bid for the event reward and settle among its original winners.
+
+        Args:
+            web: Active loopback world server.
+            peers: Connected match participants keyed by role ID.
+            lot_id: Saved event reward's bid lot ID.
+
+        Returns:
+            Persisted balances and receipts after settlement.
+        """
+        guid = MAX_BAG_GUID + lot_id
+        bidder = peers[36]
+        bidder.send(11928, integer(1, 0))
+        listing = self.take(bidder, 12862)
+        row = dict(scalar_fields(listing[2]))
+        self.assertEqual((row[1], row[2], row[5]), (guid, 1, 300))
+        peers[1].send(11928, integer(1, 0))
+        self.assertEqual(self.take(peers[1], 12862), {1: 0})
+
+        bid = integer(1, 0) + integer(2, guid) + integer(3, 91) + integer(4, 0) + integer(5, 71001)
+        web.clock = lambda: 1069
+        initial = self.league_reward_state(web, lot_id, settled=False)
+        bidder.send(12500, bid)
+        self.assertNotIn(10771, dict(self.replies(bidder)))
+        web.clock = lambda: 1070
+        peers[1].send(12500, bid)
+        self.assertNotIn(10771, dict(self.replies(peers[1])))
+        self.assertEqual(self.league_reward_state(web, lot_id, settled=False), initial)
+        bidder.send(12500, bid)
+        row = dict(scalar_fields(self.take(bidder, 10771)[2]))
+        self.assertEqual((row[1], row[9], row[11]), (guid, 91, 36))
+        with closing(web.connect()) as database, database:
+            self.assertEqual(wallet_balance(database, 36, local_auction_bid.BID_CREDIT_CURRENCY, 100), 9)
+            local_guild.leave(database, local_guild.membership(database, 20), 20)
+
+        web.clock = lambda: 1310
+        refresh = integer(1, 0) + integer(2, guid)
+        peers[19].send(11955, refresh)
+        row = dict(scalar_fields(self.take(peers[19], 10771)[2]))
+        self.assertEqual((row[1], row[2], row[5]), (guid, 2, 0))
+        award = dict(scalar_fields(self.take(bidder, 10408)[3]))
+        self.assertEqual((award[1], award[4]), (71001, 1))
+        settled = self.league_reward_state(web, lot_id)
+        peers[19].send(11955, refresh)
+        self.assertEqual(dict(scalar_fields(self.take(peers[19], 10771)[2])), row)
+        self.assertEqual(self.league_reward_state(web, lot_id), settled)
+        return settled
+
+    def league_reward_state(self, web, lot_id, *, settled=True):
+        """Check persisted delivery, fee, roster and each participant's balance.
+
+        Args:
+            web: Loopback world server backed by the match database.
+            lot_id: Saved league reward lot.
+            settled: Whether the winning bid has already been paid out.
+
+        Returns:
+            Actual balances and histories keyed by role.
+        """
+        state = {}
+        payouts = []
+        with closing(web.connect()) as database:
+            lot = local_auction_bid.read_bid_lot(database, lot_id)
+            self.assertEqual(
+                lot["delivery"],
+                {
+                    "item_id": 71001,
+                    "recipient_id": 36 if settled else None,
+                    "price": 91 if settled else None,
+                },
+            )
+            self.assertEqual(lot["closed_at"], 1310 if settled else None)
+            if not settled:
+                self.assertIsNone(lot["bidder_id"])
+            for role in range(1, 37):
+                balance = wallet_balance(database, role, local_auction_bid.BID_CREDIT_CURRENCY, 100)
+                history = local_auction_bid.sale_history(database, role)
+                items = [(item.item_id, item.quantity) for item in load_bag(database, role).values()]
+                self.assertEqual(items, [(71001, 1)] if settled and role == 36 else [])
+                if settled and role >= 19:
+                    (receipt,) = history
+                    payout = receipt["payout"]
+                    self.assertIn(payout, (4, 5))
+                    self.assertEqual(
+                        receipt,
+                        {
+                            "lot_id": lot_id,
+                            "item_id": 71001,
+                            "guild_id": 2,
+                            "price": 91,
+                            "closed_at": 1310,
+                            "side": "buyer" if role == 36 else "participant",
+                            "payout": payout,
+                            "fee": 9,
+                            "currency": local_auction_bid.BID_CREDIT_CURRENCY,
+                        },
+                    )
+                    self.assertEqual(balance, 100 + payout - (91 if role == 36 else 0))
+                    payouts.append(payout)
+                else:
+                    self.assertEqual((balance, history), (100, []))
+                state[role] = balance, history
+        if settled:
+            self.assertEqual(sum(payouts), 82)
+        return state
 
     def test_league_checks_every_member_and_collects_only_live_replies(self):
         """Check size, eligibility, refusal, expiry and unanimous response over TCP."""

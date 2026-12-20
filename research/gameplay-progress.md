@@ -28,7 +28,7 @@
 | 🟡 | [#292](https://github.com/CPiracy/PWMobile/issues/292) | Готовность игрового профиля | 🟢 🟡 🟢 | [Сводка приёмки](https://github.com/CPiracy/PWMobile/issues/292#issuecomment-7876689959). [Два запуска и источники флагов](self-hosted-acceptance.md#доступность-функций-при-входе-20-декабря). Проверить пустую коллекцию Skins в APK. [Нагрузка и восстановление](self-hosted-acceptance.md#одновременный-вход-и-восстановление) [Строгий запуск](self-hosted-acceptance.md#проверка-перед-запуском) [Два участка движения](self-hosted-acceptance.md#два-цикла-движения) [Часовой прогон](self-hosted-acceptance.md#часовой-прогон-на-rtx) |
 | 🔵 | [#293](https://github.com/CPiracy/PWMobile/issues/293) | Avatar в Friend | 🔵 🔵 | Установить назначение и условия доступности кнопки. |
 | 🔴 | [#294](https://github.com/CPiracy/PWMobile/issues/294) | Список и страницы Firm | 🔵 🔴 🔴 | [Диагностика](self-hosted-acceptance.md#различение-торговых-экранов). Установить запрос списка отдельно от покупки и продажи. |
-| 🔵 | [#295](https://github.com/CPiracy/PWMobile/issues/295) | Daily Packs и строка валют | 🔵 🔵 | [Наблюдения](https://github.com/CPiracy/PWMobile/issues/292#issuecomment-7876689959). Разделить данные карточек и вёрстку. [Геометрия строки](https://github.com/CPiracy/PWMobile/issues/295#issuecomment-7879280417) |
+| 🔵 | [#295](https://github.com/CPiracy/PWMobile/issues/295) | Daily Packs и строка валют | 🔵 🔵 | [Наблюдения](https://github.com/CPiracy/PWMobile/issues/292#issuecomment-7876689959). Разделить данные карточек и вёрстку. [Геометрия строки](https://github.com/CPiracy/PWMobile/issues/295#issuecomment-7879280417) [Координаты кнопок](ui-acceptance.md#строка-валют-в-daily-packs) |
 
 ### v0.1
 

@@ -331,16 +331,29 @@ class FateQuestRewardTest(unittest.TestCase):
 
     def test_turning_in_gate_mission_reactivates_saved_active_charm(self):
         """Restore a gated item's bonus on the next Stats query and after restart."""
+        self.check_gate_mission_reactivation(native=False)
+
+    def test_turning_in_gate_mission_refreshes_native_charm_position(self):
+        """Publish the restored item position at turn-in without requiring relogin."""
+        self.check_gate_mission_reactivation(native=True)
+
+    def check_gate_mission_reactivation(self, *, native):
+        """Restore a saved selection when the role earns the missing requirement.
+
+        Args:
+            native: Whether to verify the native item position on the live connection.
+        """
         charm, dust, mission = 71011, 71012, 7113
         unrestricted = {
             "slots": {"1": [charm], "2": [charm]},
             "strength": 3,
+            "native_wire": native,
             "resonance_strength": 5,
             "upgrade": {"item_id": dust, "quantity": 1, "strength": 7},
         }
         gated = unrestricted | {"slot_missions": {"2": mission}}
         bag = {
-            "slots": 2,
+            "slots": 3,
             "items": {str(charm): {"max_stack": 1, "bound": True}, str(dust): {"max_stack": 1, "bound": True}},
         }
         quest = {
@@ -348,6 +361,7 @@ class FateQuestRewardTest(unittest.TestCase):
             "scene_class": 11,
             "npc": {"data_id": 7114, "position": list(fixture.SPAWN), "radius": 1},
             "action": {"complete_on_accept": True},
+            "items": [{"item_id": dust, "quantity": 1}],
         }
         serve = partial(self.serve, quest=quest, bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
 
@@ -356,18 +370,34 @@ class FateQuestRewardTest(unittest.TestCase):
             view = dict(scalar_fields(self.take(client, 10333)[1]))
             self.assertEqual(view[13], expected_strength)
 
-        with serve(game_factory=partial(GlobalGameServer, fate_presets=True, fate_charms=unrestricted)) as (web, game):
+        def updated_items(packets):
+            """Read item records in the exact order published by the server."""
+            return [dict(scalar_fields(dict(scalar_fields(body))[3])) for command, body in packets if command == 10408]
+
+        def positions(packets):
+            """Read the three Fate positions of the saved charm's GUID."""
+            return [tuple(item[k] for k in (6, 7, 8)) for item in updated_items(packets) if item[2] == guid]
+
+        options = {"fate_presets": True}
+        config = {587: 0, 2135: 1}
+        if native:
+            options["fate_min_level"] = 239
+            config[2136] = 1
+        with serve(game_factory=partial(GlobalGameServer, fate_charms=unrestricted, **options)) as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "SavedGateCharm")
-                self.read_scene(client, role, config={587: 0, 2135: 1})
+                self.read_scene(client, role, config=config)
                 client.send(10276, integer(1, 1))
                 self.replies(client)
-                self.assertTrue(game.grant_item("local", role, charm, 1))
+                if native:
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET level = 239 WHERE character_id = ?", (role,))
+                self.assertTrue(game.grant_item("local", role, charm, 2))
                 with closing(web.connect()) as database:
                     (guid,) = database.execute(
-                        "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = ?",
+                        "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = ? ORDER BY slot",
                         (role, charm),
                     ).fetchone()
                 path = f"/characters/{role}/fate-charms"
@@ -388,7 +418,7 @@ class FateQuestRewardTest(unittest.TestCase):
                 )
                 self.assertEqual(request(web.server_port, "GET", path, token)[1]["strength_bonus"], 3)
 
-        factory = partial(GlobalGameServer, fate_presets=True, fate_charms=gated)
+        factory = partial(GlobalGameServer, fate_charms=gated, **options)
         for restored in (False, True):
             with serve(game_factory=factory) as (web, game):
                 token, ticket = self.ticket(web, TEST_KEY)
@@ -396,9 +426,11 @@ class FateQuestRewardTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                    self.read_scene(client, role, config={587: 0, 2135: 1})
+                    self.read_scene(client, role, level=239 if native else 1, config=config)
                     client.send(10276, integer(1, 1))
-                    self.replies(client)
+                    frames = self.replies(client)
+                    if native:
+                        self.assertEqual(positions(frames), [(3 if restored else 0, 0, 0)])
                     if not restored:
                         self.assertEqual(
                             request(web.server_port, "GET", path, token)[1],
@@ -410,11 +442,15 @@ class FateQuestRewardTest(unittest.TestCase):
                             },
                         )
                         verify_view(client, 7)
+                        client.send(12895, integer(1, mission))
+                        refused = self.replies(client)
+                        self.assertEqual(dict(scalar_fields(dict(refused)[12550])), {1: mission, 2: 0})
+                        self.assertEqual(updated_items(refused), [])
                         client.send(11257, integer(1, mission))
                         self.assertIn(10482, dict(self.replies(client)))
                         client.send(12895, integer(1, mission))
-                        committed = dict(self.replies(client))
-                        self.assertEqual(dict(scalar_fields(committed[12550])), {1: mission, 2: 1})
+                        frames = self.replies(client)
+                        self.assertEqual(dict(scalar_fields(dict(frames)[12550])), {1: mission, 2: 1})
                     verify_view(client, 10)
                     self.assertEqual(
                         request(web.server_port, "GET", path, token)[1],
@@ -425,3 +461,13 @@ class FateQuestRewardTest(unittest.TestCase):
                             "strength_bonus": 3,
                         },
                     )
+                    if not restored:
+                        if native:
+                            self.assertEqual(positions(frames), [(3, 0, 0)])
+                        self.assertCountEqual(
+                            [item[1] for item in updated_items(frames)], [charm, dust] if native else [dust]
+                        )
+                        client.send(12895, integer(1, mission))
+                        repeated = self.replies(client)
+                        self.assertEqual(dict(scalar_fields(dict(repeated)[12550])), {1: mission, 2: 0})
+                        self.assertEqual(updated_items(repeated), [])

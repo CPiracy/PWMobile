@@ -17503,6 +17503,8 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Advance the mission and record its rewards in the same write
         transaction so a failed reward never leaves the mission turned in.
+        Include previously held Fate items when their saved positions become
+        available through the mission or its experience award.
 
         Args:
             account_id: Account expected to own the role.
@@ -17564,6 +17566,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 if balance > MAX_BALANCE - quest.silver:
                     return None
                 balances[SILVER_COIN] = balance + quest.silver
+            charms = self.fate_charms
+            fate_before = None
+            if charms is not None and charms.native_wire:
+                fate_before = charms.wire_items(
+                    database, role_id, load_bag(database, role_id).values(), level=role["level"]
+                )
             previous_stage = ACCEPTED if from_interaction else COMPLETED
             if not quest.advance(database, role_id, previous_stage, TURNED_IN):
                 return None
@@ -17602,6 +17610,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 follow_up = None
             if quest.enter_scene_on_turn_in is not None:
                 role = self.save_copy_position(database, account_id, role, self.scenes[quest.enter_scene_on_turn_in])
+            if fate_before:
+                bag = load_bag(database, role_id)
+                fate_after = charms.wire_items(database, role_id, bag.values(), level=role["level"])
+                slots.update(
+                    {
+                        slot: stack
+                        for slot, stack in bag.items()
+                        if stack.guid in fate_before and fate_before[stack.guid] != fate_after.get(stack.guid)
+                    }
+                )
             return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at, grant
 
     def automatic_level_rule(self, role):

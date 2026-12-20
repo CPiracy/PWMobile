@@ -31,8 +31,15 @@ def test_reports_missing_profile_data():
     assert "test-recharges" not in report
 
 
-def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path):
-    """Return a diagnostic before opening listeners or creating a database."""
+@pytest.mark.parametrize("mounted", [False, True])
+def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted):
+    """Report gaps before launching, even without a starter reward file.
+
+    Args:
+        monkeypatch: Replacement world factories.
+        tmp_path: Isolated profile directory.
+        mounted: Whether the profile uses a mounted profession catalog.
+    """
     from pwm import runtime
 
     scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
@@ -53,8 +60,14 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path):
         "--game-send-mask-file",
         "mask.bin",
     ]
+    if mounted:
+        path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text("Id\tIsClientMis\tNextMisID0\n311\t0\t-1\n", encoding="utf-8")
+        arguments.extend(["--game-profession-cdn-root", str(tmp_path)])
     result = CliRunner().invoke(cli.app, arguments)
     assert result.exit_code == 2, result.output
+    assert ("CDN additional missing server missions: 1, first IDs: 311" in result.output) is mounted
     assert "starting-stats" in result.output and "quest" in result.output
     assert '"event": "acceptance_inputs"' in result.output
     assert '"scene_count": 1' in result.output and '"mission_count": 0' in result.output

@@ -72,8 +72,9 @@ uv run --locked pwm --config local.toml --config game.toml --check-acceptance-pr
 
 The check covers starter routes, health and mana profiles, starting quests,
 inventory, dye materials, mount skins, and Riverside market access.
-When the CDN supplies starting quests, the check requires a server definition
-for every mission row marked for server processing. It reports the first gaps
+When a profession CDN root is mounted, the check requires a server definition
+for every mission row marked for server processing, even if the starter
+reward file is omitted. It reports the first gaps
 on starting branches separately from other missing IDs. In
 `acceptance_mission_coverage`, `missing_link_targets` counts distinct
 successor IDs absent from the mounted tables, including links outside

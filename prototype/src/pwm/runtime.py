@@ -136,7 +136,7 @@ def start_world(
                 gaps = acceptance_gaps(
                     *game_settings,
                     economy=settings.economy if settings else None,
-                    mission_root=args.game_profession_cdn_root if args.game_starter_rewards else None,
+                    mission_root=args.game_profession_cdn_root,
                     scene_root=args.game_profession_cdn_root,
                 )
                 if gaps:

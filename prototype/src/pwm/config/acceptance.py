@@ -72,7 +72,7 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
         scene: The resolved entry scene.
         options: Resolved game constructor options, including additional scenes.
         economy: Optional world rates and commission settings.
-        mission_root: Resource root when starting missions come from the CDN.
+        mission_root: Mounted mission catalog, independent of the starter reward source.
         scene_root: Mounted source for the scene inventory, independent of mission loading.
 
     Returns:

@@ -8413,6 +8413,42 @@ class GlobalGameTest(LoopbackCase):
                             [tuple(row) for row in purchases], [] if current < 1000 else [(37, 1), (38, 1)]
                         )
 
+    def test_purchase_snapshot_refreshes_ordinary_sale_visibility(self):
+        """Use the committed order time for both daily rows and ordinary visibility."""
+        bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
+        offer = dict(item_id=4950, stack=1, price=170, discount=98, limit=2, expires_at=1012, show_sort=41, shop_type=3)
+        profile = dict(
+            version=6,
+            starting_bound_ingots=300,
+            offers={"37": offer | {"shop_type": 0, "starts_at": 1001, "expires_at": 1010}, "40": offer},
+        )
+        now = 1000
+
+        def game_factory(world, *args, **kwargs):
+            """Keep the sale clock fixed until the next order."""
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, limit_shop=profile, **kwargs)
+
+        with (
+            self.serve(bag=bag, game_factory=game_factory) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            self.take(client, 10003)
+            role = self.create(client, "SaleSync")
+            self.read_scene(client, role, config={587: 0, 690: 0})
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 12432)
+            self.take(client, 10158, repeated=True)
+            self.take(client, 10787, repeated=True)
+            for now, visible, balance in ((1001, True, 202), (1010, False, 104)):
+                client.send(10941, integer(1, 6) + integer(2, 40) + integer(3, 1) + integer(4, 0))
+                self.take_body(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 51: balance})
+                self.assertEqual(self.take(client, 12035), {587: 0, 690: int(visible)})
+                rows = self.take(client, 10158, repeated=True)
+                self.assertEqual([v for k, v in rows if k == 9], [37, 40] if visible else [40])
+
     def test_timed_limit_shop_counts_down_to_the_same_purchase_deadline(self):
         """Show remaining seconds at each fetch and stop purchases at expiry."""
         bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}

@@ -6460,6 +6460,17 @@ class GameHandler(BaseRequestHandler):
         if grant.letters:
             self.sync_deliveries(grant.letters, grant.now)
 
+    def refresh_ordinary_shop(self, now):
+        """Publish visibility changes using the exact time of the catalog snapshot.
+
+        Args:
+            now: World time used to build the outgoing list.
+        """
+        ordinary_open = self.server.limit_shop.ordinary_status(now)
+        if self.ordinary_shop_open != ordinary_open:
+            self.ordinary_shop_open = ordinary_open
+            self.publish_game_config()
+
     def sync_limit_shop(self):
         """Send the catalogue and, when needed, its Hourglass gate.
 
@@ -6470,10 +6481,7 @@ class GameHandler(BaseRequestHandler):
         now = self.server.world.clock()
         with self.server.world.transaction() as database:
             body = self.server.limit_shop.snapshot(database, self.role_id, now)
-        ordinary_open = self.server.limit_shop.ordinary_status(now)
-        if self.ordinary_shop_open != ordinary_open:
-            self.ordinary_shop_open = ordinary_open
-            self.publish_game_config()
+        self.refresh_ordinary_shop(now)
         timed_offers = [
             offer
             for offer in self.server.limit_shop.offers.values()
@@ -6501,13 +6509,14 @@ class GameHandler(BaseRequestHandler):
                 if role is None:
                     return diagnose_request(self.server, global_limit_shop.BUY, "role_unavailable")
                 grant = self.item_delivery("purchase", "Limit Shop")
+                now = self.server.world.clock()
                 result = self.server.limit_shop.buy(
                     database,
                     role,
                     self.server.bag,
                     payload,
                     decoded=decoded,
-                    now=self.server.world.clock(),
+                    now=now,
                     grant=grant,
                 )
         except storage_errors.Error as error:
@@ -6519,6 +6528,7 @@ class GameHandler(BaseRequestHandler):
         trade, body = result
         self.publish_bag_slots(trade.bag_slots)
         self.publish_wallet({trade.currency: trade.balance})
+        self.refresh_ordinary_shop(now)
         self.reply(global_limit_shop.SYNC, body)
         if grant.letters:
             self.sync_deliveries(grant.letters, grant.now)

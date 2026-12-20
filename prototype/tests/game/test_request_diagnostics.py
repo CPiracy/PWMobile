@@ -363,7 +363,9 @@ def test_sale_order_diagnostics_follow_commit(monkeypatch, accepted):
     trade = SimpleNamespace(bag_slots=(), currency=4, balance=247)
     shop = Mock()
     shop.buy.return_value = (trade, b"private order") if accepted else None
+    shop.ordinary_status.return_value = True
     handler = object.__new__(GameHandler)
+    handler.ordinary_shop_open = True
     handler.account = SimpleNamespace(id=1)
     handler.role_id = 1
     handler.item_delivery = Mock(return_value=SimpleNamespace(letters=[]))

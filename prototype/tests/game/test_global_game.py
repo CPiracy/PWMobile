@@ -22,7 +22,7 @@ from test_local_world import TEST_KEY, request
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
 from pwm.game import global_battle_standings, local_auction_bid, local_campaign, local_friends, local_guild, local_party
-from pwm.game.global_bigworld_chat import LocalRelay
+from pwm.game.global_bigworld_chat import BigWorldChat, LocalRelay
 from pwm.game.global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect, parse_skill_bars
 from pwm.game.global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from pwm.game.global_inventory import add_items
@@ -39973,6 +39973,44 @@ intro_cutscene = 8123
             self.assertEqual(list(reader.receive()), [b"listed"])
         with closing(LocalRelay(self.directory, 1, (2,))) as restarted:
             self.assertEqual(list(restarted.receive()), [])
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
+    def test_bigworld_visible_world_can_be_excluded_from_both_directions(self):
+        """Keep the public directory intact when limiting inbound and outbound relays."""
+        profile = {
+            "server_level": 15,
+            "minimum_server_level": 15,
+            "minimum_role_level": 1,
+            "cooldown_seconds": 0,
+            "relay_directory": str(self.directory),
+            "worlds": [{"id": 1, "name": "Lake"}, {"id": 2, "name": "Hill"}, {"id": 3, "name": "Park"}],
+        }
+        directory = BigWorldChat.parse(profile, world_id=1).world_info
+        profile["relay_peers"] = [2]
+        factory = partial(GlobalGameServer, world_id=1, scene_players=True, bigworld_chat=profile)
+        with (
+            self.serve(game_factory=factory) as (_, game),
+            closing(LocalRelay(self.directory, 2, (1,))) as allowed,
+            closing(LocalRelay(self.directory, 3, (1,))) as excluded,
+        ):
+            self.assertEqual(game.bigworld_chat.world_info, directory)
+            game.chat_relay.send(b"public")
+            self.assertEqual(list(allowed.receive()), [b"public"])
+            self.assertEqual(list(excluded.receive()), [])
+        with closing(LocalRelay(self.directory, 1, game.bigworld_chat.peers)) as receiver:
+            with closing(LocalRelay(self.directory, 3, (1,))) as excluded:
+                excluded.send(b"denied")
+            self.assertEqual(list(receiver.receive()), [])
+        profile["relay_peers"] = []
+        with self.serve(game_factory=factory) as (_, game):
+            self.assertIsNone(game.chat_relay)
+            self.assertEqual(game.bigworld_chat.world_info, directory)
+        for peers in ([1], [4], [2, 2], [2.0], [False], None, "2"):
+            with self.subTest(peers=peers), self.assertRaisesRegex(ValueError, "relay_peers"):
+                BigWorldChat.parse(dict(profile, relay_peers=peers), world_id=1)
+        del profile["relay_directory"]
+        with self.assertRaisesRegex(ValueError, "relay_peers"):
+            BigWorldChat.parse(dict(profile, relay_peers=[2]), world_id=1)
 
     @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
     def test_bigworld_peer_restart_drops_its_backlog_without_interrupting_a_neighbor(self):

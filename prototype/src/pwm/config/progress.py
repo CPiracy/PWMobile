@@ -138,6 +138,7 @@ class BigWorldChat(Model):
     cooldown_seconds: Count
     worlds: list[ChatWorld] | None = None
     relay_directory: Name | NullMarker | None = None
+    relay_peers: list[Id] | None = None
 
 
 class ChatEnergy(Model):

@@ -129,6 +129,7 @@ def test_relay_directory_remains_relative_to_original_working_directory(tmp_path
                 "cooldown_seconds": 5,
                 "worlds": [{"id": 1, "name": "First"}, {"id": 2, "name": "Second"}],
                 "relay_directory": "peers",
+                "relay_peers": [2],
             }
         )
     )
@@ -150,6 +151,7 @@ def test_relay_directory_remains_relative_to_original_working_directory(tmp_path
     monkeypatch.chdir(source)
     values = resolve_scenario(ConfigFiles.load([output]))
     assert resolve_scenario(loaded) == values
+    assert values["game_bigworld_chat"]["relay_peers"] == [2]
     assert Path(values["game_bigworld_chat"]["relay_directory"]) == tmp_path / "peers"
 
 

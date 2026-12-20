@@ -108,7 +108,7 @@ class BigWorldChat:
         level_fields = {"server_level", "minimum_server_level", "minimum_role_level", "cooldown_seconds"}
         if (
             not isinstance(config, dict)
-            or config.keys() - {"worlds", "relay_directory"} != level_fields
+            or config.keys() - {"worlds", "relay_directory", "relay_peers"} != level_fields
             or any(type(config[name]) is not int or not 0 <= config[name] < 2**31 for name in level_fields)
         ):
             raise ValueError(
@@ -142,6 +142,18 @@ class BigWorldChat:
         peers = tuple(peer for peer in names if peer != world_id)
         if directory is not None and (not isinstance(directory, str) or not directory.strip() or not peers):
             raise ValueError("BigWorld relay requires a directory and at least one other world")
+        if "relay_peers" in config:
+            selected = config["relay_peers"]
+            if (
+                not isinstance(selected, list)
+                or any(type(peer) is not int or peer == world_id or peer not in names for peer in selected)
+                or len(set(selected)) != len(selected)
+                or (selected and directory is None)
+            ):
+                raise ValueError("relay_peers requires distinct remote world IDs and a relay directory")
+            peers = tuple(selected)
+            if not peers:
+                directory = None
         return cls(
             **{name: config[name] for name in level_fields},
             world_info=world_info,

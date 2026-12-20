@@ -106,6 +106,17 @@ def test_starter_routes_after_restart(tmp_path):
             start_tcp(game)
             yield web, game
 
+    def check_vitals(client, role, key):
+        """Check the health and mana delivered to a new or returning player."""
+        stats = options["starting_stats"][key]
+        while True:
+            attributes = wait_for(client, 12432)
+            assert attributes[1] == role
+            if {2, 3, 5, 6}.intersection(attributes):
+                break
+        assert attributes[2] == attributes[5] == stats["max_hp"], key
+        assert attributes[3] == attributes[6] == stats["max_mp"], key
+
     def create_and_walk(model):
         """Verify the initial model, area, intro and the first mission on the same connection."""
         job, sex = model
@@ -134,6 +145,7 @@ def test_starter_routes_after_restart(tmp_path):
             client.send(11841, integer(1, scene.intro_cutscene))
             wardrobe = wait_for(client, 10431, repeated=True)
             assert wardrobe == [(2, 2**64 - 1)] * 9 + [(3, 0)] * 9, key
+            check_vitals(client, role, key)
             point = walk_to_guide(client, scene, mission)
             for success in (1, 0):
                 client.send(12895, integer(1, mission.mission_id))
@@ -142,7 +154,7 @@ def test_starter_routes_after_restart(tmp_path):
             assert record["max_hp"] == options["starting_stats"][key]["max_hp"]
             saved = tuple(record[k] for k in "xyz")
             assert math.dist(saved, point) < 0.001, key
-            return account, role, scene.class_id, saved, mission.mission_id
+            return account, role, scene.class_id, saved, mission.mission_id, key
 
     def coordinates(packet):
         """Read the scene assignment in XYZ order."""
@@ -150,7 +162,7 @@ def test_starter_routes_after_restart(tmp_path):
 
     def reconnect(state):
         """Require the saved position and reject duplicate quest rewards after restart."""
-        account, role, expected, saved, mission_id = state
+        account, role, expected, saved, mission_id, key = state
         with case.connect(game, case.ticket(web, accounts[account])[1]) as client:
             case.take(client, 10003)
             client.send(11271, integer(1, role))
@@ -158,6 +170,7 @@ def test_starter_routes_after_restart(tmp_path):
             packet = wait_for(client, 10954)
             assert packet[1] == expected and math.dist(coordinates(packet), saved) < 0.001, account
             client.send(10276, integer(1, 1))
+            check_vitals(client, role, key)
             client.send(12895, integer(1, mission_id))
             assert wait_for(client, 12550) == {1: mission_id, 2: 0}
 

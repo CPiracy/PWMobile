@@ -452,3 +452,7 @@ The label is independent of player count and admission rules.
 ### Timed Offer visibility
 
 Set `enabled = false` on a prepared `limit_shop` to hide Timed Offer and reject stale orders without seeding the wallet. Omitting the entire catalog leaves the visibility field unset. When enabled, the server checks the ordinary sale windows at login and catalog synchronization. Time Store alone does not open Timed Offer.
+
+### Mounted scene coverage
+
+With `profession_cdn_root`, the acceptance check compares scene metadata across mounted languages. Inspect `acceptance_scene_coverage` for source maps absent from the profile and configured classes outside the catalog. The source count covers local block 0, type 1, original-world rows that reference themselves and have no copy. It is an inventory for review. This check neither starts instances nor makes the listed scenes public.

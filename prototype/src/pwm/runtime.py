@@ -136,6 +136,7 @@ def start_world(
                     *game_settings,
                     economy=settings.economy if settings else None,
                     mission_root=args.game_profession_cdn_root if args.game_starter_rewards else None,
+                    scene_root=args.game_profession_cdn_root,
                 )
                 if gaps:
                     parser.error("Acceptance profile incomplete:\n  " + "\n  ".join(gaps))

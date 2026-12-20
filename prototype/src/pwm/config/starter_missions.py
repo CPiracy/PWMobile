@@ -13,7 +13,7 @@ def localized_rows(root, table, keys, columns):
     Args:
         root: Mounted resource root.
         table: JD table name without its suffix.
-        keys: Row IDs referenced by the previous table.
+        keys: Row IDs referenced by the previous table, or None for all rows.
         columns: Required numeric columns, excluding the row ID.
 
     Returns:
@@ -28,12 +28,12 @@ def localized_rows(root, table, keys, columns):
         with path.open(encoding="utf-8-sig", newline="") as stream:
             for row in csv.DictReader(stream, delimiter="\t"):
                 key = row.get("Id")
-                if not key or not key.isdecimal() or int(key) not in keys:
+                if not key or not key.isdecimal() or (keys is not None and int(key) not in keys):
                     continue
                 if int(key) in rows or not all(row.get(column) for column in columns):
                     raise ValueError(f"Invalid {table} row {key} in {path}")
                 rows[int(key)] = {column: row[column] for column in columns}
-        if rows.keys() != keys or (result is not None and rows != result):
+        if (keys is not None and rows.keys() != keys) or (result is not None and rows != result):
             raise ValueError(f"Missing or inconsistent {table} records in {path}")
         result = rows
     if not result:

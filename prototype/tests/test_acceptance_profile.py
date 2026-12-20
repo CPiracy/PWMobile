@@ -545,3 +545,47 @@ def test_complete_start_chain_does_not_hide_unrelated_missions(tmp_path, configu
     else:
         (gap,) = gaps
         assert gap == "CDN additional missing server missions: 15, first IDs: 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
+
+
+@pytest.mark.parametrize("change", ["matching", "mismatch", "duplicate", "absent"])
+def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, capsys):
+    """Report unconfigured local source rows without promoting copies to live scenes."""
+    import json
+
+    from pwm.config.acceptance import acceptance_gaps
+
+    scene = SimpleNamespace(class_id=11, start_professions=(), player_data_ids={})
+    table = (
+        "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\n"
+        "11\t1\t1\t0\t11\t0\n"
+        "38\t1\t1\t0\t38\t0\n"
+        "41\t1\t1\t0\t11\t0\n"
+        "52\t1\t1\t72\t52\t0\n"
+        "53\t1\t0\t0\t53\t1\n"
+        "60\t1\t1\t0\t60\t-1\n"
+        "61\t3\t1\t0\t61\t0\n"
+    )
+    if change != "absent":
+        for language in ("EN", "FR"):
+            path = tmp_path / "UpdateResPackage/ResData" / language / "Table/SceneClass_JD.txt"
+            path.parent.mkdir(parents=True)
+            data = table
+            if language == "FR" and change == "mismatch":
+                data = data.replace("38\t0\n", "11\t0\n")
+            if change == "duplicate":
+                data += "11\t1\t1\t0\t11\t0\n"
+            path.write_text(data, encoding="utf-8")
+    if change in {"duplicate", "mismatch"}:
+        with pytest.raises(ValueError, match="SceneClass"):
+            acceptance_gaps(scene, {}, scene_root=tmp_path)
+        return
+    acceptance_gaps(scene, {}, scene_root=tmp_path)
+    events = map(json.loads, capsys.readouterr().out.splitlines())
+    (event,) = (r for r in events if r["event"] == "acceptance_scene_coverage")
+    if change == "absent":
+        assert event["state"] == "missing"
+        return
+    assert event["catalog_rows"] == 7
+    assert event["copy_rows"] == 1
+    assert event["local_sources"] == 2
+    assert event["unconfigured_sources"] == [38]

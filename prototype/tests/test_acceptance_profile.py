@@ -44,7 +44,8 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted)
 
     scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
     monkeypatch.setattr(runtime, "world_options", lambda args: {})
-    monkeypatch.setattr(runtime, "game_options", lambda args: (scene, {}))
+    load_game = Mock(return_value=(scene, {}))
+    monkeypatch.setattr(runtime, "game_options", load_game)
     start = Mock(side_effect=AssertionError("listener opened"))
     monkeypatch.setattr(runtime, "LocalWorldServer", start)
     database = tmp_path / "state.db"
@@ -67,6 +68,7 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted)
         arguments.extend(["--game-profession-cdn-root", str(tmp_path)])
     result = CliRunner().invoke(cli.app, arguments)
     assert result.exit_code == 2, result.output
+    assert load_game.call_args.kwargs["report_recovery"] is True
     assert ("CDN additional missing server missions: 1, first IDs: 311" in result.output) is mounted
     assert "starting-stats" in result.output and "quest" in result.output
     assert '"event": "acceptance_inputs"' in result.output
@@ -158,7 +160,7 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
         )
         options["mall"] = {"starting_yuanbao": mall_balance, "offers": {"1": offer}}
     monkeypatch.setattr(runtime, "world_options", lambda args: {})
-    monkeypatch.setattr(runtime, "game_options", lambda args: (scene, options))
+    monkeypatch.setattr(runtime, "game_options", lambda args, *, report_recovery: (scene, options))
     start = Mock(side_effect=AssertionError("listener opened"))
     monkeypatch.setattr(runtime, "LocalWorldServer", start)
     database = tmp_path / "state.db"
@@ -288,7 +290,7 @@ def test_required_acceptance_profile_controls_normal_startup(monkeypatch, tmp_pa
     config = tmp_path / "acceptance.toml"
     config.write_text("[server]\nrequire_acceptance_profile = true\ngame_port = 0\n", encoding="utf-8")
     database = tmp_path / "world.db"
-    monkeypatch.setattr(runtime, "game_options", lambda args: (object(), {}))
+    monkeypatch.setattr(runtime, "game_options", lambda args, *, report_recovery: (object(), {}))
     monkeypatch.setattr(runtime, "world_options", lambda args: {})
     check = Mock(return_value=[] if complete else ["missing starting stats"])
     monkeypatch.setattr(acceptance, "acceptance_gaps", check)

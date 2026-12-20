@@ -412,11 +412,12 @@ def scenario_scene(source, *, grids=None):
     return load_scene(source, grids=grids) if isinstance(source, Path) else parse_scene(source, grids=grids)
 
 
-def game_options(args):
+def game_options(args, *, report_recovery=False):
     """Load the entry scene and selected game profiles.
 
     Args:
         args: Resolved launch arguments.
+        report_recovery: Emit recovery source diagnostics for checked scenes.
 
     Returns:
         Initial scene and game constructor settings.
@@ -531,7 +532,7 @@ def game_options(args):
         from pwm.config.scene_sources import discover_scenes
 
         scenes.extend(discover_scenes(args.game_profession_cdn_root, scenes, grids))
-    scenes = resolve_recovery_points(args.game_profession_cdn_root, scenes)
+    scenes = resolve_recovery_points(args.game_profession_cdn_root, scenes, report_recovery=report_recovery)
     recovery_cast_ms = recovery_cast_time(
         args.game_profession_cdn_root, scenes, fallback=args.game_recovery_cast_fallback_ms
     )

@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from pwm.config.starter_missions import localized_rows
+from pwm.events import record
 from pwm.game.navigation import wire_height
 
 
@@ -59,12 +60,13 @@ def inspect_point(scene, source, *, catalog):
     )
 
 
-def resolve_recovery_points(root, scenes):
+def resolve_recovery_points(root, scenes, *, report_recovery=False):
     """Prefer usable mounted coordinates to an explicitly configured fallback.
 
     Args:
         root: Optional mounted resource root.
         scenes: Loaded public scenes and private templates in profile order.
+        report_recovery: Report catalogue usability and the selected source per checked scene.
 
     Returns:
         Scene copies with verified recovery coordinates when available.
@@ -78,6 +80,8 @@ def resolve_recovery_points(root, scenes):
     result = []
     for scene in scenes:
         row = rows.get(scene.class_id) if scene.require_ground_contact else None
+        status = "missing" if row is None else "unusable"
+        selected = "none"
         fallback = scene.safe_point_fallback
         for catalog, source in ((True, row), (False, fallback)):
             if source is None:
@@ -92,7 +96,12 @@ def resolve_recovery_points(root, scenes):
                     continue
                 raise ValueError(f"Invalid safe_point_fallback for scene {scene.class_id}: {error}") from error
             scene = replace(scene, recovery_point=report["position"])
+            selected = "catalog" if catalog else "fallback"
+            if catalog:
+                status = "usable"
             break
+        if report_recovery and scene.require_ground_contact:
+            record("acceptance_recovery", scene=scene.class_id, catalog=status, source=selected)
         result.append(scene)
     return result
 

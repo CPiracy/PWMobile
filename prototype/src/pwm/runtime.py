@@ -109,8 +109,9 @@ def start_world(
             world_settings = world_options(args)
             if settings is not None:
                 world_settings["settings"] = settings
-            game_settings = game_options(args) if args.game_port is not None else None
-            if check_acceptance_profile or require_profile:
+            check_profile = check_acceptance_profile or require_profile
+            game_settings = game_options(args, report_recovery=check_profile) if args.game_port is not None else None
+            if check_profile:
                 from pwm.config.acceptance import acceptance_gaps
 
                 _, options = game_settings

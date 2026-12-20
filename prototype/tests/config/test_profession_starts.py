@@ -114,7 +114,7 @@ def test_invalid_profession_world(world, change):
 
 
 @pytest.mark.parametrize("catalog", ["valid", "missing", "no_fields", "empty", "outside"])
-def test_recovery_source_per_scene(world, catalog):
+def test_recovery_source_per_scene(world, catalog, capsys):
     """Prefer a usable localized point and never change the normal spawn."""
     world.game_scene["require_ground_contact"] = True
     world.game_extra_scene[0]["require_ground_contact"] = True
@@ -131,7 +131,14 @@ def test_recovery_source_per_scene(world, catalog):
         elif catalog == "outside":
             body = body.replace("0.75", "10")
         path.with_name("SceneClass_JD.txt").write_text(body)
-    scene, options = game_options(world)
+    assert not capsys.readouterr().out
+    scene, options = game_options(world, report_recovery=True)
+    reports = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    status = {"valid": "usable", "outside": "unusable"}.get(catalog, "missing")
+    assert [(r["scene"], r["catalog"], r["source"]) for r in reports if r["event"] == "acceptance_recovery"] == [
+        (17, status, "catalog" if catalog == "valid" else "fallback"),
+        (18, "missing", "none"),
+    ]
     assert scene.spawn == original.spawn
     assert scene.ground_profile == original.ground_profile
     assert scene.recovery_point == (0.75 if catalog == "valid" else 0.25, 2.5, 0.25)

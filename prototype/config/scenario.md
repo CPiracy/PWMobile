@@ -126,6 +126,11 @@ set `recovery_cast_fallback_ms` under `[scenario]` to the duration verified
 in the client. The equivalent CLI option is `--game-recovery-cast-fallback-ms`.
 The mounted row takes precedence. Invalid or conflicting rows stop startup.
 
+Full profile validation emits one `acceptance_recovery` event per scene
+that requires ground contact. The `catalog` field reports `missing`,
+`unusable` or `usable`. The `source` field reports `catalog`, `fallback`
+or `none`. A usable fallback does not hide a rejected catalog position.
+
 A minimal launch permits missing recovery data. Full acceptance reports
 missing points on grounded scenes and a missing duration when a point is
 configured. Verify the progress bar in the client. Start Stuck, move during

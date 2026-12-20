@@ -29,7 +29,7 @@ def valid_return(scene, start, centimetres):
 
 
 def check_safe_point(scene, root):
-    """Check the catalog recovery coordinates against a single ground layer.
+    """Check the catalog recovery coordinates against the available ground layers.
 
     Args:
         scene: Loaded scene with ground contact checks.
@@ -51,10 +51,7 @@ def check_safe_point(scene, root):
     if not all(math.isfinite(value) for value in source):
         raise ValueError("Invalid safe coordinates")
     x, _, z = source
-    heights = set(scene.ground.surfaces_at(x, z))
-    if len(heights) != 1:
-        raise ValueError("Safe point requires one base height")
-    position = scene.ground.resolve_entry((x, heights.pop(), z))
+    position = scene.ground.resolve_entry(source, recovery=True)
     steps = []
     for direction, dx, dz in (("+x", 0.5, 0), ("-x", -0.5, 0), ("+z", 0, 0.5), ("-z", 0, -0.5)):
         try:

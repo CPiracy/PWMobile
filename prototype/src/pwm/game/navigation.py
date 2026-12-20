@@ -157,8 +157,20 @@ class PoleGrid:
         """Accept a position supported by the ground or a water interval."""
         return self.on_surface(position) or self.in_water(position)
 
-    def resolve_entry(self, position):
-        """Resolve an unconditional base surface using the original entry hint."""
+    def resolve_entry(self, position, *, recovery=False):
+        """Resolve an unconditional floor for entry or recovery.
+
+        Args:
+            position: Candidate coordinates with a height hint.
+            recovery: Allow a stale height on a single floor. Require an exact
+                table height when several floors overlap.
+
+        Returns:
+            Coordinates projected onto the selected surface.
+
+        Raises:
+            ValueError: The hint is invalid or the floor is ambiguous or conditional.
+        """
         if (
             not isinstance(position, (list, tuple))
             or len(position) != 3
@@ -174,6 +186,12 @@ class PoleGrid:
         if extra or (2 * ix + 1, 2 * iz + 1) in self.region_cells:
             raise ValueError("Entry has additional navigation intervals")
         heights = set(self.surfaces_at(x, z))
+        if recovery:
+            if len(heights) == 1:
+                return x, heights.pop(), z
+            if y not in heights:
+                raise ValueError("Safe point requires one base height or an exact floor match")
+            return x, y, z
         if not heights:
             raise ValueError("Entry cell has no base surface")
         if len(heights) != 1:

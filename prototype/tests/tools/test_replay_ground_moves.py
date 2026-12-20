@@ -133,3 +133,20 @@ def test_safe_point_requires_one_unambiguous_surface(tmp_path, top):
     assert scene.spawn == (0.75, 2.43, 0.25)
     with pytest.raises(ValueError, match="differs"):
         ground.resolve_entry(report["source"])
+
+
+@pytest.mark.parametrize(
+    ("height", "expected"),
+    [(2.43, 2.43), (4.17, 4.17), (4.5, None), (float("nan"), None)],
+)
+def test_safe_height_requires_exact_match_when_floors_overlap(height, expected):
+    """Distinguish a known level from an ambiguous height near an upper floor."""
+    from pwm.game.navigation import PoleGrid
+
+    grid = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 0.5, 18.0, 1, 1)
+    ground = PoleGrid(grid + struct.pack("<IBBHHHH", 0, 2, 0, 243, 181, 417, 380))
+    if expected is None:
+        with pytest.raises(ValueError):
+            ground.resolve_entry((0.25, height, 0.25), recovery=True)
+    else:
+        assert ground.resolve_entry((0.25, height, 0.25), recovery=True) == (0.25, expected, 0.25)

@@ -21,6 +21,7 @@
 
 | Этап | Тикет | Область | Критерии | Следующий шаг или принятый результат |
 | --- | --- | --- | --- | --- |
+| 🔴 | [#296](https://github.com/CPiracy/PWMobile/issues/296) | Движение у стены и Stuck | 🟠 🔴 🟠 | [Подъём и подтверждение Stuck](movement-20261220.md). Проверить выход, скольжение и повторный вход. |
 | 🔴 | [#288](https://github.com/CPiracy/PWMobile/issues/288) | Анонсы при запуске | 🔴 🟠 🟢 | [Три варианта ответа CDN](self-hosted-acceptance.md#анонсы-при-запуске). Нужна запись клиента на каждой сборке. |
 | 🔵 | [#289](https://github.com/CPiracy/PWMobile/issues/289) | Nirvana при входе | 🔵 🔵 🔵 🔵 🔵 | Окно повторяется при выборе роли. Сверить условия показа и синхронизации. |
 | 🟢 | [#290](https://github.com/CPiracy/PWMobile/issues/290) | Старт из ресурсов CDN | 🟢 🟢 🟢 | [Проверка 15 профессий и четырёх городов](https://github.com/CPiracy/PWMobile/issues/290#issuecomment-7876858825). |

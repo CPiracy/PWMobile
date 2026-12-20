@@ -106,9 +106,18 @@ private template only if its mounted point is missing or unusable. Replace
 the example with coordinates verified on that map. The fallback uses the
 normal entry height tolerance. The loader prefers usable mounted data.
 Changing this setting leaves character creation and saved positions intact.
-A minimal launch permits a missing recovery point. The acceptance check
-reports each grounded scene that still lacks one. This check covers the
-destination only. It does not confirm that the client button works.
+For Stuck, the server reads the preparation time in milliseconds from
+`SkillXmlBase` row 9009, field `LoadTime`. When the table or row is absent,
+set `recovery_cast_fallback_ms` under `[scenario]` to the duration verified
+in the client. The equivalent CLI option is `--game-recovery-cast-fallback-ms`.
+The mounted row takes precedence. Invalid or conflicting rows stop startup.
+
+A minimal launch permits missing recovery data. Full acceptance reports
+missing points on grounded scenes and a missing duration when a point is
+configured. Verify the progress bar in the client. Start Stuck, move during
+the countdown and check that the position stays put after movement ends.
+Then start Stuck again and wait without moving. Verify the destination after
+reconnecting. A valid point alone does not enable Stuck in restricted rooms.
 
 ## Select the character name dictionary
 

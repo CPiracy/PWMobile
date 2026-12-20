@@ -7,9 +7,14 @@ import sys
 import unittest
 from collections import deque
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+from sqlalchemy import update
+
+from pwm.db.query import execute
+from pwm.db.roles import Stats
 from pwm.game.global_game import Scene
 from pwm.game.navigation import PoleGrid
 from protocol.fixture_fields import integer, scalar_fields
@@ -41,6 +46,23 @@ class BottomPlaneReplay(unittest.TestCase):
         """Compare a position after the wire float conversion."""
         for value, reference in zip(actual, expected, strict=True):
             self.assertAlmostEqual(value, reference, delta=0.0001)
+
+    def assert_rejected_walk(self, client, game, role, destination):
+        """Check that the server restores the exact surface without changing the saved role.
+
+        Args:
+            client: Active loopback player.
+            game: Server holding the scene assignment.
+            role: Selected role ID.
+            destination: Recorded point outside the current walking layer.
+        """
+        before = game.role("local", role)
+        client.send(13032, fixture.position(destination))
+        correction = dict(scalar_fields(dict(self.replies(client))[10049]))
+        self.assertEqual(correction[1], role)
+        for tag, axis in enumerate("xyz", 2):
+            self.assertEqual(correction[tag], round(before[axis] * 100))
+        self.assertEqual(game.role("local", role), before)
 
     def test_manual_entry(self):
         """Enter the configured safe point and replay the recorded walk."""
@@ -147,7 +169,7 @@ class BottomPlaneReplay(unittest.TestCase):
             client.send(10276, integer(1, 1))
             self.replies(client)
             with closing(web.connect()) as database, database:
-                database.execute("UPDATE global_role_stats SET level = 237 WHERE character_id = ?", (role,))
+                execute(database, update(Stats).where(Stats.character_id == role).values(level=237))
             client.send(11257, integer(1, previous))
             self.replies(client)
             client.send(12895, integer(1, previous))
@@ -159,7 +181,7 @@ class BottomPlaneReplay(unittest.TestCase):
             client.send(11385, request)
             self.assertNotIn(10954, dict(self.replies(client)))
             with closing(web.connect()) as database, database:
-                database.execute("UPDATE global_role_stats SET level = 238 WHERE character_id = ?", (role,))
+                execute(database, update(Stats).where(Stats.character_id == role).values(level=238))
             if not automatic:
                 client.send(11257, request)
                 self.assertEqual(self.take(client, 10482)[2], 1)
@@ -168,12 +190,26 @@ class BottomPlaneReplay(unittest.TestCase):
             self.assert_point(self.read_scene(client, role, 238, class_id=scene_id, include_config=False), start)
             client.send(10276, integer(1, 1))
             self.replies(client)
+            catalog = (162.28, 85.93, 275.04)
+            rejected = (catalog, (catalog[0], 83.91, catalog[2])) if scene_id == 451 else (catalog,)
+            for destination in rejected:
+                self.assert_rejected_walk(client, game, role, destination)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.assert_point(self.read_scene(client, role, 238, class_id=scene_id), start)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
             for point in steps:
                 client.send(13032, fixture.position(point))
                 self.replies(client)
                 saved = game.role("local", role)
                 self.assert_point(tuple(saved[axis] for axis in "xyz"), point)
 
+        if scene_id == 451:
+            serve = partial(serve, extra_scenes=(replace(target, spawn=catalog),))
         for expected, point in ((scene_id, steps[-1]), (4, ORIGIN)):
             with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
@@ -187,6 +223,17 @@ class BottomPlaneReplay(unittest.TestCase):
                     destination = dict(scalar_fields(dict(self.replies(client))[10954]))
                     self.assertEqual(destination[1], 4)
                     self.assert_point([struct.unpack("<f", destination[n])[0] for n in (6, 7, 8)], ORIGIN)
+                else:
+                    client.send(11385, request)
+                    replies = dict(self.replies(client))
+                    destination = dict(scalar_fields(replies[10954]))
+                    self.assertEqual(destination[1], scene_id)
+                    assigned = catalog if scene_id == 451 else start
+                    self.assert_point([struct.unpack("<f", destination[n])[0] for n in (6, 7, 8)], assigned)
+                    client.send(10276, integer(1, 1))
+                    self.replies(client)
+                    if scene_id == 451:
+                        self.assert_rejected_walk(client, game, role, start)
 
 
 if __name__ == "__main__":

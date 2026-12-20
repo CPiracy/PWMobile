@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from unittest.mock import patch
 
 from pwm.cdn.server import ResourceServer
 
@@ -59,6 +60,27 @@ class ResourceServerTest(unittest.TestCase):
         self.connection.request(method, path, headers={"Host": host, **(headers or {})})
         with self.connection.getresponse() as response:
             return response.status, response.headers, response.read()
+
+    def test_notice_log_distinguishes_empty_content_and_missing_files(self):
+        """Compare three responses on one connection without logging notice text or query strings."""
+        url = "/1799/res_zs/notice_EN/Android_Notice/Android_Notice.txt"
+        path = self.server.mounts[("1799",)] / url.removeprefix("/1799/")
+        path.parent.mkdir(parents=True)
+        with patch("pwm.cdn.server.record") as events:
+            for content in (b"sample", b"", None):
+                if content is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(content)
+                status, headers, body = self.request("GET", url + "?v=private")
+                expected = dict(method="GET", path=url, status=404 if content is None else 200)
+                self.assertEqual(status, expected["status"])
+                if content is not None:
+                    self.assertEqual(body, content)
+                    self.assertEqual(headers["Content-Type"], "text/plain")
+                    expected.update(content_length=len(content), content_type="text/plain")
+                events.assert_called_once_with("cdn_http", **expected)
+                events.reset_mock()
 
     def test_reads_all_mounted_profiles_and_uses_local_world_list(self):
         for url, expected in (

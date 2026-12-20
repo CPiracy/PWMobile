@@ -86,9 +86,11 @@ class ResourceHandler(BaseHTTPRequestHandler):
                 return
 
             start, stop = interval if interval is not None else (0, size)
+            content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            self.resource_metadata = {"content_length": stop - start, "content_type": content_type}
             self.send_response(206 if interval is not None else 200)
             self.send_header("Content-Length", str(stop - start))
-            self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+            self.send_header("Content-Type", content_type)
             self.send_header("Accept-Ranges", "bytes")
             if interval is not None:
                 self.send_header("Content-Range", f"bytes {start}-{stop - 1}/{size}")
@@ -111,7 +113,14 @@ class ResourceHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def log_request(self, code="-", size="-"):
-        record("cdn_http", method=self.command, path=self.path.partition("?")[0], status=code)
+        """Log selected response headers without the request query or file contents.
+
+        Args:
+            code: Status passed by the HTTP handler when sending a response.
+            size: Optional transfer size from the base handler, unavailable before transfer.
+        """
+        metadata = self.resource_metadata if code in (200, 206) else {}
+        record("cdn_http", method=self.command, path=self.path.partition("?")[0], status=code, **metadata)
 
     def log_message(self, format, *args):
         return

@@ -92,6 +92,13 @@ def test_extra_public_lines_are_optional_and_bounded():
     profile = {"class_id": 11, "spawn": [1, 2, 3], "instance": 0, "extra_lines": 2}
     authored = SceneProfile.model_validate(profile).model_dump(exclude_none=True)
     assert parse_scene(authored).extra_lines == 2
+    limited = SceneProfile.model_validate(profile | {"line_limit": 50})
+    assert parse_scene(limited.model_dump(exclude_none=True)).line_limit == 50
+    for limit in (0, -1, True, 2**31):
+        with pytest.raises(ValidationError):
+            SceneProfile.model_validate(profile | {"line_limit": limit})
+    with pytest.raises(ValueError):
+        parse_scene(profile | {"extra_lines": 0, "line_limit": 1})
     assert parse_scene({"class_id": 11, "spawn": [1, 2, 3]}).extra_lines == 0
     for count in (-1, True, 2**31):
         with pytest.raises(ValidationError):

@@ -81,6 +81,12 @@ instance numbers after the primary one and share that scene's geometry
 and authored actors. Player visibility and shared target health are scoped
 to the assigned instance. Character progression follows the role.
 
+Set `line_limit` to a positive player count to restrict switches into each
+additional line. A pending transfer reserves a place until assignment or
+failure. The primary line remains open. Omitting the limit leaves switches
+unrestricted. Reconnecting to an existing position is independent of the
+switch limit.
+
 The local server can switch a confirmed role to an enabled line through
 `GlobalGameServer.switch_public_line`. Its saved position and line are
 restored on selection. If that line is removed, a valid saved position

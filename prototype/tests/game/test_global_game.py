@@ -26040,10 +26040,52 @@ class GlobalGameTest(LoopbackCase):
                         {contributor: 4, winner: 3} if share_experience else {contributor: 0, winner: 7},
                     )
 
+    def test_last_public_line_slot_is_reserved_until_the_transition_finishes(self):
+        """Keep a second switch out while the first one has not yet written its position."""
+        scene = Scene(11, (0, 0, 0), instance=1, extra_lines=1, line_limit=1)
+        with self.serve(scene, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
+            with ExitStack() as stack:
+                roles = []
+                for key, name in ((TEST_KEY, "LineFirst"), (OTHER_KEY, "LineSecond")):
+                    client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    roles.append(role)
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    if len(roles) == 2:
+                        self.assertEqual(self.take(client, 12507)[4], roles[0])
+                    self.flush_commands(client)
+                first, second = roles
+                handler = game.active_handler(web.account_for_session("local"), first)
+                entered, release = Event(), Event()
+
+                def cancel_transfer(*args, **kwargs):
+                    """Hold a pending assignment and then leave the original scene in place."""
+                    entered.set()
+                    self.assertTrue(release.wait(5))
+
+                with patch.object(handler, "enter_scene", cancel_transfer), ThreadPoolExecutor(1) as pool:
+                    pending = pool.submit(game.switch_public_line, "local", first, 2)
+                    try:
+                        self.assertTrue(entered.wait(2))
+                        self.assertFalse(game.switch_public_line("second", second, 2))
+                        self.assertEqual(game.role("second", second)["scene_instance"], 1)
+                    finally:
+                        release.set()
+                    self.assertFalse(pending.result(timeout=3))
+                self.assertTrue(game.switch_public_line("second", second, 2))
+                self.assertEqual(game.role("second", second)["scene_instance"], 2)
+
     def test_shared_target_snapshot_is_isolated_across_active_scene_transfers(self):
         scene_id, actor_id, skill_id = 1201, 77021, 77022
         scene = Scene(
-            scene_id, (0, 0, 0), instance=1, extra_lines=1, npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),)
+            scene_id,
+            (0, 0, 0),
+            instance=1,
+            extra_lines=1,
+            line_limit=1,
+            npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),),
         )
         separate = Scene(scene_id, (0, 0, 0), instance=2, npcs=scene.npcs)
         combat = {
@@ -26088,6 +26130,11 @@ class GlobalGameTest(LoopbackCase):
                         self.assertEqual(self.take(first, 10528), {1: second_role})
                     self.assertEqual(self.take(second, 10954)[2], destination.instance)
                     self.assertEqual(self.take(second, 12507)[2], destination.instance)
+                    if destination is separate:
+                        before = game.role("local", first_role)
+                        self.assertFalse(game.switch_public_line("local", first_role, separate.instance))
+                        self.assertEqual(game.role("local", first_role), before)
+                        self.flush_commands(first)
                     acknowledge(second, hp)
                 self.assertEqual(self.take(second, 12507)[4], first_role)
                 self.assertEqual(self.take(first, 12507)[4], second_role)

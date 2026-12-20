@@ -1605,6 +1605,7 @@ class Scene:
     spawn: tuple[float, float, float]
     instance: int = 1
     extra_lines: int = field(default=0, kw_only=True)
+    line_limit: int | None = field(default=None, kw_only=True)
     player_data_ids: dict[str, int] = field(default_factory=dict)
     move_speed: float | None = None
     ground: PoleGrid | None = None
@@ -1674,6 +1675,10 @@ class Scene:
             raise ValueError("Invalid scene class or instance")
         if type(self.extra_lines) is not int or not 0 <= self.extra_lines < 2**31:
             raise ValueError("Invalid extra line count")
+        if self.line_limit is not None and (
+            type(self.line_limit) is not int or not 0 < self.line_limit < 2**31 or not self.extra_lines
+        ):
+            raise ValueError("A positive line limit requires additional public lines")
         if self.extra_lines and not self.supports_public_lines:
             raise ValueError("Additional lines require an open scene")
         if not isinstance(self.scene_activation, (list, tuple)) or any(
@@ -13073,6 +13078,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Public line range exceeds signed int32")
         self.public_lines = WeakValueDictionary()
         self.public_lines_lock = Lock()
+        self.pending_line_switches = {}
         tower = self.scenes.get(global_heavenfall.SCENE)
         self.heavenfall_tower = tower if tower is not None and tower.heavenfall_start else None
         phoenix = self.scenes.get(global_phoenix.SOURCE)
@@ -17398,6 +17404,17 @@ class GlobalGameServer(ThreadingTCPServer):
                 point, role["ground_profile"]
             ) or not destination.accepts_saved_position(point, destination.ground_profile):
                 return False
+            limited = scene.line_limit is not None and destination is not scene
+            if limited:
+                with self.connections_lock:
+                    occupied = sum(
+                        (peer.role_id is not None and getattr(peer, "scene", None) is destination)
+                        or self.pending_line_switches.get(peer) is destination
+                        for peer in self.connections
+                    )
+                    if occupied >= scene.line_limit:
+                        return False
+                    self.pending_line_switches[handler] = destination
             try:
                 handler.enter_scene(role, destination=destination, entry_position=point)
             except storage_errors.Error:
@@ -17406,6 +17423,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     destination.class_id,
                     destination.instance,
                 )
+            finally:
+                if limited:
+                    with self.connections_lock:
+                        self.pending_line_switches.pop(handler, None)
             return handler.scene is destination
 
     def transfer_role(self, account_id, role_id, scene_class):

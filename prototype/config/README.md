@@ -423,3 +423,13 @@ run with real elapsed time. Each test uses a separate temporary database.
 ```sh
 PWM_ACCEPTANCE_ROOM_SECONDS=3300 uv run --locked python -m pytest -qs tests/game/acceptance_groups.py
 ```
+
+### Read the startup inventory
+
+The acceptance check and strict launch emit `acceptance_inputs` before
+checking catalogue consistency. The counts describe resolved input records.
+A true switch indicates a supplied profile, not verified UI availability.
+Check `market`, `mall`, `limit_shop` and `common_limit_shop` separately.
+The acceptance example enables the local coin exchange at ten silver per
+gold coin with no fee. It leaves ingot conversion and cash checkout off.
+See [coin exchange observations](../../research/inventory.md#обмен-монет-в-исходном-conquest).

@@ -10,6 +10,7 @@ from pwm.api.local_world import LocalWorldServer
 from pwm.cdn.server import ResourceServer
 from pwm.config.world import game_options, parse_options, world_options
 from pwm.db import errors as storage_errors
+from pwm.events import record
 
 
 def _reserve_worker(stack):
@@ -112,6 +113,25 @@ def start_world(
             if check_acceptance_profile or require_profile:
                 from pwm.config.acceptance import acceptance_gaps
 
+                _, options = game_settings
+                quests = options.get("quest")
+                record(
+                    "acceptance_inputs",
+                    scene_count=1 + len(options.get("extra_scenes", ())),
+                    mission_count=len(quests) if isinstance(quests, list) else int(quests is not None),
+                    **{
+                        name: options.get(name) is not None
+                        for name in (
+                            "market",
+                            "mall",
+                            "currency_exchange",
+                            "limit_shop",
+                            "common_limit_shop",
+                            "level_gate",
+                        )
+                    },
+                    recharge_catalog=bool(options.get("recharge_catalog")),
+                )
                 gaps = acceptance_gaps(
                     *game_settings,
                     economy=settings.economy if settings else None,

@@ -56,6 +56,9 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path):
     result = CliRunner().invoke(cli.app, arguments)
     assert result.exit_code == 2, result.output
     assert "starting-stats" in result.output and "quest" in result.output
+    assert '"event": "acceptance_inputs"' in result.output
+    assert '"scene_count": 1' in result.output and '"mission_count": 0' in result.output
+    assert '"currency_exchange": false' in result.output and '"limit_shop": false' in result.output
     assert not database.exists()
     start.assert_not_called()
 
@@ -156,6 +159,8 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
     )
     assert result.exit_code == (2 if error else 0), result.output
     assert (error or "requirements present") in result.output
+    assert '"mission_count": 1' in result.output
+    assert '"market": true' in result.output and '"recharge_catalog": false' in result.output
     assert not database.exists()
     start.assert_not_called()
 
@@ -407,3 +412,13 @@ def test_preflight_validates_optional_offer_windows(start):
     else:
         with pytest.raises(ValueError, match="Limit Shop"):
             acceptance_gaps(scene, options)
+
+
+@pytest.mark.parametrize("fee", [-1, 10, True])
+def test_preflight_validates_the_coin_exchange_profile(fee):
+    """Refuse invalid currency terms before launching a test world."""
+    from pwm.config.acceptance import acceptance_gaps
+
+    scene = SimpleNamespace(class_id=1, player_data_ids={}, start_professions=())
+    with pytest.raises(ValueError, match="Currency exchange"):
+        acceptance_gaps(scene, {"currency_exchange": {"rate": 10, "fee": fee}})

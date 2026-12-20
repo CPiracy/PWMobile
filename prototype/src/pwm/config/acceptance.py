@@ -3,7 +3,7 @@
 import csv
 import re
 
-from pwm.game import global_eidolons, global_fate_charms, global_practice
+from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
 from pwm.game.global_character_names import read_name_table
 from pwm.game.global_costumes import dye_depot_enabled
@@ -61,6 +61,9 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
         gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
 
     bag = parse_bag(options.get("bag"))
+    global_currency_exchange.parse_profile(
+        options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
+    )
     parse_limit_shop(options.get("limit_shop"), bag)
     if (charms := options.get("fate_charms")) is not None:
         companions = options.get("eidolon_missions")

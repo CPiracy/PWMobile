@@ -369,13 +369,17 @@ def test_cdn_mission_coverage(tmp_path, following, expected):
         assert len(gaps) == 1 and expected in gaps[0]
 
 
-@pytest.mark.parametrize("change", ["duplicate", "locale", "truncated", "header", "swapped"])
+@pytest.mark.parametrize(
+    "change", ["duplicate", "locale", "truncated", "header", "swapped", "duplicate_branch", "missing_branch"]
+)
 def test_cdn_links_reject_ambiguous_mission_data(tmp_path, change):
     """Stop preflight when a localized table cannot identify valid successors."""
     from pwm.config.acceptance import mission_chain_gaps
 
     root = tmp_path / "UpdateResPackage/ResData"
     source = "Id\tIsClientMis\tNextMisID0\tNextJobMisID0\n801\t0\t802\t-1\n"
+    if change == "duplicate_branch":
+        source = source.replace("NextJobMisID0", "NextMisID0")
     for language in ("EN", "FR"):
         path = root / language / "Table/MisBase_JD.txt"
         path.parent.mkdir(parents=True)
@@ -384,6 +388,8 @@ def test_cdn_links_reject_ambiguous_mission_data(tmp_path, change):
         {
             "duplicate": source + "801\t0\t802\t-1\n",
             "locale": source.replace("-1", "803"),
+            "duplicate_branch": source,
+            "missing_branch": source.replace("NextJobMisID0", "Other"),
             "swapped": source.replace("802\t-1", "-1\t802"),
             "truncated": source + "802\t1\n",
             "header": source.replace("NextMisID0", "Other"),

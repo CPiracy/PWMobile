@@ -118,6 +118,7 @@ def read_mission_links(root):
         OSError: A mounted table cannot be read.
     """
     catalog = None
+    branch_names = None
     for path in sorted((root / "UpdateResPackage/ResData").glob("*/Table/MisBase_JD.txt")):
         links = {}
         with path.open(encoding="utf-8-sig", newline="") as stream:
@@ -126,6 +127,11 @@ def read_mission_links(root):
             branches = [key for key in headers if re.fullmatch(r"Next\w*MisID\d+", key)]
             if not branches or not {"Id", "IsClientMis"}.issubset(headers):
                 raise ValueError(f"Missing mission link columns in {path}")
+            if any(headers.count(key) != 1 for key in ("Id", "IsClientMis", *branches)):
+                raise ValueError(f"Duplicate mission link columns in {path}")
+            if branch_names is not None and set(branches) != branch_names:
+                raise ValueError(f"Inconsistent mission link columns in {path}")
+            branch_names = set(branches)
             for row in rows:
                 if not row["Id"].isdecimal():
                     continue

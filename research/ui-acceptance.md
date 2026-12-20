@@ -1939,3 +1939,16 @@ US-094, Wizard первого уровня, AppGallery 1.799.0, 20 декабр�
 - [Market → Refine](screenshots/acceptance-20261220/global-stores/review/trade.png) в 19:45:18 показывает восемь товаров, выбрана первая из трёх точек, количество 1, цена 420. После перелистывания [на второй странице](screenshots/acceptance-20261220/global-stores/review/trade2.png) выбор сброшен, количество и стоимость нулевые. После закрытия и [повторного открытия](screenshots/acceptance-20261220/global-stores/review/trade-reopen.png) в 19:45:42 снова активна первая точка и количество 1. Пустая категория здесь не проверена.
 - В Timed Offer [Weekly Limit](screenshots/acceptance-20261220/global-stores/review/timed.png) показывает 1/3, [Daily Limit](screenshots/acceptance-20261220/global-stores/review/daily-limit.png) 1/1, [Timed Limit](screenshots/acceptance-20261220/global-stores/review/timed-limit.png) 1/2. Покупки не выполнялись.
 - Окно анонсов открыто [в 19:39:29](screenshots/acceptance-20261220/global-stores/review/title4.png) и [через шесть секунд](screenshots/acceptance-20261220/global-stores/review/notice-held.png). Закрыто вручную. Код ответа CDN на Global не измерялся. Поведение на телефоне с этой сборкой не проверено.
+
+### Статус Local Lab в списке миров
+
+20 декабря 2026 года, лабораторный Android 14, сборка 1.799.0.3715, 960 × 540. В строке Local Lab под `[serverlist]` менялась только шестая колонка, нумерация с единицы. Вторая колонка оставалась 9999, седьмая 0. Сервер продолжал работать. Дополнительный список был пустым. Время московское.
+
+| Значение | Вид в Rec. Server | Запросы списка и дополнительного файла |
+| --- | --- | --- |
+| 2 | [Full, красный](screenshots/acceptance-20261220/world-status/review/full-base.png) | Исходный запуск |
+| 0 | [Без подписи](screenshots/acceptance-20261220/world-status/review/world-zero-status.png) | 20:16:39 и 20:16:43 |
+| 1 | [Smooth, зелёный](screenshots/acceptance-20261220/world-status/review/world-one-status.png) | 20:18:00 и 20:18:04 |
+| 3 | [Offline, серый](screenshots/acceptance-20261220/world-status/review/world-three-status.png) | 20:19:05 и 20:19:09 |
+
+При переходе с 0 на 1 [повторное открытие списка](screenshots/acceptance-20261220/world-status/review/world-one-cached.png) в 20:17:15 сохранило старое отображение. Нового GET не было. После перезапуска Android_HW.txt и NewServerList_ZS.txt вернулись с HTTP 200 и появилась новая подпись. Исходный файл восстановлен побайтно. Влияние непустого дополнительного списка и правила допуска в мир при каждом статусе требуют отдельных проверок.

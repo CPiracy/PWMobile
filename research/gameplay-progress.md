@@ -27,6 +27,8 @@
 | 🔵 | [#291](https://github.com/CPiracy/PWMobile/issues/291) | Статус мира Full | 🔵 🔵 🔵 | Определить правила статуса и проверить обновление списка миров. |
 | 🟡 | [#292](https://github.com/CPiracy/PWMobile/issues/292) | Готовность игрового профиля | 🟢 🟡 🟢 | [Сводка приёмки](https://github.com/CPiracy/PWMobile/issues/292#issuecomment-7876689959). [Два запуска и источники флагов](self-hosted-acceptance.md#доступность-функций-при-входе-20-декабря). Проверить пустую коллекцию Skins в APK. |
 | 🔵 | [#293](https://github.com/CPiracy/PWMobile/issues/293) | Avatar в Friend | 🔵 🔵 | Установить назначение и условия доступности кнопки. |
+| 🔴 | [#294](https://github.com/CPiracy/PWMobile/issues/294) | Список и страницы Firm | 🔵 🔴 🔴 | [Диагностика](self-hosted-acceptance.md#различение-торговых-экранов). Установить запрос списка отдельно от покупки и продажи. |
+| 🔵 | [#295](https://github.com/CPiracy/PWMobile/issues/295) | Daily Packs и строка валют | 🔵 🔵 | [Наблюдения](https://github.com/CPiracy/PWMobile/issues/292#issuecomment-7876689959). Разделить данные карточек и вёрстку. |
 
 ### v0.1
 

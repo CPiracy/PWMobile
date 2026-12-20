@@ -9,6 +9,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from time import sleep
 
+import pytest
 import test_global_game as fixture
 from loopback_client import integer, position, text
 from protocol.fixture_fields import scalar_fields
@@ -65,7 +66,8 @@ def walk_to_guide(client, scene, mission):
     return last
 
 
-def test_starter_routes_after_restart(tmp_path):
+@pytest.mark.parametrize("interrupt", [False, True], ids=["direct", "restart_at_guide"])
+def test_starter_routes_after_restart(tmp_path, interrupt):
     """Check both models per profession, turn in once and resume on one persistent database."""
     files = ConfigFiles.load([Path(os.environ["PWM_ACCEPTANCE_PROFILE"]).resolve()])
     _, args = parse_options(
@@ -163,20 +165,28 @@ def test_starter_routes_after_restart(tmp_path):
             assert wardrobe == [(2, 2**64 - 1)] * 9 + [(3, 0)] * 9, key
             check_vitals(client, role, key)
             point = walk_to_guide(client, scene, mission)
-            for success in (1, 0):
-                client.send(12895, integer(1, mission.mission_id))
-                assert wait_for(client, 12550) == {1: mission.mission_id, 2: success}, key
+            if interrupt:
+                client.send(1)
+                wait_for(client, 2)
+            else:
+                turn_in(client, mission.mission_id, key)
             record = game.role(account, role)
             assert record["max_hp"] == options["starting_stats"][key]["max_hp"]
             saved = tuple(record[k] for k in "xyz")
             assert math.dist(saved, point) < 0.001, key
             return account, role, scene.class_id, saved, mission.mission_id, key
 
+    def turn_in(client, mission_id, key):
+        """Require one success and one refusal for the same starter."""
+        for success in (1, 0):
+            client.send(12895, integer(1, mission_id))
+            assert wait_for(client, 12550) == {1: mission_id, 2: success}, key
+
     def coordinates(packet):
         """Read the scene assignment in XYZ order."""
         return tuple(struct.unpack("<f", packet[i])[0] for i in (6, 7, 8))
 
-    def reconnect(state):
+    def reconnect(state, *, at_guide=False):
         """Require the saved position and reject duplicate quest rewards after restart."""
         account, role, expected, saved, mission_id, key = state
         with case.connect(game, case.ticket(web, accounts[account])[1]) as client:
@@ -187,11 +197,25 @@ def test_starter_routes_after_restart(tmp_path):
             assert packet[1] == expected and math.dist(coordinates(packet), saved) < 0.001, account
             client.send(10276, integer(1, 1))
             check_vitals(client, role, key)
-            client.send(12895, integer(1, mission_id))
-            assert wait_for(client, 12550) == {1: mission_id, 2: 0}
+            if at_guide:
+                entries = wait_for(client, 11306, repeated=True)
+                ready = [
+                    entry for field, entry in entries if field == 1 and dict(scalar_fields(entry))[1] == mission_id
+                ]
+                assert len(ready) == 1, key
+                case.assert_mission_entry(ready[0], mission_id, 2)
+                turn_in(client, mission_id, key)
+            else:
+                client.send(12895, integer(1, mission_id))
+                assert wait_for(client, 12550) == {1: mission_id, 2: 0}
+            if missions[mission_id].experience and not options.get("progression"):
+                assert game.role(account, role)["experience"] == missions[mission_id].experience, key
 
     with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         states = [state for state in pool.map(create_and_walk, models) if state is not None]
         assert len(states) == len(allowed)
+    if interrupt:
+        with serve() as (web, game), ThreadPoolExecutor(12) as pool:
+            list(pool.map(lambda state: reconnect(state, at_guide=True), states))
     with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         list(pool.map(reconnect, states))

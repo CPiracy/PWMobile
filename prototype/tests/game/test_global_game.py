@@ -5545,7 +5545,16 @@ class GlobalGameTest(LoopbackCase):
                 (clients[2], {1: 1, 2: seller_id, 3: b"WorldBidSeller", 4: 45, 5: 184561, 7: now}),
             ):
                 client.send(11627)
+                if client is clients[0]:
+                    for index in range(len(extra_lot_ids)):
+                        returned = dict(scalar_fields(self.take(client, 10408)[3]))
+                        self.assertEqual((returned[1], returned[4]), (184561, index % 10 + 1))
                 self.assertEqual(self.take(client, 12867), expected)
+                client.send(11627)
+                self.assertEqual(self.take(client, 12867), expected)
+            with closing(web.connect()) as database:
+                inventory = load_bag(database, seller_id)
+                self.assertEqual(sum(stack.quantity for stack in inventory.values()), len(extra_lot_ids))
 
     def test_authored_guild_bid_uses_native_request_and_returns_updated_row(self):
         """Apply a native Guild War bid only to an active member's synthetic lot."""

@@ -29210,11 +29210,12 @@ intro_cutscene = 8123
             action={"position": [1, 0, 0], "radius": 0.3},
         )
         stats = {"4:0": LAB_STARTING_STATS["1:0"]}
-        with self.serve(scene, starting_stats=stats) as (web, game):
+        with self.serve(scene) as (web, game):
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "LateStarter", profession=4)
                 self.read_scene(client, role)
+                self.assertIsNone(game.role("local", role)["hp"])
 
         def resume(client):
             """Select the preexisting role and wait for its current mission progress."""
@@ -29227,7 +29228,9 @@ intro_cutscene = 8123
             client.send(10276, integer(1, 1))
             self.take(client, 10870)
             self.take(client, 12432)
-            self.take(client, 12432)
+            attributes = self.take(client, 12432)
+            self.assertEqual((attributes[2], attributes[5]), (49, 49))
+            self.assertEqual((attributes[3], attributes[6]), (61, 61))
             return self.take(client, 11306, repeated=True)
 
         serve = partial(self.serve, scene, quest=starter, starting_stats=stats)

@@ -1952,3 +1952,9 @@ US-094, Wizard первого уровня, AppGallery 1.799.0, 20 декабр�
 | 3 | [Offline, серый](screenshots/acceptance-20261220/world-status/review/world-three-status.png) | 20:19:05 и 20:19:09 |
 
 При переходе с 0 на 1 [повторное открытие списка](screenshots/acceptance-20261220/world-status/review/world-one-cached.png) в 20:17:15 сохранило старое отображение. Нового GET не было. После перезапуска Android_HW.txt и NewServerList_ZS.txt вернулись с HTTP 200 и появилась новая подпись. Исходный файл восстановлен побайтно. Влияние непустого дополнительного списка и правила допуска в мир при каждом статусе требуют отдельных проверок.
+
+### Основной список и New Server
+
+[Global AppGallery](screenshots/acceptance-20261220/world-global/review/servers-two.png) в 19:50:37 показывает US-098 Conquest с зелёной подписью Smooth. В сохранённых файлах Android_HW и Android_ZS для Conquest шестая колонка равна 1, у Cloudpeak 2. Снимок и локальные файлы относятся к разным загрузкам. Из этого сравнения нельзя вывести порог нагрузки издателя.
+
+На лабораторном эмуляторе [пустой дополнительный список](screenshots/acceptance-20261220/world-announcement/review/world-three-title2.png) не показывает кнопку New Server. При следующем тесте основной список восстановлен с исходным значением 2. Дополнительный файл содержал одну тестовую строку с разделением табуляцией, полями 1, EU, 1, 1220000000, 1. В 20:30:11 и 20:30:15 CDN вернул HTTP 200 для обоих файлов. Появилась [кнопка New Server](screenshots/acceptance-20261220/world-announcement/review/world-extra-title.png), которая открыла [анонс EU, 12/20 0:00, Ready](screenshots/acceptance-20261220/world-announcement/review/world-extra-new.png). В [Rec. Server](screenshots/acceptance-20261220/world-announcement/review/world-extra-status.png) для Local Lab остался Full, как и в исходном запуске с пустым дополнительным файлом. Оба файла после опыта восстановлены.

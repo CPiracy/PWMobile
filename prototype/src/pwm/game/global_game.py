@@ -2775,6 +2775,7 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
         BUY_MARKET_ITEM: "buy_market_item",
         global_limit_shop.REQUEST: "list_limit_shop",
         global_limit_shop.BUY: "buy_limit_shop",
+        global_currency_exchange.REQUEST: "exchange_coins",
     }.get(message, f"command_{message}" if known else "unknown")
     if accepted_transition is not None:
         diagnostics.report(operation, "accepted", transition=accepted_transition)
@@ -6561,21 +6562,34 @@ class GameHandler(BaseRequestHandler):
             payload: Decoded packet carrying source, target, amount and reply index.
             decoded: Optional request model from the dispatcher.
         """
+        message = global_currency_exchange.REQUEST
         if (arguments := global_currency_exchange.request_fields(payload, decoded=decoded)) is None:
-            return
+            return diagnose_request(self.server, message, "invalid_request")
         source, target, amount, index = arguments
         profile = self.server.currency_exchange
         balances = None
-        if profile is not None and target == SILVER_COIN:
+        if profile is None:
+            reason = "profile_disabled"
+        elif target != SILVER_COIN:
+            reason = "unsupported_target"
+        else:
             try:
                 with self.server.world.transaction(write=True) as database:
                     role = owned_role(database, self.account.id, self.role_id)
-                    if role is not None:
+                    if role is None:
+                        reason = "role_unavailable"
+                    else:
                         balances = profile.settle(database, self.role_id, self.server.wallet_defaults, source, amount)
+                        if balances is None:
+                            reason = "transaction_rejected"
             except storage_errors.Error as error:
                 balances = None
+                reason = "storage_error"
                 record("game_currency_exchange_failed", role_id=self.role_id, reason=type(error).__name__)
-        if balances is not None:
+        if balances is None:
+            diagnose_request(self.server, message, reason)
+        else:
+            diagnose_request(self.server, message, accepted_transition="wallet_committed")
             self.publish_wallet(balances)
         self.reply(
             global_currency_exchange.RESULT,

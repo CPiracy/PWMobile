@@ -384,3 +384,69 @@ def test_sale_order_diagnostics_follow_commit(monkeypatch, accepted):
         events.assert_called_once_with(
             "game_request_rejected", operation="buy_limit_shop", result="rejected", reason="transaction_rejected"
         )
+
+
+@pytest.mark.parametrize(
+    "case, reason",
+    [
+        ("malformed", "invalid_request"),
+        ("disabled", "profile_disabled"),
+        ("other_target", "unsupported_target"),
+        ("no_role", "role_unavailable"),
+        ("refused", "transaction_rejected"),
+        ("rollback", "storage_error"),
+        ("accepted", None),
+    ],
+)
+def test_coin_exchange_diagnostics(monkeypatch, case, reason):
+    """Report only the outcome of an exchange while preserving wallet notifications."""
+    from contextlib import contextmanager
+
+    from pwm.db.errors import OperationalError
+    from pwm.game import global_currency_exchange as exchange
+    from pwm.game.global_game import SILVER_COIN
+
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    monkeypatch.setattr("pwm.game.global_game.owned_role", lambda *_: None if case == "no_role" else object())
+    target = SILVER_COIN + 1 if case == "other_target" else SILVER_COIN
+    request = None if case == "malformed" else (1, target, 7654321, 23)
+    monkeypatch.setattr(exchange, "request_fields", Mock(return_value=request))
+    balances = {SILVER_COIN: 199, 1: 25}
+    settle = Mock(return_value=balances if case in ("accepted", "rollback") else None)
+
+    @contextmanager
+    def transaction(*, write):
+        """Fail on commit to exercise rollback after a successful settlement."""
+        assert write
+        yield None
+        if case == "rollback":
+            raise OperationalError("private detail")
+
+    handler = object.__new__(GameHandler)
+    handler.server = SimpleNamespace(
+        request_diagnostics=RequestDiagnostics(),
+        currency_exchange=None if case == "disabled" else SimpleNamespace(settle=settle),
+        world=SimpleNamespace(transaction=transaction),
+        wallet_defaults={},
+    )
+    handler.account = SimpleNamespace(id=1)
+    handler.role_id = 1
+    handler.publish_wallet = Mock()
+    handler.reply = Mock()
+    handler.exchange_coins(b"private exchange")
+    assert settle.call_count == int(case in ("accepted", "refused", "rollback"))
+    if case == "malformed":
+        handler.reply.assert_not_called()
+    else:
+        handler.reply.assert_called_once_with(exchange.RESULT, command_type(exchange.RESULT)(f1=reason is None, f2=23))
+    if reason is None:
+        handler.publish_wallet.assert_called_once_with(balances)
+        events.assert_called_once_with(
+            "game_request_accepted", operation="exchange_coins", result="accepted", transition="wallet_committed"
+        )
+    else:
+        handler.publish_wallet.assert_not_called()
+        events.assert_called_once_with(
+            "game_request_rejected", operation="exchange_coins", result="rejected", reason=reason
+        )

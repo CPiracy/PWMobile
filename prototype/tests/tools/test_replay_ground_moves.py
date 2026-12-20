@@ -14,6 +14,7 @@ def floor():
         class_id=91,
         require_ground_contact=True,
         ground_profile="test",
+        wall_slide=lambda a, b: None,
         ground_correction=lambda p: tuple(round(x * 100) for x in p),
         accepts_move=lambda a, b: b[0] - a[0] <= 1,
         accepts_saved_position=lambda position, profile: position[2] == 0,
@@ -44,6 +45,8 @@ def test_one_way_and_unsavable_moves_do_not_count_as_recovered():
         "repeated_correction_runs": 1,
         "longest_correction_run": 5,
         "forward": 4,
+        "slide_candidates": 0,
+        "recorded_slides": 0,
         "bidirectional": 3,
         "recoverable": 2,
         "invalid_nearest_returns": 0,
@@ -60,7 +63,7 @@ def test_bad_event_fails_without_exposing_log_values(point):
         replay(floor(), [refusal([1, 0, 0]), refusal(point)])
 
 
-@pytest.mark.parametrize("event", ["game_position_saved", "game_scene_assigned"])
+@pytest.mark.parametrize("event", ["game_position_saved", "game_scene_assigned", "game_wall_slide"])
 def test_correction_runs_are_scoped_to_one_role_and_reset_on_progress(event):
     """Distinguish repeated wall contact from isolated corrections in a shared log."""
     rejected = dict(json.loads(refusal([1, 0, 0])), role_id=1, instance=1)
@@ -77,6 +80,25 @@ def test_correction_runs_are_scoped_to_one_role_and_reset_on_progress(event):
     report = replay(floor(), map(json.dumps, events))
     assert report["repeated_correction_runs"] == 2
     assert report["longest_correction_run"] == 2
+
+
+def test_recorded_slides_do_not_count_as_rejections():
+    """Report a slide-only log without mixing scenes or inventing a refusal."""
+    lines = [json.dumps({"event": "game_wall_slide", "scene": scene}) for scene in (91, 92, 91)]
+    report = replay(floor(), lines)
+    assert report["recorded_slides"] == 2
+    assert report["requests"] == report["slide_candidates"] == report["longest_correction_run"] == 0
+
+
+def test_replayed_slide_candidates_are_distinct_from_direct_moves():
+    """Count eligible projections by frequency without crediting the requested endpoint."""
+    scene = floor()
+    scene.wall_slide = lambda a, b: (a[0], a[1], b[2]) if b[2] else None
+    blocked = refusal([2, 0, 1])
+    report = replay(scene, [blocked, blocked, refusal([1, 0, 1]), refusal([2, 0, 0])])
+    assert report["slide_candidates"] == 2
+    assert report["forward"] == 1
+    assert report["recorded_slides"] == 0
 
 
 def test_invalid_role_does_not_merge_unrelated_runs():

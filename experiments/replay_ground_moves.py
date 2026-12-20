@@ -47,6 +47,8 @@ def replay(scene, lines):
 
     Returns:
         Counts weighted by request frequency and the number of distinct moves.
+        Recorded slides are separate from refused requests. Slide candidates
+        count historical refusals with a walkable projection on this terrain.
         Runs count consecutive refusals at the same origin per role and instance.
         An anonymous log is treated as one role. Saves and scene assignments reset runs.
         Return counts simulate grounded replies at float32 precision. They
@@ -60,7 +62,7 @@ def replay(scene, lines):
     moves = Counter()
     recorded = Counter()
     runs = {}
-    repeated = longest = 0
+    repeated = longest = recorded_slides = 0
     for number, line in enumerate(lines, 1):
         if not line.lstrip().startswith("{"):
             continue
@@ -70,10 +72,12 @@ def replay(scene, lines):
             raise ValueError(f"Invalid world event on line {number}") from None
         role = event.get("role_id")
         kind = event.get("event")
-        if kind not in ("game_scene_assigned", "game_position_saved", "game_position_rejected"):
+        if kind not in ("game_scene_assigned", "game_position_saved", "game_position_rejected", "game_wall_slide"):
             continue
         if role is not None and type(role) is not int:
             raise ValueError(f"Invalid role on line {number}")
+        if kind == "game_wall_slide" and event.get("scene") == scene.class_id:
+            recorded_slides += 1
         if kind != "game_position_rejected":
             runs.pop(role, None)
             continue
@@ -104,10 +108,10 @@ def replay(scene, lines):
             ):
                 raise ValueError(f"Invalid correction on line {number}")
             recorded[tuple(start), tuple(reply)] += 1
-    if not moves:
+    if not moves and not recorded_slides:
         raise ValueError(f"No corrections for scene {scene.class_id}")
     invalid_nearest = invalid_ground = 0
-    forward = bidirectional = recoverable = 0
+    forward = bidirectional = recoverable = slide_candidates = 0
     for (start, end), count in moves.items():
         nearest = tuple(round(v * 100) for v in start)
         ground = scene.ground_correction(start)
@@ -118,6 +122,8 @@ def replay(scene, lines):
         if not ground_ok:
             invalid_ground += count
         if not scene.accepts_move(start, end):
+            if scene.wall_slide(start, end) is not None:
+                slide_candidates += count
             continue
         forward += count
         if scene.accepts_move(end, start):
@@ -131,6 +137,8 @@ def replay(scene, lines):
         repeated_correction_runs=repeated,
         longest_correction_run=longest,
         forward=forward,
+        slide_candidates=slide_candidates,
+        recorded_slides=recorded_slides,
         bidirectional=bidirectional,
         recoverable=recoverable,
         invalid_nearest_returns=invalid_nearest,

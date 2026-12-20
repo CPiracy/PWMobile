@@ -1978,3 +1978,28 @@ Global AppGallery, US-094, Etherblade, Wizard. Время московское. 
 После продолжения диалога и пропуска ролика [началось задание Guide's Secrets](screenshots/acceptance-20261220/objectives/review/questcheck2.png). К 21:22:22 персонаж достиг третьего уровня. Это переход по цепочке в Etherblade. Он не определяет радиус проверки точки для Aid the Needy в другом городе. Карта отображает целые числа, а снимок сделан позже смены цели. В #299 сохраняем 0,5 до измерения с достаточной точностью.
 
 В 21:22:35 в [Friend](screenshots/acceptance-20261220/objectives/review/friendpanel.png) нет недавних контактов. Нажатие Avatar открыло [Custom](screenshots/acceptance-20261220/objectives/review/avatar.png) с Upload и Default. Подпись относит портрет к чату и списку друзей. Вторая вкладка [Status Tags](screenshots/acceptance-20261220/objectives/review/statustags.png) открывает выбор тегов. Ничего не загружали и не применяли. Для #293 подтверждено назначение кнопки и доступность в этих условиях. Минимальный уровень, обработчик и причина отказа на стенде пока неизвестны.
+
+### Проверка без платежей на стенде
+
+20 декабря 2026 года, a895d0c8. Локальный сервер, AppGallery 1.799.0.3715, Mesa 960 × 540. У персонажа первого уровня включены `currency_exchange`, `allow_silver_ingots` и `allow_gold_ingots`. Оба способа тестовых покупок выключены. Покупки и обмен не подтверждали.
+
+- В [Mall](screenshots/acceptance-20261220/profile-check/review/mall-disabled.png) вкладки Recharge нет. Игровые предложения видны.
+- [Offer](screenshots/acceptance-20261220/profile-check/review/offer-disabled.png) открывает только Daily Packs с пустыми карточками и ошибками словаря. [Повторный выбор персонажа](screenshots/acceptance-20261220/profile-check/review/offer-relogin.png) оставляет экран доступным. Встроенная [кнопка Recharge](screenshots/acceptance-20261220/profile-check/review/offer-recharge.png) сообщает о недоступности.
+- В Mall [первый плюс](screenshots/acceptance-20261220/profile-check/review/mall-plus-one.png) открыл обмен на серебряные монеты. [Второй](screenshots/acceptance-20261220/profile-check/review/second-isolated.png) и [третий](screenshots/acceptance-20261220/profile-check/review/mall-plus-three.png) не открыли обмен. [Четвёртый](screenshots/acceptance-20261220/profile-check/review/mall-plus-four.png) и [пятый](screenshots/acceptance-20261220/profile-check/review/mall-plus-five.png) показали ожидаемый отказ.
+- В настройках сервера два флага слитков разрешают источники для обмена **на серебряные монеты**. Они не добавляют два других направления. В тесте задан курс 7 с комиссией 2, а на экране указан курс 10. Указанные суммы не следует использовать для расчётов до сверки цены подтверждения.
+
+### Проверка срока Timed Offer
+
+В том же клиенте после перезапуска на отдельной копии базы проверен [магазин с включённым предложением](screenshots/acceptance-20261220/catalog-check/review/catalog-active.png). Номер версии 23, индекс 0, тип 0, предмет 24535. Пример в TOML не переносит контент в репозиторий. Время UTC, 20 декабря 2026 года.
+
+| Время | Экран |
+| --- | --- |
+| 20:48:28 | [Две единицы красителя, цена 15 вместо 20, остаток три покупки](screenshots/acceptance-20261220/catalog-check/review/timed-live.png). Внизу надпись об отсутствии ограничения времени. |
+| 20:50:45 | [Повторное открытие до срока](screenshots/acceptance-20261220/catalog-check/review/timed-before-end.png). |
+| 20:52:04 | Истёк срок по часам сервера. |
+| 20:52:07 | [На уже открытой странице товар остался](screenshots/acceptance-20261220/catalog-check/review/timed-after-end.png). |
+| 20:52:25 | [При открытии Mall видна вкладка](screenshots/acceptance-20261220/catalog-check/review/mall-expired.png). |
+| 20:52:37 | [После запроса карточка видна без выбора](screenshots/acceptance-20261220/catalog-check/review/timed-expired.png). |
+| 20:52:48 | [После закрытия и нового открытия вкладка скрыта](screenshots/acceptance-20261220/catalog-check/review/timed-resync.png). Остальные игровые категории сохранены. |
+
+На этом прогоне диагностика выключена. [Nirvana](screenshots/acceptance-20261220/catalog-check/review/second-nirvana.png) снова открылась. [Подтверждение Stuck](screenshots/acceptance-20261220/catalog-check/review/stuck-off-confirm.png) [не сдвинуло роль](screenshots/acceptance-20261220/catalog-check/review/stuck-off.png), [диалог](screenshots/acceptance-20261220/catalog-check/review/mission-off-dialog.png) [не изменил задание](screenshots/acceptance-20261220/catalog-check/review/mission-off-end.png). Состояние до начала акции, часовые предложения и достижение лимита в APK не проверены.

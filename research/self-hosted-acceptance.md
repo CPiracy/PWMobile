@@ -1050,3 +1050,18 @@ RTX, 39 тестов и 13 подслучаев с проверкой ответ
 | 9, 10, 11, 13 | 5602 |
 
 Две новые проверки сначала не прошли. В объединённом прогоне прошли 123 теста, Ruff замечаний не выдал. Проверка полного профиля вернула код 2 до создания базы. Число отсутствующих описаний не изменилось.
+
+### Диагностика на живом стенде
+
+20 декабря 2026 года, a895d0c8, профиль с 14 картами и отдельная копия базы RTX. AppGallery 1.799.0.3715, эмулятор 5616, Mesa, 960 × 540. RowanBrook, уровень 1, карта 91, канал 2. Время в таблице UTC. Проверяли сокращённый профиль без оплаты и без тестового пополнения. Приёмку полной конфигурации не запускали в обход её ошибок.
+
+| Время | Действие | Наблюдение |
+| --- | --- | --- |
+| 20:38:28 | Вход в сцену | В 20:38:34 [кнопка Nirvana видна](screenshots/acceptance-20261220/profile-check/review/enter-one.png), к 20:38:44 [окно открылось](screenshots/acceptance-20261220/profile-check/review/enter-one-late.png). |
+| 20:38:55 | Submit при нулевом балансе | [Клиент сообщает об отсутствии лотосов](screenshots/acceptance-20261220/profile-check/review/nirvana-zero.png). Отдельная серверная команда открытия не подтверждена. |
+| 20:40:34 | Timed Offer без каталога | [Пустая страница](screenshots/acceptance-20261220/profile-check/review/timed-empty.png), `list_limit_shop`, отказ `profile_disabled`. |
+| 20:41:20 и 20:41:51 | [Stuck](screenshots/acceptance-20261220/profile-check/review/stuck-dialog.png) | После [первого](screenshots/acceptance-20261220/profile-check/review/stuck-yes.png) и [второго подтверждения](screenshots/acceptance-20261220/profile-check/review/stuck-two.png) пришёл 12537 с `unsupported_command`. [Cancel](screenshots/acceptance-20261220/profile-check/review/stuck-cancel.png) между ними оставил настройки открытыми. Счётчик и перенос не запустились. |
+| 20:42:09 | [Диалог проводника](screenshots/acceptance-20261220/profile-check/review/mission-tap.png) | [Остался Tap to accept quest](screenshots/acceptance-20261220/profile-check/review/mission-next3.png). `mission_accept`, причина `mission_not_found`, переход `unchanged`. |
+| 20:44:46 | Возврат через Characters | В 20:44:51 [кнопка на панели](screenshots/acceptance-20261220/profile-check/review/login-two.png), к 20:45:02 [вновь открыто окно Nirvana](screenshots/acceptance-20261220/profile-check/review/login-two-late.png). |
+
+После перезапуска с `request_diagnostics = false` повторили вход, открытие магазина, попытки Stuck и принятия. В 20:48:54 сохранилось штатное событие `game_route_unavailable` для 12537. Во втором прогоне нет ни одной расширенной записи `game_request_*`. Диагностика #298 проверена независимо от реализации отказавших функций. Для #296 требуется шестисекундный отменяемый отсчёт на экране и сохранение результата при повторном входе.

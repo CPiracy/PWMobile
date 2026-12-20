@@ -133,6 +133,31 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             world_duration=600,
         )
 
+    def test_records_recover_an_unsold_item_only_for_its_seller_after_restart(self):
+        """Return one expired personal listing without its old ID or a sale."""
+        with self.world(90) as (web, game):
+            seller, other = self.create_participants(web, game, ("ReturnSeller", "OtherViewer"))
+            self.assertTrue(game.grant_item("local", seller[1], ITEM, 1))
+            (stack,) = self.inventory(web, seller)
+            status, created = self.action(web, seller, "create", expires_at=200, item_guid=stack["guid"])
+            self.assertEqual(status, 200)
+            self.assertEqual(self.action(web, seller, "history"), (200, {"sales": []}))
+            self.assertEqual(self.inventory(web, seller), [])
+        with self.world(200) as (web, game):
+            seller, other = self.relogin(web, (seller, other))
+            self.assertEqual(self.action(web, other, "history"), (200, {"sales": []}))
+            self.assertEqual(self.inventory(web, seller), [])
+            history = self.action(web, seller, "history")
+            self.assertEqual(history[0], 200)
+            (returned,) = self.inventory(web, seller)
+            self.assertEqual(returned, stack | {"guid": returned["guid"]})
+            self.assertEqual(self.action(web, seller, "history"), history)
+            self.assertEqual(self.inventory(web, seller), [returned])
+            self.assertEqual(self.action(web, seller, "balance")[1]["available"], 100)
+            with web.transaction() as db:
+                state = local_auction_bid.read_bid_lot(db, created["lot_id"])
+                self.assertEqual(state["closure"], "expired")
+
     def test_records_retry_an_expired_win_after_freeing_space_and_restarting(self):
         """Recover a held purchase without an old listing ID or a second charge."""
         from pwm.game.global_inventory import consume_item_stack, load_bag

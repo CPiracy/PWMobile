@@ -7026,7 +7026,7 @@ class GameHandler(BaseRequestHandler):
         if not (buyouts or bids):
             return
         if bids:
-            self.server.retry_auction_wins(self.account, self.role_id)
+            self.server.retry_auction_deliveries(self.account, self.role_id)
         with self.server.world.transaction() as database:
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:
@@ -17355,28 +17355,28 @@ class GlobalGameServer(ThreadingTCPServer):
             sale_delivery=self.world.settings.economy.delivery.get("auction", "bag"),
         )
 
-    def retry_auction_wins(self, account, role_id):
-        """Settle outstanding purchases even after their listings have vanished.
+    def retry_auction_deliveries(self, account, role_id):
+        """Settle purchases and personal returns after their listings have vanished.
 
         Each settlement rechecks eligibility and commits separately so a full
         bag cannot undo a different delivery or hide the existing records.
 
         Args:
             account: Authenticated account requesting records.
-            role_id: Owned character whose wins should be retried.
+            role_id: Owned character whose deliveries should be retried.
         """
         clock = self.world.clock
         with self.world.transaction() as database:
             if owned_role(database, account.id, role_id) is None:
                 return
-            lots = local_auction_bid.pending_wins(database, role_id, int(clock()))
+            lots = local_auction_bid.pending_deliveries(database, role_id, int(clock()))
         for lot in lots:
             try:
                 self.settle_viewed_bid(account, role_id, lot)
             except storage_errors.Error as error:
-                record("game_auction_win_storage_error", role_id=role_id, lot_id=lot, error=type(error).__name__)
+                record("game_auction_delivery_storage_error", role_id=role_id, lot_id=lot, error=type(error).__name__)
             except RuleError as error:
-                record("game_auction_win_pending", role_id=role_id, lot_id=lot, reason=str(error))
+                record("game_auction_delivery_pending", role_id=role_id, lot_id=lot, reason=str(error))
 
     def test_bid_action(self, account, role_id, body):
         """Apply an isolated test bid action for an owned role.
@@ -17422,7 +17422,7 @@ class GlobalGameServer(ThreadingTCPServer):
         clock = self.world.clock
         initial = self.test_bid_credits
         if action == "history":
-            self.retry_auction_wins(account, role_id)
+            self.retry_auction_deliveries(account, role_id)
         if action in ("balance", "history"):
             with self.world.transaction() as database:
                 if action == "balance":

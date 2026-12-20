@@ -265,8 +265,8 @@ def lot_state(database, lot_id):
     return execute(database, query).fetchone()
 
 
-def pending_wins(database, role_id, now):
-    """List expired item lots whose leading bidder still awaits delivery.
+def pending_deliveries(database, role_id, now):
+    """List expired purchases and unsold personal items awaiting delivery.
 
     Args:
         database: Read transaction used to collect candidates before settlement.
@@ -279,7 +279,15 @@ def pending_wins(database, role_id, now):
     query = (
         select(BidLot.id)
         .join(BidDelivery)
-        .where(BidLot.bidder_id == role_id, BidLot.closed_at.is_(None), BidLot.expires_at <= now)
+        .outerjoin(EventReward, EventReward.lot_id == BidLot.id)
+        .where(
+            BidLot.closed_at.is_(None),
+            BidLot.expires_at <= now,
+            or_(
+                BidLot.bidder_id == role_id,
+                and_(BidLot.bidder_id.is_(None), BidLot.owner_id == role_id, EventReward.lot_id.is_(None)),
+            ),
+        )
         .order_by(BidLot.expires_at, BidLot.id)
     )
     return [lot_id for (lot_id,) in execute(database, query)]

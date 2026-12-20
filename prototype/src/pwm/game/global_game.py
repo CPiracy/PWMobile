@@ -7318,6 +7318,10 @@ class GameHandler(BaseRequestHandler):
     def publish_bag_slots(self, slots, *, kitbag=False, refinement_levels=None, recipient_id=None, fate_items=None):
         """Send changed slots from the selected role's backpack or Knapsack.
 
+        Another session may deliver notifications out of commit order. Read
+        its affected slots under the recipient's send lock and finish the
+        read transaction before writing to the socket.
+
         Args:
             slots: Changed stacks keyed by slot, with None for cleared slots.
             kitbag: Whether these slots belong to Knapsack.
@@ -7325,10 +7329,6 @@ class GameHandler(BaseRequestHandler):
             recipient_id: When publishing for another session, the exact role that may receive these slots.
             fate_items: Native Fate data read in the inventory transaction.
         """
-        if refinement_levels is None:
-            refinement_levels = {} if kitbag else self.refinement_levels(slots.values())
-        if fate_items is None:
-            fate_items = {} if kitbag else self.fate_bag_items(slots.values())
         with self.send_lock if recipient_id is not None else nullcontext():
             player = None
             if recipient_id is not None:
@@ -7343,6 +7343,22 @@ class GameHandler(BaseRequestHandler):
                 player = self.scene_player
                 if self.scene_update_thread is not None and player is None:
                     return
+                try:
+                    with self.server.world.transaction() as database:
+                        current = load_bag(database, recipient_id, kitbag=kitbag)
+                        slots = {slot: current.get(slot) for slot in slots}
+                        refinement_levels = {} if kitbag else self.refinement_levels(slots.values(), database=database)
+                        fate_items = {} if kitbag else self.fate_bag_items(slots.values(), database=database)
+                except storage_errors.OperationalError as error:
+                    if not write_contention(error, include_locked=False):
+                        raise
+                    record("game_inventory_refresh_busy", role_id=recipient_id, slots=sorted(slots))
+                    return
+            else:
+                if refinement_levels is None:
+                    refinement_levels = {} if kitbag else self.refinement_levels(slots.values())
+                if fate_items is None:
+                    fate_items = {} if kitbag else self.fate_bag_items(slots.values())
             occupied = self.kitbag_slots if kitbag else self.bag_slots
             offset = self.bag_capacity if kitbag else 0
             for slot, stack in sorted(slots.items()):
@@ -15778,8 +15794,7 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.tickets_lock:
             entry = self.tickets.pop(ticket, None)
         if entry is None:
-            record("game_reject_reason", reason="no_entry",
-                   known=len(self.tickets))
+            record("game_reject_reason", reason="no_entry", known=len(self.tickets))
             return None
         account, token, deadline = entry
         with account.lock:
@@ -18251,7 +18266,6 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.fate_charms is None or native is not None and not self.native_fate_operations:
             raise RuleError("fate_charms_unavailable", 404)
         changed_slots = {}
-        fate_items = None
         with self.world.transaction(write=change is not None or native is not None) as database:
             role = owned_role(database, account.id, role_id)
             if role is None:
@@ -18286,7 +18300,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if formation:
                     handler.reply(global_eidolons.SYNC_FORMATION, global_eidolons.fate_formation(state["companions"]))
                 if changed_slots:
-                    handler.publish_bag_slots(changed_slots, recipient_id=role_id, fate_items=fate_items)
+                    handler.publish_bag_slots(changed_slots, recipient_id=role_id)
         return state
 
     def card_formation_state(self, account, role_id, *, upgrade=False):

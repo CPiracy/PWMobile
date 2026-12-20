@@ -3,6 +3,7 @@
 import math
 import os
 import struct
+from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -16,7 +17,7 @@ from pwm.api.local_world import LocalWorldServer
 from pwm.config.acceptance import acceptance_gaps
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
-from pwm.config.world import game_options, parse_options
+from pwm.config.world import game_options, parse_options, world_options
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_missions import parse_missions
 from pwm.runtime import _reserve_worker
@@ -76,6 +77,8 @@ def test_starter_routes_after_restart(tmp_path):
         require_game=True,
         scenario=resolve_scenario(files),
     )
+    lab_args = Namespace(**(vars(args) | {"accounts_file": None, "tls_cert": None, "tls_key": None}))
+    world = world_options(lab_args)
     primary, options = game_options(args)
     assert not acceptance_gaps(primary, options, economy=files.model.economy)
     scenes = {job: scene for scene in (primary, *options["extra_scenes"]) for job in scene.start_professions}
@@ -100,7 +103,17 @@ def test_starter_routes_after_restart(tmp_path):
         """Exercise the integrated launcher lifecycle including database disposal."""
         with ExitStack() as stack:
             start_web, start_tcp = _reserve_worker(stack), _reserve_worker(stack)
-            web = stack.enter_context(LocalWorldServer(case.database, port=0, accounts=accounts, start_game=start_game))
+            web = stack.enter_context(
+                LocalWorldServer(
+                    case.database,
+                    port=0,
+                    settings=files.model,
+                    start_game=start_game,
+                    **(world | {"accounts": accounts}),
+                )
+            )
+            assert web.party_follow == args.party_follow
+            assert web.settings.game == files.model.game
             game = stack.enter_context(web.game)
             start_web(web)
             start_tcp(game)

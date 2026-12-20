@@ -11,6 +11,8 @@ import test_phoenix_deadline
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
+from pwm.db import visits
+from pwm.db.errors import IntegrityError
 from pwm.db.ground_items import Drop
 from pwm.game import local_party
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
@@ -137,6 +139,70 @@ class TcpInstanceSignalTest(unittest.TestCase):
             self.assign(clients[4], source)
             role = game.role("user3", 4)
             self.assertEqual(tuple(role[axis] for axis in "xyz"), source.spawn)
+
+    def test_server_transfer_returns_group_members_to_their_personal_origin(self):
+        """Keep the recorded entrance across floor transfers and use it on a server-directed exit."""
+        accounts = fixture.ACCOUNTS | {"third": "third-group-transfer-return-test-key"}
+        roster = (1, 2, 3)
+        source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster, party_floors=(91,))
+        floor = Scene(91, (7, 8, 9), exit_to=SOURCE)
+        other = Scene(12, (10, 11, 12))
+        room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        entries = tuple(zip(accounts, roster, strict=True))
+        origins = {role: (role * 1.25, 2.5, 3.75) for role in roster}
+        with (
+            self.serve(
+                source,
+                extra_scenes=(room, floor, other),
+                combat=combat,
+                accounts=accounts,
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            ) as (web, game),
+            ExitStack() as stack,
+        ):
+            web.clock = lambda: 1000
+            clients = {}
+            for role, key in zip(roster, accounts.values(), strict=True):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                clients[role] = client
+                self.take(client, 10003)
+                self.assertEqual(self.create(client, f"Transfer{role}"), role)
+                self.read_scene(client, role, class_id=SOURCE)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(13032, fixture.position(origins[role]))
+                self.replies(client)
+            with web.transaction(write=True) as db:
+                party = local_party.create(db, roster[0])
+                for role in roster[1:]:
+                    local_party.join(db, role, party)
+            for index, command in enumerate((OPEN, ANSWER, ANSWER)):
+                client = clients[index + 1]
+                client.send(command, OPEN_PAYLOAD)
+                if index < 2:
+                    self.assertIn(11354, dict(self.replies(client)))
+            for client in clients.values():
+                self.assign(client, room)
+            account, role = entries[0]
+            self.assertTrue(game.transfer_role(account, role, floor.class_id))
+            self.assign(clients[role], replace(floor, instance=room.instance))
+            self.assertTrue(game.transfer_role(account, role, source.class_id))
+            self.assign(clients[role], source)
+            self.assertEqual(tuple(game.role(account, role)[axis] for axis in "xyz"), origins[role])
+            with web.transaction() as db:
+                self.assertIsNone(visits.current(db, role))
+            account, role = entries[1]
+            before = game.role(account, role)
+            self.assertFalse(game.transfer_role(account, role, other.class_id))
+            with self.assertRaises(IntegrityError):
+                game.persist_scene_entry(account, before, source, position=source.spawn)
+            self.assertEqual(game.role(account, role), before)
+            with web.transaction() as db:
+                self.assertEqual(tuple(visits.current(db, role)[axis] for axis in "xyz"), origins[role])
+            self.assertTrue(game.transfer_role(account, role, source.class_id))
+            self.assign(clients[role], source)
+            self.assertEqual(tuple(game.role(account, role)[axis] for axis in "xyz"), origins[role])
 
     def test_native_copy_voice_stops_at_the_deadline(self):
         self.check_instance_voice(victory=False)

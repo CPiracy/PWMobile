@@ -16352,6 +16352,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     ):
                         raise storage_errors.IntegrityError("Group admission changed before floor transfer")
                 elif self.has_group_visits and role["scene_class"] in self.visit_maps and position is not None:
+                    visit = visits.current(database, role["id"])
+                    if (visit is None and self.group_admission) or (
+                        visit is not None and visits.return_point(visit, scene) != tuple(position)
+                    ):
+                        raise storage_errors.IntegrityError("Group origin changed before return")
                     visits.finish(database, role["id"])
             if position is not None:
                 updated = role_store.update_role_position(
@@ -17270,6 +17275,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role = self.role(account_id, role_id)
             if role is None or (handler.scene.practice_recovery and role["hp"] == 0):
                 return False
+            entry_position = None
             if self.group_admission and scene_class in self.visit_maps:
                 if role["scene_class"] not in self.visit_maps:
                     return False
@@ -17278,10 +17284,19 @@ class GlobalGameServer(ThreadingTCPServer):
                     if root is None or not self.visit_active(database, root):
                         return False
                     scene = self.visit_map(root, scene_class)
+            elif self.has_group_visits and role["scene_class"] in self.visit_maps:
+                with self.world.transaction() as database:
+                    visit = visits.current(database, role_id)
+                if visit is not None:
+                    entry_position = visits.return_point(visit, scene)
+                    if entry_position is None:
+                        return False
+                elif self.group_admission:
+                    return False
             observe_match = scene_class in self.practice_battles and (
                 scene_class != CUJU_SCENE or scene.ball_round_id is None
             )
-            handler.enter_scene(role, destination=scene, observe_match=observe_match)
+            handler.enter_scene(role, destination=scene, entry_position=entry_position, observe_match=observe_match)
         return True
 
     def change_mission(self, account_id, role_id, quest, *, commit, from_interaction=False):

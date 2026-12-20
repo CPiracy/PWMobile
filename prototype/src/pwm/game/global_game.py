@@ -3448,11 +3448,22 @@ class GameHandler(BaseRequestHandler):
         """
         if self.supreme_calendar_config is None:
             return
-        config, (start, end, fields) = self.supreme_calendar_config
+        start, end, _ = self.supreme_calendar_config
         active = start <= now < end
         if self.supreme_calendar_active != active:
             self.supreme_calendar_active = active
-            self.reply(GAME_CONFIG, config + (fields if active else global_league_ranking.clear_supreme_calendar()))
+            self.publish_game_config()
+
+    def publish_game_config(self):
+        """Preserve unrelated scene and calendar settings when a sale changes."""
+        config = self.base_game_config
+        if self.ordinary_shop_open is not None:
+            tag = global_limit_shop.OPEN_LIMIT_SHOP_FIELD
+            config += command_type(GAME_CONFIG)(**{f"f{tag}": int(self.ordinary_shop_open)}).SerializeToString()
+        if self.supreme_calendar_config is not None:
+            fields = self.supreme_calendar_config[2]
+            config += fields if self.supreme_calendar_active else global_league_ranking.clear_supreme_calendar()
+        self.reply(GAME_CONFIG, config)
 
     def publish_scene_movement(self):
         """Queue the active participant's movement for nearby connections."""
@@ -6420,6 +6431,10 @@ class GameHandler(BaseRequestHandler):
         now = self.server.world.clock()
         with self.server.world.transaction() as database:
             body = self.server.limit_shop.snapshot(database, self.role_id, now)
+        ordinary_open = self.server.limit_shop.ordinary_status(now)
+        if self.ordinary_shop_open != ordinary_open:
+            self.ordinary_shop_open = ordinary_open
+            self.publish_game_config()
         timed_offers = [
             offer
             for offer in self.server.limit_shop.offers.values()
@@ -12429,10 +12444,6 @@ class GameHandler(BaseRequestHandler):
                 options[SEASON_PREPARE_START_LEVEL] = gate.season_prepare_start_level
             if (shop := self.server.token_shop) is not None:
                 options[OPEN_TOKEN_SHOP] = shop.enabled
-            if (daily := self.server.limit_shop) is not None and any(
-                offer.shop_type == global_limit_shop.ORDINARY_SHOP_TYPE for offer in daily.offers.values()
-            ):
-                options[global_limit_shop.OPEN_LIMIT_SHOP_FIELD] = 1
             if (limited := self.server.common_limit_shop) is not None and any(
                 offer.shop_type == limited_shop.PAVILION_SHOP_TYPE for offer in limited.offers.values()
             ):
@@ -12484,20 +12495,21 @@ class GameHandler(BaseRequestHandler):
                     options[DECORATION_COUNT_LIMIT_FIELD] = 8
                 if home.home_workshop:
                     options[WORKSHOP_OPEN_FIELD] = 1
-            config = (
+            self.base_game_config = (
                 command_type(GAME_CONFIG)(**{f"f{tag}": value for tag, value in options.items()}).SerializeToString()
                 + extension
             )
+            world = self.server.world
+            shop = self.server.limit_shop
+            self.ordinary_shop_open = shop.ordinary_status(world.clock()) if shop else None
             self.supreme_calendar_config = None
             if self.server.league_ranking_ui:
-                world = self.server.world
                 calendar = global_league_ranking.supreme_calendar(world.round_seasons, self.server.world_id)
                 if calendar is not None:
-                    self.supreme_calendar_config = config, calendar
-                    start, end, fields = calendar
+                    self.supreme_calendar_config = calendar
+                    start, end, _ = calendar
                     self.supreme_calendar_active = start <= world.clock() < end
-                    config += fields if self.supreme_calendar_active else global_league_ranking.clear_supreme_calendar()
-            self.reply(GAME_CONFIG, config)
+            self.publish_game_config()
             if bigworld is not None and bigworld.world_info:
                 self.reply(global_bigworld_chat.SYNC_WORLD_INFO, bigworld.world_info)
             if self.server.native_role_socket:

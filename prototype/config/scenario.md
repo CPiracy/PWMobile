@@ -397,8 +397,11 @@ window does not reset a character's daily purchases.
 
 The server checks the same window when listing and settling an offer.
 Type 0 provides Timed Offer entries. Types 1 and 3 control Time Store via
-Hourglass. The server updates the gate on the next catalogue request or
-scene sync. The type 0 tab can still be present when no sale is active.
+Hourglass. A configured type 0 tab is visible only while at least one
+ordinary offer is active. The server refreshes this flag on entry and
+during catalog synchronization, including scene sync. A sale starting or
+ending does not change the independent Time Store schedule. Personal
+purchase limits still apply to orders.
 Set `enabled = false` under `[scenario.profiles.limit_shop]` to keep
 the offers in the profile while stopping both sales. The server validates
 the entries but ignores their starting balance and orders. An empty offer

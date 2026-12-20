@@ -8152,6 +8152,7 @@ class GlobalGameTest(LoopbackCase):
                 )
             now = offer["expires_at"]
             client.send(12396)
+            self.assertEqual(self.take(client, 12035), {587: 0, 690: 0})
             self.assertEqual(self.take(client, 10158), {1: 6, 13: 0})
             client.send(10941, order)
             self.flush_commands(client)
@@ -8384,7 +8385,7 @@ class GlobalGameTest(LoopbackCase):
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "OfferStart")
-                self.read_scene(client, role, config={587: 0, 690: 1})
+                self.read_scene(client, role, config={587: 0, 690: 0})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
@@ -8392,6 +8393,7 @@ class GlobalGameTest(LoopbackCase):
                     now = current
                     if current >= 1000:
                         client.send(12396)
+                        self.assertEqual(self.take(client, 12035), {587: 0, 690: int(active)})
                     rows = self.take(client, 10158, repeated=True)
                     self.assertEqual([v for k, v in rows if k == 9], [37, 38] if active else [])
                     self.assertEqual(self.take(client, 10787, repeated=True), [(1, 0), (6, int(active))])
@@ -8428,7 +8430,7 @@ class GlobalGameTest(LoopbackCase):
             "version": 6,
             "starting_bound_ingots": 300,
             "offers": {
-                "37": base,
+                "37": base | {"starts_at": 1001},
                 "38": base | {"shop_type": 1, "expires_at": 1010},
                 "39": base | {"shop_type": 2},
                 "40": base | {"shop_type": 3, "expires_at": 1012},
@@ -8457,11 +8459,17 @@ class GlobalGameTest(LoopbackCase):
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "TimedOffers")
-                self.read_scene(client, role, config={587: 0, 690: 1})
+                self.read_scene(client, role, config={587: 0, 690: 0})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
-                self.assertEqual(rows(client), {37: 1000, 38: 10, 39: 1000, 40: 12})
+                self.assertEqual(rows(client), {38: 10, 39: 1000, 40: 12})
+                hourglass(client, True)
+
+                now = 1001
+                client.send(12396)
+                self.assertEqual(self.take(client, 12035), {587: 0, 690: 1})
+                self.assertEqual(rows(client), {37: 1001, 38: 9, 39: 1001, 40: 11})
                 hourglass(client, True)
 
                 now = 1009.75

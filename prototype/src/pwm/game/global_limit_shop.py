@@ -65,6 +65,23 @@ class LimitShop:
     starting_bound_ingots: int
     offers: dict[int, DailyLimitOffer]
 
+    def ordinary_status(self, now):
+        """Check the ordinary offer window independently of Time Store.
+
+        Args:
+            now: World clock time in Unix seconds.
+
+        Returns:
+            The ordinary tab state or None if this catalog has no ordinary offers.
+        """
+        state = None
+        for offer in self.offers.values():
+            if offer.shop_type == ORDINARY_SHOP_TYPE:
+                if offer.active_at(now):
+                    return True
+                state = False
+        return state
+
     def snapshot(self, database, role_id, now, *, bought=False):
         """Encode columns in the same offer order expected by the client.
 

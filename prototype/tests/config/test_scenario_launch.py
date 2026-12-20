@@ -58,7 +58,7 @@ def test_all_legacy_flags_have_one_mapping():
     launch = {"state", "port", "allow_registration", "game_port"}
     assert len(mapped) == len(set(mapped))
     expected = {action.dest for action in parser._actions} - {"help"}
-    assert len(expected) == 93
+    assert len(expected) == 94
     assert set(mapped) | launch == expected
     scene_fields = {field.name for field in fields(Scene) if field.init} - {"ground", "recovery_point"}
     assert set(SceneProfile.model_fields) == scene_fields | {"ground_poles", "derive_spawn_height"}
@@ -103,6 +103,8 @@ def test_old_and_new_launches_agree(tmp_path):
         "6",
         "--party-follow",
         "--game-request-diagnostics",
+        "--game-recovery-cast-fallback-ms",
+        "5750",
         "--game-world-chat-cooldown",
         "0",
     ]
@@ -116,7 +118,7 @@ def test_old_and_new_launches_agree(tmp_path):
     first = tmp_path / "world.toml"
     first.write_text(
         "[server]\ngame_port=0\n"
-        "[scenario]\nworld_id=6\nparty_follow=true\nrequest_diagnostics=true\nworld_chat_cooldown=0\n"
+        "[scenario]\nworld_id=6\nparty_follow=true\nrequest_diagnostics=true\nrecovery_cast_fallback_ms=5750\nworld_chat_cooldown=0\n"
         "[scenario.inputs]\nsend_mask_file='test.bin'\n"
         "[scenario.profiles]\nairbus=[]\nmail=[]\n"
         "story_timing={command='arrive',duration_seconds=9}\n"

@@ -97,24 +97,29 @@ def resolve_recovery_points(root, scenes):
     return result
 
 
-def recovery_cast_time(root, scenes):
+def recovery_cast_time(root, scenes, *, fallback=None):
     """Read the recovery skill cast duration when a verified destination exists.
 
     Args:
         root: Optional mounted profession resource directory.
         scenes: Resolved public scenes and private templates.
+        fallback: Configured duration for missing skill data in milliseconds.
 
     Returns:
-        Positive cast duration in milliseconds, or None without a point or row.
+        Positive cast duration in milliseconds, or None without a point or timing data.
 
     Raises:
         ValueError: The recovery skill ID, duration or localization is invalid.
     """
-    if root is None or not any(scene.recovery_point is not None for scene in scenes):
+    if not any(scene.recovery_point is not None for scene in scenes):
         return None
+    if fallback is not None and (type(fallback) is not int or not 0 < fallback < 2**31):
+        raise ValueError("Invalid recovery_cast_fallback_ms")
+    if root is None:
+        return fallback
     row = localized_rows(root, "SkillXmlBase", {9009}, ("SkillXmlID", "LoadTime"), optional=True).get(9009)
     if row is None:
-        return None
+        return fallback
     try:
         skill_id = int(row["SkillXmlID"])
         duration = int(row["LoadTime"])

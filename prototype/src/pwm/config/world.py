@@ -63,6 +63,9 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument(
         "--game-authored-scenes-only", action="store_true", help="skip mounted map discovery for isolated tests"
     )
+    parser.add_argument(
+        "--game-recovery-cast-fallback-ms", type=int, help="recovery duration when the mounted skill is absent"
+    )
     parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
     parser.add_argument(
         "--game-extra-scene", type=Path, action="append", help="additional scene profile for the game listener"
@@ -529,7 +532,9 @@ def game_options(args):
 
         scenes.extend(discover_scenes(args.game_profession_cdn_root, scenes, grids))
     scenes = resolve_recovery_points(args.game_profession_cdn_root, scenes)
-    recovery_cast_ms = recovery_cast_time(args.game_profession_cdn_root, scenes)
+    recovery_cast_ms = recovery_cast_time(
+        args.game_profession_cdn_root, scenes, fallback=args.game_recovery_cast_fallback_ms
+    )
     if args.game_home_scene is not None:
         home_scene = scenes.pop(len(profiles) - 1)
     if args.game_starter_rewards is not None:

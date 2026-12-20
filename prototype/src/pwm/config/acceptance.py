@@ -99,6 +99,8 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
     for profile in (*scenes, home):
         if getattr(profile, "require_ground_contact", False) and profile.recovery_point is None:
             gaps.append(f"Scene {profile.class_id}: missing usable SceneClass Safe or safe_point_fallback")
+    if options.get("recovery_cast_ms") is None and any(getattr(s, "recovery_point", None) for s in scenes):
+        gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")
     if scene_root is not None:
         gaps.extend(report_scene_coverage(scene_root, registered, home))
     missions = parse_missions(options.get("quest") or None)

@@ -51,6 +51,27 @@ intro_cutscene = 302
     return args
 
 
+@pytest.mark.parametrize("mounted", [False, True])
+def test_recovery_preflight_and_fallback(world, tmp_path, mounted):
+    """Report a missing timer and prefer the mounted duration over a TOML fallback."""
+    from pwm.config.acceptance import acceptance_gaps
+
+    world.game_scene["require_ground_contact"] = True
+    world.game_scene["safe_point_fallback"] = [0.25, 2.5, 0.25]
+    if mounted:
+        for path in world.game_profession_cdn_root.rglob("ProfessionConfig_Com_JD.txt"):
+            path.with_name("SkillXmlBase_JD.txt").write_text("Id\tSkillXmlID\tLoadTime\n9009\t9009\t2500\n")
+    scene, options = game_options(world)
+    assert any("SkillXmlBase" in gap for gap in acceptance_gaps(scene, options)) is not mounted
+    path = tmp_path / "override.toml"
+    path.write_text("[scenario]\nrecovery_cast_fallback_ms = 5750\n")
+    overlay = resolve_scenario(ConfigFiles.load([path]))
+    world.game_recovery_cast_fallback_ms = overlay["game_recovery_cast_fallback_ms"]
+    scene, options = game_options(world)
+    assert options["recovery_cast_ms"] == (2500 if mounted else 5750)
+    assert not any("SkillXmlBase" in gap for gap in acceptance_gaps(scene, options))
+
+
 def test_reload_profession_table(world):
     """Use updated starts and models on a second launch with unchanged TOML."""
     scene, options = game_options(world)

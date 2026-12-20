@@ -17970,6 +17970,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     if root is None or not self.visit_active(database, root):
                         return None
                     scene = self.visit_map(root, role["scene_class"])
+                elif scene is not None and role_store.has_public_line(database, role_id):
+                    scene = self.public_line_scene(scene, role["scene_instance"])
                 drop_position = tuple(role[axis] for axis in "xyz") if position is None else tuple(position)
                 if scene is None or not scene.accepts_saved_position(drop_position, scene.ground_profile):
                     return None

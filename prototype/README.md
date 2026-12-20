@@ -119,4 +119,18 @@ uv run --locked python tools/check_wheel.py
 ```
 
 The first command runs CDN tests. The second runs the full suite, including tests for the development tools in `../experiments/`.
+
+For a sparse checkout, keep the test data alongside the source tree.
+The archive, frame comparison and voice settings tests use tracked files
+under `../research/screenshots/` in `auto-combat`, `bugs/etherblade-terrain-122`,
+`guest-chat-1212`, `map-acceptance`, `voice-settings-121` and
+`windows-android-pilot`. These directories include JSON records as well as images.
+Set `PWSERVER_ETHERBLADE_POLE` to your local Etherblade terrain file to include
+the water transition check. It is skipped when the variable is unset.
+
 The last command builds a fresh wheel in a temporary directory, imports every server module without development dependencies and runs the startup tests against the installed package.
+
+The isolated protocol tests use `../experiments/protocol/fixture_fields.py`.
+The wheel check copies that helper into its temporary test directory after
+the runtime import check. The installation step needs a package index or a
+populated cache even if the development environment is already installed.

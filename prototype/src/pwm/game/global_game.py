@@ -16288,7 +16288,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             database.rollback()
                             return None
                         progress.append((quest.mission_id, None, COMPLETED))
-                        if scene.requires_solo_admission:
+                        if scene.requires_solo_admission or group_room:
                             continue
                         return_scene = self.scenes[scene.exit_to]
                         return_position = copy.return_position or self.copy_leave_positions.get(scene.class_id)

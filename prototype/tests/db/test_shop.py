@@ -1,5 +1,6 @@
 """An NPC shop reserves units separately from the remembered buyback history."""
 
+import pytest
 from sqlalchemy import select
 
 from pwm.db.accounts import Accounts
@@ -18,29 +19,32 @@ from pwm.game.global_shop import (
 )
 
 
-def test_buyback_preserves_the_stack_but_never_refunds_the_quota(tmp_path):
+@pytest.mark.parametrize("period", ["day", "week"])
+def test_buyback_preserves_the_stack_but_never_refunds_the_quota(tmp_path, period):
     """Two characters on one account share an offer but repurchase only their own items."""
-    engine = Accounts(tmp_path / "npc.db").engine
+    path = tmp_path / "npc.db"
+    engine = Accounts(path).engine
     bag = BagProfile(4, {310: BagItem(4, True)})
     offers = {
-        0: Offer(310, SILVER_COIN, 2, daily_limit=1, daily_limit_scope="account"),
-        1: Offer(310, SILVER_COIN, 2, daily_limit=1),
+        0: Offer(310, SILVER_COIN, 2, daily_limit=1, daily_limit_scope="account", period=period),
+        1: Offer(310, SILVER_COIN, 2, daily_limit=1, period=period),
     }
     shop = Shop(3, 10, 4, 1, {SILVER_COIN: 10}, {3: offers}, {310: (SILVER_COIN, 1)}, True)
 
-    def buy(db, role, index):
+    def buy(db, role, index, *, now=100000):
         """Buy one unit using a shared account and a fixed quota day.
 
         Args:
             db: Transaction for the debit, delivery and quota updates.
             role: Character on the shared account.
             index: Offer with either an account or a character limit.
+            now: Simulated world time in Unix seconds.
 
         Returns:
             The purchase result or None when the selected quota is exhausted.
         """
         return shop.buy(
-            db, {"id": role, "level": 1, "profession": 1}, bag, 3, index, 1, account_id="shared", clock=lambda: 100000
+            db, {"id": role, "level": 1, "profession": 1}, bag, 3, index, 1, account_id="shared", clock=lambda: now
         )
 
     with transaction(engine, write=True) as db:
@@ -65,3 +69,15 @@ def test_buyback_preserves_the_stack_but_never_refunds_the_quota(tmp_path):
         assert shop.sell(db, 1, BACKPACK, stack.guid).balance == 8
         clear_buyback(db, 1)
         assert not load_buyback(db, 1)
+    next_period = 100000 + (86400 if period == "day" else 604800)
+    with transaction(engine, write=True) as db:
+        assert buy(db, 1, 0, now=next_period) is not None
+        assert buy(db, 1, 1, now=next_period) is not None
+    engine.dispose()
+    engine = Accounts(path).engine
+    with transaction(engine, write=True) as db:
+        for now in (100000, next_period):
+            assert buy(db, 1, 0, now=now) is None
+            assert buy(db, 1, 1, now=now) is None
+        assert len(db.scalars(select(RolePurchase)).all()) == 3
+        assert len(db.scalars(select(AccountPurchase)).all()) == 2

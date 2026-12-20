@@ -78,7 +78,8 @@ class LimitShop:
             snapshot.f4.append(BOUND_INGOTS)
             snapshot.f5.append(offer.price)
             snapshot.f6.append(offer.discount)
-            snapshot.f7.append(max(0, offer.limit - counts.get(index, 0)))
+            purchased = counts.get(index, 0)
+            snapshot.f7.append(0 if purchased is None else max(0, offer.limit - purchased))
             snapshot.f8.append(-1)
             snapshot.f9.append(index)
             snapshot.f10.append(offer.show_sort)
@@ -125,7 +126,10 @@ class LimitShop:
             return None
         role_id = role["id"]
         day = world_day(now)
-        quantity = limit_shop.daily_counts(database, role_id, day, index=index).get(index, 0) + count
+        purchased = limit_shop.daily_counts(database, role_id, day, index=index).get(index, 0)
+        if purchased is None:
+            return None
+        quantity = purchased + count
         balance = wallet_balance(database, role_id, BOUND_INGOTS, self.starting_bound_ingots) - count * offer.discount
         if quantity > offer.limit or balance < 0:
             return None

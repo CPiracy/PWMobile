@@ -25,19 +25,31 @@ PURCHASE_SCHEMA = create_table(DailyPurchase)
 
 
 def daily_counts(database, role_id, day, *, index=None):
-    """Read one purchase counter or all counters visible on the selected world day."""
+    """Read counters for today's offers and block counters saved on a later day.
+
+    Args:
+        database: Connection holding the current quota and purchase transaction.
+        role_id: Character whose offers are requested.
+        day: Current world day.
+        index: Optional offer index restricting the query.
+
+    Returns:
+        Counts by offer index, with None for counters from a later world day.
+    """
     row = DailyPurchase
-    query = select(row.goods_index, row.quantity).where(row.character_id == role_id, row.day == day)
+    query = select(row.goods_index, row.day, row.quantity).where(row.character_id == role_id, row.day >= day)
     if index is not None:
         query = query.where(row.goods_index == index)
-    return dict(execute(database, query).fetchall())
+    return {index: quantity if saved_day == day else None for index, saved_day, quantity in execute(database, query)}
 
 
 def save_daily_count(database, role_id, index, day, quantity):
     """Replace the previous day's counter only after an eligible purchase."""
     row = upsert(database, DailyPurchase).values(character_id=role_id, goods_index=index, day=day, quantity=quantity)
     statement = row.on_conflict_do_update(
-        index_elements=[DailyPurchase.character_id, DailyPurchase.goods_index], set_={"day": day, "quantity": quantity}
+        index_elements=[DailyPurchase.character_id, DailyPurchase.goods_index],
+        set_={"day": day, "quantity": quantity},
+        where=DailyPurchase.day <= row.excluded.day,
     )
     change_one(database, statement, "Could not save the ordinary limited shop quota")
 

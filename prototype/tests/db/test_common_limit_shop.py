@@ -16,7 +16,8 @@ from pwm.game.global_shop import SILVER_COIN, initialize_wallet, wallet_balance
 @pytest.mark.parametrize("weekly", [True, False])
 def test_mail_and_quota_after_restart(tmp_path, weekly):
     """Abort both delivery and debit if saving the cumulative or weekly count fails."""
-    engine = Accounts(tmp_path / "store.db").engine
+    path = tmp_path / "store.db"
+    engine = Accounts(path).engine
     role = {"id": 1, "level": 1}
     bag = BagProfile(1, {73190: BagItem(10, True)})
     offer = common.LimitOffer(1, 2, 73190, 7, 2, -1, 1)
@@ -43,8 +44,17 @@ def test_mail_and_quota_after_restart(tmp_path, weekly):
         assert wallet_balance(db, 1, SILVER_COIN, 50) == 50
         db.connection().exec_driver_sql("DROP TRIGGER skip")
         assert purchase(db, 100)[0].balance == 36
+    engine.dispose()
+    engine = Accounts(path).engine
     with transaction(engine, write=True) as db:
         assert purchase(db, 100) is None
         assert (purchase(db, 604900) is not None) == weekly
         assert len(inbox(db, 1, 604900)) == 1 + weekly
         assert not load_bag(db, 1)
+    engine.dispose()
+    engine = Accounts(path).engine
+    with transaction(engine, write=True) as db:
+        assert purchase(db, 100) is None
+        assert purchase(db, 604900) is None
+        assert len(inbox(db, 1, 604900)) == 1 + weekly
+        assert wallet_balance(db, 1, SILVER_COIN, 50) == 36 - 14 * weekly

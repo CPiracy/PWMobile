@@ -1916,3 +1916,18 @@ Android 14, Global EN, Mesa llvmpipe на RTX, 960×540. Расширенный 
 | Territory War, 2020 | ShowInSeasonUI = 0, ShowPushBtn = 1, VisableMinServerLevel = 15, UnlockNewFunctionID = 82. | Проверить, к какой кнопке относится ShowPushBtn. |
 
 В исходном профиле отсутствует level_gate. Поэтому сервер не задаёт SeasonPrepareStartLevel (2084), хотя окно повторяется. Нельзя считать 2084 переключателем Nirvana. [При проверке повышения уровня](progression.md) от него зависел доступ к Promote. Перед правкой сравнить одну и ту же роль в одной точке при одинаковом времени сервера. Менять отдельно состояние сезона и порог. Проверить холодный запуск, выбор того же персонажа, повторное подключение и смену дня. Отдельно сравнить окно до начала, в активном периоде, при максимуме прогресса до окончания и после окончания. До подтверждения условий не скрывать все события общей настройкой.
+
+### Валюты на Global 20 декабря
+
+US-094, Wizard первого уровня, AppGallery 1.799.0, SwiftShader, 440 dpi. В строке Y = 58 измерены центры светлых горизонтальных штрихов кнопок, точность ±1 пиксель. После опыта исходный размер восстановлен.
+
+| Экран | Размер | X кнопок | Первая монета |
+| --- | --- | --- | --- |
+| [Bag](screenshots/acceptance-20261220/global-wallet/review/bag.png) | 2280 × 1080 | 521, 873, 1224, 1576, 1927 | Видна |
+| [Daily Packs](screenshots/acceptance-20261220/global-wallet/review/offer.png) | 2280 × 1080 | 408, 724, 1041, 1357, 1673 | Видна |
+| [Bag](screenshots/acceptance-20261220/global-wallet/review/bag169.png) | 1920 × 1080 | 341, 693, 1044, 1396, 1747 | Видна |
+| [Daily Packs](screenshots/acceptance-20261220/global-wallet/review/offer169.png) | 1920 × 1080 | 228, 545, 861, 1177, 1493 | Обрезана |
+
+При сужении экрана на 360 пикселей центры сместились на 180 ±1. В Daily Packs шаг около 316 пикселей, в Bag около 352. На Global все три карточки заполнены. Пустые карточки на стенде не объясняют обрезку.
+
+При нулевых балансах первые три плюса открыли Currency Exchange для [Silver Coin](screenshots/acceptance-20261220/global-wallet/review/plus1.png), [Gold Coin](screenshots/acceptance-20261220/global-wallet/review/plus2.png) и [Silver Ingot](screenshots/acceptance-20261220/global-wallet/review/plus3.png). [Bound Gold Ingot](screenshots/acceptance-20261220/global-wallet/review/plus4.png) и [Gold Ingot](screenshots/acceptance-20261220/global-wallet/review/plus5.png) открыли Recharge. Обмены и покупки не выполнялись. Запросы клиента при подтверждении не проверены.

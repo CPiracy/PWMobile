@@ -28,7 +28,7 @@
 | 🔵 | [#300](https://github.com/CPiracy/PWMobile/issues/300) | Сезонные кнопки | 🔵 🔵 | [Сравнение событий](ui-acceptance.md#видимость-сезонных-событий--289-и-300). Проверить календарь и кнопку отдельно от окна. |
 | 🟠 | [#301](https://github.com/CPiracy/PWMobile/issues/301) | Каталоги магазинов | 🟠 🟡 | [Расписание и покупки](https://github.com/CPiracy/PWMobile/commit/8ed0fd8d6860). Проверить обе витрины в APK и источники каталога. |
 | 🟡 | [#302](https://github.com/CPiracy/PWMobile/issues/302) | Видимость Recharge | 🟡 🟢 | [Профиль без витрины](https://github.com/CPiracy/PWMobile/commit/548b4cf0fab7). Проверить Mall и Daily Packs в APK. |
-| 🔵 | [#303](https://github.com/CPiracy/PWMobile/issues/303) | Пять плюсов валют | 🔵 🔵 | [Профиль обмена](self-hosted-acceptance.md#каталоги-и-плюсы-валют--297-и-303). Подтверждён Silver Coin на уровне 44. Проверить все пять кнопок в APK. |
+| 🔵 | [#303](https://github.com/CPiracy/PWMobile/issues/303) | Пять плюсов валют | 🔵 🔵 | [Три обмена и два перехода в Recharge](ui-acceptance.md#валюты-на-global-20-декабря). Сверить условия и запросы на стенде. |
 | 🔴 | [#288](https://github.com/CPiracy/PWMobile/issues/288) | Анонсы при запуске | 🔴 🟠 🟢 | [Три варианта ответа CDN](self-hosted-acceptance.md#анонсы-при-запуске). Нужна запись клиента на каждой сборке. |
 | 🔵 | [#289](https://github.com/CPiracy/PWMobile/issues/289) | Nirvana при входе | 🔵 🔵 🔵 🔵 🔵 | Окно повторяется при выборе роли. Сверить условия показа и синхронизации. |
 | 🟢 | [#290](https://github.com/CPiracy/PWMobile/issues/290) | Старт из ресурсов CDN | 🟢 🟢 🟢 | [Проверка 15 профессий и четырёх городов](https://github.com/CPiracy/PWMobile/issues/290#issuecomment-7876858825). |
@@ -36,7 +36,7 @@
 | 🟢 | [#292](https://github.com/CPiracy/PWMobile/issues/292) | Готовность игрового профиля | 🟢 🟢 🟢 | [Сводка приёмки](https://github.com/CPiracy/PWMobile/issues/292#issuecomment-7876689959). [Два запуска и источники флагов](self-hosted-acceptance.md#доступность-функций-при-входе-20-декабря). [Пустая коллекция с каталогами и без них в APK](ui-acceptance.md#гардероб-и-первый-вход-20-декабря). [Нагрузка и восстановление](self-hosted-acceptance.md#одновременный-вход-и-восстановление) [Строгий запуск](self-hosted-acceptance.md#проверка-перед-запуском) [Два участка движения](self-hosted-acceptance.md#два-цикла-движения) [Часовой прогон](self-hosted-acceptance.md#часовой-прогон-на-rtx) [Проверка геометрии](self-hosted-acceptance.md#проверка-профиля-по-журналу-движения) |
 | 🔵 | [#293](https://github.com/CPiracy/PWMobile/issues/293) | Avatar в Friend | 🔵 🔵 | Установить назначение и условия доступности кнопки. |
 | 🔴 | [#294](https://github.com/CPiracy/PWMobile/issues/294) | Список и страницы Firm | 🔵 🔴 🔴 | [Диагностика](self-hosted-acceptance.md#различение-торговых-экранов). Установить запрос списка отдельно от покупки и продажи. |
-| 🔵 | [#295](https://github.com/CPiracy/PWMobile/issues/295) | Daily Packs и строка валют | 🔵 🔵 | [Наблюдения](https://github.com/CPiracy/PWMobile/issues/292#issuecomment-7876689959). Разделить данные карточек и вёрстку. [Геометрия строки](https://github.com/CPiracy/PWMobile/issues/295#issuecomment-7879280417) [Координаты кнопок](ui-acceptance.md#строка-валют-в-daily-packs) |
+| 🔵 | [#295](https://github.com/CPiracy/PWMobile/issues/295) | Daily Packs и строка валют | 🔵 🟢 | [Global на двух экранах](ui-acceptance.md#валюты-на-global-20-декабря). Остались данные карточек. |
 
 ### v0.1
 

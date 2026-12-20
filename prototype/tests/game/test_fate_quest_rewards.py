@@ -25,6 +25,81 @@ class FateQuestRewardTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice.GlobalPracticeTest.replies
 
+    def test_fate_snapshot_on_reaching_minimum_level_without_reentry(self):
+        """Announce the saved preset once when experience first unlocks Fate."""
+        with self.serve(
+            game_factory=partial(GlobalGameServer, fate_presets=True, fate_min_level=2),
+            starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS,
+            progression=fixture.EARLY_CONQUEST_PROGRESSION,
+        ) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LevelCharm", profession=9)
+                self.read_scene(client, role, config={587: 0, 2135: 1})
+                client.send(10276, integer(1, 1))
+                self.assertNotIn(10525, dict(self.replies(client)))
+                for amount, level, expected in ((143, 2, 1), (5, 3, 0)):
+                    self.assertTrue(game.grant_experience("local", role, amount))
+                    packets = self.replies(client)
+                    self.assertEqual(dict(scalar_fields(dict(packets)[10716]))[20], level)
+                    self.assertEqual(sum(cmd == 10525 for cmd, _ in packets), expected)
+
+    def test_level_gate_restores_a_saved_charm_position_during_play(self):
+        """Show the previously equipped charm when a new slot requirement is met."""
+        charm, dust = 150000, 150220
+        profile = {
+            "slots": {"0": [charm]},
+            "strength": 3,
+            "native_wire": True,
+            "resonance_strength": 5,
+            "upgrade": {"item_id": dust, "quantity": 1, "strength": 7},
+        }
+        bag = {
+            "slots": 2,
+            "items": {str(charm): {"max_stack": 1, "bound": True}, str(dust): {"max_stack": 1, "bound": True}},
+        }
+        serve = partial(
+            self.serve,
+            bag=bag,
+            starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS,
+            progression=fixture.EARLY_CONQUEST_PROGRESSION,
+        )
+        factory = partial(GlobalGameServer, fate_presets=True)
+        config = {587: 0, 2135: 1}
+        with serve(game_factory=partial(factory, fate_charms=profile)) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SavedCharm", profession=9)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                self.assertTrue(game.grant_item("local", role, charm, 1))
+                guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                change = {"action": "equip", "slot": 0, "preset": 0, "guid": guid}
+                path = f"/characters/{role}/fate-charms"
+                self.assertEqual(request(web.server_port, "POST", path, token, change)[0], 200)
+
+        gated = profile | {"slot_levels": {"0": 2}}
+        with serve(game_factory=partial(factory, fate_charms=gated)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                for amount, expected in ((0, [0]), (143, [1]), (5, [])):
+                    if amount:
+                        self.assertTrue(game.grant_experience("local", role, amount))
+                    items = [
+                        dict(scalar_fields(dict(scalar_fields(body))[3]))
+                        for cmd, body in self.replies(client)
+                        if cmd == 10408
+                    ]
+                    self.assertEqual([item[6] for item in items if item[2] == guid], expected)
+
     def test_quest_items_are_usable_for_one_upgrade_and_resonance_after_relogin(self):
         charm, dust, mission = 71001, 71002, 7103
         profile = {

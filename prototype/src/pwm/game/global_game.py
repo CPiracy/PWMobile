@@ -2701,6 +2701,7 @@ class GameHandler(BaseRequestHandler):
         self.mission_list_sent = False
         self.mission_function_ids = set()
         self.achievement_level_seen = None
+        self.fate_level_seen = None
         self.next_mission_deadline = None
         self.copy_victory = None
         self.next_practice_counter_buff_deadline = None
@@ -4898,12 +4899,7 @@ class GameHandler(BaseRequestHandler):
                     self.sync_eidolon_pack()
                 if self.server.eidolon_missions:
                     self.sync_eidolon()
-                if self.server.native_fate_deployments and role["level"] >= self.server.fate_min_level:
-                    with self.server.world.transaction() as database:
-                        deployed = self.server.fate_charms.deployments(database, self.role_id)
-                    self.reply(global_eidolons.SYNC_FORMATION, global_eidolons.fate_formation(deployed))
-                if self.server.fate_presets:
-                    self.sync_fate_preset()
+                self.sync_fate_level(role, snapshot=True)
                 if (formation := self.server.card_formation) is not None and self.role_id == formation.role_id:
                     self.sync_card_formation()
                 if self.scene.maze_phase_checkpoint is not None:
@@ -5008,6 +5004,7 @@ class GameHandler(BaseRequestHandler):
             role = self.server.advance_level(self.account.id, self.role_id)
             if role is not None:
                 self.publish_level(role)
+                self.sync_fate_level(role)
                 self.sync_attributes(role)
                 self.sync_mission_function_unlocks(role)
                 if self.server.level_gate is not None:
@@ -8026,6 +8023,38 @@ class GameHandler(BaseRequestHandler):
         if snapshot is not None:
             self.reply(global_eidolons.SYNC, snapshot)
 
+    def sync_fate_level(self, role, *, snapshot=False, refresh_items=True):
+        """Publish Fate state at entry and when a level threshold is crossed.
+
+        Args:
+            role: Character with the committed level.
+            snapshot: Restore all unlocked features on scene entry.
+            refresh_items: Refresh changed positions unless quest rewards already include them.
+        """
+        if not self.server.fate_presets or not self.scene_acknowledged:
+            return
+        level = role["level"] or 1
+        previous = self.fate_level_seen
+        self.fate_level_seen = level
+        minimum = self.server.fate_min_level or 1
+        charms = self.server.fate_charms
+        if level >= minimum and (snapshot or previous is None or previous < minimum):
+            if self.server.native_fate_deployments:
+                with self.server.world.transaction() as database:
+                    deployed = charms.deployments(database, self.role_id)
+                self.reply(global_eidolons.SYNC_FORMATION, global_eidolons.fate_formation(deployed))
+            self.sync_fate_preset()
+        if snapshot or previous is None or not refresh_items or not charms or not charms.native_wire:
+            return
+        if not any(previous < threshold <= level for threshold in charms.slot_levels.values()):
+            return
+        with self.server.world.transaction() as database:
+            bag = load_bag(database, self.role_id)
+            before = charms.wire_items(database, self.role_id, bag.values(), level=previous)
+            after = charms.wire_items(database, self.role_id, bag.values(), level=level)
+        changed = {slot: item for slot, item in bag.items() if before.get(item.guid) != after.get(item.guid)}
+        self.publish_bag_slots(changed, fate_items=after)
+
     def sync_fate_preset(self, *, selected=None):
         """Publish the profile's preset after any selection commits.
 
@@ -9645,7 +9674,7 @@ class GameHandler(BaseRequestHandler):
                 if self.server.title_luck_bonuses and not sends_full_attributes:
                     self.sync_attributes(role)
         if advanced:
-            self.publish_experience(role, quest.experience, advanced=True, announce_unlocks=False)
+            self.publish_experience(role, quest.experience, advanced=True, quest_turn_in=True)
         attributes = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         if quest.skill_soul and not sends_full_attributes:
             attributes[SKILL_SOUL_FIELD] = role["skill_soul"]
@@ -10283,20 +10312,21 @@ class GameHandler(BaseRequestHandler):
         for peer, receiver in listeners:
             peer.write_reply(BROADCAST_ATTRIBUTES, announcement, expected_player=receiver, visible_player=player)
 
-    def publish_experience(self, role, amount, *, advanced=False, announce_unlocks=True):
+    def publish_experience(self, role, amount, *, advanced=False, quest_turn_in=False):
         """Refresh character attributes after a committed experience award.
 
         Args:
             role: Character state for the current operation.
             amount: Experience awarded by the operation.
             advanced: Whether the character also gained a level.
-            announce_unlocks: Notify the client of newly available features.
+            quest_turn_in: Quest completion publishes its own item and unlock changes.
         """
         self.sync_attributes(role)
         if advanced:
             self.publish_level(role)
+            self.sync_fate_level(role, refresh_items=not quest_turn_in)
         self.reply(GET_EXPERIENCE, command_type(GET_EXPERIENCE)(f1=amount))
-        if advanced and announce_unlocks:
+        if advanced and not quest_turn_in:
             self.sync_mission_function_unlocks(role)
 
     def accept_chat_charge(self, role, channel, sequence):

@@ -26,15 +26,15 @@ from pwm.game.navigation import PoleGrid
 from pwm.runtime import _reserve_worker
 
 
-def test_parallel_visits_share_a_template_but_never_a_room(tmp_path):
+@pytest.mark.parametrize("named", [True, False])
+def test_parallel_visits_share_a_template_but_never_a_room(tmp_path, named):
     """Keep simultaneous teams, results, rewards and return points separate across restarts."""
     accounts = {f"user{i}": f"local-visit-isolation-account-key-{i}" for i in range(6)}
     entries = tuple(zip(accounts, range(1, 7), strict=True))
-    source = Scene(
-        SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=tuple(range(1, 7)), party_instance_size=3
-    )
+    roster = tuple(range(1, 7)) if named else ()
+    source = Scene(SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=roster, party_instance_size=3)
     room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
-    room = replace(room, copy_reward={"role_ids": tuple(range(1, 7)), "item_id": 11002, "quantity": 1})
+    room = replace(room, copy_reward={"role_ids": roster or "participants", "item_id": 11002, "quantity": 1})
     launch = partial(
         GlobalGameServer,
         port=0,
@@ -60,6 +60,8 @@ def test_parallel_visits_share_a_template_but_never_a_room(tmp_path):
                     if role != team[0][1]:
                         local_party.join(db, role, party)
                     assert roles.update_role_position(db, account, role, (role, 2.5, 3), source, source.ground_profile)
+        before = web.account_for_session(entries[0][0])
+        assert game.claim_group_copy_reward(before, 1)[0] == 404
         for team in (first, second):
             assert game.persist_phoenix_admission(team, room, ready_deadline=1050)
         numbers = [game.group_copy_result(*entry)["instance"] for entry in entries]
@@ -82,9 +84,14 @@ def test_parallel_visits_share_a_template_but_never_a_room(tmp_path):
         for account, role in second:
             restored = game.restore_group_visit(account, game.role(account, role))
             assert restored["scene_instance"] == 38
+        assert (
+            game.claim_group_copy_reward(web.account_for_session(first[0][0]), 1)[1]["error"]
+            == "group_copy_reward_claimed"
+        )
         for account, role in first:
             restored = game.restore_group_visit(account, game.role(account, role))
             assert (restored["scene_class"], restored["x"]) == (SOURCE, role)
+            assert game.claim_group_copy_reward(web.account_for_session(account), role)[0] == 404
         assert game.persist_phoenix_admission(first, room, ready_deadline=1050)
         assert [game.group_copy_result(*entry)["instance"] for entry in entries] == [39, 39, 39, 38, 38, 38]
         assert game.group_copy_result(*first[0])["status"] == "active"
@@ -415,3 +422,22 @@ def test_party_size_alone_does_not_enable_admission():
     """Require an explicit readiness profile even when no characters are named."""
     with pytest.raises(ValueError, match="Party instance size"):
         Scene(SOURCE, (0, 0, 0), party_instance_size=3)
+
+
+def test_participant_rewards_require_an_instance_with_persistent_membership(tmp_path):
+    """Reject live recipients when only a readiness window is enabled."""
+    source = Scene(SOURCE, (1, 2, 3), phoenix_readiness=True)
+    room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+    reward = {"role_ids": "participants", "item_id": 11002, "quantity": 1}
+    with LocalWorldServer(tmp_path / "rooms.db", port=0, accounts=fixture.ACCOUNTS) as web:
+        with pytest.raises(ValueError, match="participant reward"):
+            GlobalGameServer(
+                web,
+                0,
+                source,
+                extra_scenes=(replace(room, copy_reward=reward),),
+                bag={"slots": 2, "items": {"11002": {"max_stack": 10, "bound": True}}},
+                combat=combat,
+                send_mask=fixture.SERVER_MASK,
+                scene_players=True,
+            )

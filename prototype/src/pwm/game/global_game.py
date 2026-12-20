@@ -1930,15 +1930,21 @@ class Scene:
                 or not isinstance(reward, dict)
                 or reward.keys() - {"grant_on_clear"} != {"role_ids", "item_id", "quantity"}
                 or type(reward.get("grant_on_clear", False)) is not bool
-                or not isinstance(reward["role_ids"], (list, tuple))
-                or not 2 <= len(reward["role_ids"]) <= global_party.TEAM_SIZE
-                or not all(positive_item_integer(role_id) for role_id in reward["role_ids"])
-                or len(set(reward["role_ids"])) != len(reward["role_ids"])
                 or not positive_item_integer(reward["item_id"])
                 or not positive_item_integer(reward["quantity"])
             ):
-                raise ValueError("A copy reward requires two to six distinct roles and a positive item grant")
-            object.__setattr__(self, "copy_reward", {**reward, "role_ids": tuple(reward["role_ids"])})
+                raise ValueError("A copy reward requires a timed objective, recipients and a positive item grant")
+            recipients = reward["role_ids"]
+            if recipients != "participants":
+                if (
+                    not isinstance(recipients, (list, tuple))
+                    or not 2 <= len(recipients) <= global_party.TEAM_SIZE
+                    or not all(positive_item_integer(role_id) for role_id in recipients)
+                    or len(set(recipients)) != len(recipients)
+                ):
+                    raise ValueError("A named copy reward requires two to six distinct roles")
+                recipients = tuple(recipients)
+            object.__setattr__(self, "copy_reward", {**reward, "role_ids": recipients})
         if self.environment_id is not None and (
             type(self.environment_id) is not int or not (self.environment_id == -1 or 0 < self.environment_id < 2**31)
         ):
@@ -13157,6 +13163,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if (
                 admission
                 and destination.copy_reward is not None
+                and destination.copy_reward["role_ids"] != "participants"
                 and set(destination.copy_reward["role_ids"]) != set(phoenix.phoenix_admission_roles)
             ):
                 raise ValueError("Phoenix reward recipients must match the admitted roster")
@@ -13183,9 +13190,16 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.phoenix_readiness is not None and self.phoenix_readiness.admission_roles:
             self.copy_rosters[global_phoenix.DESTINATION] = frozenset(self.phoenix_readiness.admission_roles)
         for profile in profiles:
+            live_reward = profile.copy_reward is not None and profile.copy_reward["role_ids"] == "participants"
+            if live_reward and not (
+                self.phoenix_readiness
+                and self.phoenix_readiness.party_size
+                and profile.class_id == global_phoenix.DESTINATION
+            ):
+                raise ValueError("A participant reward requires a group admission destination")
             if not any(portal.uses_copy_progress for portal in profile.mission_portals):
                 continue
-            if profile.copy_reward is not None:
+            if profile.copy_reward is not None and not live_reward:
                 self.copy_rosters[profile.class_id] = frozenset(profile.copy_reward["role_ids"])
             if profile.class_id not in self.copy_rosters:
                 raise ValueError("A shared portal requires an explicit copy roster")
@@ -15569,7 +15583,11 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account.id, role_id)
             scene = self.assigned_copy(database, role)
             reward = scene.copy_reward if scene is not None else None
-            if reward is None or role["scene_instance"] != scene.instance or role_id not in reward["role_ids"]:
+            if (
+                reward is None
+                or role["scene_instance"] != scene.instance
+                or (reward["role_ids"] != "participants" and role_id not in reward["role_ids"])
+            ):
                 return 404, {"error": "group_copy_reward_unavailable"}
 
             if self._group_copy_progress(database, scene)["status"] != "cleared":

@@ -121,6 +121,14 @@ nor a party size this opens only the ready check.
   characters, set `party_instance_size = 3` to admit two independent
   teams of three. Named rewards require the same admission list.
 
+For a reward on the admission map, set
+`copy_reward = { role_ids = "participants", item_id = 11002, quantity = 1, grant_on_clear = true }`.
+Use a configured bag item and enable timed copy progress. The server
+checks membership in that particular room before each grant. Each
+participant can claim once per visit while still assigned to the room.
+Automatic grants run for connected participants when the outcome is
+published. Returning to the original map ends the claim window.
+
 The destination's configured `instance` is a lower bound for new numbers.
 The world database retains the highest issued number. Each new admission
 uses the next positive signed 32-bit number. A restart or reconnect keeps the

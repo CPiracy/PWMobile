@@ -1,6 +1,6 @@
 """Typed scene inputs before resolving terrain, actors and event dependencies."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, NonNegativeInt, PositiveInt
 
@@ -109,7 +109,7 @@ class Admission(Model):
 class CopyReward(ItemAmount):
     """Roles eligible for an instance reward."""
 
-    role_ids: list[Id]
+    role_ids: list[Id] | Literal["participants"]
     grant_on_clear: bool | None = None
 
 

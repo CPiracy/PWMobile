@@ -85,6 +85,10 @@ class TcpInstanceSignalTest(unittest.TestCase):
         )
         floor = Scene(91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True)
         room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        if not named:
+            room = replace(
+                room, copy_reward={"role_ids": "participants", "item_id": 11002, "quantity": 1, "grant_on_clear": True}
+            )
         with (
             self.serve(
                 source,
@@ -145,6 +149,12 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 clients[leader].send(12890, integer(1, 9212) + integer(2, 9210))
                 for role in range(leader, leader + 3):
                     self.assertEqual(self.wait_fields(clients[role], 11977)[1], 1)
+                    if not named:
+                        self.wait_fields(clients[role], 10408)
+                        recipient = web.account_for_session(f"user{role - 1}")
+                        self.assertEqual(
+                            game.claim_group_copy_reward(recipient, role)[1]["error"], "group_copy_reward_claimed"
+                        )
                 if leader == 1:
                     for role in (4, 5, 6):
                         self.assertNotIn(11977, dict(self.replies(clients[role])))

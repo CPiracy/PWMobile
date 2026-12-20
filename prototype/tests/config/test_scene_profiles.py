@@ -105,3 +105,22 @@ def test_extra_public_lines_are_optional_and_bounded():
             SceneProfile.model_validate(profile | {"extra_lines": count})
     with pytest.raises(ValueError):
         parse_scene(profile | {"exit_to": 12})
+
+
+def test_copy_reward_can_follow_the_admitted_party(tmp_path):
+    """Resolve the live roster marker from TOML without preassigned character IDs."""
+    config = tmp_path / "rooms.toml"
+    config.write_text(
+        """[scenario.profiles.scene]
+class_id = 43
+spawn = [0, 0, 0]
+exit_to = 6
+copy_progress = true
+copy_deadline = 1100
+copy_reward = { role_ids = "participants", item_id = 11002, quantity = 1 }
+""",
+        encoding="utf-8",
+    )
+    files = ConfigFiles.load([config])
+    scene = parse_scene(resolve_scenario(files)["game_scene"])
+    assert scene.copy_reward["role_ids"] == "participants"

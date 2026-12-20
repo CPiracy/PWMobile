@@ -126,6 +126,8 @@ uv run --locked python tools/check_wheel.py
 The first command runs CDN tests. The second runs the full suite, including tests for the development tools in `../experiments/`.
 
 For a sparse checkout, keep the test data alongside the source tree.
+The progress and command coverage tests also read `../research/gameplay-progress.md`
+and `../research/dungeon-coverage.md` to validate markers and evidence links.
 The archive, frame comparison and voice settings tests use tracked files
 under `../research/screenshots/` in `auto-combat`, `bugs/etherblade-terrain-122`,
 `guest-chat-1212`, `map-acceptance`, `voice-settings-121` and

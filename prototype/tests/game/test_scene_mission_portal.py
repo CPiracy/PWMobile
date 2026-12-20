@@ -443,7 +443,15 @@ class SceneMissionPortalTest(unittest.TestCase):
                 self.fail("An intermediate door cannot require victory over every target")
 
         live = Scene(SOURCE, start, phoenix_readiness=True, party_instance_size=3)
-        self.check_live_portal(live, copy, quest, options)
+        ordinary = route | {"requires_clear": False, "portal_id": 18}
+        both = Scene(
+            DESTINATION,
+            start,
+            **(fields | {"mission_portal": [route, ordinary]}),
+            copy_progress=True,
+            copy_deadline=1100,
+        )
+        self.check_live_portal(live, both, quest, options | {"extra_scenes": (both,)})
 
     def check_live_portal(self, source, room, quest, options):
         """Check room membership again when a participant uses a victory portal."""
@@ -475,7 +483,8 @@ class SceneMissionPortalTest(unittest.TestCase):
                     client.send(11257, integer(1, quest["mission_id"]))
                     self.assertIn(10482, dict(self.replies(client)))
                 leader, member, former = clients
-                portal = integer(1, room.mission_portal.portal_id)
+                shared, ordinary = room.mission_portals
+                portal = integer(1, shared.portal_id)
                 member.send(11800, portal)
                 self.assertNotIn(12856, dict(self.replies(member)))
                 leader.send(12890, integer(1, 8007011) + integer(2, 8007010))
@@ -484,13 +493,16 @@ class SceneMissionPortalTest(unittest.TestCase):
                     membership = local_party.party_for(db, 3)
                     local_party.leave(db, 3, party, membership["membership_id"])
                     local_party.join(db, 3, party)
-                former.send(11800, portal)
-                self.assertNotIn(12856, dict(self.replies(former)))
+                for route in (shared, ordinary):
+                    former.send(11800, integer(1, route.portal_id))
+                    self.assertNotIn(12856, dict(self.replies(former)), route.portal_id)
                 member.send(11800, portal)
                 self.assertIn(12856, dict(self.replies(member)))
-                for account, role in entries[1:]:
+                leader.send(11800, integer(1, ordinary.portal_id))
+                self.assertIn(12856, dict(self.replies(leader)))
+                for account, role in entries:
                     record = game.role(account, role)
-                    expected = room.mission_portal.destination if role == 2 else room.spawn
+                    expected = room.spawn if role == 3 else shared.destination
                     self.assertEqual(tuple(record[axis] for axis in "xyz"), expected)
 
     def test_ledge_departure_needs_unique_grounded_contact(self):

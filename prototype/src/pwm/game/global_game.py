@@ -11544,11 +11544,11 @@ class GameHandler(BaseRequestHandler):
                     or mission_stage(database, role_id, portal.mission_id) != ACCEPTED
                 ):
                     return
+                if not self.server.permits_room_action(database, role, scene):
+                    return
                 if portal.uses_copy_progress:
-                    if self.server.group_admission and scene.class_id == global_phoenix.DESTINATION:
-                        if not self.server.permits_room_action(database, role, scene):
-                            return
-                    elif role_id not in self.server.copy_rosters.get(scene.class_id, ()):
+                    roster = self.server.copy_rosters.get(scene.class_id)
+                    if roster is not None and role_id not in roster:
                         return
                     if not portal.opens_at(self.server._group_copy_progress(database, scene)):
                         return

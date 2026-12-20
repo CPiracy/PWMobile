@@ -327,3 +327,23 @@ change and the vertical tolerance are capped at one grid step. A hole,
 multiple layers or a conditional interval in any covered cell disables
 this extra check. Saved positions use the same surface check on return.
 Scenes without a mesh retain the original behavior.
+
+## Daily credit for solo admission
+
+Use one objective per Activeness profile. Select `solo_admission` to credit a
+successful first-floor entry, `copy_completion` for a mission victory, or
+`defeat` for a target defeat. The example uses a local milestone item that
+must exist in the bag catalogue.
+
+```toml
+[scenario.profiles.activeness]
+minimum_level = 27
+solo_admission = { scene_class = 242, activity_id = 35, points = 5, limit = 1 }
+reward = { award_index = 1, required_points = 5, item_id = 9, quantity = 1 }
+```
+
+The world must register that scene as a solo entrance. Admission, arrival
+and credit commit together. Reconnecting to an existing run, changing floors
+or entering after the daily cap gives no extra points. The calendar uses
+one daily counter per role. Change the objective at a day boundary or use
+a fresh test database to avoid carrying progress between objectives.

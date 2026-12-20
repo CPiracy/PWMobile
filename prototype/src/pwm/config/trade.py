@@ -342,4 +342,16 @@ class DailyCompletions(DailyProgress):
     copy_completion: Completion
 
 
-Activeness = DailyDefeats | DailyCompletions
+class SoloAdmission(Objective):
+    """Credit successful admission to the selected solo entrance."""
+
+    scene_class: Id
+
+
+class DailyAdmissions(DailyProgress):
+    """Progress measured by accepted solo entries."""
+
+    solo_admission: SoloAdmission
+
+
+Activeness = DailyDefeats | DailyCompletions | DailyAdmissions

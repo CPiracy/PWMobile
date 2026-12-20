@@ -11295,6 +11295,7 @@ class GameHandler(BaseRequestHandler):
             return
         if destination is None:
             return
+        activity_update = None
         slots = {}
         try:
             with self.server.world.transaction(write=True) as database:
@@ -11317,6 +11318,10 @@ class GameHandler(BaseRequestHandler):
                 ):
                     return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
+                if activity := self.server.activeness:
+                    activity_update = activity.award_solo_admission(
+                        database, role, activity.day(time()), destination.class_id
+                    )
         except storage_errors.Error as error:
             record("game_floor_entry_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
@@ -11336,6 +11341,8 @@ class GameHandler(BaseRequestHandler):
         )
         if slots:
             self.publish_bag_slots(slots)
+        if activity_update is not None:
+            self.reply(ACTIVENESS_UPDATE, activity_update)
         self.enter_scene(role, destination=destination)
 
     def choose_floor_door(self, payload, *, decoded=None):
@@ -13541,6 +13548,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 quest = self.missions.get(rule.mission_id)
                 if quest is None or quest.copy_scene is None or not quest.copy_scene.defeat_targets:
                     raise ValueError("The Activeness copy completion must name an authored combat copy mission")
+            elif rule.scene_class is not None:
+                entrance = self.scenes.get(rule.scene_class)
+                if entrance is None or not (
+                    entrance.heavenfall_start
+                    or entrance.abyssal_start
+                    or (entrance.solo_floor and entrance.solo_floor.layer == 1)
+                ):
+                    raise ValueError("The Activeness solo admission must name a configured first floor")
             elif not any(
                 npc.data_id == rule.npc_data_id and (profile.class_id, npc.server_id) in self.combat_targets
                 for profile in profiles

@@ -13,7 +13,9 @@ import test_global_practice as practice
 from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.db import roles
+from pwm.db.errors import IntegrityError
 from pwm.game import global_heavenfall
+from pwm.game.global_activeness import ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
 from pwm.game.global_game import GameHandler, Scene
 from pwm.game.navigation import PoleGrid
 
@@ -22,6 +24,12 @@ CATALOG_ENTRY = (50, 70.2, 30)
 LOWER_ENTRY = (50, 70.06, 30)
 TOWER_CONFIG = {587: 0, 499: 1}
 RESET = 20_000 * 86_400 + 4 * 3_600
+CALENDAR = {
+    "minimum_level": 27,
+    "solo_admission": {"activity_id": 35, "scene_class": 242, "points": 5, "limit": 1},
+    "reward": {"award_index": 1, "required_points": 5, "item_id": 9, "quantity": 1},
+}
+BAG = {"slots": 2, "items": {"9": {"bound": True, "max_stack": 10}}}
 
 
 class HeavenfallEntry(unittest.TestCase):
@@ -168,8 +176,8 @@ class HeavenfallEntry(unittest.TestCase):
         self.assertEqual(list(scalar_fields(packets[10433])), [(1, 83), (1, 84), (2, 1)])
         self.assertEqual(dict(scalar_fields(packets[12628])), {1: 1, 2: attempts})
 
-    def test_competing_challenges_recheck_saved_scene_after_first_commit(self):
-        """Keep one admission when independent listeners overlap and the first reply is lost."""
+    def calendar_world(self):
+        """Configure a single daily admission objective for both restart scenarios."""
         city = Scene(6, BOOKER, ground=self.ground("Zc_Zulongcheng.poles", 30001), require_ground_contact=True)
         tower = Scene(
             242,
@@ -180,7 +188,19 @@ class HeavenfallEntry(unittest.TestCase):
             exit_to=6,
             heavenfall_start=True,
         )
-        serve = partial(self.serve, city, extra_scenes=(tower,), starting_stats=fixture.LAB_STARTING_STATS)
+        return partial(
+            self.serve,
+            city,
+            extra_scenes=(tower,),
+            starting_stats=fixture.LAB_STARTING_STATS,
+            bag=BAG,
+            activeness=CALENDAR,
+        )
+
+    @patch("pwm.game.global_game.time", return_value=RESET - 1)
+    def test_competing_challenges_recheck_saved_scene_after_first_commit(self, _clock):
+        """Preserve one admission and one award if the first response is lost."""
+        serve = self.calendar_world()
         challenge = integer(1, 1)
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as first:
             web.clock = lambda: RESET - 1
@@ -216,10 +236,18 @@ class HeavenfallEntry(unittest.TestCase):
                         competing.set()
                     return enter(handler, *args)
 
+                reply = GameHandler.reply
+
+                def lose_calendar_update(handler, message, body, **kwargs):
+                    """Drop the first committed reply before any scene information is sent."""
+                    if handler.server is game and message == ACTIVENESS_UPDATE:
+                        raise OSError("calendar response lost")
+                    return reply(handler, message, body, **kwargs)
+
                 with (
                     patch.object(global_heavenfall, "admit", side_effect=hold_admission) as admission,
                     patch.object(GameHandler, "enter_solo_floor", observe_entry),
-                    patch.object(GameHandler, "enter_scene", side_effect=OSError("scene response lost")),
+                    patch.object(GameHandler, "reply", lose_calendar_update),
                 ):
                     first.send(12497, challenge)
                     try:
@@ -239,3 +267,74 @@ class HeavenfallEntry(unittest.TestCase):
             self.assert_tower_window(client, attempts=9)
             client.send(12497, challenge)
             self.assertNotIn(10954, dict(self.replies(client)))
+
+            client.send(ACTIVENESS_REQUEST)
+            self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)
+
+    @patch("pwm.game.global_game.time", return_value=RESET - 1)
+    def test_calendar_counts_only_committed_admissions_once_per_day(self, clock):
+        """Keep a single daily objective across refused entries, retries and restarts."""
+        serve = self.calendar_world()
+        challenge = integer(1, 1)
+
+        def points(client, expected):
+            """Compare the total with the only nonzero activity counter."""
+            client.send(ACTIVENESS_REQUEST)
+            fields = self.take(client, ACTIVENESS_UPDATE, repeated=True)
+            self.assertEqual(dict(fields)[1], expected)
+            counters = [value for tag, value in fields if tag == 3]
+            self.assertEqual(counters[35], int(expected > 0))
+            self.assertEqual(sum(counters), counters[35])
+
+        invalid = CALENDAR | {"solo_admission": CALENDAR["solo_admission"] | {"scene_class": 6}}
+        with self.assertRaisesRegex(ValueError, "solo admission"), serve(activeness=invalid):
+            pass
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "TowerCalendar")
+            self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as db:
+                roles.save_stats(db, role, level=27)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=10)
+            with patch.object(game, "save_copy_position", side_effect=IntegrityError()):
+                client.send(12497, challenge)
+                self.assertNotIn(ACTIVENESS_UPDATE, dict(self.replies(client)))
+            with patch("pwm.game.global_activeness.store.increment", side_effect=IntegrityError()) as credit:
+                client.send(12497, challenge)
+                replies = dict(self.replies(client))
+                credit.assert_called_once()
+                self.assertNotIn(ACTIVENESS_UPDATE, replies)
+                self.assertNotIn(10954, replies)
+                self.assertEqual(game.role("local", role)["scene_class"], 6)
+            points(client, 0)
+            client.send(12497, challenge)
+            self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)
+            self.read_scene(client, role, 27, class_id=242, include_config=False)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=9)
+            points(client, 5)
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.select(client, role, class_id=242)
+            self.assert_tower_window(client, attempts=9)
+            points(client, 5)
+            client.send(10449)
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=9)
+            client.send(12497, challenge)
+            packets = dict(self.replies(client))
+            self.assertIn(10954, packets)
+            self.assertNotIn(ACTIVENESS_UPDATE, packets)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=8)
+            points(client, 5)
+            client.send(10449)
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            clock.return_value = RESET
+            web.clock = lambda: RESET
+            points(client, 0)
+            client.send(12497, challenge)
+            self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)

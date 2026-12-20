@@ -110,3 +110,17 @@ def test_trade_loaders(tmp_path):
     assert loaded == TRADE
     for key, parse in loaders.items():
         assert parse(loaded[key], bag) == parse(TRADE[key], bag)
+
+
+def test_solo_admission_is_an_exclusive_calendar_objective(tmp_path):
+    """Preserve the solo entrance selection in TOML without allowing two progress sources."""
+    target = {"activity_id": 11, "scene_class": 123, "points": 8, "limit": 2}
+    activity = TRADE["activeness"] | {"solo_admission": target}
+    with pytest.raises(ValidationError):
+        Profiles.model_validate({"activeness": activity})
+    del activity["defeat"]
+    path = tmp_path / "calendar.toml"
+    ConfigFiles.create(path, Settings(scenario={"profiles": {"activeness": activity}}))
+    restored = ConfigFiles.load([path]).model.scenario.profiles.activeness.model_dump(exclude_none=True)
+    rule = parse_activeness(restored, BagProfile(4, {9: BagItem(99, False)})).rule
+    assert (rule.scene_class, rule.activity_id, rule.points, rule.limit) == (123, 11, 8, 2)

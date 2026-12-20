@@ -24,6 +24,7 @@ class ActivityRule:
     limit: int
     npc_data_id: int | None = None
     mission_id: int | None = None
+    scene_class: int | None = None
 
 
 @dataclass(frozen=True)
@@ -90,8 +91,13 @@ class Activeness:
         if mission_id == self.rule.mission_id:
             return self._award_progress(database, role, day)
 
+    def award_solo_admission(self, database, role, day, scene_class):
+        """Count an accepted solo entry in the same transaction as the arrival."""
+        if scene_class == self.rule.scene_class:
+            return self._award_progress(database, role, day)
+
     def _award_progress(self, database, role, day):
-        """Credit an eligible objective in the caller's combat transaction.
+        """Credit an eligible objective in the caller's write transaction.
 
         Args:
             database: SQLite connection in the caller's write transaction.
@@ -185,7 +191,8 @@ def parse_activeness(config, bag):
     if config is None:
         return None
     required = {"minimum_level", "reward"}
-    objective_keys = {"defeat", "copy_completion"}
+    targets = {"defeat": "npc_data_id", "copy_completion": "mission_id", "solo_admission": "scene_class"}
+    objective_keys = set(targets)
     if (
         not isinstance(config, dict)
         or config.keys() - (objective_keys | {"additional_rewards", "day_start_hour_utc"}) != required
@@ -198,7 +205,7 @@ def parse_activeness(config, bag):
         raise ValueError("Invalid Activeness day boundary or level")
     (objective,) = config.keys() & objective_keys
     rule, milestone = config[objective], config["reward"]
-    target_field = "npc_data_id" if objective == "defeat" else "mission_id"
+    target_field = targets[objective]
     if (
         not isinstance(rule, dict)
         or rule.keys() != {target_field, "activity_id", "points", "limit"}

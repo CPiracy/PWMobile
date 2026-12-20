@@ -9,7 +9,6 @@ breakthrough_bonus = 0.50
 scene_players = true
 party_follow = true
 world_chat_cooldown = 1
-recharge_catalog = true
 fate_presets = true
 fate_min_level = 239
 

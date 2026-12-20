@@ -27,7 +27,7 @@ def test_reports_missing_profile_data():
     assert "bag" in report
     assert "mount" in report and "dye" in report
     assert "market" in report
-    assert "recharge-catalog" in report
+    assert "recharge-catalog" not in report
     assert "test-recharges" not in report
 
 
@@ -133,7 +133,6 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
             "items": {"24535": {"quota": 10, "currency": 2, "price_min": 100, "price_max": 800, "price_step": -1}},
             **change,
         },
-        "recharge_catalog": True,
     }
     monkeypatch.setattr(runtime, "world_options", lambda args: {})
     monkeypatch.setattr(runtime, "game_options", lambda args: (scene, options))

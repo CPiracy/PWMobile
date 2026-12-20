@@ -90,6 +90,4 @@ def acceptance_gaps(scene, options, *, economy=None):
         market.validate_entrance(registered)
         if auction is not None:
             auction.apply_starting_balances(dict(market.catalog.starting_balances))
-    if not options.get("recharge_catalog"):
-        gaps.append("--game-recharge-catalog: enable the local catalogue for visibility checks")
     return gaps

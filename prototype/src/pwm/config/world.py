@@ -55,6 +55,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
         type=Path,
         help="check incoming gameplay commands against a local Global 17990 schema directory",
     )
+    parser.add_argument("--game-random-names", type=Path, help="localized RandomNames_JD table for role creation")
     parser.add_argument("--game-profession-cdn-root", type=Path, help="mounted resource root for profession starts")
     parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
     parser.add_argument(
@@ -535,6 +536,7 @@ def game_options(args):
     chat_energy = load_object(args.game_chat_energy, "--game-chat-energy", encoding="utf-8-sig")
     return scene, dict(
         world_id=args.game_world_id,
+        **({"random_names": args.game_random_names} if args.game_random_names else {}),
         send_mask=load_send_mask(args.game_send_mask_file),
         **({"registry": load_registry(args.game_schemas)} if args.game_schemas else {}),
         extra_scenes=extra_scenes,

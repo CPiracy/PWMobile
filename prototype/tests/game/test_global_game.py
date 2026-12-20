@@ -20989,6 +20989,29 @@ class GlobalGameTest(LoopbackCase):
                 roles = self.take(client, 10003)
                 self.assertEqual((roles[11], roles[12], roles[14], roles[13]), (77, 71, 2**64 - 1, 2**64 - 2))
 
+    def test_role_creator_uses_selected_name_table_and_excludes_taken_names(self):
+        """Use distinct suggestions from both configured groups until a name is taken."""
+        path = self.directory / "RandomNames_JD.txt"
+        path.write_text(
+            "Id\tDesc\tGroupID\tName\nINT\tSTRING\tINT\tSTRING\n#\t\t\t\n"
+            "1\t\t1\tIvy\n2\t\t2\tCloud\n3\t\t2\tBay\n"
+            "4\t\t3\tReed\n5\t\t4\tHill\n6\t\t4\tLeaf\n7\t\t4\tHILL\n",
+            encoding="utf-8-sig",
+        )
+        with self.serve(game_factory=partial(GlobalGameServer, random_names=path)) as (web, game):
+            path.unlink()
+            game.create_role("second", "IVYBAY", {2: 0, 3: 1}, [])
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                for _ in range(2):
+                    client.send(12293)
+                    result = self.take(client, 11972, repeated=True)
+                    male = [name.decode() for field, name in result if field == 1]
+                    self.assertCountEqual([name.casefold() for name in male], ["reedhill", "reedleaf"])
+                    self.assertEqual([name for field, name in result if field == 2], [b"IvyCloud"])
+                self.assertTrue(self.create(client, male[0]))
+
     def test_role_creator_requests_two_name_lists_without_reserving_names(self):
         """Suggest unused names during role creation without writing any reservation."""
         with self.serve() as (web, game):

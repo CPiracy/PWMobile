@@ -1,5 +1,6 @@
 """Readiness checks for the authored full-acceptance profile."""
 
+from pwm.game.global_character_names import read_name_table
 from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_game import parse_starting_stats
 from pwm.game.global_inventory import parse_bag
@@ -20,8 +21,11 @@ def acceptance_gaps(scene, options, *, economy=None):
 
     Raises:
         ValueError: A provided profile cannot be parsed by the runtime.
+        OSError: The selected name table is unavailable.
     """
     gaps = []
+    if options.get("random_names"):
+        read_name_table(options["random_names"])
     scenes = (scene, *options.get("extra_scenes", ()))
     expected_roles = {key for profile in scenes for key in profile.player_data_ids}
     professions = {profession for profile in scenes for profession in profile.start_professions}

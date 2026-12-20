@@ -3687,7 +3687,7 @@ class GameHandler(BaseRequestHandler):
         if message == global_character_names.REQUEST_NAMES:
             if not body and self.role_id is None:
                 with self.server.world.transaction() as database:
-                    suggestions = global_character_names.random_names_packet(database)
+                    suggestions = global_character_names.random_names_packet(database, self.server.name_groups)
                 self.reply(global_character_names.NAME_SUGGESTIONS, suggestions)
             return
         if message == REQUEST_GUILD_LIST and self.server.guild_alliance_propose and self.server.guild_alliance_accept:
@@ -12471,6 +12471,7 @@ class GlobalGameServer(ThreadingTCPServer):
         registry=None,
         startup_database=None,
         world_id=9999,
+        random_names=None,
         extra_scenes=(),
         progression=None,
         quest=None,
@@ -12554,6 +12555,7 @@ class GlobalGameServer(ThreadingTCPServer):
             startup_database: Existing startup transaction when the API and game start together.
             registry: Optional reviewed Global schema map for validating gameplay requests.
             world_id: Identifier advertised to clients for this game world.
+            random_names: Optional localized name table on disk.
             extra_scenes: Additional entrances, destinations, and copies.
             progression: Role progression rule profile.
             quest: Mission and copy-scene configuration.
@@ -13532,6 +13534,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if vendor_scene is None or all(npc.data_id != self.shop.npc_data_id for npc in vendor_scene.npcs):
                 raise ValueError("Shop vendor is missing from the game scene")
         self.world_id = world_id
+        self.name_groups = global_character_names.read_name_table(random_names) if random_names else None
         self.registry = registry
         self.send_mask = send_mask
         self.connections = set()

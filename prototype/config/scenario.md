@@ -72,6 +72,20 @@ height of the intended surface at the selected X and Z. On a single surface
 the height hint must be within one grid step. A rounded map label can fall
 outside this range.
 
+## Select the character name dictionary
+
+Set `random_names` under `[scenario.inputs]` to the mounted path of one
+localized `RandomNames_JD.txt` table. The legacy flag is
+`--game-random-names`. The table is read once per server launch. Missing
+or incomplete files fail startup and the acceptance check. Omit the
+option to use the small built-in laboratory dictionary. The server never
+chooses a different language from the mount on its own.
+
+The local generator pairs groups 3 and 4 for the first list and 1 and 2
+for the second. It filters occupied names and duplicate suggestions by
+normalized spelling. A suggestion reserves no name. Character creation
+still checks availability in its own transaction.
+
 ## Configure public scene lines
 
 For an ordinary open scene, set `extra_lines` to the number of additional

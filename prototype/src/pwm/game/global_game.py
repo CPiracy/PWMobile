@@ -456,6 +456,7 @@ from pwm.game.global_missions import (
     parse_area,
     parse_missions,
     requested_mission_id,
+    validate_mission_rewards,
 )
 from pwm.game.global_mount_skins import (
     FASHION_ADD,
@@ -13213,8 +13214,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.starting_contribution = 0 if self.guild_training is not None else None
         self.constellation = global_constellation.Constellation.parse(constellation, self.bag)
         bag_items = self.bag.items if self.bag is not None else {}
-        if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
-            raise ValueError("Mission reward item is missing from the backpack catalogue")
+        validate_mission_rewards(self.missions, bag_items)
         self.shop = parse_shop(shop, self.bag, offers=world.settings.economy.shop)
         self.common_limit_shop = limited_shop.parse_common_limit_shop(common_limit_shop, self.bag)
         self.limit_shop = global_limit_shop.parse_limit_shop(limit_shop, self.bag)

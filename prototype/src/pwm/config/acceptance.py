@@ -15,7 +15,7 @@ from pwm.game.global_inventory import parse_bag
 from pwm.game.global_limit_shop import parse_limit_shop
 from pwm.game.global_mall import parse_mall
 from pwm.game.global_market_profile import parse_market_lab
-from pwm.game.global_missions import parse_missions
+from pwm.game.global_missions import parse_missions, validate_mission_rewards
 from pwm.game.global_shop import parse_shop, store_balances
 from pwm.game.global_token_shop import parse_token_shop
 
@@ -69,6 +69,7 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
         gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
 
     bag = parse_bag(options.get("bag"))
+    validate_mission_rewards(missions, bag.items if bag else {})
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
     )

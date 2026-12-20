@@ -499,3 +499,25 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
     assert event["server_missing"] == 2
     assert event["outside_catalog"] == 1
     assert event["configured_client_only"] == 1
+
+
+@pytest.mark.parametrize("configured", [None, 150000, 150220])
+def test_preflight_validates_mission_reward_items(configured):
+    """Identify a missing reward before a player can accept the mission."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    quest = {
+        "mission_id": 7115,
+        "scene_class": 11,
+        "npc": {"data_id": 123, "position": [0, 0, 0], "radius": 2},
+        "action": {"complete_on_accept": True},
+        "items": [{"item_id": 150220, "quantity": 6}],
+    }
+    bag = BagProfile(10, {configured: BagItem(99, True)}) if configured else None
+    if configured == 150220:
+        acceptance_gaps(scene, {"quest": quest, "bag": bag})
+    else:
+        with pytest.raises(ValueError, match="Mission reward item.*150220.*7115"):
+            acceptance_gaps(scene, {"quest": quest, "bag": bag})

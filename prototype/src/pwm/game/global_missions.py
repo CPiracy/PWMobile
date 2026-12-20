@@ -392,6 +392,24 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None):
     return MissionSyncList(missions=active, done_flag=done_flags).SerializeToString()
 
 
+def validate_mission_rewards(missions, items):
+    """Check that the backpack can represent each mission reward.
+
+    Args:
+        missions: Parsed missions indexed by ID.
+        items: Backpack items indexed by ID.
+
+    Raises:
+        ValueError: A reward references an item absent from the backpack catalog.
+    """
+    for mission in missions.values():
+        for item_id, _ in mission.items:
+            if item_id not in items:
+                raise ValueError(
+                    f"Mission reward item {item_id} for mission {mission.mission_id} is missing from the backpack catalogue"
+                )
+
+
 def parse_missions(profile):
     """Parse a profile and validate its prerequisite and acceptance routes.
 

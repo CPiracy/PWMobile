@@ -290,8 +290,12 @@ bonus ID. Each value needs `experience` and `silver` and may include
 `skill_soul` and `items`. The mounted update tables contain bonus references
 but may lack the reward amounts. Keep this input outside the repository.
 
-This mode requires mounted profession starts and excludes a separate
-authored quest chain. It reads the profession's initial mission, objective,
+This mode requires mounted profession starts. You can also supply an
+authored quest chain with distinct mission IDs. Its first mission remains
+independent unless it names a starter in `prerequisite_id` or
+`prerequisite_any_of`. Subsequent entries retain their normal ordering.
+
+The server reads the profession's initial mission, objective,
 turn-in location and guide from the available localized `ProfessionConfig_Com`,
 `MisBase`, `MisDictionary` and `NpcAttr` JD tables. Only server-side type 2
 objectives with logic 5 are supported. An off-surface target can snap to a

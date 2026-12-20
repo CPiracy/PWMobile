@@ -187,3 +187,26 @@ def test_invalid_or_inconsistent_creation_flags(world, flags):
             write_creation_flags(path, flags)
     with pytest.raises(ValueError):
         game_options(world)
+
+
+@pytest.mark.parametrize(
+    ("route", "expected"),
+    [({}, ()), ({"prerequisite_id": 901}, (901,)), ({"prerequisite_any_of": [901, 972]}, (901, 972))],
+)
+def test_authored_chain_follows_only_explicit_starters(world, tmp_path, route, expected):
+    """Keep the original chain independent unless its author names a starter."""
+    from pwm.game.global_missions import parse_missions
+
+    setup_starter_tables(world, tmp_path)
+    guide = dict(data_id=39, position=[1, 2, 3], radius=2)
+    first = dict(scene_class=17, mission_id=4212, npc=guide, action=dict(position=[1, 2, 3], radius=1))
+    world.game_quest = [dict(first, **route), dict(first, mission_id=4213)]
+    missions = parse_missions(game_options(world)[1]["quest"])
+    assert missions[4212].prerequisites == expected
+    assert missions[4213].prerequisites == (4212,)
+    assert world.game_quest[0] == dict(first, **route)
+    world.game_quest = first
+    assert not parse_missions(game_options(world)[1]["quest"])[4212].prerequisites
+    world.game_quest = dict(first, mission_id=901)
+    with pytest.raises(ValueError, match="Duplicate mission ID"):
+        game_options(world)

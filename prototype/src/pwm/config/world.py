@@ -515,9 +515,19 @@ def game_options(args):
     if args.game_starter_rewards is not None:
         from pwm.config.starter_missions import starter_missions
 
+        starters, scenes = starter_missions(args.game_profession_cdn_root, scenes, args.game_starter_rewards)
         if quest is not None:
-            raise ValueError("Use either CDN starters or an authored quest chain")
-        quest, scenes = starter_missions(args.game_profession_cdn_root, scenes, args.game_starter_rewards)
+            from pwm.game.global_missions import parse_missions
+
+            chain = quest if isinstance(quest, list) else [quest]
+            if not chain or not isinstance(chain[0], dict):
+                raise ValueError("Expected a nonempty authored quest chain")
+            first, *rest = chain
+            if not {"prerequisite_id", "prerequisite_any_of"} & first.keys():
+                first = dict(first, prerequisite_id=None)
+            starters.extend((first, *rest))
+            parse_missions(starters)
+        quest = starters
     scene, *extra_scenes = scenes
     depot = None
     if args.game_depot_slots is not None:

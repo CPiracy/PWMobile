@@ -99,6 +99,61 @@ class MissionPrerequisiteTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_missions([*entries, target])
 
+    def test_instance_and_mission_exclusions_must_leave_the_same_route_open(self):
+        """Check that the character can enter the instance after satisfying the mission."""
+        first, second, left, right, goal = 7010, 7011, 7020, 7021, 7030
+        entries = [
+            dict(GUIDE, mission_id=first),
+            dict(GUIDE, mission_id=second, prerequisite_id=None),
+            dict(GUIDE, mission_id=left, prerequisite_id=first),
+            dict(GUIDE, mission_id=right, prerequisite_id=second),
+        ]
+        portal = {"scene_class": 185, "min_level": 2, "profession": 4, "excluded_missions": [first]}
+        target = dict(GUIDE, mission_id=goal, action={"copy_scene": portal})
+        for rule in (
+            {"prerequisite_id": left},
+            {"prerequisite_any_of": [left, right], "excluded_missions": [second]},
+        ):
+            with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, "excludes every prerequisite route"):
+                parse_missions([*entries, target | rule])
+
+        missions = parse_missions([*entries, dict(target, prerequisite_any_of=[left, right])])
+        self.assertEqual(missions[goal].prerequisites, (left, right))
+
+    def test_exclusions_on_intermediate_steps_stay_on_their_own_branch(self):
+        """Keep the same history through successive choices that share an earlier fork."""
+        path = [
+            dict(GUIDE, mission_id=1),
+            dict(GUIDE, mission_id=2, prerequisite_id=None),
+            dict(GUIDE, mission_id=3, prerequisite_any_of=[1, 2]),
+            dict(GUIDE, mission_id=4, prerequisite_id=3, excluded_missions=[1]),
+            dict(GUIDE, mission_id=5, prerequisite_id=3, excluded_missions=[2]),
+        ]
+        target = dict(GUIDE, mission_id=6, excluded_missions=[2])
+        with self.assertRaisesRegex(ValueError, "excludes every prerequisite route"):
+            parse_missions([*path, dict(target, prerequisite_id=4)])
+
+        for choices in ([4, 5], [5, 4]):
+            with self.subTest(choices=choices):
+                missions = parse_missions([*path, dict(target, prerequisite_any_of=choices)])
+                self.assertEqual(missions[6].prerequisites, tuple(choices))
+
+    def test_exclusion_order_follows_the_profile_instead_of_numeric_ids(self):
+        """Keep old restrictions across repeated forks with decreasing identifiers."""
+        root = 5000
+        path = [dict(GUIDE, mission_id=root)]
+        for parent in range(root, root - 36, -3):
+            left, right = parent - 1, parent - 2
+            path.extend(
+                [
+                    dict(GUIDE, mission_id=left, prerequisite_id=parent, excluded_missions=[right]),
+                    dict(GUIDE, mission_id=right, prerequisite_id=parent, excluded_missions=[left]),
+                    dict(GUIDE, mission_id=parent - 3, prerequisite_any_of=[left, right]),
+                ]
+            )
+        with self.assertRaisesRegex(ValueError, "excludes every prerequisite route"):
+            parse_missions([*path, dict(GUIDE, mission_id=1, excluded_missions=[root])])
+
     def test_auto_only_follow_up_requires_a_route_from_each_alternative(self):
         """Reject unreachable branches while preserving explicit NPC acceptance."""
         first, second, follow_up = 7010, 7011, 7020

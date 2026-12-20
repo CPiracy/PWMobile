@@ -410,12 +410,53 @@ def validate_mission_rewards(missions, items):
                 )
 
 
+def has_prerequisite_route(mission, missions, order):
+    """Check that one history satisfies the exclusions along an entire route.
+
+    Earlier missions have already passed validation. A new restriction can
+    invalidate their previously viable choices, including instance admission.
+    Shared ancestors may be reached with different restrictions. Drop IDs
+    outside the remaining prefix so unrelated choices can converge again.
+
+    Args:
+        mission: Mission being added to the ordered profile.
+        missions: Validated earlier missions indexed by ID.
+        order: Profile positions for the current and earlier missions.
+
+    Returns:
+        Whether a chain can reach a root without crossing an excluded step.
+    """
+    pending = [(mission, frozenset())]
+    seen = set()
+    while pending:
+        current, blocked = pending.pop()
+        if current.mission_id in blocked:
+            continue
+        if not current.prerequisites:
+            return True
+        if current.excluded_missions:
+            blocked = blocked.union(current.excluded_missions)
+        if current.copy_scene is not None:
+            blocked = blocked.union(current.copy_scene.excluded_missions)
+        if not blocked:
+            return True
+        index = order[current.mission_id]
+        blocked = frozenset(key for key in blocked if order.get(key, index) < index)
+        if not blocked:
+            return True
+        state = current.mission_id, blocked
+        if state not in seen:
+            seen.add(state)
+            pending.extend((missions[key], blocked) for key in current.prerequisites)
+    return False
+
+
 def parse_missions(profile):
     """Parse a profile and validate its prerequisite and acceptance routes.
 
     Each prerequisite of a mission available only as an automatic follow-up
     must point to it because turning in any one prerequisite can open the route.
-    A mission must also have a prerequisite path without its own excluded IDs.
+    A prerequisite path must satisfy both mission and instance exclusions.
 
     Args:
         profile: A mission configuration, an ordered list, or None.
@@ -432,6 +473,7 @@ def parse_missions(profile):
     if not entries:
         raise ValueError("A mission chain requires at least one mission")
     missions = {}
+    order = {}
     prerequisite_id = None
     for entry in entries:
         mission = parse_mission(entry, prerequisite_id)
@@ -439,20 +481,9 @@ def parse_missions(profile):
             raise ValueError("Duplicate mission ID")
         if any(prerequisite not in missions for prerequisite in mission.prerequisites):
             raise ValueError("A mission prerequisite must refer to an earlier mission")
-        if mission.prerequisites and mission.excluded_missions:
-            pending = list(mission.prerequisites)
-            seen = set(mission.excluded_missions)
-            while pending:
-                key = pending.pop()
-                if key in seen:
-                    continue
-                seen.add(key)
-                predecessor = missions[key]
-                if not predecessor.prerequisites:
-                    break
-                pending.extend(predecessor.prerequisites)
-            else:
-                raise ValueError(f"Mission {mission.mission_id} excludes every prerequisite route")
+        order[mission.mission_id] = len(missions)
+        if not has_prerequisite_route(mission, missions, order):
+            raise ValueError(f"Mission {mission.mission_id} excludes every prerequisite route")
         missions[mission.mission_id] = mission
         prerequisite_id = mission.mission_id
     unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]

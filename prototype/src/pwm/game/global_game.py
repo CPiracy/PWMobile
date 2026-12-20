@@ -13837,9 +13837,7 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 raise ValueError("The Activeness defeat NPC must be an authored combat target")
         if self.shop is not None:
-            vendor_scene = self.scenes.get(self.shop.scene_class)
-            if vendor_scene is None or all(npc.data_id != self.shop.npc_data_id for npc in vendor_scene.npcs):
-                raise ValueError("Shop vendor is missing from the game scene")
+            self.shop.validate_vendor(self.scenes)
         self.world_id = world_id
         self.name_groups = global_character_names.read_name_table(random_names) if random_names else None
         self.registry = registry

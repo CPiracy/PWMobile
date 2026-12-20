@@ -72,6 +72,8 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
     )
     shop = parse_shop(options.get("shop"), bag, offers=economy.shop if economy else None)
+    if shop is not None:
+        shop.validate_vendor(registered)
     common_limit_shop = parse_common_limit_shop(options.get("common_limit_shop"), bag)
     limit_shop = parse_limit_shop(options.get("limit_shop"), bag)
     mall = parse_mall(options.get("mall"), bag)

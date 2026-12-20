@@ -124,3 +124,20 @@ def test_solo_admission_is_an_exclusive_calendar_objective(tmp_path):
     restored = ConfigFiles.load([path]).model.scenario.profiles.activeness.model_dump(exclude_none=True)
     rule = parse_activeness(restored, BagProfile(4, {9: BagItem(99, False)})).rule
     assert (rule.scene_class, rule.activity_id, rule.points, rule.limit) == (123, 11, 8, 2)
+
+
+@pytest.mark.parametrize(("scene_id", "vendor_id"), [(11, 3), (11, 4), (12, 3)])
+def test_shop_requires_its_vendor_on_the_configured_map(scene_id, vendor_id):
+    """Check that the NPC shop is reachable in the resolved acceptance profile."""
+    from types import SimpleNamespace
+
+    from pwm.config.acceptance import acceptance_gaps
+
+    vendor = SimpleNamespace(data_id=vendor_id)
+    scene = SimpleNamespace(class_id=scene_id, player_data_ids={}, start_professions=(), npcs=[vendor])
+    options = {"bag": BagProfile(4, {9: BagItem(99, False)}), "shop": TRADE["shop"]}
+    if (scene_id, vendor_id) == (11, 3):
+        acceptance_gaps(scene, options)
+    else:
+        with pytest.raises(ValueError, match="Shop vendor"):
+            acceptance_gaps(scene, options)

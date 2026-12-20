@@ -125,6 +125,19 @@ class Shop:
     resale: dict[int, tuple[int, int]]
     buyback: bool
 
+    def validate_vendor(self, scenes):
+        """Verify that the configured scene contains the shopkeeper.
+
+        Args:
+            scenes: Loaded scenes indexed by class ID.
+
+        Raises:
+            ValueError: The shop scene or its vendor is missing.
+        """
+        scene = scenes.get(self.scene_class)
+        if scene is None or all(npc.data_id != self.npc_data_id for npc in scene.npcs):
+            raise ValueError("Shop vendor is missing from the game scene")
+
     def nearby(self, scene, position, *, server_id=None):
         """Check the vendor's interaction radius for the current scene position.
 

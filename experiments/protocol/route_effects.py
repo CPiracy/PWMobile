@@ -124,6 +124,7 @@ REPLIES = {
     12493: (10621, lambda m: list(m.f2) == [871003] and list(m.f3) == [871004]),
     12497: (10954, lambda m: m.f1 == 242),
     12503: (12432, lambda m: m.f5 == 73),
+    12537: (10937, lambda m: (m.f2, m.f3) == (2, 900901)),
     12597: (10076, lambda m: list(m.f2) == [1] and list(m.f3) == [False]),
     12604: (12638, lambda m: list(m.f1) == [1] and list(m.f2) == [2]),
     12639: (10152, lambda m: (m.f1, m.f2, m.f4, m.f5) == (4, 1, 8, 23)),

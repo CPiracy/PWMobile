@@ -61,6 +61,7 @@
   "test_global_game::test_party_voice_reference_follows_the_original_listeners_membership": {"10212": {"f1": 1, "f2": 1, "f3": 1, "f4": 0}},
   "test_global_game::test_private_chat_block_persists_and_preserves_friendship": {"10371": {"f1": "sample", "f2": 1}, "10707": {"f1": 1, "f2": "sample", "f3": 1, "f4": 1, "f5": 1, "f6": 1, "f7": 1, "f8": 1, "f9": "sample"}, "10879": {"f1": "sample", "f2": 9, "f5": 1, "f6": "sample"}, "12099": {"f1": 1}},
   "test_global_game::test_recharge_catalog_opens_only_on_the_explicit_lab_profile": {"10792": {}},
+  "test_global_game::test_recovery_waits_for_cast_and_ignores_cancelled_timer_after_restart": {"12537": {"f1": 2}},
   "test_global_game::test_role_creator_requests_two_name_lists_without_reserving_names": {"12293": {}},
   "test_global_game::test_sacred_book_compose_spends_pages_and_silver_atomically": {"12069": {"f1": 1, "f2": true}},
   "test_global_game::test_sacred_book_luck_combines_with_practice_and_title_on_the_same_role": {"11173": {"f1": 1}, "11657": {"f1": 1}, "11710": {"f1": 1}, "11849": {}, "12356": {}},

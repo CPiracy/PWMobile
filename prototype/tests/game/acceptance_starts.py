@@ -114,7 +114,8 @@ def test_starter_routes_after_restart(tmp_path):
             assert attributes[1] == role
             if {2, 3, 5, 6}.intersection(attributes):
                 break
-        assert attributes[2] == attributes[5] == stats["max_hp"], key
+        assert attributes[2] == stats.get("hp", stats["max_hp"]), key
+        assert attributes[5] == stats["max_hp"], key
         assert attributes[3] == attributes[6] == stats["max_mp"], key
 
     def create_and_walk(model):
@@ -136,7 +137,9 @@ def test_starter_routes_after_restart(tmp_path):
             case.take(client, 11827)
             config = case.take(client, 12035)
             assert config.get(801) == config.get(803) == 1
-            packet = case.take(client, 10954)
+            if options.get("practice"):
+                assert wait_for(client, 11515) == {}
+            packet = wait_for(client, 10954)
             assert packet[1] == scene.class_id and math.dist(coordinates(packet), scene.spawn) < 0.001
             player = case.take(client, 12507)
             assert dict(scalar_fields(player[1]))[2] == scene.player_data_ids[key]

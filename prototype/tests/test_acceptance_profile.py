@@ -178,3 +178,27 @@ def test_preflight_rejects_unusable_starting_routes(extra_professions, scene_id,
     }
     with pytest.raises(ValueError, match=error):
         acceptance_gaps(origin, {"extra_scenes": (other,), "quest": mission})
+
+
+def test_practice_breakthrough_requires_usable_pills_in_the_same_bag():
+    """Catch missing and conflicting Practice materials before opening the world."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    practice = {
+        "node_id": 70123,
+        "min_level": 4,
+        "silver_cost": 37,
+        "luck_bonus": 13,
+        "breakthrough": {"stage": 2, "pill_id": 2075},
+    }
+    items = {1: BagItem(1, True)}
+    options = {"bag": BagProfile(10, items), "practice": practice}
+    with pytest.raises(ValueError, match="pill"):
+        acceptance_gaps(scene, options)
+    items[2075] = BagItem(10, True, wallet_credit=(0, 100))
+    with pytest.raises(ValueError, match="pill"):
+        acceptance_gaps(scene, options)
+    items[2075] = BagItem(10, True)
+    assert not any("pill" in gap for gap in acceptance_gaps(scene, options))

@@ -1,5 +1,6 @@
 """Readiness checks for the authored full-acceptance profile."""
 
+from pwm.game import global_practice
 from pwm.game.global_character_names import read_name_table
 from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_game import parse_starting_stats, starting_routes
@@ -49,6 +50,11 @@ def acceptance_gaps(scene, options, *, economy=None):
         gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
 
     bag = parse_bag(options.get("bag"))
+    if options.get("practice") is not None:
+        nodes, _ = global_practice.parse_profile(options["practice"])
+        rules = (rule for node in nodes.values() for rule in node.breakthroughs)
+        reserved = {bag.reward_box.item_id} if bag and bag.reward_box else set()
+        global_practice.pill_rules(rules, bag.items if bag else {}, reserved)
     items = list(bag.items.values()) if bag else []
     if not items:
         gaps.append("--game-bag: supply a nonempty authored item catalogue")

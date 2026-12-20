@@ -2574,6 +2574,51 @@ class GlobalGameTest(LoopbackCase):
                 self.flush_commands(client)
                 self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), start)
 
+    def test_ground_corrections_at_grid_edges(self):
+        """Keep both axes inside the same cell even at an outer corner."""
+        from pwm.game.navigation import PoleGrid
+
+        base = struct.pack("<IBBHH", 0, 1, 0, 110, 50)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 4.0, 2, 2) + base * 4)
+        scene = Scene(11, (0.25, 1.1, 0.25), ground=ground, require_ground_contact=True)
+        for x, z, expected in (
+            (0.498, 0.25, (49, 110, 25)),
+            (0.498, 0.498, (49, 110, 49)),
+            (0.999, 0.999, (99, 110, 99)),
+            (0.5, 0.5, (50, 110, 50)),
+            (0.337, 0.611, (34, 110, 61)),
+        ):
+            with self.subTest(x=x, z=z):
+                self.assertEqual(scene.ground_correction((x, 1.1, z)), expected)
+
+    def test_ground_correction_keeps_the_client_on_the_saved_side_of_a_cliff(self):
+        """Keep a rounded correction walkable and allow the next step away from the cliff."""
+        from pwm.game.navigation import PoleGrid
+
+        start = struct.unpack("<fff", struct.pack("<fff", 0.25, 311.20, 0.4981384))
+        low = struct.pack("<IBBHH", 0, 1, 0, 31119, 31088)
+        high = struct.pack("<IBBHH", 0, 1, 0, 31641, 31129)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 1.0, 400.0, 1, 2) + low + high)
+        scene = Scene(11, start, ground=ground, require_ground_contact=True)
+        with self.serve(scene) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CliffRunner")
+                self.assertEqual(self.read_scene(client, role), start)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                client.send(13032, position((0.25, 316.41, 0.5)))
+                reply = self.take(client, 10049)
+                self.assertEqual(reply, {1: role, 2: 25, 3: 31120, 4: 49})
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), start)
+                client.send(13032, position(tuple(reply[field] / 100 for field in (2, 3, 4))))
+                self.flush_commands(client)
+                self.assertAlmostEqual(game.role("local", role)["z"], 0.49)
+                client.send(13032, position((0.25, 311.20, 0.25)))
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["z"], 0.25)
+
     def test_move_reports_ground_contact_rejection_at_a_steep_boundary(self):
         """Keep the last accepted position and report the unsupported endpoint of a repeated move."""
         from pwm.game.navigation import PoleGrid

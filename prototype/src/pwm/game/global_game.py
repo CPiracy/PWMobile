@@ -552,7 +552,7 @@ from pwm.game.global_token_shop import (
 )
 from pwm.game.local_rules import RuleError, require
 from pwm.game.mesh_navigation import GroundMesh
-from pwm.game.navigation import PoleGrid
+from pwm.game.navigation import PoleGrid, wire_height
 from pwm.protocol import catalog
 from pwm.protocol.catalog import command_type, exact_arguments, first_argument
 from pwm.protocol.global_market_wire import (
@@ -2070,6 +2070,31 @@ class Scene:
         except ValueError:
             return False
         return len(self.ground.surfaces_at(x, z)) == 1
+
+    def ground_correction(self, position):
+        """Encode a correction without rounding a walker across a cell boundary.
+
+        The client decodes integer centimetres into float32 coordinates.
+        Even a millimetre of rounding can place it on another terrain layer.
+
+        Args:
+            position: Last accepted world coordinates.
+
+        Returns:
+            Integer centimetres in the original cell if representable and
+            walkable, otherwise the ordinary nearest-centimetre correction.
+        """
+        x, y, z = rounded = tuple(round(value * 100) for value in position)
+        cell = self.ground.cell_at(position[0], position[2])
+        if cell is None:
+            return rounded
+        other_x = x + (1 if position[0] * 100 > x else -1)
+        other_z = z + (1 if position[2] * 100 > z else -1)
+        for cx, cz in ((x, z), (other_x, z), (x, other_z), (other_x, other_z)):
+            point = (wire_height(cx / 100), wire_height(y / 100), wire_height(cz / 100))
+            if self.ground.cell_at(point[0], point[2]) == cell and self.accepts_move(position, point):
+                return cx, y, cz
+        return rounded
 
     def accepts_move(self, start, end):
         if self.require_ground_contact:
@@ -12394,7 +12419,10 @@ class GameHandler(BaseRequestHandler):
         if not self.scene_acknowledged:
             return None
         correction = self.position
-        x, y, z = (round(coordinate * 100) for coordinate in correction)
+        if self.scene.require_ground_contact and self.practice_aircraft is None:
+            x, y, z = self.scene.ground_correction(correction)
+        else:
+            x, y, z = (round(coordinate * 100) for coordinate in correction)
         body = command_type(UPDATE_POSITION)(f1=self.role_id, f2=x, f3=y, f4=z)
         self.reply(UPDATE_POSITION, body)
         return correction

@@ -191,7 +191,7 @@ class Breakthrough:
         Returns:
             Whether the character already completed this stage.
         """
-        return store.completed(database, role_id, self.stage, self.required_nodes)
+        return store.completed(database, role_id, self.stage)
 
     def snapshot(self, database, role_id, ranks):
         """Encode the saved stage state and whether its prerequisites are met.

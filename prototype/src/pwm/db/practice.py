@@ -1,6 +1,6 @@
 """Persist Practice ranks, stage ownership and charge attempts."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, delete, insert, select, text, update
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, delete, insert, literal, select, text, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
@@ -116,8 +116,10 @@ def completed(database, role_id, stage, nodes=None):
 
 
 def complete(database, role_id, chosen, stage):
-    """Save a successful breakthrough under the chosen candidate."""
-    row = insert(Breakthrough.__table__).values(character_id=role_id, node_id=chosen, stage=stage)
+    """Save the selected candidate only if the role has not completed this stage."""
+    recorded = select(Breakthrough.stage).where(Breakthrough.character_id == role_id, Breakthrough.stage == stage)
+    candidate = select(literal(role_id), literal(chosen), literal(stage)).where(~recorded.exists())
+    row = insert(Breakthrough.__table__).from_select(["character_id", "node_id", "stage"], candidate)
     change_one(database, row, "Could not save Practice breakthrough")
 
 

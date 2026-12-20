@@ -44,3 +44,24 @@ def test_upgraded_rank_and_spent_chance_roll_back_together():
         assert practice.learned_nodes(database, 9) == {3: 1}
         assert practice.charge(database, 9, 3, 2) == 100
         assert not practice.completed(database, 9, 2)
+
+
+def test_stage_completion_cannot_issue_another_node_receipt():
+    """Keep the original receipt when a different node is selected for the same stage."""
+    with Session(create_engine("sqlite://")) as database:
+        run_ddl(
+            database,
+            "CREATE TABLE global_practice_ranks (character_id INTEGER, node_id INTEGER, PRIMARY KEY(character_id,node_id))",
+        )
+        run_ddl(database, "INSERT INTO global_practice_ranks VALUES (9,3), (9,4)")
+        practice.ensure_practice_schema(database)
+        run_ddl(database, practice.BREAKTHROUGH_SCHEMA)
+        practice.complete(database, 9, 3, 17)
+        database.commit()
+        with pytest.raises(sqlite3.IntegrityError, match="Practice breakthrough"):
+            practice.complete(database, 9, 4, 17)
+        database.rollback()
+        assert practice.completed(database, 9, 17, {3})
+        assert not practice.completed(database, 9, 17, {4})
+        practice.complete(database, 9, 4, 19)
+        assert practice.completed(database, 9, 19, {4})

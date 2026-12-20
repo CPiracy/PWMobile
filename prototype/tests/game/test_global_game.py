@@ -24556,6 +24556,100 @@ class GlobalGameTest(LoopbackCase):
                     )
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM global_combat_targets").fetchone()[0], 0)
 
+    def test_recovery_waits_for_cast_and_ignores_cancelled_timer_after_restart(self):
+        """Keep recovery cancellable and save only the completed cast across login."""
+        start, safe = (1, 2, 3), (4, 5, 6)
+        scene = Scene(11, start, recovery_point=safe)
+        factory = partial(GlobalGameServer, recovery_cast_ms=6000)
+        with patch("pwm.game.global_game.Timer") as timers, self.serve(scene, game_factory=factory) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ReturnTest")
+                self.assertEqual(self.read_scene(client, role), start)
+                client.send(10276, integer(1, 1))
+                client.send(12537, integer(1, 11))
+                client.send(12537, integer(1, 2) + real(2, 4))
+                self.flush_commands(client)
+                timers.assert_not_called()
+                client.send(12537, integer(1, 2))
+                first = self.take(client, 10639)
+                self.assertEqual((first[1], first[2], first[10]), (900901, role, 1))
+                client.send(12537, integer(1, 2))
+                self.flush_commands(client)
+                timers.assert_called_once()
+                delay, fire, args = timers.call_args.args
+                self.assertEqual(delay, 6)
+                client.send(10177)
+                self.assertEqual(self.take(client, 10937), {1: role, 2: 1, 3: 9009})
+                timers.return_value.cancel.assert_called_once()
+                client.send(12537, integer(1, 2))
+                self.take(client, 10639)
+                self.flush_commands(client)
+                fire(*args)
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[k] for k in "xyz"), start)
+                _, finish, args = timers.call_args.args
+                finish(*args)
+                self.assertEqual(self.take(client, 10937), {1: role, 2: 2, 3: 900901})
+                self.assertEqual(self.take(client, 10049), {1: role, 2: 400, 3: 500, 4: 600})
+                finish(*args)
+                self.flush_commands(client)
+        with self.serve(scene, game_factory=factory) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), safe)
+
+    def test_recovery_does_not_override_a_move_or_another_channel(self):
+        """Keep newer movement and channel assignments when a cast expires late."""
+        start, step = (1, 2, 3), (2, 2, 3)
+        scene = Scene(11, start, recovery_point=(4, 5, 6))
+        factory = partial(GlobalGameServer, recovery_cast_ms=6000)
+        with patch("pwm.game.global_game.Timer") as timers, self.serve(scene, game_factory=factory) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ReturnMove")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                for action in ("walk", "channel"):
+                    with self.subTest(action=action):
+                        client.send(12537, integer(1, 2))
+                        self.take(client, 10639)
+                        self.flush_commands(client)
+                        _, finish, args = timers.call_args.args
+                        if action == "walk":
+                            client.send(13032, position(step))
+                            self.assertEqual(self.take(client, 10937), {1: role, 2: 1, 3: 9009})
+                            self.flush_commands(client)
+                        else:
+                            game.save_position("local", role, step, scene=Scene(11, step, instance=2))
+                        finish(*args)
+                        if action == "channel":
+                            self.assertEqual(self.take(client, 10937), {1: role, 2: 1, 3: 9009})
+                        self.flush_commands(client)
+                        saved = game.role("local", role)
+                        self.assertEqual(tuple(saved[k] for k in "xyz"), step)
+                        self.assertEqual(saved["scene_instance"], 1 if action == "walk" else 2)
+
+    def test_recovery_does_not_skip_instance_exit_rules(self):
+        """Refuse an ordinary recovery cast on a map with a separate exit."""
+        scene = Scene(11, (1, 2, 3), recovery_point=(4, 5, 6), exit_to=42)
+        factory = partial(GlobalGameServer, recovery_cast_ms=6000)
+        with (
+            patch("pwm.game.global_game.Timer") as timers,
+            self.serve(scene, game_factory=factory, extra_scenes=(Scene(42, (0, 0, 0)),)) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            self.take(client, 10003)
+            role = self.create(client, "ReturnCopy")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            client.send(12537, integer(1, 2))
+            self.flush_commands(client)
+            timers.assert_not_called()
+            self.assertEqual(tuple(game.role("local", role)[k] for k in "xyz"), scene.spawn)
+
     def test_opt_in_delayed_skill_commits_only_on_completion_and_clears_on_departure(self):
         """Check live session packets and saved combat state with controlled time."""
         skill, target, cooldown = 876501, 806501, 908

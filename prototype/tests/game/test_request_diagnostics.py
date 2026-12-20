@@ -77,7 +77,7 @@ def test_request_refusals(tmp_path, monkeypatch, enabled):
                 reason="mission_not_found",
                 transition="unchanged",
             ),
-            call("game_request_rejected", operation="command_12537", result="rejected", reason="unsupported_command"),
+            call("game_request_rejected", operation="stuck", result="rejected", reason="unsupported_command"),
             call("game_request_rejected", operation="unknown", result="rejected", reason="unsupported_command"),
             call(
                 "game_request_rejected",

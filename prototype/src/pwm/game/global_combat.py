@@ -931,7 +931,7 @@ def known_skill_message(skill_id, index, level=1):
     ).SerializeToString()
 
 
-def skill_result_message(skill_id, role_id, target_id, direction, position):
+def skill_result_message(skill_id, role_id, target_id, direction, position, *, server_started=False):
     """Describe a targeted skill animation at the caster's location.
 
     Args:
@@ -940,6 +940,7 @@ def skill_result_message(skill_id, role_id, target_id, direction, position):
         target_id: Identifier of the target in this scene.
         direction: Facing direction at the start of the cast.
         position: Caster coordinates when the animation began.
+        server_started: Ask the client to begin preparation without a local cast.
 
     Returns:
         Serialized cast result for the player and nearby observers.
@@ -947,7 +948,7 @@ def skill_result_message(skill_id, role_id, target_id, direction, position):
     dx, dy, dz = direction
     x, y, z = position
     return command_type(USE_SKILL_RESULT)(
-        f1=skill_id, f2=role_id, f3=target_id, f4=dx, f5=dy, f6=dz, f7=x, f8=y, f9=z, f10=False
+        f1=skill_id, f2=role_id, f3=target_id, f4=dx, f5=dy, f6=dz, f7=x, f8=y, f9=z, f10=server_started
     ).SerializeToString()
 
 

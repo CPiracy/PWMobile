@@ -121,6 +121,57 @@ def test_recovery_source_per_scene(world, catalog):
     assert len(errors) == 1 and "Scene 18:" in errors[0]
 
 
+@pytest.mark.parametrize(
+    ("row", "has_point", "expected"),
+    [
+        (None, True, None),
+        ("9008\t9008\t1250", True, None),
+        ("9009\t9009\t1250", True, 1250),
+        ("9009\t9009\t4321", True, 4321),
+        ("9009\t9009\t1250", False, None),
+    ],
+)
+def test_recovery_cast_time_follows_mounted_skill(world, row, has_point, expected):
+    """Enable a valid mounted cast time only where at least one recovery point exists."""
+    if has_point:
+        world.game_scene["require_ground_contact"] = True
+        world.game_scene["safe_point_fallback"] = [0.25, 2.5, 0.25]
+    if row is not None:
+        for path in world.game_profession_cdn_root.rglob("ProfessionConfig_Com_JD.txt"):
+            path.with_name("SkillXmlBase_JD.txt").write_text("Id\tSkillXmlID\tLoadTime\n" + row + "\n")
+    scene, options = game_options(world)
+    assert (scene.recovery_point is not None) is has_point
+    if expected is None:
+        assert "recovery_cast_ms" not in options
+    else:
+        assert options["recovery_cast_ms"] == expected
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        ("9009\t9008\t1250",) * 2,
+        ("9009\t9009\t0",) * 2,
+        ("9009\t9009\t-1",) * 2,
+        ("9009\t9009\t2147483648",) * 2,
+        ("9009\t9009\t1.5",) * 2,
+        ("9009\t9009\t",) * 2,
+        ("9009\t9009\t1250", "9009\t9009\t1251"),
+        ("9009\t9009\t1250", "9008\t9008\t1250"),
+    ],
+)
+def test_recovery_cast_time_rejects_invalid_skill_data(world, rows):
+    """Reject invalid or localized conflicting recovery skill data before startup."""
+    world.game_scene["require_ground_contact"] = True
+    world.game_scene["safe_point_fallback"] = [0.25, 2.5, 0.25]
+    for path, row in zip(
+        sorted(world.game_profession_cdn_root.rglob("ProfessionConfig_Com_JD.txt")), rows, strict=True
+    ):
+        path.with_name("SkillXmlBase_JD.txt").write_text("Id\tSkillXmlID\tLoadTime\n" + row + "\n")
+    with pytest.raises(ValueError, match="SkillXmlBase|recovery cast"):
+        game_options(world)
+
+
 @pytest.mark.parametrize("fault", ["locale", "partial", "duplicate", "fallback"])
 def test_invalid_recovery_data(world, fault):
     """Reject conflicting sources and unusable fallback coordinates."""
@@ -163,6 +214,10 @@ safe_point_fallback = [0.75, 2.5, 0.25]
     scene, options = game_options(args)
     assert scene.recovery_point is None
     assert options["home_scene"].recovery_point == (0.75, 2.5, 0.25)
+    for table in tmp_path.rglob("ProfessionConfig_Com_JD.txt"):
+        table.with_name("SkillXmlBase_JD.txt").write_text("Id\tSkillXmlID\tLoadTime\n9009\t9009\t4321\n")
+    _, options = game_options(args)
+    assert options["recovery_cast_ms"] == 4321
 
 
 @pytest.mark.parametrize("case", ["mounted", "minimal", "manual", "ambiguous", "missing", "translations"])

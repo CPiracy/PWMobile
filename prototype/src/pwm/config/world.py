@@ -518,7 +518,7 @@ def game_options(args):
         from pwm.config.profession_starts import profession_scenes
 
         profiles, creation_models = profession_scenes(args.game_profession_cdn_root, profiles)
-    from pwm.config.recovery import resolve_recovery_points
+    from pwm.config.recovery import recovery_cast_time, resolve_recovery_points
 
     grids = {}
     if args.game_home_scene is not None:
@@ -529,6 +529,7 @@ def game_options(args):
 
         scenes.extend(discover_scenes(args.game_profession_cdn_root, scenes, grids))
     scenes = resolve_recovery_points(args.game_profession_cdn_root, scenes)
+    recovery_cast_ms = recovery_cast_time(args.game_profession_cdn_root, scenes)
     if args.game_home_scene is not None:
         home_scene = scenes.pop(len(profiles) - 1)
     if args.game_starter_rewards is not None:
@@ -571,6 +572,7 @@ def game_options(args):
         **({"registry": load_registry(args.game_schemas)} if args.game_schemas else {}),
         **({"request_diagnostics": True} if args.game_request_diagnostics else {}),
         extra_scenes=extra_scenes,
+        **({"recovery_cast_ms": recovery_cast_ms} if recovery_cast_ms is not None else {}),
         **({"creation_models": creation_models} if creation_models is not None else {}),
         progression=progression,
         quest=quest,

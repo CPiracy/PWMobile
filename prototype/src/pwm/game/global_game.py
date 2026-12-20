@@ -643,6 +643,7 @@ PRACTICE_RECOVERY_SILVER = 500
 PRACTICE_RECOVERY_RESULT = 12643
 NPC_RECOVERY_REQUEST = 10531
 AUTO_COMBAT_UPDATE = 11214
+STUCK = 12537
 TELEPORT_IN_SCENE = 11800
 SYNC_CLIENT_MOVE_SERIAL = 11804
 LEAVE_COPY_SCENE = 10449
@@ -2779,6 +2780,16 @@ class CopyVictory:
     until_ms: int
 
 
+@dataclass(frozen=True)
+class RecoveryCast:
+    """Bind the pending recovery to one role and scene."""
+
+    role_id: int
+    scene: Scene
+    origin: tuple[float, float, float]
+    skill_id = 9009 * NORMAL_SKILL_ID_RADIX + 1
+
+
 def diagnose_request(server, message, reason=None, *, accepted_transition=None):
     """Report a request outcome without including request fields or session details.
 
@@ -2800,6 +2811,7 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
         descriptor = model.DESCRIPTOR if model is not None else None
     known = descriptor is not None and descriptor.name.startswith("CG_")
     operation = {
+        STUCK: "stuck",
         CREATE_ROLE: "create_role",
         MISSION_ACCEPT: "mission_accept",
         MISSION_COMMIT: "mission_commit",
@@ -4725,9 +4737,15 @@ class GameHandler(BaseRequestHandler):
         ):
             self.use_skill(catalog.single_values(message, payload, decoded=decoded), sequence)
             return
+        if message == STUCK and self.scene_acknowledged and self.server.recovery_cast_ms is not None:
+            if catalog.single_values(message, payload, decoded=decoded) == {1: 2}:
+                self.begin_recovery()
+            else:
+                diagnose_request(self.server, message, "invalid_request")
+            return
         if message == BREAK_CURRENT_SKILL and self.scene_acknowledged:
             if not body and (cast := self.clear_pending_cast()) is not None:
-                self.publish_cast_break(cast.skill_id)
+                self.publish_cast_break(cast)
             return
         if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
             self.assign_skill_bar(payload, decoded=decoded)
@@ -5901,6 +5919,86 @@ class GameHandler(BaseRequestHandler):
         except storage_errors.Error:
             record("game_ball_skill_unavailable", role_id=self.role_id)
 
+    def begin_recovery(self):
+        """Show the recovery cast before allowing a same-scene return.
+
+        The client never supplies the destination. The existing skill slot
+        serializes cancellation, scene changes and completion under the account lock.
+        """
+        scene = self.scene
+        if (
+            self.pending_cast is not None
+            or self.role_selection_pending
+            or scene.recovery_point is None
+            or not scene.supports_public_lines
+            or scene.duel is not None
+            or scene.class_id in self.server.restricted_recovery_maps
+            or self.practice_aircraft is not None
+            or self.airbus_ride is not None
+            or self.copy_mount is not None
+            or self.server.active_handler(self.account, self.role_id) is not self
+        ):
+            diagnose_request(self.server, STUCK, "state_unavailable")
+            return
+        cast = RecoveryCast(self.role_id, scene, self.position)
+        timer = Timer(self.server.recovery_cast_ms / 1000, copy_context().run, (self.finish_pending_cast, cast))
+        timer.daemon = True
+        self.pending_cast = cast, timer
+        animation = skill_result_message(
+            cast.skill_id, self.role_id, self.role_id, (0, 0, 1), self.position, server_started=True
+        )
+        self.reply(USE_SKILL_RESULT, animation)
+        timer.start()
+        diagnose_request(self.server, STUCK, accepted_transition="preparing")
+
+    def complete_recovery(self, cast):
+        """Persist the validated return before correcting the player's position.
+
+        Args:
+            cast: Original role, scene and origin captured when preparation began.
+        """
+        scene = self.scene
+        point = scene.recovery_point
+        completed = False
+        if (
+            self.scene_acknowledged
+            and not self.role_selection_pending
+            and self.role_id == cast.role_id
+            and scene is cast.scene
+            and self.position == cast.origin
+            and self.practice_aircraft is None
+            and self.airbus_ride is None
+            and self.copy_mount is None
+            and point is not None
+            and scene.accepts_saved_position(point, scene.ground_profile)
+            and self.server.active_handler(self.account, self.role_id) is self
+        ):
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                if (
+                    role is not None
+                    and role["hp"] != 0
+                    and role["scene_class"] == scene.class_id
+                    and role["scene_instance"] in (None, scene.instance)
+                    and tuple(role[key] for key in "xyz") == cast.origin
+                    and self.server.permits_room_action(database, role, scene)
+                ):
+                    completed = (
+                        role_store.update_role_position(
+                            database, self.account.id, self.role_id, point, scene, scene.ground_profile
+                        )
+                        == 1
+                    )
+        if not completed:
+            self.publish_cast_break(cast)
+            return
+        self.position = point
+        self.jump_attempt = None
+        self.reply(SKILL_FINISH, command_type(SKILL_FINISH)(f1=self.role_id, f2=NORMAL_FINISH, f3=cast.skill_id))
+        self.send_position_correction()
+        self.publish_scene_movement()
+        diagnose_request(self.server, STUCK, accepted_transition="recovered")
+
     def clear_pending_cast(self):
         """Discard the current cast while the caller owns the account lock.
 
@@ -5934,6 +6032,12 @@ class GameHandler(BaseRequestHandler):
             ):
                 return
             try:
+                if isinstance(cast, RecoveryCast):
+                    try:
+                        self.complete_recovery(cast)
+                    except OSError as error:
+                        record("game_recovery_reply_failed", role_id=self.role_id, reason=type(error).__name__)
+                    return
                 result = self.server.attack(
                     self.account.id,
                     self.role_id,
@@ -5953,7 +6057,7 @@ class GameHandler(BaseRequestHandler):
                 result = None
             try:
                 if result is None:
-                    self.publish_cast_break(cast.skill_id)
+                    self.publish_cast_break(cast)
                 else:
                     self.publish_attack(cast.skill_id, cast.target_id, result, announced=True)
             except OSError as error:
@@ -5961,17 +6065,18 @@ class GameHandler(BaseRequestHandler):
                     "game_skill_reply_failed", role_id=self.role_id, skill_id=cast.skill_id, reason=type(error).__name__
                 )
 
-    def publish_cast_break(self, skill_id):
+    def publish_cast_break(self, cast):
         """Publish the cast interruption using the base skill identifier.
 
         Args:
-            skill_id: Outward rank-encoded skill ID of the interrupted cast.
+            cast: Interrupted preparation and its original audience.
         """
         body = command_type(SKILL_FINISH)(
-            f1=self.role_id, f2=BREAK_FINISH, f3=skill_id // NORMAL_SKILL_ID_RADIX
+            f1=self.role_id, f2=BREAK_FINISH, f3=cast.skill_id // NORMAL_SKILL_ID_RADIX
         ).SerializeToString()
         self.reply(SKILL_FINISH, body)
-        self.publish_skill_animation((SKILL_FINISH, body))
+        if not isinstance(cast, RecoveryCast):
+            self.publish_skill_animation((SKILL_FINISH, body))
 
     def publish_attack(self, skill_id, target_id, result, *, announced=False):
         """Publish the attack's committed damage, resources and rewards.
@@ -12872,6 +12977,8 @@ class GameHandler(BaseRequestHandler):
                 reason=reason,
             )
             return
+        if moved and self.pending_cast is not None and isinstance(self.pending_cast[0], RecoveryCast):
+            self.publish_cast_break(self.clear_pending_cast())
         self.position = position
         if moved and fields.get(5, 0) == 0:
             self.publish_scene_movement()
@@ -12925,6 +13032,7 @@ class GlobalGameServer(ThreadingTCPServer):
         send_mask,
         registry=None,
         request_diagnostics=False,
+        recovery_cast_ms=None,
         startup_database=None,
         world_id=9999,
         random_names=None,
@@ -13012,6 +13120,7 @@ class GlobalGameServer(ThreadingTCPServer):
             startup_database: Existing startup transaction when the API and game start together.
             registry: Optional reviewed Global schema map for validating gameplay requests.
             request_diagnostics: Enable rate-limited diagnostic events for request outcomes.
+            recovery_cast_ms: Preparation duration from the mounted recovery skill, or None.
             world_id: Identifier advertised to clients for this game world.
             random_names: Optional localized name table on disk.
             creation_models: Optional allowed (profession, sex) pairs for new characters only.
@@ -13114,6 +13223,9 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("Loudspeaker requires scene players, a configured item ID and World cooldown")
         self.world = world
+        if recovery_cast_ms is not None and (type(recovery_cast_ms) is not int or not 0 < recovery_cast_ms <= MAX_STAT):
+            raise ValueError("Invalid recovery preparation duration")
+        self.recovery_cast_ms = recovery_cast_ms
         self.request_diagnostics = RequestDiagnostics() if request_diagnostics else None
         self.scene = scene
         self.scene_players = scene_players
@@ -13792,6 +13904,9 @@ class GlobalGameServer(ThreadingTCPServer):
         copy_destinations = {
             quest.copy_scene.scene_class for quest in self.missions.values() if quest.copy_scene is not None
         }
+        self.restricted_recovery_maps = admission_counts.keys() | copy_destinations | self.visit_maps
+        if home_scene is not None:
+            self.restricted_recovery_maps.add(home_scene.class_id)
         self.airbus = parse_airbus(
             airbus, self.scenes, self.missions, admission_scenes=admission_counts.keys() | copy_destinations
         )

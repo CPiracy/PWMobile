@@ -29195,6 +29195,92 @@ intro_cutscene = 8123
                     [(role, 110, 1)],
                 )
 
+    def test_explicit_starter_request_repairs_a_role_created_without_missions(self):
+        """Recover missing first quests without overwriting progress or repeating rewards."""
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(2001309, 5657, (0, 0, 0), 10, 1),))
+        starter = dict(
+            LAB_QUEST,
+            scene_class=11,
+            mission_id=105,
+            npc=None,
+            turn_in_npc={"data_id": 5657, "position": [0, 0, 0], "radius": 2},
+            start_professions=[4],
+            experience=16,
+            silver=29,
+            action={"position": [1, 0, 0], "radius": 0.3},
+        )
+        stats = {"4:0": LAB_STARTING_STATS["1:0"]}
+        with self.serve(scene, starting_stats=stats) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LateStarter", profession=4)
+                self.read_scene(client, role)
+
+        def resume(client):
+            """Select the preexisting role and wait for its current mission progress."""
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role)
+            client.send(11257, integer(1, 105))
+            self.assertEqual(self.take(client, 10482), {2: 0})
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            self.take(client, 12432)
+            self.take(client, 12432)
+            return self.take(client, 11306, repeated=True)
+
+        serve = partial(self.serve, scene, quest=starter, starting_stats=stats)
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as client:
+                self.take(client, 10003)
+                other = self.create(client, "DifferentJob", profession=1)
+                self.read_scene(client, other)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 12432)
+                self.take(client, 11306)
+                client.send(11257, integer(1, 105))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.assertNotIn(1, dict(resume(client)))
+                client.send(11257, integer(1, 105))
+                self.assert_mission_entry(self.take(client, 10482)[1], 105, 1)
+                self.assertEqual(self.take(client, 11827), {1: 105, 2: 0, 3: 1})
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.assert_mission_entry(dict(resume(client))[1], 105, 1)
+                client.send(11257, integer(1, 105))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(13032, position((1, 0, 0)))
+                self.assertEqual(self.take(client, 11827), {1: 105, 2: 0, 3: 2})
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.assert_mission_entry(dict(resume(client))[1], 105, 2)
+                client.send(12895, integer(1, 105))
+                self.assertEqual(self.take(client, 12550), {1: 105, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 16)
+                self.assertEqual(self.take(client, 11468), {1: 16})
+                self.assertEqual(self.take(client, 12432)[10], 29)
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.assertEqual(resume(client)[105 // 32], (2, 1 << (105 % 32)))
+                client.send(11257, integer(1, 105))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(12895, integer(1, 105))
+                self.assertEqual(self.take(client, 12550), {1: 105, 2: 0})
+                self.assertEqual(game.role("local", role)["experience"], 16)
+
+        with self.serve(scene, quest=starter | {"mission_id": 106}, starting_stats=stats) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.assertNotIn(1, dict(resume(client)))
+                client.send(11257, integer(1, 106))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                self.assertEqual(game.role("local", role)["experience"], 16)
+
     def test_authored_blademaster_starter_rewards_and_unlocks_next_mission(self):
         """Verify the archived 105-to-254 authoring, rewards, and restart behavior.
 

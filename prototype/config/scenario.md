@@ -298,9 +298,12 @@ objectives with logic 5 are supported. An off-surface target can snap to a
 single unconditional surface within two grid steps. This adjustment applies
 only to the objective. Movement validation stays unchanged.
 
-Only new characters receive the initial mission. Existing quest state is
-preserved. The loader does not infer subsequent quests or grant rewards
-for incomplete objectives.
+New characters receive the initial mission automatically. A character
+created before missions were enabled can explicitly accept its profession's
+starter in the starting scene after confirming entry, provided the character
+has no recorded mission progress. Reloading a profile does not assign a
+mission on its own. Existing progress is preserved. The loader does not
+infer subsequent quests or grant rewards for incomplete objectives.
 
 Use `experiments/prepare_starter_rewards.py` with `--cdn-root`, a local
 `--bonus-rows` JSON object of decoded MisBonus rows keyed by ID, one

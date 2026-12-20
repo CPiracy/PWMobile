@@ -9488,14 +9488,17 @@ class GameHandler(BaseRequestHandler):
             npc = quest.turn_in_npc if commit else quest.npc
             near_npc = npc is not None and self.scene.class_id == npc.scene_class and npc.area.contains(self.position)
             client_accept = not commit and quest.client_accept is not None and self.scene.class_id == quest.scene_class
-            if near_npc or client_accept:
+            starter = not commit and quest.start_professions and self.scene.class_id == quest.scene_class
+            if near_npc or client_accept or starter:
                 if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
                 result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
                 if result is not None:
-                    source = (
-                        {"logic_id": quest.client_accept.logic_id} if client_accept else {"npc_data_id": npc.data_id}
-                    )
+                    source = {}
+                    if client_accept:
+                        source["logic_id"] = quest.client_accept.logic_id
+                    elif near_npc:
+                        source["npc_data_id"] = npc.data_id
                     record(
                         "game_mission_turned_in" if commit else "game_mission_accepted",
                         role_id=self.role_id,
@@ -9648,6 +9651,7 @@ class GameHandler(BaseRequestHandler):
             or quest.complete_on_accept
             or quest.countdown_seconds
             or quest.client_accept is not None
+            or quest.start_professions
         ):
             self.reply(MISSION_STATE, mission_target_state(quest.mission_id, ACCEPTED))
         if entering_copy:
@@ -17527,6 +17531,12 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.mission_id == self.mount_spirit_mission and role["level"] < spirit.MIN_LEVEL:
                 return None
             if not commit:
+                if quest.start_professions and (
+                    role["profession"] not in quest.start_professions
+                    or role["scene_class"] != quest.scene_class
+                    or mission_store.snapshot(database, role_id).fetchone() is not None
+                ):
+                    return None
                 if quest.client_accept is not None and (
                     role["scene_class"] != quest.scene_class or not quest.client_accept.admits(role)
                 ):

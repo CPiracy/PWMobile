@@ -1,5 +1,8 @@
 """Readiness checks for the authored full-acceptance profile."""
 
+import csv
+import re
+
 from pwm.game import global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
 from pwm.game.global_character_names import read_name_table
@@ -10,13 +13,14 @@ from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_missions import parse_missions
 
 
-def acceptance_gaps(scene, options, *, economy=None):
+def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
     """Report missing authored components before opening the world.
 
     Args:
         scene: The resolved entry scene.
         options: Resolved game constructor options, including additional scenes.
         economy: Optional world rates and commission settings.
+        mission_root: Resource root when starting missions come from the CDN.
 
     Returns:
         A list of diagnostics for missing data in the acceptance scope.
@@ -47,6 +51,8 @@ def acceptance_gaps(scene, options, *, economy=None):
     if missing := professions - {profession for profession, _ in stats}:
         gaps.append("--game-starting-stats: missing professions " + ", ".join(map(str, sorted(missing))))
 
+    if mission_root is not None:
+        gaps.extend(mission_chain_gaps(mission_root, missions))
     if not missions:
         gaps.append("--game-quest: supply authored missions")
     mission_professions = {profession for mission in missions.values() for profession in mission.start_professions}
@@ -91,3 +97,81 @@ def acceptance_gaps(scene, options, *, economy=None):
         if auction is not None:
             auction.apply_starting_balances(dict(market.catalog.starting_balances))
     return gaps
+
+
+def read_mission_links(root):
+    """Check that the same branches lead to the same tasks in each locale.
+
+    Args:
+        root: Mounted CDN directory.
+
+    Returns:
+        Client-only flag and positive successor IDs by branch for each task.
+
+    Raises:
+        ValueError: A link is malformed, duplicated or inconsistent across locales.
+        OSError: A mounted table cannot be read.
+    """
+    catalog = None
+    for path in sorted((root / "UpdateResPackage/ResData").glob("*/Table/MisBase_JD.txt")):
+        links = {}
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+            headers = rows.fieldnames or []
+            branches = [key for key in headers if re.fullmatch(r"Next\w*MisID\d+", key)]
+            if not branches or not {"Id", "IsClientMis"}.issubset(headers):
+                raise ValueError(f"Missing mission link columns in {path}")
+            for row in rows:
+                if not row["Id"].isdecimal():
+                    continue
+                key = int(row["Id"])
+                if key in links or row["IsClientMis"] not in ("0", "1") or any(row[b] is None for b in branches):
+                    raise ValueError(f"Invalid mission links for {key} in {path}")
+                targets = {name: target for name in branches if (target := int(row[name])) > 0}
+                links[key] = row["IsClientMis"] == "1", targets
+        if catalog is not None and links != catalog:
+            raise ValueError(f"Inconsistent mission links in {path}")
+        catalog = links
+    if not catalog:
+        raise ValueError("Missing CDN mission links")
+
+    return catalog
+
+
+def mission_chain_gaps(root, missions):
+    """Report the first unavailable records on each branch from a starting mission.
+
+    Client-only links need no server entry but can lead back to a server task.
+    Stop at a missing task so one broken link does not obscure other branches.
+
+    Args:
+        root: Mounted CDN directory used for the starting missions.
+        missions: Resolved server missions indexed by ID.
+
+    Returns:
+        Diagnostics for absent source rows and missing server profiles.
+
+    Raises:
+        ValueError: Localized mission links disagree or have invalid identifiers.
+        OSError: A mounted table cannot be read.
+    """
+    catalog = read_mission_links(root)
+    pending = {key for key, mission in missions.items() if mission.start_professions}
+    visited, missing_rows, missing_profiles = set(), set(), set()
+    while pending:
+        key = pending.pop()
+        visited.add(key)
+        if key not in catalog:
+            missing_rows.add(key)
+            continue
+        client_only, targets = catalog[key]
+        if not client_only and key not in missions:
+            missing_profiles.add(key)
+            continue
+        pending.update(set(targets.values()) - visited)
+    return [
+        f"CDN starting chains ({len(missions)} configured, {len(catalog)} catalog rows): missing {kind}: "
+        + ", ".join(map(str, sorted(keys)))
+        for kind, keys in (("catalog rows", missing_rows), ("server missions", missing_profiles))
+        if keys
+    ]

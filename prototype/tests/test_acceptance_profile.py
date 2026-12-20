@@ -324,3 +324,66 @@ def test_preflight_checks_intros_only_for_starting_scenes(intro):
     gaps = acceptance_gaps(city, {"extra_scenes": (other, market)})
     messages = [message for message in gaps if "intro_cutscene" in message]
     assert messages == (["--game-scene: missing intro_cutscene for starting scene 38"] if intro is None else [])
+
+
+@pytest.mark.parametrize(
+    ("following", "expected"),
+    [
+        ("", "missing catalog rows: 312, 313"),
+        ("312\t0\t-1\t-1\n313\t1\t-1\t-1\n", "missing server missions: 312"),
+        ("312\t1\t314\t-1\n313\t1\t311\t-1\n314\t0\t-1\t-1\n", "missing server missions: 314"),
+        ("312\t1\t-1\t-1\n313\t1\t-1\t-1\n", None),
+    ],
+)
+def test_cdn_mission_coverage(tmp_path, following, expected):
+    """Trace generic and profession branches through client-only tasks and cycles."""
+    from pwm.config.acceptance import acceptance_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tNextClassMisID0\n"
+        "#metadata\tINT\tINT\tINT\n311\t0\t312\t313\n400\t0\t401\t-1\n" + following,
+        encoding="utf-8-sig",
+    )
+    scene = SimpleNamespace(class_id=1, player_data_ids={}, start_professions=(1,), intro_cutscene=1)
+    mission = {
+        "mission_id": 311,
+        "scene_class": 1,
+        "npc": None,
+        "start_professions": [1],
+        "turn_in_npc": {"data_id": 1, "position": [0, 0, 0], "radius": 2},
+        "action": {"complete_on_accept": True},
+    }
+    options = {"quest": mission}
+    assert not any("CDN" in gap for gap in acceptance_gaps(scene, options))
+    gaps = [gap for gap in acceptance_gaps(scene, options, mission_root=tmp_path) if "CDN" in gap]
+    if expected is None:
+        assert not gaps
+    else:
+        assert len(gaps) == 1 and expected in gaps[0]
+
+
+@pytest.mark.parametrize("change", ["duplicate", "locale", "truncated", "header", "swapped"])
+def test_cdn_links_reject_ambiguous_mission_data(tmp_path, change):
+    """Stop preflight when a localized table cannot identify valid successors."""
+    from pwm.config.acceptance import mission_chain_gaps
+
+    root = tmp_path / "UpdateResPackage/ResData"
+    source = "Id\tIsClientMis\tNextMisID0\tNextJobMisID0\n801\t0\t802\t-1\n"
+    for language in ("EN", "FR"):
+        path = root / language / "Table/MisBase_JD.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text(source, encoding="utf-8")
+    path.write_text(
+        {
+            "duplicate": source + "801\t0\t802\t-1\n",
+            "locale": source.replace("-1", "803"),
+            "swapped": source.replace("802\t-1", "-1\t802"),
+            "truncated": source + "802\t1\n",
+            "header": source.replace("NextMisID0", "Other"),
+        }[change],
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="mission link"):
+        mission_chain_gaps(tmp_path, {})

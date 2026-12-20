@@ -363,6 +363,14 @@ visibility check. This setting does not enable checkout.
 It does not run purchases, validate live trading or guarantee client UI
 behaviour. Minimal test worlds may still launch without this check.
 
+When `starter_rewards` loads missions from a mounted resource directory,
+the check follows generic and profession-specific links in `MisBase_JD.txt`.
+Localized copies must agree on each branch. The check follows client-only
+steps without requiring a server profile for them. It stops at the first
+missing server mission or source row on each branch. Supply the missing
+profiles and repeat the check. Success establishes reference coverage only.
+It does not prove that objectives and rewards work in the client.
+
 ### Repeat the four-city check
 
 Start with a clean checkout. Keep `experiments/protocol` and

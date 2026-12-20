@@ -112,7 +112,11 @@ def start_world(
             if check_acceptance_profile or require_profile:
                 from pwm.config.acceptance import acceptance_gaps
 
-                gaps = acceptance_gaps(*game_settings, economy=settings.economy if settings else None)
+                gaps = acceptance_gaps(
+                    *game_settings,
+                    economy=settings.economy if settings else None,
+                    mission_root=args.game_profession_cdn_root if args.game_starter_rewards else None,
+                )
                 if gaps:
                     parser.error("Acceptance profile incomplete:\n  " + "\n  ".join(gaps))
                 if check_acceptance_profile:

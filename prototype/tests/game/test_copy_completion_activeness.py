@@ -29,6 +29,14 @@ class CopyCompletionActivenessTest(unittest.TestCase):
     assert_mission_entry = fixture.GlobalGameTest.assert_mission_entry
 
     def test_calendar_credits_the_complete_copy_and_recovers_one_claim(self):
+        self.exercise_calendar_victory(lose_feedback=False)
+
+    def test_calendar_recovers_committed_victory_before_feedback(self):
+        """Restore the points even if the victory reply cannot be sent."""
+        self.exercise_calendar_victory(lose_feedback=True)
+
+    def exercise_calendar_victory(self, *, lose_feedback):
+        """Complete the authored copy and claim its calendar milestone once."""
         source_id, copy_id, cutscene, first, final, skill, reward = range(9060, 9067)
         mission_id = 7062
         return_position, battle_position = (0.25, 2.5, 0.25), (0.75, 2.5, 0.25)
@@ -146,9 +154,16 @@ class CopyCompletionActivenessTest(unittest.TestCase):
             client.send(ACTIVENESS_CLAIM, claim)
             self.assertNotIn(10408, dict(self.replies(client)))
             attack_clock += 1_000_000_000
-            victory = attack(client, final)
-            self.assertIn(11977, victory)
-            self.assertIn(ACTIVENESS_UPDATE, victory)
+            if lose_feedback:
+                with patch(
+                    "pwm.game.global_game.GameHandler.publish_attack", side_effect=OSError("victory response lost")
+                ):
+                    client.send(12890, integer(1, skill) + integer(2, final))
+                    self.assertIsNone(client.receive_before_disconnect())
+            else:
+                victory = attack(client, final)
+                self.assertIn(11977, victory)
+                self.assertIn(ACTIVENESS_UPDATE, victory)
 
         wall += 5
         for already_claimed in (False, True):

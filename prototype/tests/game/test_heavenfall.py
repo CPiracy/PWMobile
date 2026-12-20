@@ -5,12 +5,16 @@ import unittest
 from contextlib import closing
 from functools import partial
 from pathlib import Path
+from threading import Event
+from unittest.mock import patch
 
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer, scalar_fields
 
-from pwm.game.global_game import Scene
+from pwm.db import roles
+from pwm.game import global_heavenfall
+from pwm.game.global_game import GameHandler, Scene
 from pwm.game.navigation import PoleGrid
 
 BOOKER = (156.49, 300.01, 205)
@@ -163,3 +167,75 @@ class HeavenfallEntry(unittest.TestCase):
         packets = dict(self.replies(client))
         self.assertEqual(list(scalar_fields(packets[10433])), [(1, 83), (1, 84), (2, 1)])
         self.assertEqual(dict(scalar_fields(packets[12628])), {1: 1, 2: attempts})
+
+    def test_competing_challenges_recheck_saved_scene_after_first_commit(self):
+        """Keep one admission when independent listeners overlap and the first reply is lost."""
+        city = Scene(6, BOOKER, ground=self.ground("Zc_Zulongcheng.poles", 30001), require_ground_contact=True)
+        tower = Scene(
+            242,
+            LOWER_ENTRY,
+            ground=self.ground("Fb_fututa01.poles", 7006, 8907),
+            require_ground_contact=True,
+            instance=37,
+            exit_to=6,
+            heavenfall_start=True,
+        )
+        serve = partial(self.serve, city, extra_scenes=(tower,), starting_stats=fixture.LAB_STARTING_STATS)
+        challenge = integer(1, 1)
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as first:
+            web.clock = lambda: RESET - 1
+            self.take(first, 10003)
+            role = self.create(first, "TwoTowerRequests")
+            self.read_scene(first, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as database:
+                roles.save_stats(database, role, level=27)
+            first.send(10276, integer(1, 1))
+            self.assert_tower_window(first, attempts=10)
+            with (
+                serve() as (other_web, other_game),
+                self.connect(other_game, self.ticket(other_web, fixture.TEST_KEY)[1]) as second,
+            ):
+                other_web.clock = lambda: RESET - 1
+                self.select(second, role, class_id=6)
+                self.assert_tower_window(second, attempts=10)
+                reserved, competing, finish = Event(), Event(), Event()
+                admit = global_heavenfall.admit
+                enter = GameHandler.enter_solo_floor
+
+                def hold_admission(database, role_id, now):
+                    """Hold the first admission transaction open after recording its attempt."""
+                    accepted = admit(database, role_id, now)
+                    reserved.set()
+                    if not finish.wait(3):
+                        raise TimeoutError("Test did not release first admission")
+                    return accepted
+
+                def observe_entry(handler, *args):
+                    """Synchronize when the independent handler begins the competing dispatch."""
+                    if handler.server is other_game:
+                        competing.set()
+                    return enter(handler, *args)
+
+                with (
+                    patch.object(global_heavenfall, "admit", side_effect=hold_admission) as admission,
+                    patch.object(GameHandler, "enter_solo_floor", observe_entry),
+                    patch.object(GameHandler, "enter_scene", side_effect=OSError("scene response lost")),
+                ):
+                    first.send(12497, challenge)
+                    try:
+                        self.assertTrue(reserved.wait(3))
+                        second.send(12497, challenge)
+                        self.assertTrue(competing.wait(3))
+                    finally:
+                        finish.set()
+                    self.assertIsNone(first.receive_before_disconnect())
+                    self.assertNotIn(10954, dict(self.replies(second)))
+                    admission.assert_called_once()
+                self.assertEqual(other_game.role("local", role)["scene_class"], 242)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.select(client, role, class_id=242)
+            self.assert_tower_window(client, attempts=9)
+            client.send(12497, challenge)
+            self.assertNotIn(10954, dict(self.replies(client)))

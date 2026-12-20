@@ -61,8 +61,10 @@ def main() -> None:
         for name in (*tests, "game/loopback_client.py", "conftest.py"):
             (work / name).parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "tests" / name, work / name)
+        fixture = Path("protocol/fixture_fields.py")
+        shutil.copyfile(ROOT.parent / "experiments" / fixture, work / fixture)
         subprocess.run(
-            [python, "-I", "-B", "-m", "pytest", "-q", "-o", "pythonpath=game", *tests],
+            [python, "-I", "-B", "-m", "pytest", "-q", "-o", "pythonpath=. game", *tests],
             cwd=work,
             env={**os.environ, "PYTHONPATH": "", "PATH": os.pathsep.join((str(python.parent), os.environ["PATH"]))},
             check=True,

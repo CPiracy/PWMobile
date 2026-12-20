@@ -2125,6 +2125,39 @@ class Scene:
             )
         return self.ground is None or self.ground.allows_walk(end)
 
+    def reaches_objective(self, point, area):
+        """Check automatic arrival without credit across a gap in checked terrain.
+
+        A mesh can support a path longer than the maximum single mesh step.
+        Validate each part without relaxing the limit on player movement.
+
+        Args:
+            point: Accepted character coordinates.
+            area: Position objective and its inclusive radius.
+
+        Returns:
+            Whether the point lies in the area and has a supported path to its center.
+        """
+        if not area.contains(point):
+            return False
+        target = area.position
+        if not self.require_ground_contact or self.accepts_move(point, target):
+            return True
+        if self.ground_mesh is None:
+            return False
+        delta = tuple(b - a for a, b in zip(point, target))
+        span = max(map(abs, delta))
+        if span <= self.ground.step:
+            return False
+        steps = math.floor(span / self.ground.step) + 1
+        previous = point
+        for index in range(1, steps):
+            current = tuple(a + d * index / steps for a, d in zip(point, delta))
+            if not self.accepts_move(previous, current):
+                return False
+            previous = current
+        return self.accepts_move(previous, target)
+
     def allows_mount(self, role):
         return self.mount_min_level is not None and role["level"] >= self.mount_min_level and bool(role["hp"])
 
@@ -19386,7 +19419,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.action is not None
                 and not quest.requires_interaction
                 and quest.scene_class == scene.class_id
-                and quest.action.contains(position)
+                and scene.reaches_objective(position, quest.action)
             )
         copy_quest = self.copy_event_quests.get(scene.class_id) if move_from is not None else None
         events = copy_quest.copy_scene.events if copy_quest else ()

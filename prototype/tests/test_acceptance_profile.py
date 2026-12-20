@@ -254,3 +254,26 @@ def test_required_acceptance_profile_controls_normal_startup(monkeypatch, tmp_pa
     assert not database.exists()
     check.assert_called_once()
     assert start.call_count == int(complete)
+
+
+def test_fate_checks_catalogue_and_slot_requirements_before_launch():
+    """Reject missing materials and quest links even when the ordinary backpack is valid."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    items = {1: BagItem(1, True)}
+    charms = {
+        "slots": {"0": [1]},
+        "strength": 1,
+        "resonance_strength": 1,
+        "upgrade": {"item_id": 2, "quantity": 1, "strength": 1},
+    }
+    options = {"bag": BagProfile(10, items), "fate_presets": True, "fate_charms": charms}
+    with pytest.raises(ValueError, match="Fate charm material"):
+        acceptance_gaps(scene, options)
+    items[2] = BagItem(99, True)
+    assert not any("Fate" in gap for gap in acceptance_gaps(scene, options))
+    charms["slot_missions"] = {"0": 7115}
+    with pytest.raises(ValueError, match="Fate slot"):
+        acceptance_gaps(scene, options)

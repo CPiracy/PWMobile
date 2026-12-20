@@ -1,6 +1,6 @@
 """Readiness checks for the authored full-acceptance profile."""
 
-from pwm.game import global_practice
+from pwm.game import global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
 from pwm.game.global_character_names import read_name_table
 from pwm.game.global_costumes import dye_depot_enabled
@@ -51,6 +51,10 @@ def acceptance_gaps(scene, options, *, economy=None):
         gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
 
     bag = parse_bag(options.get("bag"))
+    if (charms := options.get("fate_charms")) is not None:
+        companions = options.get("eidolon_missions")
+        required = global_eidolons.parse(companions, missions)[0] if companions is not None else {}
+        global_fate_charms.CharmProfile.parse(charms, bag, required, quests=missions)
     if options.get("practice") is not None:
         nodes, _ = global_practice.parse_profile(options["practice"])
         rules = (rule for node in nodes.values() for rule in node.breakthroughs)

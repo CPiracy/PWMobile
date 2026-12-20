@@ -84,13 +84,14 @@ class CharmProfile:
     native_wire: bool
 
     @classmethod
-    def parse(cls, config, bag, missions=None):
+    def parse(cls, config, bag, missions=None, *, quests=None):
         """Read a local loadout rule with an explicit one-step material cost.
 
         Args:
             config: Authored slot, bonus and upgrade settings.
             bag: Validated inventory catalogue.
             missions: Companion GUIDs and their required missions.
+            quests: Available world missions, if checking references at startup.
 
         Returns:
             The validated rule for the current server.
@@ -179,6 +180,9 @@ class CharmProfile:
             or any(key not in known or type(rate) is not int or not 1 <= rate <= 100 for key, rate in rates.items())
         ):
             raise ValueError("Expected deployment rates for quest companions")
+        slot_missions = requirements("slot_missions", global_missions.MAX_MISSION_ID)
+        if quests is not None and any(mission not in quests for mission in slot_missions.values()):
+            raise ValueError("A dependent Fate slot requires a configured mission")
         return cls(
             slots,
             config["strength"],
@@ -186,7 +190,7 @@ class CharmProfile:
             cost["item_id"],
             cost["quantity"],
             cost["strength"],
-            requirements("slot_missions", global_missions.MAX_MISSION_ID),
+            slot_missions,
             levels,
             positions,
             {int(key): rate for key, rate in rates.items()},

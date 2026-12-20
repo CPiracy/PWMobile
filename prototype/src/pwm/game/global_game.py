@@ -12947,6 +12947,7 @@ class GameHandler(BaseRequestHandler):
                 "game_position_storage_busy",
                 role_id=self.role_id,
                 scene=scene.class_id,
+                instance=scene.instance,
                 position=position,
                 corrected_to=self.position if correction is not None else None,
                 correction_cm=correction,
@@ -12971,6 +12972,7 @@ class GameHandler(BaseRequestHandler):
                 "game_position_rejected",
                 role_id=self.role_id,
                 scene=scene.class_id,
+                instance=scene.instance,
                 position=position,
                 corrected_to=self.position if correction is not None else None,
                 correction_cm=correction,
@@ -12986,7 +12988,13 @@ class GameHandler(BaseRequestHandler):
             self.publish_completed_mission(mission_id)
         if completed.maze_event is not None:
             self.publish_maze_phase(completed.maze_event)
-        record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
+        record(
+            "game_position_saved",
+            role_id=self.role_id,
+            scene=scene.class_id,
+            instance=scene.instance,
+            position=position,
+        )
 
 
 PRACTICE_TAME_SCHEMA = tame_store.SCHEMA

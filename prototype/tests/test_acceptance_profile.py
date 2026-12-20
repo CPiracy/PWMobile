@@ -387,3 +387,23 @@ def test_cdn_links_reject_ambiguous_mission_data(tmp_path, change):
     )
     with pytest.raises(ValueError, match="mission link"):
         mission_chain_gaps(tmp_path, {})
+
+
+@pytest.mark.parametrize("start", [-1, True, 1000, 1001, 0, 999])
+def test_preflight_validates_optional_offer_windows(start):
+    """Require a nonempty interval before database startup, even for JSON input."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(class_id=1, player_data_ids={}, start_professions=())
+    bag = BagProfile(10, {9: BagItem(1, True)})
+    offer = dict(
+        item_id=9, stack=1, price=3, discount=2, limit=1, starts_at=start, expires_at=1000, show_sort=1, shop_type=0
+    )
+    shop = dict(version=1, starting_bound_ingots=0, offers={"1": offer})
+    options = dict(bag=bag, limit_shop=shop)
+    if type(start) is int and 0 <= start < 1000:
+        acceptance_gaps(scene, options)
+    else:
+        with pytest.raises(ValueError, match="Limit Shop"):
+            acceptance_gaps(scene, options)

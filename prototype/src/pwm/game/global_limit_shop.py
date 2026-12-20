@@ -43,6 +43,18 @@ class DailyLimitOffer:
     show_sort: int
     shop_type: int
     max_level: int = MAX_ROLE_LEVEL
+    starts_at: int = 0
+
+    def active_at(self, now):
+        """Check the half-open availability window for display and settlement.
+
+        Args:
+            now: World clock time in Unix seconds.
+
+        Returns:
+            Whether the offer has started and has not expired.
+        """
+        return self.starts_at <= now < self.expires_at
 
 
 @dataclass(frozen=True)
@@ -69,7 +81,7 @@ class LimitShop:
         row_type = command_type(SYNC)
         rows = [row_type(f1=self.version).SerializeToString()]
         for index, offer in sorted(self.offers.items()):
-            if now >= offer.expires_at:
+            if not offer.active_at(now):
                 continue
             timer = ceil(offer.expires_at - now) if offer.shop_type in TIMED_SHOP_TYPES else int(now)
             snapshot = row_type()
@@ -118,7 +130,7 @@ class LimitShop:
         if (
             version != self.version
             or offer is None
-            or now >= offer.expires_at
+            or not offer.active_at(now)
             or buy_type != ONLY_BOUND
             or role["level"] > offer.max_level
             or not 1 <= count <= MAX_PURCHASE_QUANTITY
@@ -168,11 +180,13 @@ def parse_limit_shop(config, bag):
     ):
         raise ValueError("Invalid Limit Shop version, starting balance or offers")
     offers = {}
-    required_fields = DailyLimitOffer.__dataclass_fields__.keys() - {"max_level"}
+    optional = {"max_level", "starts_at"}
+    required_fields = DailyLimitOffer.__dataclass_fields__.keys() - optional
     for key, entry in entries.items():
-        if not isinstance(entry, dict) or entry.keys() - {"max_level"} != required_fields:
+        if not isinstance(entry, dict) or entry.keys() - optional != required_fields:
             raise ValueError("Invalid daily Limit Shop offer fields")
         max_level = entry.get("max_level", MAX_ROLE_LEVEL)
+        starts_at = entry.get("starts_at", 0)
         if (
             type(max_level) is not int
             or not 1 <= max_level <= MAX_ROLE_LEVEL
@@ -184,7 +198,8 @@ def parse_limit_shop(config, bag):
             or type(entry["shop_type"]) is not int
             or not 0 <= entry["shop_type"] <= 3
             or type(entry["expires_at"]) is not int
-            or not 0 < entry["expires_at"] < 2**53
+            or type(starts_at) is not int
+            or not 0 <= starts_at < entry["expires_at"] < 2**53
             or entry["item_id"] not in bag.items
         ):
             raise ValueError("Invalid daily Limit Shop offer")

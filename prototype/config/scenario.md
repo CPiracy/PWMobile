@@ -386,3 +386,18 @@ For a first floor with dedicated admission, accept a defeat objective
 without scripted entry events. Only the challenge enters the floor.
 Defeating the targets completes the objective and leaves the character
 on the floor. Leave the instance to turn in the mission in town.
+
+## Schedule daily offers
+
+Each entry under `[scenario.profiles.limit_shop.offers]` accepts an optional
+`starts_at` and requires `expires_at`, both in Unix seconds. The start is
+inclusive and defaults to zero. The end is exclusive and must be later than
+the start. Use distinct indices for independent quotas. A change to a sale
+window does not reset a character's daily purchases.
+
+The server checks the same window when listing and settling an offer.
+Type 0 provides Timed Offer entries. Types 1 and 3 control Time Store via
+Hourglass. The server updates the gate on the next catalogue request or
+scene sync. The type 0 tab can still be present when no sale is active.
+Omit `limit_shop` to disable the catalogue. An explicitly empty offer map
+fails validation. This catalogue uses the local bound-ingot wallet.

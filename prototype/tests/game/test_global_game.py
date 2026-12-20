@@ -8311,6 +8311,59 @@ class GlobalGameTest(LoopbackCase):
                 with closing(web.connect()) as database:
                     self.assertEqual(saved(database, role), (104, [(4950, 2)], [(37, 1), (38, 1)]))
 
+    def test_limit_shop_waits_for_each_offer_start(self):
+        """Refuse early orders and update the timed gate at both schedule boundaries."""
+        bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
+        offer = dict(
+            item_id=4950,
+            stack=1,
+            price=170,
+            discount=98,
+            limit=1,
+            starts_at=1000,
+            expires_at=1010,
+            show_sort=41,
+            shop_type=0,
+        )
+        profile = dict(version=6, starting_bound_ingots=300, offers={"37": offer, "38": offer | {"shop_type": 1}})
+        now = 999.75
+
+        def game_factory(world, *args, **kwargs):
+            """Use one controllable clock for listing and buying."""
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, limit_shop=profile, **kwargs)
+
+        with self.serve(bag=bag, game_factory=game_factory) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "OfferStart")
+                self.read_scene(client, role, config={587: 0, 690: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
+                for current, active in ((999.75, False), (1000, True), (1010, False)):
+                    now = current
+                    if current >= 1000:
+                        client.send(12396)
+                    rows = self.take(client, 10158, repeated=True)
+                    self.assertEqual([v for k, v in rows if k == 9], [37, 38] if active else [])
+                    self.assertEqual(self.take(client, 10787, repeated=True), [(1, 0), (6, int(active))])
+                    for index in (37, 38):
+                        client.send(10941, integer(1, 6) + integer(2, index) + integer(3, 1) + integer(4, 0))
+                        if active:
+                            self.take_body(client, 10408)
+                            self.assertEqual(self.take(client, 12432), {1: role, 51: 300 - 98 * (index - 36)})
+                            self.take(client, 10158, repeated=True)
+                    self.flush_commands(client)
+                    with closing(web.connect()) as database:
+                        purchases = database.execute(
+                            "SELECT goods_index, quantity FROM global_limit_shop_purchases WHERE character_id = ? ORDER BY goods_index",
+                            (role,),
+                        )
+                        self.assertEqual(
+                            [tuple(row) for row in purchases], [] if current < 1000 else [(37, 1), (38, 1)]
+                        )
+
     def test_timed_limit_shop_counts_down_to_the_same_purchase_deadline(self):
         """Show remaining seconds at each fetch and stop purchases at expiry."""
         bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}

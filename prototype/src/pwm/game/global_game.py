@@ -6358,7 +6358,7 @@ class GameHandler(BaseRequestHandler):
         if not timed_offers:
             self.reply(global_limit_shop.SYNC, body)
             return
-        hourglass_open = any(now < offer.expires_at for offer in timed_offers)
+        hourglass_open = any(offer.active_at(now) for offer in timed_offers)
         hourglass = command_type(global_limit_shop.HOURGLASS_SYNC)(f1=0, f6=hourglass_open)
         with self.send_lock:
             self.write_reply(global_limit_shop.SYNC, body)

@@ -64,6 +64,7 @@ TRADE = {
                 "price": 2,
                 "discount": 1,
                 "limit": 3,
+                "starts_at": 100000,
                 "expires_at": 200000,
                 "show_sort": 1,
                 "shop_type": 0,

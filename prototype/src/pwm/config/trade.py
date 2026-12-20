@@ -82,6 +82,7 @@ class DailyOffer(PricedStack):
 
     limit: Id
     expires_at: Timestamp
+    starts_at: NonNegativeInt | None = None
     show_sort: Id
     shop_type: Count
     max_level: Id | None = None

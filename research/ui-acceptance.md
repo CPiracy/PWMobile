@@ -1931,3 +1931,11 @@ US-094, Wizard первого уровня, AppGallery 1.799.0, SwiftShader, 440
 При сужении экрана на 360 пикселей центры сместились на 180 ±1. В Daily Packs шаг около 316 пикселей, в Bag около 352. На Global все три карточки заполнены. Пустые карточки на стенде не объясняют обрезку.
 
 При нулевых балансах первые три плюса открыли Currency Exchange для [Silver Coin](screenshots/acceptance-20261220/global-wallet/review/plus1.png), [Gold Coin](screenshots/acceptance-20261220/global-wallet/review/plus2.png) и [Silver Ingot](screenshots/acceptance-20261220/global-wallet/review/plus3.png). [Bound Gold Ingot](screenshots/acceptance-20261220/global-wallet/review/plus4.png) и [Gold Ingot](screenshots/acceptance-20261220/global-wallet/review/plus5.png) открыли Recharge. Обмены и покупки не выполнялись. Запросы клиента при подтверждении не проверены.
+
+### Контроль магазинов и анонсов на Global
+
+US-094, Wizard первого уровня, AppGallery 1.799.0, 20 декабря 2026 года, время Москвы.
+
+- [Market → Refine](screenshots/acceptance-20261220/global-stores/review/trade.png) в 19:45:18 показывает восемь товаров, выбрана первая из трёх точек, количество 1, цена 420. После перелистывания [на второй странице](screenshots/acceptance-20261220/global-stores/review/trade2.png) выбор сброшен, количество и стоимость нулевые. После закрытия и [повторного открытия](screenshots/acceptance-20261220/global-stores/review/trade-reopen.png) в 19:45:42 снова активна первая точка и количество 1. Пустая категория здесь не проверена.
+- В Timed Offer [Weekly Limit](screenshots/acceptance-20261220/global-stores/review/timed.png) показывает 1/3, [Daily Limit](screenshots/acceptance-20261220/global-stores/review/daily-limit.png) 1/1, [Timed Limit](screenshots/acceptance-20261220/global-stores/review/timed-limit.png) 1/2. Покупки не выполнялись.
+- Окно анонсов открыто [в 19:39:29](screenshots/acceptance-20261220/global-stores/review/title4.png) и [через шесть секунд](screenshots/acceptance-20261220/global-stores/review/notice-held.png). Закрыто вручную. Код ответа CDN на Global не измерялся. Поведение на телефоне с этой сборкой не проверено.

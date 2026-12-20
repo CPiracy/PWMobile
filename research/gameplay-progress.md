@@ -29,7 +29,7 @@
 | 🟠 | [#301](https://github.com/CPiracy/PWMobile/issues/301) | Каталоги магазинов | 🟠 🟡 | [Расписание и покупки](https://github.com/CPiracy/PWMobile/commit/8ed0fd8d6860). Проверить обе витрины в APK и источники каталога. |
 | 🟡 | [#302](https://github.com/CPiracy/PWMobile/issues/302) | Видимость Recharge | 🟡 🟢 | [Профиль без витрины](https://github.com/CPiracy/PWMobile/commit/548b4cf0fab7). Проверить Mall и Daily Packs в APK. |
 | 🔵 | [#303](https://github.com/CPiracy/PWMobile/issues/303) | Пять плюсов валют | 🔵 🔵 | [Три обмена и два перехода в Recharge](ui-acceptance.md#валюты-на-global-20-декабря). Сверить условия и запросы на стенде. |
-| 🔴 | [#288](https://github.com/CPiracy/PWMobile/issues/288) | Анонсы при запуске | 🔴 🟠 🟢 | [Три варианта ответа CDN](self-hosted-acceptance.md#анонсы-при-запуске). Нужна запись клиента на каждой сборке. |
+| 🟠 | [#288](https://github.com/CPiracy/PWMobile/issues/288) | Анонсы при запуске | 🟠 🟠 🟢 | [Анонсы на Global](ui-acceptance.md#контроль-магазинов-и-анонсов-на-global). [Ответы стенда](self-hosted-acceptance.md#анонсы-при-запуске). Остался телефон и сравнение ответов. |
 | 🔵 | [#289](https://github.com/CPiracy/PWMobile/issues/289) | Nirvana при входе | 🔵 🔵 🔵 🔵 🔵 | Окно повторяется при выборе роли. Сверить условия показа и синхронизации. |
 | 🟢 | [#290](https://github.com/CPiracy/PWMobile/issues/290) | Старт из ресурсов CDN | 🟢 🟢 🟢 | [Проверка 15 профессий и четырёх городов](https://github.com/CPiracy/PWMobile/issues/290#issuecomment-7876858825). |
 | 🔵 | [#291](https://github.com/CPiracy/PWMobile/issues/291) | Статус мира Full | 🔵 🔵 🔵 | Определить правила статуса и проверить обновление списка миров. |

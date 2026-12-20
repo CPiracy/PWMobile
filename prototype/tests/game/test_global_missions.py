@@ -79,6 +79,26 @@ class MissionPrerequisiteTest(unittest.TestCase):
                     ]
                 )
 
+    def test_excluded_ancestors_must_leave_an_open_prerequisite_route(self):
+        """Detect exclusion conflicts through earlier stages while permitting an independent branch."""
+        first, second, left, right, goal = range(7000, 7005)
+        entries = [
+            dict(GUIDE, mission_id=first),
+            dict(GUIDE, mission_id=second, prerequisite_id=None),
+            dict(GUIDE, mission_id=left, prerequisite_id=first),
+            dict(GUIDE, mission_id=right, prerequisite_id=second),
+        ]
+        target = dict(GUIDE, mission_id=goal, prerequisite_any_of=[left, right])
+        with self.assertRaises(ValueError):
+            parse_missions([*entries, dict(target, excluded_missions=[first, second])])
+
+        missions = parse_missions([*entries, dict(target, excluded_missions=[first])])
+        self.assertEqual(missions[goal].prerequisites, (left, right))
+
+        target = dict(GUIDE, mission_id=goal, prerequisite_id=left, excluded_missions=[first])
+        with self.assertRaises(ValueError):
+            parse_missions([*entries, target])
+
     def test_auto_only_follow_up_requires_a_route_from_each_alternative(self):
         """Reject unreachable branches while preserving explicit NPC acceptance."""
         first, second, follow_up = 7010, 7011, 7020

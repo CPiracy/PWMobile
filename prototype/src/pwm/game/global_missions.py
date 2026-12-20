@@ -415,6 +415,7 @@ def parse_missions(profile):
 
     Each prerequisite of a mission available only as an automatic follow-up
     must point to it because turning in any one prerequisite can open the route.
+    A mission must also have a prerequisite path without its own excluded IDs.
 
     Args:
         profile: A mission configuration, an ordered list, or None.
@@ -438,6 +439,20 @@ def parse_missions(profile):
             raise ValueError("Duplicate mission ID")
         if any(prerequisite not in missions for prerequisite in mission.prerequisites):
             raise ValueError("A mission prerequisite must refer to an earlier mission")
+        if mission.prerequisites and mission.excluded_missions:
+            pending = list(mission.prerequisites)
+            seen = set(mission.excluded_missions)
+            while pending:
+                key = pending.pop()
+                if key in seen:
+                    continue
+                seen.add(key)
+                predecessor = missions[key]
+                if not predecessor.prerequisites:
+                    break
+                pending.extend(predecessor.prerequisites)
+            else:
+                raise ValueError(f"Mission {mission.mission_id} excludes every prerequisite route")
         missions[mission.mission_id] = mission
         prerequisite_id = mission.mission_id
     unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]

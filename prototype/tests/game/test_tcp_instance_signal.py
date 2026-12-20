@@ -86,7 +86,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
             (0, 0, 0),
             phoenix_readiness=True,
             party_instance_size=3,
-            **({"phoenix_admission_roles": tuple(range(1, 7)), "party_floors": (91,)} if named else {}),
+            party_floors=(91,),
+            phoenix_admission_roles=tuple(range(1, 7)) if named else (),
         )
         floor = Scene(
             91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True, random_party_loot=renew
@@ -99,7 +100,7 @@ class TcpInstanceSignalTest(unittest.TestCase):
         with (
             self.serve(
                 source,
-                extra_scenes=(room, floor) if named else (room,),
+                extra_scenes=(room, floor),
                 bag=BagProfile(1, {11002: BagItem(5, False, pickup_bound=True)}),
                 combat=combat,
                 accounts=accounts,
@@ -135,38 +136,36 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 for role in range(leader, leader + 3):
                     self.assign(clients[role], room if leader == 1 else replace(room, instance=38))
 
-            if named:
-                if renew:
-                    with web.transaction(write=True) as db:
-                        membership = local_party.party_for(db, 6)
-                        local_party.leave(db, 6, party, membership["membership_id"])
-                        local_party.join(db, 6, party)
-                    peers = game.team_peers()
-                    with web.transaction() as db:
-                        self.assertEqual(set(game.copy_signal_members(db, peers, 4, party)), {4, 5})
-                self.assertTrue(game.transfer_role("user3", 4, floor.class_id))
-                self.assign(clients[4], replace(floor, instance=38))
-                self.assertTrue(game.transfer_role("user4", 5, floor.class_id))
-                self.assign(clients[5], replace(floor, instance=38))
+            if renew:
+                with web.transaction(write=True) as db:
+                    membership = local_party.party_for(db, 6)
+                    local_party.leave(db, 6, party, membership["membership_id"])
+                    local_party.join(db, 6, party)
                 peers = game.team_peers()
-                self.assertIs(peers[4][1].scene, peers[5][1].scene)
-                item = game.spawn_bag_drop("user3", 4, 11002, 1, party=True)
-                self.assertIsNotNone(item)
-                with web.transaction() as database:
-                    drop = database.get(Drop, item)
-                    self.assertEqual((drop.scene_class, drop.scene_instance), (91, 38))
-                if renew:
-                    self.check_floor_departure(web, game, clients, item, party, source, origins, room.copy_deadline)
-                    return
-                self.assertTrue(game.transfer_role("user4", 5, room.class_id))
-                self.assign(clients[5], replace(room, instance=38))
-                self.assertTrue(game.transfer_role("user3", 4, room.class_id))
-                self.assign(clients[4], replace(room, instance=38))
+                with web.transaction() as db:
+                    self.assertEqual(set(game.copy_signal_members(db, peers, 4, party)), {4, 5})
+            self.assertTrue(game.transfer_role("user3", 4, floor.class_id))
+            self.assign(clients[4], replace(floor, instance=38))
+            self.assertTrue(game.transfer_role("user4", 5, floor.class_id))
+            self.assign(clients[5], replace(floor, instance=38))
+            peers = game.team_peers()
+            self.assertIs(peers[4][1].scene, peers[5][1].scene)
+            item = game.spawn_bag_drop("user3", 4, 11002, 1, party=True)
+            self.assertIsNotNone(item)
+            with web.transaction() as database:
+                drop = database.get(Drop, item)
+                self.assertEqual((drop.scene_class, drop.scene_instance), (91, 38))
+            if renew:
+                self.check_floor_departure(web, game, clients, item, party, source, origins, room.copy_deadline)
+                return
+            self.assertTrue(game.transfer_role("user3", 4, room.class_id))
+            self.assign(clients[4], replace(room, instance=38))
             for leader in (1, 4):
                 self.assertEqual(game.group_copy_result(f"user{leader - 1}", leader)["status"], "active")
                 clients[leader].send(12890, integer(1, 9212) + integer(2, 9210))
                 for role in range(leader, leader + 3):
-                    self.assertEqual(self.wait_fields(clients[role], 11977)[1], 1)
+                    outcome = self.wait_fields(clients[role], 11977)
+                    self.assertEqual((outcome[1], outcome[2]), (1, room.class_id))
                     if not named:
                         self.wait_fields(clients[role], 10408)
                         recipient = web.account_for_session(f"user{role - 1}")
@@ -204,18 +203,24 @@ class TcpInstanceSignalTest(unittest.TestCase):
             draw.assert_called_once_with([4])
         with web.transaction() as db:
             self.assertIsNone(db.get(Drop, item))
-        clients[5].send(10449)
-        self.assign(clients[5], source)
-        restored = game.role("user4", 5)
-        self.assertEqual(tuple(restored[key] for key in "xyz"), origins[5])
         self.assertEqual(game.group_copy_result("user0", 1)["status"], "active")
         clients[4].send(13032, fixture.position((7.5, 8, 9)))
         self.replies(clients[4])
         self.assertEqual(game.role("user3", 4)["x"], 7.5)
         web.clock = lambda: deadline
+        outcome = self.wait_fields(clients[4], 11977)
+        self.assertEqual((outcome[1], outcome[2]), (0, DESTINATION))
         clients[4].send(13032, fixture.position((8, 8, 9)))
         self.replies(clients[4])
         self.assertEqual(game.role("user3", 4)["x"], 7.5)
+        departed, _ = game.team_peers()[5]
+        departed.sync_scene_players()
+        self.assertFalse(departed.group_copy_timeout_due(deadline))
+        self.assertNotIn(11977, dict(self.replies(clients[5])))
+        clients[5].send(10449)
+        self.assign(clients[5], source)
+        restored = game.role("user4", 5)
+        self.assertEqual(tuple(restored[key] for key in "xyz"), origins[5])
         clients[4].send(10449)
         self.assign(clients[4], source)
         restored = game.role("user3", 4)

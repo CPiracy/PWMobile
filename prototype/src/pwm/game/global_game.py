@@ -2363,6 +2363,7 @@ class ScenePlayer:
     scene: Scene
     role: dict
     weapon_visual: int
+    parent_copy: Scene | None = None
 
     @property
     def assignment(self):
@@ -2962,6 +2963,13 @@ class GameHandler(BaseRequestHandler):
                     self.write_reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=role_id))
             if room[0] in self.server.shared_targets:
                 recipient = self.sync_shared_targets_locked(peers.keys() | {self.role_id})
+            if self.scene_player.parent_copy is not None and not self.copy_result_sent:
+                root = self.scene_player.parent_copy
+                outcome = self.server.group_copy_result(self.account.id, self.role_id)
+                if outcome is None:
+                    self.copy_result_sent = True
+                elif outcome["status"] != "active":
+                    recipient = self.publish_copy_result_locked(root, outcome["status"] == "cleared")
             if self.scene.party_ground_loot or self.server.public_ground_items:
                 self.sync_ground_drops_locked()
             newcomers = sorted(peers.keys() - self.visible_scene_players.keys())
@@ -4906,7 +4914,17 @@ class GameHandler(BaseRequestHandler):
                             self.reply(global_reputation.SYNC, update)
                 if self.server.scene_players:
                     visual = self.server.weapon_visual(self.role_id)
-                    self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
+                    parent = None
+                    if (
+                        self.server.group_admission
+                        and self.scene.class_id in self.server.visit_maps
+                        and self.scene.class_id != global_phoenix.DESTINATION
+                    ):
+                        with self.server.world.transaction() as database:
+                            root = self.server.assigned_copy(database, role)
+                            if root is not None and root.copy_progress:
+                                parent = root
+                    self.set_scene_player(ScenePlayer(self.scene, dict(role), visual, parent))
                     self.server.publish_practice_score(self.scene, listener=self)
                     if self.scene.ball_round_id is not None:
                         self.sync_cuju_score(self.scene.ball_round_id)
@@ -5100,24 +5118,35 @@ class GameHandler(BaseRequestHandler):
                 self.write_reply(COPY_SCENE_PROGRESS, body, expected_player=player)
             won = bool(targets) and cleared == len(targets)
             if not self.copy_result_sent and (won or expired):
-                remaining_ms = self.scene.copy_deadline * 1000 - int(self.server.world.clock() * 1000)
-                remaining_ms = min(global_party.INT32_MAX, max(0, remaining_ms)) if won else 0
-                result = command_type(COPY_SCENE_RESULT)(f1=int(won), f2=self.scene.class_id, f11=remaining_ms)
-                self.write_reply(COPY_SCENE_RESULT, result, expected_player=player)
-                self.copy_result_sent = True
-                if won and self.scene.copy_reward and self.scene.copy_reward.get("grant_on_clear"):
-                    return player
+                return self.publish_copy_result_locked(self.scene, won)
+        return None
+
+    def publish_copy_result_locked(self, room, won):
+        """Publish the outcome of the admission room even on a secondary floor.
+
+        Args:
+            room: Shared instance that owns the deadline and reward.
+            won: Whether the group cleared all targets in time.
+
+        Returns:
+            The scene player eligible for an automatic reward, or None.
+        """
+        remaining_ms = room.copy_deadline * 1000 - int(self.server.world.clock() * 1000)
+        remaining_ms = min(global_party.INT32_MAX, max(0, remaining_ms)) if won else 0
+        result = command_type(COPY_SCENE_RESULT)(f1=int(won), f2=room.class_id, f11=remaining_ms)
+        self.write_reply(COPY_SCENE_RESULT, result, expected_player=self.scene_player)
+        self.copy_result_sent = True
+        if won and room.copy_reward and room.copy_reward.get("grant_on_clear"):
+            return self.scene_player
         return None
 
     def group_copy_timeout_due(self, now):
-        """Check whether this scene entry needs its final group copy snapshot."""
-        return (
-            self.scene_acknowledged
-            and self.scene_player is not None
-            and self.scene.copy_progress
-            and not self.copy_result_sent
-            and now >= self.scene.copy_deadline
-        )
+        """Check the shared deadline for this room or any of its floors."""
+        player = self.scene_player
+        if not self.scene_acknowledged or player is None or self.copy_result_sent:
+            return False
+        room = player.parent_copy or player.scene
+        return room.copy_progress and now >= room.copy_deadline
 
     def sync_ground_drops_locked(self):
         """Reconcile party membership and timed pickup access for the current room."""
@@ -15415,9 +15444,14 @@ class GlobalGameServer(ThreadingTCPServer):
         if not rooms:
             return
         with self.connections_lock:
-            listeners = [
-                peer for peer in self.connections if peer.scene_player is not None and peer.scene_player.room in rooms
-            ]
+            listeners = []
+            for peer in self.connections:
+                player = peer.scene_player
+                if player is None:
+                    continue
+                parent = player.parent_copy
+                if player.room in rooms or (parent is not None and (parent.class_id, parent.instance) in rooms):
+                    listeners.append(peer)
         for peer in listeners:
             peer.queue_scene_update(refresh=True)
 

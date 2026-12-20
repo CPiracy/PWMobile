@@ -11507,11 +11507,14 @@ class GameHandler(BaseRequestHandler):
                     or mission_stage(database, role_id, portal.mission_id) != ACCEPTED
                 ):
                     return
-                if portal.uses_copy_progress and (
-                    role_id not in self.server.copy_rosters.get(scene.class_id, ())
-                    or not portal.opens_at(self.server._group_copy_progress(database, scene))
-                ):
-                    return
+                if portal.uses_copy_progress:
+                    if self.server.group_admission and scene.class_id == global_phoenix.DESTINATION:
+                        if self.server.assigned_copy(database, role) is not scene:
+                            return
+                    elif role_id not in self.server.copy_rosters.get(scene.class_id, ()):
+                        return
+                    if not portal.opens_at(self.server._group_copy_progress(database, scene)):
+                        return
                 if (
                     role_store.update_role_position(
                         database, self.account.id, role_id, portal.destination, scene, scene.ground_profile
@@ -13170,6 +13173,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.phoenix_readiness = global_phoenix.Readiness(
                 phoenix.phoenix_admission_roles, phoenix.party_instance_size
             )
+        self.group_admission = bool(self.phoenix_readiness and self.phoenix_readiness.party_size)
         self.visit_maps = {global_phoenix.DESTINATION}
         if phoenix is not None:
             for floor_id in phoenix.party_floors:
@@ -13191,17 +13195,14 @@ class GlobalGameServer(ThreadingTCPServer):
             self.copy_rosters[global_phoenix.DESTINATION] = frozenset(self.phoenix_readiness.admission_roles)
         for profile in profiles:
             live_reward = profile.copy_reward is not None and profile.copy_reward["role_ids"] == "participants"
-            if live_reward and not (
-                self.phoenix_readiness
-                and self.phoenix_readiness.party_size
-                and profile.class_id == global_phoenix.DESTINATION
-            ):
+            live_room = self.group_admission and profile.class_id == global_phoenix.DESTINATION
+            if live_reward and not live_room:
                 raise ValueError("A participant reward requires a group admission destination")
             if not any(portal.uses_copy_progress for portal in profile.mission_portals):
                 continue
             if profile.copy_reward is not None and not live_reward:
                 self.copy_rosters[profile.class_id] = frozenset(profile.copy_reward["role_ids"])
-            if profile.class_id not in self.copy_rosters:
+            if not live_room and profile.class_id not in self.copy_rosters:
                 raise ValueError("A shared portal requires an explicit copy roster")
         if any(
             profile.copy_reward is not None

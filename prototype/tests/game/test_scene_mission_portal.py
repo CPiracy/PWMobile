@@ -12,6 +12,7 @@ import test_global_game as fixture
 import test_global_practice as practice_fixture
 from protocol.fixture_fields import blob, integer, scalar_fields
 
+from pwm.game import local_party
 from pwm.game.global_game import COPY_SCENE_PROGRESS, GlobalGameServer, Scene, SceneNpc, load_scene
 from pwm.game.global_jump import departure_supported
 from pwm.game.global_missions import MissionArea
@@ -440,6 +441,57 @@ class SceneMissionPortalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "remaining target"):
             with self.serve(source, **(options | {"extra_scenes": (invalid,)})):
                 self.fail("An intermediate door cannot require victory over every target")
+
+        live = Scene(SOURCE, start, phoenix_readiness=True, party_instance_size=3)
+        self.check_live_portal(live, copy, quest, options)
+
+    def check_live_portal(self, source, room, quest, options):
+        """Check room membership again when a participant uses a victory portal."""
+        accounts = fixture.ACCOUNTS | {"third": "portal-team-third-synthetic-key-001"}
+        entries = tuple(zip(accounts, range(1, 4), strict=True))
+        with self.serve(source, accounts=accounts, starting_stats=fixture.LAB_STARTING_STATS, **options) as (web, game):
+            web.clock = lambda: 1000
+            for account, role in entries:
+                self.assertEqual(
+                    game.create_role(account, f"Traveler{role}", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"],
+                    role,
+                )
+            with web.transaction(write=True) as db:
+                party = local_party.create(db, 1)
+                for role in (2, 3):
+                    local_party.join(db, role, party)
+            self.assertTrue(game.persist_phoenix_admission(entries, room, ready_deadline=1050))
+            with ExitStack() as stack:
+                clients = []
+                for role, key in enumerate(accounts.values(), 1):
+                    client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                    clients.append(client)
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.assertEqual(self.read_scene(client, role, class_id=room.class_id), room.spawn)
+                    client.send(10276, integer(1, 1))
+                    self.replies(client)
+                    client.send(11257, integer(1, quest["mission_id"]))
+                    self.assertIn(10482, dict(self.replies(client)))
+                leader, member, former = clients
+                portal = integer(1, room.mission_portal.portal_id)
+                member.send(11800, portal)
+                self.assertNotIn(12856, dict(self.replies(member)))
+                leader.send(12890, integer(1, 8007011) + integer(2, 8007010))
+                self.replies(leader)
+                with web.transaction(write=True) as db:
+                    membership = local_party.party_for(db, 3)
+                    local_party.leave(db, 3, party, membership["membership_id"])
+                    local_party.join(db, 3, party)
+                former.send(11800, portal)
+                self.assertNotIn(12856, dict(self.replies(former)))
+                member.send(11800, portal)
+                self.assertIn(12856, dict(self.replies(member)))
+                for account, role in entries[1:]:
+                    record = game.role(account, role)
+                    expected = room.mission_portal.destination if role == 2 else room.spawn
+                    self.assertEqual(tuple(record[axis] for axis in "xyz"), expected)
 
     def test_ledge_departure_needs_unique_grounded_contact(self):
         """Reject reports that cannot identify the saved role's ledge surface."""

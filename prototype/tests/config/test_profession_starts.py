@@ -89,3 +89,68 @@ def test_invalid_profession_world(world, change):
                 path.write_text(HEADER + ROWS.replace("18", "19"))
     with pytest.raises(ValueError):
         game_options(world)
+
+
+def setup_starter_tables(world, tmp_path):
+    """Start independent missions and share one guide per city without copying text."""
+    import json
+
+    for table in tmp_path.rglob("ProfessionConfig_Com_JD.txt"):
+        table.write_text(
+            HEADER.rstrip()
+            + "\tXinShouMisId\n"
+            + "".join(row + f"\t{mission}\n" for row, mission in zip(ROWS.splitlines(), (901, 972)))
+        )
+        table.with_name("MisBase_JD.txt").write_text(
+            "Id\tMisType\tLogicType\tIsClientMis\tBonusID\n901\t2\t5\t0\t93\n972\t2\t5\t0\t93\n"
+        )
+        table.with_name("MisDictionary_JD.txt").write_text(
+            "Id\tComitNpcSceneID\tComitNpcDataID\tComitPosX\tComitPosY\tComitPosZ\t"
+            "TarNpcSceneID0\tTarPosX0\tTarPosY0\tTarPosZ0\n"
+            "901\t17\t39\t1\t2\t3\t17\t0.25\t1.6\t0.25\n972\t18\t52\t7\t8\t9\t18\t0.75\t2.5\t0.25\n"
+        )
+        table.with_name("NpcAttr_JD.txt").write_text("Id\tLevel\tForceId\tDialogRadius\n39\t10\t1\t2\n52\t8\t1\t3\n")
+    rewards = tmp_path / "rewards.json"
+    rewards.write_text(json.dumps({"93": {"experience": 12, "silver": 11, "skill_soul": 3}}))
+    world.game_starter_rewards = rewards
+    return rewards
+
+
+def test_starter_objectives_follow_the_profession_and_guide(world, tmp_path):
+    """Supply the correct profession, terrain height and turn-in guide."""
+    rewards = setup_starter_tables(world, tmp_path)
+    scene, options = game_options(world)
+    from pwm.game.global_missions import parse_missions
+
+    quests = parse_missions(options["quest"])
+    assert quests[901].start_professions == (0,)
+    assert quests[972].start_professions == (4,)
+    assert quests[901].experience == 12
+    assert tuple(quests[901].action.position) == (0.25, 2.5, 0.25)
+    assert scene.npcs[0].data_id == 39
+    assert options["extra_scenes"][0].npcs[0].data_id == 52
+    assert game_options(world)[0].npcs == scene.npcs
+    rewards.write_text("{}")
+    with pytest.raises(ValueError):
+        game_options(world)
+
+
+@pytest.mark.parametrize("change", ["localization", "height", "guide", "type", "chain"])
+def test_starter_objectives_reject_invalid_data(world, tmp_path, change):
+    """Reject inconsistent mission inputs before serving the world."""
+    setup_starter_tables(world, tmp_path)
+    for table in sorted(tmp_path.rglob("MisDictionary_JD.txt")):
+        if change == "localization":
+            table.write_text(table.read_text().replace("1.6", "1.7"))
+            break
+        if change == "height":
+            table.write_text(table.read_text().replace("1.6", "0.5"))
+        elif change == "guide":
+            world.game_scene["npcs"] = [dict(server_id=99, data_id=39, position=[2, 2, 2], level=1, force=1)]
+        elif change == "type":
+            base = table.with_name("MisBase_JD.txt")
+            base.write_text(base.read_text().replace("\t5\t", "\t9\t"))
+        elif change == "chain":
+            world.game_quest = {"mission_id": 901}
+    with pytest.raises(ValueError):
+        game_options(world)

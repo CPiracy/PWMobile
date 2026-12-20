@@ -150,7 +150,7 @@ To replace an existing scalar with an explicit null in the editor, assign
 the scalar later. Python `None` means the field is absent. Use a new document
 for structural edits such as replacing a section and its comments with null.
 
-The following mapping covers all 88 options. Replace hyphens
+The following mapping covers all 89 options. Replace hyphens
 with underscores and remove the initial `game_` within `scenario`.
 For example, `--game-world-chat-cooldown 0` becomes
 `world_chat_cooldown = 0` under `[scenario]`. Use `true` for a switch.
@@ -161,7 +161,7 @@ A repeated `--game-extra-scene` replaces the complete array.
 | --- | ---: | --- |
 | `server` | 4 | `--state` becomes `database`, `--port` becomes `api_port`, plus `game_port` and `allow_registration`. The management CLI also supports `cdn_root` and `cdn_port`. |
 | `scenario` | 30 | Boolean flags, numbers and feature thresholds. Keep test credits and lab switches out of routine launches. |
-| `scenario.inputs` | 9 | Paths only for `profession_cdn_root`, `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
+| `scenario.inputs` | 10 | Paths only for `profession_cdn_root`, `starter_rewards`, `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
 | `scenario.profiles` | 45 | A path to an existing JSON file or the authored data as a table or array. |
 
 See the [option inventory](../../research/toml-registry.md) and
@@ -218,6 +218,29 @@ is unreliable. This requires exactly one base surface at the supplied X/Z
 and preserves the normal checks for conditional terrain. City of the Lost
 needed this mode during the four-city check. Other maps use the table
 height as a hint with the normal one-cell tolerance.
+
+### First guide objectives
+
+Set `scenario.inputs.starter_rewards` to a local JSON object indexed by
+bonus ID. Each value needs `experience` and `silver` and may include
+`skill_soul` and `items`. The mounted update tables contain bonus references
+but may lack the reward amounts. Keep this input outside the repository.
+
+This mode requires mounted profession starts and excludes a separate
+authored quest chain. It reads the profession's initial mission, objective,
+turn-in location and guide from the available localized `ProfessionConfig_Com`,
+`MisBase`, `MisDictionary` and `NpcAttr` JD tables. Only server-side type 2
+objectives with logic 5 are supported. An off-surface target can snap to a
+single unconditional surface within two grid steps. This adjustment applies
+only to the objective. Movement validation stays unchanged.
+
+Only new characters receive the initial mission. Existing quest state is
+preserved. The loader does not infer subsequent quests or grant rewards
+for incomplete objectives.
+
+Use `experiments/prepare_starter_rewards.py` with `--cdn-root`, a local
+`--bonus-rows` JSON object of decoded MisBonus rows keyed by ID, one
+`--profession` per selected ID and an `--output` path outside Git.
 
 ## Additional terrain for short steps
 

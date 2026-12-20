@@ -11,7 +11,7 @@ from pwm.config.world import game_options, parse_options
 
 
 def test_all_references_without_opening_resources(tmp_path):
-    """Cover 87 compatible options and keep every external input outside TOML.
+    """Cover 88 compatible options and keep every external input outside TOML.
 
     Args:
         tmp_path: Temporary profile directory.
@@ -34,7 +34,7 @@ def test_all_references_without_opening_resources(tmp_path):
     path = tmp_path / "many.toml"
     files = convert_legacy(path, flags)
     values = resolve_scenario(files)
-    assert len(values) == 83
+    assert len(values) == 84
     assert files.model.server.database == "world.db"
     assert files.model.server.api_port == files.model.server.game_port == 0
     assert files.model.server.allow_registration

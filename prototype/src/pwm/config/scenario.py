@@ -144,6 +144,7 @@ class Inputs(Model):
     schemas: Name | None = None
     send_mask_file: Name | None = None
     profession_cdn_root: Name | None = None
+    starter_rewards: Name | None = None
     bag_data: Name | None = None
     mount_skins: Name | None = None
     knapsack_catalog: Name | None = None

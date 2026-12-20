@@ -72,6 +72,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument("--game-title-luck-bonuses", type=Path, help="JSON file with authored luck bonuses by title ID")
     parser.add_argument("--game-practice", type=Path, help="JSON file with a Practice rank or a list of rank profiles")
     parser.add_argument("--game-cultivation", type=Path, help="JSON file linking a cultivation stage to a mission copy")
+    parser.add_argument("--game-starter-rewards", type=Path, help="fixed rewards for CDN starter missions by bonus ID")
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
@@ -506,7 +507,14 @@ def game_options(args):
         from pwm.config.profession_starts import profession_scenes
 
         profiles = profession_scenes(args.game_profession_cdn_root, profiles)
-    scene, *extra_scenes = map(scenario_scene, profiles)
+    scenes = list(map(scenario_scene, profiles))
+    if args.game_starter_rewards is not None:
+        from pwm.config.starter_missions import starter_missions
+
+        if quest is not None:
+            raise ValueError("Use either CDN starters or an authored quest chain")
+        quest, scenes = starter_missions(args.game_profession_cdn_root, scenes, args.game_starter_rewards)
+    scene, *extra_scenes = scenes
     depot = None
     if args.game_depot_slots is not None:
         from pwm.game.global_depot import depot_from_tables

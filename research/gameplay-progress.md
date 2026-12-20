@@ -22,13 +22,13 @@
 | Этап | Тикет | Область | Критерии | Следующий шаг или принятый результат |
 | --- | --- | --- | --- | --- |
 | 🔴 | [#296](https://github.com/CPiracy/PWMobile/issues/296) | Движение у стены и Stuck | 🟠 🔴 🟠 | [Округление у обрыва](movement-20261220.md#округление-на-границе-ячеек). Повторить склоны в APK, проверить Stuck и движение вдоль стены. |
-| 🟠 | [#297](https://github.com/CPiracy/PWMobile/issues/297) | Полный профиль мира | 🟠 🟠 | [Проверка 20 декабря](ui-acceptance.md#повторная-приёмка-20-декабря). Проверить полноту карт и каталогов. |
+| 🟠 | [#297](https://github.com/CPiracy/PWMobile/issues/297) | Полный профиль мира | 🟠 🟠 | [Сводка входных данных](https://github.com/CPiracy/PWMobile/commit/e6f6d514155b). Требуется загрузка всех постоянных карт и статических каталогов. |
 | 🟡 | [#298](https://github.com/CPiracy/PWMobile/issues/298) | Диагностика действий | 🟢 🟡 | [Журнал и проверка SQLite](https://github.com/CPiracy/PWMobile/commit/8c73cc6524bc). Сопоставить Stuck, принятие и открытие магазина с событиями в APK. |
-| 🟠 | [#299](https://github.com/CPiracy/PWMobile/issues/299) | Цепочки и автопуть | 🟠 🟠 🟠 | [Проверка 20 декабря](ui-acceptance.md#повторная-приёмка-20-декабря). Проверить продолжение цепочек после Guide. |
-| 🔵 | [#300](https://github.com/CPiracy/PWMobile/issues/300) | Сезонные кнопки | 🔵 🔵 | [Проверка 20 декабря](ui-acceptance.md#повторная-приёмка-20-декабря). Сопоставить фазы события и кнопку. |
-| 🟠 | [#301](https://github.com/CPiracy/PWMobile/issues/301) | Каталоги магазинов | 🟠 🔵 | [Проверка 20 декабря](ui-acceptance.md#повторная-приёмка-20-декабря). После #300 проверить расписание витрин. |
+| 🟠 | [#299](https://github.com/CPiracy/PWMobile/issues/299) | Цепочки и автопуть | 🟠 🟠 🟠 | [Проверка цепочек](https://github.com/CPiracy/PWMobile/commit/afb5897f048d) выявила четыре разрыва. Остались загрузка, приёмка и автопуть. |
+| 🔵 | [#300](https://github.com/CPiracy/PWMobile/issues/300) | Сезонные кнопки | 🔵 🔵 | [Сравнение событий](ui-acceptance.md#видимость-сезонных-событий--289-и-300). Проверить календарь и кнопку отдельно от окна. |
+| 🟠 | [#301](https://github.com/CPiracy/PWMobile/issues/301) | Каталоги магазинов | 🟠 🟡 | [Расписание и покупки](https://github.com/CPiracy/PWMobile/commit/8ed0fd8d6860). Проверить обе витрины в APK и источники каталога. |
 | 🟡 | [#302](https://github.com/CPiracy/PWMobile/issues/302) | Видимость Recharge | 🟡 🟢 | [Профиль без витрины](https://github.com/CPiracy/PWMobile/commit/548b4cf0fab7). Проверить Mall и Daily Packs в APK. |
-| 🔵 | [#303](https://github.com/CPiracy/PWMobile/issues/303) | Пять плюсов валют | 🔵 🔵 | [Проверка 20 декабря](ui-acceptance.md#повторная-приёмка-20-декабря). Установить назначение каждого перехода. |
+| 🔵 | [#303](https://github.com/CPiracy/PWMobile/issues/303) | Пять плюсов валют | 🔵 🔵 | [Профиль обмена](self-hosted-acceptance.md#каталоги-и-плюсы-валют--297-и-303). Подтверждён Silver Coin на уровне 44. Проверить все пять кнопок в APK. |
 | 🔴 | [#288](https://github.com/CPiracy/PWMobile/issues/288) | Анонсы при запуске | 🔴 🟠 🟢 | [Три варианта ответа CDN](self-hosted-acceptance.md#анонсы-при-запуске). Нужна запись клиента на каждой сборке. |
 | 🔵 | [#289](https://github.com/CPiracy/PWMobile/issues/289) | Nirvana при входе | 🔵 🔵 🔵 🔵 🔵 | Окно повторяется при выборе роли. Сверить условия показа и синхронизации. |
 | 🟢 | [#290](https://github.com/CPiracy/PWMobile/issues/290) | Старт из ресурсов CDN | 🟢 🟢 🟢 | [Проверка 15 профессий и четырёх городов](https://github.com/CPiracy/PWMobile/issues/290#issuecomment-7876858825). |

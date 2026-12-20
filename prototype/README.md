@@ -81,7 +81,10 @@ successor IDs absent from the mounted tables, including links outside
 the starting branches. `server_missing` counts existing rows without
 a required server definition. `server_missing_by_type` groups those rows by
 the mounted `MisType` and `LogicType` pair (both null for link-only tables).
-Client-only rows and local test missions do not count toward server coverage.
+Each starting-chain example for a missing server definition includes
+`mis_type` and `logic_type` when the catalog provides them. A missing catalog
+row has no type information. Client-only rows and local test missions do
+not count toward server coverage.
 The acceptance check rejects an enabled recharge catalogue or a configured
 test checkout. Both default to off in ordinary worlds. The check also
 validates Practice pills when Practice is configured.

@@ -290,7 +290,12 @@ def starting_chain_frontiers(catalog, missions):
                 path = [key]
                 while previous[path[-1]] is not None:
                     path.append(previous[path[-1]])
-                examples.append({"kind": kind, "mission_id": key, "path": list(reversed(path))})
+                example = {"kind": kind, "mission_id": key, "path": list(reversed(path))}
+                if key in catalog:
+                    mis_type, logic_type = catalog[key][2]
+                    if mis_type is not None:
+                        example.update(mis_type=mis_type, logic_type=logic_type)
+                examples.append(example)
         frontiers.append(
             {
                 "start_mission_id": start_id,

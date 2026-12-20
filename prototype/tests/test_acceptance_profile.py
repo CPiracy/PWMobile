@@ -540,6 +540,9 @@ def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
     mission_chain_gaps(tmp_path, missions)
     event = json.loads(capsys.readouterr().out)
     assert event["server_missing"] == 4
+    assert event["starting_chain_frontiers"][0]["examples"] == [
+        {"kind": "server_mission", "mission_id": 13, "path": [11, 12, 13], "mis_type": 2, "logic_type": 3}
+    ]
     assert event["server_missing_by_type"] == [
         {"mis_type": 2, "logic_type": 3, "count": 2},
         {"mis_type": 2, "logic_type": 5, "count": 1},

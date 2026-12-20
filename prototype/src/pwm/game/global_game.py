@@ -2099,7 +2099,7 @@ class Scene:
         return len(self.ground.surfaces_at(x, z)) == 1
 
     def ground_correction(self, position):
-        """Encode a correction without rounding a walker across a cell boundary.
+        """Prefer a correction in the original cell when rounding to centimetres.
 
         The client decodes integer centimetres into float32 coordinates.
         Even a millimetre of rounding can place it on another terrain layer.
@@ -2109,7 +2109,8 @@ class Scene:
 
         Returns:
             Integer centimetres in the original cell if representable and
-            walkable, otherwise the ordinary nearest-centimetre correction.
+            walkable. Otherwise, a reachable neighbouring centimetre if one
+            exists, or the ordinary nearest-centimetre correction.
         """
         x, y, z = rounded = tuple(round(value * 100) for value in position)
         cell = self.ground.cell_at(position[0], position[2])
@@ -2118,12 +2119,21 @@ class Scene:
         other_x, other_y, other_z = (
             value + (1 if coordinate * 100 > value else -1) for coordinate, value in zip(position, rounded)
         )
+        neighbour = None
         for cy in (y, other_y):
             for cx, cz in ((x, z), (other_x, z), (x, other_z), (other_x, other_z)):
                 point = (wire_height(cx / 100), wire_height(cy / 100), wire_height(cz / 100))
-                if self.ground.cell_at(point[0], point[2]) == cell and self.accepts_move(position, point):
-                    return cx, cy, cz
-        return rounded
+                if self.ground.cell_at(point[0], point[2]) == cell:
+                    if self.accepts_move(position, point):
+                        return cx, cy, cz
+                elif (
+                    neighbour is None
+                    and self.accepts_move(position, point)
+                    and self.accepts_move(point, position)
+                    and self.accepts_saved_position(point, self.ground_profile)
+                ):
+                    neighbour = cx, cy, cz
+        return neighbour or rounded
 
     def accepts_move(self, start, end):
         if self.require_ground_contact:

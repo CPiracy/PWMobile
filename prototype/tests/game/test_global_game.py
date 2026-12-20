@@ -2611,6 +2611,30 @@ class GlobalGameTest(LoopbackCase):
                 self.assertTrue(scene.accepts_move(start, end))
                 self.assertTrue(scene.accepts_saved_position(end, scene.ground_profile))
 
+    def test_ground_correction_follows_mesh_when_no_same_cell_centimetre_is_valid(self):
+        """Keep a rounded correction on a narrow mesh crossing a grid boundary."""
+        from pwm.game.mesh_navigation import GroundMesh
+        from pwm.game.navigation import PoleGrid, wire_height
+
+        floor = struct.pack("<IBBHH", 0, 1, 0, 31000, 30900)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 400.0, 2, 1) + floor * 2)
+        h = 312.508
+        a, b, c, d = (0.497, h, 0.2), (0.497, h, 0.3), (0.51, h, 0.3), (0.51, h, 0.2)
+        mesh = GroundMesh(
+            {"scene_class": 11, "triangles": [[list(a), list(b), list(c)], [list(a), list(c), list(d)]]},
+            11,
+        )
+        start = tuple(map(wire_height, (0.498, 313.007, 0.25)))
+        scene = Scene(11, (0.25, 310, 0.25), ground=ground, ground_mesh=mesh, require_ground_contact=True)
+        self.assertTrue(scene.accepts_move(start, start))
+        self.assertFalse(scene.accepts_move(start, (wire_height(0.49), 313.0, 0.25)))
+        self.assertFalse(scene.accepts_move(start, (0.5, wire_height(313.01), 0.25)))
+        reply = scene.ground_correction(start)
+        end = tuple(wire_height(value / 100) for value in reply)
+        self.assertEqual(reply, (50, 31300, 25))
+        self.assertTrue(scene.accepts_move(start, end))
+        self.assertTrue(scene.accepts_saved_position(end, scene.ground_profile))
+
     def test_ground_correction_keeps_the_client_on_the_saved_side_of_a_cliff(self):
         """Keep a rounded correction walkable and allow the next step away from the cliff."""
         from pwm.game.navigation import PoleGrid

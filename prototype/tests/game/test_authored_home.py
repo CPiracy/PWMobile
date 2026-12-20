@@ -9,6 +9,7 @@ from struct import unpack
 from unittest.mock import patch
 
 import test_global_game as game_tests
+from loopback_client import assert_game_config
 from protocol.examples import example_body
 from protocol.fixture_fields import blob, integer, real, scalar_fields
 
@@ -91,7 +92,7 @@ class AuthoredHomeTest(unittest.TestCase):
         self.take(client, 10003)
         client.send(11271, integer(1, role))
         self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-        self.assertEqual(self.take(client, 12035), config)
+        assert_game_config(self, client, config)
 
     def assigned_home(self, client, role):
         """Read the exact self-home binding from the role entry.
@@ -166,7 +167,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 for client, name in ((first, "CedarParcel"), (second, "LarkParcel")):
                     self.take(client, 10003)
                     role = self.create(client, name)
-                    self.assertEqual(self.take(client, 12035), config)
+                    assert_game_config(self, client, config)
                     self.assertEqual(self.take(client, 12640), {1: 1})
                     homes.append(self.assigned_home(client, role))
                     self.expect_scene(client, role, START)
@@ -201,7 +202,7 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                    self.assertEqual(self.take(client, 12035), config)
+                    assert_game_config(self, client, config)
                     self.assertEqual(self.take(client, 12640), {1: 0})
                     self.assertEqual(self.assigned_home(client, role), home)
                     self.expect_scene(client, role, START)
@@ -225,7 +226,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
                     role = self.create(client, name)
-                    self.assertEqual(self.take(client, 12035), CONFIG)
+                    assert_game_config(self, client, CONFIG)
                     self.expect_scene(client, role, START)
                     self.acknowledge(client)
                     client.send(11866, integer(1, role))
@@ -298,7 +299,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
                     role = self.create(client, name)
-                    self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 1})
+                    assert_game_config(self, client, {587: 0, 824: 1, 825: 1})
                     roles.append(role)
                     home_guids.append(self.assigned_home(client, role))
                     self.expect_scene(client, role, START)
@@ -328,7 +329,7 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, guest))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: guest})
-                    self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 1})
+                    assert_game_config(self, client, {587: 0, 824: 1, 825: 1})
                     self.assertEqual(self.assigned_home(client, guest), guest_guid)
                     self.expect_scene(
                         client,
@@ -418,7 +419,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 for client, name in ((owner, "CedarSmith"), (guest, "LinenVisitor")):
                     self.take(client, 10003)
                     role = self.create(client, name)
-                    self.assertEqual(self.take(client, 12035), config)
+                    assert_game_config(self, client, config)
                     homes.append(self.assigned_home(client, role))
                     self.expect_scene(client, role, START)
                     self.acknowledge(client)
@@ -868,7 +869,7 @@ class AuthoredHomeTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "MapleArchitect")
-                self.assertEqual(self.take(client, 12035), CONFIG)
+                assert_game_config(self, client, CONFIG)
                 self.expect_scene(client, role, START)
                 self.acknowledge(client)
                 with closing(game.world.connect()) as database:
@@ -1019,7 +1020,7 @@ class AuthoredHomeTest(unittest.TestCase):
             with self.connect(game, owner_ticket) as client:
                 self.take(client, 10003)
                 owner = self.create(client, "LampOwner")
-                self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8})
+                assert_game_config(self, client, {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8})
                 home = self.assigned_home(client, owner)
                 self.expect_scene(client, owner, START)
                 self.acknowledge(client)
@@ -1033,7 +1034,7 @@ class AuthoredHomeTest(unittest.TestCase):
             with self.connect(game, guest_ticket) as visitor:
                 self.take(visitor, 10003)
                 guest = self.create(visitor, "LampGuest")
-                self.assertEqual(self.take(visitor, 12035), {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8})
+                assert_game_config(self, visitor, {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8})
                 self.assigned_home(visitor, guest)
                 self.expect_scene(visitor, guest, START)
                 self.acknowledge(visitor)

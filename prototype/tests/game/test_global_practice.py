@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_global_game as fixture
+from loopback_client import assert_game_config
 from protocol.fixture_fields import blob, integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
@@ -199,7 +200,7 @@ class GlobalPracticeTest(unittest.TestCase):
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
                 self.take(client, 10003)
                 role = self.create(client, "PracticeFixture")
-                self.assertEqual(self.take(client, 12035), {587: 0})
+                assert_game_config(self, client)
                 self.assertEqual(self.take_body(client, 11515), b"")
                 self.read_scene(client, role, include_config=False)
 
@@ -262,7 +263,7 @@ class GlobalPracticeTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.assertEqual(self.take(client, 12035), {587: 0})
+                assert_game_config(self, client)
                 self.assertEqual(self.take_body(client, 11515), blob(1, PROMOTED))
                 self.read_scene(client, role, level=4, include_config=False)
                 client.send(10276, integer(1, 1))

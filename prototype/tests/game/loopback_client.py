@@ -199,3 +199,15 @@ class LoopbackCase(unittest.TestCase):
         """
         fields = scalar_fields(self.take_body(client, message))
         return list(fields) if repeated else dict(fields)
+
+
+def assert_game_config(case, client, config=None):
+    """Check all configuration fields, including the closed default Timed Offer gate.
+
+    Args:
+        case: Test case supplying the packet reader and strict equality check.
+        client: Connected TCP test client.
+        config: Expected fields, optionally overriding the default offer visibility.
+    """
+    expected = {690: 0} | ({587: 0} if config is None else config)
+    case.assertEqual(case.take(client, 12035), expected)

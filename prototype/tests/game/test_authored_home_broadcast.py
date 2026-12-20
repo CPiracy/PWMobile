@@ -6,6 +6,7 @@ from functools import partial
 
 import test_authored_home as home_tests
 import test_global_game as game_tests
+from loopback_client import assert_game_config
 from protocol.fixture_fields import blob, integer, real, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
@@ -54,7 +55,7 @@ class HomeUpdateTest(unittest.TestCase):
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
                     roles[key] = self.create(client, name)
-                    self.assertEqual(self.take(client, 12035), home_tests.CONFIG)
+                    assert_game_config(self, client, home_tests.CONFIG)
                     self.expect_scene(client, roles[key], home_tests.START)
                     self.acknowledge(client)
 

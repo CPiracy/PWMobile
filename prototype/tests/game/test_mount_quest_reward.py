@@ -6,6 +6,7 @@ from functools import partial
 
 import test_global_game as fixture
 import test_global_practice as practice
+from loopback_client import assert_game_config
 from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer, Scene
@@ -122,7 +123,7 @@ class MountQuestRewardTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.assertEqual(self.take(client, 12035), config)
+                assert_game_config(self, client, config)
                 self.assertEqual(self.take(client, 10954)[5], role)
                 player = self.take(client, 12507)
                 self.assertEqual(

@@ -12503,7 +12503,7 @@ class GameHandler(BaseRequestHandler):
                 options[OPEN_NEARBY_CHAT] = 1
             if self.server.voice_input:
                 options[OPEN_VOICE_CHAT] = 1
-            if self.server.limit_shop_disabled:
+            if self.server.limit_shop is None:
                 options[global_limit_shop.OPEN_LIMIT_SHOP_FIELD] = 0
             if self.server.currency_exchange is not None:
                 options[OPEN_CURRENCY_EXCHANGE] = 1
@@ -13350,7 +13350,6 @@ class GlobalGameServer(ThreadingTCPServer):
         self.shop = parse_shop(shop, self.bag, offers=world.settings.economy.shop)
         self.common_limit_shop = limited_shop.parse_common_limit_shop(common_limit_shop, self.bag)
         self.limit_shop = global_limit_shop.parse_limit_shop(limit_shop, self.bag)
-        self.limit_shop_disabled = limit_shop is not None and self.limit_shop is None
         self.mall = parse_mall(mall, self.bag)
         self.exchange = parse_exchange(exchange, self.bag)
         ingot_rate = world.settings.economy.silver_per_ingot

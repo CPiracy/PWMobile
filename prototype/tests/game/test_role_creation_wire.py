@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from loopback_client import SERVER_MASK, SPAWN, LoopbackCase
+from loopback_client import SERVER_MASK, SPAWN, LoopbackCase, assert_game_config
 from protocol.examples import example_body
 from test_local_world import TEST_KEY, request
 
@@ -85,7 +85,7 @@ class RoleCreationWireTest(LoopbackCase):
 
     def assert_scene_entry(self, client, role):
         """Check the configuration and scene packets following creation."""
-        self.assertEqual(self.take(client, 12035), {587: 0})
+        assert_game_config(self, client)
         scene = self.take(client, 10954)
         self.assertEqual((scene[1], scene[5]), (11, role))
 

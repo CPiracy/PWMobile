@@ -7,6 +7,7 @@ from functools import partial
 
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
+from loopback_client import assert_game_config
 from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game import global_battle_standings, local_guild
@@ -84,8 +85,9 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
                             )
                         now = boundary + span
                         handler.periodic_update()
-                        self.assertEqual(
-                            self.take(client, 12035),
+                        assert_game_config(
+                            self,
+                            client,
                             {
                                 8: 1,
                                 40: 1,

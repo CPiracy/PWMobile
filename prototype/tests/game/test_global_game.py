@@ -15,7 +15,7 @@ from threading import Barrier, Event, Thread, current_thread
 from time import monotonic, sleep, time
 from unittest.mock import ANY, Mock, call, patch
 
-from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, integer, position, text
+from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, assert_game_config, integer, position, text
 from protocol.examples import example_body
 from protocol.fixture_fields import blob, real, scalar_fields, varint
 from test_local_world import TEST_KEY, request
@@ -255,7 +255,7 @@ class GlobalGameTest(LoopbackCase):
         expect_grounded_aircraft=False,
     ):
         if include_config:
-            self.assertEqual(self.take(client, 12035), {587: 0} if config is None else config)
+            assert_game_config(self, client, config)
         scene = self.take(client, 10954)
         self.assertEqual((scene[1], scene[5]), (class_id, role))
         player = self.take(client, 12507)
@@ -451,7 +451,7 @@ class GlobalGameTest(LoopbackCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-            self.assertEqual(self.take(client, 12035), {587: 0})
+            assert_game_config(self, client)
             scene = self.take(client, 10954)
             self.assertEqual((scene[1], scene[5]), (11, role))
             self.assertEqual(self.take(client, 12507)[4], role)
@@ -1254,7 +1254,7 @@ class GlobalGameTest(LoopbackCase):
                         self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                     else:
                         role = self.create(client, "HomesteadExplorer")
-                    self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 79})
+                    assert_game_config(self, client, {587: 0, 824: 1, 825: 79})
                     self.assertEqual(self.take(client, 12640), {1: 0})
                     self.read_scene(client, role, include_config=False)
                     client.send(11795)
@@ -8336,6 +8336,16 @@ class GlobalGameTest(LoopbackCase):
                 with closing(web.connect()) as database:
                     self.assertEqual(saved(database, role), (104, [(4950, 2)], [(37, 1), (38, 1)]))
 
+    def test_missing_limit_shop_explicitly_hides_timed_offer(self):
+        """Close the timed offer gate on entering a world without a catalogue."""
+        with self.serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "NoSaleCatalog")
+                self.read_scene(client, role, config={587: 0, 690: 0})
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+
     def test_disabled_daily_offers_ignore_stale_orders(self):
         """Keep a prepared catalog off the live wallet and reject a stale purchase."""
         bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
@@ -15175,7 +15185,7 @@ class GlobalGameTest(LoopbackCase):
                 self.take(owner, 10003)
                 owner.send(11271, integer(1, owner_id))
                 self.take(owner, 12354)
-                self.assertEqual(self.take(owner, 12035), config)
+                assert_game_config(self, owner, config)
                 self.take(owner, 10954)
                 player = self.take(owner, 12507)
                 self.assertEqual((player[4], player[54]), (owner_id, costumes[0][2]))
@@ -15183,7 +15193,7 @@ class GlobalGameTest(LoopbackCase):
                 alternate = game.create_role("local", "CostumeAlternate", wardrobe, [42, 131])["id"]
                 owner.send(11271, integer(1, alternate))
                 self.take(owner, 12354)
-                self.assertEqual(self.take(owner, 12035), config)
+                assert_game_config(self, owner, config)
                 self.take(owner, 10954)
                 player = self.take(owner, 12507)
                 self.assertEqual(player[4], alternate)
@@ -15197,7 +15207,7 @@ class GlobalGameTest(LoopbackCase):
                     self.take(owner, 10003)
                     owner.send(11271, integer(1, owner_id))
                     self.take(owner, 12354)
-                    self.assertEqual(self.take(owner, 12035), config)
+                    assert_game_config(self, owner, config)
                     self.take(owner, 10954)
                     player = self.take(owner, 12507)
                     self.assertEqual(player[4], owner_id)
@@ -15352,7 +15362,7 @@ class GlobalGameTest(LoopbackCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)
-                    self.assertEqual(self.take(client, 12035), config)
+                    assert_game_config(self, client, config)
                     self.take(client, 10954)
                     player = self.take(client, 12507)
                     if client is owner:
@@ -15433,7 +15443,7 @@ class GlobalGameTest(LoopbackCase):
                 self.take(owner, 10003)
                 owner.send(11271, integer(1, owner_id))
                 self.take(owner, 12354)
-                self.assertEqual(self.take(owner, 12035), config)
+                assert_game_config(self, owner, config)
                 self.take(owner, 10954)
                 hidden = self.take(owner, 12507)
                 self.assertNotIn(54, hidden)
@@ -15668,7 +15678,7 @@ class GlobalGameTest(LoopbackCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-            self.assertEqual(self.take(client, 12035), config)
+            assert_game_config(self, client, config)
             self.take(client, 10954)
             player = self.take(client, 12507)
             self.assertNotIn(7, player)
@@ -15795,7 +15805,7 @@ class GlobalGameTest(LoopbackCase):
                     self.take(owner, 10003)
                     owner.send(11271, integer(1, role))
                     self.take(owner, 12354)
-                    self.assertEqual(self.take(owner, 12035), config)
+                    assert_game_config(self, owner, config)
                     self.take(owner, 10954)
                     player = self.take(owner, 12507)
                     self.assertEqual(
@@ -17512,7 +17522,7 @@ class GlobalGameTest(LoopbackCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)
-                    self.assertEqual(self.take(client, 12035), {587: 0, 242: 1, 243: 15})
+                    assert_game_config(self, client, {587: 0, 242: 1, 243: 15})
                     self.assertEqual(self.take(client, 10356, repeated=True), filled if reentry else empty)
                     self.read_scene(client, role, 15, include_config=False)
                     client.send(10276, integer(1, 1))
@@ -20479,7 +20489,7 @@ class GlobalGameTest(LoopbackCase):
             self.take(owner, 10003)
             owner.send(11271, integer(1, role))
             self.assertEqual(self.take(owner, 12354), {1: 0, 2: role})
-            self.assertEqual(self.take(owner, 12035), {587: 0, 801: 1})
+            assert_game_config(self, owner, {587: 0, 801: 1})
             self.assertEqual(self.take(owner, 10954)[5], role)
             appearance = self.take(owner, 12507)
             self.assertEqual(appearance.get(47), none_selected)
@@ -21490,7 +21500,7 @@ class GlobalGameTest(LoopbackCase):
             return result[5]
 
         def snapshot(client, role, appearance, location, experience):
-            self.assertEqual(self.take(client, 12035), {587: 0})
+            assert_game_config(self, client)
             assignment = self.take(client, 10954)
             self.assertEqual((assignment[1], assignment[5]), (scene.class_id, role))
             self.assertEqual(tuple(struct.unpack("<f", assignment[tag])[0] for tag in (6, 7, 8)), location)
@@ -22053,7 +22063,7 @@ class GlobalGameTest(LoopbackCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)
-                    self.assertEqual(self.take(client, 12035), {587: 0, 448: 1})
+                    assert_game_config(self, client, {587: 0, 448: 1})
                     self.assertEqual(self.take(client, 10954)[5], role)
                     self.assertEqual(dict(scalar_fields(self.take(client, 12507)[1]))[11], level)
                     client.send(10276, integer(1, 1))
@@ -31719,7 +31729,7 @@ intro_cutscene = 8123
                         self.take(client, 10003)
                         client.send(11271, integer(1, role))
                         self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                        self.assertEqual(self.take(client, 12035), config)
+                        assert_game_config(self, client, config)
                         assigned = self.take(client, 10954)
                         self.assertEqual((assigned[1], assigned[2], assigned[5]), (expected_scene.class_id, 1, role))
                         self.assertEqual(
@@ -37927,7 +37937,7 @@ intro_cutscene = 8123
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.assertEqual(self.take(client, 12035), {587: 0})
+                assert_game_config(self, client)
                 self.assertEqual(self.take(client, 10954)[1], source.class_id)
                 self.take(client, 12507)
                 client.send(10276, integer(1, 1))
@@ -40425,7 +40435,7 @@ intro_cutscene = 8123
                     self.take(client, 10003)
                     client.send(11271, integer(1, role["id"]))
                     self.take(client, 12354)
-                    self.assertEqual(self.take(client, 12035), config)
+                    assert_game_config(self, client, config)
                     self.assertEqual(self.take(client, 12508, repeated=True), world_list)
                     self.read_scene(client, role["id"], level, class_id=scene_class, include_config=False)
                     client.send(10276, integer(1, 1))

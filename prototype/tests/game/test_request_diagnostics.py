@@ -364,6 +364,7 @@ def test_sale_order_diagnostics_follow_commit(monkeypatch, accepted):
     shop = Mock()
     shop.buy.return_value = (trade, b"private order") if accepted else None
     shop.ordinary_status.return_value = True
+    shop.offers = {}
     handler = object.__new__(GameHandler)
     handler.ordinary_shop_open = True
     handler.account = SimpleNamespace(id=1)

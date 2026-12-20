@@ -6650,6 +6650,15 @@ class GameHandler(BaseRequestHandler):
         now = self.server.world.clock()
         with self.server.world.transaction() as database:
             body = self.server.limit_shop.snapshot(database, self.role_id, now)
+        self.publish_limit_shop(body, now)
+
+    def publish_limit_shop(self, body, now):
+        """Publish matching visibility and catalog data for both storefronts.
+
+        Args:
+            body: Snapshot from a catalog read or a committed order.
+            now: World time used to build the snapshot.
+        """
         self.refresh_ordinary_shop(now)
         timed_offers = [
             offer
@@ -6697,8 +6706,7 @@ class GameHandler(BaseRequestHandler):
         trade, body = result
         self.publish_bag_slots(trade.bag_slots)
         self.publish_wallet({trade.currency: trade.balance})
-        self.refresh_ordinary_shop(now)
-        self.reply(global_limit_shop.SYNC, body)
+        self.publish_limit_shop(body, now)
         if grant.letters:
             self.sync_deliveries(grant.letters, grant.now)
 

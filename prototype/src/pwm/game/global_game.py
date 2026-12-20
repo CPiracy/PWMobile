@@ -9703,7 +9703,12 @@ class GameHandler(BaseRequestHandler):
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
         result = None
-        if quest is not None and self.scene_acknowledged:
+        reason = "mission_not_available"
+        if quest is None:
+            reason = "mission_not_found"
+        elif not self.scene_acknowledged:
+            reason = "scene_not_ready"
+        else:
             npc = quest.turn_in_npc if commit else quest.npc
             near_npc = npc is not None and self.scene.class_id == npc.scene_class and npc.area.contains(self.position)
             client_accept = not commit and quest.client_accept is not None and self.scene.class_id == quest.scene_class
@@ -9732,8 +9737,12 @@ class GameHandler(BaseRequestHandler):
                             if quest.complete_on_accept
                             else "absent_to_accepted",
                         )
+            elif npc is not None:
+                reason = "wrong_scene" if self.scene.class_id != npc.scene_class else "out_of_range"
+            elif self.scene.class_id != quest.scene_class:
+                reason = "wrong_scene"
         if result is None:
-            diagnose_request(self.server, message, "mission_not_found" if quest is None else "mission_not_available")
+            diagnose_request(self.server, message, reason)
         if not commit:
             if isinstance(result, dict):
                 self.publish_mission_acceptance(quest, entering_copy=True)

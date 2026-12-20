@@ -265,3 +265,39 @@ def test_market_refusal_after_access(monkeypatch, command, operation, reason):
     handler.trade_at_market(command, (12345,))
     handler.reply.assert_not_called()
     events.assert_called_once_with("game_request_rejected", operation=operation, result="rejected", reason=reason)
+
+
+@pytest.mark.parametrize(
+    ("ready", "scene", "distance", "reason"),
+    [
+        (False, 41, 0, "scene_not_ready"),
+        (True, 42, 0, "wrong_scene"),
+        (True, 41, 0.99, "out_of_range"),
+    ],
+)
+def test_mission_access_refusal(monkeypatch, ready, scene, distance, reason):
+    """Distinguish scene readiness and distance without changing mission state."""
+    from pwm.game.global_missions import parse_missions
+
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    handler = object.__new__(GameHandler)
+    handler.scene_acknowledged = ready
+    handler.scene = Scene(scene, (0, 0, 0))
+    handler.position = (distance, 0, 0)
+    handler.reply = Mock()
+    quest = {
+        "scene_class": 41,
+        "mission_id": 701,
+        "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 0.5},
+        "action": {"complete_on_accept": True},
+    }
+    handler.server = SimpleNamespace(
+        request_diagnostics=RequestDiagnostics(), missions=parse_missions(quest), change_mission=Mock()
+    )
+    handler.mission_request(MISSION_ACCEPT, message_type("AcceptMission")(mission_id=701).SerializeToString())
+    handler.server.change_mission.assert_not_called()
+    handler.reply.assert_called_once_with(MISSION_ACCEPT_RESULT, AcceptMissionResult(result=0).SerializeToString())
+    events.assert_called_once_with(
+        "game_request_rejected", operation="mission_accept", result="rejected", reason=reason, transition="unchanged"
+    )

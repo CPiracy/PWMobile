@@ -9126,7 +9126,15 @@ class GameHandler(BaseRequestHandler):
                         and peer.owns_scene_player(player)
                     }
                     positions = {key: peer.position for key, (peer, _) in peers.items()}
-            if role is not None and not (self.scene.practice_recovery and role["hp"] == 0):
+                if self.server.group_admission and self.scene.class_id in self.server.visit_maps:
+                    for key, (_, player) in peers.items():
+                        if not self.server.permits_room_action(database, player.role, self.scene):
+                            del positions[key]
+            if (
+                role is not None
+                and not (self.scene.practice_recovery and role["hp"] == 0)
+                and self.server.permits_room_action(database, role, self.scene)
+            ):
                 pickup = claim_ground_drop(
                     database,
                     self.role_id,
@@ -11509,7 +11517,7 @@ class GameHandler(BaseRequestHandler):
                     return
                 if portal.uses_copy_progress:
                     if self.server.group_admission and scene.class_id == global_phoenix.DESTINATION:
-                        if self.server.assigned_copy(database, role) is not scene:
+                        if not self.server.permits_room_action(database, role, scene):
                             return
                     elif role_id not in self.server.copy_rosters.get(scene.class_id, ()):
                         return
@@ -15456,7 +15464,11 @@ class GlobalGameServer(ThreadingTCPServer):
         for role_id, membership_id in party_store.present(database, party_id, *visitor.room):
             if role_id in peers and (roster is None or role_id in roster):
                 handler, player = peers[role_id]
-                if player.room == visitor.room and handler.owns_scene_player(player):
+                if (
+                    player.room == visitor.room
+                    and handler.owns_scene_player(player)
+                    and self.permits_room_action(database, player.role, player.scene)
+                ):
                     admitted[role_id] = (membership_id, player)
         return admitted
 
@@ -15492,6 +15504,30 @@ class GlobalGameServer(ThreadingTCPServer):
         if visit is None:
             return None if self.group_admission else scene
         return self._visit_scene(database, role, visit)
+
+    def permits_room_action(self, database, role, scene):
+        """Check participation before changing state on any floor of a group visit.
+
+        Victory can open a portal or leave loot available until the deadline.
+        Rejoining the same party does not renew the original admission.
+
+        Args:
+            database: Transaction containing the requested action.
+            role: Character assigned to the room.
+            scene: Live room or secondary floor.
+
+        Returns:
+            Whether the action belongs to a current admission or an ordinary map.
+        """
+        if not self.group_admission or scene.class_id not in self.visit_maps:
+            return True
+        root = self.assigned_copy(database, role)
+        return (
+            root is not None
+            and role["scene_class"] == scene.class_id
+            and root.instance == scene.instance
+            and (root.copy_deadline is None or self.world.clock() < root.copy_deadline)
+        )
 
     def _visit_scene(self, database, role, visit):
         """Check that the admission still belongs to this member and room."""
@@ -19044,7 +19080,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Returns:
             Completed missions and any newly reached authored maze event, or
-            None if the move crossed a closed passage.
+            None for a closed passage or lapsed admission.
 
         Raises:
             storage_errors.IntegrityError: The position update did not affect exactly one row.
@@ -19073,6 +19109,10 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         maze_event = None
         with self.world.transaction(write=True) as database:
+            if self.group_admission and scene.class_id in self.visit_maps:
+                role = owned_role(database, account_id, role_id)
+                if not self.permits_room_action(database, role, scene):
+                    return None
             if check_passage:
                 phase = current_copy_event(database, role_id, copy_quest.mission_id)
                 if phase is not None and phase < len(events):

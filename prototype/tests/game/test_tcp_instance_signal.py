@@ -4,6 +4,7 @@ import unittest
 from contextlib import ExitStack, closing
 from dataclasses import replace
 from functools import partial
+from unittest.mock import patch
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
@@ -72,7 +73,11 @@ class TcpInstanceSignalTest(unittest.TestCase):
         """Admit two complete live parties without a profiled character list."""
         self.check_two_live_parties(named=False)
 
-    def check_two_live_parties(self, *, named):
+    def test_renewed_membership_does_not_restore_live_visit(self):
+        """Keep a renewed member out of the old visit until a new admission."""
+        self.check_two_live_parties(named=True, renew=True)
+
+    def check_two_live_parties(self, *, named, renew=False):
         """Hold six live participants on one map while each group finishes separately."""
         accounts = {f"user{i}": f"local-two-team-instance-fixture-{i}" for i in range(6)}
         origins = {role: (role * 1.25, 2.5, 3.75) for role in range(1, 7)}
@@ -83,7 +88,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
             party_instance_size=3,
             **({"phoenix_admission_roles": tuple(range(1, 7)), "party_floors": (91,)} if named else {}),
         )
-        floor = Scene(91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True)
+        floor = Scene(
+            91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True, random_party_loot=renew
+        )
         room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
         if not named:
             room = replace(
@@ -129,6 +136,14 @@ class TcpInstanceSignalTest(unittest.TestCase):
                     self.assign(clients[role], room if leader == 1 else replace(room, instance=38))
 
             if named:
+                if renew:
+                    with web.transaction(write=True) as db:
+                        membership = local_party.party_for(db, 6)
+                        local_party.leave(db, 6, party, membership["membership_id"])
+                        local_party.join(db, 6, party)
+                    peers = game.team_peers()
+                    with web.transaction() as db:
+                        self.assertEqual(set(game.copy_signal_members(db, peers, 4, party)), {4, 5})
                 self.assertTrue(game.transfer_role("user3", 4, floor.class_id))
                 self.assign(clients[4], replace(floor, instance=38))
                 self.assertTrue(game.transfer_role("user4", 5, floor.class_id))
@@ -140,6 +155,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 with web.transaction() as database:
                     drop = database.get(Drop, item)
                     self.assertEqual((drop.scene_class, drop.scene_instance), (91, 38))
+                if renew:
+                    self.check_floor_departure(web, game, clients, item, party, source, origins, room.copy_deadline)
+                    return
                 self.assertTrue(game.transfer_role("user4", 5, room.class_id))
                 self.assign(clients[5], replace(room, instance=38))
                 self.assertTrue(game.transfer_role("user3", 4, room.class_id))
@@ -165,6 +183,43 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 self.assertEqual(tuple(saved[axis] for axis in "xyz"), origins[role])
                 with web.transaction() as db:
                     self.assertIsNone(visits.current(db, role))
+
+    def check_floor_departure(self, web, game, clients, item, party, source, origins, deadline):
+        """Keep personal exits available after a membership change and timeout."""
+        with web.transaction(write=True) as db:
+            membership = local_party.party_for(db, 5)
+            local_party.leave(db, 5, party, membership["membership_id"])
+            local_party.join(db, 5, party)
+        clients[5].send(13032, fixture.position((7.5, 8, 9)))
+        self.replies(clients[5])
+        with self.subTest(action="walk"):
+            self.assertEqual(game.role("user4", 5)["x"], 7)
+        clients[5].send(10483, integer(1, item))
+        self.replies(clients[5])
+        with self.subTest(action="pickup"), web.transaction() as db:
+            self.assertIsNotNone(db.get(Drop, item))
+        with patch("pwm.game.global_ground_items.choice", return_value=4) as draw:
+            clients[4].send(10483, integer(1, item))
+            self.replies(clients[4])
+            draw.assert_called_once_with([4])
+        with web.transaction() as db:
+            self.assertIsNone(db.get(Drop, item))
+        clients[5].send(10449)
+        self.assign(clients[5], source)
+        restored = game.role("user4", 5)
+        self.assertEqual(tuple(restored[key] for key in "xyz"), origins[5])
+        self.assertEqual(game.group_copy_result("user0", 1)["status"], "active")
+        clients[4].send(13032, fixture.position((7.5, 8, 9)))
+        self.replies(clients[4])
+        self.assertEqual(game.role("user3", 4)["x"], 7.5)
+        web.clock = lambda: deadline
+        clients[4].send(13032, fixture.position((8, 8, 9)))
+        self.replies(clients[4])
+        self.assertEqual(game.role("user3", 4)["x"], 7.5)
+        clients[4].send(10449)
+        self.assign(clients[4], source)
+        restored = game.role("user3", 4)
+        self.assertEqual(tuple(restored[key] for key in "xyz"), origins[4])
 
     def test_server_transfer_returns_group_members_to_their_personal_origin(self):
         """Keep the recorded entrance across floor transfers and use it on a server-directed exit."""

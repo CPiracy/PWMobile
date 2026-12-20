@@ -7,7 +7,7 @@ from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from time import sleep
+from time import monotonic, sleep
 
 import pytest
 import test_global_game as fixture
@@ -69,6 +69,10 @@ def walk_to_guide(client, scene, mission):
 @pytest.mark.parametrize("interrupt", [False, True], ids=["direct", "restart_at_guide"])
 def test_starter_routes_after_restart(tmp_path, interrupt):
     """Check both models per profession, turn in once and resume on one persistent database."""
+    rounds = int(os.environ.get("PWM_ACCEPTANCE_RECONNECT_ROUNDS", "0"))
+    interval = int(os.environ.get("PWM_ACCEPTANCE_RECONNECT_SECONDS", "180"))
+    if rounds < 0 or interval <= 0:
+        pytest.fail("Use non-negative reconnect rounds and a positive interval in seconds")
     files = ConfigFiles.load([Path(os.environ["PWM_ACCEPTANCE_PROFILE"]).resolve()])
     _, args = parse_options(
         [],
@@ -214,6 +218,13 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
     with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         states = [state for state in pool.map(create_and_walk, models) if state is not None]
         assert len(states) == len(allowed)
+        if not interrupt and rounds:
+            start = monotonic()
+            for cycle in range(1, rounds + 1):
+                sleep(max(0, start + cycle * interval - monotonic()))
+                shift = cycle % len(states)
+                list(pool.map(reconnect, states[shift:] + states[:shift]))
+                print(f"Reconnect {cycle}/{rounds} at {monotonic() - start:.1f}s", flush=True)
     if interrupt:
         with serve() as (web, game), ThreadPoolExecutor(12) as pool:
             list(pool.map(lambda state: reconnect(state, at_guide=True), states))

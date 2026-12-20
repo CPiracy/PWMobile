@@ -168,8 +168,15 @@ def parse_limit_shop(config, bag):
     """
     if config is None:
         return None
-    if bag is None or not isinstance(config, dict) or config.keys() != {"version", "starting_bound_ingots", "offers"}:
+    if (
+        bag is None
+        or not isinstance(config, dict)
+        or config.keys() - {"enabled"} != {"version", "starting_bound_ingots", "offers"}
+    ):
         raise ValueError("A Limit Shop requires a backpack, catalogue version, balance and offers")
+    enabled = config.get("enabled", True)
+    if type(enabled) is not bool:
+        raise ValueError("Limit Shop enabled flag must be a boolean")
     version, balance, entries = config["version"], config["starting_bound_ingots"], config["offers"]
     if (
         not positive_item_integer(version)
@@ -205,4 +212,4 @@ def parse_limit_shop(config, bag):
             raise ValueError("Invalid daily Limit Shop offer")
         index = 0 if key == "0" else configured_id(key)
         offers[index] = DailyLimitOffer(**entry)
-    return LimitShop(version, balance, offers)
+    return LimitShop(version, balance, offers) if enabled else None

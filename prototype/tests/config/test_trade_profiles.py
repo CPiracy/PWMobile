@@ -141,3 +141,44 @@ def test_shop_requires_its_vendor_on_the_configured_map(scene_id, vendor_id):
     else:
         with pytest.raises(ValueError, match="Shop vendor"):
             acceptance_gaps(scene, options)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_daily_offer_switch_survives_toml_reload(tmp_path, enabled):
+    """Retain the prepared sale while controlling whether the server opens it."""
+    path = tmp_path / "offers.toml"
+    profile = TRADE["limit_shop"] | {"enabled": enabled}
+    ConfigFiles.create(path, Settings(scenario={"profiles": {"limit_shop": profile}}))
+    saved = ConfigFiles.load([path]).model.scenario.profiles.limit_shop
+    data = saved.model_dump(mode="json", exclude_none=True)
+    assert data == profile
+    shop = parse_limit_shop(data, BagProfile(4, {9: BagItem(99, False)}))
+    assert (shop is not None) is enabled
+    if enabled:
+        assert shop.offers[0].item_id == 9
+
+
+@pytest.mark.parametrize("change", [{"enabled": 0}, {"enabled": False, "offers": {}}])
+def test_disabled_limit_shop_still_validates_its_catalogue(change):
+    """Reject invalid switches and empty offer maps before publishing a sale."""
+    with pytest.raises(ValueError, match="Limit Shop"):
+        parse_limit_shop(TRADE["limit_shop"] | change, BagProfile(4, {9: BagItem(99, False)}))
+
+
+@pytest.mark.parametrize("enabled, expected", [(None, "missing"), (False, "disabled"), (True, "configured")])
+def test_preflight_distinguishes_limit_shop_states(enabled, expected, capsys):
+    """Report a disabled catalog separately from a missing profile."""
+    import json
+    from types import SimpleNamespace
+
+    from pwm.config.acceptance import acceptance_gaps
+
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    options = {"bag": BagProfile(4, {9: BagItem(99, False)})}
+    if enabled is not None:
+        options["limit_shop"] = TRADE["limit_shop"] | {"enabled": enabled}
+    acceptance_gaps(scene, options)
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    (status,) = [event for event in events if event["event"] == "acceptance_limit_shop"]
+    assert status["state"] == expected
+    assert status["offer_count"] == (0 if enabled is None else 1)

@@ -399,5 +399,12 @@ The server checks the same window when listing and settling an offer.
 Type 0 provides Timed Offer entries. Types 1 and 3 control Time Store via
 Hourglass. The server updates the gate on the next catalogue request or
 scene sync. The type 0 tab can still be present when no sale is active.
-Omit `limit_shop` to disable the catalogue. An explicitly empty offer map
-fails validation. This catalogue uses the local bound-ingot wallet.
+Set `enabled = false` under `[scenario.profiles.limit_shop]` to keep
+the offers in the profile while stopping both sales. The server validates
+the entries but ignores their starting balance and orders. An empty offer
+map still fails validation. A configured catalogue defaults to enabled.
+This catalogue uses the local bound-ingot wallet.
+
+During acceptance checks, `acceptance_limit_shop` reports `missing` for
+an omitted catalogue, `disabled` for a paused one, and `configured` for
+an enabled one. The offer count includes future and expired entries.

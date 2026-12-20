@@ -94,6 +94,7 @@ class LimitShop(Model):
     version: Id
     starting_bound_ingots: Balance
     offers: dict[IndexKey, DailyOffer]
+    enabled: bool | None = None
 
 
 class ShopRotation(Model):

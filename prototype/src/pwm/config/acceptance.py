@@ -77,7 +77,10 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None):
     if shop is not None:
         shop.validate_vendor(registered)
     common_limit_shop = parse_common_limit_shop(options.get("common_limit_shop"), bag)
-    limit_shop = parse_limit_shop(options.get("limit_shop"), bag)
+    catalog = options.get("limit_shop")
+    limit_shop = parse_limit_shop(catalog, bag)
+    state = "missing" if catalog is None else "disabled" if limit_shop is None else "configured"
+    record("acceptance_limit_shop", state=state, offer_count=len(catalog["offers"]) if catalog is not None else 0)
     mall = parse_mall(options.get("mall"), bag)
     exchange = parse_exchange(options.get("exchange"), bag)
     token_shop = parse_token_shop(options.get("token_shop"), bag)

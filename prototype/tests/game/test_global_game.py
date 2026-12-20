@@ -8335,6 +8335,29 @@ class GlobalGameTest(LoopbackCase):
                 with closing(web.connect()) as database:
                     self.assertEqual(saved(database, role), (104, [(4950, 2)], [(37, 1), (38, 1)]))
 
+    def test_disabled_daily_offers_ignore_stale_orders(self):
+        """Keep a prepared catalog off the live wallet and reject a stale purchase."""
+        bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
+        offer = dict(
+            item_id=4950, stack=1, price=170, discount=98, limit=1, expires_at=2**32, show_sort=41, shop_type=0
+        )
+        profile = dict(enabled=False, version=6, starting_bound_ingots=300, offers={"37": offer})
+        factory = partial(GlobalGameServer, limit_shop=profile)
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SaleClosed")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    before = list(database.iterdump())
+                    client.send(12396)
+                    client.send(10941, integer(1, 6) + integer(2, 37) + integer(3, 1) + integer(4, 0))
+                    self.flush_commands(client)
+                    self.assertEqual(list(database.iterdump()), before)
+
     def test_limit_shop_waits_for_each_offer_start(self):
         """Refuse early orders and update the timed gate at both schedule boundaries."""
         bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}

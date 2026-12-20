@@ -202,6 +202,34 @@ def test_preflight_rejects_unusable_starting_routes(extra_professions, scene_id,
         acceptance_gaps(origin, {"extra_scenes": (other,), "quest": mission})
 
 
+@pytest.mark.parametrize("configured, missing", [([], "2273, 4212"), ([2273], "4212"), ([4212, 2273], "")])
+def test_practice_reports_missing_missions_for_nodes_and_breakthroughs(configured, missing):
+    """Report unregistered Practice prerequisites once, including separate breakthrough gates."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    practice = {
+        "node_id": 5020,
+        "min_level": 9,
+        "mission_id": 2273,
+        "silver_cost": 1500,
+        "breakthrough": {"stage": 17, "pill_id": 2075, "required_mission": 4212},
+    }
+    missions = [
+        {
+            "mission_id": mission,
+            "scene_class": 11,
+            "npc": {"data_id": 123, "position": [0, 0, 0], "radius": 2},
+            "action": {"complete_on_accept": True},
+        }
+        for mission in configured
+    ]
+    options = {"bag": BagProfile(10, {2075: BagItem(10, True)}), "practice": practice, "quest": missions}
+    gaps = [gap for gap in acceptance_gaps(scene, options) if gap.startswith("--game-practice")]
+    assert gaps == ([f"--game-practice: missing quest prerequisites {missing}"] if missing else [])
+
+
 def test_practice_breakthrough_requires_usable_pills_in_the_same_bag():
     """Catch missing and conflicting Practice materials before opening the world."""
     from pwm.config.acceptance import acceptance_gaps

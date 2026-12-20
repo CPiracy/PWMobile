@@ -60,7 +60,10 @@ def acceptance_gaps(scene, options, *, economy=None):
         global_fate_charms.CharmProfile.parse(charms, bag, required, quests=missions)
     if options.get("practice") is not None:
         nodes, _ = global_practice.parse_profile(options["practice"])
-        rules = (rule for node in nodes.values() for rule in node.breakthroughs)
+        rules = [rule for node in nodes.values() for rule in node.breakthroughs]
+        prerequisites = {node.mission_id for node in nodes.values()} | {rule.required_mission for rule in rules}
+        if missing := prerequisites.difference(missions, {None}):
+            gaps.append("--game-practice: missing quest prerequisites " + ", ".join(map(str, sorted(missing))))
         reserved = {bag.reward_box.item_id} if bag and bag.reward_box else set()
         global_practice.pill_rules(rules, bag.items if bag else {}, reserved)
     items = list(bag.items.values()) if bag else []

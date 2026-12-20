@@ -13,7 +13,7 @@ def test_reports_missing_profile_data():
     """List independent blockers and missing role keys in one report."""
     from pwm.config.acceptance import acceptance_gaps
 
-    scene = SimpleNamespace(player_data_ids={"1:0": 101, "2:1": 102}, start_professions=(1, 2))
+    scene = SimpleNamespace(class_id=11, player_data_ids={"1:0": 101, "2:1": 102}, start_professions=(1, 2))
     options = {
         "starting_stats": {
             "1:0": {"max_hp": 100, "max_mp": 50, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}
@@ -33,7 +33,7 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path):
     """Return a diagnostic before opening listeners or creating a database."""
     from pwm import runtime
 
-    scene = SimpleNamespace(player_data_ids={}, start_professions=())
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
     monkeypatch.setattr(runtime, "world_options", lambda args: {})
     monkeypatch.setattr(runtime, "game_options", lambda args: (scene, {}))
     start = Mock(side_effect=AssertionError("listener opened"))
@@ -145,9 +145,36 @@ def test_dye_readiness_requires_a_supported_recipe():
     from pwm.game.global_costumes import BLACK_DYE_ITEM, CHARMING_YOUTH, CHARMING_YOUTH_VISUAL
     from pwm.game.global_inventory import BagItem, BagProfile
 
-    scene = SimpleNamespace(player_data_ids={}, start_professions=())
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
     items = {1: BagItem(1, True, costume=CHARMING_YOUTH, costume_visual=CHARMING_YOUTH_VISUAL)}
     options = {"bag": BagProfile(10, items)}
     assert "Dye Depot" in "\n".join(acceptance_gaps(scene, options))
     items[BLACK_DYE_ITEM] = BagItem(99, True)
     assert "Dye Depot" not in "\n".join(acceptance_gaps(scene, options))
+
+
+@pytest.mark.parametrize(
+    ("extra_professions", "scene_id", "error"),
+    [
+        ((1,), 11, "Multiple starting scenes for profession 1"),
+        ((2,), 41, "Starting mission 110 must use the initial scene 11"),
+        ((2,), 33, "Mission scene is missing"),
+    ],
+)
+def test_preflight_rejects_unusable_starting_routes(extra_professions, scene_id, error):
+    """Report the same broken profession and mission routes as a real world launch."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+
+    origin = Scene(11, (0, 0, 0), start_professions=(1,))
+    other = Scene(41, (0, 0, 0), start_professions=extra_professions)
+    mission = {
+        "mission_id": 110,
+        "scene_class": scene_id,
+        "npc": None,
+        "start_professions": [1],
+        "turn_in_npc": {"data_id": 1, "position": [0, 0, 0], "radius": 2},
+        "action": {"complete_on_accept": True},
+    }
+    with pytest.raises(ValueError, match=error):
+        acceptance_gaps(origin, {"extra_scenes": (other,), "quest": mission})

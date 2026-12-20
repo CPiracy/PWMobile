@@ -2,7 +2,7 @@
 
 from pwm.game.global_character_names import read_name_table
 from pwm.game.global_costumes import dye_depot_enabled
-from pwm.game.global_game import parse_starting_stats
+from pwm.game.global_game import parse_starting_stats, starting_routes
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_missions import parse_missions
@@ -28,7 +28,11 @@ def acceptance_gaps(scene, options, *, economy=None):
         read_name_table(options["random_names"])
     scenes = (scene, *options.get("extra_scenes", ()))
     expected_roles = {key for profile in scenes for key in profile.player_data_ids}
-    professions = {profession for profile in scenes for profession in profile.start_professions}
+    registered = {profile.class_id: profile for profile in scenes}
+    if len(registered) != len(scenes):
+        raise ValueError("Duplicate scene class")
+    missions = parse_missions(options.get("quest") or None)
+    professions = starting_routes(scene, registered, missions).keys()
     stats = parse_starting_stats(options.get("starting_stats") or None)
     configured_roles = {f"{profession}:{sex}" for profession, sex in stats}
     if not stats:
@@ -38,7 +42,6 @@ def acceptance_gaps(scene, options, *, economy=None):
     if missing := professions - {profession for profession, _ in stats}:
         gaps.append("--game-starting-stats: missing professions " + ", ".join(map(str, sorted(missing))))
 
-    missions = parse_missions(options.get("quest") or None)
     if not missions:
         gaps.append("--game-quest: supply authored missions")
     mission_professions = {profession for mission in missions.values() for profession in mission.start_professions}
@@ -66,7 +69,7 @@ def acceptance_gaps(scene, options, *, economy=None):
             silver_per_ingot=economy.silver_per_ingot if economy else None,
             stall_commission=economy.stall_commission if economy else None,
         )
-        market.validate_entrance({profile.class_id: profile for profile in scenes})
+        market.validate_entrance(registered)
     if not options.get("recharge_catalog"):
         gaps.append("--game-recharge-catalog: enable the local catalogue for visibility checks")
     return gaps

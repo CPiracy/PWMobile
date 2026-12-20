@@ -984,6 +984,36 @@ def world_chat_link_download_request(payload, *, decoded=None):
     return None
 
 
+def starting_routes(primary, scenes, missions):
+    """Resolve profession starts and verify automatic missions before accepting a profile.
+
+    Args:
+        primary: Fallback scene for professions with no explicit start.
+        scenes: Registered scenes keyed by class ID.
+        missions: Parsed mission profiles keyed by ID.
+
+    Returns:
+        Explicit starting scenes keyed by profession.
+
+    Raises:
+        ValueError: A profession has multiple starts or a mission uses an unavailable scene.
+    """
+    starts = {}
+    for profile in scenes.values():
+        for profession in profile.start_professions:
+            if profession in starts:
+                raise ValueError(f"Multiple starting scenes for profession {profession}")
+            starts[profession] = profile
+    for quest in missions.values():
+        if quest.scene_class not in scenes:
+            raise ValueError("Mission scene is missing from the game profiles")
+        for profession in quest.start_professions:
+            initial = starts.get(profession, primary)
+            if quest.scene_class != initial.class_id:
+                raise ValueError(f"Starting mission {quest.mission_id} must use the initial scene {initial.class_id}")
+    return starts
+
+
 def parse_starting_stats(config):
     if config is None:
         return {}
@@ -13268,26 +13298,13 @@ class GlobalGameServer(ThreadingTCPServer):
         admission_counts = Counter(admission.scene_class for admission in admissions.values())
         if any(admission_counts[scene_class] != 1 for scene_class in self.practice_battles):
             raise ValueError("A practice battle requires a dedicated destination scene")
-        self.start_scenes = {}
         for profile in profiles:
             if profile.start_professions and (
                 profile.class_id in self.match_lobbies
                 or (self.wedding_route is not None and profile is self.wedding_route[1])
             ):
                 raise ValueError(f"Invalid starting scene {profile.class_id}")
-            for profession in profile.start_professions:
-                if profession in self.start_scenes:
-                    raise ValueError(f"Multiple starting scenes for profession {profession}")
-                self.start_scenes[profession] = profile
-        for quest in self.missions.values():
-            if quest.scene_class not in self.scenes:
-                raise ValueError("Mission scene is missing from the game profiles")
-            for profession in quest.start_professions:
-                initial = self.start_scenes.get(profession, scene)
-                if quest.scene_class != initial.class_id:
-                    raise ValueError(
-                        f"Starting mission {quest.mission_id} must use the initial scene {initial.class_id}"
-                    )
+        self.start_scenes = starting_routes(scene, self.scenes, self.missions)
         if any(
             (landing := profile.jump_landing) is not None
             and (not self.scene_players or landing.mission_id not in self.missions)

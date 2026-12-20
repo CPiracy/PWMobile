@@ -7,8 +7,12 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 
+class PoolExhausted(sqlite3.OperationalError):
+    """No connection became available before the checkout deadline."""
+
+
 def write_contention(error, *, include_locked=True):
-    """Recognize transient write conflicts even when SQLite reports an extended code.
+    """Recognize pool timeouts and transient SQLite lock conflicts.
 
     Args:
         error: Operation failure raised by the storage driver.
@@ -18,6 +22,8 @@ def write_contention(error, *, include_locked=True):
     Returns:
         True if this operation can handle the reported lock conflict.
     """
+    if isinstance(error, PoolExhausted):
+        return True
     primary = getattr(error, "sqlite_errorcode", 0) & 0xFF
     return primary == sqlite3.SQLITE_BUSY or (include_locked and primary == sqlite3.SQLITE_LOCKED)
 
@@ -83,7 +89,7 @@ def transaction(engine, *, write=False):
             elif engine.dialect.name == "sqlite":
                 session.connection().exec_driver_sql("BEGIN")
         except PoolTimeout as error:
-            raise sqlite3.OperationalError("Game database pool exhausted") from error
+            raise PoolExhausted("Game database pool exhausted") from error
         yield session
 
 

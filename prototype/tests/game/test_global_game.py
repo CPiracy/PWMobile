@@ -2646,6 +2646,39 @@ class GlobalGameTest(LoopbackCase):
                 row = game.role("local", runner_id)
                 self.assertEqual(tuple(row[axis] for axis in "xyz"), attempted)
 
+    def test_move_corrects_the_client_and_allows_retry_if_pool_is_exhausted(self):
+        """Keep the sender's connection and position when the pool cannot serve movement."""
+        from pwm.runtime import _reserve_worker
+
+        start, attempted = (0.25, 0.0, 0.25), (0.75, 0.0, 0.25)
+        factory = partial(
+            GlobalGameServer, port=0, scene=Scene(11, start), send_mask=SERVER_MASK, scene_players=True
+        )
+        with ExitStack() as stack:
+            web = stack.enter_context(LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, start_game=factory))
+            game = stack.enter_context(web.game)
+            _reserve_worker(stack)(web)
+            _reserve_worker(stack)(game)
+            runner = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+            self.take(runner, 10003)
+            role = self.create(runner, "PoolBusyRunner")
+            self.assertEqual(self.read_scene(runner, role), start)
+            runner.send(10276, integer(1, 1))
+            self.flush_commands(runner)
+
+            with ExitStack() as held:
+                for _ in range(15):
+                    held.enter_context(web.transaction())
+                runner.send(13032, position(attempted))
+                self.assertEqual(self.take(runner, 10049), {1: role, 2: 25, 3: 0, 4: 25})
+                self.flush_commands(runner)
+            row = game.role("local", role)
+            self.assertEqual(tuple(row[axis] for axis in "xyz"), start)
+            runner.send(13032, position(attempted))
+            self.flush_commands(runner)
+            row = game.role("local", role)
+            self.assertEqual(tuple(row[axis] for axis in "xyz"), attempted)
+
     def test_slow_scene_peer_does_not_delay_other_peers_or_keep_a_stale_move(self):
         scene = Scene(11, SPAWN)
         destination = Scene(12, (218, 353, 265))

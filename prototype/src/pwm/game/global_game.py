@@ -12425,7 +12425,7 @@ class GameHandler(BaseRequestHandler):
                 scene=scene.class_id,
                 position=position,
                 corrected_to=correction,
-                sqlite_error=error.sqlite_errorname,
+                sqlite_error=getattr(error, "sqlite_errorname", type(error).__name__),
             )
             return
         if completed is None:

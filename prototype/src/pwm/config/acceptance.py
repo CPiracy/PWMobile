@@ -11,7 +11,13 @@ from pwm.game.global_character_names import read_name_table
 from pwm.game.global_common_limit_shop import parse_common_limit_shop
 from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_exchange import parse_exchange
-from pwm.game.global_game import ManualLevelGate, parse_starting_stats, progression_rules, starting_routes
+from pwm.game.global_game import (
+    ManualLevelGate,
+    parse_starting_stats,
+    progression_rules,
+    starting_routes,
+    validate_home,
+)
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_limit_shop import parse_limit_shop
 from pwm.game.global_mall import parse_mall
@@ -21,12 +27,13 @@ from pwm.game.global_shop import parse_shop, store_balances
 from pwm.game.global_token_shop import parse_token_shop
 
 
-def report_scene_coverage(root, registered):
+def report_scene_coverage(root, registered, home):
     """Compare local source rows with configured scenes without starting instances.
 
     Args:
         root: Mounted resource directory for profession and scene tables.
         registered: Configured scenes by class ID.
+        home: Optional private template excluded from ordinary scene routes.
 
     Raises:
         ValueError: A mounted table is incomplete or disagrees across locales.
@@ -46,14 +53,18 @@ def report_scene_coverage(root, registered):
         and int(row["SourceSceneClass"]) == key
         and int(row["BlockID"]) == 0
     }
+    configured = set(registered)
+    if home is not None:
+        configured.add(home.class_id)
     record(
         "acceptance_scene_coverage",
         state="mounted",
         catalog_rows=len(rows),
         copy_rows=sum(int(row["CopySceneID"]) > 0 for row in rows.values()),
         local_sources=len(sources),
-        unconfigured_sources=sorted(sources.difference(registered)),
-        outside_catalog=sorted(registered.keys() - rows.keys()),
+        home_template=home.class_id if home is not None else None,
+        unconfigured_sources=sorted(sources - configured),
+        outside_catalog=sorted(configured - rows.keys()),
     )
 
 
@@ -82,8 +93,11 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
     registered = {profile.class_id: profile for profile in scenes}
     if len(registered) != len(scenes):
         raise ValueError("Duplicate scene class")
+    bag = parse_bag(options.get("bag"))
+    home = options.get("home_scene")
+    validate_home(home, options.get("home_min_level"), registered, bag)
     if scene_root is not None:
-        report_scene_coverage(scene_root, registered)
+        report_scene_coverage(scene_root, registered, home)
     missions = parse_missions(options.get("quest") or None)
     _, transitions = progression_rules(options.get("progression"))
     ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
@@ -108,7 +122,6 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
     if missing := professions - mission_professions:
         gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
 
-    bag = parse_bag(options.get("bag"))
     validate_mission_rewards(missions, bag.items if bag else {})
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None

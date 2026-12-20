@@ -589,3 +589,32 @@ def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, c
     assert event["copy_rows"] == 1
     assert event["local_sources"] == 2
     assert event["unconfigured_sources"] == [38]
+
+
+@pytest.mark.parametrize("home_id", [11, 38, 999])
+def test_scene_coverage_checks_private_template_separately(tmp_path, capsys, home_id):
+    """Report even unlisted homes without merging private and regular scene IDs."""
+    import json
+
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\n"
+        "11\t1\t1\t0\t11\t0\n38\t1\t1\t0\t38\t0\n",
+        encoding="utf-8",
+    )
+    scene = Scene(11, (0, 0, 0))
+    options = {"home_scene": Scene(home_id, (0, 0, 0))}
+    if home_id == scene.class_id:
+        with pytest.raises(ValueError, match="separate scene"):
+            acceptance_gaps(scene, options, scene_root=tmp_path)
+        return
+    acceptance_gaps(scene, options, scene_root=tmp_path)
+    events = map(json.loads, capsys.readouterr().out.splitlines())
+    (event,) = (r for r in events if r["event"] == "acceptance_scene_coverage")
+    assert event["home_template"] == home_id
+    assert event["outside_catalog"] == ([999] if home_id == 999 else [])
+    assert event["unconfigured_sources"] == ([38] if home_id == 999 else [])

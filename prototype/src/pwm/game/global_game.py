@@ -2162,6 +2162,35 @@ class Scene:
         return self.mount_min_level is not None and role["level"] >= self.mount_min_level and bool(role["hp"])
 
 
+def validate_home(home_scene, home_min_level, scenes, bag):
+    """Check that the personal home is separate from active scenes.
+
+    Args:
+        home_scene: Optional private template.
+        home_min_level: Optional access threshold.
+        scenes: Configured ordinary scenes by class.
+        bag: Item catalog for upgrade materials.
+
+    Raises:
+        ValueError: The template, threshold or material is inconsistent.
+    """
+    if home_min_level is not None and (home_scene is None or not positive_item_integer(home_min_level)):
+        raise ValueError("Personal home level requires a private scene and a positive level")
+    if home_scene is not None and (
+        not isinstance(home_scene, Scene)
+        or home_scene.class_id in scenes
+        or home_scene.extra_lines
+        or (home_scene.exit_to is not None and home_scene.exit_to not in scenes)
+        or home_scene.party_ground_loot
+        or any((home_scene.practice_recovery, home_scene.practice_flight, home_scene.practice_pet, home_scene.duel))
+        or home_scene.copy_deadline is not None
+    ):
+        raise ValueError("Personal homes require a separate scene without practice or duel rules")
+    if home_scene is not None and (upgrade := home_scene.home_function_upgrade) is not None:
+        if bag is None or upgrade.material_id not in bag.items:
+            raise ValueError("A home function upgrade requires its material in the backpack profile")
+
+
 def load_scene(path, *, grids=None):
     """Read an existing scene file with terrain relative to that file.
 
@@ -13523,22 +13552,8 @@ class GlobalGameServer(ThreadingTCPServer):
             for profile in profiles
         ):
             raise ValueError("Group-copy rewards require items configured for the backpack")
-        if home_min_level is not None and (home_scene is None or not positive_item_integer(home_min_level)):
-            raise ValueError("Personal home level requires a private scene and a positive level")
-        if home_scene is not None and (
-            not isinstance(home_scene, Scene)
-            or home_scene.class_id in self.scenes
-            or home_scene.extra_lines
-            or (home_scene.exit_to is not None and home_scene.exit_to not in self.scenes)
-            or home_scene.party_ground_loot
-            or any((home_scene.practice_recovery, home_scene.practice_flight, home_scene.practice_pet, home_scene.duel))
-            or home_scene.copy_deadline is not None
-        ):
-            raise ValueError("Personal homes require a separate scene without practice or duel rules")
+        validate_home(home_scene, home_min_level, self.scenes, self.bag)
         self.home_scene = home_scene
-        if home_scene is not None and (upgrade := home_scene.home_function_upgrade) is not None:
-            if self.bag is None or upgrade.material_id not in self.bag.items:
-                raise ValueError("A home function upgrade requires its material in the backpack profile")
         self.home_min_level = home_min_level or (1 if home_scene is not None else OPEN_HOME_LEVEL)
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
         flight_rewards = [

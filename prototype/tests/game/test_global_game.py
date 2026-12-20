@@ -5942,7 +5942,13 @@ class GlobalGameTest(LoopbackCase):
                 (clients[2], {}),
             ):
                 client.send(11627)
+                if client is clients[0]:
+                    returned = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual((returned[1], returned[4]), (184561, 2))
                 self.assertEqual(self.take(client, 12867), expected)
+                client.send(11627)
+                self.assertEqual(self.take(client, 12867), expected)
+            self.assertEqual(bid_action(0, "read", lot_id=world_lot)["closure"], "expired")
 
     def test_authored_guild_bid_requires_an_accepted_invitation(self):
         """Grant access to a guild lot only after the invited role joins."""

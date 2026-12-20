@@ -10,8 +10,8 @@ from alembic import command
 from alembic.config import Config
 from alembic.util import CommandError
 from sqlalchemy import URL, create_engine, event, func, insert, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
-from sqlalchemy.pool import NullPool
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.pool import NullPool, QueuePool
 
 from pwm.db.query import execute, named
 from pwm.db.transaction import transaction
@@ -44,12 +44,34 @@ class Character(Base):
     account_id: Mapped[str] = mapped_column(server_default="local")
 
 
-def open_database(path):
-    """Open a configured SQLite connection for the world and offline tools."""
-    connection = sqlite3.connect(path, timeout=1, isolation_level=None)
+def open_database(path, *, pooled=False):
+    """Open a configured SQLite connection for the world and offline tools.
+
+    Args:
+        path: Local world database file.
+        pooled: Allow the pool to hand an idle connection to another thread.
+
+    Returns:
+        A connection with foreign keys enabled and explicit transaction boundaries.
+    """
+    connection = sqlite3.connect(path, timeout=1, isolation_level=None, check_same_thread=not pooled)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys=ON")
     return connection
+
+
+def _enable_wal(connection, _record):
+    """Allow readers during game writes without reducing SQLite durability.
+
+    Args:
+        connection: First physical connection of the pool.
+        _record: Connection record supplied by SQLAlchemy.
+
+    Raises:
+        sqlite3.OperationalError: The file cannot use write-ahead logging.
+    """
+    if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+        raise sqlite3.OperationalError("Game storage requires SQLite WAL support")
 
 
 def _storage_error(context):
@@ -130,27 +152,40 @@ def taken_names(database, candidates):
 
 
 class Accounts:
-    """Open a fresh SQLite connection per operation and release it on exit."""
+    """Keep one transaction per operation, pooling connections only for a running game."""
 
-    def __init__(self, path, *, creator=None):
-        """Configure a file-backed SQLite engine without opening the database."""
+    def __init__(self, path, *, creator=None, pooled=False):
+        """Configure a file-backed SQLite engine without opening the database.
+
+        Args:
+            path: Local world database file.
+            creator: Optional connection factory for the diagnostic server.
+            pooled: Reuse game connections and enable WAL before opening the world.
+        """
         url = URL.create("sqlite", database=str(path))
+        self.write_lock = Lock() if pooled else None
         self.engine = create_engine(
             url,
-            poolclass=NullPool,
-            creator=creator or (lambda: open_database(path)),
+            **({"poolclass": QueuePool, "pool_timeout": 1} if pooled else {"poolclass": NullPool}),
+            creator=creator or (lambda: open_database(path, pooled=pooled)),
             isolation_level="SERIALIZABLE",
         )
+        if pooled:
+            event.listen(self.engine, "first_connect", _enable_wal)
         event.listen(self.engine, "handle_error", _storage_error)
+
+    def close(self):
+        """Release idle storage connections when the world stops."""
+        self.engine.dispose()
 
     def upgrade(self):
         """Apply bundled revisions outside a running world in a single transaction."""
-        with transaction(self.engine, write=True) as database:
+        with transaction(self, write=True) as database:
             initialize_accounts(database)
 
     def identifiers(self):
         """Return the registered account IDs of an initialized world."""
-        with Session(self.engine) as session:
+        with transaction(self) as session:
             return set(session.scalars(select(Account.id)))
 
     def register(self, account_id, salt, digest):
@@ -167,7 +202,7 @@ class Accounts:
         Raises:
             sqlite3.OperationalError: The account insert did not produce an identity.
         """
-        with transaction(self.engine, write=True) as session:
+        with transaction(self, write=True) as session:
             owner = select(Character.id).where(Character.account_id == account_id).limit(1)
             if session.get(Account, account_id) is not None or session.scalar(owner) is not None:
                 return False
@@ -185,14 +220,14 @@ class Accounts:
         Returns:
             Salt and digest, or None for an unknown account.
         """
-        with Session(self.engine) as session:
+        with transaction(self) as session:
             account = session.get(Account, account_id)
             return (account.salt, account.password_hash) if account else None
 
     def characters(self, account_id):
         """List the public names and IDs owned by one local account."""
         query = select(Character.id, Character.name).where(Character.account_id == account_id).order_by(Character.id)
-        with Session(self.engine) as session:
+        with transaction(self) as session:
             return [dict(row) for row in session.execute(query).mappings()]
 
     @contextmanager
@@ -215,7 +250,7 @@ class Accounts:
             name = normalize("NFC", name.strip())
         if not isinstance(name, str) or not 1 <= len(name) <= 32 or not name.isprintable():
             raise ValueError("Invalid character name")
-        with transaction(self.engine, write=True) as session:
+        with transaction(self, write=True) as session:
             role = insert(Character).values(
                 name=name, name_key=normalize("NFC", name.casefold()), account_id=account_id
             )

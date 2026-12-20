@@ -4,6 +4,7 @@ import math
 import os
 import struct
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from time import sleep
 
@@ -11,18 +12,21 @@ import test_global_game as fixture
 from loopback_client import integer, position, text
 from protocol.fixture_fields import scalar_fields
 
+from pwm.api.local_world import LocalWorldServer
 from pwm.config.acceptance import acceptance_gaps
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_missions import parse_missions
+from pwm.runtime import _reserve_worker
 
 
 def wait_for(client, command):
     """Read through background updates, rejecting a repeated introduction."""
     for opcode, payload in iter(client.receive, None):
         assert opcode != 11370, "Unexpected introduction"
+        assert opcode != 10049, "Server corrected a validated walking step"
         if opcode == command:
             return dict(scalar_fields(payload))
         if opcode == 1:
@@ -72,9 +76,22 @@ def test_starter_routes_after_restart(tmp_path):
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "starts.sqlite3"
 
-    def server(web, port, scene, **defaults):
-        """Keep the loopback transport while loading the selected gameplay options."""
-        return GlobalGameServer(web, port, scene, **(options | {"send_mask": defaults["send_mask"]}))
+    def start_game(web, *, startup_database):
+        """Apply the assembled profile in the same transaction as the account upgrade."""
+        return GlobalGameServer(
+            web, 0, primary, startup_database=startup_database, **(options | {"send_mask": fixture.SERVER_MASK})
+        )
+
+    @contextmanager
+    def serve():
+        """Exercise the integrated launcher lifecycle including database disposal."""
+        with ExitStack() as stack:
+            start_web, start_tcp = _reserve_worker(stack), _reserve_worker(stack)
+            web = stack.enter_context(LocalWorldServer(case.database, port=0, accounts=accounts, start_game=start_game))
+            game = stack.enter_context(web.game)
+            start_web(web)
+            start_tcp(game)
+            yield web, game
 
     def create_and_walk(model):
         """Verify the initial model, area, intro and the first mission on the same connection."""
@@ -129,8 +146,8 @@ def test_starter_routes_after_restart(tmp_path):
             client.send(12895, integer(1, mission_id))
             assert wait_for(client, 12550) == {1: mission_id, 2: 0}
 
-    with case.serve(primary, accounts=accounts, game_factory=server) as (web, game), ThreadPoolExecutor(4) as pool:
+    with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         states = [state for state in pool.map(create_and_walk, models) if state is not None]
         assert len(states) == len(allowed)
-    with case.serve(primary, accounts=accounts, game_factory=server) as (web, game), ThreadPoolExecutor(4) as pool:
+    with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         list(pool.map(reconnect, states))

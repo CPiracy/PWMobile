@@ -1,8 +1,9 @@
 """Own one storage transaction per world operation."""
 
 import sqlite3
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 
@@ -47,28 +48,42 @@ def ensure_write_transaction(session):
 def transaction(engine, *, write=False):
     """Acquire the SQLite snapshot or write lock before reading game state.
 
+    Concurrent game writers briefly queue before checking out a connection.
+    A delayed writer falls back to SQLite arbitration to bound the local wait.
+    Independent reads still use separate snapshots.
+
     Args:
         engine: Account store, SQLAlchemy engine or standalone SQLite connection.
         write: Reserve the single writer before checking game preconditions.
 
     Yields:
         The active session. Escaping exceptions roll back the entire operation.
+
+    Raises:
+        sqlite3.OperationalError: The pool or database cannot serve the request in time.
     """
     from pwm.db.accounts import Accounts
 
-    if isinstance(engine, Accounts):
-        engine = engine.engine
-    begin = "BEGIN IMMEDIATE" if write else "BEGIN"
     if isinstance(engine, sqlite3.Connection):
-        engine.execute(begin)
+        engine.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         with engine:
             yield engine
         return
-    with Session(engine) as session, session.begin():
-        if write:
-            ensure_write_transaction(session)
-        elif engine.dialect.name == "sqlite":
-            session.connection().exec_driver_sql(begin)
+    with ExitStack() as stack:
+        if isinstance(engine, Accounts):
+            gate = engine.write_lock
+            if write and gate is not None and gate.acquire(timeout=1):
+                stack.callback(gate.release)
+            engine = engine.engine
+        session = stack.enter_context(Session(engine))
+        stack.enter_context(session.begin())
+        try:
+            if write:
+                ensure_write_transaction(session)
+            elif engine.dialect.name == "sqlite":
+                session.connection().exec_driver_sql("BEGIN")
+        except PoolTimeout as error:
+            raise sqlite3.OperationalError("Game database pool exhausted") from error
         yield session
 
 

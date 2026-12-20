@@ -2,7 +2,8 @@
 
 import sqlite3
 import ssl
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
 from threading import Event, Thread
 from unittest.mock import patch
 
@@ -206,6 +207,8 @@ def test_deferred_upgrade_error_closes_both_listeners(legacy):
         LocalWorldServer(legacy, port=0, start_game=bind_game)
     assert [sock.fileno() for sock in opened] == [-1, -1]
     assert snapshot(legacy) == before
+    with closing(sqlite3.connect(legacy)) as handle:
+        assert handle.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
 @pytest.mark.parametrize("failure", [1, 2])
@@ -292,3 +295,68 @@ def test_interrupted_worker_activation_stops_before_socket_close(legacy, launch_
     assert result.exit_code != 0
     assert sequence == ["interrupt", "shutdown"]
     main.assert_not_called()
+
+
+def bind_storage_game(world, *, startup_database):
+    """Bind a game listener sharing the world startup transaction.
+
+    Args:
+        world: Loopback API server.
+        startup_database: Active session for both listeners.
+
+    Returns:
+        The bound game service.
+    """
+    return GlobalGameServer(world, 0, Scene(11, (1, 2, 3)), send_mask=b"x", startup_database=startup_database)
+
+
+def test_integrated_world_reuses_wal_connections_and_releases_the_file(legacy):
+    """Keep foreign keys and committed state across thread handoffs, shutdown and restart."""
+
+    with LocalWorldServer(legacy, port=0, start_game=bind_storage_game) as world, world.game:
+
+        def inspect_connection():
+            """Return the checked connection for identity and disposal checks."""
+            with world.transaction() as session:
+                connection = session.connection().connection.driver_connection
+                assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+                assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+                return connection
+
+        first = inspect_connection()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert pool.submit(inspect_connection).result(timeout=3) is first
+        with world.account_store.new_character("explorer", "Second") as (role, _):
+            assert role not in world.account_store.characters("explorer")
+    with pytest.raises(sqlite3.ProgrammingError):
+        first.execute("SELECT 1")
+    moved = legacy.rename(legacy.with_name("reopened.db"))
+    with LocalWorldServer(moved, port=0) as reopened:
+        assert role in reopened.account_store.characters("explorer")
+
+
+def test_integrated_pool_saturation_replies_then_recovers(tmp_path):
+    """Report a retryable failure if all game connections remain checked out."""
+
+    from test_local_world import TEST_KEY, request
+
+    from pwm.runtime import _reserve_worker
+
+    with ExitStack() as stack:
+        start = _reserve_worker(stack)
+        world = stack.enter_context(
+            LocalWorldServer(tmp_path / "world.db", TEST_KEY, port=0, start_game=bind_storage_game)
+        )
+        stack.enter_context(world.game)
+        start(world)
+        status, session = request(world.server_port, "POST", "/session", TEST_KEY)
+        assert status == 201
+        with ExitStack() as held:
+            for _ in range(15):
+                database = held.enter_context(world.transaction())
+                assert database.connection().exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+            assert request(world.server_port, "GET", "/characters", session["token"]) == (
+                503,
+                {"error": "storage_unavailable"},
+            )
+        assert request(world.server_port, "GET", "/characters", session["token"]) == (200, {"characters": []})

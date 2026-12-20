@@ -1959,7 +1959,10 @@ class LocalWorldServer(ThreadingHTTPServer):
             raise ValueError(self.missing_accounts)
         super().__init__(("127.0.0.1", port), self.handler)
         try:
-            self.account_store = Accounts(self.state, creator=lambda: self.connect())
+            if start_game is None:
+                self.account_store = Accounts(self.state, creator=lambda: self.connect())
+            else:
+                self.account_store = Accounts(self.state, pooled=True)
             with self.transaction(write=True) as database:
                 registered = initialize_accounts(database)
                 if self.handler is WorldHandler and devices.requires_factors(database):
@@ -1985,6 +1988,12 @@ class LocalWorldServer(ThreadingHTTPServer):
                 self.game.server_close()
             self.server_close()
             raise
+
+    def server_close(self):
+        """Close idle database handles after outstanding HTTP requests finish."""
+        super().server_close()
+        if store := getattr(self, "account_store", None):
+            store.close()
 
     def create_account(self, account_id, password):
         if account_id == DEFAULT_ACCOUNT or account_id in self.configured_accounts:

@@ -16,7 +16,7 @@ from pwm.db import roles
 from pwm.db.errors import IntegrityError
 from pwm.game import global_heavenfall
 from pwm.game.global_activeness import ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
-from pwm.game.global_game import GameHandler, Scene
+from pwm.game.global_game import GameHandler, Scene, SceneNpc
 from pwm.game.navigation import PoleGrid
 
 BOOKER = (156.49, 300.01, 205)
@@ -176,8 +176,8 @@ class HeavenfallEntry(unittest.TestCase):
         self.assertEqual(list(scalar_fields(packets[10433])), [(1, 83), (1, 84), (2, 1)])
         self.assertEqual(dict(scalar_fields(packets[12628])), {1: 1, 2: attempts})
 
-    def calendar_world(self):
-        """Configure a single daily admission objective for both restart scenarios."""
+    def calendar_world(self, *, npcs=()):
+        """Configure an admission objective with optional floor opponents."""
         city = Scene(6, BOOKER, ground=self.ground("Zc_Zulongcheng.poles", 30001), require_ground_contact=True)
         tower = Scene(
             242,
@@ -187,6 +187,7 @@ class HeavenfallEntry(unittest.TestCase):
             instance=37,
             exit_to=6,
             heavenfall_start=True,
+            npcs=npcs,
         )
         return partial(
             self.serve,
@@ -338,3 +339,106 @@ class HeavenfallEntry(unittest.TestCase):
             points(client, 0)
             client.send(12497, challenge)
             self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)
+
+    def test_challenge_is_not_an_automatic_quest_destination(self):
+        """Refuse competing automatic entry rules before a character connects."""
+        serve = self.calendar_world()
+        interaction = {
+            "mission_id": 2174,
+            "scene_class": 6,
+            "start_professions": [1],
+            "npc": None,
+            "action": {"position": list(BOOKER), "radius": 2, "requires_interaction": True},
+            "turn_in_on_interaction": True,
+            "enter_scene_on_turn_in": 242,
+        }
+        with self.assertRaisesRegex(ValueError, "Interaction destination"), serve(quest=interaction):
+            pass
+        scripted = {
+            "mission_id": 299,
+            "scene_class": 6,
+            "npc": {"data_id": 5522, "position": list(BOOKER), "radius": 2},
+            "action": {
+                "copy_scene": {
+                    "scene_class": 242,
+                    "profession": 1,
+                    "min_level": 27,
+                    "excluded_missions": [],
+                    "events": [{"cutscene": 9062}],
+                    "return_position": list(BOOKER),
+                }
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "solo challenge"), serve(quest=scripted):
+            pass
+
+    @patch("pwm.game.global_game.time", return_value=RESET - 1)
+    def test_floor_victory_and_turn_in_are_separate_from_admission(self, _clock):
+        """Keep an authored floor objective active until defeat and settle only in town."""
+        skill, target = 9065, 9064
+        mission = integer(1, 299)
+        quest = {
+            "mission_id": 299,
+            "scene_class": 6,
+            "npc": {"data_id": 5522, "position": list(BOOKER), "radius": 2},
+            "silver": 100,
+            "skill_soul": 20,
+            "action": {
+                "copy_scene": {
+                    "scene_class": 242,
+                    "profession": 1,
+                    "min_level": 27,
+                    "excluded_missions": [],
+                    "defeat_targets": [target],
+                    "return_position": list(BOOKER),
+                }
+            },
+        }
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": 242, "server_id": target, "hp": 10, "requires_mission": 299}],
+        }
+        actor = SceneNpc(target, target + 10, LOWER_ENTRY, 3, 1)
+        serve = partial(self.calendar_world(npcs=(actor,)), quest=quest, combat=combat)
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "TowerVictory")
+            self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as db:
+                roles.save_stats(db, role, level=27)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=10)
+            client.send(11257, mission)
+            packets = dict(self.replies(client))
+            self.assertIn(10482, packets)
+            self.assertNotIn(10954, packets)
+            client.send(11385, mission)
+            self.assertNotIn(10954, dict(self.replies(client)))
+            client.send(12497, integer(1, 1))
+            packets = dict(self.replies(client))
+            self.assertIn(10954, packets)
+            self.assertEqual(dict(scalar_fields(packets[ACTIVENESS_UPDATE]))[1], 5)
+            self.assertEqual(dict(scalar_fields(packets[11827])), {1: 299, 2: 0, 3: 1})
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=9)
+            client.send(12890, integer(1, skill) + integer(2, target))
+            packets = dict(self.replies(client))
+            self.assertEqual(dict(scalar_fields(packets[11827])), {1: 299, 2: 0, 3: 2})
+            self.assertNotIn(ACTIVENESS_UPDATE, packets)
+            self.assertNotIn(10954, packets)
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.select(client, role, class_id=242)
+            self.assert_tower_window(client, attempts=9)
+            client.send(10449)
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            client.send(12895, mission)
+            self.assertEqual(self.take(client, 12550), {1: 299, 2: 1})
+            balances = self.take(client, 12432)
+            self.assertEqual((balances[10], balances[15]), (100, 20))
+            self.replies(client)
+            client.send(12895, mission)
+            self.assertNotIn(12432, dict(self.replies(client)))

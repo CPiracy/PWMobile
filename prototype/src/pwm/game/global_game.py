@@ -2003,6 +2003,13 @@ class Scene:
         return (self.mission_portal,)
 
     @property
+    def requires_solo_admission(self):
+        """Identify first floors entered through a dedicated challenge."""
+        return (
+            self.heavenfall_start or self.abyssal_start or (self.solo_floor is not None and self.solo_floor.layer == 1)
+        )
+
+    @property
     def supports_public_lines(self):
         """Identify ordinary map profiles without an instance admission or outcome."""
         return not (
@@ -9827,6 +9834,7 @@ class GameHandler(BaseRequestHandler):
         if (
             quest is None
             or quest.copy_scene is None
+            or self.server.scenes[quest.copy_scene.scene_class].requires_solo_admission
             or self.scene.class_id != quest.copy_source_scene_class
             or (quest.npc is not None and not quest.npc.area.contains(self.position))
         ):
@@ -11318,6 +11326,13 @@ class GameHandler(BaseRequestHandler):
                 ):
                     return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
+                objectives = [
+                    mission.mission_id
+                    for mission in self.server.missions.values()
+                    if mission.copy_scene is not None
+                    and mission.copy_scene.scene_class == destination.class_id
+                    and mission_stage(database, self.role_id, mission.mission_id) == ACCEPTED
+                ]
                 if activity := self.server.activeness:
                     activity_update = activity.award_solo_admission(
                         database, role, activity.day(time()), destination.class_id
@@ -11343,6 +11358,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
         if activity_update is not None:
             self.reply(ACTIVENESS_UPDATE, activity_update)
+        for mission_id in objectives:
+            self.reply(MISSION_STATE, mission_target_state(mission_id, ACCEPTED))
         self.enter_scene(role, destination=destination)
 
     def choose_floor_door(self, payload, *, decoded=None):
@@ -13328,7 +13345,11 @@ class GlobalGameServer(ThreadingTCPServer):
         for quest in self.missions.values():
             if quest.enter_scene_on_turn_in is not None:
                 destination = self.scenes.get(quest.enter_scene_on_turn_in)
-                if destination is None or destination.exit_to != quest.scene_class:
+                if (
+                    destination is None
+                    or destination.exit_to != quest.scene_class
+                    or destination.requires_solo_admission
+                ):
                     raise ValueError("Interaction destination must return to the mission scene")
             if quest.copy_scene is not None:
                 copy = quest.copy_scene
@@ -13346,6 +13367,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
+                if destination.requires_solo_admission and copy.events:
+                    raise ValueError("A solo challenge cannot start a scripted mission copy")
                 if destination.extra_lines:
                     raise ValueError("A mission copy cannot have public lines")
                 if destination.practice_recovery:
@@ -13550,11 +13573,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("The Activeness copy completion must name an authored combat copy mission")
             elif rule.scene_class is not None:
                 entrance = self.scenes.get(rule.scene_class)
-                if entrance is None or not (
-                    entrance.heavenfall_start
-                    or entrance.abyssal_start
-                    or (entrance.solo_floor and entrance.solo_floor.layer == 1)
-                ):
+                if entrance is None or not entrance.requires_solo_admission:
                     raise ValueError("The Activeness solo admission must name a configured first floor")
             elif not any(
                 npc.data_id == rule.npc_data_id and (profile.class_id, npc.server_id) in self.combat_targets
@@ -16117,6 +16136,9 @@ class GlobalGameServer(ThreadingTCPServer):
                         if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
                             database.rollback()
                             return None
+                        progress.append((quest.mission_id, None, COMPLETED))
+                        if scene.requires_solo_admission:
+                            continue
                         return_scene = self.scenes[scene.exit_to]
                         return_position = copy.return_position or self.copy_leave_positions.get(scene.class_id)
                         return_route = return_scene, return_position
@@ -16124,7 +16146,6 @@ class GlobalGameServer(ThreadingTCPServer):
                         self.save_copy_position(
                             database, account_id, arriving_role, return_scene, position=return_position
                         )
-                        progress.append((quest.mission_id, None, COMPLETED))
             published_impacts = [
                 (actor, hp, damage, shared_wire_ids.get(actor.server_id, actor.server_id))
                 for actor, hp, damage in impacts

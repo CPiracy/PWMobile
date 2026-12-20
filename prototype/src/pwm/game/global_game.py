@@ -2703,7 +2703,7 @@ class GameHandler(BaseRequestHandler):
                 if departing_player is not None:
                     self.server.refresh_team(departing_player.role["id"])
 
-    def reply(self, message, body, *, expected_player=None, guild_id=None, on_sent=None):
+    def reply(self, message, body, *, expected_player=None, guild_id=None, on_sent=None, voice_receipt=None):
         """Send a native response to the selected role.
 
         Chat requires an active scene entry. Guild deliveries also keep their
@@ -2715,6 +2715,7 @@ class GameHandler(BaseRequestHandler):
             expected_player: Scene entry that must still own the response.
             guild_id: Optional accepted guild membership required at delivery.
             on_sent: Callback invoked after a successful send.
+            voice_receipt: Original recording permission to revalidate before a queued reply.
         """
         with self.send_lock:
             if expected_player is not None and self.scene_player is not expected_player:
@@ -2726,7 +2727,14 @@ class GameHandler(BaseRequestHandler):
                 or not self.server.session_valid(self.account, self.token)
             ):
                 return
-            self.write_reply(message, body, expected_player=expected_player, guild_id=guild_id, on_sent=on_sent)
+            self.write_reply(
+                message,
+                body,
+                expected_player=expected_player,
+                guild_id=guild_id,
+                on_sent=on_sent,
+                voice_receipt=voice_receipt,
+            )
 
     def write_reply(
         self,
@@ -2740,6 +2748,7 @@ class GameHandler(BaseRequestHandler):
         expected_present_role=None,
         duel_health=None,
         on_sent=None,
+        voice_receipt=None,
     ):
         """Queue a reply guarded by its optional scene and visibility requirements.
 
@@ -2752,6 +2761,8 @@ class GameHandler(BaseRequestHandler):
             guild_id: Guild membership required for the reply.
             expected_present_role: Selected role still receiving the reply.
             duel_health: Role and saved HP to revalidate before a Spar HP update.
+            on_sent: Callback invoked after a successful send.
+            voice_receipt: Recording permission to revalidate before the reply.
         """
         if isinstance(body, Message):
             body = catalog.response(message, body)
@@ -2784,6 +2795,7 @@ class GameHandler(BaseRequestHandler):
                     expected_present_role,
                     duel_health,
                     on_sent,
+                    voice_receipt,
                 )
             )
             self.scene_reply_bytes += size
@@ -2985,7 +2997,7 @@ class GameHandler(BaseRequestHandler):
                     frame = None
                     expected_player = echo = visible_player = guild_id = expected_present_role = None
                     duel_health = None
-                    on_sent = None
+                    on_sent = voice_receipt = None
                     if not (refresh or tick):
                         if self.scene_replies:
                             (
@@ -2999,6 +3011,7 @@ class GameHandler(BaseRequestHandler):
                                 expected_present_role,
                                 duel_health,
                                 on_sent,
+                                voice_receipt,
                             ) = self.scene_replies.popleft()
                             self.scene_reply_bytes -= size
                             frame = message, body
@@ -3040,6 +3053,7 @@ class GameHandler(BaseRequestHandler):
                         echo is not None
                         or guild_id is not None
                         or duel_health is not None
+                        or voice_receipt is not None
                         or message
                         in (
                             FRIEND_APPLICATION,
@@ -3086,6 +3100,8 @@ class GameHandler(BaseRequestHandler):
                         if check_player and (
                             self.role_selection_pending or not self.owns_scene_player(expected_player)
                         ):
+                            continue
+                        if voice_receipt is not None and not self.voice_reference_allowed(voice_receipt):
                             continue
                         if expected_present_role is not None and self.friend_presence_role != expected_present_role:
                             continue
@@ -10217,21 +10233,34 @@ class GameHandler(BaseRequestHandler):
                 ),
                 None,
             )
-        if receipt is None:
+        if receipt is None or not self.voice_reference_allowed(receipt):
             return
-        with self.server.world.transaction() as database:
-            if local_friends.blocks_private_chat(database, self.role_id, author):
-                return
-            if channel != WORLD_CHAT_CHANNEL:
-                membership = local_party.party_for if channel == TEAM_CHAT_CHANNEL else local_guild.membership
-                member = membership(database, self.role_id)
-                if member is None or member["membership_id"] != receipt.membership_id:
-                    return
         self.reply(
             RECEIVE_CHAT_VOICE,
             command_type(RECEIVE_CHAT_VOICE)(f1=index, f2=receipt.file_id),
             expected_player=self.scene_player,
+            voice_receipt=receipt,
         )
+
+    def voice_reference_allowed(self, receipt):
+        """Check that a recording's original listener still has access.
+
+        Args:
+            receipt: Recording permission issued to this connection at delivery.
+
+        Returns:
+            Whether the original membership and author remain eligible.
+        """
+        if receipt.expiry <= monotonic():
+            return False
+        with self.server.world.transaction() as database:
+            if local_friends.blocks_private_chat(database, self.role_id, receipt.author):
+                return False
+            if receipt.channel == WORLD_CHAT_CHANNEL:
+                return True
+            membership = local_party.party_for if receipt.channel == TEAM_CHAT_CHANNEL else local_guild.membership
+            member = membership(database, self.role_id)
+            return member is not None and member["membership_id"] == receipt.membership_id
 
     def prepare_item_link_chat(self, chat, channel, *, sequence=None):
         """Prepare one owned item link for Nearby, Guild or World chat.

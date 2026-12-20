@@ -38708,6 +38708,43 @@ intro_cutscene = 8123
                     b.send(10212, reference)
                     self.assertEqual(self.take(b, 12415), {1: received[3], 2: b"guild-clip"})
 
+                    handler = game.active_handler(web.account_for_session("second"), member_id)
+                    writer_waiting, release_writer = Event(), Event()
+                    write_wire_frame = handler.write_wire_frame
+
+                    def pause_writer(message, body):
+                        """Hold the heartbeat reply while the listener changes membership.
+
+                        Args:
+                            message: Outgoing command number.
+                            body: Serialized response.
+                        """
+                        if message == 2:
+                            writer_waiting.set()
+                            release_writer.wait(3)
+                        return write_wire_frame(message, body)
+
+                    with patch.object(handler, "write_wire_frame", pause_writer):
+                        try:
+                            b.send(1)
+                            self.assertTrue(writer_waiting.wait(2))
+                            b.send(10212, reference)
+                            with handler.scene_update_condition:
+                                self.assertTrue(
+                                    handler.scene_update_condition.wait_for(
+                                        lambda: any(frame[0] == 12415 for frame in handler.scene_replies), timeout=2
+                                    )
+                                )
+                            guild_action(web, member, "leave")
+                            guild_action(web, owner, "invite", target=member_id)
+                            guild_action(web, member, "accept", guild_id=guild_id)
+                        finally:
+                            release_writer.set()
+                        self.take(b, 2)
+                        self.assertEqual(self.take(b, 11279), {1: 2**64 - 1})
+                        self.assertEqual(self.take(b, 11279), {1: guild_id})
+                        self.flush_commands(b)
+
                 if not guild_horn and guild_horn_item_id is None:
                     a.send(10879, text(1, "Horn is disabled in this profile") + integer(2, 17))
                     self.flush_commands(a)
@@ -38847,6 +38884,61 @@ intro_cutscene = 8123
                 b.send(10879, text(1, "A different role on the same account") + channel)
                 for client in (a, b, c):
                     self.flush_commands(client)
+
+    def test_guild_voice_reference_requires_delivery_on_the_reconnected_role(self):
+        """Keep guild membership on reconnect while discarding prior connection receipts."""
+        factory = partial(GlobalGameServer, scene_players=True, voice_input=True)
+        config = {587: 0, 626: 1}
+        channel = integer(2, 3)
+        with self.serve(game_factory=factory) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, owner_ticket) as owner:
+                self.take(owner, 10003)
+                owner_id = self.create(owner, "VoiceGuildOwner")
+                self.read_scene(owner, owner_id, config=config)
+                owner.send(10276, integer(1, 1))
+                self.flush_commands(owner)
+                _, listener_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, listener_ticket) as listener:
+                    self.take(listener, 10003)
+                    listener_id = self.create(listener, "VoiceGuildListener")
+                    self.read_scene(listener, listener_id, config=config)
+                    listener.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(listener, 12507)[4], owner_id)
+                    self.assertEqual(self.take(owner, 12507)[4], listener_id)
+                    self.flush_commands(listener)
+                    with web.transaction(write=True) as database:
+                        local_guild.create(database, owner_id, "Voice Reconnect")
+                        membership = local_guild.membership(database, owner_id)
+                        guild_id = membership["id"]
+                        local_guild.invite(database, membership, "local", listener_id)
+                        local_guild.accept(database, listener_id, guild_id)
+                    owner.send(10879, channel + text(3, "before-reconnect") + integer(4, 3))
+                    original = self.take(listener, 12560)[3]
+                    self.take(owner, 12560)
+                    reference = integer(1, original) + channel + integer(3, owner_id)
+                    listener.send(10212, reference)
+                    self.assertEqual(self.take(listener, 12415), {1: original, 2: b"before-reconnect"})
+
+                self.assertEqual(self.take(owner, 10528), {1: listener_id})
+                _, renewed_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, renewed_ticket) as resumed:
+                    self.take(resumed, 10003)
+                    resumed.send(11271, integer(1, listener_id))
+                    self.assertEqual(self.take(resumed, 12354), {1: 0, 2: listener_id})
+                    self.read_scene(resumed, listener_id, config=config)
+                    resumed.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(resumed, 12507)[4], owner_id)
+                    self.assertEqual(self.take(owner, 12507)[4], listener_id)
+                    self.assertEqual(self.take(resumed, 11279), {1: guild_id})
+                    resumed.send(10212, reference)
+                    self.flush_commands(resumed)
+                    owner.send(10879, channel + text(3, "after-reconnect") + integer(4, 3))
+                    fresh = self.take(resumed, 12560)[3]
+                    self.take(owner, 12560)
+                    self.assertNotEqual(fresh, original)
+                    resumed.send(10212, integer(1, fresh) + channel + integer(3, owner_id))
+                    self.assertEqual(self.take(resumed, 12415), {1: fresh, 2: b"after-reconnect"})
 
     def check_room_voice(self, web, path, sender, listener, sender_id):
         """Check consent and delivery for the current membership on both transports."""

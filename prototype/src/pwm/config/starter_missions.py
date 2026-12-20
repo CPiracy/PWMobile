@@ -26,7 +26,11 @@ def localized_rows(root, table, keys, columns):
     for path in sorted((root / "UpdateResPackage/ResData").glob(f"*/Table/{table}_JD.txt")):
         rows = {}
         with path.open(encoding="utf-8-sig", newline="") as stream:
-            for row in csv.DictReader(stream, delimiter="\t"):
+            reader = csv.DictReader(stream, delimiter="\t")
+            headers = reader.fieldnames or []
+            if any(headers.count(name) != 1 for name in ("Id", *columns)):
+                raise ValueError(f"Missing or duplicate {table} columns in {path}")
+            for row in reader:
                 key = row.get("Id")
                 if not key or not key.isdecimal() or (keys is not None and int(key) not in keys):
                     continue

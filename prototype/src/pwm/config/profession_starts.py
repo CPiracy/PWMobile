@@ -30,9 +30,10 @@ def read_starts(path):
     starts = {}
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, delimiter="\t")
-        if not reader.fieldnames or not set(COLUMNS) <= set(reader.fieldnames):
-            raise ValueError(f"Missing profession columns in {path}")
-        flags = set(CREATION_COLUMNS).intersection(reader.fieldnames)
+        headers = reader.fieldnames or []
+        flags = set(CREATION_COLUMNS).intersection(headers)
+        if any(headers.count(name) != 1 for name in (*COLUMNS, *flags)):
+            raise ValueError(f"Missing or duplicate profession columns in {path}")
         if flags and len(flags) != len(CREATION_COLUMNS):
             raise ValueError(f"Incomplete creation columns in {path}")
         for row in reader:

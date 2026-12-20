@@ -245,3 +245,29 @@ def test_external_scene_cache_distinguishes_relative_terrain_paths(world, tmp_pa
     assert scenes[0].ground is scenes[2].ground
     assert scenes[0].ground is not scenes[1].ground
     assert len(grids) == 2
+
+
+@pytest.mark.parametrize("column", ["Id", "Safe_x", "CopySceneID", "Label"])
+def test_localized_scene_fields_are_unambiguous(tmp_path, column):
+    """Reject duplicate gameplay headers even when every locale agrees."""
+    from pwm.config.starter_missions import localized_rows
+
+    for language in ("EN", "FR"):
+        path = tmp_path / "UpdateResPackage/ResData" / language / "Table/SceneClass_JD.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"Id\tSafe_x\tCopySceneID\tLabel\t{column}\n91\t10\t0\tname\t98\n", encoding="utf-8")
+    fields = ("Safe_x", "CopySceneID")
+    if column == "Label":
+        assert localized_rows(tmp_path, "SceneClass", {91}, fields)[91]["Safe_x"] == "10"
+    else:
+        with pytest.raises(ValueError, match="columns"):
+            localized_rows(tmp_path, "SceneClass", None, fields)
+
+
+@pytest.mark.parametrize("column", ["Id", "DefaultScenePosY", "DataId0"])
+def test_profession_starts_reject_duplicate_columns(world, column):
+    """Reject ambiguous starter data before the last duplicate value can win."""
+    for table in world.game_profession_cdn_root.rglob("*.txt"):
+        table.write_text(HEADER.rstrip() + "\t" + column + "\n" + ROWS.replace("\n", "\t0\n"))
+    with pytest.raises(ValueError, match="columns"):
+        game_options(world)

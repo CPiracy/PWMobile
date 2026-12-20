@@ -237,15 +237,19 @@ class Readiness:
                     attempt.ready.add(role)
                     if len(attempt.ready) == len(attempt.peers):
                         self._close(server, party, attempt, "ready")
-                        if self.admission_roles:
+                        if self.party_size:
                             return Admission(party, attempt)
                     else:
                         attempt.publish(server)
                 return
 
+    def permits(self, role_id):
+        """Check a participant against the optional list of eligible characters."""
+        return bool(self.party_size) and (not self.admission_roles or role_id in self.admission_roles)
+
     def accepts(self, roles):
-        """Check the complete team against the configured pool and party size."""
-        return len(roles) == self.party_size and self.admission_roles.issuperset(roles)
+        """Check the current team size and every participant before admission."""
+        return bool(roles) and len(roles) == self.party_size and all(self.permits(role) for role in roles)
 
     def _open_check(self, server, handler, now, peers):
         """Start a single ready check for the current eligible party.
@@ -256,7 +260,7 @@ class Readiness:
             now: Current time from the world clock.
             peers: Snapshot of the live game handlers and scene players.
         """
-        if self.admission_roles:
+        if self.party_size:
             deadline = server.scenes[DESTINATION].copy_deadline
             if deadline is not None and now >= deadline:
                 return
@@ -265,7 +269,7 @@ class Readiness:
         if state is None:
             return
         party, signature, roster = state
-        if self.admission_roles and not self.accepts(roster):
+        if self.party_size and not self.accepts(roster):
             return
         if roster[leader][0] is not handler or any(
             party == existing or roster.keys() & attempt.peers.keys() for existing, attempt in self.attempts.items()
@@ -369,7 +373,7 @@ class Readiness:
             outcome: Reason the check ended, including unanimous readiness.
         """
         attempt.outcome = outcome
-        attempt.publish(server, admitting=outcome == "ready" and bool(self.admission_roles))
+        attempt.publish(server, admitting=outcome == "ready" and bool(self.party_size))
         record("game_phoenix_readiness_closed", party_id=party, outcome=outcome)
 
     @staticmethod

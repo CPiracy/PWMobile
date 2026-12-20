@@ -110,11 +110,16 @@ use their existing separate instance rules.
 
 ## Isolate temporary group rooms
 
-On the source scene, set `phoenix_readiness = true` and list the allowed
-characters in `phoenix_admission_roles`. By default they enter as one team.
-With six allowed characters, set `party_instance_size = 3` to admit two
-independent teams of three. Each team must match the configured size and
-every member must be on the list. Readiness without a list does not open a room.
+On the source scene, set `phoenix_readiness = true`. With neither a roster
+nor a party size this opens only the ready check.
+
+- Set `party_instance_size = 3` to admit complete teams of three from
+  the current world. Every participant must meet the level requirement,
+  belong to the same party, be present and confirm readiness.
+- Set `phoenix_admission_roles` to restrict the eligible characters.
+  By default the listed characters enter as one team. With six named
+  characters, set `party_instance_size = 3` to admit two independent
+  teams of three. Named rewards require the same admission list.
 
 The destination's configured `instance` is a lower bound for new numbers.
 The world database retains the highest issued number. Each new admission

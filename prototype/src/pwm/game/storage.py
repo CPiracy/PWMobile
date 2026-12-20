@@ -108,7 +108,7 @@ def _restore_roles(server, database):
         if server.homestead_map:
             ensure_tables(database, homestead.Settlement)
     ensure_tables(database, roles.Stats)
-    server.group_admission = bool(server.phoenix_readiness and server.phoenix_readiness.admission_roles)
+    server.group_admission = bool(server.phoenix_readiness and server.phoenix_readiness.party_size)
     server.has_group_visits = server.group_admission or table_exists(database, visits.Visit)
     if server.has_group_visits:
         ensure_tables(database, visits.Visit, visits.InstanceCounter, visits.RoomOwner)

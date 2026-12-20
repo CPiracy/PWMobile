@@ -1777,7 +1777,7 @@ class Scene:
             not isinstance(self.party_floors, (list, tuple))
             or self.party_floors
             and (
-                not self.phoenix_admission_roles
+                not (self.phoenix_admission_roles or self.party_instance_size)
                 or not all(positive_item_integer(item) for item in self.party_floors)
                 or len(set(self.party_floors)) != len(self.party_floors)
                 or {self.class_id, global_phoenix.DESTINATION}.intersection(self.party_floors)
@@ -1786,8 +1786,10 @@ class Scene:
             raise ValueError("Group floors must be distinct additional scene IDs on an admission profile")
         object.__setattr__(self, "party_floors", tuple(self.party_floors))
         if self.party_instance_size is not None and (
-            type(self.party_instance_size) is not int
-            or not global_phoenix.MIN_MEMBERS <= self.party_instance_size <= len(self.phoenix_admission_roles)
+            not self.phoenix_readiness
+            or type(self.party_instance_size) is not int
+            or not global_phoenix.MIN_MEMBERS <= self.party_instance_size <= global_party.TEAM_SIZE
+            or (self.phoenix_admission_roles and self.party_instance_size > len(self.phoenix_admission_roles))
         ):
             raise ValueError("Party instance size must fit the configured admission roster")
         object.__setattr__(self, "phoenix_admission_roles", tuple(self.phoenix_admission_roles))
@@ -13149,10 +13151,11 @@ class GlobalGameServer(ThreadingTCPServer):
             destination = self.scenes.get(global_phoenix.DESTINATION)
             if not scene_players or destination is None:
                 raise ValueError("Phoenix readiness requires scene players and a registered scene 43")
-            if phoenix.phoenix_admission_roles and (destination.exit_to != phoenix.class_id or scene is destination):
+            admission = phoenix.phoenix_admission_roles or phoenix.party_instance_size
+            if admission and (destination.exit_to != phoenix.class_id or scene is destination):
                 raise ValueError("Phoenix admission requires a separate scene 43 with an exit to scene 6")
             if (
-                phoenix.phoenix_admission_roles
+                admission
                 and destination.copy_reward is not None
                 and set(destination.copy_reward["role_ids"]) != set(phoenix.phoenix_admission_roles)
             ):
@@ -15488,7 +15491,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or visit["destination"] != global_phoenix.DESTINATION
             or role["scene_class"] not in self.visit_maps
             or visit["instance"] != role["scene_instance"]
-            or role["id"] not in self.copy_rosters.get(scene.class_id, ())
+            or not self.phoenix_readiness.permits(role["id"])
         ):
             return None
         room = visits.owner(database, visit)

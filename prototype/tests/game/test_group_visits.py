@@ -215,13 +215,13 @@ def test_closed_visit_keeps_origin_until_return_is_possible(tmp_path, unavailabl
         assert game.restore_group_visit(account, restored) == restored
 
 
-@pytest.fixture
-def admitted_party(tmp_path):
+@pytest.fixture(params=[(1, 2, 3, 4), ()], ids=["named", "live"])
+def admitted_party(tmp_path, request):
     """Start three of four eligible characters in a timed room on a persistent world."""
     accounts = {f"user{i}": f"synthetic-repeated-party-room-key-{i}" for i in range(4)}
     entries = tuple(zip(accounts, range(1, 5), strict=True))
     source = Scene(
-        SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=(1, 2, 3, 4), party_instance_size=3
+        SOURCE, (1, 2, 3), phoenix_readiness=True, phoenix_admission_roles=request.param, party_instance_size=3
     )
     room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
     launch = partial(
@@ -243,6 +243,9 @@ def admitted_party(tmp_path):
             party = local_party.create(db, 1)
             for _, member in entries[1:3]:
                 local_party.join(db, member, party)
+        assert game.persist_phoenix_admission(entries[:2], room, ready_deadline=1050) is None
+        assert game.persist_phoenix_admission(entries, room, ready_deadline=1050) is None
+        assert game.persist_phoenix_admission(entries[1:], room, ready_deadline=1050) is None
         assert game.persist_phoenix_admission(entries[:3], room, ready_deadline=1050)
 
     return server, launch, room, entries, party
@@ -399,3 +402,16 @@ def test_restart_expired_and_active_groups_with_replaced_member(tmp_path, batche
                 assert (result["status"], result["instance"]) == ("active", 38)
             else:
                 assert game.group_copy_result(account, role) is None
+
+
+@pytest.mark.parametrize("size", [0, 2, 7, True, 3.0])
+def test_live_party_size_requires_readiness_and_a_supported_size(size):
+    """Keep admission opt-in and within the supported team size."""
+    with pytest.raises(ValueError, match="Party instance size"):
+        Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, party_instance_size=size)
+
+
+def test_party_size_alone_does_not_enable_admission():
+    """Require an explicit readiness profile even when no characters are named."""
+    with pytest.raises(ValueError, match="Party instance size"):
+        Scene(SOURCE, (0, 0, 0), party_instance_size=3)

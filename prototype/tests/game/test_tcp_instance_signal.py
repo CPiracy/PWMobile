@@ -65,22 +65,30 @@ class TcpInstanceSignalTest(unittest.TestCase):
         self.replies(client)
 
     def test_two_live_parties_complete_independent_instances(self):
+        """Keep the explicit admission roster working for parallel parties."""
+        self.check_two_live_parties(named=True)
+
+    def test_two_live_parties_without_named_roster(self):
+        """Admit two complete live parties without a profiled character list."""
+        self.check_two_live_parties(named=False)
+
+    def check_two_live_parties(self, *, named):
         """Hold six live participants on one map while each group finishes separately."""
         accounts = {f"user{i}": f"local-two-team-instance-fixture-{i}" for i in range(6)}
+        origins = {role: (role * 1.25, 2.5, 3.75) for role in range(1, 7)}
         source = Scene(
             SOURCE,
             (0, 0, 0),
             phoenix_readiness=True,
-            phoenix_admission_roles=tuple(range(1, 7)),
             party_instance_size=3,
-            party_floors=(91,),
+            **({"phoenix_admission_roles": tuple(range(1, 7)), "party_floors": (91,)} if named else {}),
         )
         floor = Scene(91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True)
         room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
         with (
             self.serve(
                 source,
-                extra_scenes=(room, floor),
+                extra_scenes=(room, floor) if named else (room,),
                 bag=BagProfile(1, {11002: BagItem(5, False, pickup_bound=True)}),
                 combat=combat,
                 accounts=accounts,
@@ -99,6 +107,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 self.read_scene(client, role, class_id=SOURCE)
                 client.send(10276, integer(1, 1))
                 self.replies(client)
+                client.send(13032, fixture.position(origins[role]))
+                self.replies(client)
             for leader in (1, 4):
                 with web.transaction(write=True) as db:
                     party = local_party.create(db, leader)
@@ -108,25 +118,28 @@ class TcpInstanceSignalTest(unittest.TestCase):
                     client = clients[leader + index]
                     client.send(command, OPEN_PAYLOAD)
                     if index < 2:
-                        self.assertIn(11354, dict(self.replies(client)))
+                        replies = dict(self.replies(client))
+                        self.assertIn(11354, replies)
+                        self.assertNotIn(10954, replies)
                 for role in range(leader, leader + 3):
                     self.assign(clients[role], room if leader == 1 else replace(room, instance=38))
 
-            self.assertTrue(game.transfer_role("user3", 4, floor.class_id))
-            self.assign(clients[4], replace(floor, instance=38))
-            self.assertTrue(game.transfer_role("user4", 5, floor.class_id))
-            self.assign(clients[5], replace(floor, instance=38))
-            peers = game.team_peers()
-            self.assertIs(peers[4][1].scene, peers[5][1].scene)
-            item = game.spawn_bag_drop("user3", 4, 11002, 1, party=True)
-            self.assertIsNotNone(item)
-            with web.transaction() as database:
-                drop = database.get(Drop, item)
-                self.assertEqual((drop.scene_class, drop.scene_instance), (91, 38))
-            self.assertTrue(game.transfer_role("user4", 5, room.class_id))
-            self.assign(clients[5], replace(room, instance=38))
-            self.assertTrue(game.transfer_role("user3", 4, room.class_id))
-            self.assign(clients[4], replace(room, instance=38))
+            if named:
+                self.assertTrue(game.transfer_role("user3", 4, floor.class_id))
+                self.assign(clients[4], replace(floor, instance=38))
+                self.assertTrue(game.transfer_role("user4", 5, floor.class_id))
+                self.assign(clients[5], replace(floor, instance=38))
+                peers = game.team_peers()
+                self.assertIs(peers[4][1].scene, peers[5][1].scene)
+                item = game.spawn_bag_drop("user3", 4, 11002, 1, party=True)
+                self.assertIsNotNone(item)
+                with web.transaction() as database:
+                    drop = database.get(Drop, item)
+                    self.assertEqual((drop.scene_class, drop.scene_instance), (91, 38))
+                self.assertTrue(game.transfer_role("user4", 5, room.class_id))
+                self.assign(clients[5], replace(room, instance=38))
+                self.assertTrue(game.transfer_role("user3", 4, room.class_id))
+                self.assign(clients[4], replace(room, instance=38))
             for leader in (1, 4):
                 self.assertEqual(game.group_copy_result(f"user{leader - 1}", leader)["status"], "active")
                 clients[leader].send(12890, integer(1, 9212) + integer(2, 9210))
@@ -135,10 +148,13 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 if leader == 1:
                     for role in (4, 5, 6):
                         self.assertNotIn(11977, dict(self.replies(clients[role])))
-            clients[4].send(10449)
-            self.assign(clients[4], source)
-            role = game.role("user3", 4)
-            self.assertEqual(tuple(role[axis] for axis in "xyz"), source.spawn)
+            for role, client in clients.items():
+                client.send(10449)
+                self.assign(client, source)
+                saved = game.role(f"user{role - 1}", role)
+                self.assertEqual(tuple(saved[axis] for axis in "xyz"), origins[role])
+                with web.transaction() as db:
+                    self.assertIsNone(visits.current(db, role))
 
     def test_server_transfer_returns_group_members_to_their_personal_origin(self):
         """Keep the recorded entrance across floor transfers and use it on a server-directed exit."""

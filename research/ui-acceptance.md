@@ -2003,3 +2003,7 @@ Global AppGallery, US-094, Etherblade, Wizard. Время московское. 
 | 20:52:48 | [После закрытия и нового открытия вкладка скрыта](screenshots/acceptance-20261220/catalog-check/review/timed-resync.png). Остальные игровые категории сохранены. |
 
 На этом прогоне диагностика выключена. [Nirvana](screenshots/acceptance-20261220/catalog-check/review/second-nirvana.png) снова открылась. [Подтверждение Stuck](screenshots/acceptance-20261220/catalog-check/review/stuck-off-confirm.png) [не сдвинуло роль](screenshots/acceptance-20261220/catalog-check/review/stuck-off.png), [диалог](screenshots/acceptance-20261220/catalog-check/review/mission-off-dialog.png) [не изменил задание](screenshots/acceptance-20261220/catalog-check/review/mission-off-end.png). Состояние до начала акции, часовые предложения и достижение лимита в APK не проверены.
+
+### Вход без каталога Timed Offer
+
+В сборке с изменением 37cebca1 на том же профиле без каталога, с отключённой оплатой и копией базы, 20 декабря в 21:07:31 UTC [Mall открылся без Timed Offer](screenshots/acceptance-20261220/mall-check/review/cast-mall.png). Featured содержит товары, доступны категории. На [контрольном кадре до изменения](screenshots/acceptance-20261220/profile-check/review/timed-empty.png) вкладка вела на пустую страницу. На обоих кадрах первая валюта обрезана. Время начала продаж, ограничения и Time Store требуют отдельных проверок.

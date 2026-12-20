@@ -17373,6 +17373,8 @@ class GlobalGameServer(ThreadingTCPServer):
         for lot in lots:
             try:
                 self.settle_viewed_bid(account, role_id, lot)
+            except storage_errors.Error as error:
+                record("game_auction_win_storage_error", role_id=role_id, lot_id=lot, error=type(error).__name__)
             except RuleError as error:
                 record("game_auction_win_pending", role_id=role_id, lot_id=lot, reason=str(error))
 

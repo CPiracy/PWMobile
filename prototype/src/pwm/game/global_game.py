@@ -1699,6 +1699,7 @@ class Scene:
     scene_activation: tuple[int, ...] = ()
     open_dynamic_level: int | None = None
     allow_pole_swim: bool = False
+    max_slide_grade: float = field(default=1.0, kw_only=True)
     exit_position: tuple[float, float, float] | None = None
     solo_floor: global_solo_floor.SoloFloor | dict | None = None
     abyssal_start: bool = False
@@ -1842,6 +1843,8 @@ class Scene:
             raise ValueError("Invalid movement speed")
         if type(self.require_ground_contact) is not bool:
             raise ValueError("Invalid ground contact setting")
+        if type(self.max_slide_grade) not in (int, float) or not 0 <= self.max_slide_grade <= 1:
+            raise ValueError("Invalid maximum wall slide grade")
         if type(self.allow_pole_swim) is not bool or (self.allow_pole_swim and not self.require_ground_contact):
             raise ValueError("POLE swimming requires ground contact validation")
         if type(self.practice_jump) is not bool or (
@@ -2134,6 +2137,49 @@ class Scene:
                 ):
                     neighbour = cx, cy, cz
         return neighbour or rounded
+
+    def wall_slide(self, start, end):
+        """Project a blocked diagonal step onto a single walkable axis.
+
+        Keep the requested component without rescaling it. Only a unique
+        supporting floor may determine the new height.
+
+        Args:
+            start: Last confirmed position on this scene.
+            end: Rejected target of an ordinary ground move.
+
+        Returns:
+            A reversible step with a restorable client correction, or None
+            if both directions work, neither works or the move exceeds one cell.
+        """
+        x, y, z = start
+        tx, ty, tz = end
+        if not self.require_ground_contact or tx == x or tz == z or math.dist(start, end) > self.ground.step:
+            return None
+        candidates = [(tx, y, z), (x, y, tz)]
+        paths = [point for point in candidates if self.accepts_move(start, point)]
+        if len(paths) != 1:
+            return None
+        px, _, pz = paths[0]
+        if not self.accepts_move(start, (px, ty, pz)):
+            return None
+        if self.ground.mesh_height_limit(start, paths[0]) is None:
+            return None
+        origin = self.ground.base_surface(x, z)
+        floor = self.ground.base_surface(px, pz)
+        if abs(floor - origin) > self.max_slide_grade * math.hypot(px - x, pz - z):
+            return None
+        if abs(y - origin) > self.ground.step or abs(y - floor) > self.ground.step:
+            return None
+        point = (px, wire_height(floor), pz)
+        if not self.accepts_move(start, point) or not self.accepts_move(point, start):
+            return None
+        if not self.accepts_saved_position(point, self.ground_profile):
+            return None
+        restored = tuple(wire_height(value / 100) for value in self.ground_correction(point))
+        if not self.accepts_move(point, restored) or not self.accepts_saved_position(restored, self.ground_profile):
+            return None
+        return point
 
     def accepts_move(self, start, end):
         if self.require_ground_contact:
@@ -12928,6 +12974,8 @@ class GameHandler(BaseRequestHandler):
         landing = (
             self.jump_landing_position(attempt, payload, position, decoded=decoded) if attempt is not None else None
         )
+        requested = position
+        slide = None
         if landing is not None:
             position, allowed = landing, True
         elif self.practice_aircraft is not None:
@@ -12935,6 +12983,20 @@ class GameHandler(BaseRequestHandler):
             allowed = practice_air_move(scene.ground, self.position, position, step_limit=step_limit)
         else:
             allowed = scene.accepts_move(self.position, position)
+            if (
+                not allowed
+                and self.scene_acknowledged
+                and attempt is None
+                and not fields.get(5, 0)
+                and self.airbus_ride is None
+                and self.copy_mount is None
+                and scene.supports_public_lines
+                and scene.duel is None
+                and scene.class_id not in self.server.restricted_recovery_maps
+            ):
+                slide = scene.wall_slide(self.position, position)
+                if slide is not None:
+                    position, allowed = slide, True
         moved = position != self.position
         completed = None
         try:
@@ -12958,7 +13020,7 @@ class GameHandler(BaseRequestHandler):
                 role_id=self.role_id,
                 scene=scene.class_id,
                 instance=scene.instance,
-                position=position,
+                position=requested if slide is not None else position,
                 corrected_to=self.position if correction is not None else None,
                 correction_cm=correction,
                 sqlite_error=getattr(error, "sqlite_errorname", type(error).__name__),
@@ -12983,7 +13045,7 @@ class GameHandler(BaseRequestHandler):
                 role_id=self.role_id,
                 scene=scene.class_id,
                 instance=scene.instance,
-                position=position,
+                position=requested if slide is not None else position,
                 corrected_to=self.position if correction is not None else None,
                 correction_cm=correction,
                 reason=reason,
@@ -12992,6 +13054,17 @@ class GameHandler(BaseRequestHandler):
         if moved and self.pending_cast is not None and isinstance(self.pending_cast[0], RecoveryCast):
             self.publish_cast_break(self.clear_pending_cast())
         self.position = position
+        if slide is not None:
+            correction = self.send_position_correction()
+            record(
+                "game_wall_slide",
+                role_id=self.role_id,
+                scene=scene.class_id,
+                instance=scene.instance,
+                requested=requested,
+                position=position,
+                correction_cm=correction,
+            )
         if moved and fields.get(5, 0) == 0:
             self.publish_scene_movement()
         for mission_id in completed.missions:

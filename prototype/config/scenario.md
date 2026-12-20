@@ -92,6 +92,20 @@ pass `--game-authored-scenes-only`. This also supports partial mounts with
 only profession and recovery data. Full acceptance still checks the source
 list and reports missing maps or a missing mounted SceneClass.
 
+## Limit wall sliding on a grounded map
+
+Set `max_slide_grade` in the scene profile to a ratio from 0 to 1.
+The default of 1 allows a height change of at most the distance moved
+along the free axis. Use 0 for level surfaces only. This setting applies
+to a blocked diagonal walking step of at most one grid cell. It does
+not change ordinary path validation or the character's facing.
+
+The server keeps the requested displacement along the only open axis
+and obtains the height from the supporting floor. It checks the return
+path, the saved point and the rounded reply. Ambiguous corners, water
+cells and restricted rooms do not qualify. The server reports a successful
+partial move as `game_wall_slide` after the position is saved.
+
 ## Set a fallback for a map without a usable recovery point
 
 For scenes with `require_ground_contact = true`, the world loader reads

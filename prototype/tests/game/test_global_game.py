@@ -2574,6 +2574,72 @@ class GlobalGameTest(LoopbackCase):
                 self.flush_commands(client)
                 self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), start)
 
+    def test_wall_slide_saves_only_the_walkable_axis_and_corrects_the_sender(self):
+        """Keep diagonal walking on the near side and allow retreat in either direction."""
+        from pwm.game.navigation import PoleGrid
+
+        low = struct.pack("<IBBHH", 0, 1, 0, 100, 50)
+        high = struct.pack("<IBBHH", 0, 1, 0, 310, 260)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 1.0, 4.0, 1, 2) + low + high)
+        start = (0.25, 1.0, 0.375)
+        scene = Scene(11, start, ground=ground, require_ground_contact=True)
+        with self.serve(scene) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "WallRunner")
+                self.assertEqual(self.read_scene(client, role), start)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                with patch.object(game, "save_position", return_value=None) as save:
+                    client.send(13032, position((0.375, 1.125, 0.625)))
+                    self.assertEqual(self.take(client, 10049), {1: role, 2: 25, 3: 100, 4: 38})
+                    self.flush_commands(client)
+                    self.assertEqual(save.call_args.args[2], (0.375, 1.0, 0.375))
+                    self.assertEqual(game.role("local", role)["x"], start[0])
+                for x in (0.375, 0.125) * 3:
+                    client.send(13032, position((x, 1.125, 0.625)))
+                    self.assertEqual(self.take(client, 10049), {1: role, 2: round(x * 100), 3: 100, 4: 38})
+                    self.flush_commands(client)
+                    saved = game.role("local", role)
+                    self.assertEqual(tuple(saved[axis] for axis in "xyz"), (x, 1.0, 0.375))
+                client.send(13032, position((0.125, 1.0, 0.25)))
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["z"], 0.25)
+
+    def test_wall_slide_requires_one_short_unambiguous_ground_route(self):
+        """Reject ambiguous corners, vertical gaps and distant targets without guessing a direction."""
+        from pwm.game.navigation import PoleGrid
+
+        low = struct.pack("<IBBHH", 0, 1, 0, 100, 50)
+        high = struct.pack("<IBBHH", 0, 1, 0, 310, 260)
+        start = (0.375, 1.0, 0.375)
+        end = (0.625, 1.0, 0.625)
+        ramp = struct.pack("<IBBHH", 0, 1, 0, 125, 70)
+        ledge = struct.pack("<IBBHH", 0, 1, 0, 150, 100)
+        water = struct.pack("<IBBHHHH", 0, 1, 1, 100, 50, 125, 100)
+        overlap = struct.pack("<IBBHHHH", 0, 2, 0, 100, 50, 125, 110)
+        for cells, expected in (
+            (low + high + ledge + high, None),
+            (low + high + water + high, None),
+            (low + high + ramp + high, (0.625, 1.25, 0.375)),
+            (low + ramp + high + high, (0.375, 1.25, 0.625)),
+            (low + overlap + high + high, None),
+            (low + low + high + high, (0.375, 1.0, 0.625)),
+            (low + high + low + high, (0.625, 1.0, 0.375)),
+            (low + low + low + high, None),
+            (low + high + high + high, None),
+        ):
+            ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 4.0, 2, 2) + cells)
+            scene = Scene(11, start, ground=ground, require_ground_contact=True)
+            self.assertFalse(scene.accepts_move(start, end))
+            self.assertEqual(scene.wall_slide(start, end), expected)
+            if expected and expected[1] > start[1]:
+                strict = Scene(11, start, ground=ground, require_ground_contact=True, max_slide_grade=0.5)
+                self.assertIsNone(strict.wall_slide(start, end))
+            self.assertIsNone(scene.wall_slide(start, (0.875, 1.0, 0.875)))
+            self.assertIsNone(scene.wall_slide(start, (0.625, 2.0, 0.625)))
+
     def test_ground_corrections_at_grid_edges(self):
         """Keep both axes inside the same cell even at an outer corner."""
         from pwm.game.navigation import PoleGrid

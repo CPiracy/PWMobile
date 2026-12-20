@@ -214,6 +214,25 @@ def test_invalid_recovery_data(world, fault):
         game_options(world)
 
 
+def test_inline_slide_grade(world, tmp_path):
+    """Apply a stricter slope on only the configured scene.
+
+    Args:
+        world: Resolved two-map fixture.
+        tmp_path: Temporary scenario directory.
+    """
+    path = tmp_path / "world.toml"
+    original = path.read_text()
+    path.write_text(original.replace("[scenario.profiles.scene]", "[scenario.profiles.scene]\nmax_slide_grade = 0.5"))
+    scenario = resolve_scenario(ConfigFiles.load([path]))
+    _, args = parse_options(
+        [], database=":memory:", api_port=0, game_port=0, allow_registration=False, require_game=True, scenario=scenario
+    )
+    scene, options = game_options(args)
+    assert scene.max_slide_grade == 0.5
+    assert options["extra_scenes"][0].max_slide_grade == 1.0
+
+
 def test_inline_recovery_for_home(world, tmp_path):
     """Load a private map fallback from TOML without inheriting another scene's point."""
     path = tmp_path / "world.toml"

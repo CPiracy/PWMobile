@@ -28,6 +28,7 @@ from pwm.game.global_phoenix import (
     WINDOW_SECONDS,
 )
 
+PARTY_ACCOUNTS = {f"user{i}": f"local-two-team-instance-fixture-{i}" for i in range(6)}
 SIGNAL = "/world/party/instance/signal"
 PARTY_SIGNAL = "/world/party/signal"
 INACTIVE = {"error": "active_party_instance_required"}
@@ -78,9 +79,18 @@ class TcpInstanceSignalTest(unittest.TestCase):
         self.check_two_live_parties(named=True, renew=True)
 
     @contextmanager
-    def two_live_parties(self, *, named, renew=False):
-        """Hold six live participants on one map while each group finishes separately."""
-        accounts = {f"user{i}": f"local-two-team-instance-fixture-{i}" for i in range(6)}
+    def two_live_parties(self, *, named, renew=False, deadline=None):
+        """Hold six live participants on one map while each group finishes separately.
+
+        Args:
+            named: Restrict entry to the original six roles.
+            renew: Enable random party loot for the renewed membership scenario.
+            deadline: Optional absolute time for a run using the server's real clock.
+
+        Yields:
+            Web and game servers, connected clients, test identities and origin points.
+        """
+        accounts = PARTY_ACCOUNTS.copy()
         origins = {role: (role * 1.25, 2.5, 3.75) for role in range(1, 7)}
         source = Scene(
             SOURCE,
@@ -94,6 +104,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
             91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True, random_party_loot=renew
         )
         room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        if deadline is not None:
+            room = replace(room, copy_deadline=deadline)
         if not named:
             room = replace(
                 room, copy_reward={"role_ids": "participants", "item_id": 11002, "quantity": 1, "grant_on_clear": True}
@@ -110,7 +122,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
             ) as (web, game),
             ExitStack() as stack,
         ):
-            web.clock = lambda: 1000
+            if deadline is None:
+                web.clock = lambda: 1000
             clients, tokens = {}, {}
             for role, key in enumerate(accounts.values(), 1):
                 tokens[role], ticket = self.ticket(web, key)

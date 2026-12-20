@@ -1,0 +1,128 @@
+"""Run explicitly against a local four-city acceptance profile and disposable accounts."""
+
+import math
+import os
+import struct
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from time import sleep
+
+import test_global_game as fixture
+from loopback_client import integer, position
+from protocol.fixture_fields import scalar_fields
+
+from pwm.config.acceptance import acceptance_gaps
+from pwm.config.documents import ConfigFiles
+from pwm.config.scenario import resolve_scenario
+from pwm.config.world import game_options, parse_options
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_missions import parse_missions
+
+
+def wait_for(client, command):
+    """Read through background updates, rejecting a repeated introduction."""
+    for opcode, payload in iter(client.receive, None):
+        assert opcode != 11370, "Unexpected introduction"
+        if opcode == command:
+            return dict(scalar_fields(payload))
+        if opcode == 1:
+            client.send(2)
+    raise AssertionError(f"Disconnected while waiting for {command}")
+
+
+def walk_to_guide(client, scene, mission):
+    """Follow both starter objectives at walking speed on the nearest continuous surface."""
+    last = scene.spawn
+    for target in (mission.action.position, mission.turn_in_npc.area.position):
+        start = last
+        steps = math.ceil(math.dist(start, target) / 0.29)
+        for step in range(1, steps + 1):
+            x, y, z = (a + (b - a) * step / steps for a, b in zip(start, target, strict=True))
+            heights = scene.ground.surfaces_at(x, z)
+            point = (x, min(heights, key=lambda height: abs(height - y)), z)
+            assert scene.accepts_move(last, point), (scene.class_id, last, point)
+            sleep(0.1)
+            client.send(13032, position(point))
+            last = point
+    return last
+
+
+def test_starter_routes_after_restart(tmp_path):
+    """Create both models per profession, turn in once and resume on one persistent database."""
+    files = ConfigFiles.load([Path(os.environ["PWM_ACCEPTANCE_PROFILE"]).resolve()])
+    _, args = parse_options(
+        [],
+        database=":memory:",
+        api_port=0,
+        game_port=0,
+        allow_registration=False,
+        require_game=True,
+        scenario=resolve_scenario(files),
+    )
+    primary, options = game_options(args)
+    assert not acceptance_gaps(primary, options, economy=files.model.economy)
+    scenes = {job: scene for scene in (primary, *options["extra_scenes"]) for job in scene.start_professions}
+    assert sorted(scenes) == list(range(15))
+    assert len({scene.class_id for scene in scenes.values()}) == 4
+    missions = parse_missions(options["quest"])
+    models = [(job, sex) for job in scenes for sex in (0, 1)]
+    accounts = {f"role{job}x{sex}": f"local-role-acceptance-profile-{job}-{sex}-synthetic" for job, sex in models}
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "starts.sqlite3"
+
+    def server(web, port, scene, **defaults):
+        """Keep the loopback transport while loading the selected gameplay options."""
+        return GlobalGameServer(web, port, scene, **(options | {"send_mask": defaults["send_mask"]}))
+
+    def create_and_walk(model):
+        """Verify the initial model, area, intro and the first mission on the same connection."""
+        job, sex = model
+        account = f"role{job}x{sex}"
+        key = f"{job}:{sex}"
+        scene = scenes[job]
+        (mission,) = (m for m in missions.values() if job in m.start_professions)
+        with case.connect(game, case.ticket(web, accounts[account])[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, f"Trial{chr(65 + job)}{chr(65 + sex)}", profession=job, sex=sex)
+            case.assert_mission_entry(case.take(client, 10482)[1], mission.mission_id, 1)
+            case.take(client, 11827)
+            config = case.take(client, 12035)
+            assert config.get(801) == config.get(803) == 1
+            packet = case.take(client, 10954)
+            assert packet[1] == scene.class_id and math.dist(coordinates(packet), scene.spawn) < 0.001
+            player = case.take(client, 12507)
+            assert dict(scalar_fields(player[1]))[2] == scene.player_data_ids[key]
+            assert case.take(client, 11370)[1] == scene.intro_cutscene
+            client.send(10276, integer(1, 1))
+            client.send(11841, integer(1, scene.intro_cutscene))
+            point = walk_to_guide(client, scene, mission)
+            for success in (1, 0):
+                client.send(12895, integer(1, mission.mission_id))
+                assert wait_for(client, 12550) == {1: mission.mission_id, 2: success}, key
+            record = game.role(account, role)
+            assert record["max_hp"] == options["starting_stats"][key]["max_hp"]
+            saved = tuple(record[k] for k in "xyz")
+            assert math.dist(saved, point) < 0.001, key
+            return account, role, scene.class_id, saved, mission.mission_id
+
+    def coordinates(packet):
+        """Read the scene assignment in XYZ order."""
+        return tuple(struct.unpack("<f", packet[i])[0] for i in (6, 7, 8))
+
+    def reconnect(state):
+        """Require the saved position and reject duplicate quest rewards after restart."""
+        account, role, expected, saved, mission_id = state
+        with case.connect(game, case.ticket(web, accounts[account])[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, role))
+            case.take(client, 12354)
+            packet = wait_for(client, 10954)
+            assert packet[1] == expected and math.dist(coordinates(packet), saved) < 0.001, account
+            client.send(10276, integer(1, 1))
+            client.send(12895, integer(1, mission_id))
+            assert wait_for(client, 12550) == {1: mission_id, 2: 0}
+
+    with case.serve(primary, accounts=accounts, game_factory=server) as (web, game), ThreadPoolExecutor(4) as pool:
+        states = list(pool.map(create_and_walk, models))
+    with case.serve(primary, accounts=accounts, game_factory=server) as (web, game), ThreadPoolExecutor(4) as pool:
+        list(pool.map(reconnect, states))

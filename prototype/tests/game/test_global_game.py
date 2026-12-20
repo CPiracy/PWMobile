@@ -212,13 +212,14 @@ class GlobalGameTest(LoopbackCase):
         self.assertEqual(dict(updates[scene_message])[peer_field], peer_id)
         return updates[11665]
 
-    def create(self, client, name, *, profession=1):
+    def create(self, client, name, *, profession=1, sex=0):
         """Create a role with known appearance and return its assigned GUID.
 
         Args:
             client: Authenticated game client.
             name: Name to request for the role.
             profession: Profession identifier to send.
+            sex: Character model variant.
 
         Returns:
             The GUID from the successful creation response.
@@ -226,7 +227,7 @@ class GlobalGameTest(LoopbackCase):
         client.send(
             10004,
             text(1, name)
-            + integer(2, 0)
+            + integer(2, sex)
             + integer(3, profession)
             + integer(4, 17)
             + integer(5, 23)

@@ -39461,10 +39461,13 @@ intro_cutscene = 8123
     def test_world_dictation_delivers_text_and_resolves_only_delivered_voice_references(self):
         """Keep transcripts usable without audio and scope references to the original audience."""
         factory = partial(GlobalGameServer, voice_input=True)
-        config = {223: 1, 587: 0, 592: 0, 626: 1, 733: 0}
+        config = {223: 1, 587: 0, 592: 10, 626: 1, 733: 0}
         caption = text(1, "Meet at the bridge") + integer(2, 1)
         attachment = text(3, "local_clip-001") + integer(4, 3)
-        with self.serve(world_chat_cooldown=0, game_factory=factory) as (web, game), ExitStack() as stack:
+        with (
+            self.serve(chat_energy={"daily_min_level": 1}, world_chat_cooldown=0, game_factory=factory) as (web, game),
+            ExitStack() as stack,
+        ):
             clients = []
             roles = []
             for key, name in ((TEST_KEY, "VoiceSender"), (OTHER_KEY, "VoiceListener")):
@@ -39522,6 +39525,9 @@ intro_cutscene = 8123
             self.flush_commands(listener)
             sender.send(10879, caption + attachment)
             hidden = self.take(sender, 12560)[3]
+            sender.sequence -= 1
+            sender.send(10879, caption + attachment)
+            self.flush_commands(sender)
             self.flush_commands(listener)
             with closing(web.connect()) as database, database:
                 database.execute("DELETE FROM local_chat_blocks")
@@ -39530,6 +39536,10 @@ intro_cutscene = 8123
             with patch("pwm.game.global_game.monotonic", return_value=monotonic() + 121):
                 listener.send(10212, request)
                 self.flush_commands(listener)
+            from pwm.db import chat_energy
+
+            with web.transaction() as database:
+                self.assertEqual(chat_energy.balance(database, roles[0]), 50)
 
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}
@@ -39660,7 +39670,7 @@ intro_cutscene = 8123
                     read_chat(muted, [] if blocked else expected)
 
     def test_world_item_link_download_is_bag_owned_and_recipient_scoped(self):
-        config = {223: 1, 587: 0, 592: 0, 733: 10}
+        config = {223: 1, 587: 0, 592: 10, 733: 10}
         bag = {"slots": 4, "items": {"6000": {"max_stack": 5, "bound": True}}}
         accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
         world = integer(2, 1)
@@ -39687,7 +39697,9 @@ intro_cutscene = 8123
             drain(client, (10253, 12560))
 
         factory = partial(GlobalGameServer, scene_players=True)
-        with self.serve(world_chat_cooldown=10, bag=bag, accounts=accounts, game_factory=factory) as (web, game):
+        with self.serve(
+            chat_energy={"daily_min_level": 1}, world_chat_cooldown=10, bag=bag, accounts=accounts, game_factory=factory
+        ) as (web, game):
             _, ticket_a = self.ticket(web, TEST_KEY)
             _, ticket_b = self.ticket(web, OTHER_KEY)
             _, ticket_c = self.ticket(web, accounts["third"])
@@ -39771,6 +39783,10 @@ intro_cutscene = 8123
                 drain(b)
                 b.send(10776, integer(1, 0) + integer(2, download_index) + integer(4, real_index))
                 assert_no_download(b)
+            from pwm.db import chat_energy
+
+            with web.transaction() as database:
+                self.assertEqual(chat_energy.balance(database, role_a), 90)
 
     def test_nearby_item_link_is_radius_scoped_ignored_and_recipient_scoped(self):
         """Deliver a Nearby item link only to its authorized live audience.
@@ -39932,6 +39948,13 @@ intro_cutscene = 8123
                 cross = text(1, "BigWorld") + integer(2, 22)
                 client.send(10879, text(1, " ") + integer(2, 22))
                 self.flush_commands(client)
+                from pwm.db import chat_energy, errors
+
+                with patch.object(chat_energy, "spend", side_effect=errors.OperationalError("write failed")):
+                    client.send(10879, public)
+                    self.flush_commands(client)
+                    with web.transaction() as database:
+                        self.assertEqual(chat_energy.balance(database, role), 0)
                 client.send(10879, public)
                 self.assertEqual(self.take(client, 12560)[1], b"World")
                 client.sequence -= 1
@@ -39949,8 +39972,6 @@ intro_cutscene = 8123
                 web.clock = lambda: 29 * 3600
                 client.send(10879, cross)
                 self.assertEqual(self.take(client, 12560)[1], b"BigWorld")
-                from pwm.db import chat_energy
-
                 with web.transaction() as database:
                     self.assertEqual(chat_energy.balance(database, role), 80)
 

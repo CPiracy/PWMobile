@@ -474,3 +474,28 @@ def test_level_gate_requires_loaded_rules_and_missions(level, required):
     else:
         with pytest.raises(ValueError, match="manual level gate"):
             acceptance_gaps(scene, options)
+
+
+def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys):
+    """Count the whole mounted catalog even when a starting branch stops early."""
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\n11\t0\t12\n12\t1\t13\n13\t0\t14\n14\t0\t0\n15\t0\t0\n",
+        encoding="utf-8",
+    )
+    missions = {key: SimpleNamespace(start_professions=key == 11) for key in (11, 12, 14, 99)}
+    (gap,) = mission_chain_gaps(tmp_path, missions)
+    assert gap.endswith("missing server missions: 13")
+    event = json.loads(capsys.readouterr().out)
+    assert event["event"] == "acceptance_mission_coverage"
+    assert event["catalog_rows"] == 5
+    assert event["client_only"] == 1
+    assert event["server_configured"] == 2
+    assert event["server_missing"] == 2
+    assert event["outside_catalog"] == 1
+    assert event["configured_client_only"] == 1

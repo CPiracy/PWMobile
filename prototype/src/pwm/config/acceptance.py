@@ -3,6 +3,7 @@
 import csv
 import re
 
+from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
 from pwm.game.global_character_names import read_name_table
@@ -191,6 +192,17 @@ def mission_chain_gaps(root, missions):
         OSError: A mounted table cannot be read.
     """
     catalog = read_mission_links(root)
+    client = {key for key, (client_only, _) in catalog.items() if client_only}
+    server = catalog.keys() - client
+    record(
+        "acceptance_mission_coverage",
+        catalog_rows=len(catalog),
+        client_only=len(client),
+        server_configured=len(server.intersection(missions)),
+        server_missing=len(server.difference(missions)),
+        outside_catalog=len(missions.keys() - catalog.keys()),
+        configured_client_only=len(client.intersection(missions)),
+    )
     pending = {key for key, mission in missions.items() if mission.start_professions}
     visited, missing_rows, missing_profiles = set(), set(), set()
     while pending:

@@ -647,7 +647,8 @@ def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, c
         with pytest.raises(ValueError, match="SceneClass"):
             acceptance_gaps(scene, {}, scene_root=tmp_path)
         return
-    acceptance_gaps(scene, {}, scene_root=tmp_path)
+    gaps = acceptance_gaps(scene, {}, scene_root=tmp_path)
+    assert ("Missing SceneClass for mounted scene coverage" in gaps) is (change == "absent")
     events = map(json.loads, capsys.readouterr().out.splitlines())
     (event,) = (r for r in events if r["event"] == "acceptance_scene_coverage")
     if change == "absent":
@@ -680,9 +681,10 @@ def test_scene_coverage_checks_private_template_separately(tmp_path, capsys, hom
         with pytest.raises(ValueError, match="separate scene"):
             acceptance_gaps(scene, options, scene_root=tmp_path)
         return
-    acceptance_gaps(scene, options, scene_root=tmp_path)
+    gaps = acceptance_gaps(scene, options, scene_root=tmp_path)
+    assert "Missing local source scene 38" in gaps
     events = map(json.loads, capsys.readouterr().out.splitlines())
     (event,) = (r for r in events if r["event"] == "acceptance_scene_coverage")
     assert event["home_template"] == home_id
     assert event["outside_catalog"] == ([999] if home_id == 999 else [])
-    assert event["unconfigured_sources"] == ([38] if home_id == 999 else [])
+    assert event["unconfigured_sources"] == [38]

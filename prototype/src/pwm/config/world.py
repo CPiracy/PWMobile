@@ -60,6 +60,9 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     )
     parser.add_argument("--game-random-names", type=Path, help="localized RandomNames_JD table for role creation")
     parser.add_argument("--game-profession-cdn-root", type=Path, help="mounted resource root for profession starts")
+    parser.add_argument(
+        "--game-authored-scenes-only", action="store_true", help="skip mounted map discovery for isolated tests"
+    )
     parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
     parser.add_argument(
         "--game-extra-scene", type=Path, action="append", help="additional scene profile for the game listener"
@@ -521,9 +524,13 @@ def game_options(args):
     if args.game_home_scene is not None:
         profiles = [*profiles, args.game_home_scene]
     scenes = [scenario_scene(profile, grids=grids) for profile in profiles]
+    if args.game_profession_cdn_root is not None and not args.game_authored_scenes_only:
+        from pwm.config.scene_sources import discover_scenes
+
+        scenes.extend(discover_scenes(args.game_profession_cdn_root, scenes, grids))
     scenes = resolve_recovery_points(args.game_profession_cdn_root, scenes)
     if args.game_home_scene is not None:
-        home_scene = scenes.pop()
+        home_scene = scenes.pop(len(profiles) - 1)
     if args.game_starter_rewards is not None:
         from pwm.config.starter_missions import starter_missions
 

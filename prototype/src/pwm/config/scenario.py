@@ -233,6 +233,7 @@ class Scenario(Model):
     party_follow: bool | None = None
     plot_presence: bool | None = None
     partnership_proposal_seconds: PositiveInt | None = None
+    authored_scenes_only: bool | None = None
     scene_players: bool | None = None
     world_id: Id | None = None
     sacred_book_first_slot_level: PositiveInt | None = None

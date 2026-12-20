@@ -165,6 +165,65 @@ safe_point_fallback = [0.75, 2.5, 0.25]
     assert options["home_scene"].recovery_point == (0.75, 2.5, 0.25)
 
 
+@pytest.mark.parametrize("case", ["mounted", "minimal", "manual", "ambiguous", "missing", "translations"])
+def test_discover_local_scenes(world, tmp_path, case):
+    """Load only local primary classes and preserve the scene explicitly authored for a map."""
+    maps = tmp_path / "SubResPackage/Map"
+    maps.mkdir(parents=True)
+    (tmp_path / "map.poles").rename(maps / "MyMap.poles")
+    for profile in (world.game_scene, *world.game_extra_scene):
+        profile["ground_poles"] = str(maps / "MyMap.poles")
+    table = (
+        "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\tScenePolesInfo"
+        "\tEntry_x\tEntry_y\tEntry_z\tSafe_x\tSafe_y\tSafe_z\n"
+    )
+    for scene, kind, load, copy, source, block in (
+        (17, 1, 1, 0, 17, 0),
+        (18, 1, 1, 0, 18, 0),
+        (19, 1, 1, 0, 19, 0),
+        (20, 1, 1, 3, 20, 0),
+        (21, 1, 1, 0, 19, 0),
+        (22, 1, 1, 0, 22, 1),
+        (23, 1, 0, 0, 23, 0),
+        (24, 2, 1, 0, 24, 0),
+    ):
+        table += (
+            f"{scene}\t{kind}\t{load}\t{copy}\t{source}\t{block}\t./Scene/mymap.poles"
+            "\t0.75\t2.4\t0.25\t0.25\t2.5\t0.25\n"
+        )
+    for index, path in enumerate(tmp_path.rglob("ProfessionConfig_Com_JD.txt")):
+        data = table.replace("0.75", "0.5") if case == "translations" and index else table
+        if case in {"manual", "missing"}:
+            data = data.replace("mymap.poles", "missing.poles")
+        path.with_name("SceneClass_JD.txt").write_text(data)
+    if case == "ambiguous":
+        (maps / "MYMAP.poles").write_bytes(b"other")
+        if len(list(maps.iterdir())) == 1:
+            pytest.skip("Case-insensitive filesystem")
+    if case == "mounted":
+        world.game_home_scene = {"class_id": 25, "spawn": [1, 2, 3]}
+    if case == "manual":
+        world.game_extra_scene.append({"class_id": 19, "spawn": [1, 2, 3]})
+    if case == "minimal":
+        world.game_authored_scenes_only = True
+    if case in {"translations", "missing", "ambiguous"}:
+        with pytest.raises(ValueError, match="SceneClass|scene 19"):
+            game_options(world)
+        return
+    scene, options = game_options(world)
+    assert scene.class_id == 17 and scene.spawn[0] == 0.25
+    extra = options["extra_scenes"]
+    assert [s.class_id for s in extra] == ([18] if case == "minimal" else [18, 19])
+    if case == "manual":
+        assert tuple(extra[-1].spawn) == (1, 2, 3)
+    elif case == "mounted":
+        assert options["home_scene"].class_id == 25
+        assert extra[-1].ground is scene.ground
+        assert tuple(extra[-1].spawn) == (0.75, 2.5, 0.25)
+        assert extra[-1].recovery_point == (0.25, 2.5, 0.25)
+        assert extra[-1].start_professions == ()
+
+
 def setup_starter_tables(world, tmp_path):
     """Start independent missions and share one guide per city without copying text."""
     import json

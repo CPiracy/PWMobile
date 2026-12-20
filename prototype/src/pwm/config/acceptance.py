@@ -4,7 +4,7 @@ import csv
 import re
 from collections import Counter
 
-from pwm.config.starter_missions import localized_rows
+from pwm.config.scene_sources import local_scene_sources
 from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
@@ -36,24 +36,18 @@ def report_scene_coverage(root, registered, home):
         registered: Configured scenes by class ID.
         home: Optional private template excluded from ordinary scene routes.
 
+    Returns:
+        Missing catalog or source scene diagnostics.
+
     Raises:
         ValueError: A mounted table is incomplete or disagrees across locales.
         OSError: A mounted scene table cannot be read.
     """
     if not any((root / "UpdateResPackage/ResData").glob("*/Table/SceneClass_JD.txt")):
         record("acceptance_scene_coverage", state="missing")
-        return
-    fields = ("Type", "IsOriginalWorldLoad", "CopySceneID", "SourceSceneClass", "BlockID")
-    rows = localized_rows(root, "SceneClass", None, fields)
-    sources = {
-        key
-        for key, row in rows.items()
-        if int(row["Type"]) == 1
-        and int(row["IsOriginalWorldLoad"]) == 1
-        and int(row["CopySceneID"]) == 0
-        and int(row["SourceSceneClass"]) == key
-        and int(row["BlockID"]) == 0
-    }
+        return ["Missing SceneClass for mounted scene coverage"]
+    rows, sources = local_scene_sources(root)
+    missing = sorted(sources - registered.keys())
     configured = set(registered)
     if home is not None:
         configured.add(home.class_id)
@@ -64,9 +58,10 @@ def report_scene_coverage(root, registered, home):
         copy_rows=sum(int(row["CopySceneID"]) > 0 for row in rows.values()),
         local_sources=len(sources),
         home_template=home.class_id if home is not None else None,
-        unconfigured_sources=sorted(sources - configured),
+        unconfigured_sources=missing,
         outside_catalog=sorted(configured - rows.keys()),
     )
+    return [f"Missing local source scene {key}" for key in missing]
 
 
 def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_root=None):
@@ -105,7 +100,7 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
         if getattr(profile, "require_ground_contact", False) and profile.recovery_point is None:
             gaps.append(f"Scene {profile.class_id}: missing usable SceneClass Safe or safe_point_fallback")
     if scene_root is not None:
-        report_scene_coverage(scene_root, registered, home)
+        gaps.extend(report_scene_coverage(scene_root, registered, home))
     missions = parse_missions(options.get("quest") or None)
     _, transitions = progression_rules(options.get("progression"))
     ManualLevelGate.parse(options.get("level_gate"), transitions, missions)

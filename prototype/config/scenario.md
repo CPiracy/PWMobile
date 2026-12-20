@@ -72,6 +72,26 @@ height of the intended surface at the selected X and Z. On a single surface
 the height hint must be within one grid step. A rounded map label can fall
 outside this range.
 
+## Load local map sources
+
+With `profession_cdn_root`, the server reads mounted SceneClass tables and
+`SubResPackage/Map`. It appends original local sources in ID order after the
+authored scenes. Each source must have Type 1, IsOriginalWorldLoad 1,
+CopySceneID 0, SourceSceneClass equal to its ID and BlockID 0.
+This rule excludes derivatives, remote blocks and on-demand copies.
+It does not establish access rights or schedules.
+
+An authored scene takes precedence for its class. For each additional map,
+the server uses Entry coordinates and requires a unique terrain file by
+case-insensitive basename. A missing file, ambiguous match or invalid entry
+requires an explicit scene profile. The server reuses grids by resolved path.
+A private home template is never a substitute for a public source.
+
+To run a focused test, set `authored_scenes_only = true` in `[scenario]` or
+pass `--game-authored-scenes-only`. This also supports partial mounts with
+only profession and recovery data. Full acceptance still checks the source
+list and reports missing maps or a missing mounted SceneClass.
+
 ## Set a fallback for a map without a usable recovery point
 
 For scenes with `require_ground_contact = true`, the world loader reads

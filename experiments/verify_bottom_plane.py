@@ -11,20 +11,23 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+from protocol.fixture_fields import integer, scalar_fields
 from sqlalchemy import update
 
 from pwm.db.query import execute
 from pwm.db.roles import Stats
 from pwm.game.global_game import Scene
 from pwm.game.navigation import PoleGrid
-from protocol.fixture_fields import integer, scalar_fields
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))
 import test_global_game as fixture
 import test_global_practice as practice
 
-TRACE = (Path(__file__).resolve().parents[1] / "research/screenshots/map-acceptance"
-         / "rtx-20261211-bottom-plane/native-events.ndjson")
+TRACE = (
+    Path(__file__).resolve().parents[1]
+    / "research/screenshots/map-acceptance"
+    / "rtx-20261211-bottom-plane/native-events.ndjson"
+)
 ORIGIN = (193.39, 499.66, 212.15)
 
 
@@ -84,6 +87,7 @@ class BottomPlaneReplay(unittest.TestCase):
 
     def test_base_ground_does_not_connect_candidate_points(self):
         """Find the reachable base layers using only single-cell cardinal ground steps."""
+
         def center(cell, step):
             x, z, y = cell
             return (x + 0.5) * step, y, (z + 0.5) * step
@@ -111,8 +115,11 @@ class BottomPlaneReplay(unittest.TestCase):
                         cx, _, cz = cell_center((nx, nz, y))
                         for height in ground.surfaces_at(cx, cz):
                             neighbor = nx, nz, height
-                            if (neighbor not in visited and abs(height - y) <= ground.step
-                                    and ground.supports_grounded_move(cell_center(current), cell_center(neighbor))):
+                            if (
+                                neighbor not in visited
+                                and abs(height - y) <= ground.step
+                                and ground.supports_grounded_move(cell_center(current), cell_center(neighbor))
+                            ):
                                 visited.add(neighbor)
                                 pending.append(neighbor)
                 self.assertNotIn(goal, visited)
@@ -126,8 +133,10 @@ class BottomPlaneReplay(unittest.TestCase):
         self.assertTrue(ground.on_surface(start))
         self.assertTrue(ground.on_surface(finish))
         self.assertFalse(ground.supports_grounded_move(start, finish))
-        for middle, end in (((146.07132, 85.52, 289.86865), (145.62306, 85.52, 289.80328)),
-                            ((145.89320, 85.52, 289.72269), (145.89320, 85.52, 289.22269))):
+        for middle, end in (
+            ((146.07132, 85.52, 289.86865), (145.62306, 85.52, 289.80328)),
+            ((145.89320, 85.52, 289.72269), (145.89320, 85.52, 289.22269)),
+        ):
             with self.subTest(end=end):
                 for source, target in ((start, corner), (corner, middle), (middle, end), (end, finish)):
                     self.assertTrue(ground.supports_grounded_move(source, target), (source, target))
@@ -143,25 +152,52 @@ class BottomPlaneReplay(unittest.TestCase):
             automatic: Whether turning in the predecessor grants the mission directly.
         """
         records = [json.loads(line) for line in TRACE.read_text(encoding="utf-8").splitlines()]
-        start, = [tuple(row["position"]) for row in records
-                  if row["event"] == "game_scene_assigned" and row["scene"] == scene_id]
-        steps = [tuple(row["position"]) for row in records
-                 if row["event"] == "game_position_saved" and row["scene"] == scene_id]
+        (start,) = [
+            tuple(row["position"])
+            for row in records
+            if row["event"] == "game_scene_assigned" and row["scene"] == scene_id
+        ]
+        steps = [
+            tuple(row["position"])
+            for row in records
+            if row["event"] == "game_position_saved" and row["scene"] == scene_id
+        ]
         self.assertTrue(steps)
-        source = Scene(4, ORIGIN, ground=PoleGrid((self.terrain / "yw_tongtianhu.poles").read_bytes()),
-                       require_ground_contact=True)
-        target = Scene(scene_id, start, ground=PoleGrid((self.terrain / f"{terrain}.poles").read_bytes()),
-                       require_ground_contact=True, exit_to=4)
+        source = Scene(
+            4, ORIGIN, ground=PoleGrid((self.terrain / "yw_tongtianhu.poles").read_bytes()), require_ground_contact=True
+        )
+        target = Scene(
+            scene_id,
+            start,
+            ground=PoleGrid((self.terrain / f"{terrain}.poles").read_bytes()),
+            require_ground_contact=True,
+            exit_to=4,
+        )
         guide = {"data_id": 9030, "position": list(ORIGIN), "radius": 2}
         before = {"mission_id": previous, "npc": guide, "scene_class": 4, "action": {"complete_on_accept": True}}
         if automatic:
             before["auto_accept_next"] = mission
-        route = {"scene_class": scene_id, "min_level": 238, "profession": 1, "excluded_missions": [],
-                 "return_position": list(ORIGIN)}
-        follow = {"mission_id": mission, "scene_class": 4, "npc": None if automatic else guide,
-                  "turn_in_npc": guide, "action": {"copy_scene": route}}
-        serve = partial(self.serve, source, extra_scenes=(target,), quest=[before, follow],
-                        starting_stats=fixture.LAB_STARTING_STATS)
+        route = {
+            "scene_class": scene_id,
+            "min_level": 238,
+            "profession": 1,
+            "excluded_missions": [],
+            "return_position": list(ORIGIN),
+        }
+        follow = {
+            "mission_id": mission,
+            "scene_class": 4,
+            "npc": None if automatic else guide,
+            "turn_in_npc": guide,
+            "action": {"copy_scene": route},
+        }
+        serve = partial(
+            self.serve,
+            source,
+            extra_scenes=(target,),
+            quest=[before, follow],
+            starting_stats=fixture.LAB_STARTING_STATS,
+        )
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)
             role = self.create(client, "LakeWalker")

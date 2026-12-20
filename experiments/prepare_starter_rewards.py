@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from build_global_quest_reward_profile import fixed_rewards
+
 from pwm.config.starter_missions import localized_rows
 
 

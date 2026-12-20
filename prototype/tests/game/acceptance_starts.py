@@ -8,7 +8,7 @@ from pathlib import Path
 from time import sleep
 
 import test_global_game as fixture
-from loopback_client import integer, position
+from loopback_client import integer, position, text
 from protocol.fixture_fields import scalar_fields
 
 from pwm.config.acceptance import acceptance_gaps
@@ -48,7 +48,7 @@ def walk_to_guide(client, scene, mission):
 
 
 def test_starter_routes_after_restart(tmp_path):
-    """Create both models per profession, turn in once and resume on one persistent database."""
+    """Check both models per profession, turn in once and resume on one persistent database."""
     files = ConfigFiles.load([Path(os.environ["PWM_ACCEPTANCE_PROFILE"]).resolve()])
     _, args = parse_options(
         [],
@@ -66,6 +66,8 @@ def test_starter_routes_after_restart(tmp_path):
     assert len({scene.class_id for scene in scenes.values()}) == 4
     missions = parse_missions(options["quest"])
     models = [(job, sex) for job in scenes for sex in (0, 1)]
+    allowed = options.get("creation_models", set(models))
+    assert {job for job, _ in allowed} == set(scenes)
     accounts = {f"role{job}x{sex}": f"local-role-acceptance-profile-{job}-{sex}-synthetic" for job, sex in models}
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "starts.sqlite3"
@@ -83,7 +85,12 @@ def test_starter_routes_after_restart(tmp_path):
         (mission,) = (m for m in missions.values() if job in m.start_professions)
         with case.connect(game, case.ticket(web, accounts[account])[1]) as client:
             case.take(client, 10003)
-            role = case.create(client, f"Trial{chr(65 + job)}{chr(65 + sex)}", profession=job, sex=sex)
+            name = f"Trial{chr(65 + job)}{chr(65 + sex)}"
+            if model not in allowed:
+                client.send(10004, text(1, name) + integer(2, sex) + integer(3, job))
+                assert case.take(client, 10005)[1] == 1
+                return None
+            role = case.create(client, name, profession=job, sex=sex)
             case.assert_mission_entry(case.take(client, 10482)[1], mission.mission_id, 1)
             case.take(client, 11827)
             config = case.take(client, 12035)
@@ -123,6 +130,7 @@ def test_starter_routes_after_restart(tmp_path):
             assert wait_for(client, 12550) == {1: mission_id, 2: 0}
 
     with case.serve(primary, accounts=accounts, game_factory=server) as (web, game), ThreadPoolExecutor(4) as pool:
-        states = list(pool.map(create_and_walk, models))
+        states = [state for state in pool.map(create_and_walk, models) if state is not None]
+        assert len(states) == len(allowed)
     with case.serve(primary, accounts=accounts, game_factory=server) as (web, game), ThreadPoolExecutor(4) as pool:
         list(pool.map(reconnect, states))

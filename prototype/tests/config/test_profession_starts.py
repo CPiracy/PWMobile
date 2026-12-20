@@ -154,3 +154,36 @@ def test_starter_objectives_reject_invalid_data(world, tmp_path, change):
             world.game_quest = {"mission_id": 901}
     with pytest.raises(ValueError):
         game_options(world)
+
+
+def write_creation_flags(path, flags):
+    """Add eligibility fields for both synthetic professions."""
+    first, second = ROWS.splitlines()
+    path.write_text(f"{HEADER.rstrip()}\tOpenCreate0\tOpenCreate1\tValidSex\n{first}\t{flags}\n{second}\t1\t0\t0\n")
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [("1\t1\t2", {(0, 0), (0, 1)}), ("0\t1\t2", {(0, 1)}), ("1\t1\t0", {(0, 0)}), ("0\t0\t1", set())],
+)
+def test_creation_flags_do_not_remove_saved_models(world, flags, expected):
+    """Treat new character eligibility separately from rendering a saved role."""
+    for path in world.game_profession_cdn_root.rglob("*.txt"):
+        write_creation_flags(path, flags)
+    primary, options = game_options(world)
+    assert primary.player_data_ids == {"0:0": 0, "0:1": 31}
+    assert options["creation_models"] == expected | {(4, 0)}
+
+
+@pytest.mark.parametrize("flags", ["1\t2\t2", "1\t1\t3", "1\t\t0", "inconsistent", "partial"])
+def test_invalid_or_inconsistent_creation_flags(world, flags):
+    """Reject malformed or inconsistent availability across localized tables."""
+    for index, path in enumerate(sorted(world.game_profession_cdn_root.rglob("*.txt"))):
+        if flags == "partial":
+            path.write_text(HEADER.rstrip() + "\tOpenCreate0\n" + ROWS)
+        elif flags == "inconsistent":
+            write_creation_flags(path, "1\t1\t2" if index else "1\t0\t0")
+        else:
+            write_creation_flags(path, flags)
+    with pytest.raises(ValueError):
+        game_options(world)

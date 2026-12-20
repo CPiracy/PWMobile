@@ -506,10 +506,11 @@ def game_options(args):
     market = load_object(args.game_market, "--game-market", encoding="utf-8")
     auction = load_object(args.game_auction, "--game-auction", encoding="utf-8-sig")
     profiles = [args.game_scene, *(args.game_extra_scene or ())]
+    creation_models = None
     if args.game_profession_cdn_root is not None:
         from pwm.config.profession_starts import profession_scenes
 
-        profiles = profession_scenes(args.game_profession_cdn_root, profiles)
+        profiles, creation_models = profession_scenes(args.game_profession_cdn_root, profiles)
     scenes = list(map(scenario_scene, profiles))
     if args.game_starter_rewards is not None:
         from pwm.config.starter_missions import starter_missions
@@ -540,6 +541,7 @@ def game_options(args):
         send_mask=load_send_mask(args.game_send_mask_file),
         **({"registry": load_registry(args.game_schemas)} if args.game_schemas else {}),
         extra_scenes=extra_scenes,
+        **({"creation_models": creation_models} if creation_models is not None else {}),
         progression=progression,
         quest=quest,
         starting_stats=starting_stats,

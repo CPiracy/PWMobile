@@ -20965,6 +20965,34 @@ class GlobalGameTest(LoopbackCase):
             with self.connect(game, new_ticket) as allowed:
                 self.assertEqual(self.take(allowed, 10003), {1: 0, 38: 1})
 
+    def test_creation_availability_changes_only_new_roles(self):
+        """Keep a closed model selectable while rejecting new requests before name reservation."""
+        scene = Scene(11, SPAWN, start_professions=(0,), player_data_ids={"0:0": 0, "0:1": 23})
+        with self.serve(scene) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                existing = self.create(client, "Before", profession=0, sex=1)
+                self.read_scene(client, existing)
+        for allowed in (frozenset(), frozenset({(0, 0)})):
+            factory = partial(GlobalGameServer, creation_models=allowed)
+            with self.serve(scene, game_factory=factory) as (web, game):
+                with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, existing))
+                    self.take(client, 12354)
+                    self.take(client, 12035)
+                    self.take(client, 10954)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 12507)[1]))[2], 23)
+                with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    for profession, sex in ((0, 1), (99, 0), (0, 2), (0, 0)):
+                        if (profession, sex) in allowed:
+                            role = self.create(client, "After", profession=profession, sex=sex)
+                            self.read_scene(client, role)
+                        else:
+                            client.send(10004, text(1, "After") + integer(2, sex) + integer(3, profession))
+                            self.assertEqual(self.take(client, 10005)[1], 1)
+
     def test_creation_defaults_resolve_to_the_profession_model(self):
         with self.serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

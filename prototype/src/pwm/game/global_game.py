@@ -12502,6 +12502,7 @@ class GlobalGameServer(ThreadingTCPServer):
         startup_database=None,
         world_id=9999,
         random_names=None,
+        creation_models=None,
         extra_scenes=(),
         progression=None,
         quest=None,
@@ -12586,6 +12587,7 @@ class GlobalGameServer(ThreadingTCPServer):
             registry: Optional reviewed Global schema map for validating gameplay requests.
             world_id: Identifier advertised to clients for this game world.
             random_names: Optional localized name table on disk.
+            creation_models: Optional allowed (profession, sex) pairs for new characters only.
             extra_scenes: Additional entrances, destinations, and copies.
             progression: Role progression rule profile.
             quest: Mission and copy-scene configuration.
@@ -12708,6 +12710,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.automatic_progression is not None and self.automatic_progression.show_achievement_level
         )
         self.progression = parse_progression(progression)
+        self.creation_models = creation_models
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
@@ -18903,6 +18906,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(type(value) is not int or 2**31 <= value < 2**64 - 2**31 for value in attributes):
             raise ValueError("Invalid role attributes")
         attributes = [value if value < 2**31 else value - 2**64 for value in attributes]
+        if self.creation_models is not None and (attributes[1], attributes[0]) not in self.creation_models:
+            raise ValueError("This profession and sex are unavailable for character creation")
         with self.world.account_store.new_character(account_id, name) as (character, database):
             role_id = character["id"]
             if role_id >= 2**31:

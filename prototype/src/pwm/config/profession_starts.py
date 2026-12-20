@@ -3,6 +3,7 @@
 import csv
 import math
 
+CREATION_COLUMNS = ("OpenCreate0", "OpenCreate1", "ValidSex")
 COLUMNS = (
     "Id",
     "DefaultSceneClassId",
@@ -21,7 +22,7 @@ def read_starts(path):
         path: Localized tab-separated profession table.
 
     Returns:
-        Map, position and both model identifiers keyed by profession.
+        Map, position, model IDs and optional creation flags keyed by profession.
 
     Raises:
         ValueError: A row is invalid or a profession is repeated.
@@ -31,6 +32,9 @@ def read_starts(path):
         reader = csv.DictReader(stream, delimiter="\t")
         if not reader.fieldnames or not set(COLUMNS) <= set(reader.fieldnames):
             raise ValueError(f"Missing profession columns in {path}")
+        flags = set(CREATION_COLUMNS).intersection(reader.fieldnames)
+        if flags and len(flags) != len(CREATION_COLUMNS):
+            raise ValueError(f"Incomplete creation columns in {path}")
         for row in reader:
             key = row["Id"]
             if key == "INT" or (key and key.startswith("#")):
@@ -41,7 +45,14 @@ def read_starts(path):
             point = tuple(float(row[name]) for name in COLUMNS[2:5])
             if profession in starts or not 0 <= profession < 2**31 or not all(math.isfinite(v) for v in point):
                 raise ValueError(f"Invalid or duplicate profession {key} in {path}")
-            starts[profession] = int(row["DefaultSceneClassId"]), point, (int(row["DataId0"]), int(row["DataId1"]))
+            eligibility = None
+            if flags:
+                valid_open = all(row[name] in ("0", "1") for name in CREATION_COLUMNS[:2])
+                if not valid_open or row["ValidSex"] not in ("0", "1", "2"):
+                    raise ValueError(f"Invalid creation flags in {path}:{reader.line_num}")
+                eligibility = tuple(int(row[name]) for name in CREATION_COLUMNS)
+            models = (int(row["DataId0"]), int(row["DataId1"]))
+            starts[profession] = int(row["DefaultSceneClassId"]), point, models, eligibility
     if not starts:
         raise ValueError(f"No professions in {path}")
     return starts
@@ -55,7 +66,7 @@ def profession_scenes(root, profiles):
         profiles: Primary and additional scene definitions in launch order.
 
     Returns:
-        Updated profiles with complete profession and model mappings.
+        Resolved profiles and the permitted new models, or None for legacy tables without flags.
 
     Raises:
         ValueError: Tables disagree or a start is missing or ambiguous.
@@ -68,13 +79,16 @@ def profession_scenes(root, profiles):
         if read_starts(path) != starts:
             raise ValueError(f"Profession starts differ between {tables[0]} and {path}")
     cities = {}
-    for profession, (scene, point, models) in sorted(starts.items()):
+    creation_models = set()
+    for profession, (scene, point, models, flags) in sorted(starts.items()):
         city = cities.setdefault(scene, {"spawn": point, "start_professions": [], "player_data_ids": {}})
         if city["spawn"] != point:
             raise ValueError(f"Multiple profession starts in scene {scene}")
         city["start_professions"].append(profession)
         for sex, model in enumerate(models):
             city["player_data_ids"][f"{profession}:{sex}"] = model
+            if flags and flags[sex] and flags[2] in (sex, 2):
+                creation_models.add((profession, sex))
     result = []
     for profile in profiles:
         if not isinstance(profile, dict) or profile.get("spawn") not in ("cdn", "cdn-surface"):
@@ -87,4 +101,4 @@ def profession_scenes(root, profiles):
         result.append(profile | cities.pop(scene) | {"derive_spawn_height": height})
     if cities:
         raise ValueError(f"Missing CDN scenes: {sorted(cities)}")
-    return result
+    return result, frozenset(creation_models) if any(row[3] for row in starts.values()) else None

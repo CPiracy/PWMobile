@@ -270,6 +270,13 @@ profession IDs, map assignments, coordinates and both model IDs across
 localizations. Each starting map needs one unambiguous start. Changes take
 effect on restart. A saved position takes precedence on return.
 
+When the table supplies `OpenCreate0`, `OpenCreate1` and `ValidSex`, new
+characters require both an open creation flag and a supported model
+(0 or 1 for a single variant, 2 for either). The check happens before
+reserving the name. Saved characters can still select a model that has
+since closed. Legacy tables without all three columns retain the old
+behavior. Providing only some of these columns is an error.
+
 Use `spawn = "cdn-surface"` only for a reviewed map where the table height
 is unreliable. This requires exactly one base surface at the supplied X/Z
 and preserves the normal checks for conditional terrain. City of the Lost

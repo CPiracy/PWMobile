@@ -1707,6 +1707,8 @@ class Scene:
     abyssal_start_scene: int | None = None
     start_professions: tuple[int, ...] = ()
     intro_cutscene: int | None = None
+    safe_point_fallback: tuple[float, float, float] | None = field(default=None, kw_only=True)
+    recovery_point: tuple[float, float, float] | None = field(default=None, kw_only=True)
     ground_profile: str | None = field(init=False, default=None, repr=False)
     legacy_ground_profile: str | None = field(init=False, default=None, repr=False)
 
@@ -2011,6 +2013,10 @@ class Scene:
             object.__setattr__(self, "home_stats", HomeStats.parse(self.home_stats))
         if type(self.home_workshop) is not bool or (self.home_workshop and self.home_stats is None):
             raise ValueError("Home Workshop requires an explicit opt-in and home resource values")
+        if self.safe_point_fallback is not None:
+            if not self.require_ground_contact or not valid_position(self.safe_point_fallback):
+                raise ValueError("Invalid safe_point_fallback or missing ground checks")
+            object.__setattr__(self, "safe_point_fallback", tuple(self.safe_point_fallback))
         if self.home_grid_origin is not None:
             if not valid_position(self.home_grid_origin):
                 raise ValueError("Invalid home grid origin")
@@ -2220,6 +2226,8 @@ def parse_scene(profile, *, directory=Path("."), grids=None):
     """
     if not isinstance(profile, dict):
         raise ValueError("Expected a scene profile object")
+    if "recovery_point" in profile:
+        raise ValueError("Use safe_point_fallback for authored recovery coordinates")
     profile = profile.copy()
     poles = profile.pop("ground_poles", None)
     npcs = profile.pop("npcs", [])

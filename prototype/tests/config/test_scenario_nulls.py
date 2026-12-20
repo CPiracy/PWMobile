@@ -69,7 +69,13 @@ prepare_seconds=5
 def test_optional_scene_nulls(tmp_path, name):
     """Accept nulls only for fields that the game loader accepts as nullable."""
     raw = {"class_id": 11, "spawn": [1, 2, 3], "ground_poles": None}
-    raw.update({f.name: None for f in fields(game.Scene) if f.init and f.default is None and f.name != "ground"})
+    raw.update(
+        {
+            f.name: None
+            for f in fields(game.Scene)
+            if f.init and f.default is None and f.name not in {"ground", "recovery_point"}
+        }
+    )
     source = tmp_path / "scene.json"
     source.write_text(json.dumps(raw))
     options = ["--state", "demo.db", "--game-port", "0", "--game-send-mask-file", "mask.bin"]

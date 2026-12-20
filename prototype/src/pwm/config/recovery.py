@@ -1,0 +1,97 @@
+"""Resolve per-scene recovery points independently of login coordinates."""
+
+from dataclasses import replace
+
+from pwm.config.starter_missions import localized_rows
+from pwm.game.navigation import wire_height
+
+
+def valid_return(scene, start, centimetres):
+    """Check that the client can reach and persist a decoded correction.
+
+    Args:
+        scene: Loaded terrain profile.
+        start: Authoritative position before correction.
+        centimetres: Integer coordinates sent or simulated for the client.
+
+    Returns:
+        Whether the decoded position supports movement and a subsequent login.
+    """
+    point = tuple(wire_height(v / 100) for v in centimetres)
+    return scene.accepts_move(start, point) and scene.accepts_saved_position(point, scene.ground_profile)
+
+
+def inspect_point(scene, source, *, catalog):
+    """Check projection, client precision and reversible steps for one candidate.
+
+    Args:
+        scene: Loaded scene using ground checks.
+        source: Candidate coordinates on that scene.
+        catalog: Allow stale heights on single floors for mounted data.
+
+    Returns:
+        Projection, persistence, wire round trip and possible exit directions.
+
+    Raises:
+        ValueError: The floor cannot be selected unambiguously.
+    """
+    x, _, z = source
+    position = scene.ground.resolve_entry(source, recovery=catalog)
+    steps = []
+    for direction, dx, dz in (("+x", 0.5, 0), ("-x", -0.5, 0), ("+z", 0, 0.5), ("-z", 0, -0.5)):
+        try:
+            target = scene.ground.resolve_entry((x + dx, position[1], z + dz))
+        except ValueError:
+            continue
+        if (
+            scene.accepts_move(position, target)
+            and scene.accepts_move(target, position)
+            and scene.accepts_saved_position(target, scene.ground_profile)
+        ):
+            steps.append(direction)
+    return dict(
+        scene=scene.class_id,
+        source=source,
+        round_trip_steps=steps,
+        position=position,
+        restorable=scene.accepts_saved_position(position, scene.ground_profile),
+        valid_return=valid_return(scene, position, scene.ground_correction(position)),
+    )
+
+
+def resolve_recovery_points(root, scenes):
+    """Prefer usable mounted coordinates to an explicitly configured fallback.
+
+    Args:
+        root: Optional mounted resource root.
+        scenes: Loaded public scenes and private templates in profile order.
+
+    Returns:
+        Scene copies with verified recovery coordinates when available.
+
+    Raises:
+        ValueError: The tables conflict or an authored fallback is unusable.
+    """
+    keys = {scene.class_id for scene in scenes if scene.require_ground_contact}
+    columns = ("Safe_x", "Safe_y", "Safe_z")
+    rows = localized_rows(root, "SceneClass", keys, columns, optional=True) if root and keys else {}
+    result = []
+    for scene in scenes:
+        row = rows.get(scene.class_id) if scene.require_ground_contact else None
+        fallback = scene.safe_point_fallback
+        for catalog, source in ((True, row), (False, fallback)):
+            if source is None:
+                continue
+            try:
+                point = tuple(float(row[key]) for key in columns) if catalog else fallback
+                report = inspect_point(scene, point, catalog=catalog)
+                if not (report["restorable"] and report["valid_return"] and report["round_trip_steps"]):
+                    raise ValueError("No restorable round trip")
+            except ValueError as error:
+                if catalog:
+                    continue
+                raise ValueError(f"Invalid safe_point_fallback for scene {scene.class_id}: {error}") from error
+            scene = replace(scene, recovery_point=report["position"])
+            break
+        result.append(scene)
+    return result

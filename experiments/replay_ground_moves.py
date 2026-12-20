@@ -7,25 +7,10 @@ from collections import Counter
 from pathlib import Path
 
 from pwm.config.documents import ConfigFiles
+from pwm.config.recovery import inspect_point, valid_return
 from pwm.config.scenario import resolve_scenario
 from pwm.config.starter_missions import localized_rows
 from pwm.config.world import game_options, parse_options
-from pwm.game.navigation import wire_height
-
-
-def valid_return(scene, start, centimetres):
-    """Check that the client can reach and persist a decoded correction.
-
-    Args:
-        scene: Loaded terrain profile.
-        start: Authoritative position before correction.
-        centimetres: Integer coordinates sent or simulated for the client.
-
-    Returns:
-        Whether the decoded position supports movement and a subsequent login.
-    """
-    point = tuple(wire_height(v / 100) for v in centimetres)
-    return scene.accepts_move(start, point) and scene.accepts_saved_position(point, scene.ground_profile)
 
 
 def check_safe_point(scene, root):
@@ -50,28 +35,7 @@ def check_safe_point(scene, root):
     source = tuple(float(row[key]) for key in columns)
     if not all(math.isfinite(value) for value in source):
         raise ValueError("Invalid safe coordinates")
-    x, _, z = source
-    position = scene.ground.resolve_entry(source, recovery=True)
-    steps = []
-    for direction, dx, dz in (("+x", 0.5, 0), ("-x", -0.5, 0), ("+z", 0, 0.5), ("-z", 0, -0.5)):
-        try:
-            target = scene.ground.resolve_entry((x + dx, position[1], z + dz))
-        except ValueError:
-            continue
-        if (
-            scene.accepts_move(position, target)
-            and scene.accepts_move(target, position)
-            and scene.accepts_saved_position(target, scene.ground_profile)
-        ):
-            steps.append(direction)
-    return dict(
-        scene=scene.class_id,
-        source=source,
-        round_trip_steps=steps,
-        position=position,
-        restorable=scene.accepts_saved_position(position, scene.ground_profile),
-        valid_return=valid_return(scene, position, scene.ground_correction(position)),
-    )
+    return inspect_point(scene, source, catalog=True)
 
 
 def replay(scene, lines):

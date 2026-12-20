@@ -129,6 +129,7 @@ class SceneProfile(Model):
     scene_activation: list[int] | None = None
     open_dynamic_level: int | NullMarker | None = None
     allow_pole_swim: bool | None = None
+    safe_point_fallback: Point | NullMarker | None = None
     exit_position: Point | NullMarker | None = None
     solo_floor: scenes.SoloFloor | NullMarker | None = None
     abyssal_start: bool | None = None

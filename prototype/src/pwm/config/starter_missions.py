@@ -7,7 +7,7 @@ from dataclasses import replace
 from pwm.game.global_game import SceneNpc
 
 
-def localized_rows(root, table, keys, columns):
+def localized_rows(root, table, keys, columns, *, optional=False):
     """Select gameplay fields and require agreement between available languages.
 
     Args:
@@ -15,6 +15,7 @@ def localized_rows(root, table, keys, columns):
         table: JD table name without its suffix.
         keys: Row IDs referenced by the previous table, or None for all rows.
         columns: Required numeric columns, excluding the row ID.
+        optional: Permit absent rows or an entirely missing field group.
 
     Returns:
         Selected numeric strings indexed by ID.
@@ -28,18 +29,26 @@ def localized_rows(root, table, keys, columns):
         with path.open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.DictReader(stream, delimiter="\t")
             headers = reader.fieldnames or []
+            if optional and not any(name in headers for name in columns):
+                if result:
+                    raise ValueError(f"Inconsistent {table} columns in {path}")
+                result = {}
+                continue
             if any(headers.count(name) != 1 for name in ("Id", *columns)):
                 raise ValueError(f"Missing or duplicate {table} columns in {path}")
             for row in reader:
                 key = row.get("Id")
                 if not key or not key.isdecimal() or (keys is not None and int(key) not in keys):
                     continue
-                if int(key) in rows or not all(row.get(column) for column in columns):
+                values = {column: row.get(column) for column in columns}
+                if int(key) in rows or (not all(values.values()) and (not optional or any(values.values()))):
                     raise ValueError(f"Invalid {table} row {key} in {path}")
-                rows[int(key)] = {column: row[column] for column in columns}
-        if (keys is not None and rows.keys() != keys) or (result is not None and rows != result):
+                rows[int(key)] = values
+        if (not optional and keys is not None and rows.keys() != keys) or (result is not None and rows != result):
             raise ValueError(f"Missing or inconsistent {table} records in {path}")
         result = rows
+    if optional:
+        return {key: row for key, row in (result or {}).items() if all(row.values())}
     if not result:
         raise ValueError(f"Missing {table} starter data")
     return result

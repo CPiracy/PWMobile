@@ -72,6 +72,24 @@ height of the intended surface at the selected X and Z. On a single surface
 the height hint must be within one grid step. A rounded map label can fall
 outside this range.
 
+## Set a fallback for a map without a usable recovery point
+
+For scenes with `require_ground_contact = true`, the world loader reads
+`Safe_x`, `Safe_y` and `Safe_z` from the localized SceneClass tables under
+`profession_cdn_root`. The loader checks the floor, saved position, client
+rounding and at least one reversible half-unit step along X or Z. A single
+unconditional floor can correct a stale catalog height. Overlapping floors
+require an exact height. Conflicting translations stop the load.
+
+Set `safe_point_fallback = [12.5, 23.0, 7.5]` inside the affected scene or
+private template only if its mounted point is missing or unusable. Replace
+the example with coordinates verified on that map. The fallback uses the
+normal entry height tolerance. The loader prefers usable mounted data.
+Changing this setting leaves character creation and saved positions intact.
+A minimal launch permits a missing recovery point. The acceptance check
+reports each grounded scene that still lacks one. This check covers the
+destination only. It does not confirm that the client button works.
+
 ## Select the character name dictionary
 
 Set `random_names` under `[scenario.inputs]` to the mounted path of one

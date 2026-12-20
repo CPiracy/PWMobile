@@ -60,7 +60,7 @@ def test_all_legacy_flags_have_one_mapping():
     expected = {action.dest for action in parser._actions} - {"help"}
     assert len(expected) == 92
     assert set(mapped) | launch == expected
-    scene_fields = {field.name for field in fields(Scene) if field.init} - {"ground"}
+    scene_fields = {field.name for field in fields(Scene) if field.init} - {"ground", "recovery_point"}
     assert set(SceneProfile.model_fields) == scene_fields | {"ground_poles", "derive_spawn_height"}
 
 

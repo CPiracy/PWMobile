@@ -92,6 +92,79 @@ def test_invalid_profession_world(world, change):
         game_options(world)
 
 
+@pytest.mark.parametrize("catalog", ["valid", "missing", "no_fields", "empty", "outside"])
+def test_recovery_source_per_scene(world, catalog):
+    """Prefer a usable localized point and never change the normal spawn."""
+    world.game_scene["require_ground_contact"] = True
+    world.game_extra_scene[0]["require_ground_contact"] = True
+    original, _ = game_options(world)
+    world.game_scene["safe_point_fallback"] = [0.25, 2.5, 0.25]
+    for path in world.game_profession_cdn_root.rglob("ProfessionConfig_Com_JD.txt"):
+        if catalog == "missing":
+            continue
+        body = "Id\tSafe_x\tSafe_y\tSafe_z\n17\t0.75\t9\t0.25\n"
+        if catalog == "no_fields":
+            body = "Id\tType\n17\t1\n"
+        elif catalog == "empty":
+            body = "Id\tSafe_x\tSafe_y\tSafe_z\n17\t\t\t\n"
+        elif catalog == "outside":
+            body = body.replace("0.75", "10")
+        path.with_name("SceneClass_JD.txt").write_text(body)
+    scene, options = game_options(world)
+    assert scene.spawn == original.spawn
+    assert scene.ground_profile == original.ground_profile
+    assert scene.recovery_point == (0.75 if catalog == "valid" else 0.25, 2.5, 0.25)
+    assert options["extra_scenes"][0].recovery_point is None
+    from pwm.config.acceptance import acceptance_gaps
+
+    errors = [gap for gap in acceptance_gaps(scene, options) if "safe_point_fallback" in gap]
+    assert len(errors) == 1 and "Scene 18:" in errors[0]
+
+
+@pytest.mark.parametrize("fault", ["locale", "partial", "duplicate", "fallback"])
+def test_invalid_recovery_data(world, fault):
+    """Reject conflicting sources and unusable fallback coordinates."""
+    world.game_scene["require_ground_contact"] = True
+    world.game_scene["safe_point_fallback"] = [0.25, 2.5, 0.25]
+    for index, path in enumerate(world.game_profession_cdn_root.rglob("ProfessionConfig_Com_JD.txt")):
+        body = "Id\tSafe_x\tSafe_y\tSafe_z\n17\t0.75\t9\t0.25\n"
+        if fault == "locale" and index:
+            body = body.replace("0.75", "0.25")
+        elif fault == "partial":
+            body = body.replace("Safe_y", "Other")
+        elif fault == "duplicate":
+            body += "17\t0.75\t9\t0.25\n"
+        elif fault == "fallback":
+            world.game_scene["safe_point_fallback"] = [50, 2.5, 0.25]
+            continue
+        path.with_name("SceneClass_JD.txt").write_text(body)
+    with pytest.raises(ValueError, match="SceneClass|safe_point_fallback"):
+        game_options(world)
+
+
+def test_inline_recovery_for_home(world, tmp_path):
+    """Load a private map fallback from TOML without inheriting another scene's point."""
+    path = tmp_path / "world.toml"
+    path.write_text(
+        path.read_text()
+        + """
+[scenario.profiles.home_scene]
+class_id = 19
+spawn = [0.25, 2.5, 0.25]
+ground_poles = "map.poles"
+require_ground_contact = true
+safe_point_fallback = [0.75, 2.5, 0.25]
+"""
+    )
+    scenario = resolve_scenario(ConfigFiles.load([path]))
+    _, args = parse_options(
+        [], database=":memory:", api_port=0, game_port=0, allow_registration=False, require_game=True, scenario=scenario
+    )
+    scene, options = game_options(args)
+    assert scene.recovery_point is None
+    assert options["home_scene"].recovery_point == (0.75, 2.5, 0.25)
+
+
 def setup_starter_tables(world, tmp_path):
     """Start independent missions and share one guide per city without copying text."""
     import json

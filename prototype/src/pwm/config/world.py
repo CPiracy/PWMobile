@@ -515,8 +515,15 @@ def game_options(args):
         from pwm.config.profession_starts import profession_scenes
 
         profiles, creation_models = profession_scenes(args.game_profession_cdn_root, profiles)
+    from pwm.config.recovery import resolve_recovery_points
+
     grids = {}
+    if args.game_home_scene is not None:
+        profiles = [*profiles, args.game_home_scene]
     scenes = [scenario_scene(profile, grids=grids) for profile in profiles]
+    scenes = resolve_recovery_points(args.game_profession_cdn_root, scenes)
+    if args.game_home_scene is not None:
+        home_scene = scenes.pop()
     if args.game_starter_rewards is not None:
         from pwm.config.starter_missions import starter_missions
 
@@ -639,7 +646,7 @@ def game_options(args):
         **({"league_ranking_ui": True} if args.game_league_rankings else {}),
         **(
             {
-                "home_scene": scenario_scene(args.game_home_scene, grids=grids),
+                "home_scene": home_scene,
                 "home_min_level": args.game_home_min_level,
             }
             if args.game_home_scene is not None

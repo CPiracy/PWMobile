@@ -97,6 +97,9 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
     bag = parse_bag(options.get("bag"))
     home = options.get("home_scene")
     validate_home(home, options.get("home_min_level"), registered, bag)
+    for profile in (*scenes, home):
+        if getattr(profile, "require_ground_contact", False) and profile.recovery_point is None:
+            gaps.append(f"Scene {profile.class_id}: missing usable SceneClass Safe or safe_point_fallback")
     if scene_root is not None:
         report_scene_coverage(scene_root, registered, home)
     missions = parse_missions(options.get("quest") or None)

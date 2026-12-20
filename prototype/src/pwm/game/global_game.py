@@ -5105,6 +5105,13 @@ class GameHandler(BaseRequestHandler):
             The winning scene entry and pending result for an automatic claim, or None.
         """
         player = self.scene_player
+        if self.scene.copy_progress and self.server.group_admission and self.scene.class_id in self.server.visit_maps:
+            with self.server.world.transaction() as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                room = self.server.assigned_copy(database, role)
+            if room is None or (room.class_id, room.instance) != (self.scene.class_id, self.scene.instance):
+                self.copy_result_sent = True
+                return None
         expired = self.group_copy_timeout_due(self.server.world.clock()) if self.scene.copy_progress else False
         targets = self.server.shared_target_snapshot(self.scene, settle=expired)
         for npc, wire_id, current in targets:

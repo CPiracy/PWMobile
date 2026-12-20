@@ -78,6 +78,41 @@ class TcpInstanceSignalTest(unittest.TestCase):
         """Keep a renewed member out of the old visit until a new admission."""
         self.check_two_live_parties(named=True, renew=True)
 
+    def test_renewed_main_floor_member_does_not_receive_victory(self):
+        """Keep the old group result private after a membership change."""
+        self.check_main_floor_result(won=True)
+
+    def test_renewed_main_floor_member_does_not_receive_timeout(self):
+        """Keep the old group timeout private after a membership change."""
+        self.check_main_floor_result(won=False)
+
+    def check_main_floor_result(self, *, won):
+        """Check membership when publishing a shared result on the admission map.
+
+        Args:
+            won: Whether the remaining team defeats the target or reaches the deadline.
+        """
+        with self.two_live_parties(named=True) as (web, game, clients, _, origins):
+            with web.transaction(write=True) as database:
+                membership = local_party.party_for(database, 3)
+                local_party.leave(database, 3, membership["id"], membership["membership_id"])
+                local_party.join(database, 3, membership["id"])
+            self.assertIsNone(game.group_copy_result("user2", 3))
+            if won:
+                clients[1].send(12890, integer(1, 9212) + integer(2, 9210))
+            else:
+                web.clock = lambda: game.scenes[DESTINATION].copy_deadline
+            for role in (1, 2):
+                outcome = self.wait_fields(clients[role], 11977)
+                self.assertEqual((outcome[1], outcome[2]), (int(won), DESTINATION))
+            departed, _ = game.team_peers()[3]
+            departed.sync_scene_players()
+            self.assertTrue({10528, 10672, 11038, 11977}.isdisjoint(dict(self.replies(clients[3]))))
+            clients[3].send(10449)
+            self.assign(clients[3], game.scenes[SOURCE])
+            restored = game.role("user2", 3)
+            self.assertEqual(tuple(restored[key] for key in "xyz"), origins[3])
+
     @contextmanager
     def two_live_parties(self, *, named, renew=False, deadline=None):
         """Hold six live participants on one map while each group finishes separately.

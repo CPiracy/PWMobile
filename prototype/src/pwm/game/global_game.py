@@ -3028,12 +3028,31 @@ class GameHandler(BaseRequestHandler):
                         )
 
         if recipient is not None:
+            player, result = recipient
             with self.account.lock:
-                if self.scene_player is recipient and self.account.game_socket is self.request:
-                    try:
-                        self.server.claim_group_copy_reward(self.account, recipient.role["id"])
-                    except storage_errors.Error:
-                        record("group_copy_reward_deferred", role_id=recipient.role["id"])
+                if self.scene_player is not player or self.account.game_socket is not self.request:
+                    return
+                role_id = player.role["id"]
+                try:
+                    _, _, delivery = self.server.store_group_copy_reward(self.account, role_id)
+                except storage_errors.Error:
+                    record("group_copy_reward_deferred", role_id=role_id)
+                    delivery = None
+                self.reply(COPY_SCENE_RESULT, result, expected_player=player)
+                if delivery is not None:
+                    self.publish_copy_delivery(*delivery)
+
+    def publish_copy_delivery(self, grant, slots):
+        """Notify the selected character after committing a group reward.
+
+        Args:
+            grant: Completed delivery including any overflow letters.
+            slots: Changes to the recipient's bag.
+        """
+        if grant.letters:
+            self.sync_deliveries(grant.letters, grant.now)
+        else:
+            self.publish_bag_slots(slots)
 
     def clear_visible_practice_pet(self):
         """Remove the observed pet while holding the receiver's send lock."""
@@ -5086,7 +5105,7 @@ class GameHandler(BaseRequestHandler):
             occupied_ids: Live player IDs in this room, including the receiver.
 
         Returns:
-            The winning scene entry due an automatic claim, or None.
+            The winning scene entry and pending result for an automatic claim, or None.
         """
         player = self.scene_player
         expired = self.group_copy_timeout_due(self.server.world.clock()) if self.scene.copy_progress else False
@@ -5129,15 +5148,15 @@ class GameHandler(BaseRequestHandler):
             won: Whether the group cleared all targets in time.
 
         Returns:
-            The scene player eligible for an automatic reward, or None.
+            The player and result to send after the automatic claim, or None.
         """
         remaining_ms = room.copy_deadline * 1000 - int(self.server.world.clock() * 1000)
         remaining_ms = min(global_party.INT32_MAX, max(0, remaining_ms)) if won else 0
         result = command_type(COPY_SCENE_RESULT)(f1=int(won), f2=room.class_id, f11=remaining_ms)
-        self.write_reply(COPY_SCENE_RESULT, result, expected_player=self.scene_player)
         self.copy_result_sent = True
         if won and room.copy_reward and room.copy_reward.get("grant_on_clear"):
-            return self.scene_player
+            return self.scene_player, result
+        self.write_reply(COPY_SCENE_RESULT, result, expected_player=self.scene_player)
         return None
 
     def group_copy_timeout_due(self, now):
@@ -15650,6 +15669,25 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: The result or reward transaction could not be saved.
         """
+        status, response, delivery = self.store_group_copy_reward(account, role_id)
+        if delivery is not None and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.publish_copy_delivery(*delivery)
+        return status, response
+
+    def store_group_copy_reward(self, account, role_id):
+        """Commit a receipt before publishing the win or any inventory changes.
+
+        Args:
+            account: Owner holding the account lock.
+            role_id: Participating character.
+
+        Returns:
+            Status, response and the committed delivery, if any.
+
+        Raises:
+            storage_errors.Error: The transaction failed and was rolled back.
+        """
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account.id, role_id)
             scene = self.assigned_copy(database, role)
@@ -15659,32 +15697,27 @@ class GlobalGameServer(ThreadingTCPServer):
                 or role["scene_instance"] != scene.instance
                 or (reward["role_ids"] != "participants" and role_id not in reward["role_ids"])
             ):
-                return 404, {"error": "group_copy_reward_unavailable"}
+                return 404, {"error": "group_copy_reward_unavailable"}, None
 
             if self._group_copy_progress(database, scene)["status"] != "cleared":
-                return 409, {"error": "group_copy_reward_not_ready"}
+                return 409, {"error": "group_copy_reward_not_ready"}, None
 
             if copy_rewards.claimed(database, scene, role_id):
-                return 409, {"error": "group_copy_reward_claimed"}
+                return 409, {"error": "group_copy_reward_claimed"}, None
 
             grant = ItemDelivery.for_world(self.world, "reward", "Group Copy")
             slots = grant(database, role_id, self.bag, reward["item_id"], reward["quantity"])
             if slots is None:
-                return 409, {"error": "group_copy_reward_bag_full"}
+                return 409, {"error": "group_copy_reward_bag_full"}, None
             receipt_id = copy_rewards.record(database, scene, role_id, reward)
-        if (handler := self.active_handler(account, role_id)) is not None:
-            with suppress(OSError):
-                if grant.letters:
-                    handler.sync_deliveries(grant.letters, grant.now)
-                else:
-                    handler.publish_bag_slots(slots)
-        return 201, {
+        response = {
             "receipt_id": receipt_id,
             "scene_class": scene.class_id,
             "instance": scene.instance,
             "item_id": reward["item_id"],
             "quantity": reward["quantity"],
         }
+        return 201, response, (grant, slots)
 
     def server_close(self):
         """Close active game sessions before releasing the listening socket."""

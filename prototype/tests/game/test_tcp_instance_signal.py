@@ -12,11 +12,11 @@ import test_phoenix_deadline
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
-from pwm.db import visits
+from pwm.db import copy_rewards, visits
 from pwm.db.errors import IntegrityError
 from pwm.db.ground_items import Drop
 from pwm.game import local_party
-from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_game import GameHandler, GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile
 from pwm.game.global_phoenix import (
     ANSWER,
@@ -160,6 +160,19 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 return
             self.assertTrue(game.transfer_role("user3", 4, room.class_id))
             self.assign(clients[4], replace(room, instance=38))
+            receipts_at_result = {}
+            original = GameHandler.write_reply
+
+            def observe_result(handler, message, body, **kwargs):
+                """Read committed receipts at the point the result reaches the socket."""
+                if message == 11977 and not named:
+                    role_id = handler.role_id
+                    with web.transaction() as db:
+                        root = game.assigned_copy(db, handler.scene_player.role)
+                        receipts_at_result[role_id] = copy_rewards.claimed(db, root, role_id)
+                return original(handler, message, body, **kwargs)
+
+            stack.enter_context(patch.object(GameHandler, "write_reply", observe_result))
             for leader in (1, 4):
                 self.assertEqual(game.group_copy_result(f"user{leader - 1}", leader)["status"], "active")
                 clients[leader].send(12890, integer(1, 9212) + integer(2, 9210))
@@ -175,6 +188,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 if leader == 1:
                     for role in (4, 5, 6):
                         self.assertNotIn(11977, dict(self.replies(clients[role])))
+            if not named:
+                self.assertEqual(receipts_at_result, dict.fromkeys(clients, True))
             for role, client in clients.items():
                 client.send(10449)
                 self.assign(client, source)

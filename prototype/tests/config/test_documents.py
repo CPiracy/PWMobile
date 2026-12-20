@@ -295,6 +295,7 @@ def test_documented_configuration(tmp_path):
     fresh = ConfigFiles.create(tmp_path / "generated.toml", settings)
     assert fresh.model == settings
     assert fresh.model.server.api_port == 8060
+    assert fresh.model.server.world_status == "smooth"
     assert fresh.model.economy.shop[1].quantity == 3
     craft, formulas = complete_craft(
         fresh.model.craft,

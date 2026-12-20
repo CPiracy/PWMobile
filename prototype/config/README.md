@@ -48,6 +48,7 @@ api_port = 8060
 game_port = 3345
 cdn_root = "resources"
 cdn_port = 8080
+world_status = "smooth"
 allow_registration = false
 ```
 
@@ -437,12 +438,7 @@ See [coin exchange observations](../../research/inventory.md#обмен-моне
 ### World list status
 
 When one process serves both the game and CDN, set the label in the
-existing server section and restart the process.
-
-```toml
-[server]
-world_status = "smooth"
-```
+existing server section with `world_status` and restart the process.
 
 Choose `unlabeled` (0), `smooth` (1), `full` (2) or `offline` (3). Omit
 the setting to keep the value in the local list. The standalone file

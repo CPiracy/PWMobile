@@ -85,6 +85,7 @@ def test_party_victory_and_expiry(tmp_path):
             clock.until(deadline + 0.5)
         else:
             check_active()
+            assert game.group_copy_result("user3", 4)["status"] == "active"
             clock.until(deadline)
         for role in (4, 5):
             result = case.wait_fields(clients[role], 11977)

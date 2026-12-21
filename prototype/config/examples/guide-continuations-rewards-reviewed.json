@@ -10,5 +10,31 @@
   "713": {
     "experience": 34,
     "silver": 54
+  },
+  "5602": {
+    "experience": 64,
+    "silver": 103
+  },
+  "5603": {
+    "experience": 43,
+    "silver": 69
+  },
+  "5604": {
+    "experience": 93,
+    "silver": 134,
+    "items": [
+      {
+        "item_id": 20136,
+        "quantity": 1
+      }
+    ]
+  },
+  "5605": {
+    "experience": 93,
+    "silver": 134
+  },
+  "5606": {
+    "experience": 141,
+    "silver": 183
   }
 }

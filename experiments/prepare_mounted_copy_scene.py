@@ -12,6 +12,7 @@ from pwm.config.base import Model
 from pwm.config.mission_catalog import localized_rows
 from pwm.config.profile_fields import Distance, Id
 from pwm.game.global_game import parse_scene
+from pwm.game.navigation import PoleGrid
 
 
 class ActorOffset(Model):
@@ -28,7 +29,9 @@ class Layout(Model):
     class_id: Id
     source_scene: Id
     move_speed: Distance
-    actors: Annotated[list[ActorOffset], Field(min_length=1)]
+    actors: list[ActorOffset]
+    environment_id: int | None = None
+    spawn_height_fallback: Annotated[int | float, Field(ge=-1e7, le=1e7)] | None = None
 
 
 def copy_scene_profile(root, layout):
@@ -54,18 +57,34 @@ def copy_scene_profile(root, layout):
     poles = (directory / Path(row["ScenePolesInfo"]).name).resolve(strict=True)
     if not poles.is_relative_to(directory) or poles.suffix.casefold() != ".poles" or not poles.is_file():
         raise ValueError(f"Invalid mounted terrain for scene {layout.class_id}")
+    arrival = [float(row[f"Entry_{axis}"]) for axis in "xyz"]
+    ground = PoleGrid(poles.read_bytes())
+    try:
+        ground.resolve_entry(arrival)
+    except ValueError:
+        heights = set(ground.surfaces_at(arrival[0], arrival[2]))
+        if layout.spawn_height_fallback is None or heights != {layout.spawn_height_fallback}:
+            raise
+        arrival[1] = layout.spawn_height_fallback
+        ground.resolve_entry(arrival)
     profile = dict(
         class_id=layout.class_id,
         exit_to=layout.source_scene,
-        spawn=[float(row[f"Entry_{axis}"]) for axis in "xyz"],
+        spawn=arrival,
         ground_poles=str(poles),
         derive_spawn_height=True,
         require_ground_contact=True,
         move_speed=layout.move_speed,
     )
-    grids = {}
+    if layout.environment_id is not None:
+        profile["environment_id"] = layout.environment_id
+    grids = {poles: ground}
     scene = parse_scene(profile, grids=grids)
-    actors = localized_rows(root, "NpcAttr", {actor.data_id for actor in layout.actors}, ("Level", "ForceId"))
+    actors = (
+        localized_rows(root, "NpcAttr", {actor.data_id for actor in layout.actors}, ("Level", "ForceId"))
+        if layout.actors
+        else {}
+    )
     ids, positions = set(), set()
     npcs = []
     x, y, z = scene.spawn

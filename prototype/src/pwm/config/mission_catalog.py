@@ -202,13 +202,14 @@ def read_mission_contacts(root, keys):
     return localized_rows(root, "MisDictionary", keys, (*fields, "AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
 
 
-def unconditional_predecessors(catalog, keys, label):
+def unconditional_predecessors(catalog, keys, label, *, server_backed=()):
     """Select direct, unconditional server predecessors for each chosen quest.
 
     Args:
         catalog: Validated mission links indexed by quest ID.
         keys: Selected quest IDs.
         label: Description of selected quests for diagnostics.
+        server_backed: Explicitly modeled client milestones that have server state.
 
     Returns:
         Predecessor IDs in catalog order, grouped by each selected quest.
@@ -221,7 +222,7 @@ def unconditional_predecessors(catalog, keys, label):
         for branch, key in links.items():
             if key not in incoming:
                 continue
-            if client or branch != "NextMisID0" or len(links) != 1:
+            if (client and previous not in server_backed) or branch != "NextMisID0" or len(links) != 1:
                 raise ValueError(f"Ambiguous predecessor {previous} for {label} {key}")
             incoming[key].append(previous)
     return incoming

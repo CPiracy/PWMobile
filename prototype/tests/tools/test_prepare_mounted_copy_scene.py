@@ -91,3 +91,23 @@ def test_prepare_copy_cli_preserves_its_authored_layout(copy_tables):
         main([*arguments, str(layout)])
     assert failure.value.code == 2
     assert layout.read_text() == original
+
+
+@pytest.mark.parametrize("fallback", [None, 2.0, 2.5])
+def test_prepare_story_copy_requires_an_explicit_unique_floor_fallback(copy_tables, fallback):
+    """Use a checked authored floor only when the mounted arrival height is unusable."""
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    for path in copy_tables.rglob("SceneClass_JD.txt"):
+        path.write_text(path.read_text().replace("0.25\t2.4\t0.25", "0.25\t4.0\t0.25"))
+    layout = {"class_id": 19, "source_scene": 17, "move_speed": 3.6, "actors": [], "environment_id": -1}
+    if fallback is not None:
+        layout["spawn_height_fallback"] = fallback
+    if fallback != 2.5:
+        with pytest.raises(ValueError):
+            copy_scene_profile(copy_tables, layout)
+        return
+    profile = copy_scene_profile(copy_tables, layout)
+    scene = parse_scene(profile)
+    assert scene.spawn == (0.25, 2.5, 0.25)
+    assert scene.environment_id == -1 and not scene.npcs

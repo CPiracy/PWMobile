@@ -225,6 +225,150 @@
       "requires_defeated": [
         2100200
       ]
+    },
+    {
+      "scene_class": 185,
+      "server_id": 2100210,
+      "hp": 40,
+      "requires_mission": 137
+    },
+    {
+      "scene_class": 185,
+      "server_id": 2100211,
+      "hp": 40,
+      "requires_mission": 137,
+      "requires_defeated": [
+        2100210
+      ]
+    },
+    {
+      "scene_class": 185,
+      "server_id": 2100212,
+      "hp": 120,
+      "requires_mission": 137,
+      "requires_defeated": [
+        2100210
+      ]
+    },
+    {
+      "scene_class": 185,
+      "server_id": 2100220,
+      "hp": 40,
+      "requires_mission": 1982
+    },
+    {
+      "scene_class": 185,
+      "server_id": 2100221,
+      "hp": 40,
+      "requires_mission": 1982,
+      "requires_defeated": [
+        2100220
+      ]
+    },
+    {
+      "scene_class": 185,
+      "server_id": 2100222,
+      "hp": 120,
+      "requires_mission": 1982,
+      "requires_defeated": [
+        2100220
+      ]
+    },
+    {
+      "scene_class": 458,
+      "server_id": 2100230,
+      "hp": 40,
+      "requires_mission": 705
+    },
+    {
+      "scene_class": 458,
+      "server_id": 2100231,
+      "hp": 40,
+      "requires_mission": 705,
+      "requires_defeated": [
+        2100230
+      ]
+    },
+    {
+      "scene_class": 458,
+      "server_id": 2100232,
+      "hp": 120,
+      "requires_mission": 705,
+      "requires_defeated": [
+        2100230
+      ]
+    },
+    {
+      "scene_class": 394,
+      "server_id": 2100240,
+      "hp": 40,
+      "requires_mission": 183
+    },
+    {
+      "scene_class": 394,
+      "server_id": 2100241,
+      "hp": 40,
+      "requires_mission": 183,
+      "requires_defeated": [
+        2100240
+      ]
+    },
+    {
+      "scene_class": 394,
+      "server_id": 2100242,
+      "hp": 120,
+      "requires_mission": 183,
+      "requires_defeated": [
+        2100240
+      ]
+    },
+    {
+      "scene_class": 394,
+      "server_id": 2100250,
+      "hp": 40,
+      "requires_mission": 1986
+    },
+    {
+      "scene_class": 394,
+      "server_id": 2100251,
+      "hp": 40,
+      "requires_mission": 1986,
+      "requires_defeated": [
+        2100250
+      ]
+    },
+    {
+      "scene_class": 394,
+      "server_id": 2100252,
+      "hp": 120,
+      "requires_mission": 1986,
+      "requires_defeated": [
+        2100250
+      ]
+    },
+    {
+      "scene_class": 184,
+      "server_id": 2100260,
+      "hp": 40,
+      "requires_mission": 282
+    },
+    {
+      "scene_class": 184,
+      "server_id": 2100261,
+      "hp": 40,
+      "requires_mission": 282,
+      "requires_defeated": [
+        2100260
+      ]
+    },
+    {
+      "scene_class": 184,
+      "server_id": 2100262,
+      "hp": 120,
+      "requires_mission": 282,
+      "requires_defeated": [
+        2100260
+      ]
     }
   ]
 }

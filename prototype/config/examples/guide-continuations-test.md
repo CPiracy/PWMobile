@@ -1,13 +1,13 @@
 # Four-city authored continuations test
 
-This profile extends the four-city laboratory profile by ten quests. Use
+This profile extends the four-city laboratory profile by eighteen quests. Use
 it with the same mounted maps, starting stats, inventory and other profiles
 as the guide delivery tests. It replaces `guide-deliveries-test.toml`.
 
 ## Prepare a disposable profile
 
-Copy `guide-continuations-test.toml` and the five
-`guide-continuations-*.json` files to a private working directory. Supply the
+Copy `guide-continuations-test.toml` and the rule, combat, reward and seven
+copy-layout JSON files described below to a private working directory. Supply the
 existing local `starter-rewards-synthetic.json` file in that directory. The
 following command creates the one reward file consumed by the ordinary
 loader. It keeps the original files unchanged and rejects duplicate bonus
@@ -34,39 +34,43 @@ Path("starter-rewards-with-continuations.json").write_text(
 PY
 ```
 
-Generate the practice copy from the mounted source and the authored actor
-layout. Run from `prototype`, with an absolute path for the private working
+Generate the seven copy scenes from their mounted sources and authored actor
+layouts. Run from `prototype`, with absolute paths for the private working
 directory and the mounted root:
 
 ```sh
-uv run --locked python ../experiments/prepare_mounted_copy_scene.py \
-  --cdn-root "$cdn" --layout "$work/guide-continuations-practice-layout.json" \
-  --output "$work/practice-copy.json"
+for name in practice beast-practice winged-practice soul-practice wine flute ride; do
+  uv run --locked python ../experiments/prepare_mounted_copy_scene.py \
+    --cdn-root "$cdn" --layout "$work/guide-continuations-$name-layout.json" \
+    --output "$work/copy-$name.json"
+done
 ```
 
-Add the generated scene to a private copy of the class and map settings.
+Add the generated scenes to a private copy of the class and map settings.
 The following command assumes `maps.toml` already uses absolute input paths.
 Its authored scene list can include the generated profile inline:
 
 ```sh
-uv run --locked python - "$maps" "$work/practice-copy.json" "$work/maps-with-practice.toml" <<'PY'
+uv run --locked python - "$maps" "$work" <<'PY'
 import json
 import sys
 from pathlib import Path
 import tomlkit
 
-maps, copy, output = map(Path, sys.argv[1:])
+maps, work = map(Path, sys.argv[1:])
 settings = tomlkit.parse(maps.read_text(encoding="utf-8"))
-settings["scenario"]["profiles"]["extra_scene"].append(
-    tomlkit.item(json.loads(copy.read_text(encoding="utf-8")))
-)
-output.write_text(tomlkit.dumps(settings), encoding="utf-8")
+for copy in sorted(work.glob("copy-*.json")):
+    settings["scenario"]["profiles"]["extra_scene"].append(
+        tomlkit.item(json.loads(copy.read_text(encoding="utf-8")))
+    )
+(work / "maps-with-copies.toml").write_text(tomlkit.dumps(settings), encoding="utf-8")
 PY
 ```
 
 Launch or check the profile using the normal configuration stack. Select the
-private maps-with-practice file, mask and this continuation TOML. `--check-acceptance-profile` still
-requires the complete catalog and therefore reports missing quests.
+private maps-with-copies file, mask and this continuation TOML. The
+`--check-acceptance-profile` command still requires the complete catalog and
+therefore reports missing quests.
 
 ## Rule sources
 
@@ -82,13 +86,37 @@ requires the complete catalog and therefore reports missing quests.
   development settings. The damage is 20 per hit, HP is 80, cooldown is one
   second, and attack radii range from 2 to 12 units.
 - Quest 945 uses the [observed Found Wanting rule](../../../research/quest-runtime.md#found-wanting-945-в-исходном-global): completion on acceptance, separate NPC hand-in, 0 XP and 100 silver. The observation covered a fresh Blademaster; applying the rule to the other three professions sharing 945 is a development extrapolation.
-- The 943, 944, 5602, 5603 and 5604 ground interactions are authored
-  development activities. Their configured script or event references identify
-  the corresponding catalog rows. Additional cultivation, story, and mount
+- The 943 and 944 ground interactions are authored development activities.
+  Their event references identify the corresponding catalog rows. Cultivation
   effects remain open for gameplay implementation and client acceptance.
 - Quest 713 uses the [reviewed practice admission and return](../../../research/quest-runtime.md#квестовый-вход-в-etherblade-185) for profession 4 and its observed 34 XP and 54 silver bonus. The [observed two-wave battle](../../../research/quest-runtime.md#зачёт-dedicated-practice-713-в-исходном-global) used six small puppets with 10 HP and a stronger puppet with 300 HP. The test layout positions those seven targets around the mounted arrival, gates the second wave on defeat of the first opponent, and uses the ordinary configured attacks. The precise training script and client tutorial prompts remain open.
 
-The `reviewed` and `test` reward files distinguish the observed bonus from
-the balance assumptions. Keep the two files separate when changing rewards.
-This test sets the spawn offsets and actor instance IDs. The loader derives
-their positions from the mounted data at startup.
+- The 137, 1982, 705, 183, 1986 and 282 copy routes use mounted conditional
+  mission links and scene classes. For 705 the copy scene is 458 even though
+  its mounted mission target is 185. The three-target battle (two puppets
+  with 40 HP and one with 120 HP), runner positions and 34 XP plus 54 silver
+  are authored test balance, with ordinary configured attacks.
+- Quests 5602, 5603 and 5604 restore the previously checked
+  [Tellus sequence](../../../research/quest-runtime.md#сквозной-цикл-labtellus):
+  story 293, cutscene 570 and story 294 in copy 605, a five-second timer,
+  then trigger 611 in copy 606 with a temporary mount. The recorded rewards
+  are 64/103, 43/69 and 93/134 XP/silver with bound Amber 20136 for the last
+  quest. The original timer and rewards are retained for the four Earthguard
+  professions. The transient mount pose uses the local entry position.
+- The 5605 client-accepted Display milestone and its 93 XP/134 silver reward
+  follow the [reviewed action](../../../research/quest-runtime.md#aura-of-artifact-после-earthguard-chief).
+  The client handles its three-second Display animation. The server checks
+  the explicit interaction and location before completion. Quest 5606 uses
+  an authored timed Copy600 pickup and delivery sequence (1200 seconds),
+  and the mounted 141 XP/183 silver bonus. Original completion remains open.
+- The copy layouts for 184, 394, 600, 605 and 606 use explicit unique-floor
+  fallbacks because their mounted entry height is outside the navigation
+  tolerance. The 184 entry is particularly inconsistent (mounted Y=139,
+  selected floor Y=329.18). The floor choices and actor offsets are local
+  navigation settings.
+
+The `reviewed` and `test` reward files distinguish checked bonus values and
+mounted catalog values from the balance assumptions. Keep the two files
+separate when changing rewards.
+This test sets the spawn offsets and actor instance IDs. The preparation tool
+derives their positions from the mounted data.

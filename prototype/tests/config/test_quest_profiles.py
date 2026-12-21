@@ -166,3 +166,46 @@ def test_invalid_profession_in_mission_route(value, section):
         Profiles(quest=profile | {"npc": {"json_null": True}})
     with pytest.raises(ValueError):
         parse_mission(profile, 109)
+
+
+def test_quest_admission_accepts_an_explicit_profession_group():
+    """Use the same grouped admission at the client invitation and copy entrance."""
+    profile = quest_route(1)
+    for admission in (profile["client_accept"], profile["action"]["copy_scene"]):
+        del admission["profession"]
+        admission["professions"] = [0, 2, 14]
+    typed = Profiles(quest=profile | {"npc": {"json_null": True}})
+    assert typed.quest.client_accept.professions == [0, 2, 14]
+    assert typed.quest.action.copy_scene.professions == [0, 2, 14]
+    mission = parse_mission(profile, 109)
+    for job in range(15):
+        role = {"profession": job, "level": 1}
+        allowed = job in (0, 2, 14)
+        assert mission.client_accept.admits(role) is allowed
+        assert mission.copy_scene.admits(None, role) is allowed
+
+
+@pytest.mark.parametrize("section", ["client_accept", "copy_scene"])
+@pytest.mark.parametrize("professions", [[], [0, 0], [True], [-1], [2**31], "0"])
+def test_quest_admission_rejects_malformed_profession_groups(section, professions):
+    """Keep the typed and runtime boundaries strict for explicit profession lists."""
+    profile = quest_route(1)
+    target = profile["client_accept"] if section == "client_accept" else profile["action"]["copy_scene"]
+    del target["profession"]
+    target["professions"] = professions
+    with pytest.raises(ValidationError):
+        Profiles(quest=profile | {"npc": {"json_null": True}})
+    with pytest.raises(ValueError):
+        parse_mission(profile, 109)
+
+
+@pytest.mark.parametrize("section", ["client_accept", "copy_scene"])
+def test_quest_admission_rejects_two_profession_fields(section):
+    """Reject ambiguous admission instead of choosing one of two configured restrictions."""
+    profile = quest_route(1)
+    target = profile["client_accept"] if section == "client_accept" else profile["action"]["copy_scene"]
+    target["professions"] = [1, 2]
+    with pytest.raises(ValidationError):
+        Profiles(quest=profile | {"npc": {"json_null": True}})
+    with pytest.raises(ValueError):
+        parse_mission(profile, 109)

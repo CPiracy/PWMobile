@@ -15,7 +15,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.profile_fields import Count, Distance, Id
-from pwm.config.quests import Copy, Immediate
+from pwm.config.quests import ClientAccept, Copy, Immediate, Wait
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective
 from pwm.game.global_game import SceneNpc
@@ -68,7 +68,10 @@ class Rule(Model):
 
     limit_id: Id
     logic_id: Id
-    action: LootAction | ReachAction | Copy | Immediate
+    action: LootAction | ReachAction | Copy | Immediate | Wait
+    client_accept: ClientAccept | None = None
+    mounted_target_scene: int | None = None
+    return_point: Literal["giver", "delivery"] | None = None
     branch: ProfessionBranch | None = None
     script_id: Id | None = None
     event_id: Id | None = None
@@ -138,10 +141,18 @@ def load_continuations(root, path, rewards, quests, scenes):
             ReachAction: ((2, 3), (2, 7), (2, 12)),
             Copy: ((2, 7),),
             Immediate: ((2, 3),),
+            Wait: ((2, 12),),
         }[type(rule.action)]
+        invitation_mode = rule.client_accept is not None
+        if invitation_mode:
+            supported_types = ((2, 14),) if isinstance(rule.action, ReachAction) else ()
         if (
-            catalog[key][0]
+            catalog[key][0] != invitation_mode
             or catalog[key][2] not in supported_types
+            or (
+                not isinstance(rule.action, Copy)
+                and (rule.mounted_target_scene is not None or rule.return_point is not None)
+            )
             or rule.logic_id != int(row["LogicID0"])
             or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
@@ -152,13 +163,13 @@ def load_continuations(root, path, rewards, quests, scenes):
         ):
             raise ValueError(f"Unsupported authored action for mission {key}")
         parents = sorted(incoming[key])
-        city = int(placement["AceptNpcSceneID"])
+        city = int(placement["ComitNpcSceneID"] if invitation_mode else placement["AceptNpcSceneID"])
         professions = set().union(*(reachable[parent] for parent in parents))
         if any(resolved[parent]["scene_class"] != city for parent in parents):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
             raise ValueError(f"Unsupported flying objective for mission {key}")
-        giver = contact(key, placement, city, "Acept", scenes, actors)
+        giver = None if invitation_mode else contact(key, placement, city, "Acept", scenes, actors)
         delivery = contact(key, placement, city, "Comit", scenes, actors, allow_area=True)
         mission = dict(
             mission_id=key,
@@ -169,6 +180,19 @@ def load_continuations(root, path, rewards, quests, scenes):
             can_abandon=row["IsCanAbandon"] == "1",
             **fixed_reward(rewards, row, key),
         )
+        if invitation_mode:
+            invitation = rule.client_accept
+            admitted = set(invitation.allowed_professions)
+            if (
+                invitation.logic_id != rule.logic_id
+                or not admitted <= professions
+                or not rule.action.reach.requires_interaction
+                or any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID"))
+                or "data_id" not in delivery
+            ):
+                raise ValueError(f"Incompatible client milestone for mission {key}")
+            mission["client_accept"] = invitation.model_dump(exclude_none=True)
+            professions = admitted
         if isinstance(rule.action, LootAction):
             npc_id = int(placement["TarNpcDataID0"])
             if (
@@ -182,14 +206,20 @@ def load_continuations(root, path, rewards, quests, scenes):
             mission["action"] = {"loot": {"npc_data_id": npc_id, "count": loot.count, "per_defeat": loot.per_defeat}}
         elif isinstance(rule.action, Copy):
             copy = rule.action.copy_scene
-            if copy.profession not in professions:
-                raise ValueError(f"Mission copy {key} has no route for profession {copy.profession}")
-            validate_copy_route(root, key, placement, scenes, city, copy)
+            admitted = set(copy.allowed_professions)
+            if not admitted <= professions:
+                raise ValueError(f"Mission copy {key} has no route for professions {sorted(admitted - professions)}")
+            if rule.return_point is not None:
+                if copy.return_position is not None:
+                    raise ValueError(f"Choose one copy return position for mission {key}")
+                contact_point = giver if rule.return_point == "giver" else delivery
+                copy.return_position = list(scenes[city].ground.resolve_entry(contact_point["position"]))
+            validate_copy_route(root, key, placement, scenes, city, copy, rule.mounted_target_scene)
             mission["action"] = decode_nulls(rule.action.model_dump(exclude_none=True))
-            professions = {copy.profession}
-        elif isinstance(rule.action, Immediate):
-            if not rule.action.complete_on_accept or "data_id" not in delivery:
-                raise ValueError(f"Invalid immediate objective for mission {key}")
+            professions = admitted
+        elif isinstance(rule.action, (Immediate, Wait)):
+            if (isinstance(rule.action, Immediate) and not rule.action.complete_on_accept) or "data_id" not in delivery:
+                raise ValueError(f"Invalid acceptance or countdown objective for mission {key}")
             mission["action"] = rule.action.model_dump()
         else:
             reach = rule.action.reach
@@ -320,25 +350,28 @@ def authored_predecessors(catalog, selected):
         action = selected[key].action
         if (
             not isinstance(action, Copy)
-            or action.copy_scene.profession != branch.profession
-            or branch.column == "NextMisID0"
+            or action.copy_scene.allowed_professions != (branch.profession,)
+            or branch.column.startswith("NextMisID")
         ):
             raise ValueError(f"Profession branch requires matching copy admission for mission {key}")
+    server_backed = {key for key, rule in selected.items() if rule.client_accept is not None}
     incoming = {key: [] for key in selected}
     incoming.update(
-        unconditional_predecessors(catalog, (key for key in selected if key not in branches), "mission rule")
+        unconditional_predecessors(
+            catalog, (key for key in selected if key not in branches), "mission rule", server_backed=server_backed
+        )
     )
     for previous, (client, links, _) in catalog.items():
         for column, key in links.items():
             if key not in branches:
                 continue
-            if client or column != branches[key].column:
+            if (client and previous not in server_backed) or column != branches[key].column:
                 raise ValueError(f"Incompatible profession branch from {previous} to mission {key}")
             incoming[key].append(previous)
     return incoming
 
 
-def validate_copy_route(root, key, placement, scenes, city, copy):
+def validate_copy_route(root, key, placement, scenes, city, copy, mounted_target_scene):
     """Check a declared copy against its mounted destination and registered ground.
 
     Args:
@@ -348,6 +381,7 @@ def validate_copy_route(root, key, placement, scenes, city, copy):
         scenes: Registered scenes by class ID.
         city: Mission giver and delivery scene.
         copy: Existing typed copy objective and admission fields.
+        mounted_target_scene: Explicit expected catalog hint when it differs from the declared destination.
 
     Raises:
         ValueError: The destination, return location or battle layout is incompatible.
@@ -355,7 +389,8 @@ def validate_copy_route(root, key, placement, scenes, city, copy):
     if not copy.defeat_targets and not copy.events:
         raise ValueError(f"Copy requires an authored completion objective for mission {key}")
     destination = scenes.get(copy.scene_class)
-    if int(placement["TarNpcSceneID0"]) != copy.scene_class or destination is None:
+    expected_target = copy.scene_class if mounted_target_scene is None else mounted_target_scene
+    if int(placement["TarNpcSceneID0"]) != expected_target or destination is None:
         raise ValueError(f"Missing configured copy destination for mission {key}")
     row = localized_rows(
         root,
@@ -375,7 +410,15 @@ def validate_copy_route(root, key, placement, scenes, city, copy):
     ):
         raise ValueError(f"Copy requires checked source, destination and return point for mission {key}")
     arrival = tuple(float(row[f"Entry_{axis}"]) for axis in "xyz")
-    if tuple(destination.spawn) != destination.ground.resolve_entry(arrival):
+    try:
+        resolved = destination.ground.resolve_entry(arrival)
+    except ValueError:
+        x, _, z = arrival
+        heights = set(destination.ground.surfaces_at(x, z))
+        if len(heights) != 1:
+            raise
+        resolved = destination.ground.resolve_entry((x, heights.pop(), z))
+    if tuple(destination.spawn) != resolved:
         raise ValueError(f"Copy spawn does not match mounted arrival for mission {key}")
     if copy.defeat_targets is not None and set(copy.defeat_targets) - {actor.server_id for actor in destination.npcs}:
         raise ValueError(f"Copy defeat target is not registered for mission {key}")

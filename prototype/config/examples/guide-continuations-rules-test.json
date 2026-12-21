@@ -156,11 +156,7 @@
     "logic_id": 56030,
     "event_id": 5603,
     "action": {
-      "reach": {
-        "point": "target",
-        "radius": 0.5,
-        "requires_interaction": true
-      }
+      "countdown_seconds": 5
     }
   },
   {
@@ -168,24 +164,73 @@
     "logic_id": 56020,
     "script_id": 4731,
     "action": {
-      "reach": {
-        "point": "delivery",
-        "radius": 0.5,
-        "requires_interaction": true
+      "copy_scene": {
+        "scene_class": 605,
+        "min_level": 1,
+        "professions": [
+          9,
+          10,
+          11,
+          13
+        ],
+        "excluded_missions": [],
+        "events": [
+          {
+            "story": 293
+          },
+          {
+            "cutscene": 570
+          },
+          {
+            "story": 294
+          }
+        ]
       }
-    }
+    },
+    "mounted_target_scene": -1,
+    "return_point": "delivery"
   },
   {
     "limit_id": 5604,
     "logic_id": 56040,
     "script_id": 4732,
     "action": {
-      "reach": {
-        "point": "delivery",
-        "radius": 0.5,
-        "requires_interaction": true
+      "copy_scene": {
+        "scene_class": 606,
+        "min_level": 1,
+        "professions": [
+          9,
+          10,
+          11,
+          13
+        ],
+        "excluded_missions": [],
+        "events": [
+          {
+            "trigger": [
+              1,
+              611
+            ]
+          }
+        ],
+        "transient_mount": {
+          "mount_id": 29,
+          "fashion_id": 106,
+          "impact_id": 60128,
+          "buff_id": 53201,
+          "notice_event": 1,
+          "fashion_lifetime_seconds": 108000,
+          "position": [
+            322.45,
+            309.41,
+            71.77
+          ],
+          "facing": 1.5
+        }
       }
-    }
+    },
+    "mounted_target_scene": -1,
+    "return_point": "delivery"
   },
   {
     "limit_id": 713,
@@ -218,6 +263,240 @@
           120.25,
           299.4800109863281,
           72.33999633789062
+        ]
+      }
+    }
+  },
+  {
+    "limit_id": 137,
+    "logic_id": 133,
+    "action": {
+      "copy_scene": {
+        "scene_class": 185,
+        "min_level": 1,
+        "excluded_missions": [
+          1982,
+          705,
+          713
+        ],
+        "defeat_targets": [
+          2100210,
+          2100211,
+          2100212
+        ],
+        "profession": 12,
+        "return_position": [
+          120.25,
+          299.4800109863281,
+          72.33999633789062
+        ]
+      }
+    },
+    "branch": {
+      "column": "NextLongYingMisID0",
+      "profession": 12
+    },
+    "event_id": 1982
+  },
+  {
+    "limit_id": 1982,
+    "logic_id": 133,
+    "action": {
+      "copy_scene": {
+        "scene_class": 185,
+        "min_level": 1,
+        "excluded_missions": [
+          137,
+          705,
+          713
+        ],
+        "defeat_targets": [
+          2100220,
+          2100221,
+          2100222
+        ],
+        "profession": 5,
+        "return_position": [
+          120.25,
+          299.4800109863281,
+          72.33999633789062
+        ]
+      }
+    },
+    "branch": {
+      "column": "NextFaShiMisID0",
+      "profession": 5
+    },
+    "event_id": 1982
+  },
+  {
+    "limit_id": 705,
+    "logic_id": 7050,
+    "action": {
+      "copy_scene": {
+        "scene_class": 458,
+        "min_level": 1,
+        "excluded_missions": [
+          137,
+          1982,
+          713
+        ],
+        "defeat_targets": [
+          2100230,
+          2100231,
+          2100232
+        ],
+        "profession": 7,
+        "return_position": [
+          120.25,
+          299.4800109863281,
+          72.33999633789062
+        ]
+      }
+    },
+    "branch": {
+      "column": "NextHunQiMisID0",
+      "profession": 7
+    },
+    "event_id": 1982,
+    "script_id": 4682,
+    "mounted_target_scene": 185
+  },
+  {
+    "limit_id": 183,
+    "logic_id": 135,
+    "action": {
+      "copy_scene": {
+        "scene_class": 394,
+        "min_level": 1,
+        "excluded_missions": [
+          1986,
+          1987,
+          1988
+        ],
+        "defeat_targets": [
+          2100240,
+          2100241,
+          2100242
+        ],
+        "profession": 14
+      }
+    },
+    "branch": {
+      "column": "NextMingYinMisID0",
+      "profession": 14
+    },
+    "return_point": "giver"
+  },
+  {
+    "limit_id": 1986,
+    "logic_id": 174,
+    "action": {
+      "copy_scene": {
+        "scene_class": 394,
+        "min_level": 1,
+        "excluded_missions": [
+          183,
+          1987,
+          1988
+        ],
+        "defeat_targets": [
+          2100250,
+          2100251,
+          2100252
+        ],
+        "profession": 6
+      }
+    },
+    "branch": {
+      "column": "NextYaoRenMisID0",
+      "profession": 6
+    },
+    "return_point": "giver"
+  },
+  {
+    "limit_id": 282,
+    "logic_id": 137,
+    "action": {
+      "copy_scene": {
+        "scene_class": 184,
+        "min_level": 1,
+        "excluded_missions": [],
+        "defeat_targets": [
+          2100260,
+          2100261,
+          2100262
+        ],
+        "professions": [
+          2,
+          3,
+          8
+        ]
+      }
+    },
+    "return_point": "giver"
+  },
+  {
+    "limit_id": 5605,
+    "logic_id": 56050,
+    "client_accept": {
+      "logic_id": 56050,
+      "min_level": 1,
+      "professions": [
+        9,
+        10,
+        11,
+        13
+      ]
+    },
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 2,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 5606,
+    "logic_id": 56060,
+    "script_id": 4730,
+    "mounted_target_scene": -1,
+    "return_point": "giver",
+    "action": {
+      "copy_scene": {
+        "scene_class": 600,
+        "min_level": 1,
+        "professions": [
+          9,
+          10,
+          11,
+          13
+        ],
+        "excluded_missions": [],
+        "enter_on_accept": false,
+        "time_limit_seconds": 1200,
+        "events": [
+          {
+            "interaction": {
+              "position": [
+                320.45001220703125,
+                309.61,
+                71.7699966430664
+              ],
+              "radius": 0.75
+            }
+          },
+          {
+            "interaction": {
+              "position": [
+                322.45001220703125,
+                309.41,
+                71.7699966430664
+              ],
+              "radius": 0.75
+            }
+          }
         ]
       }
     }

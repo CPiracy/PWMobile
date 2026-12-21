@@ -434,7 +434,7 @@ Set `scenario.inputs.mission_rules` to a separate local JSON file (or use
 explicit rules matched by `LimitID` and `LogicID0`. Each rule admits the
 role after any directly linked predecessor has been turned in. The loader
 checks all languages and requires every selected predecessor to have a
-server profile. It uses existing grounded acceptance and delivery contacts
+server profile, including explicitly configured client milestones. It uses existing grounded acceptance and delivery contacts
 on the starting map. The optional profession branch settings below admit
 selected copy routes from conditional source columns.
 
@@ -468,19 +468,39 @@ whose completion is recorded at acceptance. The normal NPC hand-in still
 commits its rewards separately. This action requires a server delivery type
 and a registered delivery NPC.
 
-For a battle copy, use the existing `action.copy_scene` format, including
-the destination, admission profession and minimum level, excluded quests,
-configured defeat targets and return position. Provide a normal additional
-scene profile for that destination with checked ground, the mounted arrival,
-the matching `exit_to`, and its authored combat actors. The loader confirms
-that the mounted quest target and copy routing fields identify that scene.
+A reviewed countdown objective uses `{"countdown_seconds": 5}` and the
+normal NPC hand-in. The timer survives a restart and early delivery is refused.
+
+For a battle or scripted copy, use the existing `action.copy_scene` format,
+including the destination, admission profession and minimum level, excluded
+quests, configured defeat targets or ordered events, and return position.
+Use `profession` for one class or `professions` for an explicit list of
+classes. Provide a normal additional scene profile for the destination with
+checked ground, the mounted arrival and the matching `exit_to`. The loader
+checks all admitted professions against the predecessor route. Supply
+`return_point` as `giver` or `delivery` to derive a grounded return from the
+corresponding catalog contact, or set `return_position` explicitly.
+
+The loader checks the mounted target and copy routing fields. If the mounted
+mission target is missing or differs from a separately established copy route,
+set `mounted_target_scene` to the actual catalog value and document the
+selected destination. If the mounted entry height is unusable, a local copy
+layout can specify the unique surface height as `spawn_height_fallback`.
+The scene preparation command rejects ambiguous surfaces.
 
 A profession branch requires `branch = {"column": "NextExampleMisID0",
 "profession": 4}` in its JSON rule. Select the actual incoming column and
 the reviewed profession mapping. The copy's admission profession must match
 this mapping and be reachable from the loaded predecessor route. If a
 conditional branch lacks an explicit mapping, disagrees with the source,
-or leads through a client-only predecessor, the load fails.
+or leads through an unconfigured client-only predecessor, the load fails.
+
+A client-only interactive milestone with a mounted client-accept action and
+no NPC acceptance can be selected explicitly using `client_accept`, with
+its `logic_id`, `min_level`, and `profession` or `professions`. Configure the
+real grounded interaction and NPC hand-in before linking any server quest
+through this milestone. Its client-side display animation is independent of
+the server interaction.
 
 Use a separate local continuation profile and reward file for authored or
 provisional rules. Checked source values and test balance decisions should

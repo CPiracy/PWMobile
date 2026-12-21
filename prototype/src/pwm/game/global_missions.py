@@ -184,7 +184,7 @@ class MissionCopyMount:
 class MissionCopyScene:
     scene_class: int
     min_level: int
-    profession: int
+    profession: int | None
     excluded_missions: tuple[int, ...]
     defeat_targets: tuple[int, ...] = ()
     events: tuple[MissionCopyEvent, ...] = ()
@@ -196,11 +196,17 @@ class MissionCopyScene:
     time_limit_seconds: int | None = None
     enter_on_accept: bool = True
     entry_area: MissionArea | None = None
+    professions: tuple[int, ...] = ()
+
+    @property
+    def allowed_professions(self):
+        """Return the single or grouped profession restriction."""
+        return self.professions or (self.profession,)
 
     def admits(self, database, role):
         return (
             role["level"] >= self.min_level
-            and role["profession"] == self.profession
+            and role["profession"] in self.allowed_professions
             and not any(
                 mission_stage(database, role["id"], mission_id) is not None for mission_id in self.excluded_missions
             )
@@ -217,10 +223,16 @@ class MissionCopyScene:
 class MissionClientAccept:
     logic_id: int
     min_level: int
-    profession: int
+    profession: int | None
+    professions: tuple[int, ...] = ()
+
+    @property
+    def allowed_professions(self):
+        """Return the single or grouped profession restriction."""
+        return self.professions or (self.profession,)
 
     def admits(self, role):
-        return role["level"] >= self.min_level and role["profession"] == self.profession
+        return role["level"] >= self.min_level and role["profession"] in self.allowed_professions
 
 
 @dataclass(frozen=True)
@@ -593,6 +605,33 @@ def valid_profession(value):
     return type(value) is int and 0 <= value < 2**31
 
 
+def parse_profession_admission(values):
+    """Validate the single or grouped profession restriction in a mission route.
+
+    Args:
+        values: Runtime copy or client acceptance settings.
+
+    Returns:
+        The scalar profession or a tuple of distinct allowed professions.
+
+    Raises:
+        ValueError: No valid independent restriction is configured.
+    """
+    fields = values.keys() & {"profession", "professions"}
+    if fields == {"profession"} and valid_profession(values["profession"]):
+        return values["profession"], ()
+    if fields == {"professions"}:
+        professions = values["professions"]
+        if (
+            isinstance(professions, list)
+            and professions
+            and all(map(valid_profession, professions))
+            and len(professions) == len(set(professions))
+        ):
+            return None, tuple(professions)
+    raise ValueError("Mission admission requires one valid profession restriction")
+
+
 def parse_mission(profile, previous_mission_id):
     """Validate and parse one mission profile.
 
@@ -737,19 +776,16 @@ def parse_mission(profile, previous_mission_id):
             "enter_on_accept",
             "entry_area",
         }
-        if not isinstance(values, dict) or values.keys() - optional_copy_fields != {
+        if not isinstance(values, dict) or values.keys() - optional_copy_fields - {"profession", "professions"} != {
             "scene_class",
             "min_level",
-            "profession",
             "excluded_missions",
         }:
             raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
-        destination, level, profession, excluded = (
-            values[key] for key in ("scene_class", "min_level", "profession", "excluded_missions")
-        )
+        destination, level, excluded = (values[key] for key in ("scene_class", "min_level", "excluded_missions"))
+        profession, professions = parse_profession_admission(values)
         if (
             not all(map(positive_item_integer, (destination, level)))
-            or not valid_profession(profession)
             or destination == scene_class
             or not isinstance(excluded, list)
             or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in excluded)
@@ -815,6 +851,7 @@ def parse_mission(profile, previous_mission_id):
             time_limit_seconds=limit,
             enter_on_accept=enter_on_accept,
             entry_area=entry_area,
+            professions=professions,
         )
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
@@ -840,13 +877,13 @@ def parse_mission(profile, previous_mission_id):
             or not prerequisites
             or not (requires_interaction or scripted_copy)
             or not isinstance(values, dict)
-            or values.keys() != {"logic_id", "min_level", "profession"}
+            or values.keys() - {"profession", "professions"} != {"logic_id", "min_level"}
             or not positive_item_integer(values["logic_id"])
             or not positive_item_integer(values["min_level"])
-            or not valid_profession(values["profession"])
         ):
             raise ValueError("A client acceptance requires a prerequisite and an interaction or scripted copy")
-        client_accept = MissionClientAccept(**values)
+        profession, professions = parse_profession_admission(values)
+        client_accept = MissionClientAccept(values["logic_id"], values["min_level"], profession, professions)
     elif copy_scene is not None and npc is None and not prerequisites:
         raise ValueError("A mission copy requires an acceptance NPC, client acceptance or an automatic predecessor")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:

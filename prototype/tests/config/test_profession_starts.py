@@ -1038,22 +1038,8 @@ def test_authored_reach_rule_can_deliver_at_an_area_and_register_next_contact(wo
     assert any(npc.data_id == 761 and npc.position == second.action.position for npc in scene.npcs)
 
 
-@pytest.mark.parametrize(
-    "problem",
-    [
-        None,
-        "missing_branch",
-        "wrong_branch",
-        "profession_mismatch",
-        "profession_outside",
-        "wrong_destination",
-        "missing_scene",
-        "no_objective",
-    ],
-)
-def test_authored_copy_rule_requires_its_explicit_profession_branch(world, tmp_path, problem):
-    """Bind a mounted profession branch to its existing copy admission and ground route."""
-    from pwm.game.global_missions import parse_missions
+def setup_authored_copy_rules(world, tmp_path):
+    """Provide selected city routes and a grounded copy with explicit source branches."""
 
     setup_guide_deliveries(world, tmp_path)
     world.game_guide_delivery_limits = [71]
@@ -1137,6 +1123,27 @@ def test_authored_copy_rule_requires_its_explicit_profession_branch(world, tmp_p
             },
         },
     ]
+    return rules
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "missing_branch",
+        "wrong_branch",
+        "profession_mismatch",
+        "profession_outside",
+        "wrong_destination",
+        "missing_scene",
+        "no_objective",
+    ],
+)
+def test_authored_copy_rule_requires_its_explicit_profession_branch(world, tmp_path, problem):
+    """Bind a mounted profession branch to its existing copy admission and ground route."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
     original = json.dumps(rules)
     if problem == "missing_branch":
         del rules[1]["branch"]
@@ -1167,3 +1174,81 @@ def test_authored_copy_rule_requires_its_explicit_profession_branch(world, tmp_p
     assert mission.copy_scene.profession == 0 and mission.copy_scene.scene_class == 19
     assert mission.copy_scene.defeat_targets == (9000,)
     assert 657 not in missions
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "missing_client_accept",
+        "unconfigured_client_predecessor",
+        "wrong_logic",
+        "profession_outside",
+        "wrong_target_hint",
+        "missing_target_hint",
+        "missing_return",
+        "no_interaction",
+    ],
+)
+def test_server_backed_client_milestone_unlocks_the_group_copy(world, tmp_path, problem):
+    """Keep the explicit client milestone as a prerequisite for all admitted professions."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        client = next(row for row in data if row[0] == "655")
+        for name, value in (
+            ("IsClientMis", 1),
+            ("LogicType", 14),
+            ("EventTriggerID", -1),
+            ("NextMisID0", 656),
+            ("NextAlphaMisID0", -1),
+            ("NextBetaMisID0", -1),
+        ):
+            client[header.index(name)] = str(value)
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        client = next(row for row in data if row[0] == "655")
+        client[header.index("AceptNpcSceneID")] = "-1"
+        client[header.index("AceptNpcDataID")] = "-1"
+        copy = next(row for row in data if row[0] == "656")
+        copy[header.index("TarNpcSceneID0")] = "-1"
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+    del rules[0]["event_id"]
+    rules[0]["client_accept"] = {"logic_id": 501, "min_level": 1, "professions": [0, 1]}
+    rules[0]["action"] = {"reach": {"point": "target", "radius": 0.25, "requires_interaction": True}}
+    del rules[1]["branch"]
+    del rules[1]["action"]["copy_scene"]["profession"]
+    del rules[1]["action"]["copy_scene"]["return_position"]
+    rules[1]["action"]["copy_scene"]["professions"] = [0, 1]
+    rules[1]["mounted_target_scene"] = -1
+    rules[1]["return_point"] = "giver"
+    if problem == "missing_client_accept":
+        del rules[0]["client_accept"]
+    elif problem == "unconfigured_client_predecessor":
+        rules.pop(0)
+    elif problem == "wrong_logic":
+        rules[0]["client_accept"]["logic_id"] = 999
+    elif problem == "profession_outside":
+        rules[0]["client_accept"]["professions"] = [0, 4]
+    elif problem == "wrong_target_hint":
+        rules[1]["mounted_target_scene"] = 18
+    elif problem == "missing_target_hint":
+        del rules[1]["mounted_target_scene"]
+    elif problem == "missing_return":
+        del rules[1]["return_point"]
+    elif problem == "no_interaction":
+        rules[0]["action"]["reach"]["requires_interaction"] = False
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    missions = parse_missions(game_options(world)[1]["quest"])
+    milestone, copy = missions[655], missions[656]
+    assert milestone.npc is None and milestone.client_accept.allowed_professions == (0, 1)
+    assert milestone.requires_interaction and milestone.prerequisites == (831,)
+    assert copy.prerequisites == (655,) and copy.copy_scene.allowed_professions == (0, 1)
+    assert copy.copy_scene.return_position == (0.25, 2.5, 0.25)

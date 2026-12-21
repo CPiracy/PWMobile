@@ -369,23 +369,36 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         return saved
 
     def accept_continuation(pair):
-        """Walk to a quest giver and persist the accepted task before restart."""
+        """Reach an ordinary giver or accept an explicit client invitation before restart."""
         state, mission = pair
         scene = game.scenes[mission.scene_class]
         account, role, *_ = state
+        saved = state[3]
+        assigned = scene.class_id
         with select_role(state) as client:
-            saved = walk_area(client, state, scene, state[3], mission.npc.area)
+            if mission.npc is not None:
+                saved = walk_area(client, state, scene, saved, mission.npc.area)
             before, balance = game.role(account, role), holdings(role, mission)
             client.send(11257, integer(1, mission.mission_id))
             accepted = wait_for(client, 10482)
             assert accepted[2] == 1, (state, mission.mission_id)
-            case.assert_mission_entry(accepted[1], mission.mission_id, 3 if mission.copy_scene else 1)
+            immediate_copy = mission.copy_scene and mission.copy_scene.enter_on_accept
+            case.assert_mission_entry(
+                accepted[1], mission.mission_id, 3 if mission.copy_scene and not immediate_copy else 1
+            )
             if mission.complete_on_accept:
                 for stage in (1, 2):
                     assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: stage}, state
-                assert game.role(account, role)["experience"] == before["experience"], state
-                assert holdings(role, mission) == balance, state
-        return (*state[:3], saved, state[4], state[5])
+            elif mission.countdown_seconds:
+                client.send(12895, integer(1, mission.mission_id))
+                assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+            elif immediate_copy:
+                destination = game.scenes[mission.copy_scene.scene_class]
+                saved = copy_assignment(client, state, destination, destination.spawn)
+                assigned = destination.class_id
+            assert game.role(account, role)["experience"] == before["experience"], state
+            assert holdings(role, mission) == balance, state
+        return account, role, assigned, saved, state[4], state[5]
 
     def fight_actor(client, state, attack, actor, target):
         """Use ordinary attacks until one private opponent reaches zero health."""
@@ -446,15 +459,23 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         assert math.dist(tuple(persisted[k] for k in "xyz"), expected) < 0.001, state
         return point
 
+    def enter_copy(client, state, mission, destination):
+        """Request a delayed copy entrance and verify its checked assignment."""
+        client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
+        if not mission.copy_scene.events:
+            assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 1}, state
+        point = copy_assignment(client, state, destination, destination.spawn)
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, state[1], mission.mission_id) == mission_store.ACCEPTED, state
+        return point
+
     def defeat_copy_targets(client, state, mission, source):
         """Enter, leave, re-enter and clear a checked private battle copy."""
         _, role, *_ = state
         copy = mission.copy_scene
         destination = game.scenes[copy.scene_class]
-        attack = game.attacks[copy.profession]
-        client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
-        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 1}, state
-        copy_assignment(client, state, destination, destination.spawn)
+        attack = game.attacks[int(state[5].split(":")[0])]
+        enter_copy(client, state, mission, destination)
         client.send(LEAVE_COPY_SCENE)
         for _ in range(2):
             assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 3}, state
@@ -462,9 +483,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         with web.transaction() as database:
             assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED
         walk_area(client, state, source, point, mission.npc.area)
-        client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
-        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 1}, state
-        point = copy_assignment(client, state, destination, destination.spawn)
+        point = enter_copy(client, state, mission, destination)
         actors = {actor.server_id: actor for actor in destination.npcs}
         hidden = next(
             (
@@ -495,6 +514,62 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
         return copy_assignment(client, state, source, copy.return_position)
 
+    def script_heartbeat(client):
+        """Drain expected story and scene updates before confirming the saved phase."""
+        client.send(1)
+        replies = []
+        for opcode, payload in pending_packets(client, 2):
+            assert opcode != 10049, "Story objective walking was corrected"
+            if opcode == 2:
+                return replies
+            replies.append((opcode, payload))
+
+    def complete_story_copy(client, state, mission, source):
+        """Complete the configured story or interaction phases of a grounded copy."""
+        _, role, *_ = state
+        copy = mission.copy_scene
+        destination = game.scenes[copy.scene_class]
+        point = state[3] if state[2] == destination.class_id else enter_copy(client, state, mission, destination)
+
+        def request_event(event):
+            """Send the actual client state request for an interaction, or acknowledge its story event."""
+            if event.interaction is not None:
+                client.send(MISSION_STATE_REQUEST, mission_target_state(mission.mission_id, 2))
+            else:
+                client.send(*event.request)
+
+        first = copy.events[0]
+        if first.interaction is not None and not copy.enter_on_accept:
+            request_event(first)
+            script_heartbeat(client)
+            with web.transaction() as database:
+                assert mission_store.current_copy_event(database, role, mission.mission_id) == 0, state
+            point = walk_area(client, state, destination, point, first.interaction)
+            request_event(first)
+            script_heartbeat(client)
+            with web.transaction() as database:
+                assert mission_store.current_copy_event(database, role, mission.mission_id) == 1, state
+            client.send(LEAVE_COPY_SCENE)
+            for _ in range(2):
+                assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 3}, state
+            point = copy_assignment(client, state, source, copy.return_position)
+            with web.transaction() as database:
+                assert mission_store.current_copy_event(database, role, mission.mission_id) == 0, state
+            walk_area(client, state, source, point, mission.npc.area)
+            point = enter_copy(client, state, mission, destination)
+        for index, event in enumerate(copy.events, 1):
+            if event.interaction is not None:
+                point = walk_area(client, state, destination, point, event.interaction)
+            request_event(event)
+            if index != len(copy.events):
+                replies = script_heartbeat(client)
+                if copy.events[index].start is not None:
+                    assert copy.events[index].start in replies, (state, index)
+                with web.transaction() as database:
+                    assert mission_store.current_copy_event(database, role, mission.mission_id) == index, state
+        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+        return copy_assignment(client, state, source, copy.return_position)
+
     def reject_continuation(pair):
         """Refuse the same profession branch after its predecessor for another class."""
         state, mission = pair
@@ -503,9 +578,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             before, balance = game.role(account, role), holdings(role, mission)
             client.send(11257, integer(1, mission.mission_id))
             assert wait_for(client, 10482) == {2: 0}, state
-            client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
-            client.send(1)
-            wait_for(client, 2)
+            if mission.copy_scene:
+                client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
+                client.send(1)
+                wait_for(client, 2)
             assert game.role(account, role)["scene_class"] == state[2], state
             assert game.role(account, role)["experience"] == before["experience"], state
             assert holdings(role, mission) == balance, state
@@ -518,19 +594,21 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         account, role, _, saved, _, key = state
         scene = game.scenes[mission.scene_class]
         with select_role(state) as client:
-            check_saved_mission(
-                client, mission.mission_id, 2 if mission.complete_on_accept else 3 if mission.copy_scene else 1
-            )
+            ready = mission.complete_on_accept or mission.countdown_seconds
+            waiting = mission.copy_scene and state[2] != mission.copy_scene.scene_class
+            check_saved_mission(client, mission.mission_id, 2 if ready else 3 if waiting else 1)
             before = game.role(account, role)
             silver, items = holdings(role, mission)
-            if not mission.complete_on_accept:
+            if not ready:
                 client.send(12895, integer(1, mission.mission_id))
                 assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
-            if mission.copy_scene:
+            if mission.copy_scene and mission.copy_scene.events:
+                saved = complete_story_copy(client, state, mission, scene)
+            elif mission.copy_scene:
                 saved = defeat_copy_targets(client, state, mission, scene)
             elif mission.loot:
                 saved = defeat_targets(client, state, mission, scene, saved)
-            elif not mission.complete_on_accept:
+            elif not ready:
                 saved = walk_area(
                     client, state, scene, saved, mission.action, require_step=not mission.requires_interaction
                 )
@@ -549,7 +627,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             for item, amount in mission.items:
                 items[item] += amount
             assert holdings(role, mission) == (silver + mission.silver, items), state
-            return account, role, state[2], saved, mission.mission_id, key
+            return account, role, mission.scene_class, saved, mission.mission_id, key
 
     def check_continuation_restart(state):
         """Reject another reward after reopening the persisted completed task."""
@@ -642,7 +720,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
                 eligible = [
                     mission
                     for mission in choices
-                    if not mission.copy_scene or mission.copy_scene.profession == profession
+                    if (not mission.copy_scene or profession in mission.copy_scene.allowed_professions)
+                    and (not mission.client_accept or profession in mission.client_accept.allowed_professions)
                 ]
                 assert len(eligible) <= 1, (state, eligible)
                 allowed.extend((state, mission) for mission in eligible)
@@ -654,7 +733,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         while stage or denied:
             if denied:
                 with serve() as (web, game), ThreadPoolExecutor(12) as pool:
-                    list(pool.map(reject_continuation, denied))
+                    for mission_id in sorted({mission.mission_id for _, mission in denied}):
+                        list(
+                            pool.map(reject_continuation, (pair for pair in denied if pair[1].mission_id == mission_id))
+                        )
                 print(
                     f"Rejected profession branches {sorted({mission.mission_id for _, mission in denied})} across {len(denied)} roles",
                     flush=True,
@@ -664,6 +746,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             with serve() as (web, game), ThreadPoolExecutor(12) as pool:
                 accepted = list(pool.map(accept_continuation, stage))
             stage = [(state, mission) for state, (_, mission) in zip(accepted, stage, strict=True)]
+            countdown = max((mission.countdown_seconds or 0 for _, mission in stage), default=0)
+            if countdown:
+                clock.until(clock() + countdown)
             with serve() as (web, game), ThreadPoolExecutor(12) as pool:
                 moved = list(pool.map(complete_continuation, stage))
             keys = {mission.mission_id for _, mission in stage}

@@ -1,0 +1,32 @@
+{
+  "class_id": 184,
+  "source_scene": 38,
+  "move_speed": 3.6,
+  "actors": [
+    {
+      "server_id": 2100260,
+      "data_id": 6292,
+      "offset": [
+        0.5,
+        0
+      ]
+    },
+    {
+      "server_id": 2100261,
+      "data_id": 6292,
+      "offset": [
+        0.8,
+        0
+      ]
+    },
+    {
+      "server_id": 2100262,
+      "data_id": 6297,
+      "offset": [
+        1,
+        0
+      ]
+    }
+  ],
+  "spawn_height_fallback": 329.18
+}

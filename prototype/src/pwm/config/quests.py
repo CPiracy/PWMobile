@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from pwm.config.base import Model
 from pwm.config.profile_fields import Area, Balance, Count, Id, ItemAmount, NullMarker, Point
@@ -24,12 +24,40 @@ class Destination(Area):
     scene_class: Id | None = None
 
 
-class ClientAccept(Model):
+class ProfessionAdmission(Model):
+    """Minimum level and one unambiguous single or grouped profession restriction."""
+
+    min_level: Id
+    profession: Count | None = None
+    professions: Annotated[list[Count], Field(min_length=1)] | None = None
+
+    @model_validator(mode="after")
+    def distinct_professions(self):
+        """Require exactly one profession field with distinct values.
+
+        Returns:
+            The validated admission profile.
+
+        Raises:
+            ValueError: A profession restriction is absent, repeated or ambiguous.
+        """
+        fields = self.model_fields_set & {"profession", "professions"}
+        if len(fields) != 1 or (self.profession is None and self.professions is None):
+            raise ValueError("Admission requires exactly one profession restriction")
+        if self.professions is not None and len(set(self.professions)) != len(self.professions):
+            raise ValueError("Admission professions must be distinct")
+        return self
+
+    @property
+    def allowed_professions(self):
+        """Return the admitted professions in the configured order."""
+        return tuple(self.professions) if self.professions is not None else (self.profession,)
+
+
+class ClientAccept(ProfessionAdmission):
     """Requirements for an invitation presented by the client."""
 
     logic_id: Id
-    min_level: Id
-    profession: Count
 
 
 class Mount(Model):
@@ -76,12 +104,10 @@ class Interaction(Event):
     interaction: Area
 
 
-class Instance(Model):
+class Instance(ProfessionAdmission):
     """Entry restrictions and ordered mission events inside a copy scene."""
 
     scene_class: Id
-    min_level: Id
-    profession: Count
     excluded_missions: list[MissionId]
     entry_area: Area | None = None
     defeat_targets: list[Id] | None = None

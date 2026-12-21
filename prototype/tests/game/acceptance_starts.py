@@ -12,7 +12,7 @@ from time import monotonic, sleep
 import pytest
 import test_global_game as fixture
 from acceptance_clock import AcceptanceClock
-from loopback_client import integer, position, text
+from loopback_client import integer, position, text, wait_payload
 from protocol.fixture_fields import scalar_fields
 
 from pwm.api.local_world import LocalWorldServer
@@ -38,16 +38,11 @@ def wait_for(client, command, *, repeated=False):
 
     Raises:
         AssertionError: The connection closes or a correction or repeated intro arrives.
+        TimeoutError: Background traffic outlasts the response budget.
     """
-    for opcode, payload in iter(client.receive, None):
-        assert opcode != 11370, "Unexpected introduction"
-        assert opcode != 10049, "Server corrected a validated walking step"
-        if opcode == command:
-            fields = scalar_fields(payload)
-            return list(fields) if repeated else dict(fields)
-        if opcode == 1:
-            client.send(2)
-    raise AssertionError(f"Disconnected while waiting for {command}")
+    forbidden = {11370: "Unexpected introduction", 10049: "Server corrected a validated walking step"}
+    fields = scalar_fields(wait_payload(client, command, forbidden=forbidden))
+    return list(fields) if repeated else dict(fields)
 
 
 def walk_to_guide(client, scene, mission):

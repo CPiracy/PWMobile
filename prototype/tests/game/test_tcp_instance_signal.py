@@ -9,6 +9,7 @@ from unittest.mock import patch
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 import test_phoenix_deadline
+from loopback_client import wait_payload
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
@@ -51,13 +52,16 @@ class TcpInstanceSignalTest(unittest.TestCase):
     replies = practice_fixture.GlobalPracticeTest.replies
 
     def wait_fields(self, client, expected):
-        """Wait for the asynchronous assignment or outcome across heartbeats."""
-        for opcode, payload in iter(client.receive, None):
-            if opcode == expected:
-                return dict(scalar_fields(payload))
-            if opcode == 1:
-                client.send(2)
-        self.fail(f"TCP connection closed before {expected}")
+        """Read an asynchronous assignment or outcome across heartbeats.
+
+        Args:
+            client: Local test connection.
+            expected: Command carrying the result.
+
+        Returns:
+            Decoded scalar fields.
+        """
+        return dict(scalar_fields(wait_payload(client, expected)))
 
     def assign(self, client, scene):
         """Wait for the registered TCP room and confirm scene readiness."""

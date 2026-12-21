@@ -5,6 +5,7 @@ import struct
 import unittest
 import zlib
 from contextlib import contextmanager
+from time import monotonic
 
 from protocol.fixture_fields import scalar_fields, varint
 
@@ -12,6 +13,34 @@ from pwm.protocol.global_wire import HEADER, is_crypto_packet, transform, xor_wi
 
 SPAWN = (206.42, 323.463, 201.0)
 SERVER_MASK = b"separate-server-packet-mask-for-tests"
+
+
+def wait_payload(client, expected, *, forbidden=None):
+    """Wait for a test reply across heartbeats with one ten-second budget.
+
+    Args:
+        client: Connected loopback client.
+        expected: Command that completes this wait.
+        forbidden: Optional mapping of unexpected commands to failure messages.
+
+    Returns:
+        Payload of the expected command.
+
+    Raises:
+        TimeoutError: The response missed the deadline.
+        AssertionError: The server disconnected or sent a forbidden command.
+    """
+    deadline = monotonic() + 10
+    for opcode, payload in iter(client.receive, None):
+        if monotonic() >= deadline:
+            raise TimeoutError(f"Timed out waiting for {expected}, last command {opcode}")
+        if forbidden and opcode in forbidden:
+            raise AssertionError(forbidden[opcode])
+        if opcode == expected:
+            return payload
+        if opcode == 1:
+            client.send(2)
+    raise AssertionError(f"Disconnected while waiting for {expected}")
 
 
 def integer(field, value):

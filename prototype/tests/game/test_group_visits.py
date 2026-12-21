@@ -906,6 +906,9 @@ def test_group_recovery_cannot_override_another_role(recovery_world):
 def test_group_recovery_preserves_victory_rewards(recovery_world):
     """Leave the normal victory and reward path available during recovery.
 
+    A scene refresh can finish after both recovery heartbeats. On the main
+    floor it retires the defeated target and updates progress before the result.
+
     Args:
         recovery_world: Manual or automatic group reward fixture.
     """
@@ -924,7 +927,22 @@ def test_group_recovery_preserves_victory_rewards(recovery_world):
         account = world.web.account_for_session(world.account_id)
         if world.mode == "victory-auto":
             if 11977 not in messages:
-                world.checks.take(session.client, 11977)
+                for opcode, payload in pending_packets(session.client, 11977):
+                    assert opcode in (10528, 11038, 11977) and opcode not in messages
+                    messages[opcode] = payload
+                    if opcode == 11977:
+                        break
+            if world.current is world.room:
+                assert dict(scalar_fields(messages[10528])) == {1: 9210}
+                assert dict(scalar_fields(messages[11038])) == {
+                    1: 1,
+                    2: 1,
+                    3: DESTINATION,
+                    4: world.room.copy_deadline,
+                    5: 0,
+                }
+            remaining_ms = (world.room.copy_deadline - world.now[0]) * 1000
+            assert dict(scalar_fields(messages[11977])) == {1: 1, 2: DESTINATION, 11: remaining_ms}
         else:
             assert world.game.claim_group_copy_reward(account, world.role)[0] == 201
         assert world.game.claim_group_copy_reward(account, world.role)[0] == 409

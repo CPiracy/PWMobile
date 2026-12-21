@@ -47,6 +47,7 @@ class Reach(Model):
     """Use a mounted objective or delivery location for a grounded action."""
 
     point: Literal["target", "delivery"]
+    target_kind: Literal["area", "object"] = "area"
     radius: Distance
     requires_interaction: bool
 
@@ -139,6 +140,12 @@ def load_continuations(root, path, rewards, quests, scenes):
         for key, rule in selected.items()
         if isinstance(rule.action, LootAction) and int(placements[key]["TarNpcDataID0"]) > 0
     )
+    object_targets = {
+        key: int(placements[key]["TarNpcDataID0"])
+        for key, rule in selected.items()
+        if isinstance(rule.action, ReachAction) and rule.action.reach.target_kind == "object"
+    }
+    contacts.update(target for target in object_targets.values() if target > 0)
     actors = localized_rows(root, "NpcAttr", contacts, ("Level", "ForceId", "DialogRadius")) if contacts else {}
     reachable = {}
     for quest in quests:
@@ -194,6 +201,7 @@ def load_continuations(root, path, rewards, quests, scenes):
             or int(row["AutoAccept"]) != int(automatic)
             or int(row["AutoComit"]) != int(rule.turn_in_on_interaction)
             or (rule.turn_in_on_interaction and (not rule.client_action or rule.event_id is None))
+            or (key in object_targets and not rule.turn_in_on_interaction)
             or row["IsCanAbandon"] not in ("0", "1")
         ):
             raise ValueError(f"Unsupported authored action for mission {key}")
@@ -206,8 +214,14 @@ def load_continuations(root, path, rewards, quests, scenes):
             raise ValueError(f"Unsupported flying objective for mission {key}")
         giver = None if giverless else contact(key, placement, city, "Acept", scenes, actors)
         if rule.client_action:
-            if any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID", "TarNpcDataID0")):
+            if any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID")):
                 raise ValueError(f"Client area action has an incompatible delivery for mission {key}")
+            target_id = int(placement["TarNpcDataID0"])
+            if key in object_targets:
+                if target_id <= 0 or float(actors[target_id]["DialogRadius"]) != rule.action.reach.radius:
+                    raise ValueError(f"Client object target or radius is incompatible for mission {key}")
+            elif target_id > 0:
+                raise ValueError(f"Client area action has an incompatible target for mission {key}")
             delivery = None
         else:
             delivery = contact(key, placement, city, "Comit", scenes, actors, allow_area=True)
@@ -299,6 +313,10 @@ def load_continuations(root, path, rewards, quests, scenes):
         resolved[key] = mission
         reachable[key] = professions
         additions.append(mission)
+    for key, target_id in object_targets.items():
+        scene = scenes[int(placements[key]["TarNpcSceneID0"])]
+        if any(actor.data_id == target_id for actor in scene.npcs):
+            raise ValueError(f"Client object is already registered as a scene NPC for mission {key}")
     return additions
 
 

@@ -1671,3 +1671,76 @@ def test_client_requested_server_copy_uses_ordinary_admission(world, tmp_path, p
     assert mission.copy_scene.defeat_targets == (9000,)
     assert bool(mission.copy_scene.events) is (problem is None)
     assert mission.copy_scene.enter_on_accept is (problem is None)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "missing_kind",
+        "missing_target",
+        "missing_actor",
+        "different_radius",
+        "other_scene",
+        "no_auto_commit",
+        "mounted_delivery",
+        "existing_npc",
+        "wrong_point",
+    ],
+)
+def test_client_object_commit_requires_local_catalog_actor_and_matching_radius(world, tmp_path, problem):
+    """Authorize a client object without registering a second actor.
+
+    Args:
+        world: Local world settings for the mounted test tables.
+        tmp_path: Isolated catalog and rule directory.
+        problem: Invalid rule or catalog condition, or None for a valid interaction.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    target_id = {"missing_target": -1, "existing_npc": 39}.get(problem, 762)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "655")
+        row[header.index("IsClientMis")] = "1"
+        row[header.index("LogicType")] = "14"
+        row[header.index("AutoComit")] = "0" if problem == "no_auto_commit" else "1"
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "655")
+        if problem != "mounted_delivery":
+            for name in ("ComitNpcSceneID", "ComitNpcDataID", "ComitPosX", "ComitPosY", "ComitPosZ"):
+                row[header.index(name)] = "-1"
+        row[header.index("TarNpcSceneID0")] = "18" if problem == "other_scene" else "17"
+        row[header.index("TarNpcDataID0")] = str(target_id)
+        row[header.index("TarPosX0")] = "0.75"
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        if problem != "missing_actor":
+            actors = path.with_name("NpcAttr_JD.txt")
+            actors.write_text(actors.read_text() + "762\t1\t1\t0.5\n")
+    reach = {
+        "point": "delivery" if problem == "wrong_point" else "target",
+        "radius": {"existing_npc": 2, "different_radius": 1}.get(problem, 0.5),
+        "requires_interaction": True,
+    }
+    if problem != "missing_kind":
+        reach["target_kind"] = "object"
+    rules[0].update(
+        client_action=True,
+        turn_in_on_interaction=problem != "no_auto_commit",
+        action={"reach": reach},
+    )
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    scene, options = game_options(world)
+    action = parse_missions(options["quest"])[655]
+    assert action.requires_interaction and action.turn_in_on_interaction
+    assert action.action.radius == action.turn_in_npc.area.radius == 0.5
+    assert action.action.position == action.turn_in_npc.area.position
+    assert action.turn_in_npc.data_id is None
+    assert all(actor.data_id != target_id for actor in scene.npcs)

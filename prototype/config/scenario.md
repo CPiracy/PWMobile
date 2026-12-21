@@ -549,7 +549,12 @@ If the mounted action has `AutoComit=1` and a matching positive event
 reference, explicitly set `turn_in_on_interaction: true` and `event_id` in
 the rule. The server then turns the quest in on a validated interaction,
 including any explicitly configured automatic successor. Omit the option for
-separate delivery.
+separate delivery. A client-created object with a positive mounted target ID
+also requires `target_kind: "object"` in the `reach` settings. It is allowed
+only for this automatic interaction, on the mounted target scene, with an
+existing `NpcAttr` row and an authored radius equal to its `DialogRadius`.
+The object is not registered as a server NPC; an existing NPC with the same
+data ID in that scene is rejected.
 Its client-side action duration remains a client responsibility.
 
 A manually requested server copy without a mounted acceptance NPC uses

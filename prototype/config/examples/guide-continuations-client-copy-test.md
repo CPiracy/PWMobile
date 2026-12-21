@@ -3,6 +3,7 @@
 Use this additional test profile only on a disposable account database.
 The ordinary [continuation test profile](guide-continuations-test.md) ends
 the Beast profession 0 route after 943 because 1987 is a client-only row.
+Its authored OR condition for 910 reports that alternative as pending.
 Its mounted links select profession 0 and copy 183. The experimental rule
 models a normal NPC acceptance at Guide, actual copy entrance, a three-target
 battle, return and separate NPC hand-in. The 34 XP and 54 silver match the local 1.799.0 bonus record. The
@@ -10,7 +11,9 @@ battle, return and separate NPC hand-in. The 34 XP and 54 silver match the local
 and automatic client progression still require APK acceptance.
 
 The separate profile preserves the other fourteen profession routes. It
-explicitly excludes the other Beast practice branches. The 1988 script and
+explicitly excludes the other Beast practice branches. A completed 1987
+also opens the configured merchant 910 and its automatic guard 273 through
+the existing declared OR condition. The 1988 script and
 its automatic client follow-ups are still open.
 
 ## Add the optional rule to a disposable profile

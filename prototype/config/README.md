@@ -444,7 +444,9 @@ scripted event sequence, countdown, client-accepted interaction and a timed
 pickup and delivery route in a private copy. The automatic delivery stages
 check the predecessor's acceptance and completion notifications, the saved
 reward-ready entry after restart, refusal of abandonment and another restart
-before separate delivery.
+before separate delivery. The explicit OR conditions are also checked by
+requesting the merchant mission at its actual giver from characters whose
+branch does not yet have a completed prerequisite.
 The report lists the quest IDs completed at each stage and the number of
 roles that completed that stage.
 

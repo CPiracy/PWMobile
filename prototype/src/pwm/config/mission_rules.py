@@ -18,6 +18,7 @@ from pwm.config.profile_fields import Count, Distance, Id
 from pwm.config.quests import ClientAccept, Copy, Immediate, Wait
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective
+from pwm.events import record
 from pwm.game.global_game import SceneNpc
 
 
@@ -79,6 +80,7 @@ class Rule(Model):
     client_accept: ClientAccept | None = None
     client_copy: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
+    prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
     mounted_target_scene: int | None = None
     return_point: Literal["giver", "delivery"] | None = None
     branch: ProfessionBranch | None = None
@@ -116,7 +118,7 @@ def load_continuations(root, path, rewards, quests, scenes):
         or selected.keys() & resolved.keys()
     ):
         raise ValueError("Missing or ambiguous authored mission rule")
-    incoming = authored_predecessors(catalog, selected)
+    incoming = authored_predecessors(catalog, selected, resolved.keys())
     automatic_ids = {key for key, rule in selected.items() if rule.automatic_from is not None}
     if automatic_ids:
         triggers = localized_rows(root, "MisBase", automatic_ids, ("AutoAcceptTrigerType",))
@@ -273,6 +275,13 @@ def load_continuations(root, path, rewards, quests, scenes):
                 if "auto_accept_next" in resolved[parent]:
                     raise ValueError(f"Multiple automatic follow-ups for mission {parent}")
                 resolved[parent]["auto_accept_next"] = key
+        if rule.prerequisite_alternatives is not None:
+            record(
+                "game_mission_prerequisite_alternatives",
+                mission_id=key,
+                available=parents,
+                pending=sorted(set(rule.prerequisite_alternatives) - set(parents)),
+            )
         resolved[key] = mission
         reachable[key] = professions
         additions.append(mission)
@@ -367,12 +376,13 @@ def spawn_defeat_targets(key, scene, placement, npc_id, attrs, loot):
     return replace(scene, npcs=(*scene.npcs, *additions))
 
 
-def authored_predecessors(catalog, selected):
-    """Bind authored rules to unconditional, gated and selected automatic links.
+def authored_predecessors(catalog, selected, existing):
+    """Bind authored rules to unconditional, gated and explicitly selected links.
 
     Args:
         catalog: Validated source mission links.
         selected: Authored rules indexed by mission ID.
+        existing: Previously configured mission IDs.
 
     Returns:
         Predecessor IDs in source order for each selected rule.
@@ -390,6 +400,13 @@ def authored_predecessors(catalog, selected):
         ):
             raise ValueError(f"Profession branch requires matching copy admission for mission {key}")
     automatic = {key: rule.automatic_from for key, rule in selected.items() if rule.automatic_from is not None}
+    alternatives = {
+        key: rule.prerequisite_alternatives
+        for key, rule in selected.items()
+        if rule.prerequisite_alternatives is not None
+    }
+    if alternatives.keys() & (branches.keys() | automatic.keys()):
+        raise ValueError("An explicit OR condition requires ordinary source links")
     server_backed = {
         key for key, rule in selected.items() if rule.client_accept is not None or rule.client_copy or key in automatic
     }
@@ -397,7 +414,7 @@ def authored_predecessors(catalog, selected):
     incoming.update(
         unconditional_predecessors(
             catalog,
-            (key for key in selected if key not in branches and key not in automatic),
+            (key for key in selected if key not in branches and key not in automatic and key not in alternatives),
             "mission rule",
             server_backed=server_backed,
         )
@@ -415,11 +432,22 @@ def authored_predecessors(catalog, selected):
         incoming[key] = sorted(parents)
     for previous, (client, links, _) in catalog.items():
         for column, key in links.items():
-            if key not in branches:
-                continue
-            if (client and previous not in server_backed) or column != branches[key].column:
-                raise ValueError(f"Incompatible profession branch from {previous} to mission {key}")
-            incoming[key].append(previous)
+            if key in alternatives:
+                if column != "NextMisID0" or len(links) != 1:
+                    raise ValueError(f"Incompatible alternative prerequisite from {previous} to mission {key}")
+                incoming[key].append(previous)
+            elif key in branches:
+                if (client and previous not in server_backed) or column != branches[key].column:
+                    raise ValueError(f"Incompatible profession branch from {previous} to mission {key}")
+                incoming[key].append(previous)
+    configured = existing | selected.keys()
+    for key, declared in alternatives.items():
+        if len(set(declared)) != len(declared) or set(incoming[key]) != set(declared):
+            raise ValueError(f"Incomplete or incompatible OR prerequisites for mission {key}")
+        active = configured.intersection(declared)
+        if not active or any(catalog[parent][0] and parent not in server_backed for parent in active):
+            raise ValueError(f"No compatible configured OR route for mission {key}")
+        incoming[key] = sorted(active)
     return incoming
 
 

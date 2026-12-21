@@ -1,6 +1,6 @@
 # Four-city authored continuations test
 
-This profile extends the four-city laboratory profile by twenty-two quests. Use
+This profile extends the four-city laboratory profile by twenty-four quests. Use
 it with the same mounted maps, starting stats, inventory and other profiles
 as the guide delivery tests. It replaces `guide-deliveries-test.toml`.
 
@@ -125,6 +125,18 @@ therefore reports missing quests.
   917–921 and 901–905 remain open. The locally selected automatic deliveries
   prevent abandonment to retain the role's reachable progression until their
   native repeat acceptance behavior is established.
+- The Beast merchant 910 gives 28 XP/40 silver and bound Amber 20136;
+  its automatic successor 273 gives 42 XP/60 silver. The prerequisite OR
+  condition for 910 and both bonus values are checked against the Global
+  1.799 source tables (bundle SHA-256 prefix `4d12c20d6b4e7566`). The
+  merchant and guard stages apply the previously checked Human behavior
+  as a local extrapolation. Quest 910 declares all four original
+  alternatives: 183, 1986, 1987 and 1999. This ordinary profile admits only
+  completed 183 and 1986, leaving the other two pending. The separately
+  enabled experimental client-copy profile can also admit completed 1987;
+  an incomplete 1999 chain cannot grant the merchant route. Its guard
+  delivery uses the selected mounted `NextMisID1` link, with the same
+  local abandonment policy as 257 and 285.
 - The copy layouts for 184, 394, 600, 605 and 606 use explicit unique-floor
   fallbacks because their mounted entry height is outside the navigation
   tolerance. The 184 entry is particularly inconsistent (mounted Y=139,

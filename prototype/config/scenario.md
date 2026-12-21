@@ -495,6 +495,16 @@ this mapping and be reachable from the loaded predecessor route. If a
 conditional branch lacks an explicit mapping, disagrees with the source,
 or leads through an unconfigured client-only predecessor, the load fails.
 
+For a separately reviewed OR condition, `prerequisite_alternatives` lists
+all source predecessor mission IDs, including branches whose server profiles
+are still missing. The loader checks that this list matches the entire
+incoming `NextMisID0` set. It admits the roles that completed one of the
+configured predecessor routes and reports those available and pending IDs
+on each load. At least one route must be configured. A client-only predecessor
+only participates after an explicit server profile has been enabled for it.
+Ordinary rules without this declared OR condition still require all mounted
+predecessor profiles.
+
 A client-only interactive milestone with a mounted client-accept action and
 no NPC acceptance can be selected explicitly using `client_accept`, with
 its `logic_id`, `min_level`, and `profession` or `professions`. Configure the

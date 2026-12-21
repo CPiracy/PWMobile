@@ -591,11 +591,14 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
         return copy_assignment(client, state, source, copy.return_position)
 
-    def reject_continuation(pair):
-        """Refuse the same profession branch after its predecessor for another class."""
+    def reject_continuation(pair, *, reach_giver=False):
+        """Refuse an unearned continuation for the selected character."""
         state, mission = pair
         account, role, *_ = state
+        saved = state[3]
         with select_role(state) as client:
+            if reach_giver and mission.npc is not None:
+                saved = walk_area(client, state, game.scenes[mission.scene_class], saved, mission.npc.area)
             before, balance = game.role(account, role), holdings(role, mission)
             client.send(11257, integer(1, mission.mission_id))
             assert wait_for(client, 10482) == {2: 0}, state
@@ -608,6 +611,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             assert holdings(role, mission) == balance, state
             with web.transaction() as database:
                 assert mission_store.mission_stage(database, role, mission.mission_id) is None, state
+        return (*state[:3], saved, *state[4:])
 
     def complete_continuation(pair):
         """Resume an authored objective, complete it, and verify exactly one reward."""
@@ -780,3 +784,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         assert covered == selected
         with serve() as (web, game), ThreadPoolExecutor(12) as pool:
             list(pool.map(check_continuation_restart, completed.values()))
+        alternative_limits = {rule["limit_id"] for rule in rules if "prerequisite_alternatives" in rule}
+        for mission_id in sorted(key for key in selected if int(rows[key]["LimitID"]) in alternative_limits):
+            mission = missions[mission_id]
+            with serve() as (web, game), ThreadPoolExecutor(12) as pool:
+                with web.transaction() as database:
+                    denied = [
+                        (state, mission)
+                        for state in completed.values()
+                        if state[2] == mission.scene_class and not mission.prerequisite_met(database, state[1])
+                    ]
+                moved = list(pool.map(lambda pair: reject_continuation(pair, reach_giver=True), denied))
+                completed.update({state[0]: state for state in moved})
+            print(f"Rejected missing alternative for {mission_id} across {len(denied)} roles", flush=True)

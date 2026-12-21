@@ -1348,3 +1348,102 @@ def test_automatic_delivery_selects_an_explicit_mounted_predecessor(world, tmp_p
     assert not missions[656].can_abandon
     assert missions[656].turn_in_npc.data_id == 39
     assert 657 not in missions and missions[831].auto_accept_next is None
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "with_client_copy",
+        "missing_declaration",
+        "omitted_alternative",
+        "unknown_alternative",
+        "duplicate",
+        "wrong_column",
+        "no_available_route",
+    ],
+)
+def test_explicit_alternatives_preserve_only_configured_prerequisite_routes(world, tmp_path, problem):
+    """An incomplete graph may admit only the implemented members of a verified OR condition."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        header.append("NextMisID1")
+        for row in data:
+            row.append("-1")
+            if row[0] in ("656", "657"):
+                column = "NextMisID1" if row[0] == "657" and problem == "wrong_column" else "NextMisID0"
+                row[header.index(column)] = "658"
+            if row[0] == "657":
+                row[header.index("IsClientMis")] = "1"
+        terminal = next(row for row in data if row[0] == "655").copy()
+        for name, value in (
+            ("Id", 658),
+            ("LimitID", 104),
+            ("LogicID0", 504),
+            ("EventTriggerID", -1),
+            ("NextAlphaMisID0", -1),
+            ("NextBetaMisID0", -1),
+        ):
+            terminal[header.index(name)] = str(value)
+        data.append(terminal)
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        terminal = next(row for row in data if row[0] == "655").copy()
+        terminal[0] = "658"
+        data.append(terminal)
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+
+    final = {
+        "limit_id": 104,
+        "logic_id": 504,
+        "prerequisite_alternatives": [656, 657],
+        "action": {"complete_on_accept": True},
+    }
+    if problem == "missing_declaration":
+        del final["prerequisite_alternatives"]
+    elif problem == "omitted_alternative":
+        final["prerequisite_alternatives"] = [656]
+    elif problem == "unknown_alternative":
+        final["prerequisite_alternatives"] = [656, 657, 999]
+    elif problem == "duplicate":
+        final["prerequisite_alternatives"].append(657)
+    elif problem == "no_available_route":
+        rules.pop()
+    elif problem == "with_client_copy":
+        world.game_extra_scene[-1]["npcs"].append(
+            {"server_id": 9001, "data_id": 761, "position": [0.25, 2.5, 0.25], "level": 1, "force": 3}
+        )
+        rules.append(
+            {
+                "limit_id": 103,
+                "logic_id": 503,
+                "client_copy": True,
+                "branch": {"column": "NextBetaMisID0", "profession": 1},
+                "action": {
+                    "copy_scene": {
+                        "scene_class": 19,
+                        "min_level": 1,
+                        "profession": 1,
+                        "excluded_missions": [656],
+                        "defeat_targets": [9001],
+                        "return_position": [0.25, 2.5, 0.25],
+                    }
+                },
+            }
+        )
+    world.game_mission_rules.write_text(json.dumps([final, *rules]))
+    if problem not in (None, "with_client_copy"):
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    missions = parse_missions(game_options(world)[1]["quest"])
+    assert missions[658].prerequisites == ((656, 657) if problem == "with_client_copy" else (656,))
+    assert missions[656].copy_scene.allowed_professions == (0,)
+    if problem == "with_client_copy":
+        assert missions[657].copy_scene.allowed_professions == (1,)
+    else:
+        assert 657 not in missions

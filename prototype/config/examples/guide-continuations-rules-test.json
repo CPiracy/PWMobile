@@ -540,5 +540,31 @@
     "action": {
       "complete_on_accept": true
     }
+  },
+  {
+    "limit_id": 910,
+    "logic_id": 9100,
+    "prerequisite_alternatives": [
+      183,
+      1986,
+      1987,
+      1999
+    ],
+    "action": {
+      "complete_on_accept": true
+    }
+  },
+  {
+    "limit_id": 273,
+    "logic_id": 56666,
+    "automatic_from": [
+      {
+        "mission_id": 910,
+        "column": "NextMisID1"
+      }
+    ],
+    "action": {
+      "complete_on_accept": true
+    }
   }
 ]

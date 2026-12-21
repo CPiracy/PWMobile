@@ -109,6 +109,45 @@ def test_mesh_overlay_requires_simple_ground_and_matching_map():
         assert not mesh.supports(PoleGrid(header + floor + cell), start, end)
 
 
+def test_ground_mesh_does_not_allow_a_vertical_switch_between_exact_floors():
+    """Two independent supports at the same XZ cannot authorize a vertical grounded move."""
+    from pwm.game.global_game import Scene
+    from pwm.game.navigation import wire_height
+
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 4, 2, 1)
+    cells = struct.pack("<IBBHHHH", 0, 2, 0, 100, 0, 140, 120) * 2
+    grid = PoleGrid(header + cells)
+    faces = strip(0, 1, 1, 1) + strip(0, 1, 1.4, 1.4)
+    mesh = GroundMesh({"scene_class": 7, "triangles": [[list(v) for v in face] for face in faces]}, 7)
+    lower, upper = (0.25, 1.0, 0.25), (0.25, wire_height(1.4), 0.25)
+    scene = Scene(7, lower, ground=grid, ground_mesh=mesh, require_ground_contact=True)
+    for start, end in ((lower, upper), (upper, lower)):
+        assert scene.accepts_saved_position(start, scene.ground_profile)
+        assert not scene.accepts_move(start, end)
+        neighbor = (0.625, start[1], start[2])
+        assert scene.accepts_move(start, neighbor)
+        assert scene.accepts_move(neighbor, start)
+
+
+def test_ground_move_can_reach_an_upper_step_from_an_adjacent_single_floor():
+    """Keep a connected incline walkable near the boundary of a layered cell."""
+    from pwm.game.global_game import Scene
+    from pwm.game.navigation import wire_height
+
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 4, 2, 1)
+    single = struct.pack("<IBBHH", 0, 1, 0, 120, 0)
+    layered = struct.pack("<IBBHHHH", 0, 2, 0, 100, 0, 160, 140)
+    grid = PoleGrid(header + single + layered)
+    faces = strip(0, 1, 0.85, 1.65)
+    mesh = GroundMesh({"scene_class": 7, "triangles": [[list(v) for v in face] for face in faces]}, 7)
+    lower, upper = (0.4375, wire_height(1.2), 0.25), (0.9375, wire_height(1.6), 0.25)
+    scene = Scene(7, lower, ground=grid, ground_mesh=mesh, require_ground_contact=True)
+    for start, end, references in ((lower, upper, (1.2, 1.6)), (upper, lower, (1.6, 1.2))):
+        assert supports_mesh_move(faces, start, end, height_tolerance=grid.step, reference_heights=references)
+        assert scene.accepts_move(start, end)
+        assert scene.accepts_saved_position(end, scene.ground_profile)
+
+
 def test_mesh_overlay_rejects_switch_between_disconnected_levels_across_short_steps():
     """Keep a POLE-supported origin on its own level, even when only the upper mesh is exported."""
     header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 0.5, 10, 1, 1)

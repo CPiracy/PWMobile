@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from pwm.game.navigation import PoleGrid, read_poles
+from pwm.game.navigation import PoleGrid, read_poles, wire_height
 
 HEADER = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 18.0, 2, 1)
 GRID = struct.pack("<IBBHHHH", 17, 1, 1, 243, 181, 198, 155) + struct.pack("<IBB", 0, 0, 0)
@@ -141,6 +141,63 @@ class ReadPolesTest(unittest.TestCase):
                 self.assertFalse(grid.in_water((0.25, outside, 0.25)))
                 self.assertTrue(grid.supports_grounded_move((0.25, edge, 0.25), (0.75, edge, 0.25), allow_swim=True))
 
+    def test_vertical_ground_move_cannot_switch_exact_floors(self):
+        """Keep stationary ground corrections and horizontal walking on each confirmed floor."""
+        dry = struct.pack("<IBBHHHH", 0, 2, 0, 100, 0, 140, 120)
+        water_above = struct.pack("<IBBHHHHHH", 0, 2, 1, 100, 0, 140, 120, 250, 200)
+        lower, upper = (0.25, 1.0, 0.25), (0.25, wire_height(1.4), 0.25)
+        for cell in (dry, water_above):
+            grid = PoleGrid(HEADER + cell * 2)
+            for start, end in ((lower, upper), (upper, lower)):
+                with self.subTest(water_above=cell == water_above, start=start, end=end):
+                    self.assertTrue(grid.on_surface(start))
+                    self.assertTrue(grid.on_surface(end))
+                    self.assertFalse(grid.supports_grounded_move(start, end))
+                    self.assertFalse(grid.supports_grounded_move(start, end, allow_swim=True))
+                    adjusted = (start[0], wire_height(start[1] + 0.01), start[2])
+                    neighbor = (0.75, start[1], start[2])
+                    self.assertTrue(grid.supports_grounded_move(start, adjusted))
+                    self.assertTrue(grid.supports_grounded_move(adjusted, start))
+                    self.assertTrue(grid.supports_grounded_move(start, neighbor))
+                    self.assertTrue(grid.supports_grounded_move(neighbor, start))
+
+    def test_crossing_a_thin_floor_is_blocked_inside_a_layered_cell(self):
+        """Keep diagonal and partial steps from crossing an independent solid platform."""
+        low, high = (0.25, 1.07, 0.25), (0.37, 1.36, 0.33)
+        floor, platform = (100, 0), (140, 120)
+        for liquid in ((), ((300, 75),)):
+            for surfaces in ((floor, platform), (platform, floor)):
+                cell = struct.pack("<IBB", 0, 2, len(liquid))
+                cell += b"".join(struct.pack("<HH", *span) for span in (*surfaces, *liquid))
+                grid = PoleGrid(HEADER + cell * 2)
+                for start, end in ((low, high), (high, low)):
+                    with self.subTest(water=bool(liquid), start=start, surfaces=surfaces):
+                        self.assertFalse(grid.supports_grounded_move(start, end, allow_swim=True))
+                        self.assertFalse(grid.supports_grounded_move(start, end))
+                        adjusted = (start[0] + 0.01, start[1] + 0.015, start[2])
+                        self.assertTrue(grid.supports_grounded_move(start, adjusted))
+                seam = (0.25, wire_height(1.2), 0.25)
+                for start, end in ((low, high), (high, low)):
+                    self.assertFalse(
+                        grid.supports_grounded_move(start, seam, allow_swim=True)
+                        and grid.supports_grounded_move(seam, end, allow_swim=True)
+                    )
+
+    def test_water_under_a_thin_platform_cannot_bypass_it_in_two_steps(self):
+        """Keep swimmers in the lower pool when water ends at the underside of an upper walk."""
+        low, seam, high = (0.25, 1.1, 0.25), (0.28, 1.32, 0.25), (0.27, wire_height(1.4), 0.25)
+        for floor in ((), ((100, 50),)):
+            wet = struct.pack("<IBB", 0, len(floor) + 1, 1)
+            wet += b"".join(struct.pack("<HH", *span) for span in (*floor, (140, 135), (225, 75)))
+            grid = PoleGrid(HEADER + wet * 2)
+            for start, end in ((low, seam), (seam, low)):
+                self.assertTrue(grid.in_water(start))
+                self.assertTrue(grid.in_water(end))
+                self.assertTrue(grid.supports_grounded_move(start, end, allow_swim=True))
+            for start, end in ((seam, high), (high, seam)):
+                with self.subTest(floor=floor, start=start):
+                    self.assertFalse(grid.supports_grounded_move(start, end, allow_swim=True))
+
     def test_vertical_swimming_requires_continuous_support_across_layers(self):
         """A narrow dry gap between layers blocks both ascent and descent."""
         start, end = (0.25, 2.0, 0.25), (0.25, 3.0, 0.25)
@@ -178,6 +235,24 @@ class ReadPolesTest(unittest.TestCase):
             with self.subTest(position=position):
                 self.assertFalse(grid.in_water(position))
         self.assertFalse(grid.supports_grounded_move(surface, (0.75, 3.9, 0.25), allow_swim=True))
+
+    def test_recovery_requires_an_exact_wire_height_among_multiple_floors(self):
+        """Use the same exact height match for an authored hint and a saved float32 coordinate."""
+        layered = struct.pack("<IBBHHHH", 0, 2, 0, 243, 181, 417, 376)
+        empty = struct.pack("<IBB", 0, 0, 0)
+        grid = PoleGrid(HEADER + layered + empty)
+        for height in (2.43, 4.17):
+            (bits,) = struct.unpack("<I", struct.pack("<f", height))
+            for hint in (height, wire_height(height)):
+                with self.subTest(height=height, hint=hint):
+                    self.assertEqual(grid.resolve_entry((0.25, hint, 0.25), recovery=True), (0.25, height, 0.25))
+            for offset in (-1, 1):
+                (neighbor,) = struct.unpack("<f", struct.pack("<I", bits + offset))
+                with self.subTest(height=height, neighbor=neighbor):
+                    with self.assertRaises(ValueError):
+                        grid.resolve_entry((0.25, neighbor, 0.25), recovery=True)
+        with self.assertRaises(ValueError):
+            grid.resolve_entry((0.25, 3.3, 0.25), recovery=True)
 
     def test_derives_entry_height_only_for_an_unambiguous_base_surface(self):
         empty = struct.pack("<IBB", 0, 0, 0)

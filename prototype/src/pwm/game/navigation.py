@@ -163,7 +163,7 @@ class PoleGrid:
         Args:
             position: Candidate coordinates with a height hint.
             recovery: Allow a stale height on a single floor. Require an exact
-                table height when several floors overlap.
+                wire height match when several floors overlap.
 
         Returns:
             Coordinates projected onto the selected surface.
@@ -186,17 +186,13 @@ class PoleGrid:
         if extra or (2 * ix + 1, 2 * iz + 1) in self.region_cells:
             raise ValueError("Entry has additional navigation intervals")
         heights = set(self.surfaces_at(x, z))
-        if recovery:
-            if len(heights) == 1:
-                return x, heights.pop(), z
-            if y not in heights:
-                raise ValueError("Safe point requires one base height or an exact floor match")
-            return x, y, z
+        if recovery and len(heights) == 1:
+            return x, heights.pop(), z
         if not heights:
             raise ValueError("Entry cell has no base surface")
         if len(heights) != 1:
-            hint = struct.pack("<f", y)
-            heights = {height for height in heights if struct.pack("<f", height) == hint}
+            hint = wire_height(y)
+            heights = {height for height in heights if wire_height(height) == hint}
             if len(heights) != 1:
                 raise ValueError("Entry cell has multiple base surfaces without an exact height match")
         (height,) = heights
@@ -261,12 +257,61 @@ class PoleGrid:
         x, y, z = position
         return any(low <= y <= high for low, high in self.ground_layers(x, z))
 
+    def crosses_platform(self, start, end, *, allow_swim):
+        """Detect a change of floor within one cell with overlapping support.
+
+        Two floors can both be within the height tolerance. The underside
+        of a separate slab divides the cell even when a step is split there.
+        Across a cell boundary the next support may be a valid step up.
+
+        Args:
+            start: Last confirmed position.
+            end: Requested position.
+            allow_swim: Check for water reaching the underside of a slab.
+
+        Returns:
+            Whether the path crosses the underside of a separate platform.
+        """
+        x, y, z = start
+        cell = self.cell_at(x, z)
+        if cell is None or cell != self.cell_at(end[0], end[2]):
+            return False
+        ix, iz = cell
+        offset = self.offsets[ix * self.nz + iz]
+        count, water = CELL.unpack_from(self.payload, offset)
+        if count < 2 and not (water and allow_swim):
+            return False
+        low, high = sorted((wire_height(y), wire_height(end[1])))
+        floor = None
+        for top, bottom in sorted(
+            INTERVAL.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES) for index in range(count)
+        ):
+            boundary = wire_height(bottom / 100)
+            if bottom < top and low <= boundary < high:
+                if floor is not None and floor < bottom and (top - floor) / 100 <= 2 * self.step:
+                    return True
+                if water and allow_swim and any(bed < boundary <= surface for bed, surface in self.water_layers(x, z)):
+                    return True
+            floor = top
+        return False
+
     def supports_grounded_move(self, start, end, *, allow_swim=False):
-        """Check a straight movement segment for continuous ground or water contact."""
+        """Check a straight movement segment for continuous ground or water contact.
+
+        Args:
+            start: Last confirmed position.
+            end: Requested position.
+            allow_swim: Include continuous mapped water intervals.
+
+        Returns:
+            Whether the entire segment has support without crossing a platform.
+        """
         supported = self.on_ground_or_water if allow_swim else self.on_surface
         if not supported(start) or not supported(end):
             return False
         dx, dy, dz = (target - origin for origin, target in zip(start, end))
+        if dy and self.crosses_platform(start, end, allow_swim=allow_swim):
+            return False
         span = max(abs(dx), abs(dz), abs(dy) if allow_swim else 0)
         steps = max(1, math.ceil(span / self.step * 2))
         if abs(dy) > self.step * steps:

@@ -202,6 +202,9 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
 def read_mission_links(root):
     """Check that the same branches lead to the same tasks in each locale.
 
+    Allow one text description before the data, ignoring commented rows.
+    Compare each translation against the first table in sorted path order.
+
     Args:
         root: Mounted CDN directory.
 
@@ -229,14 +232,19 @@ def read_mission_links(root):
             if column_names is not None and set(columns) != column_names:
                 raise ValueError(f"Inconsistent mission link columns in {path}")
             column_names = set(columns)
+            first = True
             for row in rows:
                 identifier = row["Id"] or ""
-                valid_flag = row["IsClientMis"] in ("0", "1")
-                header = identifier and not links and not valid_flag and not identifier.isdecimal()
-                if identifier.startswith("#") or header:
+                if identifier.startswith("#"):
                     continue
+                if None in row or any(row[name] is None for name in columns):
+                    raise ValueError(f"Invalid mission links in {path}:{rows.line_num}")
+                if first:
+                    first = False
+                    if all(row[name].strip() and not row[name].strip().lstrip("+-").isdecimal() for name in columns):
+                        continue
                 try:
-                    if not identifier.isdecimal() or not valid_flag or any(row[b] is None for b in columns):
+                    if not identifier.isdecimal() or row["IsClientMis"] not in ("0", "1"):
                         raise ValueError
                     key = int(identifier)
                     if key in links:
@@ -246,9 +254,14 @@ def read_mission_links(root):
                 except ValueError:
                     raise ValueError(f"Invalid mission links in {path}:{rows.line_num}") from None
                 links[key] = row["IsClientMis"] == "1", targets, type_pair
-        if catalog is not None and links != catalog:
-            raise ValueError(f"Inconsistent mission links in {path}")
-        catalog = links
+                if catalog is not None and catalog.get(key) != links[key]:
+                    issue = "changed" if key in catalog else "extra"
+                    raise ValueError(f"Inconsistent mission links in {path}:{rows.line_num}: {issue} ID {key}")
+        if catalog is None:
+            catalog = links
+        elif len(links) != len(catalog):
+            missing = min(catalog.keys() - links.keys())
+            raise ValueError(f"Inconsistent mission links in {path}: missing ID {missing}")
     if not catalog:
         raise ValueError("Missing CDN mission links")
 

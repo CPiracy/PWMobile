@@ -817,3 +817,53 @@ def test_scene_coverage_checks_private_template_separately(tmp_path, capsys, hom
     assert event["home_template"] == home_id
     assert event["outside_catalog"] == ([999] if home_id == 999 else [])
     assert event["unconfigured_sources"] == [38]
+
+
+@pytest.mark.parametrize(
+    ("bad_row", "line"),
+    [
+        ("identifier\tflag\tlink\nbad\tbad\t0", 3),
+        ("identifier\tflag\tlink\nother\tdescription\ttext", 3),
+        ("# note\nidentifier\tflag\tlink\nbad\tbad\t0", 4),
+        ("bad\tbad\t0", 2),
+        ("11\t0\t0\textra", 2),
+    ],
+)
+def test_mission_table_cannot_hide_a_damaged_record(tmp_path, bad_row, line):
+    """Distinguish a single description row from malformed data.
+
+    Args:
+        tmp_path: Temporary resource mount.
+        bad_row: Invalid prefix before the first valid record.
+        line: Physical line of the damaged record in the file.
+    """
+    from pwm.config.acceptance import read_mission_links
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"Id\tIsClientMis\tNextMisID0\n{bad_row}\n12\t0\t0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"Invalid mission links .*MisBase_JD\.txt:{line}$"):
+        read_mission_links(tmp_path)
+
+
+@pytest.mark.parametrize(("localized", "issue"), [("11\t0\t7", "changed"), ("12\t0\t0", "extra"), ("", "missing")])
+def test_mission_table_disagreement_names_the_file_and_record(tmp_path, localized, issue):
+    """Locate a mismatch across languages without disclosing row contents.
+
+    Args:
+        tmp_path: Temporary resource mount.
+        localized: Replacement for the reference record in the second language.
+        issue: Expected diagnostic category.
+    """
+    from pwm.config.acceptance import read_mission_links
+
+    for language, data in (("EN", "11\t0\t0"), ("FR", localized)):
+        path = tmp_path / f"UpdateResPackage/ResData/{language}/Table/MisBase_JD.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"Id\tIsClientMis\tNextMisID0\n# description\n{data}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Inconsistent mission links") as error:
+        read_mission_links(tmp_path)
+    assert str(path) in str(error.value)
+    assert f"{issue} ID {12 if issue == 'extra' else 11}" in str(error.value)
+    if issue != "missing":
+        assert f"{path}:3" in str(error.value)

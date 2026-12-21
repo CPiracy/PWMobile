@@ -2158,6 +2158,24 @@ class Scene:
             return False
         return len(self.ground.surfaces_at(x, z)) == 1
 
+    def accepts_legacy_entry_position(self, position):
+        """Check the projected path between legacy saved and decoded coordinates.
+
+        Args:
+            position: Legacy coordinates without a verified terrain identity.
+
+        Returns:
+            Whether both coordinates select one connected, unconditional surface.
+        """
+        if not self.accepts_legacy_saved_position(position):
+            return False
+        entry = tuple(wire_height(value) for value in position)
+        if not self.accepts_legacy_saved_position(entry):
+            return False
+        original = self.ground.resolve_entry(position)
+        assigned = self.ground.resolve_entry(entry)
+        return self.accepts_move(original, assigned) and self.accepts_move(assigned, original)
+
     def ground_correction(self, position):
         """Prefer a correction in the original cell when rounding to centimetres.
 
@@ -12573,11 +12591,7 @@ class GameHandler(BaseRequestHandler):
             and not wrong_scene
             and saved_class is not None
             and (
-                (
-                    role["ground_profile"] is None
-                    and scene.accepts_legacy_saved_position(position)
-                    and scene.accepts_legacy_saved_position(tuple(wire_height(value) for value in position))
-                )
+                (role["ground_profile"] is None and scene.accepts_legacy_entry_position(position))
                 or (
                     scene.legacy_ground_profile is not None
                     and role["ground_profile"] == scene.legacy_ground_profile

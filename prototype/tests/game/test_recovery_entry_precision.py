@@ -20,23 +20,36 @@ from pwm.game.navigation import PoleGrid, wire_height
 
 @pytest.mark.parametrize("profile", ["current", "legacy", "legacy-hash"])
 @pytest.mark.parametrize("unsafe", [True, False], ids=["unrepresentable-edge", "supported-edge"])
-def test_saved_role_assignment_respects_float32_surface(tmp_path, profile, unsafe):
+@pytest.mark.parametrize("adjacent", ["gap", "wall"])
+def test_saved_role_assignment_respects_float32_surface(tmp_path, profile, unsafe, adjacent):
     """Existing saves must only be resumed at a supported assigned coordinate.
 
     Args:
         tmp_path: Isolated world database.
         profile: Ground profile stored in the old role record.
         unsafe: Whether float32 rounds across the unsupported edge.
+        adjacent: Whether the new cell is unavailable or separated by a wall.
     """
     header = pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 10.0, 2, 2)
     cell = pack("<IBBHH", 0, 1, 0, 250, 200)
     gap = pack("<IBB", 0, 0, 0)
-    grid = PoleGrid(header + cell * 2 + gap * 2)
+    grid = PoleGrid(header + cell * 2 + (gap if adjacent == "gap" else cell) * 2)
+    mesh = None
+    if adjacent == "wall":
+        x = 0.49999999995
+        a, b, c, d = (x, 2, 0), (x, 3, 0), (x, 3, 1), (x, 2, 1)
+        e, f, g, h = (0, 2.5, 0), (0, 2.5, 1), (1, 2.5, 1), (1, 2.5, 0)
+        triangles = [[list(vertex) for vertex in face] for face in ((a, b, c), (a, c, d), (e, f, g), (e, g, h))]
+        mesh = GroundMesh({"scene_class": 11, "triangles": triangles}, 11)
     spawn = (0.25, 2.5, 0.25)
-    scene = Scene(11, spawn, ground=grid, require_ground_contact=True, recovery_point=spawn)
+    scene = Scene(11, spawn, ground=grid, ground_mesh=mesh, require_ground_contact=True, recovery_point=spawn)
     original = (0.4999999999 if unsafe else 0.4999999, 2.5, 0.25)
     assert scene.accepts_saved_position(original, scene.ground_profile)
-    assert scene.accepts_saved_position(tuple(map(wire_height, original)), scene.ground_profile) is not unsafe
+    assert scene.accepts_entry_position(original, scene.ground_profile) is not unsafe
+    if adjacent == "wall" and unsafe:
+        encoded = tuple(map(wire_height, original))
+        assert scene.accepts_legacy_saved_position(encoded)
+        assert not scene.accepts_move(original, encoded)
     saved_profile = {
         "current": scene.ground_profile,
         "legacy": None,

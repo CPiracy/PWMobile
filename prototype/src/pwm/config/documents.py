@@ -236,7 +236,10 @@ def _reference_order(path, original, current):
         ValueError: A replacement and a move cannot be distinguished.
     """
     if path[:2] != ("scenario", "profiles") or not (
-        path[-1] in _REFERENCES or path[-2] in ("guild_rosters", "slots") or path[-2:] == ("auction", "items")
+        path[-1] in _REFERENCES
+        or path[-2] in ("guild_rosters", "slots")
+        or path[-2:] == ("auction", "items")
+        or path[:-1] == ("scenario", "profiles", "system_market", "categories")
     ):
         return None
 

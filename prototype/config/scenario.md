@@ -524,6 +524,9 @@ categories.materials = [12, 9, 7]
 categories.tools = []
 ```
 
+The configuration editor moves item comments with the associated IDs.
+When changing the assortment, save replacements separately from reordering.
+
 The first page of `materials` contains 12 and 9. The second contains 7.
 Request page 1 of an empty category to receive no items and a total of
 zero pages. Unknown categories, out-of-range pages, missing items and

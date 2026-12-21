@@ -41,8 +41,7 @@ class ProfessionAdmission(Model):
         Raises:
             ValueError: A profession restriction is absent, repeated or ambiguous.
         """
-        fields = self.model_fields_set & {"profession", "professions"}
-        if len(fields) != 1 or (self.profession is None and self.professions is None):
+        if (self.profession is None) == (self.professions is None):
             raise ValueError("Admission requires exactly one profession restriction")
         if self.professions is not None and len(set(self.professions)) != len(self.professions):
             raise ValueError("Admission professions must be distinct")

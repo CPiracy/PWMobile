@@ -168,6 +168,22 @@ def test_invalid_profession_in_mission_route(value, section):
         parse_mission(profile, 109)
 
 
+@pytest.mark.parametrize("restriction", [{"profession": 0}, {"professions": [0, 2, 14]}])
+def test_profession_admission_survives_settings_validation(restriction):
+    """Preserve both admission forms when settings serialize unused defaults.
+
+    Args:
+        restriction: Single profession or an explicit group including profession zero.
+    """
+    profile = quest_route(0)
+    for admission in (profile["client_accept"], profile["action"]["copy_scene"]):
+        del admission["profession"]
+        admission.update(restriction)
+    settings = Profiles(quest=profile | {"npc": {"json_null": True}})
+    restored = Profiles.model_validate(settings.model_dump())
+    assert restored.model_dump(exclude_none=True) == settings.model_dump(exclude_none=True)
+
+
 def test_quest_admission_accepts_an_explicit_profession_group():
     """Use the same grouped admission at the client invitation and copy entrance."""
     profile = quest_route(1)

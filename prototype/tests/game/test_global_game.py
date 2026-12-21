@@ -24848,6 +24848,69 @@ class GlobalGameTest(LoopbackCase):
                         self.assertEqual(tuple(saved[k] for k in "xyz"), step)
                         self.assertEqual(saved["scene_instance"], 1 if action == "walk" else 2)
 
+    def test_recovery_discarded_on_copy_round_trip(self):
+        """Keep the old countdown from overwriting a return to the same point."""
+        start, safe = (1, 2, 3), (4, 5, 6)
+        source = Scene(11, start, recovery_point=safe)
+        copy = Scene(42, (0, 0, 0), instance=37, exit_to=11, recovery_point=(1, 0, 0))
+        factory = partial(GlobalGameServer, recovery_cast_ms=6000)
+        with (
+            patch("pwm.game.global_game.Timer") as timers,
+            self.serve(source, game_factory=factory, extra_scenes=(copy,)) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            now = 1000
+            web.clock = lambda: now
+            self.take(client, 10003)
+            role = self.create(client, "ReturnCopyRoundTrip")
+            self.assertEqual(self.read_scene(client, role), start)
+            client.send(10276, integer(1, 1))
+            self.flush_commands(client)
+            client.send(12537, integer(1, 2))
+            self.take(client, 10639)
+            self.flush_commands(client)
+            _, finish, args = timers.call_args.args
+            account = web.account_for_session("local")
+            with account.lock:
+                handler = game.active_handler(account, role)
+                handler.enter_scene(game.role(account.id, role), destination=copy)
+            self.assertEqual(self.read_scene(client, role, class_id=42, include_config=False), copy.spawn)
+            client.send(10276, integer(1, 1))
+            self.flush_commands(client)
+            timers.return_value.cancel.assert_called_once()
+            now += 6
+            finish(*args)
+            client.send(12537, integer(1, 2))
+            self.flush_commands(client)
+            timers.assert_called_once()
+            saved = game.role(account.id, role)
+            self.assertEqual(
+                (saved["scene_class"], saved["scene_instance"], tuple(saved[k] for k in "xyz")),
+                (copy.class_id, copy.instance, copy.spawn),
+            )
+            with account.lock:
+                handler.enter_scene(saved, destination=source, entry_position=start)
+            self.assertEqual(self.read_scene(client, role, include_config=False), start)
+            client.send(10276, integer(1, 1))
+            self.flush_commands(client)
+            finish(*args)
+            returned = game.role(account.id, role)
+            self.assertEqual(
+                (returned["scene_class"], returned["scene_instance"], tuple(returned[k] for k in "xyz")),
+                (source.class_id, source.instance, start),
+            )
+            client.send(12537, integer(1, 2))
+            self.take(client, 10639)
+            self.flush_commands(client)
+            finish(*args)
+            self.assertEqual(tuple(game.role(account.id, role)[k] for k in "xyz"), start)
+            _, complete, current = timers.call_args.args
+            now += 6
+            complete(*current)
+            self.take(client, 10937)
+            self.take(client, 10049)
+            self.assertEqual(tuple(game.role(account.id, role)[k] for k in "xyz"), safe)
+
     def test_recovery_does_not_skip_instance_exit_rules(self):
         """Refuse an ordinary recovery cast on a map with a separate exit."""
         scene = Scene(11, (1, 2, 3), recovery_point=(4, 5, 6), exit_to=42)

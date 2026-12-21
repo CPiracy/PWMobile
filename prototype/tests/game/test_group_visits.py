@@ -414,6 +414,108 @@ def test_expired_visits_keep_failed_return_for_retry(admitted_party, batches):
             assert db.scalars(select(visits.InstanceCounter.last_id)).one() == room.instance
 
 
+@pytest.mark.parametrize("invalidated", ["membership", "deadline"])
+@pytest.mark.parametrize("secondary", [False, True], ids=["root", "floor"])
+def test_recovery_keeps_group_visit_origin_and_other_members(admitted_party, invalidated, secondary):
+    """Reject Stuck in a stale private room and keep its personal return.
+
+    Args:
+        admitted_party: Persisted active group and its original world positions.
+        invalidated: Membership removal or the expiration of the visit.
+        secondary: Whether the participant is on the second map of the same visit.
+    """
+    server, launch, room, entries, party = admitted_party
+    floor = Scene(91, (12, 8, 3), instance=room.instance, exit_to=SOURCE, recovery_point=(13, 8, 3))
+    source = replace(launch.keywords["scene"], recovery_point=(4, 5, 6), party_floors=[floor.class_id])
+    room = replace(room, recovery_point=(3, 0, 0))
+    current_scene = floor if secondary else room
+    account_id, role = entries[1]
+    key = server.keywords["accounts"][account_id]
+    checks = fixture.GlobalGameTest()
+
+    def assigned(client, scene, point):
+        """Check only the previously saved scene and its coordinates."""
+        assignment = checks.take(client, 10954)
+        checks.take(client, 12507)
+        assert (assignment[1], assignment[2]) == (scene.class_id, scene.instance)
+        assert tuple(unpack("<f", assignment[field])[0] for field in (6, 7, 8)) == point
+
+    def acknowledged(client):
+        """Synchronize with the session after acknowledging the scene."""
+        client.send(10276, integer(1, 1))
+        client.send(1)
+        while packet := client.receive():
+            if packet[0] == 2:
+                return
+            if packet[0] == 1:
+                client.send(2)
+        pytest.fail("Connection closed before the scene acknowledgement")
+
+    with (
+        server() as web,
+        launch(web, scene=source, extra_scenes=(room, floor), recovery_cast_ms=6000) as game,
+        fixture.running_listeners(web, game),
+        patch("pwm.game.global_game.Timer") as timers,
+    ):
+        web.clock = lambda: 1000
+        web.game = game
+        if secondary:
+            with web.transaction(write=True) as db:
+                assert roles.update_role_position(db, account_id, role, floor.spawn, floor, floor.ground_profile)
+        with checks.connect(game, checks.ticket(web, key)[1]) as client:
+            checks.take(client, 10003)
+            client.send(11271, integer(1, role))
+            checks.take(client, 12354)
+            fixture.assert_game_config(checks, client)
+            assigned(client, current_scene, current_scene.spawn)
+            acknowledged(client)
+            account = web.account_for_session(account_id)
+            saved = game.role(account_id, role)
+            others = {entry: game.role(*entry) for entry in entries if entry != (account_id, role)}
+            with web.transaction() as db:
+                origin = dict(visits.current(db, role))
+                remaining = {member: dict(visits.current(db, member)) for member in (1, 3)}
+            with account.lock:
+                handler = game.active_handler(account, role)
+                assert handler is not None
+                assert (handler.scene.class_id, handler.scene.instance) == (current_scene.class_id, room.instance)
+                with web.transaction() as db:
+                    assert game.permits_room_action(db, saved, handler.scene)
+                if invalidated == "membership":
+                    with web.transaction(write=True) as db:
+                        membership = local_party.party_for(db, role)
+                        local_party.leave(db, role, party, membership["membership_id"])
+                        local_party.join(db, 4, party)
+                else:
+                    web.clock = lambda: room.copy_deadline
+                with web.transaction() as db:
+                    assert not game.permits_room_action(db, saved, handler.scene)
+                handler.begin_recovery()
+                assert handler.pending_cast is None
+                assert game.role(account_id, role) == saved
+                restored = game.restore_group_visit(account_id, saved)
+                assert restored is not None
+                point = tuple(origin[axis] for axis in "xyz")
+                assert (restored["scene_class"], restored["scene_instance"], tuple(restored[k] for k in "xyz")) == (
+                    origin["origin"],
+                    origin["origin_instance"],
+                    point,
+                )
+                handler.begin_recovery()
+                assert handler.pending_cast is None
+                assert game.role(account_id, role) == restored
+                handler.enter_scene(restored)
+            fixture.assert_game_config(checks, client)
+            assigned(client, source, point)
+            acknowledged(client)
+            timers.assert_not_called()
+            assert game.role(account_id, role) == restored
+            assert {entry: game.role(*entry) for entry in others} == others
+            with web.transaction() as db:
+                assert visits.current(db, role) is None
+                assert {member: dict(visits.current(db, member)) for member in remaining} == remaining
+
+
 def test_expiry_between_selection_and_restore_uses_personal_origin(admitted_party):
     """Check the deadline inside the restoring transaction even if selection was earlier.
 

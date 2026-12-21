@@ -57,6 +57,21 @@ class ResourceServerTest(unittest.TestCase):
         with self.connection.getresponse() as response:
             return response.status, response.headers, response.read()
 
+    def test_notice_changes_do_not_affect_resource_caching(self):
+        """Switch between active and empty notices on one connection without leaking headers."""
+        from pwm.config.models import NoticeSettings
+
+        url = "/1799/res_zs/notice_EN/Android_Notice/Android_Notice.txt"
+        empty = NoticeSettings(mode="no-content")
+        active = NoticeSettings(mode="localized", translations={"EN": {"title": "Event", "body": "Hello"}})
+        for notice in (empty, active, empty, active):
+            self.server.notice = notice
+            status, headers, body = self.request("GET", url)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(status, 204 if notice is empty else 200)
+            self.assertEqual(b"Hello" in body, notice is active)
+            self.assertNotIn("Cache-Control", self.request("GET", UPDATE)[1])
+
     def test_notice_log_distinguishes_empty_content_and_missing_files(self):
         """Compare three responses on one connection without logging notice text or query strings."""
         url = "/1799/res_zs/notice_EN/Android_Notice/Android_Notice.txt"
@@ -71,6 +86,7 @@ class ResourceServerTest(unittest.TestCase):
                 status, headers, body = self.request("GET", url + "?v=private")
                 expected = dict(method="GET", path=url, status=404 if content is None else 200)
                 self.assertEqual(status, expected["status"])
+                self.assertEqual(headers["Cache-Control"], "no-store")
                 if content is not None:
                     self.assertEqual(body, content)
                     self.assertEqual(headers["Content-Type"], "text/plain")

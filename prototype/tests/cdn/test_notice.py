@@ -37,7 +37,13 @@ body = "欢迎！"
 
 @pytest.mark.parametrize("mode", ["static", "localized", "no-content"])
 def test_notice_from_toml(tmp_path, installed_world, mode):
-    """Serve the selected translation, suppress it explicitly, or preserve static files."""
+    """Serve the selected translation, suppress it explicitly, or preserve static files.
+
+    Args:
+        tmp_path: Temporary document and asset directory.
+        installed_world: Launch the installed server for HTTP checks.
+        mode: Static, localized or empty response configuration.
+    """
     assets = tmp_path / "assets"
     assets.mkdir()
     for locale in ("EN", "FR", "GER", "ES", "PT", "CN", "KR", "ZZ"):
@@ -68,6 +74,7 @@ def test_notice_from_toml(tmp_path, installed_world, mode):
             url = cdn + NOTICE.format(locale)
             expected = message.encode() if mode == "localized" else b"old notice"
             with urlopen(url, timeout=5) as response:
+                assert response.headers["Cache-Control"] == "no-store"
                 if mode == "no-content":
                     assert response.status == 204 and response.read() == b""
                     assert response.headers["Content-Length"] is None
@@ -78,6 +85,7 @@ def test_notice_from_toml(tmp_path, installed_world, mode):
                         assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
             with urlopen(Request(url, method="HEAD", headers={"Range": "bytes=0-4"}), timeout=5) as response:
                 assert response.read() == b""
+                assert response.headers["Cache-Control"] == "no-store"
                 if mode == "no-content":
                     assert response.status == 204
                 else:
@@ -90,23 +98,27 @@ def test_notice_from_toml(tmp_path, installed_world, mode):
             else:
                 start, stop = (10, 14) if mode == "localized" else (2, 6)
                 with urlopen(Request(url, headers={"Range": f"bytes={start}-{stop - 1}"}), timeout=5) as response:
+                    assert response.headers["Cache-Control"] == "no-store"
                     assert response.status == 206 and response.read() == expected[start:stop]
                     assert response.headers["Content-Range"] == f"bytes {start}-{stop - 1}/{len(expected)}"
                     assert int(response.headers["Content-Length"]) == len(expected[start:stop])
                 with pytest.raises(HTTPError) as failure:
                     urlopen(Request(url, headers={"Range": f"bytes={len(expected)}-"}), timeout=5)
                 assert failure.value.code == 416
+                assert failure.value.headers["Cache-Control"] == "no-store"
         url = cdn + NOTICE.format("ZZ")
         if mode == "localized":
             for method in ("GET", "HEAD"):
                 with pytest.raises(HTTPError) as failure:
                     urlopen(Request(url, method=method), timeout=5)
                 assert failure.value.code == 404
+                assert failure.value.headers["Cache-Control"] == "no-store"
         else:
             with urlopen(url, timeout=5) as response:
                 assert response.status == (200 if mode == "static" else 204)
         with urlopen(f"{cdn}/version.txt", timeout=5) as response:
             assert response.read() == b"1"
+            assert response.headers["Cache-Control"] is None
 
 
 @pytest.mark.parametrize(

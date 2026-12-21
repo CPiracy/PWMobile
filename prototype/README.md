@@ -126,7 +126,10 @@ body = "À bientôt !"
 Both fields accept nonempty printable plain text without markup, control
 characters or field delimiters. Locale keys are uppercase, two or three
 letters. The response is UTF-8 without a BOM. An unconfigured locale returns
-404, even if a static notice exists for it.
+404, even if a static notice exists for it. Static and generated notice responses
+include `Cache-Control: no-store`, including empty replies and missing translations.
+This leaves ordinary resource caching unchanged. This header cannot remove a
+previously cached response or prevent the client from opening its own window.
 
 For HTTP testing, set `mode = "no-content"` and omit the translations.
 This returns HTTP 204. The tested Android build still shows its built-in

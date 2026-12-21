@@ -200,6 +200,35 @@ def test_exchange_diagnostics_distinguish_target_from_pair(handler, monkeypatch)
     assert not game_handler.publish_wallet.called
 
 
+@pytest.mark.parametrize(
+    ("rates", "flags"),
+    [
+        ({}, {}),
+        ({"gold_coins_per_gold_ingot": 600}, {230: 1}),
+        ({"silver_ingots_per_gold_ingot": 10}, {231: 1}),
+    ],
+)
+def test_advertise_only_configured_exchange_targets(tmp_path, rates, flags):
+    """Expose each extra virtual target independently with checkout disabled.
+
+    Args:
+        tmp_path: Temporary database for one local account.
+        rates: Optional conversion rates from the trial profile.
+        flags: Additional exchange buttons expected at scene entry.
+    """
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "buttons.sqlite3"
+    factory = partial(GlobalGameServer, currency_exchange=PROFILE | rates)
+    with (
+        case.serve(game_factory=factory) as (web, game),
+        case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
+    ):
+        assert game.recharge_catalog is False and game.test_recharges is None
+        case.take(client, 10003)
+        role = case.create(client, "Buttons")
+        case.read_scene(client, role, config={228: 1, 229: 1, 587: 0} | flags)
+
+
 @pytest.mark.parametrize(("level", "allow_silver_ingots"), [(1, False), (44, True)])
 def test_local_ingot_exchange_targets_survive_restart(tmp_path, level, allow_silver_ingots):
     """Settle both configured destinations over the existing local exchange command.
@@ -236,7 +265,7 @@ silver_ingots_per_gold_ingot = 10
             case.take(client, 10003)
             client.send(11271, fixture.integer(1, role))
             assert case.take(client, 12354) == {1: 0, 2: role}
-            case.read_scene(client, role, level, config={228: 1, 229: 1, 587: 0})
+            case.read_scene(client, role, level, config={228: 1, 229: 1, 230: 1, 231: 1, 587: 0})
             client.send(10276, fixture.integer(1, 1))
             assert case.take(client, 12432) == {1: role, 10: 0, 11: 0, 12: 4, 13: 0}
             assert case.take(client, 12432)[5] == 49
@@ -273,7 +302,7 @@ silver_ingots_per_gold_ingot = 10
         case.take(client, 10003)
         client.send(11271, fixture.integer(1, role))
         assert case.take(client, 12354) == {1: 0, 2: role}
-        case.read_scene(client, role, level, config={228: 1, 229: 1, 587: 0})
+        case.read_scene(client, role, level, config={228: 1, 229: 1, 230: 1, 231: 1, 587: 0})
         client.send(10276, fixture.integer(1, 1))
         assert case.take(client, 12432) == {
             1: role,

@@ -501,6 +501,7 @@ from pwm.game.global_shop import (
     BUYBACK_PACK,
     CURRENCY_BALANCE_LIMITS,
     GED_COIN,
+    GOLD_COIN,
     HONOR_COIN,
     MAX_BALANCE,
     SHOP_BUY,
@@ -704,7 +705,7 @@ OPEN_WORLD_CHAT = 223
 OPEN_NEARBY_CHAT = 225
 OPEN_VOICE_CHAT = 626
 OPEN_CURRENCY_EXCHANGE = 228
-OPEN_SILVER_COIN_EXCHANGE = 229
+EXCHANGE_TARGET_FIELDS = {SILVER_COIN: 229, GOLD_COIN: 230, SILVER_INGOTS: 231}
 WORLD_CHAT_ENERGY_COST = 592
 WORLD_CHAT_COOLDOWN = 733
 REQUEST_CHAT_VOICE = 10212
@@ -12701,9 +12702,10 @@ class GameHandler(BaseRequestHandler):
                 options[OPEN_VOICE_CHAT] = 1
             if self.server.limit_shop is None:
                 options[global_limit_shop.OPEN_LIMIT_SHOP_FIELD] = 0
-            if self.server.currency_exchange is not None:
+            if (exchange := self.server.currency_exchange) is not None:
                 options[OPEN_CURRENCY_EXCHANGE] = 1
-                options[OPEN_SILVER_COIN_EXCHANGE] = 1
+                for target in exchange.targets:
+                    options[EXCHANGE_TARGET_FIELDS[target]] = 1
             if self.server.chat_frame:
                 options[global_chat_frames.OPEN_CHAT_FRAME] = 1
             if self.server.pneuma:

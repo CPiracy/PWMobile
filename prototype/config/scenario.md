@@ -537,8 +537,10 @@ silver_ingots_per_gold_ingot = 10
 All three Gold Ingot sources require `allow_gold_ingots`. Omit either
 target rate to leave that direction disabled. Bound Gold Ingots cannot
 fund an exchange. An insufficient balance, overflow or storage failure
-preserves both balances. The client must still expose the requested
-target. Server rates alone do not enable a button or change its preview.
+preserves both balances. At scene entry the server enables the exchange
+button for each configured destination. Gold Ingot and Bound Gold Ingot
+remain unavailable for top-ups. The app supplies its own preview, so use
+matching rates to keep the displayed amounts consistent with settlement.
 
 ### Configure system market pages
 

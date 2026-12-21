@@ -1536,3 +1536,18 @@ RTX, 39 тестов и 13 подслучаев с проверкой ответ
 В обоих исследованных профилях загружены все 8687 подготовленных
 треугольников карты 91. Отдельной второй части поверхности нет.
 Остаётся проверить в приложении спуск и движение после коррекции.
+
+### Пять плюсов в Bag и Dye
+
+21 декабря 2026 года, [#303](https://github.com/CPiracy/PWMobile/issues/303). Один Harmonist в изолированной копии базы Local Lab на RTX. APK 1.799.0, сборка 3715, Mesa llvmpipe. В профиле отключены каталог пополнения и тестовые платежи. Остатки и курсы виртуальных валют заданы только для проверки. [Условия на Global](ui-acceptance.md#валюты-на-global-20-декабря) проверялись отдельно.
+
+На первом уровне общий флаг 228 вместе с 229 открывал только Silver Coin. Добавление 230 открыло [Gold Coin](screenshots/acceptance-20261221/virtual-wallet/review/f230-second.png), [Silver Ingot оставался закрыт](screenshots/acceptance-20261221/virtual-wallet/review/f230-third.png). С одним 231 эффект обратный для [второго](screenshots/acceptance-20261221/virtual-wallet/review/f231-second.png) и [третьего](screenshots/acceptance-20261221/virtual-wallet/review/f231-third.png) плюсов. Теперь сервер заполняет поля 229–231 по целевым валютам, для которых настроены курсы. Дополнительного списка кнопок нет.
+
+| Кнопка из Dye на уровне 44 | Проверка операции в Bag | Результат |
+| --- | --- | --- |
+| [Silver Coin](screenshots/acceptance-20261221/dye-buttons/review/dye-first.png) | 1 Gold Coin, 1 Gold Ingot или 1 Silver Ingot | Соответственно 10, 6 000 и [600](screenshots/acceptance-20261221/virtual-wallet/review/both-one-silver-preview.png) Silver Coin |
+| [Gold Coin](screenshots/acceptance-20261221/dye-buttons/review/dye-second.png) | 1 Gold Ingot | 600 Gold Coin |
+| [Silver Ingot](screenshots/acceptance-20261221/dye-buttons/review/dye-third.png) | 1 Gold Ingot | 10 Silver Ingot |
+| [Bound Gold Ingot](screenshots/acceptance-20261221/dye-buttons/review/dye-fourth.png) и [Gold Ingot](screenshots/acceptance-20261221/dye-buttons/review/dye-fifth.png) | Нажатие при закрытых платежах | Сообщение о недоступности, без перехода к оплате |
+
+После [отмены](screenshots/acceptance-20261221/virtual-wallet/review/both-third-cancel.png) не было команды обмена. При подтверждении клиент передаёт 12878, сервер меняет обе суммы в одной транзакции. При нулевом балансе Gold Ingot видна [нехватка средств](screenshots/acceptance-20261221/virtual-wallet/review/both-zero.png). На первом уровне проверены отмена и три направления. На уровне 44 пройдены все пять пар. В порядке кнопок верхней строки начальные остатки этого прогона были 200 042 / 605 / 17 / 7 / 3. [После операций](screenshots/acceptance-20261221/virtual-wallet/review/both-wallet.png) и [повторного входа](screenshots/acceptance-20261221/virtual-wallet/review/both-wallet-restored.png) совпали 206 652 / 1 204 / 26 / 7 / 0. В сумке осталась одна ранее купленная связанная краска.

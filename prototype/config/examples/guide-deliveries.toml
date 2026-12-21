@@ -1,0 +1,5 @@
+[scenario]
+guide_delivery_limits = [254]
+
+[scenario.inputs]
+starter_rewards = "starter-rewards-verified.json"

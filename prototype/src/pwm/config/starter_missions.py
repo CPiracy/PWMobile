@@ -178,6 +178,7 @@ def guide_contact(key, placement, parents, cities):
             origin[::2] != position[::2]
             or scene.ground is None
             or not scene.ground.supports_grounded_move(origin, position)
+            or not scene.accepts_move(origin, position)
         ):
             raise ValueError(f"Guide contact changed for delivery {key}")
     if len(radii) != 1:

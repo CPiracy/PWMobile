@@ -348,3 +348,47 @@ def test_confirmed_flight_keeps_three_dimensional_copy_entry_radius(tmp_path, ra
         handler.enter_scene = Mock()
         handler.enter_mission_copy_scene(701)
         assert handler.enter_scene.called is (radius >= 2.0)
+
+
+@pytest.mark.parametrize("route", ["inside", "ledge", "outside"])
+def test_acceptance_near_a_walk_objective_requires_a_confirmed_step(tmp_path, route):
+    """Keep dialogue separate from a walk and grant the reward just once."""
+    scene, point, target = npc_contact(route)
+    quest = {
+        "scene_class": scene.class_id,
+        "mission_id": 701,
+        "npc": {"data_id": 5, "position": list(point), "radius": 0.5},
+        "action": {"position": list(target), "radius": 0.5},
+        "silver": 7,
+    }
+    with accepted_mission(tmp_path, scene, point, quest) as (handler, mission, balance):
+        game, role = handler.server, handler.role_id
+        message = integer(1, mission.mission_id) + integer(2, 0) + integer(3, COMPLETED)
+        handler.complete_mission_interaction(message)
+        game.save_position("local", role, point, scene=scene, ground_profile=scene.ground_profile)
+        assert game.change_mission("local", role, mission, commit=True) is None
+        with game.world.transaction() as db:
+            assert mission_stage(db, role, mission.mission_id) == ACCEPTED
+            assert wallet_balance(db, role, SILVER_COIN, game.wallet_defaults[SILVER_COIN]) == balance
+
+        step = (point[0] + 0.01, *point[1:])
+        assert scene.accepts_move(point, step)
+        game.save_position(
+            "local",
+            role,
+            step,
+            scene=scene,
+            ground_profile=scene.ground_profile,
+            mission_progress=True,
+            move_from=point,
+        )
+        eligible = route == "inside"
+        with game.world.transaction() as db:
+            assert mission_stage(db, role, mission.mission_id) == (COMPLETED if eligible else ACCEPTED)
+        assert (game.change_mission("local", role, mission, commit=True) is not None) is eligible
+        assert game.change_mission("local", role, mission, commit=True) is None
+        with game.world.transaction() as db:
+            assert mission_stage(db, role, mission.mission_id) == (TURNED_IN if eligible else ACCEPTED)
+            assert wallet_balance(db, role, SILVER_COIN, game.wallet_defaults[SILVER_COIN]) == balance + (
+                7 if eligible else 0
+            )

@@ -1,0 +1,6 @@
+# Disposable test worlds only. Limits 270 and 281 use synthetic rewards.
+[scenario]
+guide_delivery_limits = [254, 270, 281]
+
+[scenario.inputs]
+starter_rewards = "starter-rewards-synthetic.json"

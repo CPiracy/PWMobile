@@ -437,6 +437,46 @@ together. The check reports the quest, scene and missing NPC. It verifies
 a possible source only. The number of available kills and the route to
 the target still need a gameplay test.
 
+### Same-guide continuations
+
+Choose one overlay for the [four-city restart test](README.md#repeat-the-four-city-check).
+Use [guide-deliveries.toml](examples/guide-deliveries.toml) with the
+reviewed local profile for limit 254. Its reward file must include the
+initial missions and the reviewed bonus. For disposable tests only,
+[guide-deliveries-test.toml](examples/guide-deliveries-test.toml) also
+selects 270 and 281 using test conditions and unverified reward amounts.
+
+Copy one example into your private configuration directory. Keep both
+reward files outside Git. Set `scenario.inputs.starter_rewards` and
+`scenario.guide_delivery_limits` only in that overlay. Pass the base
+profile and overlay as separate `--config` arguments, or include both
+paths in `PWM_ACCEPTANCE_PROFILE` when testing.
+
+To prepare the test file from the reviewed local rewards, run the following
+command in the private directory. It preserves any existing local values
+and refuses to overwrite an existing output.
+
+```sh
+python - <<'PY'
+import json
+from pathlib import Path
+
+rewards = json.loads(Path("starter-rewards-verified.json").read_text(encoding="utf-8-sig"))
+if {"270", "281"}.intersection(rewards):
+    raise ValueError("A local value already exists for a test bonus")
+rewards.update({
+    "270": {"experience": 1, "silver": 3},
+    "281": {"experience": 2, "silver": 4},
+})
+with Path("starter-rewards-synthetic.json").open("x", encoding="utf-8") as output:
+    json.dump(rewards, output, indent=2)
+    output.write("\n")
+PY
+```
+
+Run the `restart_at_guide` test against the selected profile. The separate
+full acceptance check still reports gaps in the later branches.
+
 ## Additional terrain for short steps
 
 For a ground-contact scene, set `ground_mesh` to a local JSON path or a

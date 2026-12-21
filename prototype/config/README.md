@@ -366,6 +366,12 @@ profile. Test them independently in isolated worlds.
 It does not run purchases, validate live trading or guarantee client UI
 behaviour. Minimal test worlds may still launch without this check.
 
+Daily Packs always use a level threshold of 2147483647, the largest signed
+32-bit value. The Offer entry remains hidden at the tested levels below
+this threshold. The database permits the maximum level itself, where the
+entry may be visible. Native Daily Pack orders and reward claims are
+unavailable at every level, including laboratory recharge profiles.
+
 When `starter_rewards` loads missions from a mounted resource directory,
 the check follows generic and profession-specific links in `MisBase_JD.txt`.
 Localized copies must agree on each branch. The check follows client-only

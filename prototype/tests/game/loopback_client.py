@@ -228,12 +228,12 @@ class LoopbackCase(unittest.TestCase):
 
 
 def assert_game_config(case, client, config=None):
-    """Check all configuration fields, including the closed default Timed Offer gate.
+    """Check configuration fields, including the Daily Packs level threshold and default Timed Offer gate.
 
     Args:
         case: Test case supplying the packet reader and strict equality check.
         client: Connected TCP test client.
         config: Expected fields, optionally overriding the default offer visibility.
     """
-    expected = {690: 0} | ({587: 0} if config is None else config)
+    expected = {690: 0, 1597: 2147483647} | ({587: 0} if config is None else config)
     case.assertEqual(case.take(client, 12035), expected)

@@ -177,7 +177,7 @@ def test_reload_limited_storefront_after_toml_edit(loopback, tmp_path):
         catalogue(case, client, 6, [], [])
         clock.now = 1000
         client.send(12396)
-        assert case.take(client, 12035) == {587: 0, 690: 1}
+        fixture.assert_game_config(case, client, {587: 0, 690: 1})
         catalogue(case, client, 6, [37], [1])
         order(client, 6, 37)
         case.take_body(client, 10408)
@@ -222,7 +222,7 @@ def test_reload_limited_storefront_after_toml_edit(loopback, tmp_path):
         clock.now = 1500
         client.send(12396)
         catalogue(case, client, 7, [38], [0], hourglass=True)
-        assert case.take(client, 12035) == {587: 0, 690: 0}
+        fixture.assert_game_config(case, client, {587: 0, 690: 0})
         order(client, 7, 37)
         case.flush_commands(client)
         assert purchase_state(web) == committed
@@ -286,7 +286,7 @@ def test_limit_shop_visibility_tracks_level_and_time_without_resetting_quota(
         if refresh_before_purchase:
             client.send(12396)
             catalogue(case, client, 6, [38], [2], hourglass=True)
-            assert case.take(client, 12035) == {587: 0, 690: 0}
+            fixture.assert_game_config(case, client, {587: 0, 690: 0})
         with closing(web.connect()) as database, database:
             database.execute("""
                 CREATE TRIGGER skip_timed_quota BEFORE INSERT ON global_limit_shop_purchases
@@ -301,26 +301,26 @@ def test_limit_shop_visibility_tracks_level_and_time_without_resetting_quota(
         case.take_body(client, 10408)
         assert case.take(client, 12432)[51] == 104
         if refresh_before_purchase:
-            assert case.take(client, 12035) == {587: 0, 690: 1}
+            fixture.assert_game_config(case, client, {587: 0, 690: 1})
         catalogue(case, client, 6, [38], [1], bought=True, hourglass=True)
-        assert case.take(client, 12035) == {587: 0, 690: 0}
+        fixture.assert_game_config(case, client, {587: 0, 690: 0})
         committed = ([(104,)], [(4950, 2)], [(37, 1), (38, 1)])
         assert purchase_state(web) == committed
 
     clock.now = 1009.75
     with connect(role=role, visible=False, balance=104, level=44) as (web, client, _):
-        assert case.take(client, 12035) == {587: 0, 690: 1}
+        fixture.assert_game_config(case, client, {587: 0, 690: 1})
         catalogue(case, client, 6, [38], [1], hourglass=True)
-        assert case.take(client, 12035) == {587: 0, 690: 0}
+        fixture.assert_game_config(case, client, {587: 0, 690: 0})
         case.take(client, 12432)
         set_level(web, role, 1)
         client.send(12396)
-        assert case.take(client, 12035) == {587: 0, 690: 1}
+        fixture.assert_game_config(case, client, {587: 0, 690: 1})
         catalogue(case, client, 6, [37, 38], [1, 1], hourglass=True)
         clock.now = 1010
         client.send(12396)
         catalogue(case, client, 6, [38], [1], hourglass=True)
-        assert case.take(client, 12035) == {587: 0, 690: 0}
+        fixture.assert_game_config(case, client, {587: 0, 690: 0})
         order(client, 6, 37)
         case.flush_commands(client)
         assert purchase_state(web) == committed
@@ -332,9 +332,9 @@ def test_limit_shop_visibility_tracks_level_and_time_without_resetting_quota(
         catalogue(case, client, 6, [], [], hourglass=False)
         set_level(web, role, 44)
         client.send(12396)
-        assert case.take(client, 12035) == {587: 0, 690: 1}
+        fixture.assert_game_config(case, client, {587: 0, 690: 1})
         catalogue(case, client, 6, [38], [1], hourglass=True)
-        assert case.take(client, 12035) == {587: 0, 690: 0}
+        fixture.assert_game_config(case, client, {587: 0, 690: 0})
         clock.now = 1015
         order(client, 6, 38)
         case.flush_commands(client)

@@ -690,6 +690,7 @@ OPEN_ACHIEVEMENT = 448
 OPEN_PARTNERSHIP_SHARE = 667
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
+DAILY_LIMITED_GIFT_LEVEL_LIMIT = 1597
 OPEN_TIANSHU = 1461
 TIANSHU_FIRST_SLOT_LEVEL = 489
 OPEN_PLANET = 1463
@@ -12672,7 +12673,7 @@ class GameHandler(BaseRequestHandler):
                 if current_copy_event(database, role["id"], copy_quest.mission_id) == 0:
                     early_event = copy_quest.copy_scene.events[0].start
         if destination is None:
-            options = {OPEN_ZHIBO: 0}
+            options = {OPEN_ZHIBO: 0, DAILY_LIMITED_GIFT_LEVEL_LIMIT: MAX_STAT}
             extension = b""
             if self.server.mount_spirit_mission:
                 options[spirit.OPEN_FAIRY] = 1

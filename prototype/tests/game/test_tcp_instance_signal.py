@@ -9,7 +9,7 @@ from unittest.mock import patch
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 import test_phoenix_deadline
-from loopback_client import wait_payload
+from loopback_client import pending_packets
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
@@ -61,7 +61,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
         Returns:
             Decoded scalar fields.
         """
-        return dict(scalar_fields(wait_payload(client, expected)))
+        for opcode, payload in pending_packets(client, expected):
+            if opcode == expected:
+                return dict(scalar_fields(payload))
 
     def assign(self, client, scene):
         """Wait for the registered TCP room and confirm scene readiness."""

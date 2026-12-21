@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_global_game as fixture
-from loopback_client import assert_game_config
+from loopback_client import assert_game_config, pending_packets
 from protocol.fixture_fields import blob, integer, scalar_fields
 
 from pwm.game.global_game import GlobalGameServer
@@ -45,14 +45,10 @@ class GlobalPracticeTest(unittest.TestCase):
         """
         client.send(1)
         packets = []
-        while (packet := client.receive()) is not None:
+        for packet in pending_packets(client, "heartbeat"):
             if packet == (2, b""):
                 return packets
-            if packet[0] == 1:
-                client.send(2)
-            else:
-                packets.append(packet)
-        self.fail("TCP listener disconnected before acknowledging the heartbeat")
+            packets.append(packet)
 
     def check_balance_and_luck(self, packets, role, silver, luck):
         """Check the changed live attributes by wire number.

@@ -15,31 +15,28 @@ SPAWN = (206.42, 323.463, 201.0)
 SERVER_MASK = b"separate-server-packet-mask-for-tests"
 
 
-def wait_payload(client, expected, *, forbidden=None):
+def pending_packets(client, expected):
     """Wait for a test reply across heartbeats with one ten-second budget.
 
     Args:
         client: Connected loopback client.
-        expected: Command that completes this wait.
-        forbidden: Optional mapping of unexpected commands to failure messages.
+        expected: Response name or command number for diagnostics.
 
-    Returns:
-        Payload of the expected command.
+    Yields:
+        Application packets received before the deadline.
 
     Raises:
         TimeoutError: The response missed the deadline.
-        AssertionError: The server disconnected or sent a forbidden command.
+        AssertionError: The server disconnected during the wait.
     """
     deadline = monotonic() + 10
     for opcode, payload in iter(client.receive, None):
         if monotonic() >= deadline:
             raise TimeoutError(f"Timed out waiting for {expected}, last command {opcode}")
-        if forbidden and opcode in forbidden:
-            raise AssertionError(forbidden[opcode])
-        if opcode == expected:
-            return payload
         if opcode == 1:
             client.send(2)
+        else:
+            yield opcode, payload
     raise AssertionError(f"Disconnected while waiting for {expected}")
 
 

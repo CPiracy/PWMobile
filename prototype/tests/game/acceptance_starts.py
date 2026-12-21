@@ -12,7 +12,7 @@ from time import monotonic, sleep
 import pytest
 import test_global_game as fixture
 from acceptance_clock import AcceptanceClock
-from loopback_client import integer, position, text, wait_payload
+from loopback_client import integer, pending_packets, position, text
 from protocol.fixture_fields import scalar_fields
 
 from pwm.api.local_world import LocalWorldServer
@@ -23,6 +23,41 @@ from pwm.config.world import game_options, parse_options, world_options
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_missions import parse_missions
 from pwm.runtime import _reserve_worker
+
+
+def entry_updates(client, command):
+    """Read matching entry updates under one deadline.
+
+    Args:
+        client: Connected loopback client.
+        command: Required update number.
+
+    Yields:
+        Scalar fields of each matching update.
+    """
+    for opcode, payload in pending_packets(client, command):
+        assert opcode != 11370, "Unexpected introduction"
+        assert opcode != 10049, "Server corrected a validated walking step"
+        if opcode == command:
+            yield scalar_fields(payload)
+
+
+def check_vitals(client, role, stats):
+    """Validate the first health or mana snapshot after partial role updates.
+
+    Args:
+        client: Connected loopback client.
+        role: Expected role ID.
+        stats: Configured maximum and initial values.
+    """
+    for fields in entry_updates(client, 12432):
+        attributes = dict(fields)
+        assert attributes[1] == role
+        if {2, 3, 5, 6}.intersection(attributes):
+            assert attributes[2] == stats.get("hp", stats["max_hp"]), role
+            assert attributes[5] == stats["max_hp"], role
+            assert attributes[3] == attributes[6] == stats["max_mp"], role
+            return
 
 
 def wait_for(client, command, *, repeated=False):
@@ -40,8 +75,7 @@ def wait_for(client, command, *, repeated=False):
         AssertionError: The connection closes or a correction or repeated intro arrives.
         TimeoutError: Background traffic outlasts the response budget.
     """
-    forbidden = {11370: "Unexpected introduction", 10049: "Server corrected a validated walking step"}
-    fields = scalar_fields(wait_payload(client, command, forbidden=forbidden))
+    fields = next(entry_updates(client, command))
     return list(fields) if repeated else dict(fields)
 
 
@@ -129,18 +163,6 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             start_tcp(game)
             yield web, game
 
-    def check_vitals(client, role, key):
-        """Check the health and mana delivered to a new or returning player."""
-        stats = options["starting_stats"][key]
-        while True:
-            attributes = wait_for(client, 12432)
-            assert attributes[1] == role
-            if {2, 3, 5, 6}.intersection(attributes):
-                break
-        assert attributes[2] == stats.get("hp", stats["max_hp"]), key
-        assert attributes[5] == stats["max_hp"], key
-        assert attributes[3] == attributes[6] == stats["max_mp"], key
-
     def create_and_walk(model):
         """Verify the initial model, area, intro and the first mission on the same connection."""
         job, sex = model
@@ -171,7 +193,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             client.send(11841, integer(1, scene.intro_cutscene))
             wardrobe = wait_for(client, 10431, repeated=True)
             assert wardrobe == [(2, 2**64 - 1)] * 9 + [(3, 0)] * 9, key
-            check_vitals(client, role, key)
+            check_vitals(client, role, options["starting_stats"][key])
             point = walk_to_guide(client, scene, mission)
             if interrupt:
                 client.send(1)
@@ -204,7 +226,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             packet = wait_for(client, 10954)
             assert packet[1] == expected and math.dist(coordinates(packet), saved) < 0.001, account
             client.send(10276, integer(1, 1))
-            check_vitals(client, role, key)
+            check_vitals(client, role, options["starting_stats"][key])
             if at_guide:
                 entries = wait_for(client, 11306, repeated=True)
                 ready = [

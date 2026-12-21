@@ -58,3 +58,30 @@ def test_refuse_unbounded_runs(flag, value):
     """
     result = subprocess.run([sys.executable, "-B", str(TOOL), flag, value], capture_output=True, text=True)
     assert result.returncode == 2 and flag in result.stderr
+
+
+def test_projection_readers_measure_the_same_rows(tmp_path, monkeypatch):
+    """Compare four read paths on a disposable snapshot with optional stats.
+
+    Args:
+        tmp_path: Empty directory for SQLite and its journal.
+        monkeypatch: Test-local temporary directory selection.
+    """
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    result = subprocess.run(
+        [sys.executable, "-B", str(TOOL), "--compare-reads", "--samples", "4", "--warmup", "1"],
+        check=True,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    report = json.loads(result.stdout)
+    assert "pools" not in report
+    reads = report["reads"]
+    assert reads["rows"] == 2 and reads["fields"] == 27
+    assert set(reads["methods"]) == {"sqlite3", "core", "session", "orm"}
+    for stats in reads["methods"].values():
+        assert stats["sql"] == 1
+        assert 0 < stats["median_ms"] <= stats["p95_ms"]
+        assert 0 <= stats["cpu_median_ms"] <= stats["cpu_p95_ms"]
+    assert not list(tmp_path.iterdir())

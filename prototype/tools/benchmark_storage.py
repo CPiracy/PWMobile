@@ -7,7 +7,7 @@ import shutil
 import sqlite3
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from math import ceil
 from pathlib import Path
 from statistics import median
@@ -16,10 +16,11 @@ from threading import Barrier
 from time import perf_counter_ns, process_time_ns
 
 import sqlalchemy as sa
+from sqlalchemy.orm import registry
 from sqlalchemy.pool import QueuePool
 
 from pwm.db import roles
-from pwm.db.accounts import Accounts, Character
+from pwm.db.accounts import Accounts, Character, open_database
 from pwm.db.query import run_ddl
 from pwm.db.transaction import transaction
 from pwm.game import global_market as market
@@ -129,8 +130,6 @@ def measure(engines, operation, samples, warmup):
     Raises:
         AssertionError: An engine ran no SQL or the statement counts differed.
     """
-    timings = {name: [] for name in engines}
-    cpu = {name: [] for name in engines}
     statements = Counter()
 
     def count_sql(conn, cursor, statement, params, context, many):
@@ -147,7 +146,6 @@ def measure(engines, operation, samples, warmup):
         if not statement.startswith("BEGIN"):
             statements[conn.engine] += 1
 
-    names = list(engines)
     for name, engine in engines.items():
         sa.event.listen(engine, "before_cursor_execute", count_sql)
         try:
@@ -155,12 +153,31 @@ def measure(engines, operation, samples, warmup):
         finally:
             sa.event.remove(engine, "before_cursor_execute", count_sql)
     assert len(set(statements.values())) == 1 and len(statements) == len(engines)
+    counts = {name: statements[engine] for name, engine in engines.items()}
+    return time_calls(lambda name, index: operation(engines[name], index), counts, samples, warmup)
+
+
+def time_calls(operation, counts, samples, warmup):
+    """Rotate the first caller and omit the warmup from both clocks.
+
+    Args:
+        operation: Function accepting a method name and trial index.
+        counts: Statement counts from the first untimed call per method.
+        samples: Measured calls per method.
+        warmup: Untimed calls including the statement count check.
+
+    Returns:
+        Statement counts, throughput, wall and process CPU timings.
+    """
+    timings = {name: [] for name in counts}
+    cpu = {name: [] for name in counts}
+    names = list(counts)
     for index in range(1, warmup + samples):
-        names.reverse()
+        names.append(names.pop(0))
         for name in names:
             cpu_start = process_time_ns()
             start = perf_counter_ns()
-            operation(engines[name], index)
+            operation(name, index)
             elapsed = (perf_counter_ns() - start) / 1e6
             cpu_ms = (process_time_ns() - cpu_start) / 1e6
             if index >= warmup:
@@ -168,7 +185,7 @@ def measure(engines, operation, samples, warmup):
                 cpu[name].append(cpu_ms)
     return {
         name: {
-            "sql": statements[engines[name]],
+            "sql": counts[name],
             "ops_per_second": round(1000 * samples / sum(values), 1),
             "median_ms": round(median(values), 4),
             "p95_ms": round(sorted(values)[ceil(samples * 0.95) - 1], 4),
@@ -177,6 +194,117 @@ def measure(engines, operation, samples, warmup):
         }
         for name, values in timings.items()
     }
+
+
+def count_reads(engine, read, trace):
+    """Check that every warmup sends the same single SELECT to SQLite.
+
+    Args:
+        engine: NullPool engine used by the SQLAlchemy readers.
+        read: Callable that checks one materialized result.
+        trace: Trace buffer shared with the direct SQLite reader.
+
+    Returns:
+        Statement counts by reader.
+
+    Raises:
+        AssertionError: A reader used a different projection or query count.
+    """
+
+    def observe(connection, record):
+        """Trace the first read on each SQLAlchemy connection.
+
+        Args:
+            connection: New SQLite connection.
+            record: SQLAlchemy pool record.
+        """
+        connection.set_trace_callback(trace.append)
+
+    assert isinstance(engine.pool, sa.pool.NullPool)
+    counts = {}
+    queries = set()
+    sa.event.listen(engine, "connect", observe)
+    try:
+        for method in ("sqlite3", "core", "session", "orm"):
+            trace.clear()
+            read(method, 0)
+            selects = [line.strip() for line in trace if line.lstrip().upper().startswith("SELECT")]
+            counts[method] = len(selects)
+            assert counts[method] == 1
+            queries.update(selects)
+    finally:
+        sa.event.remove(engine, "connect", observe)
+    assert len(queries) == 1
+    return counts
+
+
+def compare_reads(folder, samples, warmup):
+    """Compare four readers of the same role projection on a temporary database.
+
+    Args:
+        folder: Empty directory for the snapshot.
+        samples: Measured reads per method.
+        warmup: Untimed reads per method.
+
+    Returns:
+        Projection size and timing summaries for four materialization paths.
+
+    Raises:
+        AssertionError: A reader returned different rows or executed extra queries.
+    """
+    path = folder / "reads.db"
+    seed(path, 1)
+    engine = Accounts(path).engine
+    mapping = registry()
+    with ExitStack() as stack:
+        stack.callback(engine.dispose)
+        stack.callback(mapping.dispose)
+        with transaction(engine, write=True) as db:
+            db.execute(sa.delete(roles.Stats).where(roles.Stats.character_id == 3))
+
+        class Snapshot:
+            """Map only the selected fields for the read-only ORM comparison."""
+
+        query = roles._ROLES.where(Character.account_id == "local").order_by(Character.id)
+        projection = query.subquery()
+        mapping.map_imperatively(Snapshot, projection, primary_key=[projection.c.id])
+        mapped = sa.select(Snapshot).from_statement(query)
+        compiled = query.compile(engine)
+        sql = str(compiled)
+        parameters = tuple(compiled.params[name] for name in compiled.positiontup)
+        fields = tuple(query.selected_columns.keys())
+        expected = roles.list_roles(engine, "local")
+        assert [row["id"] for row in expected] == [1, 3]
+        assert expected[0]["hp"] == 49 and expected[1]["hp"] is None and expected[1]["level"] == 1
+
+        def read(method, index):
+            """Materialize and check the same ordered rows on a fresh connection.
+
+            Args:
+                method: Access path under test.
+                index: Zero for the initial query-count check.
+            """
+            if method == "sqlite3":
+                with closing(open_database(path)) as db, transaction(db):
+                    if index == 0:
+                        db.set_trace_callback(trace.append)
+                    rows = [dict(row) for row in db.execute(sql, parameters)]
+            elif method == "core":
+                with engine.begin() as conn:
+                    conn.exec_driver_sql("BEGIN")
+                    rows = [dict(row) for row in conn.execute(query).mappings()]
+            else:
+                with transaction(engine) as session:
+                    if method == "session":
+                        rows = [dict(row) for row in session.execute(query).mappings()]
+                    else:
+                        rows = [{key: getattr(row, key) for key in fields} for row in session.scalars(mapped)]
+            assert rows == expected
+
+        trace = []
+        counts = count_reads(engine, read, trace)
+        results = time_calls(read, counts, samples, warmup)
+        return {"rows": len(expected), "fields": len(fields), "methods": results}
 
 
 def race(engine, buy, index):
@@ -373,6 +501,7 @@ def benchmark(folder, samples, warmup):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-reads", action="store_true", help="Compare SQLite, Core, Session and mapped reads")
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--warmup", type=int, default=5)
     args = parser.parse_args()
@@ -383,16 +512,18 @@ if __name__ == "__main__":
     if not 1 <= args.warmup <= 30:
         parser.error("--warmup must be between 1 and 30")
     with TemporaryDirectory() as folder:
-        pools = benchmark(Path(folder), args.samples, args.warmup)
+        mode, run = ("reads", compare_reads) if args.compare_reads else ("pools", benchmark)
+        results = run(Path(folder), args.samples, args.warmup)
     print(
         json.dumps(
             {
-                **vars(args),
+                "samples": args.samples,
+                "warmup": args.warmup,
                 "system": platform.system(),
                 "python": platform.python_version(),
                 "sqlite": sqlite3.sqlite_version,
                 "sqlalchemy": sa.__version__,
-                "pools": pools,
+                mode: results,
             },
             indent=2,
         )

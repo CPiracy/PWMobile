@@ -1,5 +1,6 @@
 """Authored combat profiles for the local Global game server."""
 
+from collections import defaultdict
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 from random import random, randrange
@@ -569,6 +570,80 @@ def parse_combat(profile, scenes, missions, *, loot=None):
         phases[(scene_class, server_id)] = predecessors
     TopologicalSorter(phases).prepare()
     return attacks, targets, parse_skill_bars(profile.get("skill_bar", []), attacks, missions)
+
+
+def requires_predecessor(missions, mission_id, predecessor):
+    """Check whether every prerequisite route includes one specified mission.
+
+    Search for a root without crossing the specified predecessor. The graph
+    has already been validated, so one such route makes the gate optional.
+
+    Args:
+        missions: Validated missions indexed by ID.
+        mission_id: Mission whose prerequisite routes are checked.
+        predecessor: Mission whose mandatory status is being tested.
+
+    Returns:
+        Whether the specified mission must be turned in before this mission.
+    """
+    if mission_id == predecessor:
+        return False
+    pending = [mission_id]
+    seen = {predecessor}
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        prerequisites = missions[current].prerequisites
+        if not prerequisites:
+            return False
+        pending.extend(prerequisites)
+    return True
+
+
+def mission_loot_gaps(missions, scenes, targets):
+    """Report loot objectives without any possible private defeat source.
+
+    Shared targets skip mission defeat credit. A target gated by a mission
+    completed on acceptance, a mandatory predecessor or a dependent mission
+    cannot be defeated while the loot objective is active. Independent or
+    alternative gates may be compatible.
+
+    Args:
+        missions: Validated missions in prerequisite order.
+        scenes: Configured scenes indexed by class ID.
+        targets: Parsed combat targets indexed by scene and instance ID.
+
+    Returns:
+        Strict acceptance diagnostics for objectives without a possible source.
+    """
+    sources = defaultdict(set)
+    for scene in scenes.values():
+        for actor in scene.npcs:
+            target = targets.get((scene.class_id, actor.server_id))
+            if target is not None and target.shared_respawn_ms is None:
+                sources[scene.class_id, actor.data_id].add(target.requires_mission)
+
+    gaps = []
+    for mission in missions.values():
+        if mission.loot is None:
+            continue
+        gates = sources[mission.scene_class, mission.loot.npc_data_id]
+        if not any(
+            gate is None
+            or (
+                not missions[gate].complete_on_accept
+                and not requires_predecessor(missions, mission.mission_id, gate)
+                and not requires_predecessor(missions, gate, mission.mission_id)
+            )
+            for gate in gates
+        ):
+            gaps.append(
+                f"--game-combat: mission {mission.mission_id} has no possible private defeat source "
+                f"for loot NPC {mission.loot.npc_data_id} in scene {mission.scene_class}"
+            )
+    return gaps
 
 
 def parse_skill_bars(entries, attacks, missions):

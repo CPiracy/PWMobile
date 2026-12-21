@@ -427,6 +427,16 @@ With the acceptance inputs mounted, the `restart_at_guide` case in
 `tests/game/acceptance_starts.py` also reconnects after each accepted
 delivery and checks the resulting balance.
 
+### Check the source of quest loot
+
+For each `action.loot` objective, `--check-acceptance-profile` looks for
+a private combat target with the requested NPC data ID in that scene.
+Shared targets skip individual quest credit. If the target requires another
+active quest, at least one route must allow both quests to be active
+together. The check reports the quest, scene and missing NPC. It verifies
+a possible source only. The number of available kills and the route to
+the target still need a gameplay test.
+
 ## Additional terrain for short steps
 
 For a ground-contact scene, set `ground_mesh` to a local JSON path or a

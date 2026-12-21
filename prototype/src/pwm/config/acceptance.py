@@ -9,6 +9,7 @@ from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
 from pwm.game.global_character_names import read_name_table
+from pwm.game.global_combat import mission_loot_gaps, parse_combat
 from pwm.game.global_common_limit_shop import parse_common_limit_shop
 from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_exchange import parse_exchange
@@ -65,13 +66,14 @@ def report_scene_coverage(root, registered, home):
     return [f"Missing local source scene {key}" for key in missing]
 
 
-def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_root=None):
+def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=None, scene_root=None):
     """Report missing authored components before opening the world.
 
     Args:
         scene: The resolved entry scene.
         options: Resolved game constructor options, including additional scenes.
         economy: Optional world rates and commission settings.
+        loot: Optional world victory drop settings.
         mission_root: Mounted mission catalog, independent of the starter reward source.
         scene_root: Mounted source for the scene inventory, independent of mission loading.
 
@@ -129,6 +131,12 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
         gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
 
     validate_mission_rewards(missions, bag.items if bag else {})
+    if any(mission.loot is not None for mission in missions.values()):
+        combat = options.get("combat")
+        if isinstance(combat, dict) and "auto_probe" in combat:
+            combat = {key: value for key, value in combat.items() if key != "auto_probe"}
+        _, targets, _ = parse_combat(combat, registered, missions, loot=loot)
+        gaps.extend(mission_loot_gaps(missions, registered, targets))
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
     )

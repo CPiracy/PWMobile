@@ -128,7 +128,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
     lab_args = Namespace(**(vars(args) | {"accounts_file": None, "tls_cert": None, "tls_key": None}))
     world = world_options(lab_args)
     primary, options = game_options(args)
-    assert not acceptance_gaps(primary, options, economy=files.model.economy)
+    assert not acceptance_gaps(primary, options, economy=files.model.economy, loot=files.model.loot)
     scenes = {job: scene for scene in (primary, *options["extra_scenes"]) for job in scene.start_professions}
     assert sorted(scenes) == list(range(15))
     assert len({scene.class_id for scene in scenes.values()}) == 4

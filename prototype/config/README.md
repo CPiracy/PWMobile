@@ -415,6 +415,24 @@ professions and two models each, and saved positions after restart.
 A successful start check does not exercise every configured activity or
 verify the visual result in a game client.
 
+To exercise the authored continuations, prepare the
+[disposable continuation profile](examples/guide-continuations-test.md) and
+replace the guide delivery overlay in `PWM_ACCEPTANCE_PROFILE` with its
+`guide-continuations-test.toml`. Use the restart case to verify the result.
+
+```sh
+uv run --locked python -m pytest -qs tests/game/acceptance_starts.py -k restart_at_guide
+```
+
+The continuation pass selects one eligible model per profession. It plans
+cardinal ground steps to quest givers, private opponents, objective areas
+and delivery contacts, checks each saved route and exercises ordinary
+combat and explicit interactions. It restarts after accepting each stage,
+verifies the configured quest counters and rewards, rejects premature and
+repeated delivery, and reopens the final character to check persistence.
+The report lists the quest IDs completed at each stage and the number of
+roles that completed that stage.
+
 The acceptance tests advance the world clock by default. This clock is shared
 by each restart in the scenario. It does not change host time, socket
 timeouts, movement pacing, or the lifetime of a real connection. Set

@@ -1,5 +1,6 @@
 """Run explicitly against a local four-city acceptance profile and disposable accounts."""
 
+import json
 import math
 import os
 import struct
@@ -13,6 +14,7 @@ from time import monotonic, sleep
 import pytest
 import test_global_game as fixture
 from acceptance_clock import AcceptanceClock
+from acceptance_navigation import route_to
 from loopback_client import integer, pending_packets, position, text
 from protocol.fixture_fields import scalar_fields
 
@@ -22,9 +24,18 @@ from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import localized_rows
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options, world_options
+from pwm.db import missions as mission_store
+from pwm.game.global_combat import SKILL_FINISH, TARGET_HP, USE_SKILL
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import load_bag
-from pwm.game.global_missions import parse_missions
+from pwm.game.global_missions import (
+    MISSION_PARAM,
+    MISSION_STATE,
+    MISSION_STATE_REQUEST,
+    MissionArea,
+    mission_target_state,
+    parse_missions,
+)
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 from pwm.runtime import _reserve_worker
 
@@ -318,6 +329,127 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             assert holdings(role, mission) == (silver + mission.silver, items), state
             return account, role, state[2], tuple(persisted[k] for k in "xyz"), state[4], key
 
+    def walk_area(client, state, scene, start, area):
+        """Follow accepted ground steps and verify the resulting saved location."""
+        account, role, *_ = state
+        last = start
+        for index, point in enumerate(route_to(scene, start, area), 1):
+            if point == last:
+                continue
+            sleep(math.dist(last, point) / (scene.move_speed or 3.6) + 0.04)
+            client.send(13032, position(point))
+            last = point
+            if index % 20 == 0:
+                client.send(1)
+                wait_for(client, 2)
+        client.send(1)
+        wait_for(client, 2)
+        saved = tuple(game.role(account, role)[k] for k in "xyz")
+        assert math.dist(saved, last) < 0.001, (state, scene.class_id, last, saved)
+        assert scene.reaches_objective(saved, area, inclusive=False), (state, area, saved)
+        return saved
+
+    def accept_continuation(pair):
+        """Walk to a quest giver and persist the accepted task before restart."""
+        state, mission = pair
+        scene = game.scenes[mission.scene_class]
+        with select_role(state) as client:
+            saved = walk_area(client, state, scene, state[3], mission.npc.area)
+            client.send(11257, integer(1, mission.mission_id))
+            accepted = wait_for(client, 10482)
+            assert accepted[2] == 1, (state, mission.mission_id)
+            case.assert_mission_entry(accepted[1], mission.mission_id, 1)
+        return (*state[:3], saved, state[4], state[5])
+
+    def defeat_targets(client, state, mission, scene, point):
+        """Fight each private opponent and verify the incremental quest counter."""
+        _, role, *_ = state
+        profession = int(state[5].split(":")[0])
+        attack = game.attacks[profession]
+        count = 0
+        for actor in scene.npcs:
+            target = game.combat_targets.get((scene.class_id, actor.server_id))
+            if (
+                target is None
+                or actor.data_id != mission.loot.npc_data_id
+                or target.requires_mission != mission.mission_id
+            ):
+                continue
+            point = walk_area(client, state, scene, point, MissionArea(actor.position, min(0.9, attack.effect.radius)))
+            hp = target.hp
+            while hp:
+                client.send(USE_SKILL, integer(1, attack.skill_id) + integer(2, actor.server_id))
+                hp = max(0, hp - attack.effect.damage)
+                assert wait_for(client, TARGET_HP) == {1: actor.server_id, 2: hp}, state
+                assert wait_for(client, SKILL_FINISH) == {1: role, 2: 2, 3: attack.skill_id}, state
+                sleep(attack.effect.cooldown_ms / 1000 + 0.05)
+            count = min(mission.loot.count, count + mission.loot.per_defeat)
+            assert wait_for(client, MISSION_PARAM) == {1: mission.mission_id, 2: 0, 3: 0, 4: count}, state
+            if count == mission.loot.count:
+                assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+            for _ in range(3):
+                client.send(USE_SKILL, integer(1, attack.skill_id) + integer(2, actor.server_id))
+            client.send(1)
+            wait_for(client, 2)
+            with web.transaction() as database:
+                states = {key: (stage, value) for key, stage, value in mission_store.snapshot(database, role)}
+                assert states[mission.mission_id] == (2 if count == mission.loot.count else 1, count), state
+            if count == mission.loot.count:
+                break
+        assert count == mission.loot.count, (state, mission.mission_id, count)
+        return point
+
+    def complete_continuation(pair):
+        """Resume an authored objective, complete it, and verify exactly one reward."""
+        state, mission = pair
+        account, role, _, saved, _, key = state
+        scene = game.scenes[mission.scene_class]
+        with select_role(state) as client:
+            check_saved_mission(client, mission.mission_id, 1)
+            before = game.role(account, role)
+            silver, items = holdings(role, mission)
+            client.send(12895, integer(1, mission.mission_id))
+            assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+            if mission.loot:
+                saved = defeat_targets(client, state, mission, scene, saved)
+            else:
+                saved = walk_area(client, state, scene, saved, mission.action)
+                client.send(MISSION_STATE_REQUEST, mission_target_state(mission.mission_id, 2))
+                assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+            if mission.turn_in_on_interaction:
+                assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
+                client.send(12895, integer(1, mission.mission_id))
+                assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+            else:
+                saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
+                turn_in(client, mission.mission_id, key)
+            persisted = game.role(account, role)
+            if not options.get("progression"):
+                assert persisted["experience"] == before["experience"] + mission.experience, state
+            assert (persisted["skill_soul"] or 0) == (before["skill_soul"] or 0) + mission.skill_soul, state
+            for item, amount in mission.items:
+                items[item] += amount
+            assert holdings(role, mission) == (silver + mission.silver, items), state
+            return account, role, state[2], saved, mission.mission_id, key
+
+    def check_continuation_restart(state):
+        """Reject another reward after reopening the persisted completed task."""
+        account, role, _, _, mission_id, _ = state
+        mission = missions[mission_id]
+        with select_role(state) as client:
+            before = game.role(account, role)
+            balance = holdings(role, mission)
+            for _ in range(3):
+                if mission.requires_interaction:
+                    client.send(MISSION_STATE_REQUEST, mission_target_state(mission_id, 2))
+                client.send(12895, integer(1, mission_id))
+            for _ in range(3):
+                assert wait_for(client, 12550) == {1: mission_id, 2: 0}, state
+            assert game.role(account, role)["experience"] == before["experience"], state
+            assert holdings(role, mission) == balance, state
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, mission_id) == mission_store.TURNED_IN
+
     with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         states = [state for state in pool.map(create_and_walk, models) if state is not None]
         assert len(states) == len(allowed)
@@ -338,6 +470,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
     with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         list(pool.map(reconnect, states))
 
+    latest = {state[0]: state for state in states}
     if interrupt and args.game_guide_delivery_limits:
         rows = localized_rows(args.game_profession_cdn_root, "MisBase", None, ("LimitID",))
         selected = {i for i, row in rows.items() if int(row["LimitID"]) in args.game_guide_delivery_limits}
@@ -357,9 +490,43 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             keys = {mission.mission_id for _, mission in stage}
             print(f"Guide deliveries {sorted(keys)} verified across {len(stage)} roles", flush=True)
             covered.update(keys)
+            for state, (_, mission) in zip(moved, stage, strict=True):
+                latest[state[0]] = (*state[:4], mission.mission_id, state[5])
             stage = [
                 (state, by_parent[mission.mission_id])
                 for state, (_, mission) in zip(moved, stage, strict=True)
                 if mission.mission_id in by_parent
             ]
         assert covered == selected
+
+    if interrupt and args.game_mission_rules:
+        rules = json.loads(args.game_mission_rules.read_text())
+        limits = {rule["limit_id"] for rule in rules}
+        rows = localized_rows(args.game_profession_cdn_root, "MisBase", None, ("LimitID",))
+        selected = {i for i, row in rows.items() if int(row["LimitID"]) in limits}
+        assert len(selected) == len(limits)
+        by_parent = {}
+        for key in selected:
+            for parent in missions[key].prerequisites:
+                assert parent not in by_parent, parent
+                by_parent[parent] = missions[key]
+        careers = {}
+        for state in latest.values():
+            careers.setdefault(int(state[5].split(":")[0]), state)
+        assert set(careers) == set(scenes)
+        stage = [(state, by_parent[state[4]]) for state in careers.values() if state[4] in by_parent]
+        covered, completed = set(), {}
+        while stage:
+            with serve() as (web, game), ThreadPoolExecutor(12) as pool:
+                accepted = list(pool.map(accept_continuation, stage))
+            stage = [(state, mission) for state, (_, mission) in zip(accepted, stage, strict=True)]
+            with serve() as (web, game), ThreadPoolExecutor(12) as pool:
+                moved = list(pool.map(complete_continuation, stage))
+            keys = {mission.mission_id for _, mission in stage}
+            print(f"Authored continuations {sorted(keys)} verified across {len(stage)} roles", flush=True)
+            covered.update(keys)
+            completed.update({state[0]: state for state in moved})
+            stage = [(state, by_parent[state[4]]) for state in moved if state[4] in by_parent]
+        assert covered == selected
+        with serve() as (web, game), ThreadPoolExecutor(12) as pool:
+            list(pool.map(check_continuation_restart, completed.values()))

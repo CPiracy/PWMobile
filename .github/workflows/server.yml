@@ -20,6 +20,28 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /prototype/
+            /config/
+            /experiments/
+            !/experiments/morphe/
+            /research/gameplay-progress.md
+            /research/dungeon-coverage.md
+            /research/screenshots/auto-combat/
+            /research/screenshots/bugs/etherblade-terrain-122/
+            /research/screenshots/guest-chat-1212/
+            /research/screenshots/map-acceptance/entry/
+            /research/screenshots/map-acceptance/mesa/3505.png
+            /research/screenshots/map-acceptance/recheck/
+            /research/screenshots/map-acceptance/structures/
+            /research/screenshots/map-acceptance/swiftshader-repeat/
+            /research/screenshots/voice-settings-121/
+            /research/screenshots/windows-android-pilot/
+      - name: Install tools for virtual audio checks
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends alsa-utils
       - name: Install uv and sync locked dependencies
         run: |
           pipx install uv==0.13.14
@@ -29,7 +51,7 @@ jobs:
           uv run --locked ruff check .
           uv run --locked ruff format --check .
       - name: Run server and tool tests with skip reasons
-        run: make full WORKERS=2
+        run: make full WORKERS=4
       - name: Build and verify the installed server outside the checkout
         run: uv run --locked python tools/check_wheel.py --output "$RUNNER_TEMP/verified"
       - name: Save verified distributions

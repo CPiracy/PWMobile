@@ -168,7 +168,7 @@ On Linux or WSL, run `make quick` for protocol, configuration, profile and clock
 
 Each target replaces its XML and JSON reports in `../out/tests`. Preserve a baseline in a separate directory with `make full REPORTS=../out/base`. Compare on the same host with the same worker count using `uv run --locked python ../experiments/pytest_timings.py ../out/tests/full.xml --baseline ../out/base/full.xml`. The total difference requires matching successful cases without skips. Individual durations overlap across workers, so their sum measures neither elapsed time nor CPU use.
 
-For a sparse checkout, keep the test data alongside the source tree.
+For a sparse checkout, keep the test data alongside the source tree. The paths in the [workflow](../.github/workflows/server.yml) select the server, tools, configuration and test evidence. Extend that list when adding a fixture in another directory.
 The progress and command coverage tests also read `../research/gameplay-progress.md`
 and `../research/dungeon-coverage.md` to validate markers and evidence links.
 The archive, frame comparison and voice settings tests use tracked files

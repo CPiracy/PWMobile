@@ -13,7 +13,7 @@ quick integration full load:
 	@mkdir -p "$(REPORTS)"
 	@set -e; result="$(REPORTS)/$@.xml"; \
 	rm -f "$$result" "$(REPORTS)/$@.json"; status=0; \
-	uv run --locked python -m pytest -q -rs $(selection) --junitxml="$$result" || status=$$?; \
+	uv run --locked python -m pytest -q -ra $(selection) --junitxml="$$result" || status=$$?; \
 	if test -s "$$result"; then \
 	    uv run --locked python ../experiments/pytest_timings.py "$$result" > "$(REPORTS)/$@.json"; \
 	    cat "$(REPORTS)/$@.json"; \

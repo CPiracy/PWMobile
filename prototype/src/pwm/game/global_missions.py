@@ -27,6 +27,7 @@ MISSION_STATE = 11827
 MISSION_STATE_REQUEST = 12040
 MISSION_SPECIAL_OPERATE = 11385
 MISSION_COMMIT = 12895
+MISSION_OPERATE_NPC = 10254
 MISSION_COMMIT_RESULT = 12550
 MISSION_ABANDON = 12918
 MISSION_ABANDON_RESULT = 11347
@@ -263,6 +264,7 @@ class MissionProfile:
     enter_scene_on_turn_in: int | None = None
     prerequisite_any_of: tuple[int, ...] = ()
     excluded_missions: tuple[int, ...] = ()
+    allow_npc_talk: bool = False
 
     @property
     def prerequisites(self):
@@ -860,12 +862,24 @@ def parse_mission(profile, previous_mission_id):
         if not positive_item_integer(countdown_seconds):
             raise ValueError("A mission countdown requires a positive duration in seconds")
     else:
-        if action.keys() - {"requires_interaction"} != {"position", "radius"}:
+        if action.keys() - {"requires_interaction", "allow_npc_talk"} != {"position", "radius"}:
             raise ValueError("A mission action requires position and radius")
         area = parse_area(action["position"], action["radius"])
         requires_interaction = action.get("requires_interaction", False)
         if type(requires_interaction) is not bool:
             raise ValueError("Mission requires_interaction must be a boolean")
+    allow_npc_talk = action.get("allow_npc_talk", False)
+    if type(allow_npc_talk) is not bool or (
+        allow_npc_talk
+        and (
+            requires_interaction
+            or npc is None
+            or npc != turn_in_npc
+            or npc.scene_class != scene_class
+            or npc.area.position != area.position
+        )
+    ):
+        raise ValueError("A dialogue objective requires a single matching ground contact")
     if turn_in_on_interaction and not requires_interaction:
         raise ValueError("Mission turn_in_on_interaction requires an interaction objective")
     client_accept = None
@@ -920,6 +934,7 @@ def parse_mission(profile, previous_mission_id):
         prerequisite_id,
         items=tuple((item["item_id"], item["quantity"]) for item in items),
         requires_interaction=requires_interaction,
+        allow_npc_talk=allow_npc_talk,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

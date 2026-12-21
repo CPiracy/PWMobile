@@ -19,6 +19,7 @@ REPLIES = {
     10210: (10041, lambda m: m.f19 == 1),
     10212: (12415, lambda m: m.f2 == "party-clip"),
     10215: (10408, lambda m: m.f3.f1 == 5 and m.f3.f4 == 1),
+    10254: (11827, lambda m: (m.f1, m.f2, m.f3) == (731, 0, 2)),
     10276: (11606, lambda m: m.f2 == 3),
     10280: (10041, lambda m: (m.f16.f1, m.f16.f4) == (2245, 2)),
     10285: (10721, lambda m: m.f2),

@@ -287,7 +287,7 @@ def guide_deliveries(root, limits, rewards, missions, cities):
             scene_class=city,
             prerequisite_any_of=previous,
             npc=guide,
-            action=dict(position=guide["position"], radius=0.5),
+            action=dict(position=guide["position"], radius=0.5, allow_npc_talk=True),
             can_abandon=rows[key]["IsCanAbandon"] == "1",
             **fixed_reward(rewards, rows[key], key),
         )

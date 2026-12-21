@@ -456,6 +456,11 @@ normal `scenario.profiles.combat` settings. Keep the reward under the mounted
 
 A ground movement or interaction is selected with an action such as
 `{"reach": {"point": "target", "radius": 0.5, "requires_interaction": true}}`.
+Guide deliveries to the same contact set `action.allow_npc_talk` to true.
+A character already within both radii can also reach the objective by
+speaking to the assigned NPC over a valid ground path. This updates the
+objective once. Turn-in still checks eligibility and grants the reward.
+
 Use `delivery` when the quest objective is the mounted delivery position.
 A delivery without an NPC requires an interaction there. For an authored
 alternative to a script or event, supply its mounted `script_id` or `event_id`

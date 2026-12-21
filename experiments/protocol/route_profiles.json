@@ -73,6 +73,7 @@
   "test_global_sacred_book_upgrade::test_resolve_first_slot_projects_rank_stats_without_mutating_base": {"12597": {"f1": 1, "f2": 1, "f3": true, "f4": 1}, "12604": {"f1": 1}},
   "test_global_star_shift::test_only_confirmed_star_shift_changes_current_properties_and_survives_restart": {"12411": {"f1": 1, "f2": 1}, "12493": {"f1": 1}, "12905": {"f1": 1}},
   "test_heavenfall::test_normal_challenge_saves_lower_layer_and_returns_to_class_six": {"12497": {"f1": 1}},
+  "test_mission_dialogue::test_dialogue_completes_once_before_and_after_reconnection": {"10254": {"f1": 731, "f3": 3, "f4": 123}},
   "test_multi_pet_tcp_lifecycle::test_two_pets_are_captured_selected_and_restored_over_tcp": {"10990": {"f1": true}, "12890": {"f1": 1, "f2": 1}, "12911": {"f1": 1, "f2": 1, "f3": 1}, "13022": {"f1": 1}},
   "test_new_server_gift::test_claim_use_and_reset_after_restart": {"10031": {"f1": 1}, "10948": {"f1": 1}, "11829": {"f1": 1}, "12826": {"f1": 1}},
   "test_pre_season::test_inactive_pre_season_is_explicit_once_per_entry_and_on_refresh": {"12721": {"f1": 1, "f2": 0}},

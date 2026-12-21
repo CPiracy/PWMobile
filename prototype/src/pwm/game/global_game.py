@@ -437,6 +437,7 @@ from pwm.game.global_missions import (
     MISSION_COMMIT,
     MISSION_COMMIT_RESULT,
     MISSION_LIST,
+    MISSION_OPERATE_NPC,
     MISSION_PARAM,
     MISSION_SPECIAL_OPERATE,
     MISSION_STATE,
@@ -2967,6 +2968,7 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
         CREATE_ROLE: "create_role",
         MISSION_ACCEPT: "mission_accept",
         MISSION_COMMIT: "mission_commit",
+        MISSION_OPERATE_NPC: "mission_dialogue",
         OPEN_MARKET: "open_market",
         CLOSE_MARKET: "close_market",
         RESERVE_MARKET_ITEM: "reserve_market_item",
@@ -5051,6 +5053,7 @@ class GameHandler(BaseRequestHandler):
             MANUAL_LEVEL_UP,
             MISSION_ACCEPT,
             MISSION_COMMIT,
+            MISSION_OPERATE_NPC,
             MISSION_ABANDON,
             MISSION_SPECIAL_OPERATE,
             MISSION_STATE_REQUEST,
@@ -5398,6 +5401,8 @@ class GameHandler(BaseRequestHandler):
                 self.mission_request(message, payload)
             else:
                 diagnose_request(self.server, message, "mission_not_found")
+        elif message == MISSION_OPERATE_NPC:
+            self.talk_to_mission_npc(payload, decoded)
         elif message == MISSION_ABANDON and self.server.missions:
             self.abandon_mission(payload)
         elif message == MISSION_SPECIAL_OPERATE and self.scene_acknowledged:
@@ -10685,6 +10690,51 @@ class GameHandler(BaseRequestHandler):
         if appearance is not None:
             self.reply(FASHION_DELETE, command_type(FASHION_DELETE)(f1=MOUNT_FASHION_PART, f2=mount.fashion_id, f3=2))
         self.reply(BUFF_CLEAR, b"")
+
+    def talk_to_mission_npc(self, payload, decoded):
+        """Credit an accepted delivery when the player opens its contact dialogue.
+
+        A player may already be inside the goal on acceptance or reconnection.
+        Use the same terrain checks as walking and leave the reward for turn-in.
+
+        Args:
+            payload: Original command bytes for checking field presence.
+            decoded: NPC interaction decoded by the command dispatcher.
+        """
+        fields = catalog.single_values(MISSION_OPERATE_NPC, payload, decoded=decoded)
+        if not fields or fields.keys() != {1, 3, 4} or fields[3] != 3:
+            diagnose_request(self.server, MISSION_OPERATE_NPC, "invalid_request")
+            return
+        quest = self.server.missions.get(fields[1])
+        if quest is None or not quest.allow_npc_talk:
+            diagnose_request(self.server, MISSION_OPERATE_NPC, "mission_not_available")
+            return
+        if not self.scene_acknowledged or self.role_id is None:
+            diagnose_request(self.server, MISSION_OPERATE_NPC, "scene_not_ready")
+            return
+        actor = next((npc for npc in self.scene.npcs if npc.server_id == fields[4]), None)
+        if (
+            quest.scene_class != self.scene.class_id
+            or actor is None
+            or actor.data_id != quest.npc.data_id
+            or actor.position[::2] != quest.action.position[::2]
+            or not self.scene.reaches_objective(actor.position, quest.action)
+        ):
+            diagnose_request(self.server, MISSION_OPERATE_NPC, "wrong_contact")
+            return
+        if not quest.npc.area.contains(self.position) or not quest.action.contains(self.position):
+            diagnose_request(self.server, MISSION_OPERATE_NPC, "out_of_range")
+            return
+        if not self.scene.reaches_objective(self.position, quest.action):
+            diagnose_request(self.server, MISSION_OPERATE_NPC, "path_blocked")
+            return
+        with self.server.world.transaction(write=True) as database:
+            updated = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+        if updated:
+            self.publish_completed_mission(quest.mission_id)
+            diagnose_request(self.server, MISSION_OPERATE_NPC, accepted_transition="accepted_to_completed")
+        else:
+            diagnose_request(self.server, MISSION_OPERATE_NPC, "mission_not_available")
 
     def complete_mission_interaction(self, payload):
         """Advance a copy event or complete an active objective at its interaction point.

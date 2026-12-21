@@ -673,6 +673,8 @@ def test_guide_deliveries_use_links_and_reward_references(world, tmp_path):
     assert missions[831].npc.data_id == 39 and missions[854].npc.data_id == 52
     assert missions[831].npc.area.radius == 2 and missions[854].npc.area.radius == 3
     assert missions[831].action.radius == 0.5
+    assert missions[831].allow_npc_talk and missions[854].allow_npc_talk
+    assert not missions[901].allow_npc_talk
     assert missions[831].can_abandon
     assert (missions[831].experience, missions[854].experience) == (94, 95)
     values = json.loads(rewards.read_text())

@@ -23641,10 +23641,11 @@ class GlobalGameTest(LoopbackCase):
                 )
 
         with (
-            patch("pwm.game.global_game.time", return_value=1796572800 - 1),
+            patch("pwm.game.global_game.time", return_value=1_700_000_000),
             patch("pwm.game.global_game.time_ns", return_value=10**9),
         ):
             with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                web.clock = lambda: 1796572800 - 1
                 self.take(client, 10003)
                 role = self.create(client, "ActivenessRetry")
                 self.read_scene(client, role)
@@ -23662,6 +23663,7 @@ class GlobalGameTest(LoopbackCase):
                     database.execute("DROP TRIGGER skip_activeness_defeat")
 
             with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                web.clock = lambda: 1796572800 - 1
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
@@ -24010,7 +24012,7 @@ class GlobalGameTest(LoopbackCase):
                     (role, now // 86400, defeats),
                 )
 
-        with patch("pwm.game.global_game.time", side_effect=lambda: now):
+        with patch("pwm.game.global_game.time", return_value=1_700_000_000):
             with serve() as (web, game), ExitStack() as stack:
                 game.next_heartbeat = float("inf")
                 web.clock = lambda: now
@@ -24115,8 +24117,10 @@ class GlobalGameTest(LoopbackCase):
                 self.take(client, message)
 
         claim = integer(1, 0)
-        with patch("pwm.game.global_game.time", return_value=1796572800 - 1) as clock:
+        clock = Mock(return_value=1796572800 - 1)
+        with patch("pwm.game.global_game.time", return_value=1_700_000_000):
             with serve() as (web, game):
+                web.clock = clock
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
@@ -24190,6 +24194,7 @@ class GlobalGameTest(LoopbackCase):
                     self.flush_commands(client)
 
             with serve() as (web, game):
+                web.clock = clock
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
@@ -24216,6 +24221,7 @@ class GlobalGameTest(LoopbackCase):
 
             clock.return_value = next_boundary
             with serve() as (web, game):
+                web.clock = clock
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
@@ -24297,8 +24303,9 @@ class GlobalGameTest(LoopbackCase):
             self.take(client, 12354)
             self.read_scene(client, role)
 
-        with patch("pwm.game.global_game.time", return_value=1796572800):
+        with patch("pwm.game.global_game.time", return_value=1_700_000_000):
             with serve(activeness=activeness) as (web, game):
+                web.clock = lambda: 1796572800
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
@@ -24313,6 +24320,7 @@ class GlobalGameTest(LoopbackCase):
                     state(client, 1, 1)
 
             with serve(activeness=enhanced) as (web, game):
+                web.clock = lambda: 1796572800
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
@@ -24354,6 +24362,7 @@ class GlobalGameTest(LoopbackCase):
 
             for profile, mask in ((enhanced, 3), (reindexed, 129)):
                 with self.subTest(mask=mask), serve(activeness=profile) as (web, game):
+                    web.clock = lambda: 1796572800
                     _, ticket = self.ticket(web, TEST_KEY)
                     with self.connect(game, ticket) as client:
                         self.take(client, 10003)
@@ -24423,10 +24432,12 @@ class GlobalGameTest(LoopbackCase):
         claim = integer(1, 41)
         claim_day = 20793
         boundary = claim_day * 86400 + activeness["day_start_hour_utc"] * 3600
-        with patch("pwm.game.global_game.time", return_value=boundary - 1) as clock:
+        clock = Mock(return_value=boundary - 1)
+        with patch("pwm.game.global_game.time", return_value=1_700_000_000):
             with self.serve(
                 scene, starting_stats=LAB_STARTING_STATS, bag=bag, combat=combat, activeness=activeness
             ) as (web, game):
+                web.clock = clock
                 game.next_heartbeat = float("inf")
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:

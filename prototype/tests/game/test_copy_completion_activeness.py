@@ -127,7 +127,7 @@ class CopyCompletionActivenessTest(unittest.TestCase):
                 self.fail("An unknown mission was accepted as an Activeness objective")
 
         with (
-            patch("pwm.game.global_game.time", lambda: wall),
+            patch("pwm.game.global_game.time", return_value=1_700_000_000),
             patch("pwm.game.global_game.time_ns", lambda: attack_clock),
             serve() as (web, game),
             self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
@@ -168,7 +168,7 @@ class CopyCompletionActivenessTest(unittest.TestCase):
         wall += 5
         for already_claimed in (False, True):
             with (
-                patch("pwm.game.global_game.time", lambda: wall),
+                patch("pwm.game.global_game.time", return_value=1_700_000_000),
                 serve() as (web, game),
                 self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
             ):

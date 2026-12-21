@@ -6,7 +6,7 @@ from contextlib import closing
 from functools import partial
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import test_global_game as fixture
 import test_global_practice as practice
@@ -274,9 +274,10 @@ class HeavenfallEntry(unittest.TestCase):
             client.send(ACTIVENESS_REQUEST)
             self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)
 
-    @patch("pwm.game.global_game.time", return_value=RESET - 1)
-    def test_calendar_counts_only_committed_admissions_once_per_day(self, clock):
+    @patch("pwm.game.global_game.time", return_value=1_700_000_000)
+    def test_calendar_counts_only_committed_admissions_once_per_day(self, _wall_clock):
         """Keep a single daily objective across refused entries, retries and restarts."""
+        clock = Mock(return_value=RESET - 1)
         serve = self.calendar_world()
         challenge = integer(1, 1)
 

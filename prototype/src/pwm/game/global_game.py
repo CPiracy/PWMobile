@@ -3638,7 +3638,7 @@ class GameHandler(BaseRequestHandler):
                                 self.selected_mount_skin = None
                 self.expire_mail(wall_time)
                 self.sync_exchange_count(wall_time)
-                self.sync_activeness(wall_time)
+                self.sync_activeness(effect_time)
                 self.sync_daily_sign_in(effect_time)
                 if (
                     self.server.heavenfall_tower
@@ -4856,7 +4856,7 @@ class GameHandler(BaseRequestHandler):
             and self.scene_acknowledged
         ):
             if message == ACTIVENESS_REQUEST and not payload:
-                self.sync_activeness(time(), force=True)
+                self.sync_activeness(self.server.world.clock(), force=True)
             elif message == ACTIVENESS_CLAIM:
                 self.claim_activeness(catalog.only_argument(decoded, payload))
             return
@@ -5249,8 +5249,9 @@ class GameHandler(BaseRequestHandler):
                     self.sync_limit_shop()
                     now = time()
                     self.sync_exchange_count(now)
-                    self.sync_activeness(now)
-                    self.sync_daily_sign_in(self.server.world.clock())
+                    world_now = self.server.world.clock()
+                    self.sync_activeness(world_now)
+                    self.sync_daily_sign_in(world_now)
                     if self.server.new_server_gift:
                         self.new_server_gift_status()
                     self.sync_weekly_recharge(self.server.world.clock())
@@ -7054,7 +7055,7 @@ class GameHandler(BaseRequestHandler):
             return
         grant = self.item_delivery("reward", "Activeness")
         with self.server.world.transaction(write=True) as database:
-            day = activity.day(time())
+            day = activity.day(self.server.world.clock())
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:
                 return
@@ -7147,7 +7148,7 @@ class GameHandler(BaseRequestHandler):
             activity_points = 0
             if selected < day and calendar.late_sign_in:
                 activity = self.server.activeness
-                completions, _ = activity.progress(database, self.role_id, activity.day(time()))
+                completions, _ = activity.progress(database, self.role_id, activity.day(self.server.world.clock()))
                 activity_points = activity.points(completions)
             if calendar.can_claim(day, selected, claims, activity_points):
                 delivery = self.item_delivery("reward", "Daily Sign-In")
@@ -16928,6 +16929,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 award = updated, amount, updated["level"] != role["level"]
             progress = []
             activeness = None
+            activity = self.activeness
+            activity_day = activity.day(self.world.clock()) if activity is not None and defeated else None
             unlocked = []
             return_route = None
             drops = []
@@ -16955,10 +16958,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         if drop.party_id is None:
                             drops.append(drop)
                     continue
-                if (activity := self.activeness) is not None:
-                    activeness = (
-                        activity.award_defeat(database, role, activity.day(time()), actor.data_id) or activeness
-                    )
+                if activity is not None:
+                    activeness = activity.award_defeat(database, role, activity_day, actor.data_id) or activeness
                 for mission in self.missions.values():
                     if (
                         mission.loot is not None
@@ -16988,12 +16989,12 @@ class GlobalGameServer(ThreadingTCPServer):
                         and all(health.get(actor) == 0 for actor in copy.defeat_targets)
                         and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                     ):
-                        if (activity := self.activeness) is not None:
+                        if activity is not None:
                             activeness = (
                                 activity.award_copy_completion(
                                     database,
                                     role,
-                                    activity.day(time()),
+                                    activity_day,
                                     quest.mission_id,
                                 )
                                 or activeness

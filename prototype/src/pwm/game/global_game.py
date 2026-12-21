@@ -17162,6 +17162,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     ):
                         raise storage_errors.IntegrityError("Group admission changed before floor transfer")
                 elif self.has_group_visits and role["scene_class"] in self.visit_maps and position is not None:
+                    current = owned_role(database, account_id, role["id"])
+                    if current is None or any(current[key] != role[key] for key in ("scene_class", "scene_instance")):
+                        raise storage_errors.IntegrityError("Group visit changed before return")
                     visit = visits.current(database, role["id"])
                     if (visit is None and self.group_admission) or (
                         visit is not None and visits.return_point(visit, scene) != tuple(position)

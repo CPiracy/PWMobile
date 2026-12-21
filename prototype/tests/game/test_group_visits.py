@@ -463,6 +463,43 @@ def test_shortened_deadline_stays_closed_after_profile_restored(admitted_party):
         assert returned["scene_class"] == SOURCE
 
 
+def test_delayed_exit_does_not_finish_a_new_admission(admitted_party):
+    """Reject an older visit's delayed return after the same group enters again.
+
+    Args:
+        admitted_party: Persistent database with three admitted group members.
+    """
+    server, launch, room, entries, _ = admitted_party
+    source = launch.keywords["scene"]
+    account, role = entries[0]
+    with server() as web, launch(web) as game:
+        web.clock = lambda: 1000
+        old = game.role(account, role)
+        assert old["scene_instance"] == room.instance
+        origins = {}
+        for member_account, member in entries[:3]:
+            selected = game.role(member_account, member)
+            with web.transaction() as db:
+                visit = visits.current(db, member)
+                origins[member] = tuple(visit[axis] for axis in "xyz")
+            game.persist_scene_entry(member_account, selected, source, position=origins[member])
+        assert game.persist_phoenix_admission(entries[:3], room, ready_deadline=1050)
+        new = game.role(account, role)
+        assert new["scene_instance"] == room.instance + 1
+        with web.transaction() as db:
+            current_visit = dict(visits.current(db, role))
+            owner = dict(visits.owner(db, current_visit))
+        with pytest.raises(IntegrityError, match="Group visit changed"):
+            game.persist_scene_entry(account, old, source, position=origins[role])
+        assert game.role(account, role) == new
+        with web.transaction() as db:
+            assert dict(visits.current(db, role)) == current_visit
+            assert dict(visits.owner(db, current_visit)) == owner
+        for member_account, member in entries[:3]:
+            restored = game.restore_group_visit(member_account, game.role(member_account, member))
+            assert restored["scene_instance"] == new["scene_instance"]
+
+
 def test_old_offline_membership_cannot_enter_new_room_of_same_party(admitted_party):
     """Keep the old visit separate when a party replaces a member and opens another room."""
     server, launch, room, entries, party = admitted_party

@@ -502,6 +502,36 @@ def test_preflight_validates_configured_store_catalogs(catalog, error):
         acceptance_gaps(scene, {"bag": bag, catalog: {"offers": {}}})
 
 
+@pytest.mark.parametrize("gate", [False, True])
+def test_preflight_reports_contiguous_automatic_levels_by_starting_profession(gate):
+    """Stop at a missing middle transition or the effective runtime limit."""
+    from unittest.mock import patch
+
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+
+    scene = Scene(11, (0, 0, 0), start_professions=(1, 4, 9))
+    levels = {
+        str(level): {
+            "exp_required": 41,
+            "stat_increases_by_profession": {str(key): {"max_hp": 27} for key in professions},
+        }
+        for level, professions in [(1, [4, 9]), (2, [9]), (3, [4, 9])]
+    }
+    progression = {"automatic": {"max_auto_level": 4, "server_level": 5, "levels": levels}}
+    options = {"progression": progression}
+    if gate:
+        options["level_gate"] = dict(
+            max_auto_level=2, server_level=5, season_prepare_start_level=5, unlock_time=1, required_mission=None
+        )
+        progression["2"] = {"exp_required": 105, "stat_increases": {"strength": 1}}
+    with patch("pwm.config.acceptance.record") as record:
+        acceptance_gaps(scene, options)
+    record.assert_any_call(
+        "acceptance_automatic_levels", limit=2 if gate else 4, through_level={1: 1, 4: 2, 9: 2 if gate else 4}
+    )
+
+
 @pytest.mark.parametrize(("level", "required"), [(1, None), (1, 200), (2, None)])
 def test_level_gate_requires_loaded_rules_and_missions(level, required):
     """Check level gates against the same transitions and quests as normal startup."""

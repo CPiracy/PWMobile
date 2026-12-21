@@ -108,9 +108,19 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     if scene_root is not None:
         gaps.extend(report_scene_coverage(scene_root, registered, home))
     missions = parse_missions(options.get("quest") or None)
-    _, transitions = progression_rules(options.get("progression"))
-    ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
+    automatic, transitions = progression_rules(options.get("progression"))
+    gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     professions = starting_routes(scene, registered, missions).keys()
+    if automatic is not None:
+        limit = (gate or automatic).max_auto_level
+        through_level = {}
+        for profession in sorted(professions):
+            rules = automatic.rules.get(profession, {})
+            level = 1
+            while level < limit and level in rules:
+                level += 1
+            through_level[profession] = level
+        record("acceptance_automatic_levels", limit=limit, through_level=through_level)
     for mission in missions.values():
         destinations = {contact.scene_class for contact in (mission.npc, mission.turn_in_npc) if contact is not None}
         if mission.copy_scene is not None:

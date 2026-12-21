@@ -545,6 +545,11 @@ selected explicitly using `client_action: true`. It requires an authored
 `reach` of the mounted target with an explicit interaction and no mounted
 NPC or delivery contact at that target. The server stages completion on the
 interaction and requires a separate turn-in inside the same grounded area.
+If the mounted action has `AutoComit=1` and a matching positive event
+reference, explicitly set `turn_in_on_interaction: true` and `event_id` in
+the rule. The server then turns the quest in on a validated interaction,
+including any explicitly configured automatic successor. Omit the option for
+separate delivery.
 Its client-side action duration remains a client responsibility.
 
 A manually requested server copy without a mounted acceptance NPC uses

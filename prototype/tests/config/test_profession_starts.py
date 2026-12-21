@@ -1362,6 +1362,7 @@ def test_client_copy_requires_an_explicit_server_backing_rule(world, tmp_path, p
         "manual_row",
         "wrong_trigger",
         "acceptance_npc",
+        "automatic_interaction_predecessor",
     ],
 )
 def test_automatic_delivery_selects_an_explicit_mounted_predecessor(world, tmp_path, problem):
@@ -1374,6 +1375,10 @@ def test_automatic_delivery_selects_an_explicit_mounted_predecessor(world, tmp_p
         header.extend(("NextMisID1", "AutoAcceptTrigerType"))
         for row in data:
             row.extend(("-1", "2" if row[0] == "656" and problem == "wrong_trigger" else "1"))
+            if row[0] == "655" and problem == "automatic_interaction_predecessor":
+                row[header.index("IsClientMis")] = "1"
+                row[header.index("LogicType")] = "14"
+                row[header.index("AutoComit")] = "1"
             if row[0] in ("655", "657"):
                 row[header.index("NextMisID1")] = "656"
                 row[header.index("NextAlphaMisID0")] = "-1"
@@ -1388,6 +1393,9 @@ def test_automatic_delivery_selects_an_explicit_mounted_predecessor(world, tmp_p
         giver = next(row for row in data if row[0] == "655")
         for name in ("TarNpcSceneID0", "TarNpcDataID0", "TarPosX0", "TarPosY0", "TarPosZ0"):
             row[header.index(name)] = giver[header.index(name)]
+        if problem == "automatic_interaction_predecessor":
+            for name in ("ComitNpcSceneID", "ComitNpcDataID", "ComitPosX", "ComitPosY", "ComitPosZ", "TarNpcDataID0"):
+                giver[header.index(name)] = "-1"
         if problem != "acceptance_npc":
             for name in ("AceptNpcSceneID", "AceptNpcDataID", "AceptPosX", "AceptPosY", "AceptPosZ"):
                 row[header.index(name)] = "-1"
@@ -1404,13 +1412,20 @@ def test_automatic_delivery_selects_an_explicit_mounted_predecessor(world, tmp_p
         target["automatic_from"].append({"mission_id": 657, "column": "NextMisID1"})
     elif problem == "duplicate":
         target["automatic_from"].append(dict(edge))
+    if problem == "automatic_interaction_predecessor":
+        rules[0].update(
+            client_action=True,
+            turn_in_on_interaction=True,
+            action={"reach": {"point": "target", "radius": 0.5, "requires_interaction": True}},
+        )
     world.game_mission_rules.write_text(json.dumps([target, rules[0]]))
-    if problem:
+    if problem not in (None, "automatic_interaction_predecessor"):
         with pytest.raises(ValueError):
             game_options(world)
         return
     missions = parse_missions(game_options(world)[1]["quest"])
     assert missions[655].auto_accept_next == 656
+    assert missions[655].turn_in_on_interaction is (problem == "automatic_interaction_predecessor")
     assert missions[656].prerequisites == (655,)
     assert missions[656].npc is None and missions[656].complete_on_accept
     assert not missions[656].can_abandon
@@ -1528,25 +1543,43 @@ def test_explicit_alternatives_preserve_only_configured_prerequisite_routes(worl
         "no_interaction",
         "target_actor",
         "automatic_commit",
+        "configured_automatic_commit",
+        "missing_source_flag",
+        "missing_event",
+        "different_event",
+        "incompatible_type",
+        "server_auto_commit",
+        "no_commit_interaction",
     ],
 )
-def test_client_action_requires_an_explicit_npc_route_and_separate_area_delivery(world, tmp_path, problem):
-    """Model a client action with a normal giver and independently submitted target-area delivery."""
+def test_client_action_requires_an_explicit_npc_route_and_authorized_area_delivery(world, tmp_path, problem):
+    """Model a client action with a normal giver and explicitly configured delivery mode."""
     from pwm.game.global_missions import parse_missions
 
     rules = setup_authored_copy_rules(world, tmp_path)
+    auto_commit = problem in (
+        "configured_automatic_commit",
+        "missing_source_flag",
+        "missing_event",
+        "different_event",
+        "incompatible_type",
+        "no_commit_interaction",
+        "server_auto_commit",
+    )
     for path in tmp_path.rglob("MisBase_JD.txt"):
         header, *data = [line.split("\t") for line in path.read_text().splitlines()]
         row = next(row for row in data if row[0] == "655")
-        row[header.index("IsClientMis")] = "0" if problem == "server_source" else "1"
-        row[header.index("LogicType")] = "14"
-        if problem == "automatic_commit":
+        row[header.index("IsClientMis")] = "0" if problem in ("server_source", "server_auto_commit") else "1"
+        row[header.index("LogicType")] = "3" if problem in ("incompatible_type", "server_auto_commit") else "14"
+        if problem == "automatic_commit" or (auto_commit and problem != "missing_source_flag"):
             row[header.index("AutoComit")] = "1"
+        if problem == "missing_event":
+            row[header.index("EventTriggerID")] = "-1"
         path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
         locations = path.with_name("MisDictionary_JD.txt")
         header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
         row = next(row for row in data if row[0] == "655")
-        if problem != "mounted_delivery":
+        if problem not in ("mounted_delivery", "server_auto_commit"):
             for name in ("ComitNpcSceneID", "ComitNpcDataID", "ComitPosX", "ComitPosY", "ComitPosZ"):
                 row[header.index(name)] = "-1"
         row[header.index("TarNpcSceneID0")] = "18" if problem == "other_scene" else "17"
@@ -1554,21 +1587,30 @@ def test_client_action_requires_an_explicit_npc_route_and_separate_area_delivery
         row[header.index("TarPosX0")] = "0.75"
         locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
     rules[0]["action"] = {
-        "reach": {"point": "target", "radius": 0.5, "requires_interaction": problem != "no_interaction"}
+        "reach": {
+            "point": "delivery" if problem == "server_auto_commit" else "target",
+            "radius": 0.5,
+            "requires_interaction": problem not in ("no_interaction", "no_commit_interaction"),
+        }
     }
-    if problem != "missing_opt_in":
+    if problem not in ("missing_opt_in", "server_auto_commit"):
         rules[0]["client_action"] = True
+    if auto_commit:
+        rules[0]["turn_in_on_interaction"] = True
+    if problem == "missing_event":
+        del rules[0]["event_id"]
+    elif problem == "different_event":
+        rules[0]["event_id"] = 601
     world.game_mission_rules.write_text(json.dumps(rules))
-    if problem:
+    if problem not in (None, "configured_automatic_commit"):
         with pytest.raises(ValueError):
             game_options(world)
         return
     missions = parse_missions(game_options(world)[1]["quest"])
     action = missions[655]
     assert action.npc.data_id == 39 and action.turn_in_npc.data_id is None
-    assert (
-        action.requires_interaction and action.action == action.turn_in_npc.area and not action.turn_in_on_interaction
-    )
+    assert action.requires_interaction and action.action == action.turn_in_npc.area
+    assert action.turn_in_on_interaction is auto_commit
     assert action.action.position == (0.75, 2.5, 0.25)
     assert missions[656].prerequisites == (655,)
 

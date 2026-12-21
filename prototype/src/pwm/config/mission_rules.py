@@ -80,6 +80,7 @@ class Rule(Model):
     client_accept: ClientAccept | None = None
     client_copy: bool = False
     client_action: bool = False
+    turn_in_on_interaction: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
     mounted_target_scene: int | None = None
@@ -191,7 +192,8 @@ def load_continuations(root, path, rewards, quests, scenes):
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic)
-            or int(row["AutoComit"])
+            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction)
+            or (rule.turn_in_on_interaction and (not rule.client_action or rule.event_id is None))
             or row["IsCanAbandon"] not in ("0", "1")
         ):
             raise ValueError(f"Unsupported authored action for mission {key}")
@@ -275,6 +277,8 @@ def load_continuations(root, path, rewards, quests, scenes):
             )
             if delivery is None:
                 mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
+                if rule.turn_in_on_interaction:
+                    mission["turn_in_on_interaction"] = True
             elif "data_id" not in delivery:
                 if reach.point != "delivery" or not reach.requires_interaction:
                     raise ValueError(f"Area delivery requires a local interaction for mission {key}")

@@ -2303,11 +2303,17 @@ def parse_scene(profile, *, directory=Path("."), grids=None):
             grids[path] = PoleGrid(path.read_bytes())
         ground = grids[path]
     if (mesh := profile.pop("ground_mesh", None)) is not None:
-        if not isinstance(mesh, str) or not mesh or not profile.get("require_ground_contact") or ground is None:
-            raise ValueError("Ground mesh requires a path and ground contact")
-        profile["ground_mesh"] = GroundMesh(
-            json.loads((directory / mesh).read_text(encoding="utf-8")), profile.get("class_id")
-        )
+        paths = [mesh] if isinstance(mesh, str) else mesh
+        if (
+            not isinstance(paths, list)
+            or not paths
+            or not all(isinstance(path, str) and path for path in paths)
+            or not profile.get("require_ground_contact")
+            or ground is None
+        ):
+            raise ValueError("Ground mesh requires local paths and ground contact")
+        parts = [json.loads((directory / path).read_text(encoding="utf-8")) for path in paths]
+        profile["ground_mesh"] = GroundMesh(parts[0], profile.get("class_id"), additional=parts[1:])
     derive_spawn = profile.pop("derive_spawn_height", False)
     if type(derive_spawn) is not bool and derive_spawn != "surface":
         raise ValueError("Invalid derive_spawn_height setting")

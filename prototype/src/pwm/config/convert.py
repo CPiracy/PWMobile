@@ -115,6 +115,9 @@ def _embed(source, key, base, external):
             for field in ("ground_poles", "ground_mesh"):
                 if isinstance(data.get(field), str):
                     data[field] = _relative(path.parent / data[field], base)
+                elif field == "ground_mesh" and isinstance(data.get(field), list):
+                    if data[field] and all(isinstance(part, str) and part for part in data[field]):
+                        data[field] = [_relative(path.parent / part, base) for part in data[field]]
         if key == "bigworld_chat" and isinstance(data, dict) and isinstance(data.get("relay_directory"), str):
             data["relay_directory"] = _relative(Path(data["relay_directory"]), base)
         return data if key == "vouchers" else _encode(data)

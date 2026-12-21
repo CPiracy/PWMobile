@@ -1,6 +1,7 @@
 """Compare TOML scenarios with the original profile launchers."""
 
 import json
+import struct
 from dataclasses import fields
 from unittest.mock import Mock
 
@@ -221,3 +222,97 @@ def test_scene_errors_leave_inputs_unchanged():
     with pytest.raises(ValueError, match="NPC"):
         parse_scene(data)
     assert data["npcs"] == "wrong"
+
+
+def test_terrain_null_markers_are_not_resolved_as_paths(tmp_path):
+    """Keep disabled terrain fields when resolving layered configuration.
+
+    Args:
+        tmp_path: Isolated directory for a scene profile.
+    """
+    scene = tmp_path / "scene.toml"
+    scene.write_text(
+        "[scenario.profiles.scene]\nclass_id=7\nspawn=[0,0,0]\n"
+        "ground_mesh={json_null=true}\nground_poles={json_null=true}\n"
+    )
+    from pwm.config.scenario import resolve_scenario
+
+    options = resolve_scenario(ConfigFiles.load([scene]))
+    assert options["game_scene"] == dict(class_id=7, spawn=[0, 0, 0], ground_mesh=None, ground_poles=None)
+
+
+@pytest.mark.parametrize("mesh", ['"combined.json"', '["floor.json", "roof.json"]', '["roof.json", "floor.json"]'])
+def test_scene_uses_all_local_ground_mesh_parts(tmp_path, mesh):
+    """Use a floor and roof together and never discard a wall in another part.
+
+    Args:
+        tmp_path: Isolated directory for local terrain fixtures.
+        mesh: TOML expression for one file or both orders of the same parts.
+    """
+    terrain = tmp_path / "terrain"
+    terrain.mkdir()
+    profile = tmp_path / "profile.toml"
+    profile.write_text(
+        "[server]\ngame_port=0\n"
+        '[scenario.inputs]\nsend_mask_file="mask.bin"\n'
+        "[scenario.profiles.scene]\nclass_id=7\nspawn=[0.25,2.0,0.25]\n"
+        'ground_poles="ground.bin"\nrequire_ground_contact=true\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "mask.bin").write_bytes(b"synthetic")
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 20, 2, 1)
+    lower = struct.pack("<IBBHHHH", 0, 2, 0, 200, 150, 1000, 900)
+    merged = struct.pack("<IBBHHHH", 0, 2, 0, 1000, 150, 1500, 1420)
+    (tmp_path / "ground.bin").write_bytes(header + lower + merged)
+    floor = [[[0, 2, 0], [0, 2, 1], [1, 2, 1]], [[0, 2, 0], [1, 2, 1], [1, 2, 0]]]
+    roof = [[0, 9, 0], [2, 9, 0], [0, 9, 2]]
+    wall = [[0.5, 1, 0], [0.5, 3, 0], [0.5, 3, 1]]
+    parts = terrain / "parts.toml"
+    parts.write_text(f"[scenario.profiles.scene]\nground_mesh={mesh}\n")
+    (terrain / "floor.json").write_text(json.dumps({"scene_class": 7, "triangles": floor}))
+    for obstructed in (False, True):
+        overhead = [roof, wall] if obstructed else [roof]
+        (terrain / "roof.json").write_text(json.dumps({"scene_class": 7, "triangles": overhead}))
+        (terrain / "combined.json").write_text(json.dumps({"scene_class": 7, "triangles": floor + overhead}))
+        files = ConfigFiles.load([profile, parts])
+        scene, _ = game_options(configured_options(files))
+        origin, target = (0.25, 2, 0.25), (0.625, 2, 0.25)
+        assert scene.accepts_move(origin, target) is not obstructed
+        assert scene.accepts_move(target, origin) is not obstructed
+        assert scene.accepts_saved_position(target, scene.ground_profile)
+
+
+@pytest.mark.parametrize("bad_part", [None, "other_scene", "empty", "bad_triangle", "bad_json", "array"])
+def test_scene_rejects_an_invalid_mesh_part(tmp_path, bad_part):
+    """Reject an invalid part even when the first part supplies a valid floor.
+
+    Args:
+        tmp_path: Isolated directory for local terrain fixtures.
+        bad_part: Defect in the second mesh part, or None for a missing file.
+    """
+    from pwm.game.global_game import parse_scene
+
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 0.5, 20, 1, 1)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 200, 150)
+    (tmp_path / "ground.bin").write_bytes(header + floor)
+    triangle = [[0, 2, 0], [0, 2, 0.5], [0.5, 2, 0]]
+    data = {"scene_class": 7, "triangles": [triangle]}
+    (tmp_path / "floor.json").write_text(json.dumps(data))
+    invalid = {
+        "other_scene": json.dumps(dict(data, scene_class=8)),
+        "empty": json.dumps(dict(data, triangles=[])),
+        "bad_triangle": json.dumps(dict(data, triangles=[[1, 2, 3]])),
+        "bad_json": "{",
+        "array": json.dumps([data]),
+    }
+    if bad_part is not None:
+        (tmp_path / "bad.json").write_text(invalid[bad_part])
+    profile = dict(
+        class_id=7,
+        spawn=[0.25, 2, 0.25],
+        require_ground_contact=True,
+        ground_poles="ground.bin",
+        ground_mesh=["floor.json", "bad.json"],
+    )
+    with pytest.raises((ValueError, FileNotFoundError)):
+        parse_scene(profile, directory=tmp_path)

@@ -88,7 +88,7 @@ class SceneProfile(Model):
     line_limit: Id | NullMarker | None = None
     player_data_ids: dict[str, int] | None = None
     move_speed: int | float | NullMarker | None = None
-    ground_mesh: Name | NullMarker | None = None
+    ground_mesh: Name | Annotated[list[Name], Field(min_length=1)] | NullMarker | None = None
     ground_poles: Name | NullMarker | None = None
     derive_spawn_height: bool | None = None
     require_ground_contact: bool | None = None
@@ -319,6 +319,23 @@ def decode_nulls(value):
     return value
 
 
+def _resolve_terrain_paths(value, base):
+    """Resolve one or more local terrain paths relative to their owning document.
+
+    Args:
+        value: Terrain path, path list or explicit null marker.
+        base: Parent directory of the defining file.
+
+    Returns:
+        Absolute paths in the original shape, or the unchanged null marker.
+    """
+    if isinstance(value, str):
+        return str((base / value).resolve())
+    if isinstance(value, list):
+        return [str((base / path).resolve()) for path in value]
+    return value
+
+
 def resolve_scenario(files):
     """Prepare a separate launch snapshot without changing editable settings.
 
@@ -344,15 +361,15 @@ def resolve_scenario(files):
                     profile[index] = (base / scene).resolve()
                 else:
                     for field in ("ground_poles", "ground_mesh"):
-                        if isinstance(scene.get(field), str):
-                            scene[field] = str((base / scene[field]).resolve())
+                        if field in scene:
+                            scene[field] = _resolve_terrain_paths(scene[field], base)
         elif isinstance(profile, str):
             profile = (files.owners[source].parent / profile).resolve()
         elif key in ("scene", "home_scene"):
             for field in ("ground_poles", "ground_mesh"):
-                if isinstance(profile.get(field), str):
+                if field in profile:
                     owner = files.owners[(*source, field)]
-                    profile[field] = str((owner.parent / profile[field]).resolve())
+                    profile[field] = _resolve_terrain_paths(profile[field], owner.parent)
         elif key == "bigworld_chat" and isinstance(profile.get("relay_directory"), str):
             owner = files.owners[(*source, "relay_directory")]
             profile["relay_directory"] = str((owner.parent / profile["relay_directory"]).resolve())

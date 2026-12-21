@@ -403,8 +403,11 @@ Use `experiments/prepare_starter_rewards.py` with `--cdn-root`, a local
 
 ## Additional terrain for short steps
 
-For a ground-contact scene, set `ground_mesh` to a local JSON path
-alongside `ground_poles`. Generate the file outside the repository with
+For a ground-contact scene, set `ground_mesh` to a local JSON path or a
+list of paths alongside `ground_poles`. Paths resolve relative to the
+file defining them. All parts must identify the same scene and contain
+valid, nonempty geometry. The server checks their combined faces,
+including any obstacles. Generate the files outside the repository with
 `experiments/prepare_mesh_ground.py` from explicitly reviewed colliders
 for this map. The scene class must match. Regenerate it when terrain
 changes. Keep the same input mounted for reconnects.
@@ -416,7 +419,7 @@ water or a conditional interval disables this extra check. Every contact
 along the segment must belong to one connected surface.
 
 For a lower passage under stacked geometry, include both the walkable
-floor and the overhead structure in the same local input. A continuous
+floor and the overhead structure in the configured input. A continuous
 downward-facing roof must cover the entire step inside the mapped height
 limit. A nearby upper layer, wall or gap blocks the fallback. The server
 checks saved positions against the same geometry after a restart.

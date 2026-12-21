@@ -166,38 +166,45 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_hei
 class GroundMesh:
     """Index additional walkable faces for a single scene."""
 
-    def __init__(self, data, scene_class):
-        """Validate an explicit mesh snapshot and bucket its faces by location.
+    def __init__(self, data, scene_class, *, additional=()):
+        """Validate local mesh parts and jointly bucket their faces by location.
 
         Args:
             data: Local JSON object containing oriented world-space triangles.
-            scene_class: Expected owner of the mesh.
+            scene_class: Expected owner of each mesh part.
+            additional: Additional JSON objects for the same scene. A part may
+                contain only obstacles, but the complete mesh needs a walkable face.
 
         Raises:
-            ValueError: The snapshot is invalid or belongs to a different map.
+            ValueError: A part is invalid or belongs to a different map.
         """
-        if not isinstance(data, dict) or type(data.get("scene_class")) is not int or data["scene_class"] != scene_class:
-            raise ValueError("Ground mesh scene mismatch")
-        if not isinstance(data.get("triangles"), list) or not data["triangles"]:
-            raise ValueError("Missing ground mesh triangles")
         self.tiles = defaultdict(list)
         self.obstacles = defaultdict(list)
-        for vertices in data["triangles"]:
+        for part in (data, *additional):
             if (
-                not isinstance(vertices, list)
-                or len(vertices) != 3
-                or not all(
-                    isinstance(point, list)
-                    and len(point) == 3
-                    and all(type(value) in (float, int) and abs(value) <= 1e7 for value in point)
-                    for point in vertices
-                )
+                not isinstance(part, dict)
+                or type(part.get("scene_class")) is not int
+                or part["scene_class"] != scene_class
             ):
-                raise ValueError("Invalid ground mesh triangle")
-            index = self.tiles if _projected_area(*vertices) > 0 else self.obstacles
-            face = tuple(tuple(vertex) for vertex in vertices)
-            for tile in self._tiles(face):
-                index[tile].append(face)
+                raise ValueError("Ground mesh scene mismatch")
+            if not isinstance(part.get("triangles"), list) or not part["triangles"]:
+                raise ValueError("Missing ground mesh triangles")
+            for vertices in part["triangles"]:
+                if (
+                    not isinstance(vertices, list)
+                    or len(vertices) != 3
+                    or not all(
+                        isinstance(point, list)
+                        and len(point) == 3
+                        and all(type(value) in (float, int) and abs(value) <= 1e7 for value in point)
+                        for point in vertices
+                    )
+                ):
+                    raise ValueError("Invalid ground mesh triangle")
+                index = self.tiles if _projected_area(*vertices) > 0 else self.obstacles
+                face = tuple(tuple(vertex) for vertex in vertices)
+                for tile in self._tiles(face):
+                    index[tile].append(face)
         if not self.tiles:
             raise ValueError("No upward-facing ground mesh triangles")
 

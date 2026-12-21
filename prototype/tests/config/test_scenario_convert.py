@@ -60,7 +60,12 @@ def test_inline_quest_and_scene_paths(tmp_path):
     target = tmp_path / "separate"
     target.mkdir()
     scene = {"class_id": 11, "spawn": [1, 2, 3]}
-    extra = {"class_id": 12, "spawn": [1, 2, 3], "ground_poles": "terrain.bin"}
+    extra = {
+        "class_id": 12,
+        "spawn": [1, 2, 3],
+        "ground_poles": "terrain.bin",
+        "ground_mesh": ["floor.json", "roof.json"],
+    }
     quests = [
         {
             "mission_id": 21,
@@ -90,7 +95,12 @@ def test_inline_quest_and_scene_paths(tmp_path):
     options = resolve_scenario(stored)
     assert options["game_scene"] == scene
     assert options["game_daily_sign_in"] is True
-    assert options["game_extra_scene"] == [dict(extra, ground_poles=str(source / "terrain.bin")), scene]
+    expected = dict(
+        extra,
+        ground_poles=str(source / "terrain.bin"),
+        ground_mesh=[str(source / "floor.json"), str(source / "roof.json")],
+    )
+    assert options["game_extra_scene"] == [expected, scene]
     assert options["game_quest"] == quests
     assert options["game_send_mask_file"] == source / "mask.bin"
     assert not (source / "lab.db").exists()

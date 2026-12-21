@@ -30439,6 +30439,7 @@ intro_cutscene = 8123
             require_ground_contact=True,
             exit_to=11,
             npcs=(
+                SceneNpc(7101, 6292, trial_spawn, 1, 3),
                 SceneNpc(7001, 6292, trial_spawn, 1, 3),
                 SceneNpc(7002, 6297, trial_spawn, 1, 3),
             ),
@@ -30460,11 +30461,17 @@ intro_cutscene = 8123
                 }
             },
         }
+        alternate = {
+            **quest,
+            "mission_id": 714,
+            "action": {"copy_scene": {**quest["action"]["copy_scene"], "profession": 1, "defeat_targets": [7101]}},
+        }
         combat = {
             "attacks": [
                 {"profession": 4, "skill_id": 42001, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
             ],
             "targets": [
+                {"scene_class": 185, "server_id": 7101, "hp": 10, "requires_mission": 714},
                 {"scene_class": 185, "server_id": 7001, "hp": 10, "requires_mission": 713},
                 {"scene_class": 185, "server_id": 7002, "hp": 20, "requires_mission": 713, "requires_defeated": [7001]},
             ],
@@ -30473,7 +30480,7 @@ intro_cutscene = 8123
             self.serve,
             source,
             extra_scenes=(trial,),
-            quest=quest,
+            quest=[quest, alternate],
             combat=combat,
             starting_stats={"4:0": LAB_STARTING_STATS["1:0"]},
         )
@@ -30515,6 +30522,8 @@ intro_cutscene = 8123
                 self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 1})
                 self.read_scene(client, role, class_id=185, include_config=False)
                 sync(client, (7001, 6292, 10))
+                client.send(12890, integer(1, 42001) + integer(2, 7101))
+                self.flush_commands(client)
                 client.send(12890, integer(1, 42001) + integer(2, 7002))
                 self.flush_commands(client)
                 attack(client, 7001, 0)

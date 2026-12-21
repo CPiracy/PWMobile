@@ -5463,8 +5463,9 @@ class GameHandler(BaseRequestHandler):
     def publish_scene_npcs(self, *, npc_ids=None):
         """Publish the current scene's NPCs with their saved combat state.
 
-        Full scene sync and scripted event transitions use the same path so a
-        reappearing combat target keeps its saved health and availability.
+        Both scene entry and event updates restore saved health. A single
+        map can host several practice battles. Only send the active battle's
+        targets so the client can select an opponent it can actually hit.
 
         Args:
             npc_ids: Actor IDs to publish, or None for the full scene.
@@ -5473,9 +5474,15 @@ class GameHandler(BaseRequestHandler):
             OSError: An update could not be sent to the client.
         """
         health = {}
+        inactive_battles = set()
         if self.server.combat_targets:
             with self.server.world.transaction() as database:
                 health = self.server.target_health(database, self.role_id, self.scene)
+                inactive_battles = {
+                    mission_id
+                    for mission_id in self.server.copy_battle_missions.get(self.scene.class_id, ())
+                    if mission_stage(database, self.role_id, mission_id) != ACCEPTED
+                }
         for npc in self.scene.npcs:
             if npc.server_id == self.role_id or (npc_ids is not None and npc.server_id not in npc_ids):
                 continue
@@ -5484,6 +5491,7 @@ class GameHandler(BaseRequestHandler):
                 self.reply(CREATE_NPC, npc_message(npc))
             elif (
                 target.shared_respawn_ms is None
+                and target.requires_mission not in inactive_battles
                 and target.available(health)
                 and (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0
             ):
@@ -14143,6 +14151,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("Jump landing requires scene players and a configured mission")
         self.copy_event_quests = {}
+        self.copy_battle_missions = {}
         self.copy_leave_positions = {}
         for profile in profiles:
             if profile.exit_position is not None:
@@ -14374,6 +14383,7 @@ class GlobalGameServer(ThreadingTCPServer):
             copy = quest.copy_scene
             if copy is None or not copy.defeat_targets:
                 continue
+            self.copy_battle_missions.setdefault(copy.scene_class, set()).add(quest.mission_id)
             targets = (self.combat_targets.get((copy.scene_class, target)) for target in copy.defeat_targets)
             if self.scenes[copy.scene_class].exit_to != quest.copy_source_scene_class or any(
                 target is None or target.requires_mission != quest.mission_id for target in targets

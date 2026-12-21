@@ -112,7 +112,14 @@ REPLIES = {
     12377: (12432, lambda m: m.f50 == 10),
     12392: (10408, lambda m: m.f2 == 1 and m.f3.f14 == 1),
     12393: (10408, lambda m: (m.f3.f1, m.f3.f4) == (70101, 1)),
-    12396: (10158, lambda m: list(m.f7) == [1, 2] and list(m.f9) == [37, 38] and m.HasField("f13") and not m.f13),
+    12396: (
+        10158,
+        lambda m: list(m.f7) == [2]
+        and list(m.f9) == [38]
+        and list(m.f16) == [200]
+        and m.HasField("f13")
+        and not m.f13,
+    ),
     12411: (11138, lambda m: any(row.f3 and row.f3[0].f2 == 1 for row in m.f1)),
     12422: (
         12510,

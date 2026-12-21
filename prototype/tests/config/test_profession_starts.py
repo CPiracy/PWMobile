@@ -1447,3 +1447,104 @@ def test_explicit_alternatives_preserve_only_configured_prerequisite_routes(worl
         assert missions[657].copy_scene.allowed_professions == (1,)
     else:
         assert 657 not in missions
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "missing_opt_in",
+        "server_source",
+        "mounted_delivery",
+        "other_scene",
+        "no_interaction",
+        "target_actor",
+        "automatic_commit",
+    ],
+)
+def test_client_action_requires_an_explicit_npc_route_and_separate_area_delivery(world, tmp_path, problem):
+    """Model a client action with a normal giver and independently submitted target-area delivery."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "655")
+        row[header.index("IsClientMis")] = "0" if problem == "server_source" else "1"
+        row[header.index("LogicType")] = "14"
+        if problem == "automatic_commit":
+            row[header.index("AutoComit")] = "1"
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "655")
+        if problem != "mounted_delivery":
+            for name in ("ComitNpcSceneID", "ComitNpcDataID", "ComitPosX", "ComitPosY", "ComitPosZ"):
+                row[header.index(name)] = "-1"
+        row[header.index("TarNpcSceneID0")] = "18" if problem == "other_scene" else "17"
+        row[header.index("TarNpcDataID0")] = "39" if problem == "target_actor" else "-1"
+        row[header.index("TarPosX0")] = "0.75"
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+    rules[0]["action"] = {
+        "reach": {"point": "target", "radius": 0.5, "requires_interaction": problem != "no_interaction"}
+    }
+    if problem != "missing_opt_in":
+        rules[0]["client_action"] = True
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    missions = parse_missions(game_options(world)[1]["quest"])
+    action = missions[655]
+    assert action.npc.data_id == 39 and action.turn_in_npc.data_id is None
+    assert (
+        action.requires_interaction and action.action == action.turn_in_npc.area and not action.turn_in_on_interaction
+    )
+    assert action.action.position == (0.75, 2.5, 0.25)
+    assert missions[656].prerequisites == (655,)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [None, "no_invitation", "wrong_logic", "different_professions", "missing_event", "mounted_giver", "client_source"],
+)
+def test_client_requested_server_copy_uses_ordinary_scripted_admission(world, tmp_path, problem):
+    """A mounted server copy without a giver accepts only its explicit client invitation."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        parent = next(row for row in data if row[0] == "655")
+        parent[header.index("NextMisID0")] = "656"
+        parent[header.index("NextAlphaMisID0")] = "-1"
+        parent[header.index("NextBetaMisID0")] = "-1"
+        row = next(row for row in data if row[0] == "656")
+        row[header.index("IsClientMis")] = "1" if problem == "client_source" else "0"
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "656")
+        if problem != "mounted_giver":
+            for name in ("AceptNpcSceneID", "AceptNpcDataID", "AceptPosX", "AceptPosY", "AceptPosZ"):
+                row[header.index(name)] = "-1"
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+    del rules[1]["branch"]
+    if problem != "no_invitation":
+        rules[1]["client_accept"] = {
+            "logic_id": 999 if problem == "wrong_logic" else 502,
+            "min_level": 1,
+            "profession": 1 if problem == "different_professions" else 0,
+        }
+    if problem != "missing_event":
+        rules[1]["action"]["copy_scene"]["events"] = [{"cutscene": 33}]
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    mission = parse_missions(game_options(world)[1]["quest"])[656]
+    assert mission.npc is None and mission.client_accept.logic_id == 502
+    assert mission.client_accept.allowed_professions == mission.copy_scene.allowed_professions == (0,)
+    assert mission.copy_scene.events and mission.copy_scene.defeat_targets == (9000,)

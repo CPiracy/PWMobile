@@ -486,7 +486,10 @@ mission target is missing or differs from a separately established copy route,
 set `mounted_target_scene` to the actual catalog value and document the
 selected destination. If the mounted entry height is unusable, a local copy
 layout can specify the unique surface height as `spawn_height_fallback`.
-The scene preparation command rejects ambiguous surfaces.
+The scene preparation command rejects ambiguous surfaces. For a known
+mission target, its actor layout can use `target_mission_id` and an authored
+`server_id` to resolve the actor data and ground point from the mounted
+objective. This supports targets reached along a longer navigable route.
 
 A profession branch requires `branch = {"column": "NextExampleMisID0",
 "profession": 4}` in its JSON rule. Select the actual incoming column and
@@ -531,6 +534,19 @@ other unconfigured paths open for future implementation. The automatic
 objective and its predecessor reward commit together; its own reward still
 requires separate delivery. A locally authored automatic delivery cannot be
 abandoned until the native route for repeat acceptance has been established.
+
+A client-only target-area action with a mounted acceptance NPC can be
+selected explicitly using `client_action: true`. It requires an authored
+`reach` of the mounted target with an explicit interaction and no mounted
+NPC or delivery contact at that target. The server stages completion on the
+interaction and requires a separate turn-in inside the same grounded area.
+Its client-side action duration remains a client responsibility.
+
+A manually requested server copy without a mounted acceptance NPC uses
+`client_accept` with its logic ID, minimum level and profession restriction.
+The authored copy must have matching profession admission and scripted events.
+Its acceptance, entry, event acknowledgements, battles and return use the
+existing mission copy engine.
 
 For an experimental client-only NPC copy, use `client_copy = true` in the
 JSON rule. This opt-in requires the mounted client-only flag, an explicit

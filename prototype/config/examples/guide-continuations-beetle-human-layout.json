@@ -1,0 +1,12 @@
+{
+  "class_id": 191,
+  "source_scene": 11,
+  "move_speed": 3.6,
+  "actors": [
+    {
+      "server_id": 2100300,
+      "target_mission_id": 1977
+    }
+  ],
+  "environment_id": -1
+}

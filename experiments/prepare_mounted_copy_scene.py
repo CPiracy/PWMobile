@@ -23,13 +23,20 @@ class ActorOffset(Model):
     offset: Annotated[list[int | float], Field(min_length=2, max_length=2)]
 
 
+class MissionActor(Model):
+    """One actor positioned at the mounted target of a selected mission."""
+
+    server_id: Id
+    target_mission_id: Id
+
+
 class Layout(Model):
     """Copy source and authored positions for its scene actors."""
 
     class_id: Id
     source_scene: Id
     move_speed: Distance
-    actors: list[ActorOffset]
+    actors: list[ActorOffset | MissionActor]
     environment_id: int | None = None
     spawn_height_fallback: Annotated[int | float, Field(ge=-1e7, le=1e7)] | None = None
 
@@ -39,7 +46,7 @@ def copy_scene_profile(root, layout):
 
     Args:
         root: Mounted localized tables and terrain directory.
-        layout: Authored copy class, source, move speed and actor offsets.
+        layout: Authored copy class, source, move speed and actor placements.
 
     Returns:
         A scene profile with the mounted arrival and grounded actors.
@@ -80,32 +87,48 @@ def copy_scene_profile(root, layout):
         profile["environment_id"] = layout.environment_id
     grids = {poles: ground}
     scene = parse_scene(profile, grids=grids)
-    actors = (
-        localized_rows(root, "NpcAttr", {actor.data_id for actor in layout.actors}, ("Level", "ForceId"))
-        if layout.actors
+    mission_ids = {actor.target_mission_id for actor in layout.actors if isinstance(actor, MissionActor)}
+    targets = (
+        localized_rows(
+            root, "MisDictionary", mission_ids, ("TarNpcSceneID0", "TarNpcDataID0", "TarPosX0", "TarPosY0", "TarPosZ0")
+        )
+        if mission_ids
         else {}
     )
     ids, positions = set(), set()
-    npcs = []
+    placed = []
     x, y, z = scene.spawn
     for actor in layout.actors:
-        dx, dz = actor.offset
-        point = scene.ground.resolve_entry((x + dx, y, z + dz))
-        if actor.server_id in ids or point in positions or not scene.accepts_move(scene.spawn, point):
-            raise ValueError(f"Duplicate or unreachable copy actor {actor.server_id}")
+        if isinstance(actor, MissionActor):
+            target = targets[actor.target_mission_id]
+            data_id = int(target["TarNpcDataID0"])
+            if int(target["TarNpcSceneID0"]) != layout.class_id or data_id <= 0:
+                raise ValueError(f"Mission {actor.target_mission_id} has no matching copy target")
+            point = scene.ground.resolve_entry(tuple(float(target[f"TarPos{axis}0"]) for axis in "XYZ"))
+        else:
+            data_id = actor.data_id
+            dx, dz = actor.offset
+            point = scene.ground.resolve_entry((x + dx, y, z + dz))
+            if not scene.accepts_move(scene.spawn, point):
+                raise ValueError(f"Unreachable copy actor {actor.server_id}")
+        if actor.server_id in ids or point in positions:
+            raise ValueError(f"Duplicate copy actor {actor.server_id}")
         ids.add(actor.server_id)
         positions.add(point)
-        attrs = actors[actor.data_id]
-        npcs.append(
-            dict(
-                server_id=actor.server_id,
-                data_id=actor.data_id,
-                position=list(point),
-                level=int(attrs["Level"]),
-                force=int(attrs["ForceId"]),
-            )
+        placed.append((actor.server_id, data_id, point))
+    attrs = (
+        localized_rows(root, "NpcAttr", {data_id for _, data_id, _ in placed}, ("Level", "ForceId")) if placed else {}
+    )
+    profile["npcs"] = [
+        dict(
+            server_id=server_id,
+            data_id=data_id,
+            position=list(point),
+            level=int(attrs[data_id]["Level"]),
+            force=int(attrs[data_id]["ForceId"]),
         )
-    profile["npcs"] = npcs
+        for server_id, data_id, point in placed
+    ]
     parse_scene(profile, grids=grids)
     return profile
 

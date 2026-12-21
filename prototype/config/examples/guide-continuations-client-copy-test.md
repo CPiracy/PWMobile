@@ -12,14 +12,14 @@ and automatic client progression still require APK acceptance.
 
 The separate profile preserves the other fourteen profession routes. It
 explicitly excludes the other Beast practice branches. A completed 1987
-also opens the configured merchant 910 and its automatic guard 273 through
-the existing declared OR condition. The 1988 script and
+also opens the configured merchant 910 through the declared OR condition,
+and the ordinary continuations 273 and 222. The 1988 script and
 its automatic client follow-ups are still open.
 
 ## Add the optional rule to a disposable profile
 
 Prepare the ordinary continuation profile first, including its combined
-rewards and seven copy scenes. Copy the four `guide-continuations-client-copy-*.json`
+rewards and eight copy scenes. Copy the four `guide-continuations-client-copy-*.json`
 files to the same private working directory. Generate the extra copy by
 running this from `prototype`.
 

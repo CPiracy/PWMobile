@@ -78,5 +78,25 @@
   "273": {
     "experience": 42,
     "silver": 60
+  },
+  "222": {
+    "experience": 0,
+    "silver": 75,
+    "skill_soul": 20
+  },
+  "223": {
+    "experience": 0,
+    "silver": 75,
+    "skill_soul": 20
+  },
+  "224": {
+    "experience": 0,
+    "silver": 75,
+    "skill_soul": 20
+  },
+  "1977": {
+    "experience": 116,
+    "silver": 167,
+    "skill_soul": 10
   }
 }

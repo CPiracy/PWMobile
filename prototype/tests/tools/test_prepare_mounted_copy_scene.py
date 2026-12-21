@@ -111,3 +111,28 @@ def test_prepare_story_copy_requires_an_explicit_unique_floor_fallback(copy_tabl
     scene = parse_scene(profile)
     assert scene.spawn == (0.25, 2.5, 0.25)
     assert scene.environment_id == -1 and not scene.npcs
+
+
+@pytest.mark.parametrize(
+    "problem", [None, "other_scene", "missing_npc", "unknown_mission", "off_ground", "mixed_layout"]
+)
+def test_prepare_mounted_copy_actor_uses_the_mission_target(copy_tables, problem):
+    """Resolve a source quest actor and its actual target position in the selected copy."""
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    for table in copy_tables.rglob("SceneClass_JD.txt"):
+        table.with_name("MisDictionary_JD.txt").write_text(
+            "Id\tTarNpcSceneID0\tTarNpcDataID0\tTarPosX0\tTarPosY0\tTarPosZ0\n"
+            + f"42\t{18 if problem == 'other_scene' else 19}\t{999 if problem == 'missing_npc' else 762}\t0.75\t{4.0 if problem == 'off_ground' else 2.4}\t0.25\n"
+        )
+    actor = {"server_id": 9000, "target_mission_id": 99 if problem == "unknown_mission" else 42}
+    if problem == "mixed_layout":
+        actor.update(data_id=761, offset=[0, 0])
+    layout = {"class_id": 19, "source_scene": 17, "move_speed": 3.6, "actors": [actor]}
+    if problem:
+        with pytest.raises(ValueError):
+            copy_scene_profile(copy_tables, layout)
+        return
+    scene = parse_scene(copy_scene_profile(copy_tables, layout))
+    (npc,) = scene.npcs
+    assert (npc.server_id, npc.data_id, npc.position, npc.level, npc.force) == (9000, 762, (0.75, 2.5, 0.25), 2, 3)

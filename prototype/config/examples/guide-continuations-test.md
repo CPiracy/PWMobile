@@ -1,12 +1,12 @@
 # Four-city authored continuations test
 
-This profile extends the four-city laboratory profile by twenty-four quests. Use
+This profile extends the four-city laboratory profile by twenty-eight quests. Use
 it with the same mounted maps, starting stats, inventory and other profiles
 as the guide delivery tests. It replaces `guide-deliveries-test.toml`.
 
 ## Prepare a disposable profile
 
-Copy `guide-continuations-test.toml` and the rule, combat, reward and seven
+Copy `guide-continuations-test.toml` and the rule, combat, reward and eight
 copy-layout JSON files described below to a private working directory. Supply the
 existing local `starter-rewards-synthetic.json` file in that directory. The
 following command creates the one reward file consumed by the ordinary
@@ -34,12 +34,12 @@ Path("starter-rewards-with-continuations.json").write_text(
 PY
 ```
 
-Generate the seven copy scenes from their mounted sources and authored actor
+Generate the eight copy scenes from their mounted sources and authored actor
 layouts. Run from `prototype`, with absolute paths for the private working
 directory and the mounted root:
 
 ```sh
-for name in practice beast-practice winged-practice soul-practice wine flute ride; do
+for name in practice beast-practice winged-practice soul-practice wine flute ride beetle-human; do
   uv run --locked python ../experiments/prepare_mounted_copy_scene.py \
     --cdn-root "$cdn" --layout "$work/guide-continuations-$name-layout.json" \
     --output "$work/copy-$name.json"
@@ -137,6 +137,25 @@ therefore reports missing quests.
   an incomplete 1999 chain cannot grant the merchant route. Its guard
   delivery uses the selected mounted `NextMisID1` link, with the same
   local abandonment policy as 257 and 285.
+- The Clues 222, 223 and 224 actions follow the checked OR conditions and
+  source values (0 XP, 75 silver, 20 Spirit and a two-unit action radius with
+  a two-second client animation). The [observed 224 route](../../../research/quest-runtime.md#от-guards-worries-257-к-clues-224)
+  uses a normal NPC acceptance, an explicit target interaction and a separate
+  area delivery. The 222 and 223 stages use this behavior as a local
+  extrapolation at their own mounted targets. The profile selects the
+  configured predecessors 273, 285 and 257, respectively. Their alternative
+  timer routes 272, 284 and 256 remain pending.
+- Quest 1977 uses the [observed scripted battle](../../../research/quest-runtime.md#следующая-сцена-191-по-заданию-1977):
+  a separate client acceptance after 224, copy 191 with early cutscene 303,
+  Giant Beetle 6273 with 1337 HP at the mounted target, then a five-second
+  victory return. The return position follows the original trace; the local
+  environment ID -1 follows the prior checked local scenario. Its reward is
+  116 XP, 167 silver and 10 Spirit. The test uses the same standard attacks
+  as the rest of the profile. The monster's source position is resolved from
+  the mounted objective and reached by the normal grounded route. The
+  behavior was observed for Blademaster and is extrapolated to the other
+  Human professions. The original timing between monster death and the
+  victory result and the optional loot interaction remain open.
 - The copy layouts for 184, 394, 600, 605 and 606 use explicit unique-floor
   fallbacks because their mounted entry height is outside the navigation
   tolerance. The 184 entry is particularly inconsistent (mounted Y=139,
@@ -146,5 +165,8 @@ therefore reports missing quests.
 The `reviewed` and `test` reward files distinguish checked bonus values and
 mounted catalog values from the balance assumptions. Keep the two files
 separate when changing rewards.
-This test sets the spawn offsets and actor instance IDs. The preparation tool
-derives their positions from the mounted data.
+The spawn offsets and actor instance IDs are authored for this test. The
+layout can instead use `target_mission_id` with an authored server instance
+ID, as in 1977, to resolve the target actor and terrain point directly from
+the mounted quest objective. The scene preparation command validates these
+positions, and the acceptance scenario follows the route to each actor.

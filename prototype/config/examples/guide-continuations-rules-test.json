@@ -566,5 +566,98 @@
     "action": {
       "complete_on_accept": true
     }
+  },
+  {
+    "limit_id": 222,
+    "logic_id": 2220,
+    "client_action": true,
+    "event_id": 222,
+    "prerequisite_alternatives": [
+      272,
+      273
+    ],
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 2,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 223,
+    "logic_id": 2230,
+    "client_action": true,
+    "event_id": 222,
+    "prerequisite_alternatives": [
+      284,
+      285
+    ],
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 2,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 224,
+    "logic_id": 2240,
+    "client_action": true,
+    "event_id": 222,
+    "prerequisite_alternatives": [
+      256,
+      257
+    ],
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 2,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 1977,
+    "logic_id": 141,
+    "client_accept": {
+      "logic_id": 141,
+      "min_level": 1,
+      "professions": [
+        4,
+        5,
+        7,
+        12
+      ]
+    },
+    "action": {
+      "copy_scene": {
+        "scene_class": 191,
+        "min_level": 1,
+        "professions": [
+          4,
+          5,
+          7,
+          12
+        ],
+        "excluded_missions": [],
+        "return_position": [
+          67.10906219482422,
+          322.3560485839844,
+          155.9410858154297
+        ],
+        "events": [
+          {
+            "cutscene": 303
+          }
+        ],
+        "defeat_targets": [
+          2100300
+        ],
+        "announce_first_event_on_assignment": true,
+        "victory_exit_seconds": 5
+      }
+    }
   }
 ]

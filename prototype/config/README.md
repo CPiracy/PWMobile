@@ -446,7 +446,11 @@ check the predecessor's acceptance and completion notifications, the saved
 reward-ready entry after restart, refusal of abandonment and another restart
 before separate delivery. The explicit OR conditions are also checked by
 requesting the merchant mission at its actual giver from characters whose
-branch does not yet have a completed prerequisite.
+branch does not yet have a completed prerequisite. The Clues stages use a
+separate area delivery, and the scripted battle verifies the early opening,
+refuses an incorrect cutscene acknowledgement, checks the spawned opponent's
+configured health, follows the complete ground route, and waits for the
+configured victory return before hand-in.
 The report lists the quest IDs completed at each stage and the number of
 roles that completed that stage.
 

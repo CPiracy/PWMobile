@@ -369,6 +369,12 @@
       "requires_defeated": [
         2100260
       ]
+    },
+    {
+      "scene_class": 191,
+      "server_id": 2100300,
+      "hp": 1337,
+      "requires_mission": 1977
     }
   ]
 }

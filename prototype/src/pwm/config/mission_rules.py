@@ -79,6 +79,7 @@ class Rule(Model):
     action: LootAction | ReachAction | Copy | Immediate | Wait
     client_accept: ClientAccept | None = None
     client_copy: bool = False
+    client_action: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
     mounted_target_scene: int | None = None
@@ -163,22 +164,23 @@ def load_continuations(root, path, rewards, quests, scenes):
         invitation_mode = rule.client_accept is not None
         automatic = rule.automatic_from is not None
         giverless = invitation_mode or automatic
-        client = catalog[key][0]
-        if invitation_mode:
-            supported_types = ((2, 14),) if isinstance(rule.action, ReachAction) else ()
+        client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
+        if client_objective:
+            supported_types = ((2, 14),)
         if (
-            (client and not (invitation_mode or rule.client_copy or automatic))
-            or (not client and (invitation_mode or rule.client_copy))
-            or (rule.client_copy and (invitation_mode or not isinstance(rule.action, Copy) or rule.branch is None))
+            sum((invitation_mode, automatic, rule.client_copy, rule.client_action)) > 1
+            or (not automatic and catalog[key][0] != (client_objective or rule.client_copy))
+            or (invitation_mode and not isinstance(rule.action, (ReachAction, Copy)))
+            or (rule.client_copy and (not isinstance(rule.action, Copy) or rule.branch is None))
             or (
-                automatic
+                rule.client_action
                 and (
-                    invitation_mode
-                    or rule.client_copy
-                    or rule.branch is not None
-                    or not isinstance(rule.action, Immediate)
+                    not isinstance(rule.action, ReachAction)
+                    or rule.action.reach.point != "target"
+                    or not rule.action.reach.requires_interaction
                 )
             )
+            or (automatic and (rule.branch is not None or not isinstance(rule.action, Immediate)))
             or catalog[key][2] not in supported_types
             or (
                 not isinstance(rule.action, Copy)
@@ -201,7 +203,12 @@ def load_continuations(root, path, rewards, quests, scenes):
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
             raise ValueError(f"Unsupported flying objective for mission {key}")
         giver = None if giverless else contact(key, placement, city, "Acept", scenes, actors)
-        delivery = contact(key, placement, city, "Comit", scenes, actors, allow_area=True)
+        if rule.client_action:
+            if any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID", "TarNpcDataID0")):
+                raise ValueError(f"Client area action has an incompatible delivery for mission {key}")
+            delivery = None
+        else:
+            delivery = contact(key, placement, city, "Comit", scenes, actors, allow_area=True)
         mission = dict(
             mission_id=key,
             scene_class=city,
@@ -219,8 +226,14 @@ def load_continuations(root, path, rewards, quests, scenes):
             if (
                 invitation.logic_id != rule.logic_id
                 or not admitted <= professions
-                or not rule.action.reach.requires_interaction
                 or "data_id" not in delivery
+                or (isinstance(rule.action, ReachAction) and not rule.action.reach.requires_interaction)
+                or (
+                    isinstance(rule.action, Copy)
+                    and (
+                        not rule.action.copy_scene.events or set(rule.action.copy_scene.allowed_professions) != admitted
+                    )
+                )
             ):
                 raise ValueError(f"Incompatible client milestone for mission {key}")
             mission["client_accept"] = invitation.model_dump(exclude_none=True)
@@ -265,7 +278,9 @@ def load_continuations(root, path, rewards, quests, scenes):
             mission["action"] = dict(
                 position=list(point), radius=reach.radius, requires_interaction=reach.requires_interaction
             )
-            if "data_id" not in delivery:
+            if delivery is None:
+                mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
+            elif "data_id" not in delivery:
                 if reach.point != "delivery" or not reach.requires_interaction:
                     raise ValueError(f"Area delivery requires a local interaction for mission {key}")
                 mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
@@ -408,7 +423,9 @@ def authored_predecessors(catalog, selected, existing):
     if alternatives.keys() & (branches.keys() | automatic.keys()):
         raise ValueError("An explicit OR condition requires ordinary source links")
     server_backed = {
-        key for key, rule in selected.items() if rule.client_accept is not None or rule.client_copy or key in automatic
+        key
+        for key, rule in selected.items()
+        if rule.client_accept is not None or rule.client_copy or rule.client_action or key in automatic
     }
     incoming = {key: [] for key in selected}
     incoming.update(

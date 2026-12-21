@@ -7,7 +7,43 @@ from dataclasses import replace
 from pwm.game.global_game import SceneNpc
 
 
-def localized_rows(root, table, keys, columns, *, optional=False):
+def integer_rows(reader, path, label, columns):
+    """Validate all requested integer cells before any row filters run.
+
+    Args:
+        reader: Tabular rows with an Id field and validated column names.
+        path: Source file for diagnostics.
+        label: Catalog description for diagnostics.
+        columns: Mandatory integer fields other than Id.
+
+    Yields:
+        Original rows without comments and an optional first description.
+
+    Raises:
+        ValueError: A row has an invalid ID, width or integer cell.
+    """
+    first = True
+    for row in reader:
+        key = row["Id"] or ""
+        if key.startswith("#"):
+            continue
+        if None in row or any(row[name] is None for name in columns):
+            raise ValueError(f"Invalid {label} in {path}:{reader.line_num}")
+        if first:
+            first = False
+            if all(row[name].strip() and not row[name].strip().lstrip("+-").isdecimal() for name in ("Id", *columns)):
+                continue
+        if not key.isdecimal():
+            raise ValueError(f"Invalid {label} in {path}:{reader.line_num}")
+        for name in columns:
+            try:
+                int(row[name])
+            except ValueError:
+                raise ValueError(f"Invalid {label} field {name} in {path}:{reader.line_num}") from None
+        yield row
+
+
+def localized_rows(root, table, keys, columns, *, optional=False, integers=False):
     """Select gameplay fields and require agreement between available languages.
 
     Args:
@@ -16,6 +52,7 @@ def localized_rows(root, table, keys, columns, *, optional=False):
         keys: Row IDs referenced by the previous table, or None for all rows.
         columns: Required numeric columns, excluding the row ID.
         optional: Permit absent rows or an entirely missing field group.
+        integers: Validate every row before filtering the numeric catalog.
 
     Returns:
         Selected numeric strings indexed by ID.
@@ -36,7 +73,8 @@ def localized_rows(root, table, keys, columns, *, optional=False):
                 continue
             if any(headers.count(name) != 1 for name in ("Id", *columns)):
                 raise ValueError(f"Missing or duplicate {table} columns in {path}")
-            for row in reader:
+            records = integer_rows(reader, path, table, columns) if integers else reader
+            for row in records:
                 key = row.get("Id")
                 if not key or not key.isdecimal() or (keys is not None and int(key) not in keys):
                     continue

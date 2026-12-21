@@ -505,3 +505,37 @@ def test_profession_starts_reject_duplicate_columns(world, column):
         table.write_text(HEADER.rstrip() + "\t" + column + "\n" + ROWS.replace("\n", "\t0\n"))
     with pytest.raises(ValueError, match="columns"):
         game_options(world)
+
+
+@pytest.mark.parametrize(
+    ("target", "reason"),
+    [
+        ("bad\t3\t0\t0\t11\t0", "Invalid"),
+        ("41\t3\tbad\t0\t11\t0", "IsOriginalWorldLoad"),
+        ("41\t3\t0\t0\tbad\t0", "SourceSceneClass"),
+        ("41\t3\t0\t0\t11\tbad", "BlockID"),
+        ("41\t3\t0\t0\t11\t0\textra", "Invalid"),
+    ],
+)
+def test_invalid_routing_metadata_is_located_before_filtering(tmp_path, target, reason):
+    """Report malformed routing fields even on rows excluded by earlier filters.
+
+    Args:
+        tmp_path: Isolated resource mount.
+        target: Malformed row for an excluded scene.
+        reason: Expected category or field in the diagnostic.
+    """
+    from pwm.config.scene_sources import local_scene_sources
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\n"
+        "identifier\ttype\tload\tcopy\tsource\tblock\n# disabled\n11\t1\t1\t0\t11\t0\n" + target + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError) as error:
+        local_scene_sources(tmp_path)
+    assert reason in str(error.value)
+    assert f"{path}:5" in str(error.value)
+    assert "bad" not in str(error.value)

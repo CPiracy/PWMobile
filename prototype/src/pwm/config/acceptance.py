@@ -6,6 +6,7 @@ import time
 from collections import Counter, deque
 
 from pwm.config.scene_sources import local_scene_sources
+from pwm.config.starter_missions import integer_rows
 from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
@@ -232,19 +233,10 @@ def read_mission_links(root):
             if column_names is not None and set(columns) != column_names:
                 raise ValueError(f"Inconsistent mission link columns in {path}")
             column_names = set(columns)
-            first = True
-            for row in rows:
-                identifier = row["Id"] or ""
-                if identifier.startswith("#"):
-                    continue
-                if None in row or any(row[name] is None for name in columns):
-                    raise ValueError(f"Invalid mission links in {path}:{rows.line_num}")
-                if first:
-                    first = False
-                    if all(row[name].strip() and not row[name].strip().lstrip("+-").isdecimal() for name in columns):
-                        continue
+            for row in integer_rows(rows, path, "mission links", columns[1:]):
+                identifier = row["Id"]
                 try:
-                    if not identifier.isdecimal() or row["IsClientMis"] not in ("0", "1"):
+                    if row["IsClientMis"] not in ("0", "1"):
                         raise ValueError
                     key = int(identifier)
                     if key in links:

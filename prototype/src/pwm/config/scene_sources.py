@@ -18,7 +18,7 @@ def local_scene_sources(root):
         ValueError: Localized routing records are incomplete or inconsistent.
     """
     fields = ("Type", "IsOriginalWorldLoad", "CopySceneID", "SourceSceneClass", "BlockID")
-    rows = localized_rows(root, "SceneClass", None, fields)
+    rows = localized_rows(root, "SceneClass", None, fields, integers=True)
     sources = {
         key
         for key, row in rows.items()

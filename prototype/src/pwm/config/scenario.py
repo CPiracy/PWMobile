@@ -236,6 +236,7 @@ class Scenario(Model):
     plot_presence: bool | None = None
     partnership_proposal_seconds: PositiveInt | None = None
     authored_scenes_only: bool | None = None
+    guide_delivery_limits: Annotated[list[Id], Field(min_length=1)] | None = None
     recovery_cast_fallback_ms: Id | None = None
     scene_players: bool | None = None
     world_id: Id | None = None

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pwm.config.starter_missions import localized_rows
+from pwm.config.mission_catalog import localized_rows
 
 
 def local_scene_sources(root):

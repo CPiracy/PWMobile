@@ -484,7 +484,7 @@ def test_external_scene_cache_distinguishes_relative_terrain_paths(world, tmp_pa
 @pytest.mark.parametrize("column", ["Id", "Safe_x", "CopySceneID", "Label"])
 def test_localized_scene_fields_are_unambiguous(tmp_path, column):
     """Reject duplicate gameplay headers even when every locale agrees."""
-    from pwm.config.starter_missions import localized_rows
+    from pwm.config.mission_catalog import localized_rows
 
     for language in ("EN", "FR"):
         path = tmp_path / "UpdateResPackage/ResData" / language / "Table/SceneClass_JD.txt"
@@ -539,3 +539,244 @@ def test_invalid_routing_metadata_is_located_before_filtering(tmp_path, target, 
     assert reason in str(error.value)
     assert f"{path}:5" in str(error.value)
     assert "bad" not in str(error.value)
+
+
+def setup_guide_deliveries(world, tmp_path):
+    """Build two independent city routes with one shared predecessor group.
+
+    Args:
+        world: Parsed synthetic profile for two maps.
+        tmp_path: Directory for source tables and local reward values.
+
+    Returns:
+        Path to the local reward definitions.
+    """
+    rewards = setup_starter_tables(world, tmp_path)
+    rewards.write_text(json.dumps({str(key): {"experience": key, "silver": 11} for key in (93, 94, 95)}))
+    missions = [
+        (901, 5, 93, -1, 831, 17, 39),
+        (902, 5, 93, -1, 831, 17, 39),
+        (972, 5, 93, -1, 854, 18, 52),
+        (831, 3, 94, 71, -1, 17, 39),
+        (854, 3, 95, 72, -1, 18, 52),
+    ]
+    for table in tmp_path.rglob("ProfessionConfig_Com_JD.txt"):
+        table.write_text(table.read_text() + "1\t17\t0.25\t2.1\t0.25\t32\t33\t902\n")
+        base = [
+            "Id\tMisType\tLogicType\tIsClientMis\tBonusID\tLimitID\tNextMisID0\tScriptID\tAutoAccept\t"
+            "AutoComit\tEventTriggerID\tIsCanAbandon\tLogicID0\tLogicID1\tLogicID2"
+        ]
+        placements = [
+            "Id\tComitNpcSceneID\tComitNpcDataID\tComitPosX\tComitPosY\tComitPosZ\t"
+            "AceptNpcSceneID\tAceptNpcDataID\tAceptPosX\tAceptPosY\tAceptPosZ\t"
+            "TarNpcSceneID0\tTarNpcDataID0\tTarPosX0\tTarPosY0\tTarPosZ0\t"
+            "AceptIsFly\tComitIsFly\tTarPosIsFly0"
+        ]
+        for key, logic, bonus, limit, successor, city, npc in missions:
+            base.append(f"{key}\t2\t{logic}\t0\t{bonus}\t{limit}\t{successor}\t-1\t0\t0\t-1\t1\t99\t-1\t-1")
+            x = 0.25 if city == 17 else 0.75
+            position = f"{city}\t{npc}\t{x}\t2.5\t0.25"
+            placements.append(f"{key}\t{position}\t{position}\t{position}\t0\t0\t0")
+        table.with_name("MisBase_JD.txt").write_text("\n".join(base) + "\n")
+        table.with_name("MisDictionary_JD.txt").write_text("\n".join(placements) + "\n")
+    return rewards
+
+
+def test_guide_deliveries_use_links_and_reward_references(world, tmp_path):
+    """Load reviewed conditions across maps and require one of the recorded predecessors.
+
+    Args:
+        world: Two-city launch settings.
+        tmp_path: Isolated content root.
+    """
+    from pwm.config.acceptance import mission_chain_gaps
+    from pwm.game.global_missions import parse_missions
+
+    rewards = setup_guide_deliveries(world, tmp_path)
+    _, options = game_options(world)
+    assert set(parse_missions(options["quest"])) == {901, 902, 972}
+    config = tmp_path / "guides.toml"
+    config.write_text(
+        '[scenario]\nguide_delivery_limits = [72, 71]\n[scenario.inputs]\nstarter_rewards="rewards.json"\n'
+    )
+    files = ConfigFiles.load([tmp_path / "world.toml", config])
+    _, arguments = parse_options(
+        [],
+        database=":memory:",
+        api_port=0,
+        game_port=0,
+        allow_registration=False,
+        require_game=True,
+        scenario=resolve_scenario(files),
+    )
+    primary, options = game_options(arguments)
+    missions = parse_missions(options["quest"])
+    assert not mission_chain_gaps(tmp_path, missions)
+    assert len(primary.npcs) == len(options["extra_scenes"][0].npcs) == 1
+    assert missions[831].prerequisites == (901, 902)
+    assert missions[854].prerequisites == (972,)
+    assert missions[831].scene_class == 17 and missions[854].scene_class == 18
+    assert missions[831].npc.data_id == 39 and missions[854].npc.data_id == 52
+    assert missions[831].npc.area.radius == 2 and missions[854].npc.area.radius == 3
+    assert missions[831].action.radius == 0.5
+    assert missions[831].can_abandon
+    assert (missions[831].experience, missions[854].experience) == (94, 95)
+    values = json.loads(rewards.read_text())
+    values["94"]["experience"] = 37
+    rewards.write_text(json.dumps(values))
+    assert parse_missions(game_options(arguments)[1]["quest"])[831].experience == 37
+    assert missions[831].experience == 94
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing_reward",
+        "invalid_reward",
+        "unknown_limit",
+        "duplicate_limit",
+        "wrong_map",
+        "unknown_branch",
+        "client",
+        "script",
+        "unreviewed_type",
+        "actor",
+        "mismatched_locale",
+        "multiple_targets",
+        "unreachable",
+        "automatic",
+        "event",
+        "no_input",
+    ],
+)
+def test_incomplete_guide_deliveries_reject_launch(world, tmp_path, change):
+    """Refuse an unsupported or ambiguous route before opening the database.
+
+    Args:
+        world: Two-city launch settings.
+        tmp_path: Isolated content root.
+        change: Deliberate defect in the profile or its source tables.
+    """
+    rewards = setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    if change == "missing_reward":
+        rewards.write_text('{"93":{"experience":2,"silver":3}}')
+    elif change == "invalid_reward":
+        values = json.loads(rewards.read_text())
+        values["94"]["silver"] = -1
+        rewards.write_text(json.dumps(values))
+    elif change == "unknown_limit":
+        world.game_guide_delivery_limits = [999]
+    elif change == "duplicate_limit":
+        world.game_guide_delivery_limits = [71, 71]
+    elif change == "no_input":
+        world.game_starter_rewards = None
+    else:
+        changes = {
+            "wrong_map": ("MisDictionary", "AceptNpcSceneID", 18),
+            "actor": ("MisDictionary", "TarNpcDataID0", 52),
+            "unreachable": ("MisDictionary", "TarPosY0", 50),
+            "unknown_branch": ("MisBase", "NextMisID0", -1),
+            "client": ("MisBase", "IsClientMis", 1),
+            "script": ("MisBase", "ScriptID", 27),
+            "unreviewed_type": ("MisBase", "LogicType", 7),
+            "mismatched_locale": ("MisBase", "LimitID", 72),
+            "multiple_targets": ("MisBase", "LogicID1", 700),
+            "automatic": ("MisBase", "AutoAccept", 1),
+            "event": ("MisBase", "EventTriggerID", 17),
+        }
+        name, column, value = changes[change]
+        for table in sorted(tmp_path.rglob(f"{name}_JD.txt")):
+            rows = [line.split("\t") for line in table.read_text().splitlines()]
+            for row in rows[1:]:
+                if row[0] in ({"901", "902"} if change == "unknown_branch" else {"831"}):
+                    row[rows[0].index(column)] = str(value)
+            table.write_text("".join("\t".join(row) + "\n" for row in rows))
+            if change == "mismatched_locale":
+                break
+    with pytest.raises(ValueError):
+        game_options(world)
+    assert not list(tmp_path.rglob("*.db"))
+
+
+@pytest.mark.parametrize("problem", [None, "cycle", "orphan", "branch", "collision", "empty_bonus"])
+def test_ordered_deliveries_require_a_complete_reviewed_route(world, tmp_path, problem):
+    """Read several hops in dependency order and reject unproven alternatives.
+
+    Args:
+        world: Launch options for two cities.
+        tmp_path: Isolated mounted sources and author settings.
+        problem: Optional route or reward ambiguity to detect at launch.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    rewards = setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [73, 71]
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        rows = [line.split("\t") for line in path.read_text().splitlines()]
+        header, *data = rows
+        first = next(row for row in data if row[0] == "831")
+        last = first.copy()
+        last[0] = "777"
+        last[header.index("LimitID")] = "73"
+        last[header.index("IsCanAbandon")] = "0"
+        first[header.index("NextMisID0")] = "777"
+        data.insert(0, last)
+        if problem == "cycle":
+            last[header.index("NextMisID0")] = "831"
+        elif problem == "branch":
+            header.append("NextMisID1")
+            for row in data:
+                row.append("854" if row is first else "-1")
+        elif problem == "empty_bonus":
+            last[header.index("BonusID")] = "-1"
+        path.write_text("".join("\t".join(row) + "\n" for row in (header, *data)))
+        placements = path.with_name("MisDictionary_JD.txt")
+        text = placements.read_text()
+        contact = next(row for row in text.splitlines() if row.startswith("831\t"))
+        placements.write_text(text + contact.replace("831\t", "777\t", 1) + "\n")
+    if problem == "orphan":
+        world.game_guide_delivery_limits = [73]
+    elif problem == "collision":
+        duplicate = game_options(world)[1]["quest"][-1]
+        world.game_quest = tmp_path / "duplicate.json"
+        world.game_quest.write_text(json.dumps(duplicate))
+    elif problem == "empty_bonus":
+        values = json.loads(rewards.read_text())
+        values["-1"] = values["94"]
+        rewards.write_text(json.dumps(values))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    missions = parse_missions(game_options(world)[1]["quest"])
+    assert list(missions)[-2:] == [831, 777]
+    assert missions[777].prerequisites == (831,)
+    assert not missions[777].can_abandon
+    assert missions[777].npc == missions[831].npc
+
+
+@pytest.mark.parametrize(("strict", "move_parent"), [(False, False), (False, True), (True, True)])
+def test_deliveries_must_stand_on_the_guide_floor(world, tmp_path, strict, move_parent):
+    """Reject an unsupported contact even when its height matches the preceding guide.
+
+    Args:
+        world: Launch options for two cities with terrain.
+        tmp_path: Isolated sources and settings.
+        strict: Require contact on every player move.
+        move_parent: Place the previous guide in the air as well.
+    """
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    world.game_scene["require_ground_contact"] = strict
+    for table in tmp_path.rglob("MisDictionary_JD.txt"):
+        rows = [line.split("\t") for line in table.read_text().splitlines()]
+        for row in rows[1:]:
+            if row[0] == "831":
+                for column in ("ComitPosY", "AceptPosY", "TarPosY0"):
+                    row[rows[0].index(column)] = "50"
+            elif move_parent and row[0] in ("901", "902"):
+                row[rows[0].index("ComitPosY")] = "50"
+        table.write_text("".join("\t".join(row) + "\n" for row in rows))
+    with pytest.raises(ValueError, match="Guide contact"):
+        game_options(world)

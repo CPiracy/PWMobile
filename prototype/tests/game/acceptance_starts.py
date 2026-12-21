@@ -4,6 +4,7 @@ import math
 import os
 import struct
 from argparse import Namespace
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -18,10 +19,13 @@ from protocol.fixture_fields import scalar_fields
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.acceptance import acceptance_gaps
 from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import localized_rows
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options, world_options
 from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import load_bag
 from pwm.game.global_missions import parse_missions
+from pwm.game.global_shop import SILVER_COIN, wallet_balance
 from pwm.runtime import _reserve_worker
 
 
@@ -56,7 +60,8 @@ def check_vitals(client, role, stats):
         if {2, 3, 5, 6}.intersection(attributes):
             assert attributes[2] == stats.get("hp", stats["max_hp"]), role
             assert attributes[5] == stats["max_hp"], role
-            assert attributes[3] == attributes[6] == stats["max_mp"], role
+            assert attributes[3] == stats.get("mp", stats["max_mp"]), role
+            assert attributes[6] == stats["max_mp"], role
             return
 
 
@@ -207,7 +212,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             return account, role, scene.class_id, saved, mission.mission_id, key
 
     def turn_in(client, mission_id, key):
-        """Require one success and one refusal for the same starter."""
+        """Require one success and one refusal for the same mission."""
         for success in (1, 0):
             client.send(12895, integer(1, mission_id))
             assert wait_for(client, 12550) == {1: mission_id, 2: success}, key
@@ -216,9 +221,17 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         """Read the scene assignment in XYZ order."""
         return tuple(struct.unpack("<f", packet[i])[0] for i in (6, 7, 8))
 
-    def reconnect(state, *, at_guide=False):
-        """Require the saved position and reject duplicate quest rewards after restart."""
-        account, role, expected, saved, mission_id, key = state
+    @contextmanager
+    def select_role(state):
+        """Reconnect at the saved guide position without another introduction.
+
+        Args:
+            state: Persisted account, role, scene, position, starter and model.
+
+        Yields:
+            Connected client after the first attribute update.
+        """
+        account, role, expected, saved, _, _ = state
         with case.connect(game, case.ticket(web, accounts[account])[1]) as client:
             case.take(client, 10003)
             client.send(11271, integer(1, role))
@@ -226,20 +239,84 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             packet = wait_for(client, 10954)
             assert packet[1] == expected and math.dist(coordinates(packet), saved) < 0.001, account
             client.send(10276, integer(1, 1))
-            check_vitals(client, role, options["starting_stats"][key])
+            check_vitals(client, role, game.role(account, role))
+            yield client
+
+    def check_saved_mission(client, mission_id, status):
+        """Require one entry in the resumed mission list with the expected progress."""
+        entries = wait_for(client, 11306, repeated=True)
+        matches = [entry for field, entry in entries if field == 1 and dict(scalar_fields(entry))[1] == mission_id]
+        assert len(matches) == 1, mission_id
+        case.assert_mission_entry(matches[0], mission_id, status)
+
+    def reconnect(state, *, at_guide=False):
+        """Require the saved position and reject duplicate quest rewards after restart."""
+        account, role, _, _, mission_id, key = state
+        with select_role(state) as client:
             if at_guide:
-                entries = wait_for(client, 11306, repeated=True)
-                ready = [
-                    entry for field, entry in entries if field == 1 and dict(scalar_fields(entry))[1] == mission_id
-                ]
-                assert len(ready) == 1, key
-                case.assert_mission_entry(ready[0], mission_id, 2)
+                check_saved_mission(client, mission_id, 2)
                 turn_in(client, mission_id, key)
             else:
                 client.send(12895, integer(1, mission_id))
                 assert wait_for(client, 12550) == {1: mission_id, 2: 0}
             if missions[mission_id].experience and not options.get("progression"):
                 assert game.role(account, role)["experience"] == missions[mission_id].experience, key
+
+    def accept_delivery(pair):
+        """Accept a continuation through the guide dialogue before shutting down."""
+        state, mission = pair
+        with select_role(state) as client:
+            client.send(11257, integer(1, mission.mission_id))
+            accepted = wait_for(client, 10482)
+            assert accepted[2] == 1, state
+            case.assert_mission_entry(accepted[1], mission.mission_id, 1)
+
+    def holdings(role, mission):
+        """Read the balances affected by the configured reward in one snapshot."""
+        items = Counter()
+        with web.transaction() as database:
+            silver = wallet_balance(database, role, SILVER_COIN, game.wallet_defaults.get(SILVER_COIN, 0))
+            if mission.items:
+                for stack in load_bag(database, role).values():
+                    items[stack.item_id] += stack.quantity
+        return silver, items
+
+    def complete_delivery(pair):
+        """Resume a delivery and check the effect of a second turn-in.
+
+        Args:
+            pair: Saved state and the accepted delivery.
+
+        Returns:
+            Updated role state for the next eligible guide.
+        """
+        state, mission = pair
+        account, role, _, saved, _, key = state
+        with select_role(state) as client:
+            check_saved_mission(client, mission.mission_id, 1)
+            before = game.role(account, role)
+            silver, items = holdings(role, mission)
+            scene = game.scenes[mission.scene_class]
+            x, _, z = mission.action.position
+            step = next(
+                point
+                for dx, dz in ((0.1, 0), (-0.1, 0), (0, 0.1), (0, -0.1))
+                for height in scene.ground.surfaces_at(x + dx, z + dz)
+                if math.dist(saved, point := (x + dx, height, z + dz)) > 0.01
+                and scene.accepts_move(saved, point)
+                and scene.reaches_objective(point, mission.action)
+            )
+            client.send(13032, position(step))
+            assert wait_for(client, 11827) == {1: mission.mission_id, 2: 0, 3: 2}, state
+            turn_in(client, mission.mission_id, key)
+            persisted = game.role(account, role)
+            if not options.get("progression"):
+                assert persisted["experience"] == before["experience"] + mission.experience, state
+            assert (persisted["skill_soul"] or 0) == (before["skill_soul"] or 0) + mission.skill_soul, state
+            for item, amount in mission.items:
+                items[item] += amount
+            assert holdings(role, mission) == (silver + mission.silver, items), state
+            return account, role, state[2], tuple(persisted[k] for k in "xyz"), state[4], key
 
     with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         states = [state for state in pool.map(create_and_walk, models) if state is not None]
@@ -260,3 +337,29 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             list(pool.map(lambda state: reconnect(state, at_guide=True), states))
     with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         list(pool.map(reconnect, states))
+
+    if interrupt and args.game_guide_delivery_limits:
+        rows = localized_rows(args.game_profession_cdn_root, "MisBase", None, ("LimitID",))
+        selected = {i for i, row in rows.items() if int(row["LimitID"]) in args.game_guide_delivery_limits}
+        assert len(selected) == len(args.game_guide_delivery_limits)
+        by_parent = {}
+        for key in selected:
+            for parent in missions[key].prerequisites:
+                assert parent not in by_parent, parent
+                by_parent[parent] = missions[key]
+        covered = set()
+        stage = [(state, by_parent[state[4]]) for state in states if state[4] in by_parent]
+        while stage:
+            with serve() as (web, game), ThreadPoolExecutor(12) as pool:
+                list(pool.map(accept_delivery, stage))
+            with serve() as (web, game), ThreadPoolExecutor(12) as pool:
+                moved = list(pool.map(complete_delivery, stage))
+            keys = {mission.mission_id for _, mission in stage}
+            print(f"Guide deliveries {sorted(keys)} verified across {len(stage)} roles", flush=True)
+            covered.update(keys)
+            stage = [
+                (state, by_parent[mission.mission_id])
+                for state, (_, mission) in zip(moved, stage, strict=True)
+                if mission.mission_id in by_parent
+            ]
+        assert covered == selected

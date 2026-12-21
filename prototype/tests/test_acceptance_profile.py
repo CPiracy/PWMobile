@@ -635,7 +635,7 @@ def test_starting_chain_frontier_limits_examples_without_hiding_counts(tmp_path,
 @pytest.mark.parametrize("row", ["0", "0\t\t0\t2\t3", "0\tbad\t0\t2\t3", "1\t12\tbad\t2\t3", "0\t12\t0\t2\tbad"])
 def test_malformed_mission_row_reports_source_line(tmp_path, row):
     """Report damaged rows with reordered columns without echoing raw cell contents."""
-    from pwm.config.acceptance import read_mission_links
+    from pwm.config.mission_catalog import read_mission_links
 
     path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
     path.parent.mkdir(parents=True)
@@ -693,7 +693,7 @@ def test_preflight_validates_mission_reward_items(configured):
 
 def test_commented_mission_rows_do_not_enter_the_catalog(tmp_path):
     """Ignore disabled rows even when their other columns form a valid quest."""
-    from pwm.config.acceptance import read_mission_links
+    from pwm.config.mission_catalog import read_mission_links
 
     path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
     path.parent.mkdir(parents=True)
@@ -838,7 +838,7 @@ def test_mission_table_cannot_hide_a_damaged_record(tmp_path, bad_row, line):
         bad_row: Invalid prefix before the first valid record.
         line: Physical line of the damaged record in the file.
     """
-    from pwm.config.acceptance import read_mission_links
+    from pwm.config.mission_catalog import read_mission_links
 
     path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
     path.parent.mkdir(parents=True)
@@ -856,7 +856,7 @@ def test_mission_table_disagreement_names_the_file_and_record(tmp_path, localize
         localized: Replacement for the reference record in the second language.
         issue: Expected diagnostic category.
     """
-    from pwm.config.acceptance import read_mission_links
+    from pwm.config.mission_catalog import read_mission_links
 
     for language, data in (("EN", "11\t0\t0"), ("FR", localized)):
         path = tmp_path / f"UpdateResPackage/ResData/{language}/Table/MisBase_JD.txt"

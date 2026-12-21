@@ -1,12 +1,10 @@
 """Readiness checks for the authored full-acceptance profile."""
 
-import csv
-import re
 import time
 from collections import Counter, deque
 
+from pwm.config.mission_catalog import read_mission_links
 from pwm.config.scene_sources import local_scene_sources
-from pwm.config.starter_missions import integer_rows
 from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
@@ -200,66 +198,6 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
         exchange=exchange,
     )
     return gaps
-
-
-def read_mission_links(root):
-    """Check that the same branches lead to the same tasks in each locale.
-
-    Allow one text description before the data, ignoring commented rows.
-    Compare each translation against the first table in sorted path order.
-
-    Args:
-        root: Mounted CDN directory.
-
-    Returns:
-        Client-only flag, positive successor IDs by branch, and optional type pair for each task.
-
-    Raises:
-        ValueError: A link is malformed, duplicated or inconsistent across locales.
-        OSError: A mounted table cannot be read.
-    """
-    catalog = None
-    column_names = None
-    for path in sorted((root / "UpdateResPackage/ResData").glob("*/Table/MisBase_JD.txt")):
-        links = {}
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
-            headers = rows.fieldnames or []
-            branches = [key for key in headers if re.fullmatch(r"Next\w*MisID\d+", key)]
-            if not branches or not {"Id", "IsClientMis"}.issubset(headers):
-                raise ValueError(f"Missing mission link columns in {path}")
-            types = ("MisType", "LogicType") if {"MisType", "LogicType"}.intersection(headers) else ()
-            columns = ("Id", "IsClientMis", *branches, *types)
-            if any(headers.count(key) != 1 for key in columns):
-                raise ValueError(f"Missing or duplicate mission link columns in {path}")
-            if column_names is not None and set(columns) != column_names:
-                raise ValueError(f"Inconsistent mission link columns in {path}")
-            column_names = set(columns)
-            for row in integer_rows(rows, path, "mission links", columns[1:]):
-                identifier = row["Id"]
-                try:
-                    if row["IsClientMis"] not in ("0", "1"):
-                        raise ValueError
-                    key = int(identifier)
-                    if key in links:
-                        raise ValueError
-                    targets = {name: target for name in branches if (target := int(row[name])) > 0}
-                    type_pair = tuple(int(row[name]) for name in types) if types else (None, None)
-                except ValueError:
-                    raise ValueError(f"Invalid mission links in {path}:{rows.line_num}") from None
-                links[key] = row["IsClientMis"] == "1", targets, type_pair
-                if catalog is not None and catalog.get(key) != links[key]:
-                    issue = "changed" if key in catalog else "extra"
-                    raise ValueError(f"Inconsistent mission links in {path}:{rows.line_num}: {issue} ID {key}")
-        if catalog is None:
-            catalog = links
-        elif len(links) != len(catalog):
-            missing = min(catalog.keys() - links.keys())
-            raise ValueError(f"Inconsistent mission links in {path}: missing ID {missing}")
-    if not catalog:
-        raise ValueError("Missing CDN mission links")
-
-    return catalog
 
 
 def starting_chain_frontiers(catalog, missions):

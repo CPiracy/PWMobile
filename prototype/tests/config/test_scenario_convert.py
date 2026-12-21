@@ -24,10 +24,13 @@ def test_all_references_without_opening_resources(tmp_path):
         for key, field in Scenario.model_fields.items()
         if key not in {"inputs", "profiles", "daily_sign_in"}
     }
+    switches["guide_delivery_limits"] = [5, 23]
     for key, value in switches.items():
         flags.append("--" + argument_name(key).replace("_", "-"))
-        if value is not True:
-            flags.append("1")
+        if isinstance(value, list):
+            flags.extend(map(str, value))
+        elif value is not True:
+            flags.append(str(value))
     for group in (Inputs, Profiles):
         for key in group.model_fields:
             flags.extend(["--" + argument_name(key).replace("_", "-"), str(tmp_path / key)])

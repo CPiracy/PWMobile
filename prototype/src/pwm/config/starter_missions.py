@@ -1,107 +1,24 @@
 """Read the starter objective and its guide from localized world resources."""
 
-import csv
 import json
 from dataclasses import replace
+from graphlib import TopologicalSorter
 
+from pwm.config.mission_catalog import localized_rows, read_mission_links
 from pwm.game.global_game import SceneNpc
 
 
-def integer_rows(reader, path, label, columns):
-    """Validate all requested integer cells before any row filters run.
-
-    Args:
-        reader: Tabular rows with an Id field and validated column names.
-        path: Source file for diagnostics.
-        label: Catalog description for diagnostics.
-        columns: Mandatory integer fields other than Id.
-
-    Yields:
-        Original rows without comments and an optional first description.
-
-    Raises:
-        ValueError: A row has an invalid ID, width or integer cell.
-    """
-    first = True
-    for row in reader:
-        key = row["Id"] or ""
-        if key.startswith("#"):
-            continue
-        if None in row or any(row[name] is None for name in columns):
-            raise ValueError(f"Invalid {label} in {path}:{reader.line_num}")
-        if first:
-            first = False
-            if all(row[name].strip() and not row[name].strip().lstrip("+-").isdecimal() for name in ("Id", *columns)):
-                continue
-        if not key.isdecimal():
-            raise ValueError(f"Invalid {label} in {path}:{reader.line_num}")
-        for name in columns:
-            try:
-                int(row[name])
-            except ValueError:
-                raise ValueError(f"Invalid {label} field {name} in {path}:{reader.line_num}") from None
-        yield row
-
-
-def localized_rows(root, table, keys, columns, *, optional=False, integers=False):
-    """Select gameplay fields and require agreement between available languages.
-
-    Args:
-        root: Mounted resource root.
-        table: JD table name without its suffix.
-        keys: Row IDs referenced by the previous table, or None for all rows.
-        columns: Required numeric columns, excluding the row ID.
-        optional: Permit absent rows or an entirely missing field group.
-        integers: Validate every row before filtering the numeric catalog.
-
-    Returns:
-        Selected numeric strings indexed by ID.
-
-    Raises:
-        ValueError: A row, column or localized copy is inconsistent.
-    """
-    result = None
-    for path in sorted((root / "UpdateResPackage/ResData").glob(f"*/Table/{table}_JD.txt")):
-        rows = {}
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(stream, delimiter="\t")
-            headers = reader.fieldnames or []
-            if optional and not any(name in headers for name in columns):
-                if result:
-                    raise ValueError(f"Inconsistent {table} columns in {path}")
-                result = {}
-                continue
-            if any(headers.count(name) != 1 for name in ("Id", *columns)):
-                raise ValueError(f"Missing or duplicate {table} columns in {path}")
-            records = integer_rows(reader, path, table, columns) if integers else reader
-            for row in records:
-                key = row.get("Id")
-                if not key or not key.isdecimal() or (keys is not None and int(key) not in keys):
-                    continue
-                values = {column: row.get(column) for column in columns}
-                if int(key) in rows or (not all(values.values()) and (not optional or any(values.values()))):
-                    raise ValueError(f"Invalid {table} row {key} in {path}")
-                rows[int(key)] = values
-        if (not optional and keys is not None and rows.keys() != keys) or (result is not None and rows != result):
-            raise ValueError(f"Missing or inconsistent {table} records in {path}")
-        result = rows
-    if optional:
-        return {key: row for key, row in (result or {}).items() if all(row.values())}
-    if not result:
-        raise ValueError(f"Missing {table} starter data")
-    return result
-
-
-def starter_missions(root, profiles, rewards_path):
+def starter_missions(root, profiles, rewards_path, *, delivery_limits=None):
     """Build the supported guide objectives for every mapped profession.
 
     Args:
         root: Mounted resource root.
         profiles: Parsed scenes in launch order.
         rewards_path: Local fixed rewards indexed by bonus ID.
+        delivery_limits: Optional reviewed limits for same-guide continuations.
 
     Returns:
-        Standalone starting quests and scene copies containing their guides.
+        Starting quests, reviewed deliveries and scene copies containing their guides.
 
     Raises:
         ValueError: A mission, reward, guide or scene is ambiguous or unsupported.
@@ -142,14 +59,7 @@ def starter_missions(root, profiles, rewards_path):
             raise ValueError(f"Unsupported starter objective {key}")
         if any(int(placement[column]) != city for column in ("ComitNpcSceneID", "TarNpcSceneID0")):
             raise ValueError(f"Starter mission {key} does not belong to map {city}")
-        reward = rewards.get(record["BonusID"])
-        if not isinstance(reward, dict) or not {"experience", "silver"} <= reward.keys() <= {
-            "experience",
-            "silver",
-            "skill_soul",
-            "items",
-        }:
-            raise ValueError(f"Missing or invalid reward for starter mission {key}")
+        reward = fixed_reward(rewards, record, key)
         data_id = int(placement["ComitNpcDataID"])
         npc = actors[data_id]
         location = [float(placement["ComitPos" + axis]) for axis in "XYZ"]
@@ -190,4 +100,203 @@ def starter_missions(root, profiles, rewards_path):
             ),
         )
         mission["start_professions"].append(job)
-    return list(missions.values()), [cities.get(scene.class_id, scene) for scene in profiles]
+    quests = list(missions.values())
+    if delivery_limits is not None:
+        quests.extend(guide_deliveries(root, delivery_limits, rewards, missions, cities))
+    return quests, [cities.get(scene.class_id, scene) for scene in profiles]
+
+
+def fixed_reward(rewards, record, key):
+    """Select the local amounts referenced by one mounted bonus.
+
+    Args:
+        rewards: Local reward profiles indexed by the bonus reference.
+        record: Source fields for the current mission.
+        key: Mission ID for the error report.
+
+    Returns:
+        The authored fixed rewards to validate with the assembled chain.
+
+    Raises:
+        ValueError: A referenced reward is missing or contains non-reward fields.
+    """
+    bonus = record["BonusID"]
+    if not bonus.isdecimal() or int(bonus) <= 0:
+        raise ValueError(f"Missing bonus reference for mission {key}")
+    reward = rewards.get(bonus)
+    if not isinstance(reward, dict) or not {"experience", "silver"} <= reward.keys() <= {
+        "experience",
+        "silver",
+        "skill_soul",
+        "items",
+    }:
+        raise ValueError(f"Missing or invalid reward for mission {key}")
+    return reward
+
+
+def guide_contact(key, placement, parents, cities):
+    """Resolve a single guide shared by all eligible predecessors.
+
+    A source can store a slightly different contact height for the same
+    actor. Require matching horizontal coordinates and a supported step
+    between heights before using that contact for a new objective.
+
+    Args:
+        key: Mission ID for diagnostics.
+        placement: Numeric fields from the localized mission dictionary.
+        parents: Earlier missions that unlock this delivery.
+        cities: Starting scenes with their registered guides.
+
+    Returns:
+        Scene ID and contact profile including the guide's dialogue radius.
+
+    Raises:
+        ValueError: The route needs a new actor, another map or an unsupported contact.
+    """
+    contacts = {
+        (
+            int(placement[prefix + "NpcSceneID" + suffix]),
+            int(placement[prefix + "NpcDataID" + suffix]),
+            tuple(float(placement[prefix + "Pos" + axis + suffix]) for axis in "XYZ"),
+        )
+        for prefix, suffix in (("Acept", ""), ("Comit", ""), ("Tar", "0"))
+    }
+    if len(contacts) != 1 or any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
+        raise ValueError(f"Expected a single ground contact for guide delivery {key}")
+    city, actor, position = contacts.pop()
+    scene = cities.get(city)
+    if scene is None or any(parent["scene_class"] != city for parent in parents):
+        raise ValueError(f"Unexpected map for guide delivery {key}")
+    radii = set()
+    for parent in parents:
+        previous = parent.get("turn_in_npc", parent["npc"])
+        if previous is None or previous["data_id"] != actor:
+            raise ValueError(f"Unexpected guide for delivery {key}")
+        radii.add(previous["radius"])
+        origin = tuple(previous["position"])
+        if (
+            origin[::2] != position[::2]
+            or scene.ground is None
+            or not scene.ground.supports_grounded_move(origin, position)
+        ):
+            raise ValueError(f"Guide contact changed for delivery {key}")
+    if len(radii) != 1:
+        raise ValueError(f"Ambiguous guide radius for delivery {key}")
+    return city, dict(data_id=actor, position=list(position), radius=radii.pop())
+
+
+def delivery_rules(root, limits, starters):
+    """Match reviewed admission conditions to a unique incoming mission graph.
+
+    A source successor alone does not determine eligibility. Only reviewed
+    ground deliveries with a single unconditional branch are supported.
+
+    Args:
+        root: Mounted table directory.
+        limits: Positive rule IDs reviewed by the operator.
+        starters: Already registered root missions.
+
+    Returns:
+        Incoming predecessor IDs and localized rule rows for each delivery.
+
+    Raises:
+        ValueError: A limit, rule, mission type or incoming route is ambiguous.
+    """
+    if not limits or any(type(limit) is not int or limit <= 0 for limit in limits) or len(set(limits)) != len(limits):
+        raise ValueError("Expected distinct positive guide delivery limits")
+    catalog = read_mission_links(root)
+    rows = localized_rows(
+        root,
+        "MisBase",
+        None,
+        (
+            "LimitID",
+            "BonusID",
+            "ScriptID",
+            "AutoAccept",
+            "AutoComit",
+            "EventTriggerID",
+            "IsCanAbandon",
+            "LogicID0",
+            "LogicID1",
+            "LogicID2",
+        ),
+        integers=True,
+    )
+    selected = set(limits)
+    rules = {key: int(row["LimitID"]) for key, row in rows.items() if int(row["LimitID"]) in selected}
+    if set(rules.values()) != selected or len(rules) != len(selected) or rules.keys() & starters.keys():
+        raise ValueError("Missing or ambiguous guide delivery limits")
+    incoming = {key: [] for key in rules}
+    for previous, (client, links, _) in catalog.items():
+        for branch, key in links.items():
+            if key not in incoming:
+                continue
+            if client or branch != "NextMisID0" or len(links) != 1:
+                raise ValueError(f"Ambiguous predecessor {previous} for guide delivery {key}")
+            incoming[key].append(previous)
+    for key in incoming:
+        client, _, kind = catalog[key]
+        row = rows[key]
+        if (
+            client
+            or kind != (2, 3)
+            or int(row["LogicID0"]) <= 0
+            or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2", "ScriptID", "EventTriggerID"))
+            or int(row["AutoAccept"])
+            or int(row["AutoComit"])
+            or row["IsCanAbandon"] not in ("0", "1")
+        ):
+            raise ValueError(f"Unsupported guide delivery {key}")
+    return incoming, rows
+
+
+def guide_deliveries(root, limits, rewards, missions, cities):
+    """Load reviewed predecessor-only deliveries using the mounted mission graph.
+
+    Review permits any one of the recorded predecessor missions. Construct
+    them first, so each continuation can reuse a validated contact.
+
+    Args:
+        root: Mounted table directory.
+        limits: Reviewed admission rule references, independent of mission IDs.
+        rewards: Fixed amounts keyed by the mounted bonus reference.
+        missions: Already loaded starter missions by ID.
+        cities: Starting scenes with registered guides.
+
+    Returns:
+        Additional mission profiles in prerequisite order.
+
+    Raises:
+        ValueError: The sources disagree, a condition is ambiguous or a reward is missing.
+    """
+    incoming, rows = delivery_rules(root, limits, missions)
+    fields = tuple(
+        prefix + field + suffix
+        for prefix, suffix in (("Acept", ""), ("Comit", ""), ("Tar", "0"))
+        for field in ("NpcSceneID", "NpcDataID", "PosX", "PosY", "PosZ")
+    )
+    locations = localized_rows(
+        root, "MisDictionary", incoming.keys(), (*fields, "AceptIsFly", "ComitIsFly", "TarPosIsFly0")
+    )
+    resolved = dict(missions)
+    deliveries = []
+    for key in TopologicalSorter(incoming).static_order():
+        if key in missions:
+            continue
+        if key not in incoming or not incoming[key]:
+            raise ValueError(f"Missing prerequisite route for guide delivery {key}")
+        previous = sorted(incoming[key])
+        city, guide = guide_contact(key, locations[key], [resolved[p] for p in previous], cities)
+        delivery = dict(
+            mission_id=key,
+            scene_class=city,
+            prerequisite_any_of=previous,
+            npc=guide,
+            action=dict(position=guide["position"], radius=0.5),
+            can_abandon=rows[key]["IsCanAbandon"] == "1",
+            **fixed_reward(rewards, rows[key], key),
+        )
+        resolved[key] = delivery
+        deliveries.append(delivery)
+    return deliveries

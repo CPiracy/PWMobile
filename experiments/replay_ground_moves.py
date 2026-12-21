@@ -7,9 +7,9 @@ from collections import Counter
 from pathlib import Path
 
 from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import localized_rows
 from pwm.config.recovery import inspect_point, valid_return
 from pwm.config.scenario import resolve_scenario
-from pwm.config.starter_missions import localized_rows
 from pwm.config.world import game_options, parse_options
 
 

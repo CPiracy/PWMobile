@@ -284,8 +284,8 @@ A repeated `--game-extra-scene` replaces the complete array.
 | Table | Count | Values |
 | --- | ---: | --- |
 | `server` | 4 | `--state` becomes `database`, `--port` becomes `api_port`, plus `game_port` and `allow_registration`. The management CLI also supports `cdn_root` and `cdn_port`. |
-| `scenario` | 30 | Boolean flags, numbers and feature thresholds. Keep test credits and lab switches out of routine launches. |
-| `scenario.inputs` | 10 | Paths only for `profession_cdn_root`, `starter_rewards`, `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
+| `scenario` | 34 | Boolean flags, numbers, reviewed guide delivery limits and feature thresholds. Keep test credits and lab switches out of routine launches. |
+| `scenario.inputs` | 11 | Paths only for `profession_cdn_root`, `random_names`, `starter_rewards`, `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
 | `scenario.profiles` | 47 | A path to an existing JSON file or the authored data as a table or array. |
 
 See the [option inventory](../../research/toml-registry.md) and
@@ -385,8 +385,8 @@ independent unless it names a starter in `prerequisite_id` or
 
 The server reads the profession's initial mission, objective,
 turn-in location and guide from the available localized `ProfessionConfig_Com`,
-`MisBase`, `MisDictionary` and `NpcAttr` JD tables. Only server-side type 2
-objectives with logic 5 are supported. An off-surface target can snap to a
+`MisBase`, `MisDictionary` and `NpcAttr` JD tables. The initial objective
+must be a server-side type 2 with logic 5. An off-surface target can snap to a
 single unconditional surface within two grid steps. This adjustment applies
 only to the objective. Movement validation stays unchanged.
 
@@ -400,6 +400,32 @@ infer subsequent quests or grant rewards for incomplete objectives.
 Use `experiments/prepare_starter_rewards.py` with `--cdn-root`, a local
 `--bonus-rows` JSON object of decoded MisBonus rows keyed by ID, one
 `--profession` per selected ID and an `--output` path outside Git.
+
+### Load reviewed guide deliveries
+
+A regular starter launch includes no unverified continuation. For an
+independently checked admission rule set `scenario.guide_delivery_limits`
+to a list of positive `LimitID` values. On the command line use
+`--game-guide-delivery-limits` followed by the same integers. This declares
+that **one** of the directly linked predecessors must be completed and no
+additional condition applies. Verify that rule before adding its ID.
+Supply fixed amounts under their `BonusID` in the same `starter_rewards`
+file. Use separate files for synthetic amounts during acceptance.
+
+The loader follows `NextMisID0` from the localized tables and registers
+the deliveries in dependency order. A delivery must use a server-side
+type 2, logic 3, ground objective with the same guide for acceptance,
+target and turn-in. The guide keeps its dialogue radius. The objective
+uses the current 0.5-unit reach and the scene's contact check. Progress
+requires a real step. Turning in twice cannot grant the reward twice.
+
+Startup rejects incomplete, cyclic or conditional predecessor paths,
+contradictory locales, scripts, ambiguous contacts and missing reward
+references. Keep other mission types in their own verified profiles.
+Run `--check-acceptance-profile` to see which branches are still missing.
+With the acceptance inputs mounted, the `restart_at_guide` case in
+`tests/game/acceptance_starts.py` also reconnects after each accepted
+delivery and checks the resulting balance.
 
 ## Additional terrain for short steps
 

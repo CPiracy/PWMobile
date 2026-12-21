@@ -84,6 +84,9 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument("--game-practice", type=Path, help="JSON file with a Practice rank or a list of rank profiles")
     parser.add_argument("--game-cultivation", type=Path, help="JSON file linking a cultivation stage to a mission copy")
     parser.add_argument("--game-starter-rewards", type=Path, help="fixed rewards for CDN starter missions by bonus ID")
+    parser.add_argument(
+        "--game-guide-delivery-limits", type=int, nargs="+", help="reviewed predecessor-only delivery limit IDs"
+    )
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
@@ -540,13 +543,18 @@ def game_options(args, *, report_recovery=False):
     )
     if args.game_home_scene is not None:
         home_scene = scenes.pop(len(profiles) - 1)
+    if args.game_guide_delivery_limits is not None and args.game_starter_rewards is None:
+        raise ValueError("Guide deliveries require --game-starter-rewards")
     if args.game_starter_rewards is not None:
         from pwm.config.starter_missions import starter_missions
 
-        starters, scenes = starter_missions(args.game_profession_cdn_root, scenes, args.game_starter_rewards)
+        starters, scenes = starter_missions(
+            args.game_profession_cdn_root,
+            scenes,
+            args.game_starter_rewards,
+            delivery_limits=args.game_guide_delivery_limits,
+        )
         if quest is not None:
-            from pwm.game.global_missions import parse_missions
-
             chain = quest if isinstance(quest, list) else [quest]
             if not chain or not isinstance(chain[0], dict):
                 raise ValueError("Expected a nonempty authored quest chain")
@@ -554,6 +562,9 @@ def game_options(args, *, report_recovery=False):
             if not {"prerequisite_id", "prerequisite_any_of"} & first.keys():
                 first = dict(first, prerequisite_id=None)
             starters.extend((first, *rest))
+        if quest is not None or args.game_guide_delivery_limits is not None:
+            from pwm.game.global_missions import parse_missions
+
             parse_missions(starters)
         quest = starters
     scene, *extra_scenes = scenes

@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from pwm.config.starter_missions import localized_rows
+from pwm.config.mission_catalog import localized_rows
 from pwm.events import record
 from pwm.game.navigation import wire_height
 

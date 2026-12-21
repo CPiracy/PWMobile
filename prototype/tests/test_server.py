@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from pwm import cli
@@ -36,11 +37,16 @@ def test_start_preserves_server_options(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("port", ["--api-port", "--game-port", "--cdn-port"])
 def test_port_out_of_range_never_starts_world(monkeypatch, port):
-    """Reject invalid ports before opening the database."""
+    """Reject invalid ports before opening the database.
+
+    Args:
+        monkeypatch: Replace the server entry point for this invocation.
+        port: Port option that must appear in the diagnostic.
+    """
     monkeypatch.setattr(cli, "start_world", lambda *args, **kwargs: pytest.fail("unexpected launch"))
     result = CliRunner().invoke(cli.app, ["--database", "test.db", port, "65536"])
     assert result.exit_code == 2
-    assert port in result.output
+    assert port in Text.from_ansi(result.output).plain
 
 
 @pytest.mark.parametrize(
@@ -53,11 +59,18 @@ def test_port_out_of_range_never_starts_world(monkeypatch, port):
     ],
 )
 def test_invalid_settings_leave_database_untouched(tmp_path, args, message, monkeypatch):
-    """Reject incomplete or conflicting settings before starting the server."""
+    """Reject incomplete or conflicting settings before starting the server.
+
+    Args:
+        tmp_path: Isolated directory for the candidate database.
+        args: Incomplete or conflicting command options.
+        message: Required diagnostic text without terminal formatting.
+        monkeypatch: Run in the isolated directory.
+    """
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(cli.app, ["--database", "data.db", *args])
     assert result.exit_code == 2, result.output
-    assert message in result.output
+    assert message in Text.from_ansi(result.output).plain
     assert not (tmp_path / "data.db").exists()
 
 

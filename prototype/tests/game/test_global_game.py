@@ -29607,6 +29607,7 @@ class GlobalGameTest(LoopbackCase):
                 self.flush_commands(observer)
 
     def test_birth_scene_is_selected_once_and_keeps_saved_position(self):
+        """Keep the saved position and suppress a second intro when the role returns."""
         origin = Scene(11, (1, 2, 3))
         shore = Scene(41, (5, 6, 7), start_professions=[4, 9], intro_cutscene=8123)
         with self.serve(origin, extra_scenes=(shore,)) as (web, game):
@@ -30425,6 +30426,7 @@ intro_cutscene = 8123
         )
 
     def test_copy_scene_battle_opens_next_wave_and_restores_victory_at_the_return_point(self):
+        """Advance the active encounter and restore its victory after returning to the origin."""
         from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)

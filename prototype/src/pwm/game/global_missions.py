@@ -205,6 +205,15 @@ class MissionCopyScene:
         return self.professions or (self.profession,)
 
     def admits(self, database, role):
+        """Check eligibility for this mission instance.
+
+        Args:
+            database: Connection holding the character's mission stages.
+            role: Character with an ID, level and profession.
+
+        Returns:
+            True if the level and profession qualify and no excluded mission has started.
+        """
         return (
             role["level"] >= self.min_level
             and role["profession"] in self.allowed_professions
@@ -233,6 +242,14 @@ class MissionClientAccept:
         return self.professions or (self.profession,)
 
     def admits(self, role):
+        """Check eligibility for a client-initiated mission.
+
+        Args:
+            role: Character whose level and profession determine admission.
+
+        Returns:
+            True if both admission conditions hold.
+        """
         return role["level"] >= self.min_level and role["profession"] in self.allowed_professions
 
 

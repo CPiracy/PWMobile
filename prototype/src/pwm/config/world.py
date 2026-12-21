@@ -182,6 +182,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument("--game-home-min-level", type=int, help="minimum role level for an authored private home")
     parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
     parser.add_argument("--game-market", type=Path, help="JSON profile for the local Riverside Market lab")
+    parser.add_argument("--game-system-market", type=Path, help="JSON profile for system market categories")
     parser.add_argument("--game-auction", type=Path, help="JSON profile for local World Auction listings")
     parser.add_argument("--game-test-bid-credits", type=int, help="initial credits for local synthetic auction bids")
     parser.add_argument(
@@ -515,6 +516,7 @@ def game_options(args, *, report_recovery=False):
         if not isinstance(mail, list):
             raise ValueError("--game-mail requires a JSON list")
     market = load_object(args.game_market, "--game-market", encoding="utf-8")
+    system_market = load_object(args.game_system_market, "--game-system-market", encoding="utf-8")
     auction = load_object(args.game_auction, "--game-auction", encoding="utf-8-sig")
     profiles = [args.game_scene, *(args.game_extra_scene or ())]
     creation_models = None
@@ -609,6 +611,7 @@ def game_options(args, *, report_recovery=False):
         **({"constellation": constellation} if constellation is not None else {}),
         **({"mail": mail} if mail is not None else {}),
         **({"market": market} if market is not None else {}),
+        **({"system_market": system_market} if system_market is not None else {}),
         **({"auction": auction, "auction_tables": args.game_bag_data} if auction is not None else {}),
         **({"test_bid_credits": args.game_test_bid_credits} if args.game_test_bid_credits is not None else {}),
         **({"test_guild_auction": True} if args.game_test_guild_auction else {}),

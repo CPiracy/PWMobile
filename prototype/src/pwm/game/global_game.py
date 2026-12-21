@@ -554,6 +554,7 @@ from pwm.game.global_token_shop import (
 from pwm.game.local_rules import RuleError, require
 from pwm.game.mesh_navigation import GroundMesh
 from pwm.game.navigation import PoleGrid, wire_height
+from pwm.game.system_market import parse_system_market
 from pwm.protocol import catalog
 from pwm.protocol.catalog import command_type, exact_arguments, first_argument
 from pwm.protocol.global_market_wire import (
@@ -13165,6 +13166,7 @@ class GlobalGameServer(ThreadingTCPServer):
         constellation=None,
         mail=None,
         market=None,
+        system_market=None,
         mall=None,
         exchange=None,
         token_shop=None,
@@ -13253,6 +13255,7 @@ class GlobalGameServer(ThreadingTCPServer):
             constellation: Authored Constellation slots and their material costs.
             mail: Initial mailbox deliveries and availability.
             market: Riverside market rules.
+            system_market: Independent system market item categories.
             mall: Mall offers and supported currencies.
             exchange: Daily Hero's Order and optional stone offers.
             currency_exchange: Authored Gold Coin to Silver Coin rate and fee.
@@ -13604,6 +13607,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("The 24-hour membership rule requires the test Guild Auction")
         self.test_guild_auction = test_guild_auction
         self.test_guild_auction_membership_24h = test_guild_auction_membership_24h
+        self.system_market = parse_system_market(system_market, self.bag)
         self.market = parse_market_lab(
             market, self.bag, silver_per_ingot=ingot_rate, stall_commission=world.settings.economy.stall_commission
         )

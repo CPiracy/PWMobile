@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, NonNegativeInt, PositiveInt
 
-from pwm.config.base import Model
+from pwm.config.base import Model, Name
 from pwm.config.profile_fields import Amount, Balance, Count, Distance, Id, IdKey, IndexKey, ItemAmount, VoucherCode
 
 Hour = Annotated[int, Field(ge=0, lt=24)]
@@ -50,6 +50,13 @@ class Shop(Vendor):
     catalogs: dict[IdKey, dict[IndexKey, ShopOffer]] | None = None
     buyback: bool | None = None
     resale: dict[IdKey, Resale] | None = None
+
+
+class SystemMarket(Model):
+    """Authored categories of item references with a shared page capacity."""
+
+    page_size: Id
+    categories: dict[Name, list[Id]]
 
 
 class PricedStack(Model):

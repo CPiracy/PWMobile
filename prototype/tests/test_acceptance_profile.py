@@ -74,6 +74,7 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted)
     assert '"event": "acceptance_inputs"' in result.output
     assert '"scene_count": 1' in result.output and '"mission_count": 0' in result.output
     assert '"currency_exchange": false' in result.output and '"limit_shop": false' in result.output
+    assert '"market": false' in result.output and '"system_market": false' in result.output
     assert not database.exists()
     start.assert_not_called()
 

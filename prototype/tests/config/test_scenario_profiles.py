@@ -99,7 +99,7 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         flags.extend(["--" + argument_name(key).replace("_", "-"), str(profile)])
     output = tmp_path / "all.toml"
     files = convert_legacy(output, flags, inline=Profiles.model_fields)
-    assert len(files.model.scenario.profiles.model_dump(exclude_none=True)) == 46
+    assert len(files.model.scenario.profiles.model_dump(exclude_none=True)) == 47
     options = dict(api_port=8060, game_port=0, allow_registration=False, require_game=False)
     _, original = parse_options(flags, database=None, **options)
     _, converted = parse_options([], database=":memory:", scenario=resolve_scenario(files), **options)

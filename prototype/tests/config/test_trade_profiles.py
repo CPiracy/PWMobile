@@ -20,6 +20,7 @@ from pwm.game.global_new_server_gift import NewServerGift
 from pwm.game.global_shop import parse_shop
 from pwm.game.global_token_shop import parse_token_shop
 from pwm.game.lab_test_recharges import parse_test_recharges
+from pwm.game.system_market import parse_system_market
 
 
 @pytest.mark.parametrize("percent", [0, 1, 29, 99])
@@ -100,6 +101,7 @@ def test_trade_loaders(tmp_path):
         "daily_sign_in_calendar": parse_daily_sign_in,
         "test_recharges": parse_test_recharges,
         "market": parse_market_lab,
+        "system_market": parse_system_market,
         "auction": parse_auction,
     }
     bag = BagProfile(4, {9: BagItem(99, False)})

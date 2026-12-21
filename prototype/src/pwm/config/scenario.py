@@ -200,6 +200,7 @@ class Profiles(Model):
     guild_training: skills.Training | Name | None = None
     mail: list[Letter] | Name | None = None
     market: trade.Market | Name | None = None
+    system_market: trade.SystemMarket | Name | None = None
     auction: trade.Auction | Name | None = None
     bigworld_chat: BigWorldChat | Name | None = None
     chat_energy: ChatEnergy | Name | None = None

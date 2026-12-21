@@ -28,7 +28,7 @@ python -m pwm.config.convert check listener.toml world.toml
 pwm --config world.toml --config listener.toml
 ```
 
-All 46 profile options accept a file path or a typed inline value.
+All 47 profile options accept a file path or a typed inline value.
 `check` validates the inline fields, including nested scene settings,
 before the server starts. It does not open the database or external files.
 For a path it checks only the reference. At startup both paths reach the
@@ -286,7 +286,7 @@ A repeated `--game-extra-scene` replaces the complete array.
 | `server` | 4 | `--state` becomes `database`, `--port` becomes `api_port`, plus `game_port` and `allow_registration`. The management CLI also supports `cdn_root` and `cdn_port`. |
 | `scenario` | 30 | Boolean flags, numbers and feature thresholds. Keep test credits and lab switches out of routine launches. |
 | `scenario.inputs` | 10 | Paths only for `profession_cdn_root`, `starter_rewards`, `accounts_file`, `tls_cert`, `tls_key`, `schemas`, `send_mask_file`, `bag_data`, `mount_skins` and `knapsack_catalog`. |
-| `scenario.profiles` | 46 | A path to an existing JSON file or the authored data as a table or array. |
+| `scenario.profiles` | 47 | A path to an existing JSON file or the authored data as a table or array. |
 
 See the [option inventory](../../research/toml-registry.md) and
 [typed fields](../src/pwm/config/scenario.py). For a machine-readable list,
@@ -475,6 +475,7 @@ an explicit assortment. An item in a table alone does not open a shop.
 | Token shop | `token_shop` | Selected version, sale dates, level and token limits |
 | Common limited shop | `common_limit_shop` | Shop and tab, minimum level, expiry, optional rotation and weekly quota |
 | Timed Offer and Time Store | `limit_shop` | Versioned daily offers with independent sale windows and an optional maximum level |
+| System market | `system_market` | Categories, ordered item references and page size |
 | Personal stalls | `market` | Player listings, separate from the system market |
 
 Use the [catalogue source report](../../experiments/catalog_source_hints.py)
@@ -482,6 +483,29 @@ to distinguish references in `StaticSystemshop`, `YuanBaoShop`,
 `ExchangeShop`, `TokenExchangeShop` and `ActivenessShop` from enabled
 offers. The report lists candidates, without activating sales. Keep
 the separate real-money catalogue disabled for acceptance.
+
+### Configure system market pages
+
+Set `scenario.profiles.system_market` or pass a JSON profile with
+`--game-system-market`. Each category lists item IDs in presentation
+order. Use the same item catalogue as the backpack. For example, with
+items 7, 9 and 12 configured, the following stock has two pages.
+
+```toml
+[scenario.profiles.system_market]
+page_size = 2
+categories.materials = [12, 9, 7]
+categories.tools = []
+```
+
+The first page of `materials` contains 12 and 9. The second contains 7.
+Request page 1 of an empty category to receive no items and a total of
+zero pages. Unknown categories, out-of-range pages, missing items and
+duplicate entries within a category fail validation. Edit the order
+or membership and restart the server to reload it. The preflight field
+`system_market` indicates that the profile was supplied. The separate
+`market` flag covers personal stalls. The system catalogue is available
+to the server. Delivery to the client's market screen is still pending.
 
 ## Schedule daily offers
 

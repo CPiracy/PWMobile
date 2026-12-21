@@ -28,6 +28,7 @@ from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_missions import parse_missions, validate_mission_rewards
 from pwm.game.global_shop import parse_shop, store_balances
 from pwm.game.global_token_shop import parse_token_shop
+from pwm.game.system_market import parse_system_market
 
 
 def report_scene_coverage(root, registered, home):
@@ -175,6 +176,7 @@ def acceptance_gaps(scene, options, *, economy=None, mission_root=None, scene_ro
     if not any(item.mount_skin and item.mount_skin.color_count > 1 for item in items):
         gaps.append("--game-mount-skins / --game-bag: missing mount dye choices")
     auction = parse_auction(options.get("auction"), bag, tables=options.get("auction_tables"))
+    parse_system_market(options.get("system_market"), bag)
     market = None
     if not options.get("market"):
         gaps.append("--game-market: supply the authored market profile")

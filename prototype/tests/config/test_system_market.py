@@ -1,0 +1,106 @@
+"""Validate the authored system market independently of personal stalls."""
+
+import pytest
+from test_scenario_launch import configured_options
+
+from pwm.api.local_world import LocalWorldServer
+from pwm.config.acceptance import acceptance_gaps
+from pwm.config.documents import ConfigFiles
+from pwm.config.world import game_options
+from pwm.game.global_game import GlobalGameServer
+
+PROFILE = """[server]
+game_port = 0
+
+[scenario.inputs]
+send_mask_file = "mask.bin"
+
+[scenario.profiles.scene]
+class_id = 11
+spawn = [1, 2, 3]
+
+[scenario.profiles.bag]
+slots = 6
+items.7 = {max_stack = 10, bound = true}
+items.9 = {max_stack = 15, bound = false}
+items.12 = {max_stack = 20, bound = false}
+
+[scenario.profiles.system_market]
+page_size = 2
+categories.empty = []
+categories.single = [9]
+categories.several = [12, 9, 7]
+"""
+
+
+def test_system_market_reloads_references_and_pages(tmp_path):
+    """Load catalogue changes through the normal server configuration.
+
+    Args:
+        tmp_path: Temporary configuration and database directory.
+    """
+    (tmp_path / "mask.bin").write_bytes(b"synthetic")
+    path = tmp_path / "market.toml"
+    for item_order, pages in (([12, 9, 7], [(12, 9), (7,)]), ([7, 12], [(7, 12)]), ([], [()])):
+        path.write_text(PROFILE.replace("[12, 9, 7]", str(item_order)))
+        files = ConfigFiles.load([path])
+        scene, options = game_options(configured_options(files))
+        acceptance_gaps(scene, options)
+        with (
+            LocalWorldServer(tmp_path / "world.sqlite3", port=0, allow_registration=True) as world,
+            GlobalGameServer(world, 0, scene, **options) as game,
+        ):
+            assert game.market is None
+            catalog = game.system_market
+            assert catalog.page("empty", 1).items == ()
+            assert catalog.page("empty", 1).page_count == 0
+            assert catalog.page("single", 1).items == (9,)
+            assert catalog.page("single", 1).page_count == 1
+            for number, expected in enumerate(pages, 1):
+                page = catalog.page("several", number)
+                assert page.items == expected
+                assert page.page_count == (len(pages) if item_order else 0)
+            for category, page in (
+                ("empty", 2),
+                ("single", 2),
+                ("several", 0),
+                ("several", True),
+                ("several", len(pages) + 1),
+                ("absent", 1),
+            ):
+                with pytest.raises(ValueError):
+                    catalog.page(category, page)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"page_size": 0}, {"page_size": True}, {"categories": {"": [7]}}, {"categories": {"a": [True]}}],
+)
+def test_system_market_rejects_invalid_typed_settings(changes):
+    """Require positive sizes and valid category and item references.
+
+    Args:
+        changes: Invalid catalogue fields.
+    """
+    from pwm.config.scenario import Profiles
+
+    data = {"page_size": 2, "categories": {"a": [7]}}
+    assert Profiles(system_market=data).system_market is not None
+    with pytest.raises(ValueError):
+        Profiles(system_market=data | changes)
+
+
+@pytest.mark.parametrize("items", [[99], [7, 7]])
+def test_system_market_rejects_missing_or_duplicate_items_before_startup(tmp_path, items):
+    """Reject references that cannot form a valid category.
+
+    Args:
+        tmp_path: Temporary configuration directory.
+        items: Invalid category contents.
+    """
+    (tmp_path / "mask.bin").write_bytes(b"synthetic")
+    path = tmp_path / "market.toml"
+    path.write_text(PROFILE.replace("[12, 9, 7]", str(items)))
+    scene, options = game_options(configured_options(ConfigFiles.load([path])))
+    with pytest.raises(ValueError):
+        acceptance_gaps(scene, options)

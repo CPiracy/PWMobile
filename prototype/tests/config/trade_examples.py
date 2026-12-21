@@ -9,6 +9,7 @@ TRADE = {
         "starting_balances": {"0": 1000},
         "offers": {"0": {"item_id": 9, "buy_currency": 0, "buy_price": 2, "sell_currency": 0, "sell_price": 1}},
     },
+    "system_market": {"page_size": 2, "categories": {"a": [9], "empty": []}},
     "mall": {
         "starting_yuanbao": 200,
         "offers": {

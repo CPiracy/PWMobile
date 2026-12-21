@@ -124,6 +124,7 @@ def start_world(
                         name: options.get(name) is not None
                         for name in (
                             "market",
+                            "system_market",
                             "mall",
                             "currency_exchange",
                             "limit_shop",

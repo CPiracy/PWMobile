@@ -13,7 +13,7 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 from threading import Barrier
-from time import perf_counter_ns
+from time import perf_counter_ns, process_time_ns
 
 import sqlalchemy as sa
 from sqlalchemy.pool import QueuePool
@@ -124,12 +124,13 @@ def measure(engines, operation, samples, warmup):
         warmup: Positive number of untimed calls per engine.
 
     Returns:
-        Statement count, sequential throughput and latency statistics per pool.
+        Statement count, sequential throughput, elapsed and process CPU times per pool.
 
     Raises:
         AssertionError: An engine ran no SQL or the statement counts differed.
     """
     timings = {name: [] for name in engines}
+    cpu = {name: [] for name in engines}
     statements = Counter()
 
     def count_sql(conn, cursor, statement, params, context, many):
@@ -157,17 +158,22 @@ def measure(engines, operation, samples, warmup):
     for index in range(1, warmup + samples):
         names.reverse()
         for name in names:
+            cpu_start = process_time_ns()
             start = perf_counter_ns()
             operation(engines[name], index)
             elapsed = (perf_counter_ns() - start) / 1e6
+            cpu_ms = (process_time_ns() - cpu_start) / 1e6
             if index >= warmup:
                 timings[name].append(elapsed)
+                cpu[name].append(cpu_ms)
     return {
         name: {
             "sql": statements[engines[name]],
             "ops_per_second": round(1000 * samples / sum(values), 1),
             "median_ms": round(median(values), 4),
             "p95_ms": round(sorted(values)[ceil(samples * 0.95) - 1], 4),
+            "cpu_median_ms": round(median(cpu[name]), 4),
+            "cpu_p95_ms": round(sorted(cpu[name])[ceil(samples * 0.95) - 1], 4),
         }
         for name, values in timings.items()
     }

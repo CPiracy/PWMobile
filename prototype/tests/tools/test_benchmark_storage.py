@@ -40,6 +40,7 @@ def test_identical_snapshots_and_reopening(tmp_path, monkeypatch):
             stats = scenarios[operation]
             assert stats["ops_per_second"] > 0
             assert 0 < stats["median_ms"] <= stats["p95_ms"]
+            assert 0 <= stats["cpu_median_ms"] <= stats["cpu_p95_ms"]
         assert scenarios["after_rollback"] == 0
         assert scenarios["reopened_sales"] == 5
         assert scenarios["winner"] in (2, 3)

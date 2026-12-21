@@ -1,0 +1,124 @@
+"""Cover reachable off-center objectives and the automatic mission completion signal."""
+
+from struct import pack
+
+import pytest
+import test_global_game as fixture
+from acceptance_navigation import route_to
+from acceptance_starts import check_reach_after_walk, wait_for
+from loopback_client import integer, position
+
+from pwm.db import missions as mission_store
+from pwm.game.global_game import Scene
+from pwm.game.global_missions import MISSION_STATE, MissionArea
+from pwm.game.navigation import PoleGrid
+
+
+def flat_scene(cells, *, gap=False):
+    """Create checked terrain whose cells have one floor.
+
+    Args:
+        cells: Number of cells along the horizontal route.
+        gap: Whether the second cell is missing its ground surface.
+
+    Returns:
+        A walking scene with the spawn on the first cell.
+    """
+    cell = pack("<IBBHH", 0, 1, 0, 250, 200)
+    terrain = cell + pack("<IBB", 0, 0, 0) + cell * (cells - 2) if gap else cell * cells
+    ground = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 0.5 * cells, 0.5, 10, cells, 1) + terrain)
+    return Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+
+
+@pytest.mark.parametrize(
+    "cells, target",
+    [(1, (0.1, 2.5, 0.1)), (4, (1.9, 2.5, 0.1))],
+    ids=["same-cell", "after-walking"],
+)
+def test_route_reaches_an_off_center_objective(cells, target):
+    """Accept an exact final step when no cell center lies inside the objective.
+
+    Args:
+        cells: Width of the terrain.
+        target: Supported point away from the cell centers.
+    """
+    scene = flat_scene(cells)
+    area = MissionArea(target, 0.1)
+    assert scene.accepts_move(scene.spawn, target)
+    assert scene.reaches_objective(target, area, inclusive=False)
+    assert not scene.reaches_objective(scene.spawn, area, inclusive=False)
+    path = route_to(scene, scene.spawn, area)
+    assert path
+    assert all(scene.accepts_move(start, end) for start, end in zip((scene.spawn, *path[:-1]), path, strict=True))
+    assert scene.reaches_objective(path[-1], area, inclusive=False)
+
+
+def test_route_does_not_skip_a_ground_gap():
+    """Reject the exact final step when an unsupported cell separates both floors."""
+    scene = flat_scene(3, gap=True)
+    target = (1.25, 2.5, 0.25)
+    area = MissionArea(target, 0.1)
+    assert scene.accepts_saved_position(target, scene.ground_profile)
+    assert not scene.accepts_move(scene.spawn, target)
+    with pytest.raises(AssertionError, match="No checked route"):
+        route_to(scene, scene.spawn, area)
+
+
+@pytest.mark.parametrize(
+    "interaction, start_inside, turn_in_on_interaction",
+    [(False, False, False), (False, True, False), (True, False, False), (True, False, True)],
+    ids=["walk", "walk-already-inside", "interact", "interact-and-turn-in"],
+)
+def test_wait_for_a_reached_mission_after_heartbeat(tmp_path, interaction, start_inside, turn_in_on_interaction):
+    """A walking objective is complete before the heartbeat; interaction still needs a request.
+
+    Args:
+        tmp_path: Isolated world database.
+        interaction: Whether the authored objective requires a separate interaction.
+        start_inside: Whether an accepted walking mission already contains the spawn.
+        turn_in_on_interaction: Whether interaction includes the reward.
+    """
+    scene = flat_scene(3)
+    target = scene.spawn if start_inside else (0.75, 2.5, 0.25)
+    quest = {
+        "scene_class": scene.class_id,
+        "mission_id": 701,
+        "start_professions": [1],
+        "npc": None,
+        "turn_in_npc": {"data_id": 5, "position": list(target), "radius": 0.5},
+        "action": {"position": list(target), "radius": 0.1, "requires_interaction": interaction},
+        "turn_in_on_interaction": turn_in_on_interaction,
+    }
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "reach.db"
+    with case.serve(scene, quest=quest, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        role = game.create_role("local", "ReachReview", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+        mission = game.missions[701]
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, role))
+            case.take(client, 12354)
+            assert case.read_scene(client, role) == scene.spawn
+            client.send(10276, integer(1, 1))
+            client.send(1)
+            wait_for(client, 2)
+            path = route_to(scene, scene.spawn, mission.action, require_step=not interaction)
+            assert path and path[0] != scene.spawn
+            for point in path:
+                client.send(13032, position(point))
+            if not interaction:
+                assert wait_for(client, MISSION_STATE) == {1: 701, 2: 0, 3: 2}
+            client.send(1)
+            wait_for(client, 2)
+            with web.transaction() as db:
+                expected = mission_store.ACCEPTED if interaction else mission_store.COMPLETED
+                assert mission_store.mission_stage(db, role, 701) == expected
+            check_reach_after_walk(client, mission, web, role)
+            with web.transaction() as db:
+                expected = mission_store.TURNED_IN if turn_in_on_interaction else mission_store.COMPLETED
+                assert mission_store.mission_stage(db, role, 701) == expected
+            if not turn_in_on_interaction:
+                client.send(12895, integer(1, 701))
+            assert wait_for(client, 12550) == {1: 701, 2: 1}
+            client.send(12895, integer(1, 701))
+            assert wait_for(client, 12550) == {1: 701, 2: 0}

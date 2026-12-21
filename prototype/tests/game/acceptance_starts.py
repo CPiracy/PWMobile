@@ -95,6 +95,23 @@ def wait_for(client, command, *, repeated=False):
     return list(fields) if repeated else dict(fields)
 
 
+def check_reach_after_walk(client, mission, web, role):
+    """Check completion of a reached objective.
+
+    Args:
+        client: Connected loopback client.
+        mission: Authored movement or interaction objective.
+        web: Test world containing the role.
+        role: Character following the objective.
+    """
+    if mission.requires_interaction:
+        client.send(MISSION_STATE_REQUEST, mission_target_state(mission.mission_id, 2))
+        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}
+    with web.transaction() as database:
+        expected = mission_store.TURNED_IN if mission.turn_in_on_interaction else mission_store.COMPLETED
+        assert mission_store.mission_stage(database, role, mission.mission_id) == expected
+
+
 def walk_to_guide(client, scene, mission):
     """Follow both starter objectives at walking speed on the nearest continuous surface."""
     last = scene.spawn
@@ -329,11 +346,11 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             assert holdings(role, mission) == (silver + mission.silver, items), state
             return account, role, state[2], tuple(persisted[k] for k in "xyz"), state[4], key
 
-    def walk_area(client, state, scene, start, area):
+    def walk_area(client, state, scene, start, area, *, require_step=False):
         """Follow accepted ground steps and verify the resulting saved location."""
         account, role, *_ = state
         last = start
-        for index, point in enumerate(route_to(scene, start, area), 1):
+        for index, point in enumerate(route_to(scene, start, area, require_step=require_step), 1):
             if point == last:
                 continue
             sleep(math.dist(last, point) / (scene.move_speed or 3.6) + 0.04)
@@ -413,9 +430,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             if mission.loot:
                 saved = defeat_targets(client, state, mission, scene, saved)
             else:
-                saved = walk_area(client, state, scene, saved, mission.action)
-                client.send(MISSION_STATE_REQUEST, mission_target_state(mission.mission_id, 2))
-                assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+                saved = walk_area(
+                    client, state, scene, saved, mission.action, require_step=not mission.requires_interaction
+                )
+                check_reach_after_walk(client, mission, web, role)
             if mission.turn_in_on_interaction:
                 assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
                 client.send(12895, integer(1, mission.mission_id))

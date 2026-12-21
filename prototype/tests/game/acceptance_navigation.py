@@ -4,25 +4,60 @@ import heapq
 import math
 
 
-def route_to(scene, start, area):
-    """Find a cardinal cell route whose final point reaches the objective.
+def route_to(scene, start, area, *, require_step=False):
+    """Find a bounded walking route ending at the objective.
 
     Args:
         scene: Scene with its mounted terrain and obstacle checks.
         start: Last confirmed character position.
         area: Objective with a position and contact radius.
+        require_step: Trigger a walking objective even when already in its area.
 
     Returns:
-        Ordered grounded cell centers, excluding the starting position.
+        Ordered checked positions, excluding the starting position.
 
     Raises:
-        AssertionError: No checked movement route reaches the objective.
+        AssertionError: The sampled route could not reach the objective.
     """
-    if scene.reaches_objective(start, area, inclusive=False):
-        return []
     ground = scene.ground
     step = ground.step
+    target = tuple(area.position)
+
+    def reached(point):
+        """Return a reached point or accept one short final step to the exact objective."""
+        if scene.reaches_objective(point, area, inclusive=False):
+            return point
+        if (
+            math.dist(point, target) <= 2 * step
+            and scene.accepts_move(point, target)
+            and scene.reaches_objective(target, area, inclusive=False)
+        ):
+            return target
+        return None
+
+    end = reached(start)
+    if end is not None and end != start:
+        return [end]
+    if end == start:
+        if not require_step:
+            return []
+        for delta in (min(step / 2, area.radius / 2), step / 2):
+            for dx, dz in ((delta, 0), (-delta, 0), (0, delta), (0, -delta)):
+                x, y, z = start
+                try:
+                    point = ground.resolve_entry((x + dx, y, z + dz))
+                except ValueError:
+                    continue
+                if scene.accepts_move(start, point):
+                    if scene.reaches_objective(point, area, inclusive=False):
+                        return [point]
+                    if scene.accepts_move(point, start):
+                        return [point, start]
+        raise AssertionError(f"No checked walking step from scene {scene.class_id}: {start}")
+
     origin = ground.cell_at(start[0], start[2])
+    if origin is None:
+        raise AssertionError(f"Starting position outside checked cells in scene {scene.class_id}: {start}")
     queue, distance, previous = [], {}, {}
 
     def enqueue(point, parent, length):
@@ -41,14 +76,15 @@ def route_to(scene, start, area):
 
     for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
         for point in neighbors(origin[0] + dx, origin[1] + dz):
-            if abs(point[1] - start[1]) <= step and scene.accepts_move(start, point):
+            if point != start and abs(point[1] - start[1]) <= step and scene.accepts_move(start, point):
                 enqueue(point, None, math.dist(start, point))
     while queue and len(distance) <= 150_000:
         _, length, point = heapq.heappop(queue)
         if length != distance[point]:
             continue
-        if scene.reaches_objective(point, area, inclusive=False):
-            route = []
+        end = reached(point)
+        if end is not None:
+            route = [] if end == point else [end]
             while point is not None:
                 route.append(point)
                 point = previous[point]
@@ -58,4 +94,4 @@ def route_to(scene, start, area):
             for candidate in neighbors(ix + dx, iz + dz):
                 if abs(candidate[1] - point[1]) <= step and scene.accepts_move(point, candidate):
                     enqueue(candidate, point, length + math.dist(point, candidate))
-    raise AssertionError(f"No accepted route in scene {scene.class_id}: {start} -> {area}")
+    raise AssertionError(f"No checked route found in scene {scene.class_id}: {start} -> {area}")

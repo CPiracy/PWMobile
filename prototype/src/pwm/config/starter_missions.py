@@ -106,11 +106,16 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, cont
     quests = list(missions.values())
     if delivery_limits is not None:
         quests.extend(guide_deliveries(root, delivery_limits, rewards, missions, cities))
+    scenes = [cities.get(scene.class_id, scene) for scene in profiles]
     if continuation_rules is not None:
         from pwm.config.mission_rules import load_continuations
 
-        quests.extend(load_continuations(root, continuation_rules, rewards, quests, cities))
-    return quests, [cities.get(scene.class_id, scene) for scene in profiles]
+        registered = {scene.class_id: scene for scene in scenes}
+        if len(registered) != len(scenes):
+            raise ValueError("Duplicate scene class for authored mission rules")
+        quests.extend(load_continuations(root, continuation_rules, rewards, quests, registered))
+        scenes = list(registered.values())
+    return quests, scenes
 
 
 def fixed_reward(rewards, record, key):

@@ -1036,3 +1036,134 @@ def test_authored_reach_rule_can_deliver_at_an_area_and_register_next_contact(wo
     assert second.action.position == first.action.position and second.requires_interaction
     assert not second.turn_in_on_interaction
     assert any(npc.data_id == 761 and npc.position == second.action.position for npc in scene.npcs)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "missing_branch",
+        "wrong_branch",
+        "profession_mismatch",
+        "profession_outside",
+        "wrong_destination",
+        "missing_scene",
+        "no_objective",
+    ],
+)
+def test_authored_copy_rule_requires_its_explicit_profession_branch(world, tmp_path, problem):
+    """Bind a mounted profession branch to its existing copy admission and ground route."""
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    world.game_scene["require_ground_contact"] = True
+    world.game_scene["safe_point_fallback"] = [0.25, 2.5, 0.25]
+    world.game_extra_scene.append(
+        {
+            "class_id": 19,
+            "spawn": [0.25, 2.5, 0.25],
+            "ground_poles": str(tmp_path / "map.poles"),
+            "exit_to": 17,
+            "require_ground_contact": True,
+            "safe_point_fallback": [0.25, 2.5, 0.25],
+            "npcs": [{"server_id": 9000, "data_id": 761, "position": [0.75, 2.5, 0.25], "level": 1, "force": 3}],
+        }
+    )
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        header.extend(("NextAlphaMisID0", "NextBetaMisID0"))
+        for row in data:
+            row.extend(("-1", "-1"))
+        parent = next(row for row in data if row[0] == "831")
+        parent[header.index("NextMisID0")] = "655"
+        immediate = parent.copy()
+        for name, value in (
+            ("Id", 655),
+            ("LimitID", 101),
+            ("LogicType", 3),
+            ("LogicID0", 501),
+            ("EventTriggerID", 600),
+            ("NextMisID0", -1),
+            ("NextAlphaMisID0", 656),
+            ("NextBetaMisID0", 657),
+        ):
+            immediate[header.index(name)] = str(value)
+        data.append(immediate)
+        for mission, limit, logic in ((656, 102, 502), (657, 103, 503)):
+            child = immediate.copy()
+            for name, value in (
+                ("Id", mission),
+                ("LimitID", limit),
+                ("LogicType", 7),
+                ("LogicID0", logic),
+                ("EventTriggerID", -1),
+                ("NextAlphaMisID0", -1),
+                ("NextBetaMisID0", -1),
+            ):
+                child[header.index(name)] = str(value)
+            data.append(child)
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        parent = next(row for row in data if row[0] == "831")
+        for key in (655, 656, 657):
+            child = parent.copy()
+            child[0] = str(key)
+            if key != 655:
+                child[header.index("TarNpcSceneID0")] = "19"
+                child[header.index("TarNpcDataID0")] = "-1"
+            data.append(child)
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        path.with_name("SceneClass_JD.txt").write_text(
+            "Id\tType\tSourceSceneClass\tCopySceneID\tEntry_x\tEntry_y\tEntry_z\n19\t2\t17\t99\t0.25\t2.5\t0.25\n"
+        )
+    world.game_mission_rules = tmp_path / "copy-rules.json"
+    rules = [
+        {"limit_id": 101, "logic_id": 501, "event_id": 600, "action": {"complete_on_accept": True}},
+        {
+            "limit_id": 102,
+            "logic_id": 502,
+            "branch": {"column": "NextAlphaMisID0", "profession": 0},
+            "action": {
+                "copy_scene": {
+                    "scene_class": 19,
+                    "min_level": 1,
+                    "profession": 0,
+                    "excluded_missions": [657],
+                    "defeat_targets": [9000],
+                    "return_position": [0.25, 2.5, 0.25],
+                }
+            },
+        },
+    ]
+    original = json.dumps(rules)
+    if problem == "missing_branch":
+        del rules[1]["branch"]
+    elif problem == "wrong_branch":
+        rules[1]["branch"]["column"] = "NextBetaMisID0"
+    elif problem == "profession_mismatch":
+        rules[1]["action"]["copy_scene"]["profession"] = 1
+    elif problem == "profession_outside":
+        rules[1]["action"]["copy_scene"]["profession"] = rules[1]["branch"]["profession"] = 4
+    elif problem == "wrong_destination":
+        rules[1]["action"]["copy_scene"]["scene_class"] = 18
+    elif problem == "missing_scene":
+        world.game_extra_scene.pop()
+    elif problem == "no_objective":
+        del rules[1]["action"]["copy_scene"]["defeat_targets"]
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        if problem == "wrong_branch":
+            world.game_mission_rules.write_text(original)
+            assert 656 in parse_missions(game_options(world)[1]["quest"])
+        return
+    missions = parse_missions(game_options(world)[1]["quest"])
+    assert missions[655].complete_on_accept and missions[655].prerequisites == (831,)
+    mission = missions[656]
+    assert mission.prerequisites == (655,)
+    assert mission.copy_scene.profession == 0 and mission.copy_scene.scene_class == 19
+    assert mission.copy_scene.defeat_targets == (9000,)
+    assert 657 not in missions

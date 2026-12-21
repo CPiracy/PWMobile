@@ -436,6 +436,10 @@ and delivery contacts, checks each saved route and exercises ordinary
 combat and explicit interactions. It restarts after accepting each stage,
 verifies the configured quest counters and rewards, rejects premature and
 repeated delivery, and reopens the final character to check persistence.
+The configured practice branch also verifies the immediate objective's
+separate reward commit, refusal for other reached professions, copy arrival,
+early exit and re-entry, the closed second wave, ground travel and the
+victory return position before hand-in.
 The report lists the quest IDs completed at each stage and the number of
 roles that completed that stage.
 

@@ -1,0 +1,93 @@
+"""Prepare repeatable copy profiles from mounted geometry and authored opponents."""
+
+import json
+import struct
+
+import pytest
+
+from pwm.game.global_game import parse_scene
+
+
+@pytest.fixture
+def copy_tables(tmp_path):
+    """Provide independent agreeing localized rows and a short synthetic terrain grid."""
+    root = tmp_path / "cdn"
+    for language in ("EN", "ES"):
+        table = root / "UpdateResPackage" / "ResData" / language / "Table"
+        table.mkdir(parents=True)
+        (table / "SceneClass_JD.txt").write_text(
+            "Id\tType\tSourceSceneClass\tCopySceneID\tScenePolesInfo\tEntry_x\tEntry_y\tEntry_z\n"
+            "19\t2\t17\t99\t./Scene/trial.poles\t0.25\t2.4\t0.25\n"
+        )
+        (table / "NpcAttr_JD.txt").write_text("Id\tLevel\tForceId\n761\t1\t3\n762\t2\t3\n")
+    maps = root / "SubResPackage" / "Map"
+    maps.mkdir(parents=True)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    (maps / "trial.poles").write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10, 2, 1) + floor * 2)
+    return root
+
+
+@pytest.mark.parametrize(
+    "problem", [None, "wrong_source", "duplicate_actor", "duplicate_position", "unreachable", "missing_npc"]
+)
+def test_prepare_mounted_copy_profile(copy_tables, problem):
+    """Resolve Entry and actors without requiring copied terrain coordinates in the authored layout."""
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    layout = {
+        "class_id": 19,
+        "source_scene": 17,
+        "move_speed": 3.6,
+        "actors": [
+            {"server_id": 9000, "data_id": 761, "offset": [0, 0]},
+            {"server_id": 9001, "data_id": 762, "offset": [0.5, 0]},
+        ],
+    }
+    if problem == "wrong_source":
+        layout["source_scene"] = 18
+    elif problem == "duplicate_actor":
+        layout["actors"][1]["server_id"] = 9000
+    elif problem == "duplicate_position":
+        layout["actors"][1]["offset"] = [0, 0]
+    elif problem == "unreachable":
+        layout["actors"][1]["offset"] = [5, 5]
+    elif problem == "missing_npc":
+        layout["actors"][1]["data_id"] = 9999
+    if problem:
+        with pytest.raises(ValueError):
+            copy_scene_profile(copy_tables, layout)
+        return
+    profile = copy_scene_profile(copy_tables, layout)
+    scene = parse_scene(profile)
+    assert scene.spawn == (0.25, 2.5, 0.25) and scene.exit_to == 17
+    assert scene.require_ground_contact
+    assert [(npc.server_id, npc.data_id, npc.position, npc.level, npc.force) for npc in scene.npcs] == [
+        (9000, 761, (0.25, 2.5, 0.25), 1, 3),
+        (9001, 762, (0.75, 2.5, 0.25), 2, 3),
+    ]
+
+
+def test_prepare_copy_cli_preserves_its_authored_layout(copy_tables):
+    """Export only the generated profile and reject overwriting the input layout."""
+    from prepare_mounted_copy_scene import main
+
+    layout = copy_tables.parent / "layout.json"
+    layout.write_text(
+        json.dumps(
+            {
+                "class_id": 19,
+                "source_scene": 17,
+                "move_speed": 3.6,
+                "actors": [{"server_id": 9000, "data_id": 761, "offset": [0, 0]}],
+            }
+        )
+    )
+    original = layout.read_text()
+    arguments = ["--cdn-root", str(copy_tables), "--layout", str(layout), "--output"]
+    output = layout.parent / "generated.json"
+    main([*arguments, str(output)])
+    assert json.loads(output.read_text())["class_id"] == 19
+    with pytest.raises(SystemExit) as failure:
+        main([*arguments, str(layout)])
+    assert failure.value.code == 2
+    assert layout.read_text() == original

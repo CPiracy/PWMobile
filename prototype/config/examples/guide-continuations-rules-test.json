@@ -148,11 +148,7 @@
     "logic_id": 9450,
     "event_id": 945,
     "action": {
-      "reach": {
-        "point": "target",
-        "radius": 0.5,
-        "requires_interaction": true
-      }
+      "complete_on_accept": true
     }
   },
   {
@@ -188,6 +184,41 @@
         "point": "delivery",
         "radius": 0.5,
         "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 713,
+    "logic_id": 133,
+    "event_id": 1982,
+    "branch": {
+      "column": "NextWuXiaMisID0",
+      "profession": 4
+    },
+    "action": {
+      "copy_scene": {
+        "scene_class": 185,
+        "min_level": 1,
+        "profession": 4,
+        "excluded_missions": [
+          1982,
+          705,
+          137
+        ],
+        "defeat_targets": [
+          2100200,
+          2100201,
+          2100202,
+          2100203,
+          2100204,
+          2100205,
+          2100206
+        ],
+        "return_position": [
+          120.25,
+          299.4800109863281,
+          72.33999633789062
+        ]
       }
     }
   }

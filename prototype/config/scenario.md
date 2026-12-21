@@ -433,9 +433,10 @@ Set `scenario.inputs.mission_rules` to a separate local JSON file (or use
 `--game-mission-rules`) together with `starter_rewards`. The file contains
 explicit rules matched by `LimitID` and `LogicID0`. Each rule admits the
 role after any directly linked predecessor has been turned in. The loader
-checks all languages, rejects conditional or client-only predecessor links,
-and requires every selected predecessor to have a server profile. It uses
-existing grounded acceptance and delivery contacts on the starting map.
+checks all languages and requires every selected predecessor to have a
+server profile. It uses existing grounded acceptance and delivery contacts
+on the starting map. The optional profession branch settings below admit
+selected copy routes from conditional source columns.
 
 For a defeat objective, author the required count and credit per defeat.
 Supply enough distinct private opponents. Each spawn has a local server ID
@@ -461,6 +462,25 @@ alternative to a script or event, supply its mounted `script_id` or `event_id`
 explicitly in the rule. The loader checks those references against the
 catalog. It implements the authored ground activity through the normal
 mission engine. External scripts and events stay outside this flow.
+
+Select `{"complete_on_accept": true}` for a reviewed delivery objective
+whose completion is recorded at acceptance. The normal NPC hand-in still
+commits its rewards separately. This action requires a server delivery type
+and a registered delivery NPC.
+
+For a battle copy, use the existing `action.copy_scene` format, including
+the destination, admission profession and minimum level, excluded quests,
+configured defeat targets and return position. Provide a normal additional
+scene profile for that destination with checked ground, the mounted arrival,
+the matching `exit_to`, and its authored combat actors. The loader confirms
+that the mounted quest target and copy routing fields identify that scene.
+
+A profession branch requires `branch = {"column": "NextExampleMisID0",
+"profession": 4}` in its JSON rule. Select the actual incoming column and
+the reviewed profession mapping. The copy's admission profession must match
+this mapping and be reachable from the loaded predecessor route. If a
+conditional branch lacks an explicit mapping, disagrees with the source,
+or leads through a client-only predecessor, the load fails.
 
 Use a separate local continuation profile and reward file for authored or
 provisional rules. Checked source values and test balance decisions should

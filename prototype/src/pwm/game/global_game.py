@@ -2103,6 +2103,36 @@ class Scene:
             and self.accepts_move(entry, position)
         )
 
+    def correct_saved_entry(self, position, ground_profile):
+        """Repair an unrepresentable saved position with the closest checked correction.
+
+        Args:
+            position: Previously saved world coordinates.
+            ground_profile: Terrain identity recorded with the saved position.
+
+        Returns:
+            A checked centimetre in the same cell or an accessible neighboring cell, or None.
+        """
+        if not self.require_ground_contact or not valid_position(position):
+            return None
+        if ground_profile is None:
+            if not self.accepts_legacy_saved_position(position):
+                return None
+            position = self.ground.resolve_entry(position)
+            ground_profile = self.ground_profile
+        elif ground_profile == self.legacy_ground_profile:
+            ground_profile = self.ground_profile
+        if not self.accepts_saved_position(position, ground_profile):
+            return None
+        corrected = tuple(wire_height(value / 100) for value in self.ground_correction(position))
+        if (
+            self.accepts_entry_position(corrected, ground_profile)
+            and self.accepts_move(position, corrected)
+            and self.accepts_move(corrected, position)
+        ):
+            return corrected
+        return None
+
     def validate_exit(self, destination):
         """Check the authored exit position against the destination scene.
 
@@ -11533,7 +11563,6 @@ class GameHandler(BaseRequestHandler):
         home = self.server.home_scene
         if (
             saved_class is not None
-            and role["scene_instance"] is not None
             and saved_class not in self.server.scenes
             and (home is None or home.class_id != saved_class)
         ):
@@ -12491,10 +12520,13 @@ class GameHandler(BaseRequestHandler):
                 elif type(role["scene_instance"]) is int and 0 <= role["scene_instance"] < 2**31:
                     saved_position = tuple(role[axis] for axis in "xyz")
                     previous = replace(scene, instance=role["scene_instance"])
-                    if previous.accepts_saved_position(
-                        saved_position, role["ground_profile"]
-                    ) and scene.accepts_saved_position(saved_position, scene.ground_profile):
-                        entry_position = saved_position
+                    if previous.accepts_saved_position(saved_position, role["ground_profile"]):
+                        if not previous.accepts_entry_position(saved_position, role["ground_profile"]):
+                            saved_position = previous.correct_saved_entry(saved_position, role["ground_profile"])
+                        if saved_position is not None and scene.accepts_entry_position(
+                            saved_position, scene.ground_profile
+                        ):
+                            entry_position = saved_position
         if destination is None and self.server.group_admission and saved_class in self.server.visit_maps:
             with self.server.world.transaction() as database:
                 root = self.server.assigned_copy(database, role)
@@ -12541,20 +12573,30 @@ class GameHandler(BaseRequestHandler):
             and not wrong_scene
             and saved_class is not None
             and (
-                (role["ground_profile"] is None and scene.accepts_legacy_saved_position(position))
+                (
+                    role["ground_profile"] is None
+                    and scene.accepts_legacy_saved_position(position)
+                    and scene.accepts_legacy_saved_position(tuple(wire_height(value) for value in position))
+                )
                 or (
                     scene.legacy_ground_profile is not None
                     and role["ground_profile"] == scene.legacy_ground_profile
-                    and scene.accepts_saved_position(position, scene.ground_profile)
+                    and scene.accepts_entry_position(position, scene.ground_profile)
                 )
             )
         ):
             position_to_save = position
         elif aircraft is None and (
             wrong_scene
-            or not scene.accepts_saved_position(position, role["ground_profile"])
+            or not (
+                scene.accepts_entry_position(position, role["ground_profile"])
+                if destination is None
+                else scene.accepts_saved_position(position, role["ground_profile"])
+            )
             or (destination is not None and not already_at_destination)
         ):
+            if destination is None and not wrong_scene and saved_class is not None:
+                arrival = scene.correct_saved_entry(position, role["ground_profile"]) or arrival
             match = self.server.practice_battles.get(scene.class_id)
             if match is not None and match.battle.spawn_at_home:
                 participant = practice_lobby is not None

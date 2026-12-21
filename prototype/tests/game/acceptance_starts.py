@@ -135,14 +135,18 @@ def walk_to_guide(client, scene, mission):
 
 
 @pytest.mark.parametrize("interrupt", [False, True], ids=["direct", "restart_at_guide"])
-def test_starter_routes_after_restart(tmp_path, interrupt):
+def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     """Check both models per profession, turn in once and resume on one persistent database.
 
     Args:
         tmp_path: Private directory for the acceptance database.
         interrupt: Restart before turn-in instead of testing extra reconnect rounds.
+        monkeypatch: Isolate combat time from transport and quest deadlines.
     """
     clock = AcceptanceClock()
+    combat_clock = AcceptanceClock()
+    if not clock.soak:
+        monkeypatch.setattr("pwm.game.global_game.time_ns", lambda: int(combat_clock() * 1_000_000_000))
     rounds = int(os.environ.get("PWM_ACCEPTANCE_RECONNECT_ROUNDS", "0"))
     interval = int(os.environ.get("PWM_ACCEPTANCE_RECONNECT_SECONDS", "180"))
     if rounds < 0 or interval <= 0:
@@ -387,7 +391,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         for index, point in enumerate(route_to(scene, start, area, require_step=require_step), 1):
             if point == last:
                 continue
-            sleep(math.dist(last, point) / (scene.move_speed or 3.6) + 0.04)
+            if clock.soak:
+                sleep(math.dist(last, point) / (scene.move_speed or 3.6) + 0.04)
             client.send(13032, position(point))
             last = point
             if index % 20 == 0:
@@ -457,7 +462,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
                 return packets
             assert wait_for(client, TARGET_HP) == {1: actor.server_id, 2: hp}, state
             assert wait_for(client, SKILL_FINISH) == {1: role, 2: 2, 3: attack.skill_id}, state
-            sleep(attack.effect.cooldown_ms / 1000 + 0.05)
+            combat_clock.until(combat_clock() + attack.effect.cooldown_ms / 1000 + 0.05)
 
     def defeat_targets(client, state, mission, scene, point):
         """Fight each private opponent and verify the incremental quest counter."""

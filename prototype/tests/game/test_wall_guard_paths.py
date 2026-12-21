@@ -1,0 +1,82 @@
+"""Verify that other grounded operations cannot bypass a checked wall."""
+
+import struct
+from dataclasses import replace
+
+import pytest
+
+from pwm.config.recovery import inspect_point, resolve_recovery_points, valid_return
+from pwm.game.global_game import Scene
+from pwm.game.global_missions import MissionArea
+from pwm.game.mesh_navigation import GroundMesh
+from pwm.game.navigation import PoleGrid, wire_height
+
+
+def plane(x, bottom, top, z0=0, z1=0.5):
+    """Build a vertical wall with the given bounds."""
+    a, b, c, d = (x, bottom, z0), (x, top, z0), (x, top, z1), (x, bottom, z1)
+    return ((a, b, c), (a, c, d))
+
+
+def scene_with_wall(nx, nz, heights, start, wall, strip_end=None):
+    """Build a local checked floor with an explicit obstacle."""
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, nx * 0.5, nz * 0.5, 4, nx, nz)
+    grid = PoleGrid(header + b"".join(struct.pack("<IBBHH", 0, 1, 0, height, 0) for height in heights))
+    right = nx * 0.5 if strip_end is None else strip_end
+    a, b, c, d = (0, 1, 0), (0, 1, nz * 0.5), (right, 1, nz * 0.5), (right, 1, 0)
+    faces = ((a, b, c), (a, c, d)) + wall
+    mesh = GroundMesh({"scene_class": 7, "triangles": [[list(v) for v in face] for face in faces]}, 7)
+    return Scene(7, start, ground=grid, ground_mesh=mesh, require_ground_contact=True)
+
+
+def test_wall_slide_checks_the_resulting_height_after_the_horizontal_projection():
+    """The horizontal hint may clear a wall that blocks the projected slope."""
+    start, end = (0.375, 1.0, 0.375), (0.625, 1.0, 0.625)
+    scene = scene_with_wall(2, 2, [100, 100, 125, 310], start, plane(0.5, 1.1, 2), strip_end=0.5)
+    assert not scene.accepts_move(start, end)
+    assert scene.accepts_move(start, (0.625, 1, 0.375))
+    assert not scene.accepts_move(start, (0.625, 1.25, 0.375))
+    point = scene.wall_slide(start, end)
+    assert point == (0.375, 1, 0.625)
+    assert scene.accepts_move(point, start)
+    assert valid_return(scene, point, scene.ground_correction(point))
+
+
+@pytest.mark.parametrize("x, expected", [(0.506, 50), (0.508, 51)])
+def test_ground_correction_keeps_the_nearest_walkable_centimetre_on_the_same_side(x, expected):
+    """A centimetre of rounding cannot carry the actor across a thin obstacle."""
+    start = (wire_height(x), 1, 0.25)
+    scene = scene_with_wall(2, 1, [100, 100], start, plane(0.507, 0.5, 2))
+    correction = scene.ground_correction(start)
+    assert correction == (expected, 100, 25)
+    restored = tuple(wire_height(value / 100) for value in correction)
+    assert scene.accepts_move(start, restored)
+    assert scene.accepts_move(restored, start)
+    assert valid_return(scene, start, correction)
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_safe_point_requires_an_exit_that_does_not_cross_a_wall(blocked):
+    """A supported point cannot serve as recovery if its only exit crosses an obstacle."""
+    start = (0.25, 1, 0.25)
+    wall = plane(0.5, 0.5, 2, z0=0 if blocked else 0.375)
+    scene = scene_with_wall(2, 1, [100, 100], start, wall)
+    report = inspect_point(scene, start, catalog=True)
+    assert report["restorable"] and report["valid_return"]
+    assert report["round_trip_steps"] == ([] if blocked else ["+x"])
+    configured = replace(scene, safe_point_fallback=start)
+    if blocked:
+        with pytest.raises(ValueError):
+            resolve_recovery_points(None, [configured])
+    else:
+        (resolved,) = resolve_recovery_points(None, [configured])
+        assert resolved.recovery_point == start
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_objective_subdivision_does_not_split_a_wall_crossing_into_valid_segments(blocked):
+    """A wall at a substep boundary still blocks a distant position objective."""
+    start, target = (0.25, 1, 0.25), (1.75, 1, 0.25)
+    wall = plane(0.625, 0.5, 2, z0=0 if blocked else 0.375)
+    scene = scene_with_wall(4, 1, [100] * 4, start, wall)
+    assert scene.reaches_objective(start, MissionArea(target, 2)) is not blocked

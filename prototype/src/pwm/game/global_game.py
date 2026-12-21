@@ -2185,10 +2185,21 @@ class Scene:
         return candidates[0] if len(candidates) == 1 else None
 
     def accepts_move(self, start, end):
+        """Validate a walking segment with the scene's configured terrain.
+
+        Even when the base grid confirms ground contact, actual obstacles in
+        the configured mesh must not intersect the walking segment.
+
+        Args:
+            start: Last confirmed position.
+            end: Proposed position.
+        Returns:
+            Whether the scene permits the movement.
+        """
         if self.require_ground_contact:
-            return self.ground.supports_grounded_move(start, end, allow_swim=self.allow_pole_swim) or (
-                self.ground_mesh is not None and self.ground_mesh.supports(self.ground, start, end)
-            )
+            if self.ground.supports_grounded_move(start, end, allow_swim=self.allow_pole_swim):
+                return self.ground_mesh is None or not self.ground_mesh.crosses_obstacle(start, end)
+            return self.ground_mesh is not None and self.ground_mesh.supports(self.ground, start, end)
         return self.ground is None or self.ground.allows_walk(end)
 
     def reaches_objective(self, point, area, *, inclusive=True):

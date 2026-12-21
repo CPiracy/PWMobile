@@ -47,7 +47,8 @@ def _face_contact(face, start, end, tolerance):
         tolerance: Maximum permitted vertical offset from the face.
 
     Returns:
-        A supported parameter interval and edge contact intervals, or None.
+        The contact interval, edge contacts, projected area and scaled
+        endpoint height errors, or None for a face without contact.
     """
     a, b, c = face
     area = _projected_area(a, b, c)
@@ -72,7 +73,48 @@ def _face_contact(face, start, end, tolerance):
             parameter = first / (first - last)
             if interval[0] <= parameter <= interval[1]:
                 contacts[tuple(sorted(edge))] = (parameter, parameter)
-    return interval, contacts
+    return interval, contacts, area, errors
+
+
+def _crosses_triangle(face, start, end):
+    """Check a transverse segment crossing of a closed nondegenerate triangle.
+
+    Use exact arithmetic to distinguish contact with the actual triangle from
+    contact with its bounding box. Movement starting on the plane or remaining
+    in it may leave the wall or travel along it; arrival at the wall is blocked
+    so a crossing cannot be split into two ordinary moves.
+
+    Args:
+        face: Three world-space obstacle vertices.
+        start: Exact starting coordinate.
+        end: Exact destination coordinate.
+    Returns:
+        Whether the segment reaches or crosses this obstacle after its start.
+    """
+    a, b, c = (tuple(map(Fraction, vertex)) for vertex in face)
+    u = tuple(q - p for p, q in zip(a, b))
+    v = tuple(q - p for p, q in zip(a, c))
+    normal = (
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    )
+    axis = max(range(3), key=lambda index: abs(normal[index]))
+    if normal[axis] == 0:
+        return False
+    first, last = (
+        sum(n * (coordinate - origin) for n, coordinate, origin in zip(normal, point, a)) for point in (start, end)
+    )
+    if first == 0 or first * last > 0:
+        return False
+    parameter = first / (first - last)
+    point = tuple(p + parameter * (q - p) for p, q in zip(start, end))
+    i, j = (axis + 1) % 3, (axis + 2) % 3
+    for p, q in ((a, b), (b, c), (c, a)):
+        area = (q[i] - p[i]) * (point[j] - p[j]) - (q[j] - p[j]) * (point[i] - p[i])
+        if area * normal[axis] < 0:
+            return False
+    return True
 
 
 def _connected_faces(faces, shared_edges, parameter):
@@ -101,7 +143,9 @@ def _connected_faces(faces, shared_edges, parameter):
     return connected if connected == candidates else set()
 
 
-def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_heights=(None, None)):
+def supports_mesh_move(
+    triangles, start, end, *, height_tolerance, reference_heights=(None, None), require_descent=False
+):
     """Check that a straight move stays supported by edge-connected upward-facing faces.
 
     Each candidate face must support the segment within the supplied vertical
@@ -118,6 +162,7 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_hei
         height_tolerance: Finite nonnegative maximum vertical error from a face.
         reference_heights: Optional base-surface heights at the origin and destination.
             A chosen endpoint face must support the corresponding height at the same XZ.
+        require_descent: Require a unique supporting height at each end and a lower finish.
 
     Returns:
         Whether continuous supported contact covers the entire movement segment.
@@ -135,6 +180,7 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_hei
         for point, height in zip((start, end), reference_heights)
     )
     reference_matches = [False, False]
+    supports = (set(), set()) if require_descent else None
     faces = []
     shared_edges = defaultdict(list)
     for vertices in triangles:
@@ -144,9 +190,13 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_hei
         contact = _face_contact(face, start, end, tolerance)
         if contact is None:
             continue
-        interval, edges = contact
+        interval, edges, area, errors = contact
         index = len(faces)
-        faces.append(contact)
+        faces.append((interval, edges))
+        if supports is not None:
+            for endpoint, point in enumerate((start, end)):
+                if interval[endpoint] == endpoint:
+                    supports[endpoint].add(point[1] - errors[endpoint] / area)
         for edge, crossing in edges.items():
             shared_edges[edge].append((index, crossing))
         for endpoint, reference in enumerate(references):
@@ -157,6 +207,10 @@ def supports_mesh_move(triangles, start, end, *, height_tolerance, reference_hei
 
     if not all(reference_matches):
         return False
+    if supports is not None:
+        origin, destination = supports
+        if len(origin) != 1 or len(destination) != 1 or min(origin) <= min(destination):
+            return False
     boundaries = sorted({value for interval, _ in faces for value in interval})
     return all(_connected_faces(faces, shared_edges, t) for t in boundaries) and all(
         _connected_faces(faces, shared_edges, (left + right) / 2) for left, right in pairwise(boundaries)
@@ -209,16 +263,53 @@ class GroundMesh:
             raise ValueError("No upward-facing ground mesh triangles")
 
     @staticmethod
-    def _tiles(points):
-        """Yield overlapping four-unit tiles for a local segment or triangle."""
+    def _tile_ranges(points):
+        """Return the four-unit column and row ranges containing these points."""
         x, _, z = zip(*points)
-        columns = range(math.floor(min(x) / 4), math.floor(max(x) / 4) + 1)
-        rows = range(math.floor(min(z) / 4), math.floor(max(z) / 4) + 1)
+        return (
+            range(math.floor(min(x) / 4), math.floor(max(x) / 4) + 1),
+            range(math.floor(min(z) / 4), math.floor(max(z) / 4) + 1),
+        )
+
+    @classmethod
+    def _tiles(cls, points):
+        """Yield overlapping four-unit tiles for a local segment or triangle."""
+        columns, rows = cls._tile_ranges(points)
         if len(columns) * len(rows) > 4096:
             raise ValueError("Ground mesh span too large")
         for column in columns:
             for row in rows:
                 yield column, row
+
+    def crosses_obstacle(self, start, end):
+        """Check whether a segment reaches or crosses an actual obstacle face.
+
+        Args:
+            start: Last confirmed position.
+            end: Proposed position.
+        Returns:
+            Whether a transverse obstacle intersection occurs after the start.
+        """
+        if not self.obstacles:
+            return False
+        columns, rows = self._tile_ranges((start, end))
+        if len(columns) * len(rows) > 4096:
+            tiles = ((column, row) for column, row in self.obstacles if column in columns and row in rows)
+        else:
+            tiles = ((column, row) for column in columns for row in rows)
+        candidates = {face for tile in tiles for face in self.obstacles.get(tile, ())}
+        bounds = tuple(sorted((a, b)) for a, b in zip(start, end))
+        exact = None
+        for face in candidates:
+            if any(
+                min(p[i] for p in face) > high or max(p[i] for p in face) < low for i, (low, high) in enumerate(bounds)
+            ):
+                continue
+            if exact is None:
+                exact = tuple(map(Fraction, start)), tuple(map(Fraction, end))
+            if _crosses_triangle(face, *exact):
+                return True
+        return False
 
     def _clear_underpass(self, start, end, step, limit):
         """Require a continuous roof and no intersecting wall bounds.
@@ -254,6 +345,9 @@ class GroundMesh:
     def supports(self, grid, start, end):
         """Check short moves over unambiguous terrain only.
 
+        Only a continuous downhill surface may extend the vertical step.
+        The extra drop is bounded by the largest horizontal displacement.
+
         Args:
             grid: Base navigation grid for the scene.
             start: Last confirmed position.
@@ -262,10 +356,14 @@ class GroundMesh:
         Returns:
             Whether the local mesh continuously supports the move.
         """
-        if any(abs(a - b) > grid.step for a, b in zip(start, end)):
+        horizontal = max(abs(start[0] - end[0]), abs(start[2] - end[2]))
+        descent = start[1] - end[1]
+        if horizontal > grid.step or not -grid.step <= descent <= grid.step + horizontal:
             return False
         limit = grid.mesh_height_limit(start, end)
         if limit is None or (math.isfinite(limit) and not self._clear_underpass(start, end, grid.step, limit)):
+            return False
+        if self.crosses_obstacle(start, end):
             return False
         faces = set()
         for tile in self._tiles((start, end)):
@@ -283,4 +381,11 @@ class GroundMesh:
         references = tuple(
             grid.base_surface(point[0], point[2]) if grid.on_surface(point) else None for point in (start, end)
         )
-        return supports_mesh_move(candidates, start, end, height_tolerance=grid.step, reference_heights=references)
+        return supports_mesh_move(
+            candidates,
+            start,
+            end,
+            height_tolerance=grid.step,
+            reference_heights=references,
+            require_descent=descent > grid.step,
+        )

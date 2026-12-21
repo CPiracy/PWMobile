@@ -221,3 +221,42 @@ def test_ground_mesh_underpass_requires_a_clear_lower_path_and_overhead_geometry
     assert not mesh.supports(PoleGrid(header + lower + wet), a, b)
     grid.region_cells.add((3, 1))
     assert not mesh.supports(grid, a, b)
+
+
+def test_mesh_accepts_only_a_bounded_descent_on_connected_terrain():
+    """Allow a short verified descent without authorizing the corresponding climb."""
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10, 2, 1)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 100, 0)
+    grid = PoleGrid(header + floor * 2)
+    faces = strip(0, 1, 3, 0)
+    mesh = GroundMesh({"scene_class": 7, "triangles": [[list(v) for v in face] for face in faces]}, 7)
+    start, end = (0.125, 2.625, 0.25), (0.375, 1.875, 0.25)
+    assert supports_mesh_move(faces, start, end, height_tolerance=grid.step)
+    assert mesh.supports(grid, start, end)
+    assert not mesh.supports(grid, end, start)
+    assert not mesh.supports(grid, start, (end[0], math.nextafter(end[1], -math.inf), end[2]))
+
+
+@pytest.mark.parametrize(
+    ("faces", "start", "end"),
+    [
+        (strip(0, 1, 1, 1), (0.125, 1.375, 0.25), (0.375, 0.625, 0.25)),
+        (strip(0, 1, 1, 1) + strip(0, 1, 1.75, 1.75), (0.125, 1.75, 0.25), (0.375, 1, 0.25)),
+        (strip(0, 1, 1, 1), (0.25, 1.375, 0.25), (0.25, 0.625, 0.25)),
+        (strip(0, 0.5, 10, 0), (0.125, 7.5, 0.25), (0.375, 2.5, 0.25)),
+    ],
+)
+def test_mesh_rejects_artificial_or_unbounded_descent(faces, start, end):
+    """Keep disconnected floors, flat surfaces and abrupt vertical moves closed.
+
+    Args:
+        faces: Synthetic walkable mesh triangles.
+        start: Requested start coordinates.
+        end: Requested destination coordinates.
+    """
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10, 2, 1)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 100, 0)
+    grid = PoleGrid(header + floor * 2)
+    mesh = GroundMesh({"scene_class": 7, "triangles": [[list(v) for v in face] for face in faces]}, 7)
+    assert not mesh.supports(grid, start, end)
+    assert not mesh.supports(grid, end, start)

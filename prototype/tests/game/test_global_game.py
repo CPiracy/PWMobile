@@ -8261,8 +8261,7 @@ class GlobalGameTest(LoopbackCase):
                     for _ in range(2):
                         client.send(12151, offer)
                         client.send(1)
-                        if enabled:
-                            self.assertEqual(self.take(client, 10006), notice)
+                        self.assertEqual(self.take(client, 10006), notice)
                         self.assertEqual(self.take(client, 2), {})
 
                     with closing(web.connect()) as database:

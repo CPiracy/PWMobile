@@ -4892,8 +4892,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == RECHARGE_REQUEST:
             if (
-                self.server.recharge_catalog
-                and self.scene_acknowledged
+                self.scene_acknowledged
                 and not self.role_selection_pending
                 and lab_test_recharges.is_ordinary_recharge_request(payload, decoded=decoded)
             ):

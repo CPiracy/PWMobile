@@ -278,6 +278,27 @@ def admitted_party(tmp_path, request):
     return server, launch, room, entries, party
 
 
+def replacement_terrain(scene):
+    """Raise the terrain so existing return positions require the same map's safe point.
+
+    Args:
+        scene: Map where the group started.
+
+    Returns:
+        Replacement with a valid safe point distinct from the spawn.
+    """
+    cell = pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+    safe = (0.75, 2.5, 0.25)
+    return replace(
+        scene,
+        spawn=(0.25, 2.5, 0.25),
+        ground=ground,
+        require_ground_contact=True,
+        recovery_point=safe,
+    )
+
+
 def test_invalid_origin_uses_same_instance_safe_only_when_leaving(admitted_party):
     """Preserve active visits and use the checked return for departure and expiry.
 
@@ -285,16 +306,8 @@ def test_invalid_origin_uses_same_instance_safe_only_when_leaving(admitted_party
         admitted_party: A persisted admission before the source terrain changes.
     """
     server, launch, room, entries, _ = admitted_party
-    cell = pack("<IBBHH", 0, 1, 0, 250, 200)
-    ground = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
-    safe = (0.75, 2.5, 0.25)
-    source = replace(
-        launch.keywords["scene"],
-        spawn=(0.25, 2.5, 0.25),
-        ground=ground,
-        require_ground_contact=True,
-        recovery_point=safe,
-    )
+    source = replacement_terrain(launch.keywords["scene"])
+    safe = source.recovery_point
     with server() as web, launch(web, scene=source, recovery_cast_ms=6000) as game:
         web.clock = lambda: 1020
         account, role = entries[0]
@@ -316,6 +329,89 @@ def test_invalid_origin_uses_same_instance_safe_only_when_leaving(admitted_party
             assert tuple(returned[axis] for axis in "xyz") == safe
             with web.transaction() as db:
                 assert visits.current(db, role) is None
+
+
+@pytest.mark.parametrize(
+    "batches", [((1,), (0,), (2,)), ((0,), (2,), (1,)), ((0, 1, 2),)], ids=["failed-first", "failed-last", "concurrent"]
+)
+def test_expired_visits_keep_failed_return_for_retry(admitted_party, batches):
+    """Preserve a failed participant's original visit while other participants return.
+
+    Args:
+        admitted_party: Persisted admission before the source terrain changes.
+        batches: Participants attempting recovery in sequential or concurrent batches.
+    """
+    server, launch, room, entries, _ = admitted_party
+    source = replacement_terrain(launch.keywords["scene"])
+    safe = source.recovery_point
+    failed_account, failed_role = entries[1]
+    with server() as web, launch(web, scene=source, recovery_cast_ms=6000) as game:
+        web.clock = lambda: room.copy_deadline
+        saved = {role: game.role(account, role) for account, role in entries}
+        with web.transaction() as db:
+            failed_visit = dict(visits.current(db, failed_role))
+            owner = dict(visits.owner(db, failed_visit))
+
+        update_position = roles.update_role_position
+
+        def fail_one(database, account, role, *args, **kwargs):
+            """Reject a single participant's position write."""
+            if role == failed_role:
+                return 0
+            return update_position(database, account, role, *args, **kwargs)
+
+        def recover(entry, barrier):
+            """Start all participants' recovery together."""
+            account, role = entry
+            barrier.wait(timeout=10)
+            if role == failed_role:
+                with pytest.raises(IntegrityError):
+                    game.restore_group_visit(account, saved[role])
+                return None
+            return game.restore_group_visit(account, saved[role])
+
+        returned = {}
+        with (
+            patch.object(roles, "update_role_position", side_effect=fail_one),
+            ThreadPoolExecutor(max_workers=3) as pool,
+        ):
+            for batch in batches:
+                barrier = Barrier(len(batch))
+                futures = {index: pool.submit(recover, entries[index], barrier) for index in batch}
+                returned.update({index: future.result(timeout=15) for index, future in futures.items()})
+
+        for index, (account, role) in enumerate(entries[:3]):
+            result = returned[index]
+            if role == failed_role:
+                assert result is None
+                assert game.role(account, role) == saved[role]
+            else:
+                assert (result["scene_class"], result["scene_instance"], tuple(result[axis] for axis in "xyz")) == (
+                    SOURCE,
+                    source.instance,
+                    safe,
+                )
+                assert game.role(account, role) == result
+        assert game.role(*entries[3]) == saved[entries[3][1]]
+        with web.transaction() as db:
+            assert set(db.scalars(select(visits.Visit.character_id))) == {failed_role}
+            assert dict(visits.current(db, failed_role)) == failed_visit
+            assert dict(visits.owner(db, failed_visit)) == owner
+            assert db.scalars(select(visits.InstanceCounter.last_id)).one() == room.instance
+
+    with server() as web, launch(web, scene=source, recovery_cast_ms=6000) as game:
+        web.clock = lambda: room.copy_deadline + 1
+        restored = game.restore_group_visit(failed_account, game.role(failed_account, failed_role))
+        assert (
+            restored["scene_class"],
+            restored["scene_instance"],
+            tuple(restored[axis] for axis in "xyz"),
+        ) == (SOURCE, source.instance, safe)
+        assert game.role(failed_account, failed_role) == restored
+        with web.transaction() as db:
+            assert not list(db.scalars(select(visits.Visit.character_id)))
+            assert not list(db.scalars(select(visits.RoomOwner.instance)))
+            assert db.scalars(select(visits.InstanceCounter.last_id)).one() == room.instance
 
 
 def test_expiry_between_selection_and_restore_uses_personal_origin(admitted_party):

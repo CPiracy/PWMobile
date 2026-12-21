@@ -4,6 +4,7 @@ import time
 from collections import Counter, deque
 
 from pwm.config.mission_catalog import read_mission_links
+from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources
 from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
@@ -102,7 +103,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     for profile in (*scenes, home):
         if getattr(profile, "require_ground_contact", False) and profile.recovery_point is None:
             gaps.append(f"Scene {profile.class_id}: missing usable SceneClass Safe or safe_point_fallback")
-    if options.get("recovery_cast_ms") is None and any(getattr(s, "recovery_point", None) for s in scenes):
+    if options.get("recovery_cast_ms") is None and recovery_routes_enabled(scenes):
         gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")
     if scene_root is not None:
         gaps.extend(report_scene_coverage(scene_root, registered, home))

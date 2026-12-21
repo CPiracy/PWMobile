@@ -2054,6 +2054,11 @@ class Scene:
     @property
     def supports_public_lines(self):
         """Identify ordinary map profiles without an instance admission or outcome."""
+        return not self.phoenix_readiness and self.supports_public_recovery
+
+    @property
+    def supports_public_recovery(self):
+        """Identify open maps without a separate exit, instance or outcome."""
         return not (
             self.exit_to is not None
             or self.copy_deadline is not None
@@ -2065,7 +2070,6 @@ class Scene:
             or self.ball_round_id is not None
             or self.practice_maze
             or self.practice_admission is not None
-            or self.phoenix_readiness
             or self.wedding_scene_class is not None
             or self.mission_portal
         )
@@ -6032,7 +6036,7 @@ class GameHandler(BaseRequestHandler):
                 not group_recovery
                 and (
                     scene.recovery_point is None
-                    or not scene.supports_public_lines
+                    or not scene.supports_public_recovery
                     or scene.class_id in self.server.restricted_recovery_maps
                 )
             )

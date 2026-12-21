@@ -119,8 +119,24 @@ def resolve_recovery_points(root, scenes, *, report_recovery=False):
     return result
 
 
+def recovery_routes_enabled(scenes):
+    """Determine whether a loaded profile provides a recovery route.
+
+    Args:
+        scenes: Loaded public maps and private templates.
+
+    Returns:
+        Whether a map has a checked point or a group visit can return to its saved origin.
+    """
+    return any(
+        scene.recovery_point is not None
+        or (scene.phoenix_readiness and (scene.party_instance_size or scene.phoenix_admission_roles))
+        for scene in scenes
+    )
+
+
 def recovery_cast_time(root, scenes, *, fallback=None):
-    """Read the recovery skill cast duration when a verified destination exists.
+    """Read the recovery skill cast duration when a recovery route exists.
 
     Args:
         root: Optional mounted profession resource directory.
@@ -128,12 +144,12 @@ def recovery_cast_time(root, scenes, *, fallback=None):
         fallback: Configured duration for missing skill data in milliseconds.
 
     Returns:
-        Positive cast duration in milliseconds, or None without a point or timing data.
+        Positive cast duration in milliseconds, or None without a recovery route or timing data.
 
     Raises:
         ValueError: The recovery skill ID, duration or localization is invalid.
     """
-    if not any(scene.recovery_point is not None for scene in scenes):
+    if not recovery_routes_enabled(scenes):
         return None
     if fallback is not None and (type(fallback) is not int or not 0 < fallback < 2**31):
         raise ValueError("Invalid recovery_cast_fallback_ms")

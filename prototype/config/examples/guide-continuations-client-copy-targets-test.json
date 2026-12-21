@@ -1,0 +1,26 @@
+[
+  {
+    "scene_class": 183,
+    "server_id": 2100270,
+    "hp": 40,
+    "requires_mission": 1987
+  },
+  {
+    "scene_class": 183,
+    "server_id": 2100271,
+    "hp": 40,
+    "requires_mission": 1987,
+    "requires_defeated": [
+      2100270
+    ]
+  },
+  {
+    "scene_class": 183,
+    "server_id": 2100272,
+    "hp": 120,
+    "requires_mission": 1987,
+    "requires_defeated": [
+      2100270
+    ]
+  }
+]

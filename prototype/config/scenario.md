@@ -502,6 +502,12 @@ real grounded interaction and NPC hand-in before linking any server quest
 through this milestone. Its client-side display animation is independent of
 the server interaction.
 
+For an experimental client-only NPC copy, use `client_copy = true` in the
+JSON rule. This opt-in requires the mounted client-only flag, an explicit
+profession branch, a normal copy objective, separate NPC acceptance and
+hand-in, and matching script and event references. Use this in a separate
+profile to preserve the normal quest set in regular worlds.
+
 Use a separate local continuation profile and reward file for authored or
 provisional rules. Checked source values and test balance decisions should
 remain identifiable. Full catalog acceptance still reports every missing

@@ -70,6 +70,7 @@ class Rule(Model):
     logic_id: Id
     action: LootAction | ReachAction | Copy | Immediate | Wait
     client_accept: ClientAccept | None = None
+    client_copy: bool = False
     mounted_target_scene: int | None = None
     return_point: Literal["giver", "delivery"] | None = None
     branch: ProfessionBranch | None = None
@@ -147,7 +148,8 @@ def load_continuations(root, path, rewards, quests, scenes):
         if invitation_mode:
             supported_types = ((2, 14),) if isinstance(rule.action, ReachAction) else ()
         if (
-            catalog[key][0] != invitation_mode
+            catalog[key][0] != (invitation_mode or rule.client_copy)
+            or (rule.client_copy and (invitation_mode or not isinstance(rule.action, Copy) or rule.branch is None))
             or catalog[key][2] not in supported_types
             or (
                 not isinstance(rule.action, Copy)
@@ -354,7 +356,7 @@ def authored_predecessors(catalog, selected):
             or branch.column.startswith("NextMisID")
         ):
             raise ValueError(f"Profession branch requires matching copy admission for mission {key}")
-    server_backed = {key for key, rule in selected.items() if rule.client_accept is not None}
+    server_backed = {key for key, rule in selected.items() if rule.client_accept is not None or rule.client_copy}
     incoming = {key: [] for key in selected}
     incoming.update(
         unconditional_predecessors(

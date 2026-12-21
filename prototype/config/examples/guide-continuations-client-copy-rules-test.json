@@ -1,0 +1,30 @@
+[
+  {
+    "limit_id": 1987,
+    "logic_id": 135,
+    "action": {
+      "copy_scene": {
+        "scene_class": 183,
+        "min_level": 1,
+        "excluded_missions": [
+          183,
+          1986,
+          1988
+        ],
+        "defeat_targets": [
+          2100270,
+          2100271,
+          2100272
+        ],
+        "profession": 0
+      }
+    },
+    "branch": {
+      "column": "NextYaoShouMisID0",
+      "profession": 0
+    },
+    "return_point": "giver",
+    "client_copy": true,
+    "event_id": 1987
+  }
+]

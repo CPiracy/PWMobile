@@ -1252,3 +1252,31 @@ def test_server_backed_client_milestone_unlocks_the_group_copy(world, tmp_path, 
     assert milestone.requires_interaction and milestone.prerequisites == (831,)
     assert copy.prerequisites == (655,) and copy.copy_scene.allowed_professions == (0, 1)
     assert copy.copy_scene.return_position == (0.25, 2.5, 0.25)
+
+
+@pytest.mark.parametrize("problem", [None, "without_opt_in", "without_branch", "server_source", "automatic_commit"])
+def test_client_copy_requires_an_explicit_server_backing_rule(world, tmp_path, problem):
+    """Keep the normal catalog behavior unless a client-side copy has a complete authored test route."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "656")
+        row[header.index("IsClientMis")] = "0" if problem == "server_source" else "1"
+        if problem == "automatic_commit":
+            row[header.index("AutoComit")] = "1"
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+    if problem != "without_opt_in":
+        rules[1]["client_copy"] = True
+    if problem == "without_branch":
+        del rules[1]["branch"]
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    mission = parse_missions(game_options(world)[1]["quest"])[656]
+    assert mission.npc.data_id == 39 and mission.turn_in_npc.data_id == 39
+    assert mission.copy_scene.defeat_targets == (9000,)
+    assert mission.copy_scene.allowed_professions == (0,)

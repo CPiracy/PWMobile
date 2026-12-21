@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from pwm.config.mission_catalog import localized_rows
 from pwm.events import record
-from pwm.game.navigation import wire_height
+from pwm.game.navigation import wire_height, wire_interval
 
 
 def valid_return(scene, start, centimetres):
@@ -25,6 +25,10 @@ def valid_return(scene, start, centimetres):
 def inspect_point(scene, source, *, catalog):
     """Check projection, client precision and reversible steps for one candidate.
 
+    A neighboring floor may have a different height. Count an exit only if
+    one floor within the existing height tolerance supports a round trip and
+    a restorable correction. An ambiguous neighbor is not a verified exit.
+
     Args:
         scene: Loaded scene using ground checks.
         source: Candidate coordinates on that scene.
@@ -40,15 +44,24 @@ def inspect_point(scene, source, *, catalog):
     position = scene.ground.resolve_entry(source, recovery=catalog)
     steps = []
     for direction, dx, dz in (("+x", 0.5, 0), ("-x", -0.5, 0), ("+z", 0, 0.5), ("-z", 0, -0.5)):
-        try:
-            target = scene.ground.resolve_entry((x + dx, position[1], z + dz))
-        except ValueError:
-            continue
-        if (
-            scene.accepts_move(position, target)
-            and scene.accepts_move(target, position)
-            and scene.accepts_saved_position(target, scene.ground_profile)
-        ):
+        px, pz = x + dx, z + dz
+        candidates = []
+        for height in set(scene.ground.surfaces_at(px, pz)):
+            low, high = wire_interval(height - scene.ground.step, height + scene.ground.step)
+            if not low <= position[1] <= high:
+                continue
+            try:
+                target = scene.ground.resolve_entry((px, height, pz))
+            except ValueError:
+                continue
+            if (
+                scene.accepts_move(position, target)
+                and scene.accepts_move(target, position)
+                and scene.accepts_saved_position(target, scene.ground_profile)
+                and valid_return(scene, target, scene.ground_correction(target))
+            ):
+                candidates.append(target)
+        if len(candidates) == 1:
             steps.append(direction)
     return dict(
         scene=scene.class_id,

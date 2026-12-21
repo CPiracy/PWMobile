@@ -157,31 +157,45 @@ def test_replay_rejects_invalid_recorded_coordinates(value):
         replay(floor(), [line])
 
 
-@pytest.mark.parametrize("top", [(), (243,), (243, 417)])
-def test_safe_point_requires_one_unambiguous_surface(tmp_path, top):
-    """Project a stale catalog height only on a single unconditional floor."""
+@pytest.mark.parametrize(
+    ("top", "hint", "expected"),
+    [((), 4.5, None), ((243,), 4.5, 2.43), ((243, 417), 4.5, None), ((243, 417), 2.43, 2.43)],
+)
+def test_safe_point_requires_one_unambiguous_surface(tmp_path, top, hint, expected):
+    """Project stale heights only when the cell has one unconditional floor.
+
+    Args:
+        tmp_path: Temporary root for the small scene table.
+        top: Floor heights in centimetres.
+        hint: Authored recovery height in world units.
+        expected: Selected height or None if no floor is unambiguous.
+    """
     from pwm.game.global_game import Scene
     from pwm.game.navigation import PoleGrid
 
     path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
     path.parent.mkdir(parents=True)
-    path.write_text("Id\tSafe_x\tSafe_y\tSafe_z\n91\t0.25\t4.5\t0.25\n", encoding="utf-8")
+    path.write_text(f"Id\tSafe_x\tSafe_y\tSafe_z\n91\t0.25\t{hint}\t0.25\n", encoding="utf-8")
     grid = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 18.0, 2, 1)
     target = struct.pack("<IBB", 0, len(top), 0) + b"".join(struct.pack("<HH", y, y - 10) for y in top)
     ground = PoleGrid(grid + target + struct.pack("<IBBHH", 0, 1, 0, 243, 181))
     scene = Scene(91, (0.75, 2.43, 0.25), ground=ground, require_ground_contact=True)
-    if len(top) != 1:
-        with pytest.raises(ValueError, match="one base"):
+    if expected is None:
+        with pytest.raises(ValueError):
             check_safe_point(scene, tmp_path)
+        assert scene.spawn == (0.75, 2.43, 0.25)
         return
     report = check_safe_point(scene, tmp_path)
-    assert report["source"] == (0.25, 4.5, 0.25)
-    assert report["position"] == (0.25, 2.43, 0.25)
+    assert report["source"] == (0.25, hint, 0.25)
+    assert report["position"] == (0.25, expected, 0.25)
     assert report["restorable"] and report["valid_return"]
     assert report["round_trip_steps"] == ["+x"]
     assert scene.spawn == (0.75, 2.43, 0.25)
-    with pytest.raises(ValueError, match="differs"):
-        ground.resolve_entry(report["source"])
+    if hint == expected:
+        assert ground.resolve_entry(report["source"]) == report["position"]
+    else:
+        with pytest.raises(ValueError):
+            ground.resolve_entry(report["source"])
 
 
 @pytest.mark.parametrize(

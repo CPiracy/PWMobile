@@ -6,8 +6,9 @@ from dataclasses import replace
 import pytest
 
 from pwm.config.recovery import inspect_point, resolve_recovery_points, valid_return
+from pwm.db import visits
 from pwm.game.global_game import Scene
-from pwm.game.navigation import PoleGrid
+from pwm.game.navigation import PoleGrid, wire_height
 
 
 @pytest.mark.parametrize(
@@ -55,3 +56,57 @@ def test_recovery_exit_requires_one_reversible_floor(spans, valid_count, expecte
     else:
         with pytest.raises(ValueError):
             resolve_recovery_points(None, [configured])
+
+
+@pytest.mark.parametrize("source", ["fallback", "catalog", "catalog-with-fallback"])
+def test_recovery_rejects_an_unsafe_float32_assignment(tmp_path, source):
+    """Check that the position encoded on login stays on the supported side.
+
+    Args:
+        tmp_path: Private mounted table directory.
+        source: Source of the invalid point and whether a second choice exists.
+    """
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 10.0, 2, 2)
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    gap = struct.pack("<IBB", 0, 0, 0)
+    grid = PoleGrid(header + cell * 2 + gap * 2)
+    good = (0.25, 2.5, 0.25)
+    bad = (0.4999999999, 2.5, 0.25)
+    fallback = bad if source == "fallback" else good if source == "catalog-with-fallback" else None
+    scene = Scene(11, good, ground=grid, require_ground_contact=True, safe_point_fallback=fallback)
+    assert scene.accepts_saved_position(bad, scene.ground_profile)
+    encoded = tuple(wire_height(value) for value in bad)
+    assert not scene.accepts_saved_position(encoded, scene.ground_profile)
+    assert valid_return(scene, bad, scene.ground_correction(bad))
+    report = inspect_point(scene, bad, catalog=source != "fallback")
+    assert not report["restorable"]
+    assert report["round_trip_steps"] == []
+
+    if source == "fallback":
+        with pytest.raises(ValueError, match="safe_point_fallback"):
+            resolve_recovery_points(None, [scene])
+    else:
+        directory = tmp_path / "UpdateResPackage" / "ResData" / "en" / "Table"
+        directory.mkdir(parents=True)
+        (directory / "SceneClass_JD.txt").write_text("Id\tSafe_x\tSafe_y\tSafe_z\n11\t0.4999999999\t2.5\t0.25\n")
+        (resolved,) = resolve_recovery_points(tmp_path, [scene])
+        assert resolved.recovery_point == fallback
+
+
+@pytest.mark.parametrize("fallback", [None, (0.25, 2.5, 0.25)])
+def test_personal_group_origin_requires_a_supported_assignment(fallback):
+    """Use the verified map Safe when decoded personal coordinates land beyond its surface.
+
+    Args:
+        fallback: Recovery point available on the original instance.
+    """
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 10.0, 2, 2)
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    gap = struct.pack("<IBB", 0, 0, 0)
+    grid = PoleGrid(header + cell * 2 + gap * 2)
+    point = (0.4999999999, 2.5, 0.25)
+    scene = Scene(11, (0.25, 2.5, 0.25), ground=grid, require_ground_contact=True, recovery_point=fallback)
+    visit = {"origin": scene.class_id, "origin_instance": scene.instance, **dict(zip("xyz", point))}
+    assert scene.accepts_saved_position(point, scene.ground_profile)
+    assert not scene.accepts_saved_position(tuple(map(wire_height, point)), scene.ground_profile)
+    assert visits.return_point(visit, scene) == fallback

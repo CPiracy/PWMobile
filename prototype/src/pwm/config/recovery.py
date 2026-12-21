@@ -22,12 +22,52 @@ def valid_return(scene, start, centimetres):
     return scene.accepts_move(start, point) and scene.accepts_saved_position(point, scene.ground_profile)
 
 
+def exit_directions(scene, position, origin):
+    """Check reversible half-unit client steps from one transmitted position.
+
+    Args:
+        scene: Loaded terrain profile.
+        position: Authoritative position saved by the server.
+        origin: Position decoded by the client on entry or correction.
+
+    Returns:
+        Directions with exactly one compatible, restorable neighboring floor.
+    """
+    x, y, z = origin
+    steps = []
+    for direction, dx, dz in (("+x", 0.5, 0), ("-x", -0.5, 0), ("+z", 0, 0.5), ("-z", 0, -0.5)):
+        px, pz = wire_height(x + dx), wire_height(z + dz)
+        candidates = []
+        for height in set(scene.ground.surfaces_at(px, pz)):
+            low, high = wire_interval(height - scene.ground.step, height + scene.ground.step)
+            if not low <= y <= high:
+                continue
+            try:
+                target = tuple(wire_height(value) for value in scene.ground.resolve_entry((px, height, pz)))
+            except ValueError:
+                continue
+            if (
+                target != origin
+                and all(
+                    scene.accepts_move(start, target) and scene.accepts_move(target, start)
+                    for start in {position, origin}
+                )
+                and scene.accepts_saved_position(target, scene.ground_profile)
+                and valid_return(scene, target, scene.ground_correction(target))
+            ):
+                candidates.append(target)
+        if len(candidates) == 1:
+            steps.append(direction)
+    return steps
+
+
 def inspect_point(scene, source, *, catalog):
     """Check projection, client precision and reversible steps for one candidate.
 
     A neighboring floor may have a different height. Count an exit only if
-    one floor within the existing height tolerance supports a round trip and
-    a restorable correction. An ambiguous neighbor is not a verified exit.
+    the client can take a reversible step to one floor from either transmitted
+    position. Check both the float32 assignment and the centimetre correction
+    against the authoritative position used by the movement handler.
 
     Args:
         scene: Loaded scene using ground checks.
@@ -40,36 +80,25 @@ def inspect_point(scene, source, *, catalog):
     Raises:
         ValueError: The floor cannot be selected unambiguously.
     """
-    x, _, z = source
     position = scene.ground.resolve_entry(source, recovery=catalog)
+    entry = tuple(wire_height(value) for value in position)
+    centimetres = scene.ground_correction(position)
+    correction = tuple(wire_height(value / 100) for value in centimetres)
+    restorable = scene.accepts_entry_position(position, scene.ground_profile)
+    valid = valid_return(scene, position, centimetres)
     steps = []
-    for direction, dx, dz in (("+x", 0.5, 0), ("-x", -0.5, 0), ("+z", 0, 0.5), ("-z", 0, -0.5)):
-        px, pz = x + dx, z + dz
-        candidates = []
-        for height in set(scene.ground.surfaces_at(px, pz)):
-            low, high = wire_interval(height - scene.ground.step, height + scene.ground.step)
-            if not low <= position[1] <= high:
-                continue
-            try:
-                target = scene.ground.resolve_entry((px, height, pz))
-            except ValueError:
-                continue
-            if (
-                scene.accepts_move(position, target)
-                and scene.accepts_move(target, position)
-                and scene.accepts_saved_position(target, scene.ground_profile)
-                and valid_return(scene, target, scene.ground_correction(target))
-            ):
-                candidates.append(target)
-        if len(candidates) == 1:
-            steps.append(direction)
+    if restorable and valid:
+        corrected_steps = set(exit_directions(scene, position, correction))
+        steps = [direction for direction in exit_directions(scene, position, entry) if direction in corrected_steps]
     return dict(
         scene=scene.class_id,
         source=source,
         round_trip_steps=steps,
         position=position,
-        restorable=scene.accepts_saved_position(position, scene.ground_profile),
-        valid_return=valid_return(scene, position, scene.ground_correction(position)),
+        entry_position=entry,
+        correction_position=correction,
+        restorable=restorable,
+        valid_return=valid,
     )
 
 

@@ -2084,6 +2084,25 @@ class Scene:
             )
         return self.ground is None or self.ground.allows_walk(position)
 
+    def accepts_entry_position(self, position, ground_profile):
+        """Check the saved position and its decoded float32 scene assignment.
+
+        Args:
+            position: Authoritative world coordinates.
+            ground_profile: Identifier of the terrain used to validate the position.
+
+        Returns:
+            Whether the persisted position and the client's assigned position are restorable.
+        """
+        if not valid_position(position) or not self.accepts_saved_position(position, ground_profile):
+            return False
+        entry = tuple(wire_height(value) for value in position)
+        return (
+            self.accepts_saved_position(entry, ground_profile)
+            and self.accepts_move(position, entry)
+            and self.accepts_move(entry, position)
+        )
+
     def validate_exit(self, destination):
         """Check the authored exit position against the destination scene.
 
@@ -18608,7 +18627,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         scene = cast.scene
         point = scene.recovery_point
-        checked_point = point is not None and scene.accepts_saved_position(point, scene.ground_profile)
+        checked_point = point is not None and scene.accepts_entry_position(point, scene.ground_profile)
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, cast.role_id)
             if (

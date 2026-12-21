@@ -80,3 +80,29 @@ def test_objective_subdivision_does_not_split_a_wall_crossing_into_valid_segment
     wall = plane(0.625, 0.5, 2, z0=0 if blocked else 0.375)
     scene = scene_with_wall(4, 1, [100] * 4, start, wall)
     assert scene.reaches_objective(start, MissionArea(target, 2)) is not blocked
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_recovery_exit_uses_the_position_sent_in_the_correction(blocked):
+    """Reject an exit which crosses a wall after centimetre rounding.
+
+    Args:
+        blocked: Whether the correction shifts the client into the wall's path.
+    """
+    z = 0.246 if blocked else 0.244
+    start, target = (0.25, 1.0, z), (0.75, 1.0, z)
+    scene = scene_with_wall(2, 1, [100, 100], start, plane(0.5, 0.5, 2, z0=z + 0.001))
+    assert scene.accepts_move(start, target)
+    corrected = tuple(wire_height(value / 100) for value in scene.ground_correction(start))
+    wire_target = (wire_height(corrected[0] + 0.5), corrected[1], corrected[2])
+    assert scene.accepts_move(corrected, wire_target) is not blocked
+    report = inspect_point(scene, start, catalog=False)
+    assert report["restorable"] and report["valid_return"]
+    assert report["round_trip_steps"] == ([] if blocked else ["+x"])
+    configured = replace(scene, safe_point_fallback=start)
+    if blocked:
+        with pytest.raises(ValueError, match="safe_point_fallback"):
+            resolve_recovery_points(None, [configured])
+    else:
+        (resolved,) = resolve_recovery_points(None, [configured])
+        assert resolved.recovery_point == start

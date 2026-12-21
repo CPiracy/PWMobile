@@ -154,10 +154,10 @@ def return_point(visit, source):
     if source is None or source.class_id != visit["origin"] or source.instance != visit["origin_instance"]:
         return None
     point = tuple(visit[axis] for axis in "xyz")
-    if source.accepts_saved_position(point, source.ground_profile):
+    if source.accepts_entry_position(point, source.ground_profile):
         return point
     safe = source.recovery_point
-    if safe is not None and source.accepts_saved_position(safe, source.ground_profile):
+    if safe is not None and source.accepts_entry_position(safe, source.ground_profile):
         return safe
     return None
 

@@ -11,6 +11,7 @@ from pwm.config.scenario import resolve_scenario
 from pwm.config.scene_sources import local_scene_sources
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_missions import MissionArea
+from pwm.game.global_phoenix import DESTINATION, SOURCE
 from pwm.game.navigation import wire_height
 
 
@@ -38,11 +39,14 @@ def test_profile_recovery_paths(tmp_path):
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     _, sources = local_scene_sources(args.game_profession_cdn_root)
     expected = sources | {1333}
-    if 6 in scenes or 43 in scenes:
-        expected |= {6, 43}
-        assert scenes[6].phoenix_readiness
-        assert scenes[6].party_instance_size == 3
-        assert scenes[43].exit_to == 6
+    if SOURCE in scenes:
+        expected.add(SOURCE)
+    if DESTINATION in scenes or (SOURCE in scenes and scenes[SOURCE].phoenix_readiness):
+        expected.add(DESTINATION)
+        assert SOURCE in scenes and DESTINATION in scenes
+        assert scenes[SOURCE].phoenix_readiness
+        assert scenes[SOURCE].party_instance_size == 3
+        assert scenes[DESTINATION].exit_to == SOURCE
     private = {key for key, scene in scenes.items() if scene.exit_to is not None} - expected
     assert set(scenes) == expected | private
     assert options["recovery_cast_ms"] == 6000

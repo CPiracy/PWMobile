@@ -30,6 +30,8 @@ from pwm.game.global_combat import SKILL_FINISH, TARGET_HP, USE_SKILL
 from pwm.game.global_game import LEAVE_COPY_SCENE, GlobalGameServer
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_missions import (
+    MISSION_ABANDON,
+    MISSION_ABANDON_RESULT,
     MISSION_PARAM,
     MISSION_SPECIAL_OPERATE,
     MISSION_STATE,
@@ -243,8 +245,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
 
     def turn_in(client, mission_id, key):
         """Require one success and one refusal for the same mission."""
+        follow_up = missions[mission_id].auto_accept_next
         for success in (1, 0):
             client.send(12895, integer(1, mission_id))
+            if success and follow_up is not None:
+                accepted = wait_for(client, 10482)
+                assert accepted[2] == 1, (key, follow_up)
+                case.assert_mission_entry(accepted[1], follow_up, 1)
+                if missions[follow_up].complete_on_accept:
+                    for stage in (1, 2):
+                        assert wait_for(client, MISSION_STATE) == {1: follow_up, 2: 0, 3: stage}, key
             assert wait_for(client, 12550) == {1: mission_id, 2: success}, key
 
     def coordinates(packet):
@@ -369,7 +379,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         return saved
 
     def accept_continuation(pair):
-        """Reach an ordinary giver or accept an explicit client invitation before restart."""
+        """Reach an ordinary giver or check a saved automatic or client acceptance."""
         state, mission = pair
         scene = game.scenes[mission.scene_class]
         account, role, *_ = state
@@ -379,23 +389,34 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             if mission.npc is not None:
                 saved = walk_area(client, state, scene, saved, mission.npc.area)
             before, balance = game.role(account, role), holdings(role, mission)
-            client.send(11257, integer(1, mission.mission_id))
-            accepted = wait_for(client, 10482)
-            assert accepted[2] == 1, (state, mission.mission_id)
-            immediate_copy = mission.copy_scene and mission.copy_scene.enter_on_accept
-            case.assert_mission_entry(
-                accepted[1], mission.mission_id, 3 if mission.copy_scene and not immediate_copy else 1
-            )
-            if mission.complete_on_accept:
-                for stage in (1, 2):
-                    assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: stage}, state
-            elif mission.countdown_seconds:
-                client.send(12895, integer(1, mission.mission_id))
-                assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
-            elif immediate_copy:
-                destination = game.scenes[mission.copy_scene.scene_class]
-                saved = copy_assignment(client, state, destination, destination.spawn)
-                assigned = destination.class_id
+            if missions[state[4]].auto_accept_next == mission.mission_id:
+                check_saved_mission(client, mission.mission_id, mission_store.COMPLETED)
+                client.send(11257, integer(1, mission.mission_id))
+                assert wait_for(client, 10482) == {2: 0}, state
+                client.send(MISSION_ABANDON, integer(1, mission.mission_id))
+                assert wait_for(client, MISSION_ABANDON_RESULT) == {1: mission.mission_id, 2: 0}, state
+                with web.transaction() as database:
+                    assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.COMPLETED, (
+                        state
+                    )
+            else:
+                client.send(11257, integer(1, mission.mission_id))
+                accepted = wait_for(client, 10482)
+                assert accepted[2] == 1, (state, mission.mission_id)
+                immediate_copy = mission.copy_scene and mission.copy_scene.enter_on_accept
+                case.assert_mission_entry(
+                    accepted[1], mission.mission_id, 3 if mission.copy_scene and not immediate_copy else 1
+                )
+                if mission.complete_on_accept:
+                    for stage in (1, 2):
+                        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: stage}, state
+                elif mission.countdown_seconds:
+                    client.send(12895, integer(1, mission.mission_id))
+                    assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+                elif immediate_copy:
+                    destination = game.scenes[mission.copy_scene.scene_class]
+                    saved = copy_assignment(client, state, destination, destination.spawn)
+                    assigned = destination.class_id
             assert game.role(account, role)["experience"] == before["experience"], state
             assert holdings(role, mission) == balance, state
         return account, role, assigned, saved, state[4], state[5]

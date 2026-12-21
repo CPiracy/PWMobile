@@ -502,6 +502,26 @@ real grounded interaction and NPC hand-in before linking any server quest
 through this milestone. Its client-side display animation is independent of
 the server interaction.
 
+An automatic delivery without an acceptance NPC uses `automatic_from` to
+select the known incoming quest links explicitly. For example, the following
+illustrative rule selects one mounted alternative and creates its reward-ready
+objective at the predecessor's separate successful hand-in:
+
+```json
+{"limit_id": 34, "logic_id": 12,
+ "automatic_from": [{"mission_id": 56, "column": "NextMisID1"}],
+ "action": {"complete_on_accept": true}}
+```
+
+Each selected predecessor must be loaded and that exact generic link must
+point to the target in the source. It must have no other automatic target.
+The target must have `AutoAccept` enabled and `AutoAcceptTrigerType` set to
+1 in the catalog, with no acceptance NPC and a normal delivery NPC. This explicit selection leaves the catalog's
+other unconfigured paths open for future implementation. The automatic
+objective and its predecessor reward commit together; its own reward still
+requires separate delivery. A locally authored automatic delivery cannot be
+abandoned until the native route for repeat acceptance has been established.
+
 For an experimental client-only NPC copy, use `client_copy = true` in the
 JSON rule. This opt-in requires the mounted client-only flag, an explicit
 profession branch, a normal copy objective, separate NPC acceptance and

@@ -1280,3 +1280,71 @@ def test_client_copy_requires_an_explicit_server_backing_rule(world, tmp_path, p
     assert mission.npc.data_id == 39 and mission.turn_in_npc.data_id == 39
     assert mission.copy_scene.defeat_targets == (9000,)
     assert mission.copy_scene.allowed_professions == (0,)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "missing_selection",
+        "wrong_column",
+        "wrong_source",
+        "unknown_route",
+        "duplicate",
+        "manual_row",
+        "wrong_trigger",
+        "acceptance_npc",
+    ],
+)
+def test_automatic_delivery_selects_an_explicit_mounted_predecessor(world, tmp_path, problem):
+    """An automatic reward-ready delivery may use only an explicitly selected source link."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        header.extend(("NextMisID1", "AutoAcceptTrigerType"))
+        for row in data:
+            row.extend(("-1", "2" if row[0] == "656" and problem == "wrong_trigger" else "1"))
+            if row[0] in ("655", "657"):
+                row[header.index("NextMisID1")] = "656"
+                row[header.index("NextAlphaMisID0")] = "-1"
+            elif row[0] == "656":
+                row[header.index("IsClientMis")] = "1"
+                row[header.index("LogicType")] = "3"
+                row[header.index("AutoAccept")] = "0" if problem == "manual_row" else "1"
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "656")
+        giver = next(row for row in data if row[0] == "655")
+        for name in ("TarNpcSceneID0", "TarNpcDataID0", "TarPosX0", "TarPosY0", "TarPosZ0"):
+            row[header.index(name)] = giver[header.index(name)]
+        if problem != "acceptance_npc":
+            for name in ("AceptNpcSceneID", "AceptNpcDataID", "AceptPosX", "AceptPosY", "AceptPosZ"):
+                row[header.index(name)] = "-1"
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+    edge = {"mission_id": 655, "column": "NextMisID1"}
+    target = {"limit_id": 102, "logic_id": 502, "action": {"complete_on_accept": True}, "automatic_from": [edge]}
+    if problem == "missing_selection":
+        del target["automatic_from"]
+    elif problem == "wrong_column":
+        edge["column"] = "NextMisID0"
+    elif problem == "wrong_source":
+        edge["mission_id"] = 831
+    elif problem == "unknown_route":
+        target["automatic_from"].append({"mission_id": 657, "column": "NextMisID1"})
+    elif problem == "duplicate":
+        target["automatic_from"].append(dict(edge))
+    world.game_mission_rules.write_text(json.dumps([target, rules[0]]))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    missions = parse_missions(game_options(world)[1]["quest"])
+    assert missions[655].auto_accept_next == 656
+    assert missions[656].prerequisites == (655,)
+    assert missions[656].npc is None and missions[656].complete_on_accept
+    assert not missions[656].can_abandon
+    assert missions[656].turn_in_npc.data_id == 39
+    assert 657 not in missions and missions[831].auto_accept_next is None

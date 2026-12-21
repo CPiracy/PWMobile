@@ -500,5 +500,45 @@
         ]
       }
     }
+  },
+  {
+    "limit_id": 916,
+    "logic_id": 9160,
+    "action": {
+      "complete_on_accept": true
+    }
+  },
+  {
+    "limit_id": 257,
+    "logic_id": 56668,
+    "automatic_from": [
+      {
+        "mission_id": 916,
+        "column": "NextMisID1"
+      }
+    ],
+    "action": {
+      "complete_on_accept": true
+    }
+  },
+  {
+    "limit_id": 899,
+    "logic_id": 8990,
+    "action": {
+      "complete_on_accept": true
+    }
+  },
+  {
+    "limit_id": 285,
+    "logic_id": 56667,
+    "automatic_from": [
+      {
+        "mission_id": 899,
+        "column": "NextMisID1"
+      }
+    ],
+    "action": {
+      "complete_on_accept": true
+    }
   }
 ]

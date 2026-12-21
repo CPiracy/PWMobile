@@ -1,6 +1,6 @@
 # Four-city authored continuations test
 
-This profile extends the four-city laboratory profile by eighteen quests. Use
+This profile extends the four-city laboratory profile by twenty-two quests. Use
 it with the same mounted maps, starting stats, inventory and other profiles
 as the guide delivery tests. It replaces `guide-deliveries-test.toml`.
 
@@ -109,6 +109,22 @@ therefore reports missing quests.
   the explicit interaction and location before completion. Quest 5606 uses
   an authored timed Copy600 pickup and delivery sequence (1200 seconds),
   and the mounted 141 XP/183 silver bonus. Original completion remains open.
+- The Horse Merchant 916 route and the automatic Guard's Worries 257
+  follow the [reviewed transition](../../../research/quest-runtime.md#переход-от-horse-merchant-916-к-guards-worries-257):
+  916 awards 28 XP, 40 silver and bound Amber 20136; 257 enters the ready
+  stage automatically and awards 42 XP/60 silver only on delivery. The profile
+  selects the mounted `NextMisID1` link from 916. The shared merchant route
+  supports all four Human professions; applying the recorded Blademaster
+  behavior to the other three is an extrapolation. The mounted Winged quests
+  899 and 285 use their actual counterpart NPCs and selected `NextMisID1`
+  link. Their matching XP, silver and Amber bonus values are checked against
+  the Global 1.799 source tables (bundle SHA-256 prefix `4d12c20d6b4e7566`).
+  Their progression stages use the Human behavior as an authored
+  extrapolation; original client acceptance remains open. Only 916 and 899 are
+  selected automatic predecessors; the mounted alternative routes from
+  917–921 and 901–905 remain open. The locally selected automatic deliveries
+  prevent abandonment to retain the role's reachable progression until their
+  native repeat acceptance behavior is established.
 - The copy layouts for 184, 394, 600, 605 and 606 use explicit unique-floor
   fallbacks because their mounted entry height is outside the navigation
   tolerance. The 184 entry is particularly inconsistent (mounted Y=139,

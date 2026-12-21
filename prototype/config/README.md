@@ -441,7 +441,10 @@ separate reward commit, refusal for other reached professions, copy arrival,
 early exit and re-entry, the closed second wave, ground travel and the
 victory return position before hand-in. Other selected stages verify a
 scripted event sequence, countdown, client-accepted interaction and a timed
-pickup and delivery route in a private copy.
+pickup and delivery route in a private copy. The automatic delivery stages
+check the predecessor's acceptance and completion notifications, the saved
+reward-ready entry after restart, refusal of abandonment and another restart
+before separate delivery.
 The report lists the quest IDs completed at each stage and the number of
 roles that completed that stage.
 

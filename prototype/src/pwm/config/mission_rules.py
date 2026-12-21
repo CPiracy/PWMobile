@@ -63,6 +63,13 @@ class ProfessionBranch(Model):
     profession: Count
 
 
+class AutomaticLink(Model):
+    """Select one observed automatic delivery edge in the mounted quest graph."""
+
+    mission_id: Id
+    column: Name
+
+
 class Rule(Model):
     """A predecessor-only admission condition and one explicitly authored objective."""
 
@@ -71,6 +78,7 @@ class Rule(Model):
     action: LootAction | ReachAction | Copy | Immediate | Wait
     client_accept: ClientAccept | None = None
     client_copy: bool = False
+    automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     mounted_target_scene: int | None = None
     return_point: Literal["giver", "delivery"] | None = None
     branch: ProfessionBranch | None = None
@@ -79,7 +87,7 @@ class Rule(Model):
 
 
 def load_continuations(root, path, rewards, quests, scenes):
-    """Resolve authored ground objectives and register their required contacts.
+    """Resolve authored objectives and register their required contacts.
 
     Args:
         root: Mounted catalog root.
@@ -109,6 +117,12 @@ def load_continuations(root, path, rewards, quests, scenes):
     ):
         raise ValueError("Missing or ambiguous authored mission rule")
     incoming = authored_predecessors(catalog, selected)
+    automatic_ids = {key for key, rule in selected.items() if rule.automatic_from is not None}
+    if automatic_ids:
+        triggers = localized_rows(root, "MisBase", automatic_ids, ("AutoAcceptTrigerType",))
+        for key, trigger in triggers.items():
+            if trigger["AutoAcceptTrigerType"] != "1":
+                raise ValueError(f"Unsupported automatic trigger for mission {key}")
     placements = read_mission_contacts(root, selected.keys())
     contacts = {
         int(row[prefix + "NpcDataID"])
@@ -145,11 +159,24 @@ def load_continuations(root, path, rewards, quests, scenes):
             Wait: ((2, 12),),
         }[type(rule.action)]
         invitation_mode = rule.client_accept is not None
+        automatic = rule.automatic_from is not None
+        giverless = invitation_mode or automatic
+        client = catalog[key][0]
         if invitation_mode:
             supported_types = ((2, 14),) if isinstance(rule.action, ReachAction) else ()
         if (
-            catalog[key][0] != (invitation_mode or rule.client_copy)
+            (client and not (invitation_mode or rule.client_copy or automatic))
+            or (not client and (invitation_mode or rule.client_copy))
             or (rule.client_copy and (invitation_mode or not isinstance(rule.action, Copy) or rule.branch is None))
+            or (
+                automatic
+                and (
+                    invitation_mode
+                    or rule.client_copy
+                    or rule.branch is not None
+                    or not isinstance(rule.action, Immediate)
+                )
+            )
             or catalog[key][2] not in supported_types
             or (
                 not isinstance(rule.action, Copy)
@@ -159,19 +186,19 @@ def load_continuations(root, path, rewards, quests, scenes):
             or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
-            or int(row["AutoAccept"])
+            or int(row["AutoAccept"]) != int(automatic)
             or int(row["AutoComit"])
             or row["IsCanAbandon"] not in ("0", "1")
         ):
             raise ValueError(f"Unsupported authored action for mission {key}")
         parents = sorted(incoming[key])
-        city = int(placement["ComitNpcSceneID"] if invitation_mode else placement["AceptNpcSceneID"])
+        city = int(placement["ComitNpcSceneID"] if giverless else placement["AceptNpcSceneID"])
         professions = set().union(*(reachable[parent] for parent in parents))
         if any(resolved[parent]["scene_class"] != city for parent in parents):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
             raise ValueError(f"Unsupported flying objective for mission {key}")
-        giver = None if invitation_mode else contact(key, placement, city, "Acept", scenes, actors)
+        giver = None if giverless else contact(key, placement, city, "Acept", scenes, actors)
         delivery = contact(key, placement, city, "Comit", scenes, actors, allow_area=True)
         mission = dict(
             mission_id=key,
@@ -179,9 +206,11 @@ def load_continuations(root, path, rewards, quests, scenes):
             prerequisite_any_of=parents,
             npc=giver,
             turn_in_npc=delivery,
-            can_abandon=row["IsCanAbandon"] == "1",
+            can_abandon=row["IsCanAbandon"] == "1" and not automatic,
             **fixed_reward(rewards, row, key),
         )
+        if giverless and any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID")):
+            raise ValueError(f"Giverless mission {key} has a mounted acceptance contact")
         if invitation_mode:
             invitation = rule.client_accept
             admitted = set(invitation.allowed_professions)
@@ -189,7 +218,6 @@ def load_continuations(root, path, rewards, quests, scenes):
                 invitation.logic_id != rule.logic_id
                 or not admitted <= professions
                 or not rule.action.reach.requires_interaction
-                or any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID"))
                 or "data_id" not in delivery
             ):
                 raise ValueError(f"Incompatible client milestone for mission {key}")
@@ -240,6 +268,11 @@ def load_continuations(root, path, rewards, quests, scenes):
                     raise ValueError(f"Area delivery requires a local interaction for mission {key}")
                 mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
                 mission["turn_in_on_interaction"] = True
+        if automatic:
+            for parent in parents:
+                if "auto_accept_next" in resolved[parent]:
+                    raise ValueError(f"Multiple automatic follow-ups for mission {parent}")
+                resolved[parent]["auto_accept_next"] = key
         resolved[key] = mission
         reachable[key] = professions
         additions.append(mission)
@@ -335,7 +368,7 @@ def spawn_defeat_targets(key, scene, placement, npc_id, attrs, loot):
 
 
 def authored_predecessors(catalog, selected):
-    """Bind an explicit gated copy to a conditional profession branch.
+    """Bind authored rules to unconditional, gated and selected automatic links.
 
     Args:
         catalog: Validated source mission links.
@@ -345,7 +378,7 @@ def authored_predecessors(catalog, selected):
         Predecessor IDs in source order for each selected rule.
 
     Raises:
-        ValueError: A branch or its copy admission is absent or incompatible.
+        ValueError: A branch, automatic link or admission restriction is incompatible.
     """
     branches = {key: rule.branch for key, rule in selected.items() if rule.branch is not None}
     for key, branch in branches.items():
@@ -356,13 +389,30 @@ def authored_predecessors(catalog, selected):
             or branch.column.startswith("NextMisID")
         ):
             raise ValueError(f"Profession branch requires matching copy admission for mission {key}")
-    server_backed = {key for key, rule in selected.items() if rule.client_accept is not None or rule.client_copy}
+    automatic = {key: rule.automatic_from for key, rule in selected.items() if rule.automatic_from is not None}
+    server_backed = {
+        key for key, rule in selected.items() if rule.client_accept is not None or rule.client_copy or key in automatic
+    }
     incoming = {key: [] for key in selected}
     incoming.update(
         unconditional_predecessors(
-            catalog, (key for key in selected if key not in branches), "mission rule", server_backed=server_backed
+            catalog,
+            (key for key in selected if key not in branches and key not in automatic),
+            "mission rule",
+            server_backed=server_backed,
         )
     )
+    for key, edges in automatic.items():
+        parents = {edge.mission_id for edge in edges}
+        if len(parents) != len(edges) or any(
+            edge.mission_id not in catalog
+            or (catalog[edge.mission_id][0] and edge.mission_id not in server_backed)
+            or not edge.column.startswith("NextMisID")
+            or catalog[edge.mission_id][1].get(edge.column) != key
+            for edge in edges
+        ):
+            raise ValueError(f"Incompatible automatic predecessor for mission {key}")
+        incoming[key] = sorted(parents)
     for previous, (client, links, _) in catalog.items():
         for column, key in links.items():
             if key not in branches:

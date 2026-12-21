@@ -36,5 +36,33 @@
   "5606": {
     "experience": 141,
     "silver": 183
+  },
+  "916": {
+    "experience": 28,
+    "silver": 40,
+    "items": [
+      {
+        "item_id": 20136,
+        "quantity": 1
+      }
+    ]
+  },
+  "257": {
+    "experience": 42,
+    "silver": 60
+  },
+  "899": {
+    "experience": 28,
+    "silver": 40,
+    "items": [
+      {
+        "item_id": 20136,
+        "quantity": 1
+      }
+    ]
+  },
+  "285": {
+    "experience": 42,
+    "silver": 60
   }
 }

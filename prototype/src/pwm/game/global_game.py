@@ -501,7 +501,6 @@ from pwm.game.global_shop import (
     BUYBACK_PACK,
     CURRENCY_BALANCE_LIMITS,
     GED_COIN,
-    GOLD_COIN,
     HONOR_COIN,
     MAX_BALANCE,
     SHOP_BUY,
@@ -6796,7 +6795,7 @@ class GameHandler(BaseRequestHandler):
         balances = None
         if profile is None:
             reason = "profile_disabled"
-        elif target != SILVER_COIN:
+        elif target not in profile.targets:
             reason = "unsupported_target"
         else:
             try:
@@ -6805,7 +6804,9 @@ class GameHandler(BaseRequestHandler):
                     if role is None:
                         reason = "role_unavailable"
                     else:
-                        balances = profile.settle(database, self.role_id, self.server.wallet_defaults, source, amount)
+                        balances = profile.settle(
+                            database, self.role_id, self.server.wallet_defaults, source, amount, target=target
+                        )
                         if balances is None:
                             reason = "transaction_rejected"
             except storage_errors.Error as error:
@@ -13268,7 +13269,7 @@ class GlobalGameServer(ThreadingTCPServer):
             system_market: Independent system market item categories.
             mall: Mall offers and supported currencies.
             exchange: Daily Hero's Order and optional stone offers.
-            currency_exchange: Authored Gold Coin to Silver Coin rate and fee.
+            currency_exchange: Authored virtual currency exchange terms.
             token_shop: Token shop offers.
             craft: Crafting recipes.
             activeness: Daily objectives and rewards.
@@ -13668,12 +13669,9 @@ class GlobalGameServer(ThreadingTCPServer):
             exchange=self.exchange,
         )
         if self.currency_exchange is not None:
-            self.wallet_defaults.setdefault(GOLD_COIN, 0)
-            self.wallet_defaults.setdefault(SILVER_COIN, 0)
-            if self.currency_exchange.allow_silver_ingots:
-                self.wallet_defaults.setdefault(SILVER_INGOTS, 0)
-            if self.currency_exchange.allow_gold_ingots:
-                self.wallet_defaults.setdefault(YUANBAO, 0)
+            for source, target in self.currency_exchange.rates:
+                self.wallet_defaults.setdefault(source, 0)
+                self.wallet_defaults.setdefault(target, 0)
         if (
             self.mail is not None
             or self.new_server_gift

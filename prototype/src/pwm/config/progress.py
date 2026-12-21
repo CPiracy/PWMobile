@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, Field, model_validator
 
 from pwm.config.base import Model, Name
 from pwm.config.profile_fields import Amount, Balance, Count, Distance, Id, IdKey, IndexKey, ItemAmount, NullMarker
@@ -112,6 +112,24 @@ class CurrencyExchange(Model):
     fee: Balance
     allow_silver_ingots: bool | None = None
     allow_gold_ingots: bool | None = None
+    gold_coins_per_gold_ingot: Amount | None = None
+    silver_ingots_per_gold_ingot: Amount | None = None
+
+    @model_validator(mode="after")
+    def validate_ingot_targets(self):
+        """Require permission to spend Gold Ingots for any new target rate.
+
+        Returns:
+            The validated currency exchange profile.
+
+        Raises:
+            ValueError: A target rate was configured without Gold Ingot spending.
+        """
+        if self.allow_gold_ingots is not True and (
+            self.gold_coins_per_gold_ingot is not None or self.silver_ingots_per_gold_ingot is not None
+        ):
+            raise ValueError("Gold Ingot target rates require allow_gold_ingots=true")
+        return self
 
 
 class TournamentLottery(Model):

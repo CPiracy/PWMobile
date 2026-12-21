@@ -429,7 +429,7 @@ def test_coin_exchange_diagnostics(monkeypatch, case, reason):
     handler = object.__new__(GameHandler)
     handler.server = SimpleNamespace(
         request_diagnostics=RequestDiagnostics(),
-        currency_exchange=None if case == "disabled" else SimpleNamespace(settle=settle),
+        currency_exchange=None if case == "disabled" else SimpleNamespace(settle=settle, targets={SILVER_COIN}),
         world=SimpleNamespace(transaction=transaction),
         wallet_defaults={},
     )

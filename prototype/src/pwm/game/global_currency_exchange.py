@@ -1,4 +1,4 @@
-"""Settle configured local exchanges for Silver Coin."""
+"""Settle configured local exchanges between virtual currencies."""
 
 from dataclasses import dataclass
 
@@ -27,9 +27,38 @@ class CoinExchange:
     allow_silver_ingots: bool = False
     allow_gold_ingots: bool = False
     silver_per_ingot: int = GOLD_INGOT_RATE
+    gold_coins_per_gold_ingot: int | None = None
+    silver_ingots_per_gold_ingot: int | None = None
 
-    def settle(self, database, role_id, defaults, source, amount):
-        """Convert a supported source to Silver Coin within a write transaction.
+    @property
+    def rates(self):
+        """Return supported currency pairs mapped to their multiplier and flat fee.
+
+        Returns:
+            Conversion terms keyed by source and target currencies.
+        """
+        rates = {(GOLD_COIN, SILVER_COIN): (self.rate, self.fee)}
+        if self.allow_silver_ingots:
+            rates[SILVER_INGOTS, SILVER_COIN] = (SILVER_INGOT_RATE, 0)
+        if self.allow_gold_ingots:
+            rates[YUANBAO, SILVER_COIN] = (self.silver_per_ingot, 0)
+            if self.gold_coins_per_gold_ingot is not None:
+                rates[YUANBAO, GOLD_COIN] = (self.gold_coins_per_gold_ingot, 0)
+            if self.silver_ingots_per_gold_ingot is not None:
+                rates[YUANBAO, SILVER_INGOTS] = (self.silver_ingots_per_gold_ingot, 0)
+        return rates
+
+    @property
+    def targets(self):
+        """Return currencies available as exchange targets.
+
+        Returns:
+            Target currencies with at least one configured source.
+        """
+        return {target for _, target in self.rates}
+
+    def settle(self, database, role_id, defaults, source, amount, *, target=SILVER_COIN):
+        """Convert a supported currency pair within a write transaction.
 
         Args:
             database: SQLite connection in the write transaction.
@@ -37,30 +66,25 @@ class CoinExchange:
             defaults: Starting balances for missing wallet rows.
             source: Wallet currency to spend.
             amount: Number of units to spend.
+            target: Wallet currency to receive.
 
         Returns:
-            Both saved balances, or None if the source is disabled or a balance is invalid.
+            Both saved balances, or None if the pair is disabled or a balance is invalid.
 
         Raises:
             pwm.db.errors.Error: A wallet row could not be saved.
         """
-        if not 1 <= amount <= MAX_BALANCE:
+        terms = self.rates.get((source, target))
+        if terms is None or not 1 <= amount <= MAX_BALANCE:
             return None
-        if source == GOLD_COIN:
-            credit = amount * self.rate - self.fee
-        elif source == SILVER_INGOTS and self.allow_silver_ingots:
-            credit = amount * SILVER_INGOT_RATE
-        elif source == YUANBAO and self.allow_gold_ingots:
-            credit = amount * self.silver_per_ingot
-        else:
-            return None
-        remaining = wallet_balance(database, role_id, source, defaults[source]) - amount
-        silver = wallet_balance(database, role_id, SILVER_COIN, defaults[SILVER_COIN]) + credit
-        if remaining < 0 or silver > MAX_BALANCE:
+        rate, fee = terms
+        remaining = wallet_balance(database, role_id, source, defaults.get(source, 0)) - amount
+        credit = wallet_balance(database, role_id, target, defaults.get(target, 0)) + amount * rate - fee
+        if remaining < 0 or credit > MAX_BALANCE:
             return None
         save_wallet_balance(database, role_id, source, remaining)
-        save_wallet_balance(database, role_id, SILVER_COIN, silver)
-        return {source: remaining, SILVER_COIN: silver}
+        save_wallet_balance(database, role_id, target, credit)
+        return {source: remaining, target: credit}
 
 
 def ingot_rate(value):
@@ -86,7 +110,7 @@ def parse_profile(config, *, silver_per_ingot=None):
     """Validate the authored conversion rate and flat silver fee.
 
     Args:
-        config: JSON object with rate, fee and optional ingot flags,
+        config: JSON object with rate, fee and optional ingot flags and target rates,
             or None to disable settlement.
         silver_per_ingot: Optional shared Gold Ingot rate.
 
@@ -98,7 +122,9 @@ def parse_profile(config, *, silver_per_ingot=None):
     """
     if config is None:
         return None
-    if not isinstance(config, dict) or config.keys() - {"allow_silver_ingots", "allow_gold_ingots"} != {"rate", "fee"}:
+    target_rates = {"gold_coins_per_gold_ingot", "silver_ingots_per_gold_ingot"}
+    optional = target_rates | {"allow_silver_ingots", "allow_gold_ingots"}
+    if not isinstance(config, dict) or config.keys() - optional != {"rate", "fee"}:
         raise ValueError("Currency exchange requires a rate and fee")
     rate, fee = config["rate"], config["fee"]
     if type(rate) is not int or type(fee) is not int or not 0 <= fee < rate <= MAX_BALANCE:
@@ -109,7 +135,14 @@ def parse_profile(config, *, silver_per_ingot=None):
     allow_gold_ingots = config.get("allow_gold_ingots", False)
     if type(allow_gold_ingots) is not bool:
         raise ValueError("Currency exchange allow_gold_ingots must be a boolean")
-    return CoinExchange(rate, fee, allow_silver_ingots, allow_gold_ingots, ingot_rate(silver_per_ingot))
+    authored_rates = {name: config[name] for name in target_rates & config.keys()}
+    if authored_rates and not allow_gold_ingots:
+        raise ValueError("Gold Ingot target rates require allow_gold_ingots=true")
+    if any(type(value) is not int or not 0 < value <= MAX_BALANCE for value in authored_rates.values()):
+        raise ValueError("Gold Ingot target rates must be positive wallet amounts")
+    return CoinExchange(
+        rate, fee, allow_silver_ingots, allow_gold_ingots, ingot_rate(silver_per_ingot), **authored_rates
+    )
 
 
 def request_fields(payload, *, decoded=None):

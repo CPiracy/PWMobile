@@ -510,6 +510,36 @@ to distinguish references in `StaticSystemshop`, `YuanBaoShop`,
 offers. The report lists candidates, without activating sales. Keep
 the separate real-money catalogue disabled for acceptance.
 
+### Configure virtual currency exchanges
+
+The acceptance [example](examples/acceptance.toml) uses rates from the
+three currency previews. Only the local wallet is involved. Keep
+`scenario.recharge_catalog` off and omit `test_recharges`.
+
+```toml
+[scenario.profiles.currency_exchange]
+rate = 10
+fee = 0
+allow_silver_ingots = true
+allow_gold_ingots = true
+gold_coins_per_gold_ingot = 600
+silver_ingots_per_gold_ingot = 10
+```
+
+| Spend | Receive | Profile rule per source unit |
+| --- | --- | --- |
+| Gold Coin | Silver Coin | `rate`, less one flat `fee` per transaction |
+| Silver Ingot | Silver Coin | 600 when `allow_silver_ingots` is enabled |
+| Gold Ingot | Silver Coin | `economy.silver_per_ingot` (default 6000) |
+| Gold Ingot | Gold Coin | `gold_coins_per_gold_ingot` |
+| Gold Ingot | Silver Ingot | `silver_ingots_per_gold_ingot` |
+
+All three Gold Ingot sources require `allow_gold_ingots`. Omit either
+target rate to leave that direction disabled. Bound Gold Ingots cannot
+fund an exchange. An insufficient balance, overflow or storage failure
+preserves both balances. The client must still expose the requested
+target. Server rates alone do not enable a button or change its preview.
+
 ### Configure system market pages
 
 Set `scenario.profiles.system_market` or pass a JSON profile with

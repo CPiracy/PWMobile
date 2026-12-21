@@ -1371,6 +1371,11 @@ TCP-тест Grass Dew начинает с двух стопок Vegetable Bud. 
 Оба вида слитков можно включить одновременно. Комиссия `fee` применяется
 только к Gold Coin. Привязанные слитки из тестового пополнения учитываются отдельно.
 
+Для локального обмена непривязанных Gold Ingot на Gold Coin и Silver Ingot
+задайте [два дополнительных курса](../prototype/config/scenario.md#configure-virtual-currency-exchanges).
+Их можно подключать независимо. Оба требуют `allow_gold_ingots = true`.
+Платёжная витрина при этом остаётся отключённой.
+
 [Проверка пяти остатков](../prototype/tests/game/test_global_gold_ingot_exchange.py) начинает с запаса
 6619 до предела серебра. Три Gold Coin при курсе 7 и комиссии 2 дают 19,
 один Silver Ingot даёт 600. Два Gold Ingot превышают лимит, один заполняет

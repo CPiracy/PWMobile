@@ -13,7 +13,6 @@ fate_presets = true
 fate_min_level = 239
 
 [scenario.profiles]
-currency_exchange = { rate = 10, fee = 0 }
 eidolon_missions = "companions.json"
 quest = "quests.json"
 auction = "auction.json"
@@ -23,6 +22,14 @@ mail = []
 market = "market.json"
 bag = "bag.json"
 starting_stats = "stats.json"
+
+[scenario.profiles.currency_exchange]
+rate = 10
+fee = 0
+allow_silver_ingots = true
+allow_gold_ingots = true
+gold_coins_per_gold_ingot = 600
+silver_ingots_per_gold_ingot = 10
 
 [scenario.inputs]
 bag_data = "cdn/UpdateResPackage/ResData/EN/Table"

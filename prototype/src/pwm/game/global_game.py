@@ -2142,7 +2142,8 @@ class Scene:
         """Project a blocked diagonal step onto a single walkable axis.
 
         Keep the requested component without rescaling it. Only a unique
-        supporting floor may determine the new height.
+        supporting floor may determine the new height. Compare the grade on the
+        original centimetre heights to preserve the exact boundary.
 
         Args:
             start: Last confirmed position on this scene.
@@ -2167,7 +2168,8 @@ class Scene:
             return None
         origin = self.ground.base_surface(x, z)
         floor = self.ground.base_surface(px, pz)
-        if abs(floor - origin) > self.max_slide_grade * math.hypot(px - x, pz - z):
+        rise = abs(round(floor * 100) - round(origin * 100)) / 100
+        if rise > self.max_slide_grade * math.hypot(px - x, pz - z):
             return None
         if abs(y - origin) > self.ground.step or abs(y - floor) > self.ground.step:
             return None

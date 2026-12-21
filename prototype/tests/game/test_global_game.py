@@ -2663,6 +2663,39 @@ class GlobalGameTest(LoopbackCase):
             self.assertIsNone(scene.wall_slide(start, (0.875, 1.0, 0.875)))
             self.assertIsNone(scene.wall_slide(start, (0.625, 2.0, 0.625)))
 
+    def test_wall_slide_accepts_an_exact_grade_in_centimetres(self):
+        """Accept the grade boundary in both directions and reject a steeper projection."""
+        from pwm.game.navigation import PoleGrid, wire_height
+
+        header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 4.0, 2, 2)
+        wall = struct.pack("<IBBHH", 0, 1, 0, 310, 260)
+        cases = (
+            (1, 0.375, 0.625, 55, 30, True),
+            (1, 0.375, 0.625, 30, 55, True),
+            (1, 0.375, 0.625, 55, 29, False),
+            (1, 0.375, 0.625, 30, 56, False),
+            (0.5, 0.35, 0.75, 55, 35, True),
+            (0.5, 0.35, 0.75, 35, 55, True),
+            (0.5, 0.35, 0.75, 55, 34, False),
+            (0.5, 0.35, 0.75, 35, 56, False),
+        )
+        for grade, begin, finish, origin, target, accepted in cases:
+            near = struct.pack("<IBBHH", 0, 1, 0, origin, 0)
+            next_cell = struct.pack("<IBBHH", 0, 1, 0, target, 0)
+            for axis, cells in ((0, near + wall + next_cell + wall), (2, near + next_cell + wall + wall)):
+                with self.subTest(grade=grade, axis=axis, origin=origin, target=target):
+                    grid = PoleGrid(header + cells)
+                    start = (wire_height(begin), wire_height(origin / 100), wire_height(begin))
+                    end = [0.625, start[1], 0.625]
+                    end[axis] = finish
+                    end = tuple(end)
+                    scene = Scene(11, start, ground=grid, require_ground_contact=True, max_slide_grade=grade)
+                    self.assertFalse(scene.accepts_move(start, end))
+                    expected = list(start)
+                    expected[axis] = finish
+                    expected[1] = wire_height(target / 100)
+                    self.assertEqual(scene.wall_slide(start, end), tuple(expected) if accepted else None)
+
     def test_ground_corrections_at_grid_edges(self):
         """Keep both axes inside the same cell even at an outer corner."""
         from pwm.game.navigation import PoleGrid

@@ -582,6 +582,60 @@ def setup_guide_deliveries(world, tmp_path):
     return rewards
 
 
+def test_mounted_missions_accept_permanent_system_titles(world, tmp_path):
+    """Reuse the existing mission title award for both starters and guide deliveries."""
+    from pwm.game.global_missions import parse_missions
+
+    rewards = setup_guide_deliveries(world, tmp_path)
+    values = json.loads(rewards.read_text())
+    values["93"]["title_id"] = 114
+    values["94"]["title_id"] = 150
+    values["999"] = {"experience": 0, "silver": 0, "title_id": 999}
+    rewards.write_text(json.dumps(values))
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        path.with_name("TitleData_JD.txt").write_text("Id\tClass\tOwnerTime\n114\t0\t-1\n150\t0\t-1\n")
+    world.game_guide_delivery_limits = [71, 72]
+    missions = parse_missions(game_options(world)[1]["quest"])
+    assert {mission_id: mission.title_id for mission_id, mission in missions.items()} == {
+        901: 114,
+        902: 114,
+        972: 114,
+        831: 150,
+        854: None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("title", "rows", "error"),
+    [
+        (None, ("114\t0\t-1",) * 2, "Invalid title award"),
+        (True, ("114\t0\t-1",) * 2, "Invalid title award"),
+        ("114", ("114\t0\t-1",) * 2, "Invalid title award"),
+        (0, ("114\t0\t-1",) * 2, "Invalid title award"),
+        (2147483648, ("114\t0\t-1",) * 2, "Invalid title award"),
+        (999, ("114\t0\t-1",) * 2, "TitleData"),
+        (114, (None, None), "TitleData"),
+        (114, ("114\t0\t60",) * 2, "permanent system title"),
+        (114, ("114\t1\t-1",) * 2, "permanent system title"),
+        (114, ("114\t0\t-1", "114\t0\t60"), "TitleData"),
+        (114, ("114\t0\t-1", "150\t0\t-1"), "TitleData"),
+        (114, ("114\t0\t-1\n114\t0\t-1", "114\t0\t-1"), "TitleData"),
+    ],
+)
+def test_mounted_missions_reject_unsupported_title_rewards(world, tmp_path, title, rows, error):
+    """Reject invalid, unverified, expiring or custom titles during normal profile loading."""
+    rewards = setup_starter_tables(world, tmp_path)
+    values = json.loads(rewards.read_text())
+    values["93"]["title_id"] = title
+    rewards.write_text(json.dumps(values))
+    for path, row in zip(sorted(tmp_path.rglob("MisBase_JD.txt")), rows, strict=True):
+        if row is not None:
+            path.with_name("TitleData_JD.txt").write_text("Id\tClass\tOwnerTime\n" + row + "\n")
+
+    with pytest.raises(ValueError, match=error):
+        game_options(world)
+
+
 def test_guide_deliveries_use_links_and_reward_references(world, tmp_path):
     """Load reviewed conditions across maps and require one of the recorded predecessors.
 
@@ -786,6 +840,8 @@ def test_deliveries_must_stand_on_the_guide_floor(world, tmp_path, strict, move_
     "problem",
     [
         None,
+        "title_reward",
+        "temporary_title_reward",
         "unknown_limit",
         "logic_reference",
         "missing_reward",
@@ -805,6 +861,11 @@ def test_authored_continuation_rules_bind_to_local_catalog(world, tmp_path, prob
     rewards = setup_guide_deliveries(world, tmp_path)
     values = json.loads(rewards.read_text())
     values.update({"201": {"experience": 12, "silver": 30}, "202": {"experience": 15, "silver": 36}})
+    if problem in ("title_reward", "temporary_title_reward"):
+        values["201"]["title_id"] = 114
+        duration = -1 if problem == "title_reward" else 60
+        for path in tmp_path.rglob("MisBase_JD.txt"):
+            path.with_name("TitleData_JD.txt").write_text(f"Id\tClass\tOwnerTime\n114\t0\t{duration}\n")
     rewards.write_text(json.dumps(values))
     for path in tmp_path.rglob("MisBase_JD.txt"):
         header, *data = [line.split("\t") for line in path.read_text().splitlines()]
@@ -902,7 +963,11 @@ def test_authored_continuation_rules_bind_to_local_catalog(world, tmp_path, prob
         require_game=True,
         scenario=resolve_scenario(ConfigFiles.load([tmp_path / "world.toml", overlay])),
     )
-    if problem:
+    if problem == "temporary_title_reward":
+        with pytest.raises(ValueError, match="permanent system title"):
+            game_options(args)
+        return
+    if problem and problem != "title_reward":
         with pytest.raises(ValueError):
             game_options(args)
         return
@@ -913,6 +978,7 @@ def test_authored_continuation_rules_bind_to_local_catalog(world, tmp_path, prob
     assert (missions[655].loot.npc_data_id, missions[655].loot.count, missions[655].loot.per_defeat) == (761, 4, 1)
     assert (missions[656].loot.npc_data_id, missions[656].loot.count, missions[656].loot.per_defeat) == (762, 6, 2)
     assert missions[655].experience == 12 and missions[656].silver == 36
+    assert missions[655].title_id == (114 if problem == "title_reward" else None)
 
     assert any(npc.server_id == 6510 and npc.data_id == 761 for npc in scene.npcs)
     assert any(npc.server_id == 6520 and npc.data_id == 762 for npc in options["extra_scenes"][0].npcs)

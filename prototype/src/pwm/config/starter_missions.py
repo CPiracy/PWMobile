@@ -12,6 +12,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.game.global_game import SceneNpc
+from pwm.game.global_inventory import positive_item_integer
 
 
 def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, continuation_rules=None):
@@ -115,6 +116,14 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, cont
             raise ValueError("Duplicate scene class for authored mission rules")
         quests.extend(load_continuations(root, continuation_rules, rewards, quests, registered))
         scenes = list(registered.values())
+    title_missions = {quest["title_id"]: quest["mission_id"] for quest in quests if "title_id" in quest}
+    if title_missions:
+        titles = localized_rows(root, "TitleData", set(title_missions), ("Class", "OwnerTime"))
+        for title_id, title in titles.items():
+            if (title["Class"], title["OwnerTime"]) != ("0", "-1"):
+                raise ValueError(
+                    f"Mission {title_missions[title_id]} title {title_id} must be a permanent system title"
+                )
     return quests, scenes
 
 
@@ -130,7 +139,7 @@ def fixed_reward(rewards, record, key):
         The authored fixed rewards to validate with the assembled chain.
 
     Raises:
-        ValueError: A referenced reward is missing or contains non-reward fields.
+        ValueError: A referenced reward is missing or invalid.
     """
     bonus = record["BonusID"]
     if not bonus.isdecimal() or int(bonus) <= 0:
@@ -141,8 +150,11 @@ def fixed_reward(rewards, record, key):
         "silver",
         "skill_soul",
         "items",
+        "title_id",
     }:
         raise ValueError(f"Missing or invalid reward for mission {key}")
+    if "title_id" in reward and not positive_item_integer(reward["title_id"]):
+        raise ValueError(f"Invalid title award for mission {key}")
     return reward
 
 

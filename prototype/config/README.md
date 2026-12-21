@@ -429,6 +429,10 @@ The independent group test uses a synthetic world with two parties.
 One wins while the other waits on two floors with one player offline.
 The default deadline is 15 seconds. Use the command below for a 55-minute
 run with real elapsed time. Each test uses a separate temporary database.
+For runs approaching or exceeding the session lifetime the five online players
+sign in again at three quarters of each session. The test verifies their
+original map and instance on each return. The sixth stays offline until expiry.
+This scenario tests room lifetime across sign-ins, not an uninterrupted connection.
 
 ```sh
 PWM_ACCEPTANCE_ROOM_SECONDS=3300 uv run --locked python -m pytest -qs tests/game/acceptance_groups.py

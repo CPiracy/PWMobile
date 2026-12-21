@@ -318,6 +318,38 @@ def test_invalid_origin_uses_same_instance_safe_only_when_leaving(admitted_party
                 assert visits.current(db, role) is None
 
 
+def test_expiry_between_selection_and_restore_uses_personal_origin(admitted_party):
+    """Check the deadline inside the restoring transaction even if selection was earlier.
+
+    Args:
+        admitted_party: Saved roles with an active visit on a persistent server.
+    """
+    server, launch, room, entries, _ = admitted_party
+    with server() as web, launch(web) as game:
+        web.clock = lambda: room.copy_deadline - 1
+        account, role = entries[0]
+        selected = game.role(account, role)
+        assert game.restore_group_visit(account, selected) == selected
+        with web.transaction() as db:
+            origin = visits.current(db, role)
+        transaction = web.transaction
+
+        def expire_on_write(*, write=False):
+            """Move the test clock to the deadline on the first write."""
+            if write:
+                web.clock = lambda: room.copy_deadline
+            return transaction(write=write)
+
+        with patch.object(web, "transaction", side_effect=expire_on_write):
+            returned = game.restore_group_visit(account, selected)
+        assert returned["scene_class"] == origin["origin"]
+        assert returned["scene_instance"] == origin["origin_instance"]
+        assert tuple(returned[axis] for axis in "xyz") == tuple(origin[axis] for axis in "xyz")
+        assert game.restore_group_visit(account, selected) is None
+        with web.transaction() as db:
+            assert visits.current(db, role) is None
+
+
 def test_shortened_deadline_stays_closed_after_profile_restored(admitted_party):
     """Keep the room closed for an offline participant after a timeout was observed."""
     server, launch, room, entries, _ = admitted_party

@@ -17356,19 +17356,28 @@ class GlobalGameServer(ThreadingTCPServer):
                             {"action": "leave", "round_id": leaving_cuju_round_id},
                         )
                     round_store.clear_cuju(database, role["id"])
+            entering_group = self.group_admission and scene.class_id in self.visit_maps
+            if entering_group:
+                current = owned_role(database, account_id, role["id"])
+                if current is None or any(current[key] != role[key] for key in ("scene_class", "scene_instance")):
+                    raise storage_errors.IntegrityError("Group visit changed before scene entry")
+                root = self.assigned_copy(database, current)
+                if (
+                    current["scene_class"] not in self.visit_maps
+                    or root is None
+                    or root.class_id != global_phoenix.DESTINATION
+                    or root.instance != scene.instance
+                    or not self.visit_active(database, root)
+                ):
+                    raise storage_errors.IntegrityError("Group admission changed before scene entry")
             if role["scene_class"] != scene.class_id:
                 battle_store.clear_entry(database, role["id"], role["scene_class"])
-                if self.group_admission and scene.class_id in self.visit_maps:
-                    root = self.assigned_copy(database, role)
-                    if (
-                        role["scene_class"] not in self.visit_maps
-                        or root is None
-                        or root.class_id != global_phoenix.DESTINATION
-                        or root.instance != scene.instance
-                        or not self.visit_active(database, root)
-                    ):
-                        raise storage_errors.IntegrityError("Group admission changed before floor transfer")
-                elif self.has_group_visits and role["scene_class"] in self.visit_maps and position is not None:
+                if (
+                    not entering_group
+                    and self.has_group_visits
+                    and role["scene_class"] in self.visit_maps
+                    and position is not None
+                ):
                     current = owned_role(database, account_id, role["id"])
                     if current is None or any(current[key] != role[key] for key in ("scene_class", "scene_instance")):
                         raise storage_errors.IntegrityError("Group visit changed before return")

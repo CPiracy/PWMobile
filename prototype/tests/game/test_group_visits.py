@@ -1093,6 +1093,36 @@ def test_shortened_deadline_stays_closed_after_profile_restored(admitted_party):
         assert returned["scene_class"] == SOURCE
 
 
+@pytest.mark.parametrize("secondary", [False, True], ids=["room", "floor"])
+def test_delayed_entry_cannot_overwrite_an_offline_return(admitted_party, secondary):
+    """Preserve the committed personal return against a delayed scene position write.
+
+    Args:
+        admitted_party: Persistent database with three admitted group members.
+        secondary: Whether the delayed write targets a secondary floor.
+    """
+    server, launch, room, entries, _ = admitted_party
+    floor = Scene(91, (12, 8, 3), instance=room.instance, exit_to=SOURCE)
+    source = replace(launch.keywords["scene"], party_floors=[floor.class_id])
+    account, role = entries[0]
+    with server() as web, launch(web, scene=source, extra_scenes=(room, floor)) as game:
+        web.clock = lambda: 1000
+        selected = game.role(account, role)
+        root = game.visit_room(selected["scene_instance"], room.copy_deadline)
+        scene = game.visit_map(root, floor.class_id) if secondary else root
+        with web.transaction() as db:
+            origin = dict(visits.current(db, role))
+        web.clock = lambda: room.copy_deadline
+        returned = game.restore_group_visit(account, selected)
+        assert tuple(returned[axis] for axis in "xyz") == tuple(origin[axis] for axis in "xyz")
+        assert returned["scene_class"] == SOURCE
+        with pytest.raises(IntegrityError):
+            game.persist_scene_entry(account, selected, scene, position=scene.spawn)
+        assert game.role(account, role) == returned
+        with web.transaction() as db:
+            assert visits.current(db, role) is None
+
+
 def test_delayed_exit_does_not_finish_a_new_admission(admitted_party):
     """Reject an older visit's delayed return after the same group enters again.
 

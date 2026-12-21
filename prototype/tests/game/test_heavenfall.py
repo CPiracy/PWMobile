@@ -293,6 +293,7 @@ class HeavenfallEntry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "solo admission"), serve(activeness=invalid):
             pass
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = clock
             self.take(client, 10003)
             role = self.create(client, "TowerCalendar")
             self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
@@ -318,6 +319,7 @@ class HeavenfallEntry(unittest.TestCase):
             self.assert_tower_window(client, attempts=9)
             points(client, 5)
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = clock
             self.select(client, role, class_id=242)
             self.assert_tower_window(client, attempts=9)
             points(client, 5)
@@ -341,6 +343,69 @@ class HeavenfallEntry(unittest.TestCase):
             points(client, 0)
             client.send(12497, challenge)
             self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)
+
+    @patch("pwm.game.global_game.time", return_value=RESET - 1)
+    def test_challenge_spans_calendar_boundary_in_one_period(self, clock):
+        """Keep an admission and its calendar credit on the day it was reserved.
+
+        Args:
+            clock: Wall clock that advances between reservation and credit.
+        """
+        serve = self.calendar_world()
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = clock
+            self.take(client, 10003)
+            role = self.create(client, "TowerReset")
+            self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as db:
+                roles.save_stats(db, role, level=27)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=10)
+            admit = global_heavenfall.admit
+
+            def cross_reset(database, role_id, now):
+                """Move the calendar forward once the attempt has been reserved."""
+                result = admit(database, role_id, now)
+                clock.return_value = RESET
+                return result
+
+            with patch.object(global_heavenfall, "admit", side_effect=cross_reset):
+                client.send(12497, integer(1, 1))
+                self.assertIn(10954, dict(self.replies(client)))
+            with closing(web.connect()) as database:
+                admissions = list(
+                    map(
+                        tuple,
+                        database.execute(
+                            "SELECT day, used FROM global_heavenfall_admissions WHERE character_id = ?", (role,)
+                        ),
+                    )
+                )
+                activity = list(
+                    map(
+                        tuple,
+                        database.execute("SELECT day, defeats FROM global_activeness WHERE character_id = ?", (role,)),
+                    )
+                )
+                self.assertEqual(admissions, [(19999, 1)])
+                self.assertEqual(activity, admissions)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = clock
+            self.select(client, role, class_id=242)
+            self.assert_tower_window(client, attempts=10)
+            client.send(ACTIVENESS_REQUEST)
+            self.assertEqual(self.take(client, ACTIVENESS_UPDATE).get(1, 0), 0)
+            client.send(10449)
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=10)
+            client.send(12497, integer(1, 1))
+            packets = dict(self.replies(client))
+            self.assertIn(10954, packets)
+            self.assertEqual(dict(scalar_fields(packets[ACTIVENESS_UPDATE]))[1], 5)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=9)
 
     def test_challenge_is_not_an_automatic_quest_destination(self):
         """Refuse competing automatic entry rules before a character connects."""
@@ -417,6 +482,7 @@ class HeavenfallEntry(unittest.TestCase):
         serve, skill, target = self.floor_encounter(health=10)
         mission = integer(1, 299)
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = _clock
             self.take(client, 10003)
             role = self.create(client, "TowerVictory")
             self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
@@ -443,6 +509,7 @@ class HeavenfallEntry(unittest.TestCase):
             self.assertNotIn(ACTIVENESS_UPDATE, packets)
             self.assertNotIn(10954, packets)
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = _clock
             self.select(client, role, class_id=242)
             self.assert_tower_window(client, attempts=9)
             client.send(10449)

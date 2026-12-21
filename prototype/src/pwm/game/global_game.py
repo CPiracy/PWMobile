@@ -12102,8 +12102,9 @@ class GameHandler(BaseRequestHandler):
                     slots = global_abyssal.admit(database, self.role_id, destination)
                     if slots is None:
                         return
+                admitted_at = self.server.world.clock()
                 if destination.heavenfall_start:
-                    if not global_heavenfall.admit(database, self.role_id, self.server.world.clock()):
+                    if not global_heavenfall.admit(database, self.role_id, admitted_at):
                         return
                     if self.server.attacks:
                         combat_store.reset_private_targets(database, self.role_id, destination)
@@ -12117,7 +12118,7 @@ class GameHandler(BaseRequestHandler):
                 ]
                 if activity := self.server.activeness:
                     activity_update = activity.award_solo_admission(
-                        database, role, activity.day(time()), destination.class_id
+                        database, role, activity.day(admitted_at), destination.class_id
                     )
         except storage_errors.Error as error:
             record("game_floor_entry_rejected", role_id=self.role_id, reason=type(error).__name__)

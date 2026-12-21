@@ -66,6 +66,7 @@ def test_reports_pixel_duplicates_and_preserves_every_original(capture_series):
         len(before[capture_series / path]) for path in ("001.png", "003.png", "004.png")
     )
     assert report["elapsed_seconds"] >= 0
+    assert report["cpu_seconds"] >= 0
     assert {path: path.read_bytes() for path in capture_series.rglob("*") if path.is_file()} == before
 
 

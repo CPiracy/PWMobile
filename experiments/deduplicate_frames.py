@@ -5,7 +5,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, process_time
 
 from PIL import Image
 
@@ -29,7 +29,9 @@ def pixel_key(path):
         with path.open("rb") as source:
             bit_depth = source.read(25)[24]
         if bit_depth == 16 or frame.n_frames != 1:
-            raise ValueError(f"Expected a single PNG frame with at most 8 bits per sample: {path}")
+            raise ValueError(
+                f"Expected a single PNG frame with at most 8 bits per sample: {path}"
+            )
         pixels = frame.convert("RGBA").tobytes()
         return frame.size, hashlib.sha256(pixels).digest()
 
@@ -44,20 +46,24 @@ def build_manifest(directory):
         directory: Root of the capture series.
 
     Returns:
-        JSON-compatible counts, estimated byte usage, elapsed processing time
+        JSON-compatible counts, estimated byte usage, elapsed and CPU time
         and a mapping from relative capture paths to their representatives.
 
     Raises:
         NotADirectoryError: The series directory does not exist or is not a directory.
     """
     start = perf_counter()
+    cpu_start = process_time()
     if not directory.is_dir():
         raise NotADirectoryError(directory)
     paths = sorted(
         path.relative_to(directory)
         for path in directory.rglob("*")
         if path.suffix.casefold() == ".png"
-        and not any(part.casefold() == "review" for part in path.relative_to(directory).parts[:-1])
+        and not any(
+            part.casefold() == "review"
+            for part in path.relative_to(directory).parts[:-1]
+        )
         and path.is_file()
     )
     representatives = {}
@@ -80,6 +86,7 @@ def build_manifest(directory):
         "bytes_before": bytes_before,
         "bytes_after": bytes_after,
         "elapsed_seconds": perf_counter() - start,
+        "cpu_seconds": process_time() - cpu_start,
         "frames": frames,
     }
 
@@ -87,7 +94,11 @@ def build_manifest(directory):
 def main():
     """Print the deduplication report as JSON to standard output."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="Capture series directory (review copies are excluded)")
+    parser.add_argument(
+        "directory",
+        type=Path,
+        help="Capture series directory (review copies are excluded)",
+    )
     args = parser.parse_args()
     print(json.dumps(build_manifest(args.directory), indent=2))
 

@@ -1,0 +1,84 @@
+# Portal and descent acceptance
+
+Use a private copy of the [four-city continuation profile](guide-continuations-test.md)
+with the eight additional scenes. This test extends the route after 1977.
+The [recorded checks](../../../research/quest-runtime.md#штатный-переход-к-коробке-first-jump)
+describe the portal, the object and the delivery. Keep the mounted data and
+the generated profiles outside the repository.
+
+Append these two rules to the JSON array selected by `mission_rules`.
+
+```json
+[
+  {
+    "limit_id": 311,
+    "logic_id": 865,
+    "event_id": 311,
+    "client_action": true,
+    "turn_in_on_interaction": true,
+    "action": {
+      "reach": {
+        "point": "target",
+        "target_kind": "object",
+        "requires_interaction": true,
+        "radius": 2
+      }
+    }
+  },
+  {
+    "limit_id": 312,
+    "logic_id": 374,
+    "automatic_from": [{"mission_id": 311, "column": "NextMisID0"}],
+    "action": {"complete_on_accept": true}
+  }
+]
+```
+
+Add the two entries to the combined `starter_rewards` object.
+Enable `"2080": {"bound": true}` in the table-backed bag's `items`.
+The mounted bag table supplies stack limits.
+
+```json
+{
+  "311": {"experience": 94, "silver": 122, "skill_soul": 10},
+  "312": {
+    "experience": 94,
+    "silver": 122,
+    "skill_soul": 10,
+    "items": [{"item_id": 2080, "quantity": 1}]
+  }
+}
+```
+
+Extend the existing scene 11 under `[[scenario.profiles.extra_scene]]`.
+These portal and landing tolerances are local test settings. The object
+radius must match the mounted interaction radius. The test walks from the
+portal exit into range before interacting.
+
+```toml
+practice_jump = true
+
+[scenario.profiles.extra_scene.mission_portal]
+portal_id = 2
+mission_id = 311
+source = [108.769302, 327.600006, 213.678284]
+radius = 1.25
+destination = [95.769997, 350.640015, 199.199997]
+
+[scenario.profiles.extra_scene.jump_landing]
+mission_id = 311
+departure = [95.19730377197266, 350.65, 201.0953369140625]
+departure_radius = 1.5
+landing = [112.45763397216797, 327.6, 218.3418426513672]
+landing_radius = 1.5
+```
+
+Run from `prototype` with the extended maps and continuation files.
+
+```sh
+PWM_ACCEPTANCE_PROFILE="$maps:$mask:$missions" \
+  uv run --locked pytest -q -s tests/game/acceptance_starts.py -k restart_at_guide
+```
+
+The loopback client drives a synthetic descent between configured areas.
+Verify the actual controls and landing trajectory separately in the app.

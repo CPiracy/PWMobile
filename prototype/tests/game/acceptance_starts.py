@@ -62,6 +62,42 @@ def entry_updates(client, command):
             yield scalar_fields(payload)
 
 
+def descend(client, role, serial, start, end):
+    """Exercise a configured descent with synthetic movement on the live test connection.
+
+    Args:
+        client: Connected loopback client controlling the character.
+        role: Character expected in the jump confirmations.
+        serial: Movement sequence assigned by the portal.
+        start: Last confirmed position within the departure zone.
+        end: Grounded landing point of the configured jump.
+    """
+    steps = max(6, math.ceil(math.dist(start, end) / 1.1))
+    phases = [(1, 1), (1, 2), (2, 1), (3, 1), (3, 2)] + [(3, 3)] * (steps - 6) + [(3, 4), (3, 5), (0, 0)]
+    previous = start
+    for index, (jump, section) in enumerate(phases):
+        fraction = min(index / steps, 1)
+        x, y, z = (a + fraction * (b - a) for a, b in zip(start, end, strict=True))
+        point = x, y + 4 * fraction * (1 - fraction), z
+        delta = tuple(b - a for a, b in zip(previous, point, strict=True))
+        if index:
+            sleep(0.125)
+        client.send(
+            12027,
+            integer(1, jump)
+            + position(point, 2)
+            + position((1 + index / 8,), 5)
+            + integer(6, section)
+            + position((*delta, 0.125 if index else 0), 7),
+        )
+        ack = next(values for fields in entry_updates(client, 11101) if (values := dict(fields))[1] == role)
+        assert (ack[2], ack[7]) == (jump, section)
+        previous = point
+    client.send(13032, position(end) + integer(4, 1) + integer(6, serial))
+    client.send(1)
+    wait_for(client, 2)
+
+
 def check_vitals(client, role, stats):
     """Validate the first health or mana snapshot after partial role updates.
 
@@ -703,6 +739,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             before = game.role(account, role)
             balance = holdings(role, mission)
             deadline = None
+            serial = None
             if not ready:
                 client.send(12895, integer(1, mission.mission_id))
                 assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
@@ -713,6 +750,23 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             elif mission.loot:
                 saved = defeat_targets(client, state, mission, scene, saved)
             elif not ready:
+                portals = [p for p in scene.mission_portals if p.mission_id == mission.mission_id]
+                if portals:
+                    (portal,) = portals
+                    walk_area(client, state, scene, saved, portal.entrance)
+                    client.send(11800, integer(1, portal.portal_id))
+                    forced = wait_for(client, 12856)
+                    assert forced[1] == role
+                    assert tuple(forced[i] for i in (2, 3, 4)) == tuple(
+                        struct.pack("<f", axis) for axis in portal.destination
+                    )
+                    serial = wait_for(client, 11804)[1]
+                    assert serial > 0
+                    persisted = game.role(account, role)
+                    saved = tuple(persisted[k] for k in "xyz")
+                    assert math.dist(saved, portal.destination) < 0.001, state
+                    with web.transaction() as database:
+                        assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED
                 saved = walk_area(
                     client, state, scene, saved, mission.action, require_step=not mission.requires_interaction
                 )
@@ -725,7 +779,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert holdings(role, mission) == balance, state
                 expected_return = (account, role, mission.scene_class, saved, state[4], key)
                 return expected_return, (deadline, before, balance)
-            return finish_continuation(client, state, mission, saved, before, balance), None
+            result = finish_continuation(client, state, mission, saved, before, balance)
+            landing = scene.jump_landing
+            if serial is not None and landing is not None and landing.mission_id == mission.mission_id:
+                start = walk_area(client, result, scene, result[3], landing.departure)
+                descend(client, role, serial, start, landing.landing.position)
+                persisted = game.role(account, role)
+                saved = tuple(persisted[k] for k in "xyz")
+                assert math.dist(saved, landing.landing.position) < 0.001, state
+                result = account, role, scene.class_id, saved, mission.mission_id, key
+            return result, None
 
     def finish_continuation(client, state, mission, saved, before, balance):
         """Commit the completed objective once and compare all configured reward fields."""

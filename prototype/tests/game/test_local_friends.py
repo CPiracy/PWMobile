@@ -7,8 +7,8 @@ from pathlib import Path
 from shutil import which
 from sqlite3 import connect
 from tempfile import TemporaryDirectory
-from threading import Thread
 
+from listeners import running_listeners
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
@@ -46,16 +46,11 @@ class LocalFriendsTest(unittest.TestCase):
         ) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
-            worker = Thread(target=server.serve_forever)
-            worker.start()
-            try:
+            with running_listeners(server):
                 self.tokens = {
                     name: self.call("POST", "/session", key, status=201)["token"] for name, key in accounts.items()
                 }
                 yield
-            finally:
-                server.shutdown()
-                worker.join()
 
     def call(self, method, path, token=None, body=None, *, status=200):
         actual, response = request(self.port, method, path, token, body)

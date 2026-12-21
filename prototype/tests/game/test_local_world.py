@@ -11,8 +11,9 @@ from io import BytesIO
 from pathlib import Path
 from select import select
 from tempfile import TemporaryDirectory
-from threading import Thread
 from unittest.mock import patch
+
+from listeners import running_listeners
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
 
@@ -47,14 +48,17 @@ class LocalWorldTest(unittest.TestCase):
 
     @contextmanager
     def serve(self, tls=None):
+        """Start a local HTTP or HTTPS world.
+
+        Args:
+            tls: Optional TLS configuration.
+
+        Yields:
+            The listener port.
+        """
         with LocalWorldServer(self.database, TEST_KEY, port=0, tls=tls) as server:
-            thread = Thread(target=server.serve_forever)
-            thread.start()
-            try:
+            with running_listeners(server):
                 yield server.server_port
-            finally:
-                server.shutdown()
-                thread.join()
 
     def login(self, port):
         status, response = request(port, "POST", "/session", TEST_KEY)

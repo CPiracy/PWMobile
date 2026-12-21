@@ -12,6 +12,7 @@ from threading import Barrier, Thread
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from listeners import running_listeners
 from test_local_world import TEST_KEY, request
 
 from pwm.api.local_world import SESSION_SECONDS, LocalWorldServer, read_account_file
@@ -74,6 +75,17 @@ class LocalAccountTest(unittest.TestCase):
 
     @contextmanager
     def serve(self, database=None, *, accounts=ACCOUNTS, allow_registration=False, plot_presence=False):
+        """Expose the account fixture on a temporary port.
+
+        Args:
+            database: Optional database override.
+            accounts: Test accounts.
+            allow_registration: Enable account creation.
+            plot_presence: Enable plot presence tracking.
+
+        Yields:
+            Control while the account service is listening.
+        """
         with LocalWorldServer(
             database or self.database,
             accounts=accounts,
@@ -83,13 +95,8 @@ class LocalAccountTest(unittest.TestCase):
         ) as server:
             server.clock = lambda: 5_000
             self.port = server.server_port
-            thread = Thread(target=server.serve_forever)
-            thread.start()
-            try:
+            with running_listeners(server):
                 yield
-            finally:
-                server.shutdown()
-                thread.join()
 
     def call(self, method, path, token=None, body=None, *, status=200):
         actual, response = request(self.port, method, path, token, body)

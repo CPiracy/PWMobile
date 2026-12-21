@@ -12,8 +12,8 @@ import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
 
+from listeners import running_listeners
 from loopback_client import SERVER_MASK, SPAWN, LoopbackCase, assert_game_config
 from protocol.examples import example_body
 from test_local_world import TEST_KEY, request
@@ -34,15 +34,8 @@ class RoleCreationWireTest(LoopbackCase):
         with LocalWorldServer(self.database, port=0, accounts={"local": TEST_KEY}) as web:
             with GlobalGameServer(web, 0, Scene(11, SPAWN), send_mask=SERVER_MASK) as game:
                 web.game = game
-                workers = [Thread(target=server.serve_forever) for server in (web, game)]
-                for worker in workers:
-                    worker.start()
-                try:
+                with running_listeners(web, game):
                     yield web, game
-                finally:
-                    for server, worker in zip((web, game), workers):
-                        server.shutdown()
-                        worker.join()
 
     def ticket(self, web):
         """Issue one game ticket for the empty local account."""

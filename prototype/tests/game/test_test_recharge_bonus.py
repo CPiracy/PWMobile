@@ -5,8 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Barrier, Thread
+from threading import Barrier
 
+from listeners import running_listeners
 from test_local_world import request
 
 from pwm.api.local_world import LocalWorldServer
@@ -41,13 +42,8 @@ class TestRechargeBonusTest(unittest.TestCase):
                 world, 0, Scene(731, (1.0, 2.0, 3.0)), send_mask=b"local-test", test_recharges=profile
             ) as game:
                 world.game = game
-                worker = Thread(target=world.serve_forever)
-                worker.start()
-                try:
+                with running_listeners(world):
                     yield world, game
-                finally:
-                    world.shutdown()
-                    worker.join()
 
     def token(self, world, account="local"):
         """Get a bearer token for one configured test account.

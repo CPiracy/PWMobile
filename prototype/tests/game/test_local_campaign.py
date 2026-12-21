@@ -6,9 +6,9 @@ from datetime import UTC, datetime
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
 from unittest.mock import patch
 
+from listeners import running_listeners
 from test_local_accounts import together
 from test_local_world import TEST_KEY, request
 
@@ -29,12 +29,18 @@ class CampaignTest(unittest.TestCase):
 
     @contextmanager
     def serve(self, **options):
+        """Start the campaign service with a controlled clock.
+
+        Args:
+            **options: World configuration overrides.
+
+        Yields:
+            The live HTTP server.
+        """
         with LocalWorldServer(self.database, TEST_KEY, port=self.endpoint_port, **options) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
-            thread = Thread(target=server.serve_forever)
-            thread.start()
-            try:
+            with running_listeners(server):
                 status, manifest = request(self.port, "GET", "/bootstrap")
                 self.assertEqual(status, 200)
                 self.revision = manifest["resource_revision"]
@@ -42,9 +48,6 @@ class CampaignTest(unittest.TestCase):
                 self.assertEqual(status, 201)
                 self.token = session["token"]
                 yield server
-            finally:
-                server.shutdown()
-                thread.join()
 
     def create(self, name):
         status, character = request(self.port, "POST", "/characters", self.token, {"name": name})

@@ -3,9 +3,9 @@ import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
 from unittest.mock import patch
 
+from listeners import running_listeners
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
@@ -25,12 +25,15 @@ class LocalTradeTest(unittest.TestCase):
 
     @contextmanager
     def serve(self):
+        """Run the trading fixture with signed-in characters.
+
+        Yields:
+            Control while the trading service is listening.
+        """
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
-            worker = Thread(target=server.serve_forever)
-            worker.start()
-            try:
+            with running_listeners(server):
                 self.tokens = {}
                 for account, key in ACCOUNTS.items():
                     status, session = request(self.port, "POST", "/session", key)
@@ -50,9 +53,6 @@ class LocalTradeTest(unittest.TestCase):
                         },
                     )
                 yield
-            finally:
-                server.shutdown()
-                worker.join()
 
     def call(self, account, method, path, body=None, *, status=200):
         actual, response = request(self.port, method, path, self.tokens.get(account), body)

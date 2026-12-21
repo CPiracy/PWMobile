@@ -5,9 +5,10 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Event
 from unittest.mock import patch
 
+from listeners import running_listeners
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
@@ -31,21 +32,25 @@ class PartyTest(unittest.TestCase):
 
     @contextmanager
     def serve(self, *, accounts=ACCOUNTS, **options):
+        """Run the party fixture with a controlled clock.
+
+        Args:
+            accounts: Test accounts to sign in.
+            **options: World configuration overrides.
+
+        Yields:
+            Control after the clients have signed in.
+        """
         with LocalWorldServer(self.database, accounts=accounts, port=0, **options) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
-            thread = Thread(target=server.serve_forever)
-            thread.start()
-            try:
+            with running_listeners(server):
                 self.tokens = {}
                 for name, key in accounts.items():
                     status, session = request(self.port, "POST", "/session", key)
                     self.assertEqual(status, 201)
                     self.tokens[name] = session["token"]
                 yield
-            finally:
-                server.shutdown()
-                thread.join()
 
     def call(self, player, method, path, body=None, *, status=200):
         result, response = request(self.port, method, path, self.tokens.get(player), body)

@@ -15,6 +15,7 @@ from threading import Barrier, Event, Thread, current_thread
 from time import monotonic, sleep, time
 from unittest.mock import ANY, Mock, call, patch
 
+from listeners import running_listeners
 from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, assert_game_config, integer, position, text
 from protocol.examples import example_body
 from protocol.fixture_fields import blob, real, scalar_fields, varint
@@ -121,6 +122,35 @@ class GlobalGameTest(LoopbackCase):
         game_factory=GlobalGameServer,
         accounts=ACCOUNTS,
     ):
+        """Run an isolated HTTP world and its game listener.
+
+        Args:
+            scene: Primary scene, defaulting to the fixture map.
+            extra_scenes: Other available scenes.
+            progression: Level progression profile.
+            quest: Mission configuration.
+            starting_stats: Initial role attributes.
+            world_chat_cooldown: Minimum interval between world messages.
+            chat_energy: Energy costs and limits.
+            bag: Inventory profile.
+            shop: NPC shop catalog.
+            level_gate: Feature level requirements.
+            combat: Combat profile.
+            mail: Mail configuration.
+            market: Trading catalog.
+            mall: Mall offers.
+            exchange: Exchange rules.
+            token_shop: Token offers.
+            craft: Craft recipes.
+            activeness: Activity rewards.
+            auction: Auction settings.
+            vouchers: Voucher settings.
+            game_factory: Listener constructor for this scenario.
+            accounts: Local fixture accounts.
+
+        Yields:
+            Web and game servers with shared storage.
+        """
         with LocalWorldServer(self.database, port=0, accounts=accounts) as web:
             with game_factory(
                 web,
@@ -152,15 +182,8 @@ class GlobalGameTest(LoopbackCase):
                 **({"activeness": activeness} if activeness is not None else {}),
             ) as game:
                 web.game = game
-                workers = [Thread(target=server.serve_forever) for server in (web, game)]
-                for worker in workers:
-                    worker.start()
-                try:
+                with running_listeners(web, game):
                     yield web, game
-                finally:
-                    for server, worker in zip((web, game), workers):
-                        server.shutdown()
-                        worker.join()
 
     def ticket(self, web, key):
         status, session = request(web.server_port, "POST", "/session", key)

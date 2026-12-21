@@ -4,9 +4,9 @@ import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
 from unittest.mock import Mock, patch
 
+from listeners import running_listeners
 from test_local_world import request
 
 from pwm.api.local_world import LocalWorldServer
@@ -35,13 +35,8 @@ class OwnedInventoryMoveTest(unittest.TestCase):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as world:
             with GlobalGameServer(world, 0, Scene(731, (1.0, 2.0, 3.0)), send_mask=b"local-test", bag=BAG) as game:
                 world.game = game
-                worker = Thread(target=world.serve_forever)
-                worker.start()
-                try:
+                with running_listeners(world):
                     yield world, game
-                finally:
-                    world.shutdown()
-                    worker.join()
 
     def owner(self, world, account="local"):
         """Open an authenticated HTTP session for a test account.

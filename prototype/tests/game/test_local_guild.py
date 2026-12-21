@@ -5,9 +5,9 @@ from base64 import b64encode
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
 from unittest.mock import patch
 
+from listeners import running_listeners
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
@@ -32,19 +32,19 @@ class LocalGuildTest(unittest.TestCase):
 
     @contextmanager
     def serve(self):
+        """Run the guild fixture and sign in its members.
+
+        Yields:
+            Control while the guild service is listening.
+        """
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as server:
             server.clock = lambda: 33_000
             self.port = server.server_port
-            worker = Thread(target=server.serve_forever)
-            worker.start()
-            try:
+            with running_listeners(server):
                 self.tokens = {
                     name: self.call("POST", "/session", key, status=201)["token"] for name, key in ACCOUNTS.items()
                 }
                 yield
-            finally:
-                server.shutdown()
-                worker.join()
 
     def call(self, method, path, token=None, body=None, *, status=200):
         actual, response = request(self.port, method, path, token, body)

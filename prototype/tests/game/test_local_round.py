@@ -4,9 +4,9 @@ from contextlib import closing, contextmanager
 from http.client import RemoteDisconnected
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
 from unittest.mock import patch
 
+from listeners import running_listeners
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
@@ -36,16 +36,11 @@ class LocalRoundTest(unittest.TestCase):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, **options) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
-            worker = Thread(target=server.serve_forever)
-            worker.start()
-            try:
+            with running_listeners(server):
                 self.tokens = {
                     name: self.call("POST", "/session", key, status=201)["token"] for name, key in ACCOUNTS.items()
                 }
                 yield
-            finally:
-                server.shutdown()
-                worker.join()
 
     def call(self, method, path, token=None, body=None, *, status=200):
         actual, response = request(self.port, method, path, token, body)

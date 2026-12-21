@@ -42,14 +42,15 @@
 ## Текущие параметры сценария
 
 21 декабря 2026 года. [Проверка соответствия](../prototype/tests/config/test_scenario_launch.py)
-сверяет 96 параметров запуска. На `server` приходятся четыре, на `scenario` — 34,
-на `scenario.inputs` — 11 и на `scenario.profiles` — 47.
+сверяет 97 параметров запуска. На `server` приходятся четыре, на `scenario` — 34,
+на `scenario.inputs` — 12 и на `scenario.profiles` — 47.
 [Продолжения заданий проводника](../prototype/config/scenario.md#load-reviewed-guide-deliveries)
 используют список проверенных условий `scenario.guide_delivery_limits`
 и файл сумм `scenario.inputs.starter_rewards`. Для этого режима нужны
 подключённые таблицы профессий. Список условий задаёт только допуск
 по одному из предшественников. Координаты, ссылки между заданиями
 и идентификаторы наград остаются в таблицах.
+Для дальнейших шагов `scenario.inputs.mission_rules` связывает [серверные правила](../prototype/config/scenario.md#configure-authored-continuation-rules) с условиями допуска и целями из тех же таблиц. Непроверенные значения баланса хранятся в отдельном [тестовом профиле](../prototype/config/examples/guide-continuations-test.md).
 
 ## Переход со старых параметров запуска
 

@@ -2191,20 +2191,21 @@ class Scene:
             )
         return self.ground is None or self.ground.allows_walk(end)
 
-    def reaches_objective(self, point, area):
-        """Check automatic arrival without credit across a gap in checked terrain.
+    def reaches_objective(self, point, area, *, inclusive=True):
+        """Check objective contact without credit across a gap in checked terrain.
 
         A mesh can support a path longer than the maximum single mesh step.
         Validate each part without relaxing the limit on player movement.
 
         Args:
             point: Accepted character coordinates.
-            area: Position objective and its inclusive radius.
+            area: Position objective and its radius.
+            inclusive: Whether the radius boundary counts as a reached objective.
 
         Returns:
             Whether the point lies in the area and has a supported path to its center.
         """
-        if not area.contains(point):
+        if not area.contains(point, inclusive=inclusive):
             return False
         target = area.position
         if not self.require_ground_contact or self.accepts_move(point, target):
@@ -10392,6 +10393,8 @@ class GameHandler(BaseRequestHandler):
         Check the NPC radius for NPC routes and the role requirements for
         client-accepted routes that do not have an entrance NPC. An automatic
         follow-up may define its own entrance area independently of acceptance.
+        A confirmed flight can enter within the radius and will be cleared on
+        arrival. Otherwise require continuous ground or water contact.
         Apply the configured counter buff restriction before changing scenes.
 
         Args:
@@ -10406,7 +10409,6 @@ class GameHandler(BaseRequestHandler):
             or quest.copy_scene is None
             or self.server.scenes[quest.copy_scene.scene_class].requires_solo_admission
             or self.scene.class_id != quest.copy_source_scene_class
-            or (quest.npc is not None and not quest.npc.area.contains(self.position))
         ):
             return
         with self.server.world.transaction() as database:
@@ -10417,13 +10419,21 @@ class GameHandler(BaseRequestHandler):
                 or (self.scene.practice_recovery and role["hp"] == 0)
                 or (quest.client_accept is not None and not quest.client_accept.admits(role))
                 or not quest.copy_scene.admits(database, role)
-                or (
-                    quest.copy_scene.entry_area is not None
-                    and not quest.copy_scene.entry_area.contains(tuple(role[axis] for axis in "xyz"))
-                )
                 or not quest.prerequisite_met(database, self.role_id)
                 or mission_stage(database, self.role_id, mission_id) != ACCEPTED
             ):
+                return
+        flying = (
+            self.practice_aircraft is not None
+            and self.server.scene_entry_flight(role, self.scene, transfer=False)[0] == self.practice_aircraft
+        )
+        position = tuple(role[axis] for axis in "xyz")
+
+        for area in (quest.npc.area if quest.npc else None, quest.copy_scene.entry_area):
+            if area is None:
+                continue
+            reached = area.contains(position) if flying else self.scene.reaches_objective(position, area)
+            if not reached:
                 return
         if quest.copy_scene.block_while_counter_buff_active:
             state = self.account.practice_counter_buffs.get(self.role_id)
@@ -10569,7 +10579,7 @@ class GameHandler(BaseRequestHandler):
             quest is None
             or not quest.requires_interaction
             or quest.scene_class != self.scene.class_id
-            or not quest.action.contains(self.position, inclusive=False)
+            or not self.scene.reaches_objective(self.position, quest.action, inclusive=False)
         ):
             return
         if quest.turn_in_on_interaction:
@@ -18251,10 +18261,15 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None:
                 return None
-            if (
-                quest.enter_scene_on_turn_in is not None
-                and commit
-                and (not from_interaction or role["scene_class"] != quest.scene_class)
+            if commit and quest.enter_scene_on_turn_in is not None and not from_interaction:
+                return None
+            if from_interaction and (
+                not commit
+                or not quest.turn_in_on_interaction
+                or role["scene_class"] != quest.scene_class
+                or not self.scenes[quest.scene_class].reaches_objective(
+                    tuple(role[axis] for axis in "xyz"), quest.action, inclusive=False
+                )
             ):
                 return None
             if quest.mission_id == self.mount_spirit_mission and role["level"] < spirit.MIN_LEVEL:

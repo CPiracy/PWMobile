@@ -1,13 +1,19 @@
-"""Check automatic position objectives against the same surface as movement."""
+"""Check mission contacts against the same surface as movement."""
 
 import struct
+from contextlib import contextmanager
+from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
+from protocol.fixture_fields import integer
 
 from pwm.api.local_world import LocalWorldServer
-from pwm.db.missions import ACCEPTED, COMPLETED, mission_stage
-from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, mission_stage
+from pwm.db.wallet import wallet_balance
+from pwm.game.global_game import GameHandler, GlobalGameServer, Scene
 from pwm.game.global_missions import MissionArea
+from pwm.game.global_shop import SILVER_COIN
 from pwm.game.navigation import PoleGrid
 
 
@@ -90,7 +96,8 @@ def npc_contact(route):
         height = 1.2 if route == "raised_support" else 1
         spawn, point = (0.0625, height, 0.125), (0.125, height, 0.125)
         target = {
-            "open": (0.625, 1, 0.125),
+            "inside": (0.615, 1, 0.125),
+            "boundary": (0.625, 1, 0.125),
             "outside": (1.115, 1, 0.125),
             "ledge": (0.615, 1, 0.125),
             "raised_contact": (0.375, 1.2, 0.125),
@@ -100,7 +107,7 @@ def npc_contact(route):
 
 
 @pytest.mark.parametrize("commit", [False, True])
-@pytest.mark.parametrize("route", ["open", "outside", "ledge", "stacked", "raised_contact", "raised_support"])
+@pytest.mark.parametrize("route", ["boundary", "outside", "ledge", "stacked", "raised_contact", "raised_support"])
 def test_mission_npc_contact_after_saved_step(tmp_path, commit, route):
     """Require a reachable contact before accepting a mission or granting a reward.
 
@@ -110,16 +117,12 @@ def test_mission_npc_contact_after_saved_step(tmp_path, commit, route):
         route: Synthetic terrain and target arrangement.
     """
     from math import dist
-    from unittest.mock import Mock
 
-    from pwm.db.missions import TURNED_IN
-    from pwm.db.wallet import wallet_balance
-    from pwm.game.global_game import MISSION_ACCEPT, MISSION_COMMIT, GameHandler
-    from pwm.game.global_shop import SILVER_COIN
+    from pwm.game.global_game import MISSION_ACCEPT, MISSION_COMMIT
     from pwm.protocol.messages import message_type
 
     scene, point, target = npc_contact(route)
-    allowed = route in ("open", "raised_contact", "raised_support")
+    allowed = route in ("boundary", "raised_contact", "raised_support")
     quest = {
         "scene_class": 41,
         "mission_id": 701,
@@ -168,3 +171,180 @@ def test_mission_npc_contact_after_saved_step(tmp_path, commit, route):
             assert wallet_balance(db, role, SILVER_COIN, game.wallet_defaults[SILVER_COIN]) == (
                 initial_balance + (7 if commit and allowed else 0)
             )
+
+
+@contextmanager
+def accepted_mission(directory, source, point, quest, *, destination=None):
+    """Move a role to a saved step with an active mission.
+
+    Args:
+        directory: Disposable database directory.
+        source: Scene accepting the step.
+        point: Confirmed contact coordinates.
+        quest: Mission or ordered list ending at the active mission.
+        destination: Optional destination for a copy entry.
+
+    Yields:
+        Request handler, accepted mission and pre-interaction silver balance.
+    """
+    extras = () if destination is None else (destination,)
+    with (
+        LocalWorldServer(directory / "mission-routes.db", port=0, accounts={"local": "x" * 32}) as world,
+        GlobalGameServer(world, 0, source, extra_scenes=extras, send_mask=b"x", quest=quest) as game,
+    ):
+        role = game.create_role("local", "Ridge", {2: 0, 3: 1}, [])["id"]
+        assert source.accepts_move(source.spawn, point)
+        game.save_position(
+            "local", role, point, scene=source, ground_profile=source.ground_profile, move_from=source.spawn
+        )
+        assert tuple(game.role("local", role)[axis] for axis in "xyz") == point
+        mission = game.missions[701]
+        with world.transaction(write=True) as db:
+            if 700 in game.missions:
+                first = game.missions[700]
+                assert first.accept(db, role)
+                assert first.advance(db, role, COMPLETED, TURNED_IN)
+            assert mission.accept(db, role)
+            balance = wallet_balance(db, role, SILVER_COIN, game.wallet_defaults[SILVER_COIN])
+
+        handler = object.__new__(GameHandler)
+        handler.server, handler.scene = game, source
+        handler.account, handler.role_id = world.accounts["local"], role
+        handler.position = point
+        handler.scene_acknowledged = True
+        handler.enter_scene = Mock()
+        handler.publish_completed_mission = Mock()
+        handler.publish_mission_turn_in = Mock()
+        yield handler, mission, balance
+
+
+@pytest.mark.parametrize("route", ["inside", "boundary", "outside", "ledge", "stacked", "raised_contact"])
+@pytest.mark.parametrize("operation", ["complete", "turn_in", "saved_turn_in"])
+def test_interaction_requires_a_reachable_target_strictly_inside_radius(tmp_path, route, operation):
+    """Check both interaction completion and a reward committed from the saved position.
+
+    Args:
+        tmp_path: Isolated world database.
+        route: Contact terrain and distance.
+        operation: Completion, immediate turn-in or a direct storage check.
+    """
+    source, point, target = npc_contact(route)
+    allowed = route in ("inside", "raised_contact")
+    quest = {
+        "scene_class": source.class_id,
+        "mission_id": 701,
+        "npc": {"data_id": 5, "position": list(source.spawn), "radius": 0.5},
+        "action": {"position": list(target), "radius": 0.5, "requires_interaction": True},
+        "turn_in_on_interaction": operation != "complete",
+        "silver": 7,
+    }
+    with accepted_mission(tmp_path, source, point, quest) as (handler, mission, balance):
+        game, role = handler.server, handler.role_id
+        if operation == "saved_turn_in":
+            result = game.change_mission("local", role, mission, commit=True, from_interaction=True)
+            assert (result is not None) is allowed
+        else:
+            payload = integer(1, mission.mission_id) + integer(2, 0) + integer(3, COMPLETED)
+            handler.complete_mission_interaction(payload)
+            handler.complete_mission_interaction(payload)
+
+        with game.world.transaction() as db:
+            expected = COMPLETED if operation == "complete" else TURNED_IN
+            assert mission_stage(db, role, mission.mission_id) == (expected if allowed else ACCEPTED)
+            assert wallet_balance(db, role, SILVER_COIN, game.wallet_defaults[SILVER_COIN]) == (
+                balance + (7 if allowed and expected == TURNED_IN else 0)
+            )
+
+
+@pytest.mark.parametrize("route", ["inside", "boundary", "outside", "ledge", "stacked", "raised_contact"])
+@pytest.mark.parametrize("entry_area", [False, True])
+@pytest.mark.parametrize("unconfirmed_aircraft", [None, 867401])
+def test_mission_entry_checks_contact_from_saved_point(tmp_path, route, entry_area, unconfirmed_aircraft):
+    """Require reachable copy entry through an NPC or an independent portal.
+
+    Args:
+        tmp_path: Isolated world database.
+        route: Contact terrain and distance.
+        entry_area: Whether an automatic follow-up uses an independent portal.
+        unconfirmed_aircraft: Optional flight flag absent from the saved role.
+    """
+    source, point, target = npc_contact(route)
+    if unconfirmed_aircraft is not None:
+        source = replace(source, practice_flight={"aircraft_id": unconfirmed_aircraft, "profession": 1})
+    destination = Scene(42, source.spawn, ground=source.ground, require_ground_contact=True, exit_to=source.class_id)
+    area = {"position": list(target), "radius": 0.5}
+    guide = {"data_id": 5, "position": list(source.spawn), "radius": 0.5}
+    copy = {"scene_class": destination.class_id, "min_level": 1, "profession": 1, "excluded_missions": []}
+    quest = {
+        "scene_class": source.class_id,
+        "mission_id": 701,
+        "npc": {"data_id": 5} | area,
+        "action": {"copy_scene": copy},
+        "silver": 7,
+    }
+    if entry_area:
+        predecessor = dict(quest, mission_id=700, npc=guide, action={"complete_on_accept": True}, auto_accept_next=701)
+        copy["entry_area"] = area
+        quest = [predecessor, dict(quest, npc=None, prerequisite_id=700, turn_in_npc=guide)]
+
+    with accepted_mission(tmp_path, source, point, quest, destination=destination) as (handler, mission, _):
+        handler.practice_aircraft = unconfirmed_aircraft
+        handler.enter_mission_copy_scene(mission.mission_id)
+        assert handler.enter_scene.called is (route in ("inside", "boundary", "raised_contact"))
+        with handler.server.world.transaction() as db:
+            assert mission_stage(db, handler.role_id, mission.mission_id) == ACCEPTED
+
+
+@pytest.mark.parametrize("radius", [1.99, 2.0, 3.0])
+def test_confirmed_flight_keeps_three_dimensional_copy_entry_radius(tmp_path, radius):
+    """Allow a real saved flight to enter only within the configured contact radius.
+
+    Args:
+        tmp_path: Isolated world database.
+        radius: Contact radius compared with the two metre lift.
+    """
+    aircraft = 867401
+    floor = struct.pack("<IBBHH", 0, 1, 0, 100, 50)
+    grid = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10, 2, 1) + floor * 2)
+    source = Scene(
+        41,
+        (0.25, 1, 0.25),
+        ground=grid,
+        require_ground_contact=True,
+        practice_flight={"aircraft_id": aircraft, "profession": 1},
+    )
+    destination = Scene(42, (0.75, 1, 0.25), ground=grid, require_ground_contact=True, exit_to=41)
+    quest = {
+        "scene_class": 41,
+        "mission_id": 701,
+        "npc": {"data_id": 5, "position": list(source.spawn), "radius": radius},
+        "action": {
+            "copy_scene": {"scene_class": 42, "min_level": 1, "profession": 1, "excluded_missions": []},
+        },
+    }
+    with (
+        LocalWorldServer(tmp_path / "flight-contact.db", port=0, accounts={"local": "x" * 32}) as world,
+        GlobalGameServer(
+            world,
+            0,
+            source,
+            extra_scenes=(destination,),
+            send_mask=b"x",
+            quest=quest,
+            starting_stats={
+                "1:0": {"max_hp": 49, "max_mp": 61, "strength": 7, "dexterity": 9, "vitality": 8, "magic": 6}
+            },
+        ) as game,
+    ):
+        role = game.create_role("local", "Ridge", {2: 0, 3: 1}, [])["id"]
+        with world.transaction(write=True) as db:
+            assert game.missions[701].accept(db, role)
+        position = game.change_practice_flight("local", role, source, aircraft, source.spawn, takeoff=True)
+        assert position == (0.25, 3, 0.25)
+        handler = object.__new__(GameHandler)
+        handler.server, handler.scene = game, source
+        handler.account, handler.role_id = world.accounts["local"], role
+        handler.position, handler.practice_aircraft = position, aircraft
+        handler.enter_scene = Mock()
+        handler.enter_mission_copy_scene(701)
+        assert handler.enter_scene.called is (radius >= 2.0)

@@ -87,6 +87,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument(
         "--game-guide-delivery-limits", type=int, nargs="+", help="reviewed predecessor-only delivery limit IDs"
     )
+    parser.add_argument("--game-mission-rules", type=Path, help="authored rules for mounted mission continuations")
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
@@ -543,6 +544,8 @@ def game_options(args, *, report_recovery=False):
     )
     if args.game_home_scene is not None:
         home_scene = scenes.pop(len(profiles) - 1)
+    if args.game_mission_rules is not None and args.game_starter_rewards is None:
+        raise ValueError("Mission rules require --game-starter-rewards")
     if args.game_guide_delivery_limits is not None and args.game_starter_rewards is None:
         raise ValueError("Guide deliveries require --game-starter-rewards")
     if args.game_starter_rewards is not None:
@@ -553,6 +556,7 @@ def game_options(args, *, report_recovery=False):
             scenes,
             args.game_starter_rewards,
             delivery_limits=args.game_guide_delivery_limits,
+            continuation_rules=args.game_mission_rules,
         )
         if quest is not None:
             chain = quest if isinstance(quest, list) else [quest]
@@ -562,7 +566,7 @@ def game_options(args, *, report_recovery=False):
             if not {"prerequisite_id", "prerequisite_any_of"} & first.keys():
                 first = dict(first, prerequisite_id=None)
             starters.extend((first, *rest))
-        if quest is not None or args.game_guide_delivery_limits is not None:
+        if quest is not None or args.game_guide_delivery_limits is not None or args.game_mission_rules is not None:
             from pwm.game.global_missions import parse_missions
 
             parse_missions(starters)

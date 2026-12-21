@@ -780,3 +780,259 @@ def test_deliveries_must_stand_on_the_guide_floor(world, tmp_path, strict, move_
         table.write_text("".join("\t".join(row) + "\n" for row in rows))
     with pytest.raises(ValueError, match="Guide contact"):
         game_options(world)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "unknown_limit",
+        "logic_reference",
+        "missing_reward",
+        "spawn_count",
+        "duplicate_spawn",
+        "duplicate_position",
+        "unreachable_spawn",
+        "target_contact",
+        "target_scene",
+        "duplicate_limit",
+    ],
+)
+def test_authored_continuation_rules_bind_to_local_catalog(world, tmp_path, problem):
+    """Load two distinct authored defeat objectives through the same rule format."""
+    from pwm.game.global_missions import parse_missions
+
+    rewards = setup_guide_deliveries(world, tmp_path)
+    values = json.loads(rewards.read_text())
+    values.update({"201": {"experience": 12, "silver": 30}, "202": {"experience": 15, "silver": 36}})
+    rewards.write_text(json.dumps(values))
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        for parent_id, mission_id, limit_id, logic_id, bonus_id in (
+            (831, 655, 101, 501, 201),
+            (854, 656, 102, 502, 202),
+        ):
+            parent = next(row for row in data if int(row[0]) == parent_id)
+            child = parent.copy()
+            for name, value in (
+                ("Id", mission_id),
+                ("LimitID", limit_id),
+                ("LogicType", 6),
+                ("LogicID0", logic_id),
+                ("BonusID", bonus_id),
+            ):
+                child[header.index(name)] = str(value)
+            parent[header.index("NextMisID0")] = str(mission_id)
+            data.append(child)
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        for parent_id, mission_id, target_id in ((831, 655, 761), (854, 656, 762)):
+            child = next(row.copy() for row in data if int(row[0]) == parent_id)
+            child[0] = str(mission_id)
+            child[header.index("TarNpcDataID0")] = str(target_id)
+            child[header.index("TarPosY0")] = "3.3"
+            if mission_id == 655 and problem == "target_contact":
+                child[header.index("TarNpcDataID0")] = "39"
+            if mission_id == 655 and problem == "target_scene":
+                child[header.index("TarNpcSceneID0")] = "18"
+            data.append(child)
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        actors = path.with_name("NpcAttr_JD.txt")
+        actors.write_text(actors.read_text() + "761\t1\t2\t2\n762\t1\t2\t2\n")
+    config = tmp_path / "continuations.json"
+    config.write_text(
+        json.dumps(
+            [
+                {
+                    "limit_id": 101,
+                    "logic_id": 501,
+                    "action": {
+                        "loot": {
+                            "count": 4,
+                            "per_defeat": 1,
+                            "spawn": [{"server_id": 6510 + i, "offset": [0, i * 0.04]} for i in range(4)],
+                        }
+                    },
+                },
+                {
+                    "limit_id": 102,
+                    "logic_id": 502,
+                    "action": {
+                        "loot": {
+                            "count": 6,
+                            "per_defeat": 2,
+                            "spawn": [{"server_id": 6520 + i, "offset": [0, i * 0.04]} for i in range(3)],
+                        }
+                    },
+                },
+            ]
+        )
+    )
+    definitions = json.loads(config.read_text())
+    if problem == "unknown_limit":
+        definitions[0]["limit_id"] = 999
+    elif problem == "logic_reference":
+        definitions[0]["logic_id"] = 999
+    elif problem == "missing_reward":
+        del values["201"]
+        rewards.write_text(json.dumps(values))
+    elif problem == "spawn_count":
+        definitions[0]["action"]["loot"]["spawn"].pop()
+    elif problem == "duplicate_spawn":
+        definitions[0]["action"]["loot"]["spawn"][1]["server_id"] = 6510
+    elif problem == "duplicate_position":
+        definitions[0]["action"]["loot"]["spawn"][1]["offset"] = [0, 0]
+    elif problem == "unreachable_spawn":
+        definitions[0]["action"]["loot"]["spawn"][1]["offset"] = [100, 100]
+    elif problem == "duplicate_limit":
+        definitions[1]["limit_id"] = 101
+    config.write_text(json.dumps(definitions))
+    overlay = tmp_path / "continuations.toml"
+    overlay.write_text(
+        "[scenario]\nguide_delivery_limits = [71, 72]\n"
+        '[scenario.inputs]\nstarter_rewards = "rewards.json"\nmission_rules = "continuations.json"\n'
+    )
+    _, args = parse_options(
+        [],
+        database=":memory:",
+        api_port=0,
+        game_port=0,
+        allow_registration=False,
+        require_game=True,
+        scenario=resolve_scenario(ConfigFiles.load([tmp_path / "world.toml", overlay])),
+    )
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(args)
+        return
+    scene, options = game_options(args)
+    missions = parse_missions(options["quest"])
+    assert missions[655].prerequisites == (831,)
+    assert missions[656].prerequisites == (854,)
+    assert (missions[655].loot.npc_data_id, missions[655].loot.count, missions[655].loot.per_defeat) == (761, 4, 1)
+    assert (missions[656].loot.npc_data_id, missions[656].loot.count, missions[656].loot.per_defeat) == (762, 6, 2)
+    assert missions[655].experience == 12 and missions[656].silver == 36
+
+    assert any(npc.server_id == 6510 and npc.data_id == 761 for npc in scene.npcs)
+    assert any(npc.server_id == 6520 and npc.data_id == 762 for npc in options["extra_scenes"][0].npcs)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "wrong_script",
+        "wrong_event",
+        "invalid_area_action",
+        "missing_prerequisite",
+        "conditional_parent",
+        "unknown_type",
+        "multiple_targets",
+        "wrong_actor_map",
+        "off_ground",
+    ],
+)
+def test_authored_reach_rule_can_deliver_at_an_area_and_register_next_contact(world, tmp_path, problem):
+    """Preserve successive authored movement and interaction objectives with a new actor."""
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        parent = next(row for row in data if row[0] == "831")
+        for mission, limit, logic, kind, flag, value in (
+            (655, 101, 501, 7, "ScriptID", 600),
+            (656, 102, 502, 12, "EventTriggerID", 601),
+        ):
+            child = parent.copy()
+            for name, cell in (
+                ("Id", mission),
+                ("LimitID", limit),
+                ("LogicType", kind),
+                ("LogicID0", logic),
+                ("ScriptID", -1),
+                ("EventTriggerID", -1),
+                ("NextMisID0", -1),
+                (flag, value),
+            ):
+                child[header.index(name)] = str(cell)
+            parent[header.index("NextMisID0")] = str(mission)
+            data.append(child)
+            parent = child
+        if problem == "conditional_parent":
+            header.append("NextMisID1")
+            for row in data:
+                row.append("854" if row[0] == "831" else "-1")
+        elif problem == "unknown_type":
+            data[-1][header.index("LogicType")] = "6"
+        elif problem == "multiple_targets":
+            data[-1][header.index("LogicID1")] = "888"
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        parent = next(row for row in data if row[0] == "831")
+        first = parent.copy()
+        first[0] = "655"
+        first[header.index("ComitNpcDataID")] = "0"
+        first[header.index("ComitPosX")] = "0.75"
+        first[header.index("TarNpcSceneID0")] = "0"
+        first[header.index("TarNpcDataID0")] = "0"
+        second = parent.copy()
+        second[0] = "656"
+        for prefix, suffix in (("Acept", ""), ("Comit", ""), ("Tar", "0")):
+            second[header.index(prefix + "NpcDataID" + suffix)] = "761"
+            second[header.index(prefix + "PosX" + suffix)] = "0.75"
+        second[header.index("TarPosY0")] = "3.3"
+        if problem == "wrong_actor_map":
+            second[header.index("AceptNpcSceneID")] = "18"
+        elif problem == "off_ground":
+            second[header.index("AceptPosY")] = "50"
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data, first, second)) + "\n")
+        actors = path.with_name("NpcAttr_JD.txt")
+        actors.write_text(actors.read_text() + "761\t5\t1\t2\n")
+    world.game_mission_rules = tmp_path / "rules.json"
+    world.game_mission_rules.write_text(
+        json.dumps(
+            [
+                {
+                    "limit_id": 101,
+                    "logic_id": 501,
+                    "script_id": 600,
+                    "action": {"reach": {"point": "delivery", "radius": 0.25, "requires_interaction": True}},
+                },
+                {
+                    "limit_id": 102,
+                    "logic_id": 502,
+                    "event_id": 601,
+                    "action": {"reach": {"point": "target", "radius": 0.25, "requires_interaction": True}},
+                },
+            ]
+        )
+    )
+    definitions = json.loads(world.game_mission_rules.read_text())
+    if problem == "wrong_script":
+        definitions[0]["script_id"] = 601
+    elif problem == "wrong_event":
+        definitions[1]["event_id"] = 602
+    elif problem == "invalid_area_action":
+        definitions[0]["action"]["reach"]["requires_interaction"] = False
+    elif problem == "missing_prerequisite":
+        definitions.pop(0)
+    world.game_mission_rules.write_text(json.dumps(definitions))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    scene, options = game_options(world)
+    missions = parse_missions(options["quest"])
+    first, second = missions[655], missions[656]
+    assert first.prerequisites == (831,) and first.npc.data_id == 39
+    assert first.action.position == (0.75, 2.5, 0.25) and first.requires_interaction
+    assert first.turn_in_npc.data_id is None and first.turn_in_on_interaction
+    assert first.turn_in_npc.area.radius == first.action.radius
+    assert second.prerequisites == (655,) and second.npc.data_id == 761
+    assert second.action.position == first.action.position and second.requires_interaction
+    assert not second.turn_in_on_interaction
+    assert any(npc.data_id == 761 and npc.position == second.action.position for npc in scene.npcs)

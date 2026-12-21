@@ -147,3 +147,81 @@ def read_mission_links(root):
         raise ValueError("Missing CDN mission links")
 
     return catalog
+
+
+def read_mission_server_rows(root):
+    """Read the numeric admission, reward and objective references of each quest.
+
+    Args:
+        root: Mounted resource root.
+
+    Returns:
+        Validated source rows by mission ID.
+
+    Raises:
+        ValueError: A row is invalid or inconsistent across locales.
+    """
+    return localized_rows(
+        root,
+        "MisBase",
+        None,
+        (
+            "LimitID",
+            "BonusID",
+            "ScriptID",
+            "AutoAccept",
+            "AutoComit",
+            "EventTriggerID",
+            "IsCanAbandon",
+            "LogicID0",
+            "LogicID1",
+            "LogicID2",
+        ),
+        integers=True,
+    )
+
+
+def read_mission_contacts(root, keys):
+    """Read acceptance, delivery and first target coordinates for selected quests.
+
+    Args:
+        root: Mounted resource root.
+        keys: Selected mission IDs.
+
+    Returns:
+        Validated contact fields by mission ID.
+
+    Raises:
+        ValueError: A localized contact row is absent or inconsistent.
+    """
+    fields = tuple(
+        prefix + field + suffix
+        for prefix, suffix in (("Acept", ""), ("Comit", ""), ("Tar", "0"))
+        for field in ("NpcSceneID", "NpcDataID", "PosX", "PosY", "PosZ")
+    )
+    return localized_rows(root, "MisDictionary", keys, (*fields, "AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+
+
+def unconditional_predecessors(catalog, keys, label):
+    """Select direct, unconditional server predecessors for each chosen quest.
+
+    Args:
+        catalog: Validated mission links indexed by quest ID.
+        keys: Selected quest IDs.
+        label: Description of selected quests for diagnostics.
+
+    Returns:
+        Predecessor IDs in catalog order, grouped by each selected quest.
+
+    Raises:
+        ValueError: An incoming route uses a branch or client-side predecessor.
+    """
+    incoming = {key: [] for key in keys}
+    for previous, (client, links, _) in catalog.items():
+        for branch, key in links.items():
+            if key not in incoming:
+                continue
+            if client or branch != "NextMisID0" or len(links) != 1:
+                raise ValueError(f"Ambiguous predecessor {previous} for {label} {key}")
+            incoming[key].append(previous)
+    return incoming

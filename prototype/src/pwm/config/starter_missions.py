@@ -4,11 +4,17 @@ import json
 from dataclasses import replace
 from graphlib import TopologicalSorter
 
-from pwm.config.mission_catalog import localized_rows, read_mission_links
+from pwm.config.mission_catalog import (
+    localized_rows,
+    read_mission_contacts,
+    read_mission_links,
+    read_mission_server_rows,
+    unconditional_predecessors,
+)
 from pwm.game.global_game import SceneNpc
 
 
-def starter_missions(root, profiles, rewards_path, *, delivery_limits=None):
+def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, continuation_rules=None):
     """Build the supported guide objectives for every mapped profession.
 
     Args:
@@ -16,6 +22,7 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None):
         profiles: Parsed scenes in launch order.
         rewards_path: Local fixed rewards indexed by bonus ID.
         delivery_limits: Optional reviewed limits for same-guide continuations.
+        continuation_rules: Optional file of authored continuation rules.
 
     Returns:
         Starting quests, reviewed deliveries and scene copies containing their guides.
@@ -66,12 +73,8 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None):
         target = [float(placement[f"TarPos{axis}0"]) for axis in "XYZ"]
         scene = cities[city]
         ground = scene.ground
-        if ground is not None and not ground.on_surface(target):
-            x, y, z = target
-            heights = set(ground.surfaces_at(x, z))
-            if len(heights) != 1 or not abs(y - min(heights)) <= 2 * ground.step:
-                raise ValueError(f"Unreachable starter objective {key} on map {city}")
-            target = list(ground.resolve_entry((x, min(heights), z)))
+        if ground is not None:
+            target = grounded_objective(key, city, target, ground)
         guides = [actor for actor in scene.npcs if actor.data_id == data_id]
         if not guides:
             guide = SceneNpc(
@@ -103,6 +106,10 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None):
     quests = list(missions.values())
     if delivery_limits is not None:
         quests.extend(guide_deliveries(root, delivery_limits, rewards, missions, cities))
+    if continuation_rules is not None:
+        from pwm.config.mission_rules import load_continuations
+
+        quests.extend(load_continuations(root, continuation_rules, rewards, quests, cities))
     return quests, [cities.get(scene.class_id, scene) for scene in profiles]
 
 
@@ -206,36 +213,12 @@ def delivery_rules(root, limits, starters):
     if not limits or any(type(limit) is not int or limit <= 0 for limit in limits) or len(set(limits)) != len(limits):
         raise ValueError("Expected distinct positive guide delivery limits")
     catalog = read_mission_links(root)
-    rows = localized_rows(
-        root,
-        "MisBase",
-        None,
-        (
-            "LimitID",
-            "BonusID",
-            "ScriptID",
-            "AutoAccept",
-            "AutoComit",
-            "EventTriggerID",
-            "IsCanAbandon",
-            "LogicID0",
-            "LogicID1",
-            "LogicID2",
-        ),
-        integers=True,
-    )
+    rows = read_mission_server_rows(root)
     selected = set(limits)
     rules = {key: int(row["LimitID"]) for key, row in rows.items() if int(row["LimitID"]) in selected}
     if set(rules.values()) != selected or len(rules) != len(selected) or rules.keys() & starters.keys():
         raise ValueError("Missing or ambiguous guide delivery limits")
-    incoming = {key: [] for key in rules}
-    for previous, (client, links, _) in catalog.items():
-        for branch, key in links.items():
-            if key not in incoming:
-                continue
-            if client or branch != "NextMisID0" or len(links) != 1:
-                raise ValueError(f"Ambiguous predecessor {previous} for guide delivery {key}")
-            incoming[key].append(previous)
+    incoming = unconditional_predecessors(catalog, rules, "guide delivery")
     for key in incoming:
         client, _, kind = catalog[key]
         row = rows[key]
@@ -272,14 +255,7 @@ def guide_deliveries(root, limits, rewards, missions, cities):
         ValueError: The sources disagree, a condition is ambiguous or a reward is missing.
     """
     incoming, rows = delivery_rules(root, limits, missions)
-    fields = tuple(
-        prefix + field + suffix
-        for prefix, suffix in (("Acept", ""), ("Comit", ""), ("Tar", "0"))
-        for field in ("NpcSceneID", "NpcDataID", "PosX", "PosY", "PosZ")
-    )
-    locations = localized_rows(
-        root, "MisDictionary", incoming.keys(), (*fields, "AceptIsFly", "ComitIsFly", "TarPosIsFly0")
-    )
+    locations = read_mission_contacts(root, incoming.keys())
     resolved = dict(missions)
     deliveries = []
     for key in TopologicalSorter(incoming).static_order():
@@ -301,3 +277,27 @@ def guide_deliveries(root, limits, rewards, missions, cities):
         resolved[key] = delivery
         deliveries.append(delivery)
     return deliveries
+
+
+def grounded_objective(key, city, point, ground):
+    """Correct a slightly stale objective height on a single supported surface.
+
+    Args:
+        key: Quest ID used in diagnostics.
+        city: Scene ID used in diagnostics.
+        point: Mounted objective coordinates.
+        ground: Navigation grid in the objective scene.
+
+    Returns:
+        The mounted coordinates or corrected coordinates on one unconditional surface.
+
+    Raises:
+        ValueError: The objective is too far from a surface or ambiguous.
+    """
+    if ground.on_surface(point):
+        return list(point)
+    x, y, z = point
+    heights = set(ground.surfaces_at(x, z))
+    if len(heights) != 1 or not abs(y - min(heights)) <= 2 * ground.step:
+        raise ValueError(f"Unreachable mission objective {key} on map {city}")
+    return list(ground.resolve_entry((x, min(heights), z)))

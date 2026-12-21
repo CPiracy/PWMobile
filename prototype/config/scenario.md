@@ -427,6 +427,46 @@ With the acceptance inputs mounted, the `restart_at_guide` case in
 `tests/game/acceptance_starts.py` also reconnects after each accepted
 delivery and checks the resulting balance.
 
+### Configure authored continuation rules
+
+Set `scenario.inputs.mission_rules` to a separate local JSON file (or use
+`--game-mission-rules`) together with `starter_rewards`. The file contains
+explicit rules matched by `LimitID` and `LogicID0`. Each rule admits the
+role after any directly linked predecessor has been turned in. The loader
+checks all languages, rejects conditional or client-only predecessor links,
+and requires every selected predecessor to have a server profile. It uses
+existing grounded acceptance and delivery contacts on the starting map.
+
+For a defeat objective, author the required count and credit per defeat.
+Supply enough distinct private opponents. Each spawn has a local server ID
+and an X/Z offset relative to the mounted target location. The loader
+resolves that location to the navigation surface, registers the actors
+using the mounted NPC attributes, and rejects duplicate or insufficient
+spawns. Configure each of those server IDs as a private combat target in the
+normal `scenario.profiles.combat` settings. Keep the reward under the mounted
+`BonusID` in `starter_rewards`. This example uses illustrative IDs.
+
+```json
+[{"limit_id": 12, "logic_id": 34,
+  "action": {"loot": {"count": 2, "per_defeat": 1,
+    "spawn": [{"server_id": 100001, "offset": [0, 0]},
+              {"server_id": 100002, "offset": [1, 0]}]}}}]
+```
+
+A ground movement or interaction is selected with an action such as
+`{"reach": {"point": "target", "radius": 0.5, "requires_interaction": true}}`.
+Use `delivery` when the quest objective is the mounted delivery position.
+A delivery without an NPC requires an interaction there. For an authored
+alternative to a script or event, supply its mounted `script_id` or `event_id`
+explicitly in the rule. The loader checks those references against the
+catalog. It implements the authored ground activity through the normal
+mission engine. External scripts and events stay outside this flow.
+
+Use a separate local continuation profile and reward file for authored or
+provisional rules. Checked source values and test balance decisions should
+remain identifiable. Full catalog acceptance still reports every missing
+server mission independently of the selected rules.
+
 ### Check the source of quest loot
 
 For each `action.loot` objective, `--check-acceptance-profile` looks for

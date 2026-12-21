@@ -1,0 +1,266 @@
+"""Bind authored objective parameters to unambiguous mounted quest routes."""
+
+from dataclasses import replace
+from graphlib import TopologicalSorter
+from typing import Annotated, Literal
+
+from pydantic import Field, TypeAdapter
+
+from pwm.config.base import Model
+from pwm.config.mission_catalog import (
+    localized_rows,
+    read_mission_contacts,
+    read_mission_links,
+    read_mission_server_rows,
+    unconditional_predecessors,
+)
+from pwm.config.profile_fields import Distance, Id
+from pwm.config.starter_missions import fixed_reward, grounded_objective
+from pwm.game.global_game import SceneNpc
+
+
+class Spawn(Model):
+    """One private opponent anchored at an offset from the mounted objective."""
+
+    server_id: Id
+    offset: Annotated[list[int | float], Field(min_length=2, max_length=2)]
+
+
+class Defeat(Model):
+    """Authored collection count and award per matching defeat."""
+
+    count: Id
+    per_defeat: Id
+    spawn: Annotated[list[Spawn], Field(min_length=1)]
+
+
+class LootAction(Model):
+    """Bind a collection objective to the mounted target NPC."""
+
+    loot: Defeat
+
+
+class Reach(Model):
+    """Use a mounted objective or delivery location for a grounded action."""
+
+    point: Literal["target", "delivery"]
+    radius: Distance
+    requires_interaction: bool
+
+
+class ReachAction(Model):
+    """A movement or interaction objective with an authored radius."""
+
+    reach: Reach
+
+
+class Rule(Model):
+    """A predecessor-only admission condition and one explicitly authored objective."""
+
+    limit_id: Id
+    logic_id: Id
+    action: LootAction | ReachAction
+    script_id: Id | None = None
+    event_id: Id | None = None
+
+
+def load_continuations(root, path, rewards, quests, cities):
+    """Resolve authored ground objectives and register their required contacts.
+
+    Args:
+        root: Mounted catalog root.
+        path: Local JSON file with authored rules.
+        rewards: Local fixed rewards indexed by bonus reference.
+        quests: Previously resolved quest profiles in prerequisite order.
+        cities: Starting map profiles with registered guides.
+
+    Returns:
+        Additional quest profiles in prerequisite order.
+
+    Raises:
+        ValueError: A rule, route, target or reward is missing or ambiguous.
+    """
+    rules = TypeAdapter(Annotated[list[Rule], Field(min_length=1)]).validate_json(path.read_bytes())
+    by_limit = {rule.limit_id: rule for rule in rules}
+    if len(by_limit) != len(rules):
+        raise ValueError("Duplicate authored mission limit")
+    catalog = read_mission_links(root)
+    rows = read_mission_server_rows(root)
+    selected = {key: by_limit[int(row["LimitID"])] for key, row in rows.items() if int(row["LimitID"]) in by_limit}
+    resolved = {quest["mission_id"]: quest for quest in quests}
+    if (
+        len(selected) != len(rules)
+        or {rule.limit_id for rule in selected.values()} != by_limit.keys()
+        or selected.keys() & resolved.keys()
+    ):
+        raise ValueError("Missing or ambiguous authored mission rule")
+    incoming = unconditional_predecessors(catalog, selected, "mission rule")
+    placements = read_mission_contacts(root, selected.keys())
+    contacts = {
+        int(row[prefix + "NpcDataID"])
+        for row in placements.values()
+        for prefix in ("Acept", "Comit")
+        if int(row[prefix + "NpcDataID"]) > 0
+    }
+    contacts.update(
+        int(placements[key]["TarNpcDataID0"])
+        for key, rule in selected.items()
+        if isinstance(rule.action, LootAction) and int(placements[key]["TarNpcDataID0"]) > 0
+    )
+    actors = localized_rows(root, "NpcAttr", contacts, ("Level", "ForceId", "DialogRadius")) if contacts else {}
+    additions = []
+    for key in TopologicalSorter(incoming).static_order():
+        if key in resolved:
+            continue
+        if key not in selected or not incoming[key]:
+            raise ValueError(f"Missing prerequisite route for mission rule {key}")
+        rule, row, placement = selected[key], rows[key], placements[key]
+        supported_types = ((2, 6),) if isinstance(rule.action, LootAction) else ((2, 3), (2, 7), (2, 12))
+        if (
+            catalog[key][0]
+            or catalog[key][2] not in supported_types
+            or rule.logic_id != int(row["LogicID0"])
+            or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
+            or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
+            or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
+            or int(row["AutoAccept"])
+            or int(row["AutoComit"])
+            or row["IsCanAbandon"] not in ("0", "1")
+        ):
+            raise ValueError(f"Unsupported authored action for mission {key}")
+        parents = sorted(incoming[key])
+        city = int(placement["AceptNpcSceneID"])
+        if any(resolved[parent]["scene_class"] != city for parent in parents):
+            raise ValueError(f"Unconfigured cross-map route for mission {key}")
+        if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
+            raise ValueError(f"Unsupported flying objective for mission {key}")
+        giver = contact(key, placement, city, "Acept", cities, actors)
+        delivery = contact(key, placement, city, "Comit", cities, actors, allow_area=True)
+        mission = dict(
+            mission_id=key,
+            scene_class=city,
+            prerequisite_any_of=parents,
+            npc=giver,
+            turn_in_npc=delivery,
+            can_abandon=row["IsCanAbandon"] == "1",
+            **fixed_reward(rewards, row, key),
+        )
+        if isinstance(rule.action, LootAction):
+            npc_id = int(placement["TarNpcDataID0"])
+            if (
+                city != int(placement["TarNpcSceneID0"])
+                or npc_id <= 0
+                or npc_id in (giver["data_id"], delivery.get("data_id"))
+            ):
+                raise ValueError(f"Invalid defeat target for mission {key}")
+            loot = rule.action.loot
+            cities[city] = spawn_defeat_targets(key, cities[city], placement, npc_id, actors[npc_id], loot)
+            mission["action"] = {"loot": {"npc_data_id": npc_id, "count": loot.count, "per_defeat": loot.per_defeat}}
+        else:
+            reach = rule.action.reach
+            if reach.point == "delivery":
+                point = delivery["position"]
+            else:
+                if city != int(placement["TarNpcSceneID0"]):
+                    raise ValueError(f"Missing local target for mission {key}")
+                point = [float(placement[f"TarPos{axis}0"]) for axis in "XYZ"]
+            point = grounded_objective(key, city, point, cities[city].ground)
+            mission["action"] = dict(
+                position=list(point), radius=reach.radius, requires_interaction=reach.requires_interaction
+            )
+            if "data_id" not in delivery:
+                if reach.point != "delivery" or not reach.requires_interaction:
+                    raise ValueError(f"Area delivery requires a local interaction for mission {key}")
+                mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
+                mission["turn_in_on_interaction"] = True
+        resolved[key] = mission
+        additions.append(mission)
+    return additions
+
+
+def contact(key, placement, city, prefix, cities, actors, *, allow_area=False):
+    """Bind a mounted contact on supported ground and register its actor.
+
+    Args:
+        key: Quest ID for diagnostics.
+        placement: Numeric fields from the mounted quest dictionary.
+        city: Expected scene containing the contact.
+        prefix: Acceptance or delivery field prefix.
+        cities: Registered scenes, updated if the actor is missing.
+        actors: Mounted NPC level, force and dialogue radius by data ID.
+        allow_area: Permit a delivery location without an NPC.
+
+    Returns:
+        A runtime contact or delivery area.
+
+    Raises:
+        ValueError: A contact is absent, ambiguous or off navigable ground.
+    """
+    scene = cities.get(city)
+    position = tuple(float(placement[prefix + "Pos" + axis]) for axis in "XYZ")
+    if int(placement[prefix + "NpcSceneID"]) != city or scene is None or scene.ground is None:
+        raise ValueError(f"Missing mission contact scene for {key}")
+    if not scene.ground.on_surface(position):
+        raise ValueError(f"Mission contact lacks ground support for {key}")
+    actor_id = int(placement[prefix + "NpcDataID"])
+    if actor_id <= 0:
+        if not allow_area:
+            raise ValueError(f"Missing acceptance actor for mission {key}")
+        return dict(position=list(position), radius=0.5)
+    matches = [actor for actor in scene.npcs if actor.data_id == actor_id]
+    attrs = actors[actor_id]
+    if matches:
+        if (
+            len(matches) != 1
+            or matches[0].position[::2] != position[::2]
+            or not scene.ground.supports_grounded_move(matches[0].position, position)
+            or not scene.accepts_move(matches[0].position, position)
+        ):
+            raise ValueError(f"Ambiguous mission contact {actor_id} for {key}")
+    else:
+        actor = SceneNpc(
+            server_id=2_000_000 + actor_id,
+            data_id=actor_id,
+            position=position,
+            level=int(attrs["Level"]),
+            force=int(attrs["ForceId"]),
+        )
+        if any(previous.server_id == actor.server_id for previous in scene.npcs):
+            raise ValueError(f"Duplicate mission actor instance {actor_id} for {key}")
+        cities[city] = replace(scene, npcs=(*scene.npcs, actor))
+    return dict(data_id=actor_id, position=list(position), radius=float(attrs["DialogRadius"]))
+
+
+def spawn_defeat_targets(key, scene, placement, npc_id, attrs, loot):
+    """Register enough distinct grounded private opponents for one objective.
+
+    Args:
+        key: Quest ID for diagnostics.
+        scene: The scene containing the authored encounter.
+        placement: Numeric fields with the mounted objective position.
+        npc_id: Mounted NPC data ID of each opponent.
+        attrs: NPC level and force.
+        loot: Authored defeat counter and spawn positions relative to the objective.
+
+    Returns:
+        Scene with its original actors and the authored opponents.
+
+    Raises:
+        ValueError: A spawn is invalid or insufficient for the requested defeat count.
+    """
+    if len(loot.spawn) * loot.per_defeat < loot.count:
+        raise ValueError(f"Insufficient private opponents for mission {key}")
+    ids = {actor.server_id for actor in scene.npcs}
+    positions = {actor.position for actor in scene.npcs if actor.data_id == npc_id}
+    x, y, z = (float(placement[f"TarPos{axis}0"]) for axis in "XYZ")
+    origin = scene.ground.resolve_entry(grounded_objective(key, scene.class_id, (x, y, z), scene.ground))
+    additions = []
+    for spawn in loot.spawn:
+        dx, dz = spawn.offset
+        position = scene.ground.resolve_entry((x + dx, origin[1], z + dz))
+        if spawn.server_id in ids or position in positions or not scene.accepts_move(origin, position):
+            raise ValueError(f"Duplicate or unreachable opponent for mission {key}")
+        ids.add(spawn.server_id)
+        positions.add(position)
+        additions.append(SceneNpc(spawn.server_id, npc_id, position, int(attrs["Level"]), int(attrs["ForceId"])))
+    return replace(scene, npcs=(*scene.npcs, *additions))

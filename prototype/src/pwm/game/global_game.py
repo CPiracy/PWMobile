@@ -13182,6 +13182,20 @@ class GameHandler(BaseRequestHandler):
                 self.sync_deliveries(grant.letters, grant.now)
             self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, command_type(SYNC_FLIGHT_TUTORIAL_REWARD)(f1=True))
 
+    def allows_wall_slide(self):
+        """Limit ground projections to public routes and the current scripted ride.
+
+        Returns:
+            Whether the active scene permits a checked step along a wall.
+        """
+        scene = self.scene
+        if scene.duel is not None:
+            return False
+        if self.copy_mount is not None:
+            quest = self.server.copy_event_quests.get(scene.class_id)
+            return quest is not None and quest.copy_scene.transient_mount is self.copy_mount[0]
+        return scene.supports_public_lines and scene.class_id not in self.server.restricted_recovery_maps
+
     def move(self, payload, *, decoded=None):
         """Save valid movement before updating the player and notifying peers.
 
@@ -13233,10 +13247,7 @@ class GameHandler(BaseRequestHandler):
                 and attempt is None
                 and not fields.get(5, 0)
                 and self.airbus_ride is None
-                and self.copy_mount is None
-                and scene.supports_public_lines
-                and scene.duel is None
-                and scene.class_id not in self.server.restricted_recovery_maps
+                and self.allows_wall_slide()
             ):
                 slide = scene.wall_slide(self.position, position)
                 if slide is not None:

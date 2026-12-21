@@ -31942,7 +31942,8 @@ intro_cutscene = 8123
         from pwm.game.navigation import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
-        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
+        wall = struct.pack("<IBBHH", 0, 1, 0, 815, 208)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 1.0, 10.0, 4, 2) + (cell + wall) * 4)
         source = Scene(592, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
         destination = Scene(
             606, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=592, environment_id=-1
@@ -32065,6 +32066,13 @@ intro_cutscene = 8123
                         ),
                         (*pose, 606),
                     )
+                self.flush_commands(client)
+                for target in ((1.0, 2.5, 0.5625), (1.0, 2.5, 0.625)):
+                    client.send(13032, position(target))
+                    self.assertEqual(self.take(client, 10049), {1: role, 2: 100, 3: 250, 4: 25})
+                    self.flush_commands(client)
+                    saved = game.role("local", role)
+                    self.assertEqual(tuple(saved[axis] for axis in "xyz"), (1.0, 2.5, 0.25))
                 client.send(11637, trigger)
                 self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 2})
                 expect_cleared(client, role)

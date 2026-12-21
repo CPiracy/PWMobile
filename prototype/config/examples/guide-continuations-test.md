@@ -82,7 +82,7 @@ therefore reports missing quests.
   [local client exercise](../../../research/quest-runtime.md#живой-цикл-задания-321).
 - The 341 and 361 counter goals use the mounted four-counter display.
   The amount of credit per defeat, private spawn offsets, attack stats,
-  remaining rewards, and unconfirmed attack selections are authored
+  and unconfirmed attack selections are authored
   development settings. The damage is 20 per hit, HP is 80, cooldown is one
   second, and attack radii range from 2 to 12 units.
 - Quest 945 uses the [observed Found Wanting rule](../../../research/quest-runtime.md#found-wanting-945-в-исходном-global): completion on acceptance, separate NPC hand-in, 0 XP and 100 silver. The observation covered a fresh Blademaster; applying the rule to the other three professions sharing 945 is a development extrapolation.
@@ -94,8 +94,8 @@ therefore reports missing quests.
 - The 137, 1982, 705, 183, 1986 and 282 copy routes use mounted conditional
   mission links and scene classes. For 705 the copy scene is 458 even though
   its mounted mission target is 185. The three-target battle (two puppets
-  with 40 HP and one with 120 HP), runner positions and 34 XP plus 54 silver
-  are authored test balance, with ordinary configured attacks.
+  with 40 HP and one with 120 HP) and runner positions are local test settings.
+  Each route grants the checked 34 XP and 54 silver.
 - Quests 5602, 5603 and 5604 restore the previously checked
   [Tellus sequence](../../../research/quest-runtime.md#сквозной-цикл-labtellus):
   story 293, cutscene 570 and story 294 in copy 605, a five-second timer,
@@ -162,9 +162,23 @@ therefore reports missing quests.
   selected floor Y=329.18). The floor choices and actor offsets are local
   navigation settings.
 
-The `reviewed` and `test` reward files distinguish checked bonus values and
-mounted catalog values from the balance assumptions. Keep the two files
-separate when changing rewards.
+The two reward files keep separate sets of bonus references to make local
+balance edits independent of the reviewed routes. Both now match the fixed
+XP, silver, Spirit, items and permanent titles in the local 1.799.0
+`MisBase` and `MisBonus` tables. The server reads these bonuses from the
+profile because the mounted CDN lacks `MisBonus`. It validates each used
+title against the mounted `TitleData` tables before starting.
+
+| Missions | XP | Silver | Spirit | Permanent title |
+|---|---:|---:|---:|---:|
+| 321, 341, 361 | 73 | 117 | 10 | 114 |
+| 943, 944, 945 | 0 | 100 | 20 | 150 |
+
+The starting bonus file is still a separate test input. The title award
+test covers ownership and repeated delivery. It does not measure title
+stat bonuses or client rendering.
+
+
 For the separate Beast and Winged beetle battle experiment, see the
 [optional extra battle profile](guide-continuations-beetle-extra-test.md).
 The spawn offsets and actor instance IDs are authored for this test. The

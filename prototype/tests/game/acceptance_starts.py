@@ -26,6 +26,7 @@ from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options, world_options
 from pwm.db import combat as combat_store
 from pwm.db import missions as mission_store
+from pwm.db.titles import load_titles
 from pwm.game.global_combat import SKILL_FINISH, TARGET_HP, USE_SKILL
 from pwm.game.global_game import LEAVE_COPY_SCENE, GlobalGameServer
 from pwm.game.global_inventory import load_bag
@@ -330,7 +331,23 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             if mission.items:
                 for stack in load_bag(database, role).values():
                     items[stack.item_id] += stack.quantity
-        return silver, items
+            titles = {title for title, _ in load_titles(database, role)} if mission.title_id else set()
+        return silver, items, titles
+
+    def check_reward(state, mission, before, balance):
+        """Compare a delivered reward with all balances held before the objective."""
+        account, role, *_ = state
+        silver, items, titles = balance
+        persisted = game.role(account, role)
+        if not options.get("progression"):
+            assert persisted["experience"] == before["experience"] + mission.experience, state
+        assert (persisted["skill_soul"] or 0) == (before["skill_soul"] or 0) + mission.skill_soul, state
+        for item, amount in mission.items:
+            items[item] += amount
+        if mission.title_id is not None:
+            titles.add(mission.title_id)
+        assert holdings(role, mission) == (silver + mission.silver, items, titles), state
+        return persisted
 
     def complete_delivery(pair):
         """Resume a delivery and check the effect of a second turn-in.
@@ -346,7 +363,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         with select_role(state) as client:
             check_saved_mission(client, mission.mission_id, 1)
             before = game.role(account, role)
-            silver, items = holdings(role, mission)
+            balance = holdings(role, mission)
             scene = game.scenes[mission.scene_class]
             x, _, z = mission.action.position
             step = next(
@@ -360,13 +377,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             client.send(13032, position(step))
             assert wait_for(client, 11827) == {1: mission.mission_id, 2: 0, 3: 2}, state
             turn_in(client, mission.mission_id, key)
-            persisted = game.role(account, role)
-            if not options.get("progression"):
-                assert persisted["experience"] == before["experience"] + mission.experience, state
-            assert (persisted["skill_soul"] or 0) == (before["skill_soul"] or 0) + mission.skill_soul, state
-            for item, amount in mission.items:
-                items[item] += amount
-            assert holdings(role, mission) == (silver + mission.silver, items), state
+            persisted = check_reward(state, mission, before, balance)
             return account, role, state[2], tuple(persisted[k] for k in "xyz"), state[4], key
 
     def walk_area(client, state, scene, start, area, *, require_step=False):
@@ -715,7 +726,6 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         """Commit the completed objective once and compare all configured reward fields."""
         account, role, _, _, _, key = state
         scene = game.scenes[mission.scene_class]
-        silver, items = balance
         if mission.turn_in_on_interaction:
             assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
             client.send(12895, integer(1, mission.mission_id))
@@ -723,13 +733,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         else:
             saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
             turn_in(client, mission.mission_id, key)
-        persisted = game.role(account, role)
-        if not options.get("progression"):
-            assert persisted["experience"] == before["experience"] + mission.experience, state
-        assert (persisted["skill_soul"] or 0) == (before["skill_soul"] or 0) + mission.skill_soul, state
-        for item, amount in mission.items:
-            items[item] += amount
-        assert holdings(role, mission) == (silver + mission.silver, items), state
+        check_reward(state, mission, before, balance)
         return account, role, mission.scene_class, saved, mission.mission_id, key
 
     def finish_pending_victory(pending):
@@ -759,8 +763,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
                 client.send(12895, integer(1, mission_id))
             for _ in range(3):
                 assert wait_for(client, 12550) == {1: mission_id, 2: 0}, state
-            assert game.role(account, role)["experience"] == before["experience"], state
+            after = game.role(account, role)
+            assert after["experience"] == before["experience"], state
+            assert after["skill_soul"] == before["skill_soul"], state
             assert holdings(role, mission) == balance, state
+            if mission.title_id is not None:
+                assert mission.title_id in balance[2], state
             with web.transaction() as database:
                 assert mission_store.mission_stage(database, role, mission_id) == mission_store.TURNED_IN
 

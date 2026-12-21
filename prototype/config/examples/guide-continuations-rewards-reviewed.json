@@ -1,11 +1,15 @@
 {
   "321": {
     "experience": 73,
-    "silver": 117
+    "silver": 117,
+    "skill_soul": 10,
+    "title_id": 114
   },
   "945": {
     "experience": 0,
-    "silver": 100
+    "silver": 100,
+    "skill_soul": 20,
+    "title_id": 150
   },
   "713": {
     "experience": 34,

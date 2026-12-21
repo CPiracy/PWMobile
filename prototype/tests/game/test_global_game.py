@@ -29629,6 +29629,10 @@ class GlobalGameTest(LoopbackCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role, class_id=41), (6, 6, 7))
                 self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12017, repeated=True), [(1, 42), (2, 1)])
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
 
     def test_four_configured_origins_survive_disconnect_before_intro_completion(self):
         """Keep the original location when all profile defaults change between sessions."""

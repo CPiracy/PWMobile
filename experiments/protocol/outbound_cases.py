@@ -29,6 +29,9 @@ def example(number, name):
 
 
 OUTBOUND_CASES = {
+    "test_global_game::test_birth_scene_is_selected_once_and_keeps_saved_position": {
+        12017: lambda m: list(m.f1) == [42] and list(m.f2) == [True],
+    },
     "test_authored_home::test_owner_relocates_one_saved_object_through_the_native_editor": {
         10971: lambda m: m.f3 == 2 and (m.f4.f2, m.f4.f5, m.f4.f6, m.f4.f7) == (732403, 12, 7, 82),
     },

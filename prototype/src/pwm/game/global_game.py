@@ -784,6 +784,8 @@ RECHARGE_CATALOG_VISIBILITY = 10289
 RECHARGE_REQUEST = lab_test_recharges.RECHARGE_REQUEST
 CENTRE_NOTICE = 10006
 SYNC_RECHARGE_DATA = 12229
+SYNC_COMMON_FLAGS = 12017
+BIRTH_INTRO_PLAYED = 42
 REQUEST_PRE_SEASON_INFO = 12721
 PRE_SEASON_INFO = 10756
 MANUAL_LEVEL_UP = 10381
@@ -3002,6 +3004,7 @@ class GameHandler(BaseRequestHandler):
         self.role_id = None
         self.unavailable_commands = set()
         self.scene_acknowledged = False
+        self.restore_birth_intro_flag = False
         self.supreme_calendar_config = None
         self.supreme_calendar_active = False
         self.home_decoration_guid = None
@@ -5099,6 +5102,10 @@ class GameHandler(BaseRequestHandler):
                     self.role_selection_pending = False
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
+                    if self.restore_birth_intro_flag:
+                        self.reply(
+                            SYNC_COMMON_FLAGS, command_type(SYNC_COMMON_FLAGS)(f1=[BIRTH_INTRO_PLAYED], f2=[True])
+                        )
                     self.sync_pre_season()
                     if self.scene.jump_landing is not None:
                         self.reply(
@@ -11660,6 +11667,8 @@ class GameHandler(BaseRequestHandler):
         self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=0, f2=role_id))
         record("game_role_selected", role_id=role_id)
         self.enter_scene(role)
+        origin = self.server.start_scenes.get(role["profession"], self.server.scene)
+        self.restore_birth_intro_flag = self.scene is origin and origin.intro_cutscene is not None
         self.entry_friend_list = self.full_friend_list(role_id)
         self.reply(FULL_FRIEND_LIST, self.entry_friend_list)
         with self.server.world.transaction() as database:
@@ -11779,6 +11788,7 @@ class GameHandler(BaseRequestHandler):
         had_scene_player = self.scene_player is not None
         with self.send_lock:
             self.scene_acknowledged = False
+            self.restore_birth_intro_flag = False
             self.home_decoration_guid = None
             self.star_shift_draft = None
             self.entry_friend_list = None
@@ -12728,6 +12738,7 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
+            self.restore_birth_intro_flag = False
             self.home_decoration_guid = None
             self.star_shift_draft = None
             self.visible_shared_targets.clear()

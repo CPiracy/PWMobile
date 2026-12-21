@@ -164,6 +164,10 @@ uv run --locked python tools/check_wheel.py
 
 The first command runs CDN tests. The second runs the full suite, including tests for the development tools in `../experiments/`.
 
+On Linux or WSL, run `make quick` for protocol, configuration, profile and clock checks. Use `make integration TESTS="tests/api tests/cdn"` to focus on specific directories. The default integration selection covers the game, API, database and CDN. `make load` exercises the catalog progression scenario alone. `make full` runs every collected test, including that scenario. Parallel targets use two workers by default. Use `make full WORKERS=16` on the RTX host.
+
+Each target replaces its XML and JSON reports in `../out/tests`. Preserve a baseline in a separate directory with `make full REPORTS=../out/base`. Compare on the same host with the same worker count using `uv run --locked python ../experiments/pytest_timings.py ../out/tests/full.xml --baseline ../out/base/full.xml`. The total difference requires matching successful cases without skips. Individual durations overlap across workers, so their sum measures neither elapsed time nor CPU use.
+
 For a sparse checkout, keep the test data alongside the source tree.
 The progress and command coverage tests also read `../research/gameplay-progress.md`
 and `../research/dungeon-coverage.md` to validate markers and evidence links.

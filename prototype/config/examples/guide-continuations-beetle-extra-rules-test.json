@@ -1,0 +1,68 @@
+[
+  {
+    "limit_id": 1975,
+    "logic_id": 139,
+    "client_accept": {
+      "logic_id": 139,
+      "min_level": 1,
+      "professions": [
+        6,
+        14
+      ]
+    },
+    "action": {
+      "copy_scene": {
+        "scene_class": 189,
+        "min_level": 1,
+        "professions": [
+          6,
+          14
+        ],
+        "excluded_missions": [],
+        "enter_on_accept": false,
+        "defeat_targets": [
+          2100310
+        ],
+        "return_position": [
+          126.19,
+          305.96,
+          279.53
+        ]
+      }
+    }
+  },
+  {
+    "limit_id": 1976,
+    "logic_id": 140,
+    "client_accept": {
+      "logic_id": 140,
+      "min_level": 1,
+      "professions": [
+        2,
+        3,
+        8
+      ]
+    },
+    "action": {
+      "copy_scene": {
+        "scene_class": 190,
+        "min_level": 1,
+        "professions": [
+          2,
+          3,
+          8
+        ],
+        "excluded_missions": [],
+        "enter_on_accept": false,
+        "defeat_targets": [
+          2100320
+        ],
+        "return_position": [
+          235.88,
+          299.41,
+          175.23
+        ]
+      }
+    }
+  }
+]

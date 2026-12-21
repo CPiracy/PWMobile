@@ -4,10 +4,12 @@ import struct
 import unittest
 
 import test_global_game as fixture
-from protocol.fixture_fields import integer
+from loopback_client import pending_packets
+from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.config.quests import Instance
-from pwm.game.global_game import Scene
+from pwm.db import missions as mission_store
+from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_missions import ACCEPTED, WAIT_ENTER_COPY_SCENE, parse_missions
 from pwm.game.navigation import PoleGrid
 
@@ -31,6 +33,99 @@ class AutoCopyEntryTest(unittest.TestCase):
     def test_automatic_copy_entry_requires_its_separately_configured_area(self):
         """Enter only at the separately authored lower-layer approach point."""
         self.check_follow_up_copy_entry(restricted=True)
+
+    def test_client_invitation_delays_battle_entry_and_refuses_another_profession(self):
+        """Keep admission tied to the invited profession after a shared prerequisite and restart."""
+        source_id, copy_id, first_id, next_id = 9011, 9012, 7621, 7622
+        spawn, arrival = (0.25, 2.5, 0.25), (0.75, 2.5, 0.25)
+        floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + floor * 2)
+        source = Scene(source_id, spawn, ground=ground, require_ground_contact=True)
+        target = SceneNpc(9013, 991, arrival, 1, 3)
+        destination = Scene(
+            copy_id, arrival, ground=ground, require_ground_contact=True, exit_to=source_id, npcs=(target,)
+        )
+        npc = {"data_id": 602, "position": list(spawn), "radius": 0.2}
+        predecessor = {
+            "scene_class": source_id,
+            "mission_id": first_id,
+            "npc": npc,
+            "action": {"complete_on_accept": True},
+        }
+        follow_up = {
+            "scene_class": source_id,
+            "mission_id": next_id,
+            "prerequisite_id": first_id,
+            "npc": None,
+            "turn_in_npc": npc,
+            "client_accept": {"logic_id": 502, "min_level": 1, "profession": 1},
+            "action": {
+                "copy_scene": {
+                    "scene_class": copy_id,
+                    "min_level": 1,
+                    "profession": 1,
+                    "excluded_missions": [],
+                    "defeat_targets": [target.server_id],
+                    "return_position": list(spawn),
+                }
+            },
+        }
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": 9014, "min_level": 1, "damage": 10, "radius": 1.5, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": copy_id, "server_id": target.server_id, "hp": 10, "requires_mission": next_id}],
+        }
+        options = dict(extra_scenes=(destination,), quest=[predecessor, follow_up], combat=combat)
+        first, next_mission = integer(1, first_id), integer(1, next_id)
+
+        def reply(client, expected):
+            """Drain preceding scene updates and decode the requested response."""
+            for opcode, payload in pending_packets(client, expected):
+                if opcode == expected:
+                    return dict(scalar_fields(payload))
+            self.fail(f"Missing response {expected}")
+
+        with self.serve(source, **options) as (web, game):
+            for key, job, name in ((fixture.TEST_KEY, 1, "InviteAllowed"), (fixture.OTHER_KEY, 2, "InviteDenied")):
+                with self.connect(game, self.ticket(web, key)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name, profession=job)
+                    self.read_scene(client, role, class_id=source_id)
+                    client.send(10276, integer(1, 1))
+                    client.send(1)
+                    reply(client, 2)
+                    client.send(11257, next_mission)
+                    self.assertEqual(reply(client, 10482), {2: 0})
+                    client.send(11257, first)
+                    self.assert_mission_entry(reply(client, 10482)[1], first_id, ACCEPTED)
+                    client.send(12895, first)
+                    self.assertEqual(reply(client, 12550), {1: first_id, 2: 1})
+                    client.send(11257, next_mission)
+                    accepted = reply(client, 10482)
+                    if job == 1:
+                        self.assert_mission_entry(accepted[1], next_id, WAIT_ENTER_COPY_SCENE)
+                        self.assertEqual(game.role("local", role)["scene_class"], source_id)
+                        invited = role
+                    else:
+                        self.assertEqual(accepted, {2: 0})
+                        client.send(11385, next_mission)
+                        client.send(1)
+                        reply(client, 2)
+                        with web.transaction() as database:
+                            self.assertIsNone(mission_store.mission_stage(database, role, next_id))
+
+        with self.serve(source, **options) as (web, game):
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, invited))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, invited, class_id=source_id), spawn)
+                client.send(10276, integer(1, 1))
+                self.assert_mission_entry(reply(client, 11306)[1], next_id, WAIT_ENTER_COPY_SCENE)
+                client.send(11385, next_mission)
+                self.assertEqual(reply(client, 11827), {1: next_id, 2: 0, 3: ACCEPTED})
+                self.assertEqual(self.read_scene(client, invited, class_id=copy_id, include_config=False), arrival)
 
     def check_follow_up_copy_entry(self, *, restricted):
         """Exercise the same automatic chain with an optional entrance area.

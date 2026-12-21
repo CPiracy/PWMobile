@@ -636,8 +636,8 @@ def parse_mission(profile, previous_mission_id):
     """Validate and parse one mission profile.
 
     Scripted copies need an explicit return position for their final event.
-    A client-accepted scripted copy also uses this position when the role leaves
-    early, because there is no acceptance NPC. A regular copy can specify a
+    A client-accepted copy also uses this position when the role leaves early,
+    because there is no acceptance NPC. A regular copy can specify a
     return position for its Leave action. A scripted copy can announce a first
     event that has a start message as soon as the server assigns the scene.
     A prerequisite_any_of list replaces the single or default predecessor.
@@ -871,17 +871,23 @@ def parse_mission(profile, previous_mission_id):
     client_accept = None
     if "client_accept" in profile:
         values = profile["client_accept"]
-        scripted_copy = copy_scene is not None and bool(copy_scene.events)
+        copy_objective = (
+            copy_scene is not None
+            and bool(copy_scene.events or copy_scene.defeat_targets)
+            and copy_scene.return_position is not None
+        )
         if (
             npc is not None
             or not prerequisites
-            or not (requires_interaction or scripted_copy)
+            or not (requires_interaction or copy_objective)
             or not isinstance(values, dict)
             or values.keys() - {"profession", "professions"} != {"logic_id", "min_level"}
             or not positive_item_integer(values["logic_id"])
             or not positive_item_integer(values["min_level"])
         ):
-            raise ValueError("A client acceptance requires a prerequisite and an interaction or scripted copy")
+            raise ValueError(
+                "A client acceptance requires a prerequisite and an interaction or complete copy objective"
+            )
         profession, professions = parse_profession_admission(values)
         client_accept = MissionClientAccept(values["logic_id"], values["min_level"], profession, professions)
     elif copy_scene is not None and npc is None and not prerequisites:

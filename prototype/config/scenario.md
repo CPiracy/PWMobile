@@ -544,9 +544,11 @@ Its client-side action duration remains a client responsibility.
 
 A manually requested server copy without a mounted acceptance NPC uses
 `client_accept` with its logic ID, minimum level and profession restriction.
-The authored copy must have matching profession admission and scripted events.
-Its acceptance, entry, event acknowledgements, battles and return use the
-existing mission copy engine.
+The authored copy must have matching profession admission, a checked return
+and either scripted events or real defeat targets. Without scripted events,
+entry is delayed until the ordinary copy request. Its acceptance, entry,
+event acknowledgements, battles and return use the existing mission copy
+engine.
 
 For an experimental client-only NPC copy, use `client_copy = true` in the
 JSON rule. This opt-in requires the mounted client-only flag, an explicit

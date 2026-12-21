@@ -1573,9 +1573,18 @@ def test_client_action_requires_an_explicit_npc_route_and_separate_area_delivery
 
 @pytest.mark.parametrize(
     "problem",
-    [None, "no_invitation", "wrong_logic", "different_professions", "missing_event", "mounted_giver", "client_source"],
+    [
+        None,
+        "no_invitation",
+        "wrong_logic",
+        "different_professions",
+        "plain_battle",
+        "empty_objective",
+        "mounted_giver",
+        "client_source",
+    ],
 )
-def test_client_requested_server_copy_uses_ordinary_scripted_admission(world, tmp_path, problem):
+def test_client_requested_server_copy_uses_ordinary_admission(world, tmp_path, problem):
     """A mounted server copy without a giver accepts only its explicit client invitation."""
     from pwm.game.global_missions import parse_missions
 
@@ -1603,14 +1612,18 @@ def test_client_requested_server_copy_uses_ordinary_scripted_admission(world, tm
             "min_level": 1,
             "profession": 1 if problem == "different_professions" else 0,
         }
-    if problem != "missing_event":
+    if problem not in ("plain_battle", "empty_objective"):
         rules[1]["action"]["copy_scene"]["events"] = [{"cutscene": 33}]
+    elif problem == "empty_objective":
+        del rules[1]["action"]["copy_scene"]["defeat_targets"]
     world.game_mission_rules.write_text(json.dumps(rules))
-    if problem:
+    if problem not in (None, "plain_battle"):
         with pytest.raises(ValueError):
             game_options(world)
         return
     mission = parse_missions(game_options(world)[1]["quest"])[656]
     assert mission.npc is None and mission.client_accept.logic_id == 502
     assert mission.client_accept.allowed_professions == mission.copy_scene.allowed_professions == (0,)
-    assert mission.copy_scene.events and mission.copy_scene.defeat_targets == (9000,)
+    assert mission.copy_scene.defeat_targets == (9000,)
+    assert bool(mission.copy_scene.events) is (problem is None)
+    assert mission.copy_scene.enter_on_accept is (problem is None)

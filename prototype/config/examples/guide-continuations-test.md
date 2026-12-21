@@ -165,6 +165,8 @@ therefore reports missing quests.
 The `reviewed` and `test` reward files distinguish checked bonus values and
 mounted catalog values from the balance assumptions. Keep the two files
 separate when changing rewards.
+For the separate Beast and Winged beetle battle experiment, see the
+[optional extra battle profile](guide-continuations-beetle-extra-test.md).
 The spawn offsets and actor instance IDs are authored for this test. The
 layout can instead use `target_mission_id` with an authored server instance
 ID, as in 1977, to resolve the target actor and terrain point directly from

@@ -228,12 +228,7 @@ def load_continuations(root, path, rewards, quests, scenes):
                 or not admitted <= professions
                 or "data_id" not in delivery
                 or (isinstance(rule.action, ReachAction) and not rule.action.reach.requires_interaction)
-                or (
-                    isinstance(rule.action, Copy)
-                    and (
-                        not rule.action.copy_scene.events or set(rule.action.copy_scene.allowed_professions) != admitted
-                    )
-                )
+                or (isinstance(rule.action, Copy) and (set(rule.action.copy_scene.allowed_professions) != admitted))
             ):
                 raise ValueError(f"Incompatible client milestone for mission {key}")
             mission["client_accept"] = invitation.model_dump(exclude_none=True)

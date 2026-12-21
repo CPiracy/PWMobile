@@ -225,3 +225,27 @@ def test_quest_admission_rejects_two_profession_fields(section):
         Profiles(quest=profile | {"npc": {"json_null": True}})
     with pytest.raises(ValueError):
         parse_mission(profile, 109)
+
+
+@pytest.mark.parametrize("problem", [None, "no_targets", "no_prerequisite", "immediate_entry", "missing_return"])
+def test_client_invitation_can_admit_a_delayed_battle_without_a_script(problem):
+    """Allow an explicit client request for a real battle while preserving admission restrictions."""
+    profile = quest_route(1)
+    copy = profile["action"]["copy_scene"]
+    del copy["events"]
+    if problem != "no_targets":
+        copy["defeat_targets"] = [901]
+    if problem == "no_prerequisite":
+        profile["prerequisite_id"] = None
+    if problem == "immediate_entry":
+        copy["enter_on_accept"] = True
+    if problem == "missing_return":
+        del copy["return_position"]
+    if problem:
+        with pytest.raises(ValueError):
+            parse_mission(profile, 109)
+        return
+    mission = parse_mission(profile, 109)
+    assert mission.prerequisites == (109,) and mission.copy_scene.defeat_targets == (901,)
+    assert not mission.copy_scene.enter_on_accept and not mission.copy_scene.events
+    assert mission.client_accept.allowed_professions == mission.copy_scene.allowed_professions == (1,)

@@ -1,0 +1,12 @@
+{
+  "class_id": 189,
+  "source_scene": 91,
+  "move_speed": 3.6,
+  "actors": [
+    {
+      "server_id": 2100310,
+      "target_mission_id": 1975
+    }
+  ],
+  "spawn_height_fallback": 335.82
+}

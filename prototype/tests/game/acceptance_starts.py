@@ -519,7 +519,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         point = copy_assignment(client, state, source, copy.return_position)
         with web.transaction() as database:
             assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED
-        walk_area(client, state, source, point, mission.npc.area)
+        if mission.npc is not None:
+            walk_area(client, state, source, point, mission.npc.area)
         point = enter_copy(client, state, mission, destination)
         return complete_copy_battle(client, state, mission, source, point)
 

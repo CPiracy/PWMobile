@@ -1,0 +1,41 @@
+"""Advance test-world deadlines independently of host time and transport timers."""
+
+import os
+from time import sleep, time
+
+
+class AcceptanceClock:
+    """Expose a shared wall clock to each server started by a scenario."""
+
+    def __init__(self):
+        """Select virtual time by default or real elapsed time for an explicit soak.
+
+        Raises:
+            ValueError: The mode is neither zero nor one.
+        """
+        mode = os.environ.get("PWM_ACCEPTANCE_SOAK", "0")
+        if mode not in ("0", "1"):
+            raise ValueError("PWM_ACCEPTANCE_SOAK must be 0 or 1")
+        self.soak = mode == "1"
+        self._now = int(time())
+
+    def __call__(self):
+        """Read the current world time.
+
+        Returns:
+            Seconds since the Unix epoch.
+        """
+        return time() if self.soak else self._now
+
+    def until(self, target):
+        """Reach an absolute timestamp without rewinding a late caller.
+
+        Args:
+            target: Requested world time in seconds since the Unix epoch.
+        """
+        if self.soak:
+            remaining = target - time()
+            if remaining > 0:
+                sleep(remaining)
+        else:
+            self._now = max(self._now, target)

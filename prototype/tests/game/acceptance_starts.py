@@ -11,6 +11,7 @@ from time import monotonic, sleep
 
 import pytest
 import test_global_game as fixture
+from acceptance_clock import AcceptanceClock
 from loopback_client import integer, position, text
 from protocol.fixture_fields import scalar_fields
 
@@ -68,7 +69,13 @@ def walk_to_guide(client, scene, mission):
 
 @pytest.mark.parametrize("interrupt", [False, True], ids=["direct", "restart_at_guide"])
 def test_starter_routes_after_restart(tmp_path, interrupt):
-    """Check both models per profession, turn in once and resume on one persistent database."""
+    """Check both models per profession, turn in once and resume on one persistent database.
+
+    Args:
+        tmp_path: Private directory for the acceptance database.
+        interrupt: Restart before turn-in instead of testing extra reconnect rounds.
+    """
+    clock = AcceptanceClock()
     rounds = int(os.environ.get("PWM_ACCEPTANCE_RECONNECT_ROUNDS", "0"))
     interval = int(os.environ.get("PWM_ACCEPTANCE_RECONNECT_SECONDS", "180"))
     if rounds < 0 or interval <= 0:
@@ -122,6 +129,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
             assert web.party_follow == args.party_follow
             assert web.settings.game == files.model.game
             game = stack.enter_context(web.game)
+            web.clock = clock
             start_web(web)
             start_tcp(game)
             yield web, game
@@ -220,12 +228,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt):
         states = [state for state in pool.map(create_and_walk, models) if state is not None]
         assert len(states) == len(allowed)
         if not interrupt and rounds:
-            start = monotonic()
+            start = clock()
+            measured = monotonic()
             for cycle in range(1, rounds + 1):
-                sleep(max(0, start + cycle * interval - monotonic()))
+                clock.until(start + cycle * interval)
                 shift = cycle % len(states)
                 list(pool.map(reconnect, states[shift:] + states[:shift]))
-                print(f"Reconnect {cycle}/{rounds} at {monotonic() - start:.1f}s", flush=True)
+                print(
+                    f"Reconnect {cycle}/{rounds} at world +{clock() - start:.1f}s, elapsed {monotonic() - measured:.1f}s",
+                    flush=True,
+                )
     if interrupt:
         with serve() as (web, game), ThreadPoolExecutor(12) as pool:
             list(pool.map(lambda state: reconnect(state, at_guide=True), states))

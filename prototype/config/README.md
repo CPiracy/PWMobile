@@ -415,9 +415,15 @@ professions and two models each, and saved positions after restart.
 A successful start check does not exercise every configured activity or
 verify the visual result in a game client.
 
-For a longer check, keep the same profile and run the direct case with
-repeated reconnects. The example schedules 40 rounds at three-minute
-intervals, then restarts the server and checks the same roles again.
+The acceptance tests advance the world clock by default. This clock is shared
+by each restart in the scenario. It does not change host time, socket
+timeouts, movement pacing, or the lifetime of a real connection. Set
+`PWM_ACCEPTANCE_SOAK=1` only when measuring elapsed time, memory growth or
+connection stability. Leave it unset for deadline and reconnect checks.
+
+For repeated reconnects, keep the same profile and run the direct case.
+The example schedules 40 rounds at three-minute intervals in world time,
+then restarts the server and checks the same roles again.
 The default is zero extra rounds. Use a positive interval in seconds.
 
 ```sh
@@ -427,15 +433,16 @@ PWM_ACCEPTANCE_RECONNECT_ROUNDS=40 PWM_ACCEPTANCE_RECONNECT_SECONDS=180 \
 
 The independent group test uses a synthetic world with two parties.
 One wins while the other waits on two floors with one player offline.
-The default deadline is 15 seconds. Use the command below for a 55-minute
-run with real elapsed time. Each test uses a separate temporary database.
+The default deadline is 15 world seconds. The command below exercises
+six hours of world time. It checks the last second of membership and the
+exact expiration boundary. Each test uses a separate temporary database.
 For runs approaching or exceeding the session lifetime the five online players
 sign in again at three quarters of each session. The test verifies their
 original map and instance on each return. The sixth stays offline until expiry.
 This scenario tests room lifetime across sign-ins, not an uninterrupted connection.
 
 ```sh
-PWM_ACCEPTANCE_ROOM_SECONDS=3300 uv run --locked python -m pytest -qs tests/game/acceptance_groups.py
+PWM_ACCEPTANCE_ROOM_SECONDS=21600 uv run --locked python -m pytest -qs tests/game/acceptance_groups.py
 ```
 
 ### Read the startup inventory

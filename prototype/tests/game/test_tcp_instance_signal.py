@@ -114,13 +114,14 @@ class TcpInstanceSignalTest(unittest.TestCase):
             self.assertEqual(tuple(restored[key] for key in "xyz"), origins[3])
 
     @contextmanager
-    def two_live_parties(self, *, named, renew=False, deadline=None):
+    def two_live_parties(self, *, named, renew=False, deadline=None, clock=None):
         """Hold six live participants on one map while each group finishes separately.
 
         Args:
             named: Restrict entry to the original six roles.
             renew: Enable random party loot for the renewed membership scenario.
-            deadline: Optional absolute time for a run using the server's real clock.
+            deadline: Optional absolute room deadline in world seconds.
+            clock: Optional time source installed before admitting either group.
 
         Yields:
             Web and game servers, connected clients, test identities and origin points.
@@ -157,7 +158,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
             ) as (web, game),
             ExitStack() as stack,
         ):
-            if deadline is None:
+            if clock is not None:
+                web.clock = clock
+            elif deadline is None:
                 web.clock = lambda: 1000
             clients, tokens = {}, {}
             for role, key in enumerate(accounts.values(), 1):

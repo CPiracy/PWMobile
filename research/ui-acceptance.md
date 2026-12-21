@@ -2027,3 +2027,18 @@ Global AppGallery, US-094, Etherblade, Wizard. Время московское. 
 ### Вкладки Mall при смене уровня и времени
 
 21 декабря 2026 года. На копии базы проверены уровни 1 и 44, покупка каждого из двух предметов за игровые средства, восстановление дневного лимита при повторном входе и два отказа при истечении срока во время подтверждения. Подмена серверного времени применялась только для двух проверок истечения срока. Снимки получены на Android 14 с Mesa llvmpipe 26.0.8. [Условия, исходные кадры и результаты](self-hosted-acceptance.md#независимое-расписание-timed-offer-и-time-store).
+
+### Открытые вопросы Market, Daily Packs и Nirvana
+
+21 декабря, стенд RTX, Android 14, Mesa llvmpipe 26.0.8, 960 × 540. Время в таблице московское. Это наблюдения интерфейса. Они не подтверждают условие открытия конкретной функции.
+
+| Время | Действие и результат |
+| --- | --- |
+| 18:52 | [Nirvana](screenshots/acceptance-20261221/client-gaps/review/event-wait.png) открыта при нулевом балансе. После её закрытия на главном экране [остаётся кнопка](screenshots/acceptance-20261221/ground-contact/review/walls-start.png) |
+| 19:00 | [Offer открывает Daily Packs](screenshots/acceptance-20261221/client-gaps/review/offer-entry.png). В трёх карточках пустые предметы и ошибки словаря. Видна кнопка Recharge, первая валюта обрезана слева. Пополнение отключено. В [Mall](screenshots/acceptance-20261221/timed-reentry/review/final44-time-store.png) платная вкладка скрыта, игровой магазин работает. Платёжные действия не выполнялись |
+| 19:00–19:02 | [Вход в Market](screenshots/acceptance-20261221/client-gaps/review/trade-entry.png), [переход в Soulstone](screenshots/acceptance-20261221/client-gaps/review/trade-soulstone.png) и [повторное открытие Refine](screenshots/acceptance-20261221/client-gaps/review/trade-reopen.png). Видны 10 точек, выделена вторая, количество 999, цена нулевая. Товар не выбран |
+| 19:14 | После входа на уровне 44 [второе окно поверх Nirvana](screenshots/acceptance-20261221/client-gaps/review/both-reentry.png). Sweeping Shadow исчезает отдельно, Nirvana после повторного выбора персонажа остаётся до её закрытия |
+
+В 19:00:51 в журнале присутствует неподдержанная команда 10750. Первый кадр Market сохранён в 19:00:52. Повторы номера в одном соединении подавляются. Связь со списком товаров, значение поля и формат ответа остаются открытыми. Системный каталог проверен в конфигурации сервера, подстановка содержимого личной лавки в Market не проверяет его доставку.
+
+Открыты [#294](https://github.com/CPiracy/PWMobile/issues/294), [#295](https://github.com/CPiracy/PWMobile/issues/295), [#302](https://github.com/CPiracy/PWMobile/issues/302) и [#289](https://github.com/CPiracy/PWMobile/issues/289). Отдельно нужны подтверждённые условия видимости Offer и сезонной кнопки. Пополнение и покупки за реальные деньги остаются выключенными.

@@ -2864,6 +2864,7 @@ class RecoveryCast:
     role_id: int
     scene: Scene
     origin: tuple[float, float, float]
+    visit: dict | None = None
     skill_id = 9009 * NORMAL_SKILL_ID_RADIX + 1
 
 
@@ -6004,19 +6005,25 @@ class GameHandler(BaseRequestHandler):
             record("game_ball_skill_unavailable", role_id=self.role_id)
 
     def begin_recovery(self):
-        """Show the recovery cast before allowing a same-scene return.
+        """Show the recovery cast before resolving a checked destination.
 
         The client never supplies the destination. The existing skill slot
         serializes cancellation, scene changes and completion under the account lock.
         """
         scene = self.scene
+        group_recovery = self.server.group_admission and scene.class_id in self.server.visit_maps
         if (
             self.pending_cast is not None
             or self.role_selection_pending
-            or scene.recovery_point is None
-            or not scene.supports_public_lines
             or scene.duel is not None
-            or scene.class_id in self.server.restricted_recovery_maps
+            or (
+                not group_recovery
+                and (
+                    scene.recovery_point is None
+                    or not scene.supports_public_lines
+                    or scene.class_id in self.server.restricted_recovery_maps
+                )
+            )
             or self.practice_aircraft is not None
             or self.airbus_ride is not None
             or self.copy_mount is not None
@@ -6024,7 +6031,26 @@ class GameHandler(BaseRequestHandler):
         ):
             diagnose_request(self.server, STUCK, "state_unavailable")
             return
-        cast = RecoveryCast(self.role_id, scene, self.position)
+        visit = None
+        if group_recovery:
+            with self.server.world.transaction() as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                visit = visits.current(database, self.role_id)
+                root = (
+                    self.server._visit_scene(database, role, visit) if role is not None and visit is not None else None
+                )
+                if (
+                    root is None
+                    or role["hp"] == 0
+                    or role["scene_class"] != scene.class_id
+                    or role["scene_instance"] != scene.instance
+                    or tuple(role[key] for key in "xyz") != self.position
+                    or not self.server.visit_active(database, root)
+                ):
+                    diagnose_request(self.server, STUCK, "state_unavailable")
+                    return
+                visit = dict(visit)
+        cast = RecoveryCast(self.role_id, scene, self.position, visit)
         timer = Timer(self.server.recovery_cast_ms / 1000, copy_context().run, (self.finish_pending_cast, cast))
         timer.daemon = True
         self.pending_cast = cast, timer
@@ -6039,11 +6065,10 @@ class GameHandler(BaseRequestHandler):
         """Persist the validated return before correcting the player's position.
 
         Args:
-            cast: Original role, scene and origin captured when preparation began.
+            cast: Original role, scene, position and visit captured at preparation.
         """
         scene = self.scene
-        point = scene.recovery_point
-        completed = False
+        restored = None
         if (
             self.scene_acknowledged
             and not self.role_selection_pending
@@ -6053,34 +6078,20 @@ class GameHandler(BaseRequestHandler):
             and self.practice_aircraft is None
             and self.airbus_ride is None
             and self.copy_mount is None
-            and point is not None
-            and scene.accepts_saved_position(point, scene.ground_profile)
             and self.server.active_handler(self.account, self.role_id) is self
         ):
-            with self.server.world.transaction(write=True) as database:
-                role = owned_role(database, self.account.id, self.role_id)
-                if (
-                    role is not None
-                    and role["hp"] != 0
-                    and role["scene_class"] == scene.class_id
-                    and role["scene_instance"] in (None, scene.instance)
-                    and tuple(role[key] for key in "xyz") == cast.origin
-                    and self.server.permits_room_action(database, role, scene)
-                ):
-                    completed = (
-                        role_store.update_role_position(
-                            database, self.account.id, self.role_id, point, scene, scene.ground_profile
-                        )
-                        == 1
-                    )
-        if not completed:
+            restored = self.server.recover_stuck(self.account.id, cast)
+        if restored is None:
             self.publish_cast_break(cast)
             return
-        self.position = point
         self.jump_attempt = None
         self.reply(SKILL_FINISH, command_type(SKILL_FINISH)(f1=self.role_id, f2=NORMAL_FINISH, f3=cast.skill_id))
-        self.send_position_correction()
-        self.publish_scene_movement()
+        if (restored["scene_class"], restored["scene_instance"]) != (scene.class_id, scene.instance):
+            self.enter_scene(restored)
+        else:
+            self.position = tuple(restored[key] for key in "xyz")
+            self.send_position_correction()
+            self.publish_scene_movement()
         diagnose_request(self.server, STUCK, accepted_transition="recovered")
 
     def clear_pending_cast(self):
@@ -18560,6 +18571,57 @@ class GlobalGameServer(ThreadingTCPServer):
             not scene.copy_progress or self._group_copy_progress(database, scene)["status"] == "active"
         )
 
+    def recover_stuck(self, account_id, cast):
+        """Restore a preparing character to a checked destination atomically.
+
+        Args:
+            account_id: Account expected to own the character.
+            cast: Recovery bound to a specific role, scene, position and visit.
+
+        Returns:
+            Restored role, or None if the cast is stale or no destination is usable.
+
+        Raises:
+            storage_errors.Error: Position or visit transaction failed.
+        """
+        scene = cast.scene
+        point = scene.recovery_point
+        checked_point = point is not None and scene.accepts_saved_position(point, scene.ground_profile)
+        with self.world.transaction(write=True) as database:
+            role = owned_role(database, account_id, cast.role_id)
+            if (
+                role is None
+                or role["hp"] == 0
+                or role["scene_class"] != scene.class_id
+                or role["scene_instance"] not in (None, scene.instance)
+                or tuple(role[key] for key in "xyz") != cast.origin
+            ):
+                return None
+            if cast.visit is not None:
+                visit = visits.current(database, cast.role_id)
+                if visit is None or dict(visit) != cast.visit or role["scene_instance"] != scene.instance:
+                    return None
+                root = self._visit_scene(database, role, visit)
+                if root is not None and root.copy_progress:
+                    status = self._group_copy_progress(database, root)["status"]
+                    if status == "cleared":
+                        return None
+                    active = status == "active"
+                else:
+                    active = root is not None and self.visit_active(database, root)
+                if not active or not checked_point:
+                    return self.return_group_origin(database, account_id, role, visit)
+            elif not checked_point or not self.permits_room_action(database, role, scene):
+                return None
+            if (
+                role_store.update_role_position(database, account_id, cast.role_id, point, scene, scene.ground_profile)
+                != 1
+            ):
+                return None
+            return dict(
+                role, scene_instance=scene.instance, ground_profile=scene.ground_profile, **dict(zip("xyz", point))
+            )
+
     def restore_group_visit(self, account_id, role):
         """Resume an active visit or restore its personal origin atomically.
 
@@ -18592,26 +18654,43 @@ class GlobalGameServer(ThreadingTCPServer):
             scene = self._visit_scene(database, role, visit)
             if scene is not None and self.visit_active(database, scene):
                 return role
-            source = self.scenes.get(visit["origin"])
-            point = visits.return_point(visit, source)
-            if point is None:
-                if source is None:
-                    reason = "origin_missing"
-                elif source.instance != visit["origin_instance"]:
-                    reason = "origin_instance"
-                else:
-                    reason = "origin_surface"
-                record(
-                    "game_visit_restore_rejected",
-                    role_id=role["id"],
-                    origin=visit["origin"],
-                    origin_instance=visit["origin_instance"],
-                    reason=reason,
-                )
-                return None
-            restored = self.save_copy_position(database, account_id, role, source, position=point)
-            visits.finish(database, role["id"])
-            return restored
+            return self.return_group_origin(database, account_id, role, visit)
+
+    def return_group_origin(self, database, account_id, role, visit):
+        """Save the personal origin and remove the visit in the caller's transaction.
+
+        Args:
+            database: Write transaction with the revalidated role and admission.
+            account_id: Account expected to own the character.
+            role: Current owned character.
+            visit: Personal visit whose origin was saved on admission.
+
+        Returns:
+            Restored role, or None if neither the origin nor its Safe is usable.
+
+        Raises:
+            storage_errors.Error: Position or visit update failed.
+        """
+        source = self.scenes.get(visit["origin"])
+        point = visits.return_point(visit, source)
+        if point is None:
+            if source is None:
+                reason = "origin_missing"
+            elif source.instance != visit["origin_instance"]:
+                reason = "origin_instance"
+            else:
+                reason = "origin_surface"
+            record(
+                "game_visit_restore_rejected",
+                role_id=role["id"],
+                origin=visit["origin"],
+                origin_instance=visit["origin_instance"],
+                reason=reason,
+            )
+            return None
+        restored = self.save_copy_position(database, account_id, role, source, position=point)
+        visits.finish(database, role["id"])
+        return restored
 
     def restore_wedding_scene(self, account_id, role):
         """Revalidate a saved wedding instance before advertising the room.

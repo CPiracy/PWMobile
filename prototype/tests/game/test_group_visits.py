@@ -2,17 +2,19 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from functools import partial
 from struct import pack, unpack
 from threading import Barrier
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 import test_global_game as fixture
 import test_phoenix_deadline
-from protocol.fixture_fields import integer
+from loopback_client import pending_packets, position
+from protocol.fixture_fields import integer, scalar_fields
 from sqlalchemy import select, update
 
 from pwm.api.local_world import LocalWorldServer
@@ -414,14 +416,482 @@ def test_expired_visits_keep_failed_return_for_retry(admitted_party, batches):
             assert db.scalars(select(visits.InstanceCounter.last_id)).one() == room.instance
 
 
+def synchronize(client):
+    """Collect application packets before the server acknowledges a heartbeat.
+
+    Args:
+        client: Connected game client.
+
+    Returns:
+        Application packets keyed by message number.
+    """
+    client.send(1)
+    packets = []
+    for packet in pending_packets(client, "recovery heartbeat"):
+        if packet == (2, b""):
+            return dict(packets)
+        packets.append(packet)
+
+
+def assert_assignment(checks, client, scene, point):
+    """Check the persisted map, room and coordinates.
+
+    Args:
+        checks: Game test helper.
+        client: Connected game client.
+        scene: Expected map and room.
+        point: Expected coordinates.
+    """
+    fixture.assert_game_config(checks, client)
+    assignment = checks.take(client, 10954)
+    checks.take(client, 12507)
+    assert (assignment[1], assignment[2]) == (scene.class_id, scene.instance)
+    assert tuple(unpack("<f", assignment[field])[0] for field in (6, 7, 8)) == point
+
+
+@pytest.fixture(params=[False, True], ids=["root", "floor"])
+def recovery_secondary(request):
+    """Select the admission map or its secondary floor.
+
+    Args:
+        request: Parametrized pytest request.
+
+    Returns:
+        Whether the session starts on the secondary floor.
+    """
+    return request.param
+
+
+@pytest.fixture
+def recovery_world(admitted_party, recovery_secondary, request):
+    """Open a personal timed admission under a controlled clock.
+
+    Args:
+        admitted_party: Database with saved group membership and admission.
+        recovery_secondary: Whether to enter the secondary floor.
+        request: Optional scene or reward variation.
+
+    Yields:
+        Running test world with the current and adjacent scene profiles.
+    """
+    server, launch, room, entries, _ = admitted_party
+    floor = Scene(91, (12, 8, 3), instance=room.instance, exit_to=SOURCE, recovery_point=(13, 8, 3))
+    source = replace(launch.keywords["scene"], party_floors=[floor.class_id])
+    room = replace(room, recovery_point=(3, 0, 0))
+    mode = getattr(request, "param", "safe")
+    if mode in ("origin-safe", "blocked-origin"):
+        source = replacement_terrain(source)
+    if mode == "blocked-origin":
+        source = replace(source, recovery_point=None)
+    if mode in ("no-safe", "origin-safe", "blocked-origin"):
+        room, floor = replace(room, recovery_point=None), replace(floor, recovery_point=None)
+    if mode == "invalid-safe":
+        room, floor = (replace(replacement_terrain(scene), recovery_point=(99, 2.5, 99)) for scene in (room, floor))
+    if mode == "trapped":
+        cell = pack("<IBBHH", 0, 1, 0, 250, 200)
+        gap = pack("<IBB", 0, 0, 0)
+        terrain = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 10.0, 5, 1) + cell + gap + cell * 3)
+        room, floor = (
+            replace(
+                scene,
+                spawn=(0.25, 2.5, 0.25),
+                ground=terrain,
+                require_ground_contact=True,
+                recovery_point=(1.25, 2.5, 0.25),
+            )
+            for scene in (room, floor)
+        )
+    if mode in ("victory", "victory-auto"):
+        room = replace(
+            room,
+            copy_reward={
+                "role_ids": "participants",
+                "item_id": 11002,
+                "quantity": 1,
+                "grant_on_clear": mode == "victory-auto",
+            },
+        )
+    account_id, role = entries[1]
+    key = server.keywords["accounts"][account_id]
+    current, adjacent = (floor, room) if recovery_secondary else (room, floor)
+    with (
+        server() as web,
+        launch(
+            web,
+            scene=source,
+            extra_scenes=(room, floor),
+            recovery_cast_ms=6000,
+            bag={"slots": 2, "items": {"11002": {"max_stack": 10, "bound": True}}},
+        ) as game,
+        fixture.running_listeners(web, game),
+        patch("pwm.game.global_game.Timer") as timers,
+    ):
+        now = [1000]
+        web.clock = lambda: now[0]
+        web.game = game
+        if recovery_secondary:
+            with web.transaction(write=True) as db:
+                assert roles.update_role_position(db, account_id, role, floor.spawn, floor, floor.ground_profile)
+        other_role = (
+            game.create_role(account_id, "NewCharacter", {2: 0, 3: 1}, [])["id"] if mode == "changed-role" else None
+        )
+        yield SimpleNamespace(
+            web=web,
+            game=game,
+            timers=timers,
+            now=now,
+            entries=entries,
+            role=role,
+            account_id=account_id,
+            key=key,
+            checks=fixture.GlobalGameTest(),
+            source=source,
+            current=current,
+            room=room,
+            adjacent=adjacent,
+            other_role=other_role,
+            mode=mode,
+        )
+
+
+@contextmanager
+def recovery_client(world):
+    """Select the recovering role, acknowledge its scene and snapshot the visits.
+
+    Args:
+        world: Running recovery fixture.
+
+    Yields:
+        Connected player with the original role, visit and room records.
+    """
+    with world.checks.connect(world.game, world.checks.ticket(world.web, world.key)[1]) as client:
+        world.checks.take(client, 10003)
+        client.send(11271, integer(1, world.role))
+        world.checks.take(client, 12354)
+        assert_assignment(world.checks, client, world.current, world.current.spawn)
+        client.send(10276, integer(1, 1))
+        synchronize(client)
+        saved = world.game.role(world.account_id, world.role)
+        others = {entry: world.game.role(*entry) for entry in world.entries if entry != (world.account_id, world.role)}
+        with world.web.transaction() as db:
+            original = {member: dict(visits.current(db, member)) for member in (1, 2, 3)}
+            owner = dict(visits.owner(db, original[world.role]))
+        yield SimpleNamespace(client=client, saved=saved, original=original, owner=owner, others=others)
+        assert {entry: world.game.role(*entry) for entry in others} == others
+        with world.web.transaction() as db:
+            assert {member: dict(visits.current(db, member)) for member in (1, 3)} == {
+                member: original[member] for member in (1, 3)
+            }
+            assert dict(visits.owner(db, original[world.role])) == owner
+
+
+def prepare_recovery(world, session):
+    """Start, cancel and repeat Stuck without committing an early transfer.
+
+    Args:
+        world: Running recovery fixture.
+        session: Connected recovering role.
+
+    Returns:
+        Completion callback for the second six-second cast.
+    """
+    client = session.client
+    client.send(12537, integer(1, 2))
+    messages = synchronize(client)
+    world.timers.assert_called_once()
+    animation = dict(scalar_fields(messages[10639]))
+    assert (animation[1], animation[2], animation[10]) == (900901, world.role, 1)
+    delay, fire, args = world.timers.call_args.args
+    assert delay == 6
+    assert world.game.role(world.account_id, world.role) == session.saved
+    client.send(10177)
+    assert world.checks.take(client, 10937) == {1: world.role, 2: 1, 3: 9009}
+    world.timers.return_value.cancel.assert_called_once()
+    client.send(12537, integer(1, 2))
+    world.checks.take(client, 10639)
+    fire(*args)
+    assert world.game.role(world.account_id, world.role) == session.saved
+    world.timers.assert_called()
+    delay, complete, args = world.timers.call_args.args
+    assert delay == 6 and world.timers.call_count == 2
+    world.now[0] += 6
+    return partial(complete, *args)
+
+
+def complete_recovery(session, finish):
+    """Expire a controlled timer and ensure a duplicate callback has no effect.
+
+    Args:
+        session: Connected recovering role.
+        finish: Callback created by the original preparation.
+
+    Returns:
+        Application packets received after the completion.
+    """
+    finish()
+    messages = synchronize(session.client)
+    finish()
+    duplicate = synchronize(session.client)
+    assert not ({10937, 10049, 10954} & duplicate.keys())
+    return messages | duplicate
+
+
+def assert_recovery_state(world, scene, point, visit):
+    """Check durable position and personal visit after completing a cast.
+
+    Args:
+        world: Running recovery fixture.
+        scene: Expected map and room.
+        point: Expected coordinates.
+        visit: Expected personal visit, or None after departure.
+
+    Returns:
+        Saved role snapshot for comparing the subsequent login.
+    """
+    saved = world.game.role(world.account_id, world.role)
+    assert (saved["scene_class"], saved["scene_instance"], tuple(saved[k] for k in "xyz")) == (
+        scene.class_id,
+        scene.instance,
+        point,
+    )
+    with world.web.transaction() as db:
+        current = visits.current(db, world.role)
+        assert (dict(current) if current is not None else None) == visit
+    return saved
+
+
+def assert_recovery_reentry(world, scene, point, saved=None):
+    """Reconnect the original role and check the assigned destination.
+
+    Args:
+        world: Running recovery fixture.
+        scene: Expected map and room.
+        point: Expected coordinates.
+        saved: Optional role snapshot to compare after login.
+    """
+    with world.checks.connect(world.game, world.checks.ticket(world.web, world.key)[1]) as client:
+        world.checks.take(client, 10003)
+        client.send(11271, integer(1, world.role))
+        world.checks.take(client, 12354)
+        assert_assignment(world.checks, client, scene, point)
+        if saved is not None:
+            assert world.game.role(world.account_id, world.role) == saved
+
+
+def test_active_group_recovery_stays_on_floor(recovery_world):
+    """Recover to the verified Safe in the same unique room and floor.
+
+    Args:
+        recovery_world: Running group recovery fixture.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        messages = complete_recovery(session, finish)
+        assert dict(scalar_fields(messages[10937])) == {1: world.role, 2: 2, 3: 900901}
+        assert 10049 in messages
+        point = world.current.recovery_point
+        saved = assert_recovery_state(world, world.current, point, session.original[world.role])
+    assert_recovery_reentry(world, world.current, point, saved)
+
+
+@pytest.mark.parametrize("recovery_world", ["trapped"], indirect=True)
+def test_stuck_recovers_an_isolated_piece_of_floor(recovery_world):
+    """Recover from an isolated surface where ordinary movement cannot exit.
+
+    Args:
+        recovery_world: Admission with a gap between the spawn and Safe.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        blocked_step = (0.75, 2.5, 0.25)
+        assert not world.current.accepts_move(world.current.spawn, blocked_step)
+        session.client.send(13032, position(blocked_step))
+        assert 10049 in synchronize(session.client)
+        assert world.game.role(world.account_id, world.role) == session.saved
+        finish = prepare_recovery(world, session)
+        messages = complete_recovery(session, finish)
+        assert dict(scalar_fields(messages[10937])) == {1: world.role, 2: 2, 3: 900901}
+        point = world.current.recovery_point
+        assert_recovery_state(world, world.current, point, session.original[world.role])
+        step = (1.75, 2.5, 0.25)
+        assert world.current.accepts_move(point, step)
+        session.client.send(13032, position(step))
+        synchronize(session.client)
+        saved = assert_recovery_state(world, world.current, step, session.original[world.role])
+    assert_recovery_reentry(world, world.current, step, saved)
+
+
+@pytest.mark.parametrize("recovery_world", ["no-safe", "invalid-safe", "origin-safe"], indirect=True)
+def test_unusable_floor_safe_returns_to_personal_origin(recovery_world):
+    """Leave a room with no checked Safe using the personal origin or its Safe.
+
+    Args:
+        recovery_world: Scene and origin terrain variation.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        messages = complete_recovery(session, finish)
+        assert dict(scalar_fields(messages[10937])) == {1: world.role, 2: 2, 3: 900901}
+        assert 10954 in messages
+        point = visits.return_point(session.original[world.role], world.source)
+        origin = tuple(session.original[world.role][axis] for axis in "xyz")
+        if world.mode == "origin-safe":
+            assert point == world.source.recovery_point and point != origin
+        else:
+            assert point == origin
+        saved = assert_recovery_state(world, world.source, point, None)
+    assert_recovery_reentry(world, world.source, point, saved)
+
+
 @pytest.mark.parametrize("invalidated", ["membership", "deadline"])
+def test_group_recovery_returns_if_admission_expires(recovery_world, invalidated):
+    """Return to the personal origin after losing admission during a cast.
+
+    Args:
+        recovery_world: Running group recovery fixture.
+        invalidated: Membership removal or the room deadline.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        if invalidated == "membership":
+            with world.web.transaction(write=True) as db:
+                membership = local_party.party_for(db, world.role)
+                local_party.leave(db, world.role, membership["id"], membership["membership_id"])
+        else:
+            world.now[0] = world.room.copy_deadline
+        messages = complete_recovery(session, finish)
+        assert dict(scalar_fields(messages[10937])) == {1: world.role, 2: 2, 3: 900901}
+        assert 10954 in messages
+        point = visits.return_point(session.original[world.role], world.source)
+        saved = assert_recovery_state(world, world.source, point, None)
+    assert_recovery_reentry(world, world.source, point, saved)
+
+
+@pytest.mark.parametrize("recovery_world", ["blocked-origin", "no-safe"], indirect=True)
+def test_group_recovery_retains_visit_when_return_fails(recovery_world):
+    """Keep the original visit if its surface or the position write fails.
+
+    Args:
+        recovery_world: Blocked origin or an origin whose write will fail.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        if world.mode == "no-safe":
+            with patch.object(roles, "update_role_position", return_value=0):
+                messages = complete_recovery(session, finish)
+        else:
+            messages = complete_recovery(session, finish)
+        assert dict(scalar_fields(messages[10937])) == {1: world.role, 2: 1, 3: 9009}
+        assert 10954 not in messages and 10049 not in messages
+        saved = assert_recovery_state(world, world.current, world.current.spawn, session.original[world.role])
+    assert_recovery_reentry(world, world.current, world.current.spawn, saved)
+
+
+def test_group_recovery_rejects_replaced_visit(recovery_world):
+    """An earlier timer cannot change a newly saved personal admission.
+
+    Args:
+        recovery_world: Running group recovery fixture.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        with world.web.transaction(write=True) as db:
+            execute(db, update(visits.Visit).where(visits.Visit.character_id == world.role).values(x=6))
+        messages = complete_recovery(session, finish)
+        assert dict(scalar_fields(messages[10937])) == {1: world.role, 2: 1, 3: 9009}
+        assert 10954 not in messages and 10049 not in messages
+        updated_visit = session.original[world.role] | {"x": 6}
+        saved = assert_recovery_state(world, world.current, world.current.spawn, updated_visit)
+    assert_recovery_reentry(world, world.current, world.current.spawn, saved)
+
+
+def test_group_recovery_cannot_override_a_floor_change(recovery_world):
+    """An earlier timer cannot overwrite a completed floor transfer.
+
+    Args:
+        recovery_world: Running group recovery fixture.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        account = world.web.account_for_session(world.account_id)
+        with account.lock:
+            handler = world.game.active_handler(account, world.role)
+            handler.enter_scene(session.saved, destination=world.adjacent, entry_position=world.adjacent.spawn)
+        synchronize(session.client)
+        assert world.timers.return_value.cancel.call_count == 2
+        assert not ({10937, 10049, 10954} & complete_recovery(session, finish).keys())
+        saved = assert_recovery_state(world, world.adjacent, world.adjacent.spawn, session.original[world.role])
+    assert_recovery_reentry(world, world.adjacent, world.adjacent.spawn, saved)
+
+
+@pytest.mark.parametrize("recovery_world", ["changed-role"], indirect=True)
+def test_group_recovery_cannot_override_another_role(recovery_world):
+    """A pending timer cannot affect a newly selected role.
+
+    Args:
+        recovery_world: Running group fixture with a second owned character.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        session.client.send(11386, integer(1, 2))
+        synchronize(session.client)
+        session.client.send(11271, integer(1, world.other_role))
+        synchronize(session.client)
+        session.client.send(10276, integer(1, 1))
+        synchronize(session.client)
+        other = world.game.role(world.account_id, world.other_role)
+        assert world.timers.return_value.cancel.call_count == 2
+        assert not ({10937, 10049, 10954} & complete_recovery(session, finish).keys())
+        assert world.game.role(world.account_id, world.other_role) == other
+        saved = assert_recovery_state(world, world.current, world.current.spawn, session.original[world.role])
+    assert_recovery_reentry(world, world.current, world.current.spawn, saved)
+
+
+@pytest.mark.parametrize("recovery_world", ["victory", "victory-auto"], indirect=True)
+def test_group_recovery_preserves_victory_rewards(recovery_world):
+    """Leave the normal victory and reward path available during recovery.
+
+    Args:
+        recovery_world: Manual or automatic group reward fixture.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        with world.web.transaction(write=True) as db:
+            combat_store.save_impact(
+                db, (DESTINATION, world.room.instance, 9210), 0, 1, 1, 1100000, world.now[0] * 1000
+            )
+        assert world.game.group_copy_result(world.account_id, world.role)["status"] == "cleared"
+        messages = complete_recovery(session, finish)
+        assert dict(scalar_fields(messages[10937])) == {1: world.role, 2: 1, 3: 9009}
+        assert 10954 not in messages and 10049 not in messages
+        assert_recovery_state(world, world.current, world.current.spawn, session.original[world.role])
+        account = world.web.account_for_session(world.account_id)
+        if world.mode == "victory-auto":
+            if 11977 not in messages:
+                world.checks.take(session.client, 11977)
+        else:
+            assert world.game.claim_group_copy_reward(account, world.role)[0] == 201
+        assert world.game.claim_group_copy_reward(account, world.role)[0] == 409
+        point = visits.return_point(session.original[world.role], world.source)
+    assert_recovery_reentry(world, world.source, point)
+
+
+@pytest.mark.parametrize("invalidated", ["membership", "deadline", "foreign-owner"])
 @pytest.mark.parametrize("secondary", [False, True], ids=["root", "floor"])
 def test_recovery_keeps_group_visit_origin_and_other_members(admitted_party, invalidated, secondary):
     """Reject Stuck in a stale private room and keep its personal return.
 
     Args:
         admitted_party: Persisted active group and its original world positions.
-        invalidated: Membership removal or the expiration of the visit.
+        invalidated: Loss of membership, expiration or mismatched room ownership.
         secondary: Whether the participant is on the second map of the same visit.
     """
     server, launch, room, entries, party = admitted_party
@@ -432,24 +902,6 @@ def test_recovery_keeps_group_visit_origin_and_other_members(admitted_party, inv
     account_id, role = entries[1]
     key = server.keywords["accounts"][account_id]
     checks = fixture.GlobalGameTest()
-
-    def assigned(client, scene, point):
-        """Check only the previously saved scene and its coordinates."""
-        assignment = checks.take(client, 10954)
-        checks.take(client, 12507)
-        assert (assignment[1], assignment[2]) == (scene.class_id, scene.instance)
-        assert tuple(unpack("<f", assignment[field])[0] for field in (6, 7, 8)) == point
-
-    def acknowledged(client):
-        """Synchronize with the session after acknowledging the scene."""
-        client.send(10276, integer(1, 1))
-        client.send(1)
-        while packet := client.receive():
-            if packet[0] == 2:
-                return
-            if packet[0] == 1:
-                client.send(2)
-        pytest.fail("Connection closed before the scene acknowledgement")
 
     with (
         server() as web,
@@ -466,9 +918,9 @@ def test_recovery_keeps_group_visit_origin_and_other_members(admitted_party, inv
             checks.take(client, 10003)
             client.send(11271, integer(1, role))
             checks.take(client, 12354)
-            fixture.assert_game_config(checks, client)
-            assigned(client, current_scene, current_scene.spawn)
-            acknowledged(client)
+            assert_assignment(checks, client, current_scene, current_scene.spawn)
+            client.send(10276, integer(1, 1))
+            synchronize(client)
             account = web.account_for_session(account_id)
             saved = game.role(account_id, role)
             others = {entry: game.role(*entry) for entry in entries if entry != (account_id, role)}
@@ -486,6 +938,14 @@ def test_recovery_keeps_group_visit_origin_and_other_members(admitted_party, inv
                         membership = local_party.party_for(db, role)
                         local_party.leave(db, role, party, membership["membership_id"])
                         local_party.join(db, 4, party)
+                elif invalidated == "foreign-owner":
+                    with web.transaction(write=True) as db:
+                        execute(
+                            db,
+                            update(visits.RoomOwner)
+                            .where(visits.RoomOwner.instance == room.instance)
+                            .values(party_id=99),
+                        )
                 else:
                     web.clock = lambda: room.copy_deadline
                     handler.sync_scene_players()
@@ -507,9 +967,9 @@ def test_recovery_keeps_group_visit_origin_and_other_members(admitted_party, inv
                 assert handler.pending_cast is None
                 assert game.role(account_id, role) == restored
                 handler.enter_scene(restored)
-            fixture.assert_game_config(checks, client)
-            assigned(client, source, point)
-            acknowledged(client)
+            assert_assignment(checks, client, source, point)
+            client.send(10276, integer(1, 1))
+            synchronize(client)
             timers.assert_not_called()
             assert game.role(account_id, role) == restored
             assert {entry: game.role(*entry) for entry in others} == others

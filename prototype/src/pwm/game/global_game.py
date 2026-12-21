@@ -2144,7 +2144,8 @@ class Scene:
 
         Keep the requested component without rescaling it. Only a unique
         supporting floor may determine the new height. Compare the grade on the
-        original centimetre heights to preserve the exact boundary.
+        original centimetre heights to preserve the exact boundary. A route
+        counts only if it also permits retreat and a safe client correction.
 
         Args:
             start: Last confirmed position on this scene.
@@ -2158,31 +2159,30 @@ class Scene:
         tx, ty, tz = end
         if not self.require_ground_contact or tx == x or tz == z or math.dist(start, end) > self.ground.step:
             return None
-        candidates = [(tx, y, z), (x, y, tz)]
-        paths = [point for point in candidates if self.accepts_move(start, point)]
-        if len(paths) != 1:
-            return None
-        px, _, pz = paths[0]
-        if not self.accepts_move(start, (px, ty, pz)):
-            return None
-        if self.ground.mesh_height_limit(start, paths[0]) is None:
-            return None
-        origin = self.ground.base_surface(x, z)
-        floor = self.ground.base_surface(px, pz)
-        rise = abs(round(floor * 100) - round(origin * 100)) / 100
-        if rise > self.max_slide_grade * math.hypot(px - x, pz - z):
-            return None
-        if abs(y - origin) > self.ground.step or abs(y - floor) > self.ground.step:
-            return None
-        point = (px, wire_height(floor), pz)
-        if not self.accepts_move(start, point) or not self.accepts_move(point, start):
-            return None
-        if not self.accepts_saved_position(point, self.ground_profile):
-            return None
-        restored = tuple(wire_height(value / 100) for value in self.ground_correction(point))
-        if not self.accepts_move(point, restored) or not self.accepts_saved_position(restored, self.ground_profile):
-            return None
-        return point
+        candidates = []
+        for px, pz in ((tx, z), (x, tz)):
+            horizontal = (px, y, pz)
+            if not self.accepts_move(start, horizontal) or not self.accepts_move(start, (px, ty, pz)):
+                continue
+            if self.ground.mesh_height_limit(start, horizontal) is None:
+                continue
+            origin = self.ground.base_surface(x, z)
+            floor = self.ground.base_surface(px, pz)
+            rise = abs(round(floor * 100) - round(origin * 100)) / 100
+            if rise > self.max_slide_grade * math.hypot(px - x, pz - z):
+                continue
+            if abs(y - origin) > self.ground.step or abs(y - floor) > self.ground.step:
+                continue
+            point = (px, wire_height(floor), pz)
+            if not self.accepts_move(start, point) or not self.accepts_move(point, start):
+                continue
+            if not self.accepts_saved_position(point, self.ground_profile):
+                continue
+            restored = tuple(wire_height(value / 100) for value in self.ground_correction(point))
+            if not self.accepts_move(point, restored) or not self.accepts_saved_position(restored, self.ground_profile):
+                continue
+            candidates.append(point)
+        return candidates[0] if len(candidates) == 1 else None
 
     def accepts_move(self, start, end):
         if self.require_ground_contact:

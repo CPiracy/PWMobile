@@ -2696,6 +2696,44 @@ class GlobalGameTest(LoopbackCase):
                     expected[1] = wire_height(target / 100)
                     self.assertEqual(scene.wall_slide(start, end), tuple(expected) if accepted else None)
 
+    def test_wall_slide_selects_only_a_fully_supported_axis(self):
+        """Check both axes, including grade, requested height, retreat and restoration."""
+        from itertools import product
+
+        from pwm.game.navigation import PoleGrid, wire_height
+
+        header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 4.0, 2, 2)
+        floor = struct.pack("<IBBHH", 0, 1, 0, 100, 0)
+        wall = struct.pack("<IBBHH", 0, 1, 0, 310, 260)
+        routes = ((145, 1.0, True), (125, 0.65, True), (100, 1.0, False))
+        for axis, direction, (height, requested_y, expected) in product((0, 2), (-1, 1), routes):
+            begin, finish = (0.375, 0.625) if direction > 0 else (0.625, 0.375)
+            start_index = 0 if direction > 0 else 3
+            x_index = start_index + direction * 2
+            z_index = start_index + direction
+            free_index, blocked_index = (x_index, z_index) if axis == 0 else (z_index, x_index)
+            with self.subTest(axis=axis, direction=direction, height=height, requested_y=requested_y):
+                cells = [wall] * 4
+                cells[start_index] = cells[free_index] = floor
+                cells[blocked_index] = struct.pack("<IBBHH", 0, 1, 0, height, 0)
+                ground = PoleGrid(header + b"".join(cells))
+                start = (begin, 1.0, begin)
+                end = (finish, requested_y, finish)
+                scene = Scene(11, start, ground=ground, require_ground_contact=True)
+                self.assertFalse(scene.accepts_move(start, end))
+                self.assertTrue(scene.accepts_move(start, (finish, start[1], begin)))
+                self.assertTrue(scene.accepts_move(start, (begin, start[1], finish)))
+                point = (finish, 1.0, begin) if axis == 0 else (begin, 1.0, finish)
+                result = scene.wall_slide(start, end)
+                self.assertEqual(result, point if expected else None)
+                if expected:
+                    self.assertTrue(scene.accepts_move(start, result))
+                    self.assertTrue(scene.accepts_move(result, start))
+                    self.assertTrue(scene.accepts_saved_position(result, scene.ground_profile))
+                    restored = tuple(wire_height(v / 100) for v in scene.ground_correction(result))
+                    self.assertTrue(scene.accepts_move(result, restored))
+                    self.assertTrue(scene.accepts_saved_position(restored, scene.ground_profile))
+
     def test_ground_corrections_at_grid_edges(self):
         """Keep both axes inside the same cell even at an outer corner."""
         from pwm.game.navigation import PoleGrid

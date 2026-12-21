@@ -30039,8 +30039,9 @@ intro_cutscene = 8123
             game_factory=partial(GlobalGameServer, scene_players=True),
         )
         practice_silver = 347
-        now = [1_000_000_000]
-        with patch("pwm.game.global_game.time_ns", side_effect=lambda: now[0]), serve() as (web, game):
+        now = 1_000_000_000
+        self.enterContext(patch("pwm.game.global_game.time_ns", side_effect=lambda: now))
+        with serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -30094,7 +30095,7 @@ intro_cutscene = 8123
                     self.assertEqual(self.take(client, 11525), {1: 321, 2: 0, 3: 0, 4: count})
                     if count == 4:
                         self.assertEqual(self.take(client, 11827), {1: 321, 2: 0, 3: 2})
-                    now[0] += 1_000_000_000
+                    now += 1_000_000_000
                     client.send(12890, attack)
                     self.flush_commands(client)
 
@@ -30169,6 +30170,7 @@ intro_cutscene = 8123
                     self.assertEqual(self.take(client, 11827), {1: 257, 2: 0, 3: stage})
                 self.assertEqual(self.take(client, 12550), {1: 916, 2: 1})
 
+        now += 1_000_000_000
         self.verify_guard_clues_route(
             serve, source, clues_profile, starter_role=role, starting_silver=practice_silver, jump_reflection=reflect_at
         )

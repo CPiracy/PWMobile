@@ -783,6 +783,8 @@ RECHARGE_CATALOG_VISIBILITY = 10289
 RECHARGE_REQUEST = lab_test_recharges.RECHARGE_REQUEST
 CENTRE_NOTICE = 10006
 SYNC_RECHARGE_DATA = 12229
+REQUEST_PRE_SEASON_INFO = 12721
+PRE_SEASON_INFO = 10756
 MANUAL_LEVEL_UP = 10381
 BROADCAST_ATTRIBUTES = 10716
 ACHIEVEMENT_VALUE_INFO = 12428
@@ -4038,6 +4040,14 @@ class GameHandler(BaseRequestHandler):
         if decoded is None:
             diagnose_request(self.server, message)
             return
+        if message == REQUEST_PRE_SEASON_INFO:
+            if (
+                self.role_id is not None
+                and self.scene_acknowledged
+                and (exact_arguments(decoded, payload, 1, 0) or exact_arguments(decoded, payload, 1))
+            ):
+                self.sync_pre_season()
+            return
         if message in global_league_ranking.COMMANDS:
             global_league_ranking.publish(self, message, payload, decoded=decoded)
             return
@@ -5015,6 +5025,7 @@ class GameHandler(BaseRequestHandler):
                     self.role_selection_pending = False
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
+                    self.sync_pre_season()
                     if self.scene.jump_landing is not None:
                         self.reply(
                             SYNC_CLIENT_MOVE_SERIAL, command_type(SYNC_CLIENT_MOVE_SERIAL)(f1=self.client_move_serial)
@@ -6994,6 +7005,10 @@ class GameHandler(BaseRequestHandler):
                 self.sync_deliveries(delivery.letters, delivery.now)
         self.reply(gifts.SYNC_STATUS, status)
         self.gift_day = day
+
+    def sync_pre_season(self):
+        """Close the inactive pre-season entry and suppress the client's default countdown."""
+        self.reply(PRE_SEASON_INFO, command_type(PRE_SEASON_INFO)(f1=False, f2=False))
 
     def sync_daily_sign_in(self, now):
         """Publish the calendar on scene entry or after a day change.

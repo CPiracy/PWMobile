@@ -75,6 +75,7 @@
   "test_heavenfall::test_normal_challenge_saves_lower_layer_and_returns_to_class_six": {"12497": {"f1": 1}},
   "test_multi_pet_tcp_lifecycle::test_two_pets_are_captured_selected_and_restored_over_tcp": {"10990": {"f1": true}, "12890": {"f1": 1, "f2": 1}, "12911": {"f1": 1, "f2": 1, "f3": 1}, "13022": {"f1": 1}},
   "test_new_server_gift::test_claim_use_and_reset_after_restart": {"10031": {"f1": 1}, "10948": {"f1": 1}, "11829": {"f1": 1}, "12826": {"f1": 1}},
+  "test_pre_season::test_inactive_pre_season_is_explicit_once_per_entry_and_on_refresh": {"12721": {"f1": 1, "f2": 0}},
   "test_practice_guild_admission::test_native_league_tables_and_weekly_history_follow_the_server_calendar": {"10361": {"f1": 0}, "11600": {"f1": 0}, "12802": {"f1": 16, "f2": 0}},
   "test_scene_mission_portal::test_portal_jump_and_reward_use_one_connection": {"11800": {"f1": 1}, "12027": {"f1": 1, "f10": 1.5, "f2": 1.5, "f3": 1.5, "f4": 1.5, "f5": 1.5, "f6": 1, "f7": 1.5, "f8": 1.5, "f9": 1.5}}
 }

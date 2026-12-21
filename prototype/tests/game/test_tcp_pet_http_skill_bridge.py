@@ -39,7 +39,7 @@ class TcpPetHttpSkillBridgeTest(unittest.TestCase):
                 if packet[0] == 1:
                     client.send(2)
                 else:
-                    self.assertIn(packet[0], {10615, 10870, 11606, 12261})
+                    self.assertIn(packet[0], {10615, 10756, 10870, 11606, 12261})
             self.fail(f"Missing message {expected}")
 
         scene_id, mission_id = 930101, 8188

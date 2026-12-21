@@ -28846,7 +28846,7 @@ class GlobalGameTest(LoopbackCase):
                 if packet[0] == 1:
                     client.send(2)
                 else:
-                    self.assertIn(packet[0], (10615, 10716, 11468, 12261, 12432))
+                    self.assertIn(packet[0], (10615, 10716, 10756, 11468, 12261, 12432))
 
         with self.serve(source, **options) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -28960,7 +28960,7 @@ class GlobalGameTest(LoopbackCase):
                     self.assertEqual([value for field, value in fields if field == 2], operations)
                     packets.add(message)
                 else:
-                    self.assertIn(message, (10615, 10716, 11468, 12035, 12261, 12432))
+                    self.assertIn(message, (10615, 10716, 10756, 11468, 12035, 12261, 12432))
 
         def finish_commands(client):
             client.send(1)
@@ -28969,7 +28969,7 @@ class GlobalGameTest(LoopbackCase):
                 if packet[0] == 1:
                     client.send(2)
                 else:
-                    self.assertIn(packet[0], (10615, 10716, 11468, 12261, 12432))
+                    self.assertIn(packet[0], (10615, 10716, 10756, 11468, 12261, 12432))
 
         with self.serve(
             source,
@@ -34448,6 +34448,7 @@ intro_cutscene = 8123
                 self.assertEqual(self.take_body(client, 12261), b"")
                 client.send(10276, integer(1, 1))
                 client.send(1)
+                self.assertEqual(client.receive(), (10756, integer(1, 0) + integer(2, 0)))
                 self.assertEqual(client.receive(), (2, b""))
 
     def test_native_friend_list_reconciles_acceptance_during_scene_entry(self):
@@ -34564,7 +34565,7 @@ intro_cutscene = 8123
                     self.assertEqual(dict(scalar_fields(snapshot[1]))[6], 0)
                     friend.send(10276, integer(1, 1))
                     friend.send(1)
-                    self.assertEqual({friend.receive()[0] for _ in range(3)}, {2, 10615, 12507})
+                    self.assertEqual({friend.receive()[0] for _ in range(4)}, {2, 10615, 10756, 12507})
                     self.assertIsNotNone(game.friend_presence_handler(friend_role))
                 finally:
                     resume.set()
@@ -35407,7 +35408,7 @@ intro_cutscene = 8123
                 message, payload = packet
                 if message == expected:
                     return list(scalar_fields(payload))
-                self.assertIn(message, (1, 10615, 10716, 10936, 12261, 12507))
+                self.assertIn(message, (1, 10615, 10716, 10756, 10936, 12261, 12507))
                 if message == 1:
                     client.send(2)
             self.fail(f"Disconnected while waiting for {expected}")
@@ -41254,15 +41255,16 @@ intro_cutscene = 8123
                 self.take(sender, 12432)
 
                 def confirm_reader_scene(role):
-                    """Consume both independent entry updates for the reader."""
+                    """Consume the season, character and visibility updates for the reader."""
                     reader.send(10276, integer(1, 1))
                     self.assertEqual(self.take(sender, 12507)[4], role)
                     updates = {}
-                    while len(updates) < 2:
+                    while len(updates) < 3:
                         message, body = reader.receive()
                         if (message, body) not in ((10615, b""), (12261, b"")):
-                            self.assertIn(message, {12432, 12507})
+                            self.assertIn(message, {10756, 12432, 12507})
                             updates[message] = body
+                    self.assertEqual(updates[10756], integer(1, 0) + integer(2, 0))
                     self.assertEqual(dict(scalar_fields(updates[12507]))[4], author)
 
                 confirm_reader_scene(known)

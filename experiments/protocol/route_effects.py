@@ -131,6 +131,7 @@ REPLIES = {
     12688: (12432, lambda m: m.f5 == 65 and m.f14 == 266),
     12692: (10954, lambda m: m.f1 == 9012),
     12720: (11665, lambda m: len(m.f5) == 2 and len(set(m.f5)) == 2),
+    12721: (10756, lambda m: m.HasField("f1") and not m.f1 and m.HasField("f2") and not m.f2),
     12723: (10525, lambda m: m.f5 == 1),
     12802: (11156, lambda m: m.f1 == 16 and list(m.f106) == [1, 0] and list(m.f117) == [1, 2]),
     12824: (12432, lambda m: m.f12 == 20100),

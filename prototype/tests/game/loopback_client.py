@@ -189,7 +189,7 @@ class LoopbackCase(unittest.TestCase):
                 yield client
 
     def take_body(self, client, message):
-        """Read the expected body among heartbeats and empty relationship snapshots.
+        """Read the expected body among heartbeats and known inactive snapshots.
 
         Args:
             client: Connected TCP test client.
@@ -204,7 +204,7 @@ class LoopbackCase(unittest.TestCase):
                 client.send(2)
             elif packet[0] == 10716 and tuple(field for field, _ in scalar_fields(packet[1])) == (1, 21, 32):
                 pass
-            elif packet not in ((10615, b""), (12261, b"")):
+            elif packet not in ((10615, b""), (12261, b""), (10756, integer(1, 0) + integer(2, 0))):
                 break
             packet = client.receive()
         self.assertIsNotNone(packet)

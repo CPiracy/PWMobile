@@ -460,6 +460,29 @@ without scripted entry events. Only the challenge enters the floor.
 Defeating the targets completes the objective and leaves the character
 on the floor. Leave the instance to turn in the mission in town.
 
+## Select storefront data
+
+Resolve item references against `scenario.profiles.bag.items`. Set
+`scenario.inputs.bag_data` to the mounted item table directory to read
+`CommonItem_JD.txt` and `UsableItem_JD.txt`. A catalogue still needs
+an explicit assortment. An item in a table alone does not open a shop.
+
+| Storefront | Server configuration under `scenario.profiles` | Selection and availability |
+| --- | --- | --- |
+| NPC vendor | `shop` and optional `economy.shop` at the document root | Vendor, scene, slot, currency and purchase limit |
+| Mall | `mall` | Sale dates, discount dates and stack price in game currency |
+| Exchange | `exchange` | Items, costs and daily limits |
+| Token shop | `token_shop` | Selected version, sale dates, level and token limits |
+| Common limited shop | `common_limit_shop` | Shop and tab, minimum level, expiry, optional rotation and weekly quota |
+| Timed Offer and Time Store | `limit_shop` | Versioned daily offers with independent sale windows and an optional maximum level |
+| Personal stalls | `market` | Player listings, separate from the system market |
+
+Use the [catalogue source report](../../experiments/catalog_source_hints.py)
+to distinguish references in `StaticSystemshop`, `YuanBaoShop`,
+`ExchangeShop`, `TokenExchangeShop` and `ActivenessShop` from enabled
+offers. The report lists candidates, without activating sales. Keep
+the separate real-money catalogue disabled for acceptance.
+
 ## Schedule daily offers
 
 Each entry under `[scenario.profiles.limit_shop.offers]` accepts an optional

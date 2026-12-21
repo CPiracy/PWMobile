@@ -1,0 +1,232 @@
+"""Reload an edited limited storefront without losing purchases."""
+
+from contextlib import closing, contextmanager
+from functools import partial
+from types import SimpleNamespace
+
+import pytest
+import test_global_game as fixture
+
+from pwm.config.documents import ConfigFiles
+
+PROFILE = """[scenario.profiles.limit_shop]
+version = 6
+starting_bound_ingots = 300
+
+[scenario.profiles.limit_shop.offers.37]
+item_id = 4950
+stack = 1
+price = 170
+discount = 98
+limit = 1
+starts_at = 1000
+expires_at = 1500
+show_sort = 41
+shop_type = 0
+max_level = 1
+"""
+TIME_STORE_OFFER = """
+[scenario.profiles.limit_shop.offers.38]
+item_id = 4950
+stack = 1
+price = 170
+discount = 98
+limit = 1
+starts_at = 1100
+expires_at = 1600
+show_sort = 42
+shop_type = 1
+"""
+BAG = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
+
+
+@pytest.fixture
+def loopback():
+    """Yield the isolated game test fixture and clean up its SQLite state.
+
+    Yields:
+        Test fixture with a fresh world database.
+    """
+    case = fixture.GlobalGameTest()
+    case.setUp()
+    try:
+        yield case
+    finally:
+        case.doCleanups()
+
+
+def game_factory(path, clock, world, *args, **kwargs):
+    """Reload the current catalogue for each listener.
+
+    Args:
+        path: Sale settings document.
+        clock: Controlled world clock.
+        world: Local test world.
+        args: Positional listener arguments.
+        kwargs: Keyword listener arguments.
+
+    Returns:
+        Listener using the current TOML catalogue.
+    """
+    world.clock = lambda: clock.now
+    profile = ConfigFiles.load([path]).model.scenario.profiles.limit_shop
+    return fixture.GlobalGameServer(world, *args, limit_shop=profile.model_dump(exclude_none=True), **kwargs)
+
+
+@contextmanager
+def session(case, factory, *, role=None, visible=False, balance=None):
+    """Restart the world and enter with the selected character.
+
+    Args:
+        case: Isolated test fixture.
+        factory: Listener constructor.
+        role: Existing role identifier, or None to create one.
+        visible: Expected Timed Offer visibility.
+        balance: Expected wallet balance, if its currency is configured.
+
+    Yields:
+        World, connected client and selected role identifier.
+    """
+    with (
+        case.serve(bag=BAG, game_factory=factory) as (web, game),
+        case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
+    ):
+        case.take(client, 10003)
+        creating = role is None
+        if creating:
+            role = case.create(client, "ReloadOffers")
+        else:
+            client.send(11271, fixture.integer(1, role))
+            assert case.take(client, 12354) == {1: 0, 2: role}
+        case.read_scene(client, role, config={587: 0, 690: int(visible)})
+        client.send(10276, fixture.integer(1, 1))
+        case.take(client, 11606)
+        if not creating:
+            case.take_body(client, 10408)
+        if balance is not None:
+            assert case.take(client, 12432)[51] == balance
+        yield web, client, role
+
+
+def order(client, version, index):
+    """Submit a single purchase.
+
+    Args:
+        client: Connected character.
+        version: Requested catalogue version.
+        index: Requested offer index.
+    """
+    client.send(10941, b"".join(fixture.integer(tag, value) for tag, value in enumerate((version, index, 1, 0), 1)))
+
+
+def catalogue(case, client, version, indices, quotas, *, bought=False, hourglass=None):
+    """Check the ordered catalogue and optional Time Store gate.
+
+    Args:
+        case: Isolated test fixture.
+        client: Connected character.
+        version: Expected catalogue version.
+        indices: Expected ordered offer indices.
+        quotas: Expected remaining purchase counts.
+        bought: Whether a purchase was just confirmed.
+        hourglass: Expected Time Store visibility when published.
+    """
+    fields = case.take(client, 10158, repeated=True)
+    assert fields[0] == (1, version)
+    assert [value for tag, value in fields if tag == 9] == indices
+    assert [value for tag, value in fields if tag == 7] == quotas
+    assert (13, int(bought)) in fields
+    if hourglass is not None:
+        assert case.take(client, 10787, repeated=True) == [(1, 0), (6, int(hourglass))]
+
+
+def purchase_state(web):
+    """Read the committed balance, inventory and quotas.
+
+    Args:
+        web: Server storing the character's state.
+
+    Returns:
+        Lists of wallet, bag and quota records.
+    """
+    queries = (
+        "SELECT balance FROM global_wallet WHERE currency_type = 4",
+        "SELECT item_id, quantity FROM global_bag",
+        "SELECT goods_index, quantity FROM global_limit_shop_purchases ORDER BY goods_index",
+    )
+    with closing(web.connect()) as database:
+        return tuple([tuple(row) for row in database.execute(query)] for query in queries)
+
+
+def test_reload_limited_storefront_after_toml_edit(loopback, tmp_path):
+    """Keep the day's purchase quota while editing and restarting both storefronts.
+
+    Args:
+        loopback: Isolated test fixture.
+        tmp_path: Directory for independent sale settings.
+    """
+    case = loopback
+    path = tmp_path / "offers.toml"
+    path.write_text(PROFILE)
+    clock = SimpleNamespace(now=999)
+    connect = partial(session, case, partial(game_factory, path, clock))
+
+    with connect(balance=300) as (web, client, role):
+        catalogue(case, client, 6, [], [])
+        clock.now = 1000
+        client.send(12396)
+        assert case.take(client, 12035) == {587: 0, 690: 1}
+        catalogue(case, client, 6, [37], [1])
+        order(client, 6, 37)
+        case.take_body(client, 10408)
+        assert case.take(client, 12432)[51] == 202
+        catalogue(case, client, 6, [37], [0], bought=True)
+        assert purchase_state(web) == ([(202,)], [(4950, 1)], [(37, 1)])
+
+    edited = PROFILE.replace("version = 6", "version = 7").replace("limit = 1", "limit = 2") + TIME_STORE_OFFER
+    path.write_text(edited)
+    clock.now = 1099
+    with connect(role=role, visible=True, balance=202) as (web, client, _):
+        catalogue(case, client, 7, [37], [1], hourglass=False)
+        before = purchase_state(web)
+        order(client, 6, 37)
+        order(client, 7, 38)
+        case.flush_commands(client)
+        assert purchase_state(web) == before
+        clock.now = 1100
+        client.send(12396)
+        catalogue(case, client, 7, [37, 38], [1, 1], hourglass=True)
+        order(client, 7, 38)
+        case.take_body(client, 10408)
+        assert case.take(client, 12432)[51] == 104
+        catalogue(case, client, 7, [37, 38], [1, 0], bought=True, hourglass=True)
+        committed = ([(104,)], [(4950, 2)], [(37, 1), (38, 1)])
+        order(client, 7, 38)
+        case.flush_commands(client)
+        assert purchase_state(web) == committed
+
+    path.write_text(edited.replace("version = 7", "version = 7\nenabled = false"))
+    clock.now = 1200
+    with connect(role=role) as (web, client, _):
+        case.flush_commands(client)
+        order(client, 7, 37)
+        case.flush_commands(client)
+        assert purchase_state(web) == committed
+
+    path.write_text(edited)
+    clock.now = 1300
+    with connect(role=role, visible=True, balance=104) as (web, client, _):
+        catalogue(case, client, 7, [37, 38], [1, 0], hourglass=True)
+        clock.now = 1500
+        client.send(12396)
+        assert case.take(client, 12035) == {587: 0, 690: 0}
+        catalogue(case, client, 7, [38], [0], hourglass=True)
+        order(client, 7, 37)
+        case.flush_commands(client)
+        assert purchase_state(web) == committed
+        clock.now = 1600
+        client.send(12396)
+        catalogue(case, client, 7, [], [], hourglass=False)
+        order(client, 7, 38)
+        case.flush_commands(client)
+        assert purchase_state(web) == committed

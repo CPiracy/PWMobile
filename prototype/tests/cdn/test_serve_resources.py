@@ -2,8 +2,9 @@ import http.client
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
 from unittest.mock import patch
+
+from listeners import running_listeners
 
 from pwm.cdn.server import ResourceServer
 
@@ -17,6 +18,7 @@ VIDEO = "/1799/res_zs/skilleffectpreview/sample.mp4"
 
 class ResourceServerTest(unittest.TestCase):
     def setUp(self):
+        """Serve temporary resource mounts over a local connection."""
         workspace = TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
         root = Path(workspace.name)
@@ -46,15 +48,9 @@ class ResourceServerTest(unittest.TestCase):
         files = ((LIST, WORLD_LIST), ("/empty", root / "empty.txt"))
         self.server = ResourceServer(("127.0.0.1", 0), HOST, mounts, files)
         self.addCleanup(self.server.server_close)
-        self.worker = Thread(target=self.server.serve_forever)
-        self.worker.start()
-        self.addCleanup(self.stop_server)
+        self.enterContext(running_listeners(self.server))
         self.connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
         self.addCleanup(self.connection.close)
-
-    def stop_server(self):
-        self.server.shutdown()
-        self.worker.join()
 
     def request(self, method, path, *, headers=None, host=HOST):
         self.connection.request(method, path, headers={"Host": host, **(headers or {})})

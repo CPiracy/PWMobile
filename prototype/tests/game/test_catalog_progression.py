@@ -1,3 +1,4 @@
+import socket
 import unittest
 from unittest.mock import patch
 
@@ -6,6 +7,20 @@ from prepare_catalog_progression import catalog_progression
 from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game.global_game import Scene, SceneNpc
+
+
+class CatalogTestServer(fixture.GlobalGameServer):
+    """Send small loopback responses immediately during the long progression test."""
+
+    def get_request(self):
+        """Accept a local connection with Nagle buffering disabled.
+
+        Returns:
+            The accepted socket and peer address.
+        """
+        client, address = super().get_request()
+        client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return client, address
 
 
 class CatalogProgressionCombatTest(unittest.TestCase):
@@ -41,7 +56,11 @@ class CatalogProgressionCombatTest(unittest.TestCase):
         with (
             patch("pwm.game.global_game.time_ns", side_effect=lambda: tick),
             self.serve(
-                scene, combat=combat, progression=profile, starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS
+                scene,
+                game_factory=CatalogTestServer,
+                combat=combat,
+                progression=profile,
+                starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS,
             ) as (web, game),
             self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
         ):

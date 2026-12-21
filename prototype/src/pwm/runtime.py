@@ -125,7 +125,11 @@ def start_world(
                         for name in (
                             "market",
                             "system_market",
+                            "shop",
                             "mall",
+                            "token_shop",
+                            "exchange",
+                            "activeness",
                             "currency_exchange",
                             "limit_shop",
                             "common_limit_shop",

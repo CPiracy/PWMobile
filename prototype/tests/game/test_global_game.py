@@ -9584,7 +9584,7 @@ class GlobalGameTest(LoopbackCase):
             "start": 20261125000000,
             "end": 20261201235959,
             "min_level": 30,
-            "starting_yuanbao": 0,
+            "starting_yuanbao": 10,
             "coin_price": 1,
             "coin_limit": 30,
             "token_limit": 30,
@@ -9601,6 +9601,7 @@ class GlobalGameTest(LoopbackCase):
         }
         bag = {"slots": 1, "items": {"700001": {"max_stack": 10, "bound": False}}}
         open_time = 1795536000
+        close_time = open_time + 7 * 86400
         cases = (
             (False, open_time, 45, 0, False, False),
             (True, open_time - 1, 45, 1, False, False),
@@ -9608,16 +9609,16 @@ class GlobalGameTest(LoopbackCase):
             (True, open_time, 44, 1, True, False),
             (True, open_time, 45, 1, True, True),
             (None, open_time, 45, 1, True, True),
+            (True, close_time - 1, 45, 1, True, True),
+            (True, close_time, 45, 1, False, False),
         )
         order = integer(1, 9) + integer(2, 2) + integer(3, 6)
         for enabled, now, level, flag, visible, can_buy in cases:
-            with (
-                self.subTest(enabled=enabled, now=now, level=level),
-                patch("pwm.game.global_game.time", return_value=now),
-            ):
+            with self.subTest(enabled=enabled, now=now, level=level):
                 self.database = self.directory / f"event-{enabled}-{now}-{level}.sqlite3"
                 shop = profile if enabled is None else {**profile, "enabled": enabled}
                 with self.serve(bag=bag, token_shop=shop) as (web, game):
+                    web.clock = lambda: now
                     role = game.create_role("local", "EventBuyer", {2: 0, 3: 1, 4: 17}, (42, 131))["id"]
                     with closing(web.connect()) as database, database:
                         database.execute(
@@ -9642,9 +9643,26 @@ class GlobalGameTest(LoopbackCase):
                         self.take(client, 12432)
 
                         client.send(11431)
+                        client.send(1)
                         if visible:
                             self.assertEqual(self.take(client, 10443, repeated=True), [(1, 0), (1, 13), (2, 13)])
-                        self.flush_commands(client)
+                        self.assertEqual(self.take(client, 2), {})
+
+                        if visible:
+                            transaction = web.transaction
+
+                            @contextmanager
+                            def expire_in_transaction(*, write=False):
+                                with transaction(write=write) as database:
+                                    web.clock = lambda: close_time
+                                    yield database
+
+                            with patch.object(web, "transaction", expire_in_transaction):
+                                for opcode, body in ((11431, b""), (12824, integer(1, 1)), (10400, order)):
+                                    web.clock = lambda: now
+                                    client.send(opcode, body)
+                                    self.flush_commands(client)
+                            web.clock = lambda: now
 
                         client.send(10400, integer(1, 9) + integer(2, 3) + integer(3, 9))
                         self.flush_commands(client)
@@ -9666,6 +9684,7 @@ class GlobalGameTest(LoopbackCase):
                         items = database.execute(
                             "SELECT item_id, quantity FROM global_bag WHERE character_id = ?", (role,)
                         )
+                        self.assertIsNone(database.execute("SELECT 1 FROM global_wallet").fetchone())
                         self.assertEqual(tuple(wallet), (7, 13) if can_buy else (13, 13))
                         self.assertEqual(list(map(tuple, counts)), [(2,)] if can_buy else [])
                         self.assertEqual(list(map(tuple, items)), [(700001, 2)] if can_buy else [])
@@ -9720,100 +9739,102 @@ class GlobalGameTest(LoopbackCase):
             client.send(request_type, body)
             self.flush_commands(client)
 
-        with patch("pwm.game.global_game.time", return_value=1795536000 - 1) as clock:
-            with self.serve(bag=bag, token_shop=shop) as (web, game):
-                _, ticket = self.ticket(web, TEST_KEY)
-                with self.connect(game, ticket) as client:
-                    self.take(client, 10003)
-                    role = self.create(client, "TokenShopBuyer")
-                    self.read_scene(client, role, config={587: 0, 1345: 1})
-                    client.send(10276, integer(1, 1))
-                    self.take(client, 11606)
-                    self.assertEqual(self.take(client, 12432), {1: role, 12: 25100})
-                    clock.return_value += 1
-                    reject(client, 11431)
-                    reject(client, 12824, coin_request)
-                    with closing(web.connect()) as database, database:
-                        database.execute(
-                            """
-                            INSERT INTO global_role_stats (
-                                character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
-                            ) VALUES (?, 30, 50, 50, 50, 50, 0, 7, 9, 8, 6)
-                        """,
-                            (role,),
-                        )
-                    clock.return_value -= 1
-                    select(client, role, level=30, yuanbao=25100)
-                    reject(client, 11431)
-                    reject(client, 12824, coin_request)
-                    clock.return_value += 1
-                    reject(client, 11431, integer(1, 1))
-                    client.send(11431)
-                    snapshot(client, coins=0, purchased_coins=0, purchased_items=0)
+        clock = Mock(return_value=1795536000 - 1)
+        with self.serve(bag=bag, token_shop=shop) as (web, game):
+            web.clock = clock
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TokenShopBuyer")
+                self.read_scene(client, role, config={587: 0, 1345: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 25100})
+                clock.return_value += 1
+                reject(client, 11431)
+                reject(client, 12824, coin_request)
+                with closing(web.connect()) as database, database:
+                    database.execute(
+                        """
+                        INSERT INTO global_role_stats (
+                            character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
+                        ) VALUES (?, 30, 50, 50, 50, 50, 0, 7, 9, 8, 6)
+                    """,
+                        (role,),
+                    )
+                clock.return_value -= 1
+                select(client, role, level=30, yuanbao=25100)
+                reject(client, 11431)
+                reject(client, 12824, coin_request)
+                clock.return_value += 1
+                reject(client, 11431, integer(1, 1))
+                client.send(11431)
+                snapshot(client, coins=0, purchased_coins=0, purchased_items=0)
 
-                    for count in (0, 1001, WIRE_MINUS_ONE):
-                        reject(client, 12824, integer(1, count))
-                    saved_sequence = client.sequence
-                    client.send(12824, integer(1, 2))
-                    self.assertEqual(self.take(client, 12432), {1: role, 12: 25050})
-                    snapshot(client, coins=2, purchased_coins=2, purchased_items=0)
-                    client.sequence = saved_sequence
-                    reject(client, 12824, integer(1, 2))
-                    client.send(12824, integer(1, 98))
-                    self.assertEqual(self.take(client, 12432), {1: role, 12: 22600})
-                    snapshot(client, coins=100, purchased_coins=100, purchased_items=0)
-                    reject(client, 10400, item_request)
-                    with closing(web.connect()) as database, database:
-                        database.execute("UPDATE global_role_stats SET level = 100 WHERE character_id = ?", (role,))
-                        database.execute(
-                            """
-                            INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
-                            VALUES (?, 0, 12276, 0, 999)
-                        """,
-                            (role,),
-                        )
-                    full = select(client, role, level=100, yuanbao=22600, has_bag=True)
-                    reject(client, 10400, item_request)
-                    client.send(11431)
-                    snapshot(client, coins=100, purchased_coins=100, purchased_items=0)
-                    with closing(web.connect()) as database, database:
-                        database.execute("UPDATE global_bag SET quantity = 1 WHERE guid = ?", (full[2],))
+                for count in (0, 1001, WIRE_MINUS_ONE):
+                    reject(client, 12824, integer(1, count))
+                saved_sequence = client.sequence
+                client.send(12824, integer(1, 2))
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 25050})
+                snapshot(client, coins=2, purchased_coins=2, purchased_items=0)
+                client.sequence = saved_sequence
+                reject(client, 12824, integer(1, 2))
+                client.send(12824, integer(1, 98))
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 22600})
+                snapshot(client, coins=100, purchased_coins=100, purchased_items=0)
+                reject(client, 10400, item_request)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = 100 WHERE character_id = ?", (role,))
+                    database.execute(
+                        """
+                        INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
+                        VALUES (?, 0, 12276, 0, 999)
+                    """,
+                        (role,),
+                    )
+                full = select(client, role, level=100, yuanbao=22600, has_bag=True)
+                reject(client, 10400, item_request)
+                client.send(11431)
+                snapshot(client, coins=100, purchased_coins=100, purchased_items=0)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_bag SET quantity = 1 WHERE guid = ?", (full[2],))
 
-                    for body in (
-                        item_request[:-1],
-                        integer(1, WIRE_MINUS_ONE) + integer(2, 1) + integer(3, 100),
-                        integer(1, 1) + integer(2, WIRE_MINUS_ONE) + integer(3, 100),
-                        integer(1, 1) + integer(2, 1) + integer(3, WIRE_MINUS_ONE),
-                        integer(1, 1) + integer(2, 1) + integer(3, 99),
-                        integer(1, 2) + integer(2, 1) + integer(3, 100),
-                    ):
-                        reject(client, 10400, body)
-                    client.send(10400, item_request)
-                    item = dict(scalar_fields(self.take(client, 10408)[3]))
-                    self.assertEqual(item, {**full, 4: 2})
-                    snapshot(client, coins=0, purchased_coins=100, purchased_items=1)
-                    client.send(12824, coin_request)
-                    self.assertEqual(self.take(client, 12432), {1: role, 12: 20100})
-                    snapshot(client, coins=100, purchased_coins=200, purchased_items=1)
-                    reject(client, 10400, item_request)
-                    reject(client, 12824, integer(1, 801))
-                    client.send(12824, integer(1, 800))
-                    self.assertEqual(self.take(client, 12432), {1: role, 12: 100})
-                    snapshot(client, coins=900, purchased_coins=1000, purchased_items=1)
+                for body in (
+                    item_request[:-1],
+                    integer(1, WIRE_MINUS_ONE) + integer(2, 1) + integer(3, 100),
+                    integer(1, 1) + integer(2, WIRE_MINUS_ONE) + integer(3, 100),
+                    integer(1, 1) + integer(2, 1) + integer(3, WIRE_MINUS_ONE),
+                    integer(1, 1) + integer(2, 1) + integer(3, 99),
+                    integer(1, 2) + integer(2, 1) + integer(3, 100),
+                ):
+                    reject(client, 10400, body)
+                client.send(10400, item_request)
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual(item, {**full, 4: 2})
+                snapshot(client, coins=0, purchased_coins=100, purchased_items=1)
+                client.send(12824, coin_request)
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 20100})
+                snapshot(client, coins=100, purchased_coins=200, purchased_items=1)
+                reject(client, 10400, item_request)
+                reject(client, 12824, integer(1, 801))
+                client.send(12824, integer(1, 800))
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 100})
+                snapshot(client, coins=900, purchased_coins=1000, purchased_items=1)
 
-            with self.serve(bag=bag, token_shop=shop) as (web, game):
-                _, ticket = self.ticket(web, TEST_KEY)
-                with self.connect(game, ticket) as client:
-                    self.take(client, 10003)
-                    self.assertEqual(select(client, role, level=100, yuanbao=100, has_bag=True), item)
-                    clock.return_value += 86400
-                    client.send(11431)
-                    snapshot(client, coins=900, purchased_coins=1000, purchased_items=1)
-                    reject(client, 10400, item_request)
-                    clock.return_value = 1796140800
-                    reject(client, 11431)
-                    reject(client, 12824, integer(1, 1))
-                    reject(client, 10400, item_request)
+        with self.serve(bag=bag, token_shop=shop) as (web, game):
+            web.clock = clock
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                self.assertEqual(select(client, role, level=100, yuanbao=100, has_bag=True), item)
+                clock.return_value += 86400
+                client.send(11431)
+                snapshot(client, coins=900, purchased_coins=1000, purchased_items=1)
+                reject(client, 10400, item_request)
+                clock.return_value = 1796140800
+                reject(client, 11431)
+                reject(client, 12824, integer(1, 1))
+                reject(client, 10400, item_request)
 
     def test_token_shop_rolls_back_purchase_if_an_event_write_is_skipped(self):
         """Recover coin and item purchases when an event wallet or count write fails."""
@@ -9884,13 +9905,11 @@ class GlobalGameTest(LoopbackCase):
             return counts[-1][1], counts[-2][1], counts[1][1]
 
         for opcode, order, operation, table in cases:
-            with (
-                self.subTest(opcode=opcode, operation=operation, table=table),
-                patch("pwm.game.global_game.time", return_value=1795536000),
-            ):
+            with self.subTest(opcode=opcode, operation=operation, table=table):
                 self.database = self.directory / f"{opcode}-{table}.sqlite3"
                 acquiring_coins = opcode == 12824
                 with self.serve(bag=bag, token_shop=shop) as (web, game):
+                    web.clock = lambda: 1795536000
                     role = game.create_role("local", "EventBuyer", {2: 0, 3: 1, 4: 17}, (42, 131))["id"]
                     with closing(web.connect()) as database, database:
                         database.execute(
@@ -9917,6 +9936,7 @@ class GlobalGameTest(LoopbackCase):
                         database.execute("DROP TRIGGER skip_event_write")
 
                 with self.serve(bag=bag, token_shop=shop) as (web, game):
+                    web.clock = lambda: 1795536000
                     with reenter(web, game, role, 2500 if acquiring_coins else 0) as client:
                         client.send(11431)
                         self.assertEqual(event_state(client), (0, 0, 0) if acquiring_coins else (100, 100, 0))

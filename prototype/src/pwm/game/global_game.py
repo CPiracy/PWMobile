@@ -6880,10 +6880,12 @@ class GameHandler(BaseRequestHandler):
     def sync_token_shop(self):
         """Send the token balance and versioned shop counters to the current role."""
         shop = self.server.token_shop
-        role = self.server.role(self.account.id, self.role_id)
-        if role is not None and shop.open(role["level"], time()):
-            with self.server.world.transaction() as database:
-                self.reply(TOKEN_SHOP_STATE, shop.status(database, self.role_id))
+        with self.server.world.transaction() as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            if role is None or not shop.open(role["level"], self.server.world.clock()):
+                return
+            snapshot = shop.status(database, self.role_id)
+        self.reply(TOKEN_SHOP_STATE, snapshot)
 
     def buy_at_token_shop(self, message, payload, *, decoded=None):
         """Validate a coin purchase or an offer redemption before publishing the result.
@@ -6900,7 +6902,7 @@ class GameHandler(BaseRequestHandler):
         coins = message == TOKEN_SHOP_BUY_COINS
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
-            if role is None or not shop.open(role["level"], time()):
+            if role is None or not shop.open(role["level"], self.server.world.clock()):
                 return
             if coins:
                 result = shop.buy_coins(database, self.role_id, *arguments)

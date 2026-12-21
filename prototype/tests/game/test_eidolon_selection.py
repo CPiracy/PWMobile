@@ -3,7 +3,6 @@
 import unittest
 from contextlib import closing
 from functools import partial
-from unittest.mock import patch
 
 import test_global_game as fixture
 import test_global_practice as practice
@@ -286,11 +285,11 @@ class EidolonSelectionTest(unittest.TestCase):
         role = None
         for restored in (False, True):
             with (
-                patch("pwm.game.global_game.time", return_value=1795536000),
                 serve() as (web, game),
                 self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
                 closing(web.connect()) as db,
             ):
+                web.clock = lambda: 1795536000
                 self.take(client, 10003)
                 if restored:
                     client.send(11271, integer(1, role))

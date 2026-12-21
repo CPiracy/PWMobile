@@ -134,6 +134,8 @@ def start_world(
                             "limit_shop",
                             "common_limit_shop",
                             "test_recharges",
+                            "progression",
+                            "practice",
                             "level_gate",
                         )
                     },

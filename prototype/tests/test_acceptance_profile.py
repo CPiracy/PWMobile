@@ -75,7 +75,7 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted)
     assert '"scene_count": 1' in result.output and '"mission_count": 0' in result.output
     assert '"currency_exchange": false' in result.output and '"limit_shop": false' in result.output
     assert '"market": false' in result.output and '"system_market": false' in result.output
-    for profile in ("shop", "token_shop", "exchange", "activeness"):
+    for profile in ("shop", "token_shop", "exchange", "activeness", "progression", "practice"):
         assert f'"{profile}": false' in result.output
     assert not database.exists()
     start.assert_not_called()
@@ -258,6 +258,29 @@ def test_practice_reports_missing_missions_for_nodes_and_breakthroughs(configure
     options = {"bag": BagProfile(10, {2075: BagItem(10, True)}), "practice": practice, "quest": missions}
     gaps = [gap for gap in acceptance_gaps(scene, options) if gap.startswith("--game-practice")]
     assert gaps == ([f"--game-practice: missing quest prerequisites {missing}"] if missing else [])
+
+
+@pytest.mark.parametrize(
+    ("bonus", "ranked", "base", "missing"),
+    [
+        ("physical_attack_max", False, None, True),
+        ("physical_attack_min", True, None, True),
+        ("physical_attack_min", False, (23, 23), False),
+        ("max_hp", True, None, False),
+    ],
+)
+def test_practice_attack_requires_a_reportable_base(bonus, ranked, base, missing):
+    """Check that the configured rank bonus can reach the character stats."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    step = {"silver_cost": 10, "bonus": {bonus: 15}}
+    practice = {"node_id": 5021, "min_level": 1}
+    practice.update({"ranks": [{"silver_cost": 1}, step]} if ranked else step)
+    bag = BagProfile(10, {1: BagItem(1, True)}, physical_attack_base=base)
+    gaps = acceptance_gaps(scene, {"bag": bag, "practice": practice})
+    assert any("physical_attack_base" in gap and "5021" in gap for gap in gaps) is missing
 
 
 def test_practice_breakthrough_requires_usable_pills_in_the_same_bag():

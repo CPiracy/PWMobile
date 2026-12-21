@@ -173,6 +173,16 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         global_fate_charms.CharmProfile.parse(charms, bag, required, quests=missions)
     if options.get("practice") is not None:
         nodes, _ = global_practice.parse_profile(options["practice"])
+        if bag is None or bag.physical_attack_base is None:
+            attack_nodes = sorted(
+                key
+                for key, node in nodes.items()
+                if node.bonus_for_rank(node.max_rank).keys() & {"physical_attack_min", "physical_attack_max"}
+            )
+            if attack_nodes:
+                gaps.append(
+                    "--game-bag: missing physical_attack_base for Practice nodes " + ", ".join(map(str, attack_nodes))
+                )
         rules = [rule for node in nodes.values() for rule in node.breakthroughs]
         prerequisites = {node.mission_id for node in nodes.values()} | {rule.required_mission for rule in rules}
         if missing := prerequisites.difference(missions, {None}):

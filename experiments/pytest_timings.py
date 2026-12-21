@@ -40,12 +40,21 @@ def read_run(path):
     root = ElementTree.parse(path).getroot()
     (suite,) = root.iter("testsuite")
     cases, failed, skipped = {}, set(), set()
+    split_failures = set()
     for case in suite.findall("testcase"):
         name = f"{case.get('classname', '')}::{case.attrib['name']}"
+        failure = case.find("failure") is not None
+        error = case.find("error") is not None
         if name in cases:
+            if name in split_failures and error and not failure:
+                cases[name] += seconds(case)
+                split_failures.remove(name)
+                continue
             raise ValueError(f"Duplicate case: {name}")
+        if failure and not error:
+            split_failures.add(name)
         cases[name] = seconds(case)
-        if case.find("failure") is not None or case.find("error") is not None:
+        if failure or error:
             failed.add(name)
         elif case.find("skipped") is not None:
             skipped.add(name)

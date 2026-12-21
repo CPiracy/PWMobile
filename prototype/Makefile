@@ -15,6 +15,7 @@ quick integration full load:
 	rm -f "$$result" "$(REPORTS)/$@.json"; status=0; \
 	uv run --locked python -m pytest -q -ra $(selection) --junitxml="$$result" || status=$$?; \
 	if test -s "$$result"; then \
-	    uv run --locked python ../experiments/pytest_timings.py "$$result" > "$(REPORTS)/$@.json"; \
-	    cat "$(REPORTS)/$@.json"; \
+	    if summary=$$(uv run --locked python ../experiments/pytest_timings.py "$$result"); then \
+	        printf '%s\n' "$$summary" | tee "$(REPORTS)/$@.json"; \
+	    elif test "$$status" = 0; then status=1; fi; \
 	fi; exit "$$status"

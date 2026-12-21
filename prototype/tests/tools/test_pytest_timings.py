@@ -106,3 +106,28 @@ def test_empty_suite_cannot_claim_a_speedup(tmp_path):
     report.write_text('<testsuite time="0"/>')
     with pytest.raises(ValueError, match="No test cases"):
         summarize(report, report)
+
+
+@pytest.mark.parametrize("second", ["error", "failure", "skipped", "success"])
+def test_split_teardown_error_is_part_of_the_failed_case(tmp_path, second):
+    """Combine the two pytest phases without accepting duplicate test runs.
+
+    Args:
+        tmp_path: Isolated test directory.
+        second: Outcome in the second row for the same case.
+    """
+    report = tmp_path / "phases.xml"
+    outcome = "" if second == "success" else f"<{second}/>"
+    report.write_text(
+        '<testsuite time="1"><testcase name="both" time="0.5"><failure/></testcase>'
+        f'<testcase name="both" time="0.25">{outcome}</testcase></testsuite>'
+    )
+    if second != "error":
+        with pytest.raises(ValueError, match="Duplicate case"):
+            summarize(report)
+        return
+    result = summarize(report, report)
+    assert result["cases"] == result["failed"] == 1
+    assert result["case_seconds"] == 0.75
+    assert result["compared"] == 0
+    assert result["wall_delta_seconds"] is None

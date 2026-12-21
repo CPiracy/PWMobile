@@ -488,6 +488,8 @@ def test_recovery_keeps_group_visit_origin_and_other_members(admitted_party, inv
                         local_party.join(db, 4, party)
                 else:
                     web.clock = lambda: room.copy_deadline
+                    handler.sync_scene_players()
+                    assert checks.take(client, 11977) == {1: 0, 2: room.class_id, 11: 0}
                 with web.transaction() as db:
                     assert not game.permits_room_action(db, saved, handler.scene)
                 handler.begin_recovery()

@@ -6147,6 +6147,9 @@ class GameHandler(BaseRequestHandler):
     def complete_recovery(self, cast):
         """Persist the validated return before correcting the player's position.
 
+        If publication fails after committing the return, close the stale
+        connection so its next login resumes the saved destination.
+
         Args:
             cast: Original role, scene, position and visit captured at preparation.
         """
@@ -6167,14 +6170,21 @@ class GameHandler(BaseRequestHandler):
         if restored is None:
             self.publish_cast_break(cast)
             return
-        self.jump_attempt = None
-        self.reply(SKILL_FINISH, command_type(SKILL_FINISH)(f1=self.role_id, f2=NORMAL_FINISH, f3=cast.skill_id))
-        if (restored["scene_class"], restored["scene_instance"]) != (scene.class_id, scene.instance):
-            self.enter_scene(restored)
-        else:
-            self.position = tuple(restored[key] for key in "xyz")
-            self.send_position_correction()
-            self.publish_scene_movement()
+        try:
+            self.jump_attempt = None
+            self.reply(SKILL_FINISH, command_type(SKILL_FINISH)(f1=self.role_id, f2=NORMAL_FINISH, f3=cast.skill_id))
+            if (restored["scene_class"], restored["scene_instance"]) != (scene.class_id, scene.instance):
+                self.enter_scene(restored)
+            else:
+                self.position = tuple(restored[key] for key in "xyz")
+                self.send_position_correction()
+                self.publish_scene_movement()
+        except (storage_errors.Error, OSError) as error:
+            if self.account.game_socket is self.request:
+                self.account.game_socket = None
+            self.stop_scene_updates()
+            record("game_recovery_assignment_interrupted", role_id=self.role_id, reason=type(error).__name__)
+            return
         diagnose_request(self.server, STUCK, accepted_transition="recovered")
 
     def clear_pending_cast(self):

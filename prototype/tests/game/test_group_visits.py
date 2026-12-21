@@ -791,6 +791,54 @@ def test_group_recovery_retains_visit_when_return_fails(recovery_world):
     assert_recovery_reentry(world, world.current, world.current.spawn, saved)
 
 
+def test_expired_recovery_reconnects_if_assignment_fails(recovery_world):
+    """Preserve the committed personal return after the client assignment fails.
+
+    Args:
+        recovery_world: Admitted role on a timed group floor.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        world.now[0] = world.room.copy_deadline
+        account = world.web.account_for_session(world.account_id)
+        with patch.object(world.game, "persist_scene_entry", side_effect=IntegrityError("assignment failed")):
+            finish()
+        point = visits.return_point(session.original[world.role], world.source)
+        saved = assert_recovery_state(world, world.source, point, None)
+        assert world.game.active_handler(account, world.role) is None
+        while (packet := session.client.receive_before_disconnect()) is not None:
+            opcode, payload = packet
+            assert opcode != 10954
+            if opcode == 10937:
+                assert dict(scalar_fields(payload)) == {1: world.role, 2: 2, 3: 900901}
+    assert_recovery_reentry(world, world.source, point, saved)
+
+
+def test_active_recovery_reconnects_if_correction_fails(recovery_world):
+    """Resume the committed Safe after its publication fails on the current floor.
+
+    Args:
+        recovery_world: Admitted role in an active group floor.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        account = world.web.account_for_session(world.account_id)
+        handler = world.game.active_handler(account, world.role)
+        with patch.object(handler, "send_position_correction", side_effect=OSError("correction failed")):
+            finish()
+        point = world.current.recovery_point
+        saved = assert_recovery_state(world, world.current, point, session.original[world.role])
+        assert world.game.active_handler(account, world.role) is None
+        while (packet := session.client.receive_before_disconnect()) is not None:
+            opcode, payload = packet
+            assert opcode not in (10049, 10954)
+            if opcode == 10937:
+                assert dict(scalar_fields(payload)) == {1: world.role, 2: 2, 3: 900901}
+    assert_recovery_reentry(world, world.current, point, saved)
+
+
 def test_group_recovery_rejects_replaced_visit(recovery_world):
     """An earlier timer cannot change a newly saved personal admission.
 

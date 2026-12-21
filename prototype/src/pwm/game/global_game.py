@@ -10040,7 +10040,11 @@ class GameHandler(BaseRequestHandler):
             reason = "scene_not_ready"
         else:
             npc = quest.turn_in_npc if commit else quest.npc
-            near_npc = npc is not None and self.scene.class_id == npc.scene_class and npc.area.contains(self.position)
+            near_npc = (
+                npc is not None
+                and self.scene.class_id == npc.scene_class
+                and self.scene.reaches_objective(self.position, npc.area)
+            )
             client_accept = not commit and quest.client_accept is not None and self.scene.class_id == quest.scene_class
             starter = not commit and quest.start_professions and self.scene.class_id == quest.scene_class
             if near_npc or client_accept or starter:
@@ -10068,7 +10072,10 @@ class GameHandler(BaseRequestHandler):
                             else "absent_to_accepted",
                         )
             elif npc is not None:
-                reason = "wrong_scene" if self.scene.class_id != npc.scene_class else "out_of_range"
+                if self.scene.class_id != npc.scene_class:
+                    reason = "wrong_scene"
+                else:
+                    reason = "path_blocked" if npc.area.contains(self.position) else "out_of_range"
             elif self.scene.class_id != quest.scene_class:
                 reason = "wrong_scene"
         if result is None:

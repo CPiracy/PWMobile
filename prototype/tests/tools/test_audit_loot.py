@@ -631,6 +631,7 @@ class AuditLootTest(unittest.TestCase):
                     )
 
     def test_copy_exclusions_apply_only_to_the_chosen_predecessor_chain(self):
+        """Reject impossible catalogs and audit viable paths for the selected branches."""
         intro = {
             "scene_class": 11,
             "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 2},
@@ -666,10 +667,15 @@ class AuditLootTest(unittest.TestCase):
             )
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "report.json"
-            for branches, expected in (([101], []), ([102], [104]), ([101, 102], [104])):
+            catalog = {"104": "Gem", "105": "Seal"}
+            with self.assertRaisesRegex(ValueError, "Mission 105 excludes every prerequisite route"):
+                report({"targets": []}, {"catalog": catalog}, output, missions=quests)
+            quests.insert(2, intro | {"mission_id": 106})
+            quests[3]["prerequisite_any_of"].append(106)
+            for branches, expected in (([101], []), ([102], [104]), ([101, 102], [104]), ([106], [104, 105])):
                 with self.subTest(branches=branches):
                     manifest = {
-                        "catalog": {"104": "Gem", "105": "Seal"},
+                        "catalog": catalog,
                         "available_targets": [],
                         "available_missions": branches + [103, 104, 105],
                         "level": 30,
@@ -678,7 +684,7 @@ class AuditLootTest(unittest.TestCase):
                     report({"targets": []}, manifest, output, missions=quests)
                     rows = json.loads(output.read_text())
                     self.assertEqual([r["item_id"] for r in rows if r["status"] == "reachable"], expected)
-                    if expected:
+                    if expected == [104]:
                         self.assertIn("conflict with (102,)", rows[1]["reason"])
 
     def test_mission_copy_uses_its_own_level_and_profession(self):

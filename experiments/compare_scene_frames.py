@@ -8,7 +8,6 @@ from pathlib import Path
 
 from PIL import Image, ImageOps, ImageStat
 
-
 PATCH_SIZE = 32
 MIN_LUMA = 8
 
@@ -89,6 +88,19 @@ def score_region(reference, captures, view, offset):
 
 
 def compare_lighting(reference, captures, options):
+    """Distinguish local lighting changes from a common brightness scale.
+
+    Dark patches cannot give reliable ratios. Check their absolute residual
+    against the scale measured on brighter patches instead.
+
+    Args:
+        reference: Grayscale reference frame.
+        captures: Grayscale observations in chronological order.
+        options: Regions and the permitted absolute luminance difference.
+
+    Returns:
+        Region measurements, individual classifications and the final status.
+    """
     regions = options['regions']
     tolerance = options['max_luma_delta']
     if len(regions) < 2 or not 0 < tolerance <= 255:
@@ -97,6 +109,7 @@ def compare_lighting(reference, captures, options):
         check_box(reference, region['box'], region['label'])
 
     def levels(frame):
+        """Measure mean luminance in profile order."""
         return [ImageStat.Stat(frame.crop(region['box'])).mean[0] for region in regions]
 
     expected = levels(reference)
@@ -109,7 +122,10 @@ def compare_lighting(reference, captures, options):
         elif all(abs(a - b) <= tolerance for a, b in zip(expected, measured)):
             state = 'stable'
         elif len(shifts) >= 2 and max(shifts) - min(shifts) <= 0.06:
-            state = 'uniform_brightness_shift'
+            scale = sum(shifts) / len(shifts)
+            shadows_match = all(abs(observed - baseline * scale) <= tolerance
+                                for baseline, observed in zip(expected, measured) if baseline < MIN_LUMA)
+            state = 'uniform_brightness_shift' if shadows_match else 'local_lighting_change'
         else:
             state = 'local_lighting_change'
         observations.append({'state': state, 'luma': [round(value, 2) for value in measured]})

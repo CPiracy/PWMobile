@@ -2,8 +2,8 @@ import json
 import unittest
 from pathlib import Path
 
-from compare_scene_frames import compare, compare_entry_timeline, load_frame
-from PIL import ImageChops
+from compare_scene_frames import compare, compare_entry_timeline, compare_lighting, load_frame
+from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[3]
 FRAMES = ROOT / "research/screenshots/map-acceptance"
@@ -11,6 +11,23 @@ PROFILE = ROOT / "experiments/scene_visual_profiles/design-preview-457.json"
 
 
 class SceneFramesTest(unittest.TestCase):
+    def test_dark_reference_region_cannot_hide_local_lighting_changes(self):
+        """Check shadows separately when two brighter regions scale together."""
+        options = {
+            "max_luma_delta": 8,
+            "regions": [{"label": str(i), "box": [i, 0, i + 1, 1]} for i in range(3)],
+        }
+        reference = Image.frombytes("L", (3, 1), bytes([100, 200, 5]))
+        for pixels, expected in (
+            ([50, 100, 2], "uniform_brightness_shift"),
+            ([50, 100, 80], "local_lighting_change"),
+            ([50, 100, 11], "local_lighting_change"),
+        ):
+            with self.subTest(pixels=pixels):
+                frame = Image.frombytes("L", (3, 1), bytes(pixels))
+                result = compare_lighting(reference, [frame, frame.copy()], options)
+                self.assertEqual([row["state"] for row in result["observations"]], [expected] * 2)
+
     def test_etherblade_requires_two_consecutive_matches_after_water(self):
         frames = ROOT / "research/screenshots/bugs/etherblade-terrain-122"
         evidence = json.loads((frames / "mesa-delayed-npc.json").read_text(encoding="utf-8"))

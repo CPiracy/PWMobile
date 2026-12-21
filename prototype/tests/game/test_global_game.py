@@ -30465,6 +30465,7 @@ intro_cutscene = 8123
         alternate = {
             **quest,
             "mission_id": 714,
+            "prerequisite_id": None,
             "action": {"copy_scene": {**quest["action"]["copy_scene"], "profession": 1, "defeat_targets": [7101]}},
         }
         combat = {

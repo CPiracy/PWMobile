@@ -249,3 +249,46 @@ def test_client_invitation_can_admit_a_delayed_battle_without_a_script(problem):
     assert mission.prerequisites == (109,) and mission.copy_scene.defeat_targets == (901,)
     assert not mission.copy_scene.enter_on_accept and not mission.copy_scene.events
     assert mission.client_accept.allowed_professions == mission.copy_scene.allowed_professions == (1,)
+
+
+@pytest.mark.parametrize(
+    ("target_profession", "excluded", "valid"),
+    [(0, [], True), (1, [], True), (0, [109], False), (1, [109], True), (2, [], False), (2, [109], False)],
+)
+def test_prerequisite_route_requires_one_profession_and_compatible_exclusions(target_profession, excluded, valid):
+    """Use a single viable route through starter jobs and instance admission.
+
+    Args:
+        target_profession: Profession required by the destination.
+        excluded: Earlier missions that prevent admission.
+        valid: Whether a single profession can complete this route.
+    """
+    contact = {"data_id": 77, "position": [1, 0, 0], "radius": 2}
+    starters = [
+        {
+            "mission_id": key,
+            "scene_class": 11,
+            "npc": None,
+            "prerequisite_id": None,
+            "start_professions": [profession],
+            "turn_in_npc": contact,
+            "action": {"complete_on_accept": True},
+        }
+        for key, profession in ((109, 0), (111, 1))
+    ]
+    target = quest_route(target_profession)
+    target.pop("prerequisite_id")
+    intermediate = {
+        "mission_id": 112,
+        "scene_class": 11,
+        "npc": contact,
+        "prerequisite_any_of": [109, 111],
+        "action": {"complete_on_accept": True},
+    }
+    target["prerequisite_id"] = 112
+    target["action"]["copy_scene"]["excluded_missions"] = excluded
+    if valid:
+        assert parse_missions([*starters, intermediate, target])[110].prerequisites == (112,)
+    else:
+        with pytest.raises(ValueError, match="prerequisite route"):
+            parse_missions([*starters, intermediate, target])

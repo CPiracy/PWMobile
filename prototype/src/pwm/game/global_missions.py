@@ -442,11 +442,11 @@ def validate_mission_rewards(missions, items):
 
 
 def has_prerequisite_route(mission, missions, order):
-    """Check that one history satisfies the exclusions along an entire route.
+    """Check that one profession satisfies all admission conditions along an entire route.
 
     Earlier missions have already passed validation. A new restriction can
     invalidate their previously viable choices, including instance admission.
-    Shared ancestors may be reached with different restrictions. Drop IDs
+    Shared ancestors may be reached with different professions and restrictions. Drop IDs
     outside the remaining prefix so unrelated choices can converge again.
 
     Args:
@@ -455,13 +455,23 @@ def has_prerequisite_route(mission, missions, order):
         order: Profile positions for the current and earlier missions.
 
     Returns:
-        Whether a chain can reach a root without crossing an excluded step.
+        Whether one profession can reach a root without crossing an excluded step.
     """
-    pending = [(mission, frozenset())]
+    pending = [(mission, frozenset(), None)]
     seen = set()
     while pending:
-        current, blocked = pending.pop()
+        current, blocked, professions = pending.pop()
         if current.mission_id in blocked:
+            continue
+        restrictions = [current.start_professions]
+        if current.client_accept is not None:
+            restrictions.append(current.client_accept.allowed_professions)
+        if current.copy_scene is not None:
+            restrictions.append(current.copy_scene.allowed_professions)
+        for restriction in restrictions:
+            if restriction:
+                professions = frozenset(restriction) if professions is None else professions.intersection(restriction)
+        if professions is not None and not professions:
             continue
         if not current.prerequisites:
             return True
@@ -469,16 +479,14 @@ def has_prerequisite_route(mission, missions, order):
             blocked = blocked.union(current.excluded_missions)
         if current.copy_scene is not None:
             blocked = blocked.union(current.copy_scene.excluded_missions)
-        if not blocked:
-            return True
         index = order[current.mission_id]
         blocked = frozenset(key for key in blocked if order.get(key, index) < index)
-        if not blocked:
+        if not blocked and professions is None:
             return True
-        state = current.mission_id, blocked
+        state = current.mission_id, blocked, professions
         if state not in seen:
             seen.add(state)
-            pending.extend((missions[key], blocked) for key in current.prerequisites)
+            pending.extend((missions[key], blocked, professions) for key in current.prerequisites)
     return False
 
 
@@ -487,7 +495,7 @@ def parse_missions(profile):
 
     Each prerequisite of a mission available only as an automatic follow-up
     must point to it because turning in any one prerequisite can open the route.
-    A prerequisite path must satisfy both mission and instance exclusions.
+    A prerequisite path must satisfy mission and instance exclusions and profession restrictions.
 
     Args:
         profile: A mission configuration, an ordered list, or None.
@@ -514,7 +522,9 @@ def parse_missions(profile):
             raise ValueError("A mission prerequisite must refer to an earlier mission")
         order[mission.mission_id] = len(missions)
         if not has_prerequisite_route(mission, missions, order):
-            raise ValueError(f"Mission {mission.mission_id} excludes every prerequisite route")
+            raise ValueError(
+                f"Mission {mission.mission_id} excludes every prerequisite route through mission or profession restrictions"
+            )
         missions[mission.mission_id] = mission
         prerequisite_id = mission.mission_id
     unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]

@@ -631,6 +631,23 @@ def test_starting_chain_frontier_limits_examples_without_hiding_counts(tmp_path,
     assert frontier["examples"] == [{"kind": "server_mission", "mission_id": key, "path": [1, key]} for key in ids[:10]]
 
 
+@pytest.mark.parametrize("row", ["0", "0\t\t0\t2\t3", "0\tbad\t0\t2\t3", "1\t12\tbad\t2\t3", "0\t12\t0\t2\tbad"])
+def test_malformed_mission_row_reports_source_line(tmp_path, row):
+    """Report damaged rows with reordered columns without echoing raw cell contents."""
+    from pwm.config.acceptance import read_mission_links
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "IsClientMis\tId\tNextMisID0\tMisType\tLogicType\n"
+        "flag\tidentifier\tlink\ttype\tlogic\n0\t11\t0\t2\t3\n" + row + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"Invalid mission links .*MisBase_JD\.txt:4$") as caught:
+        read_mission_links(tmp_path)
+    assert "bad" not in str(caught.value)
+
+
 @pytest.mark.parametrize("change", ["mismatch", "missing", "duplicate", "truncated"])
 def test_mission_coverage_rejects_ambiguous_types(tmp_path, change):
     """Require agreement when catalogued mission types are available."""
@@ -671,6 +688,19 @@ def test_preflight_validates_mission_reward_items(configured):
     else:
         with pytest.raises(ValueError, match="Mission reward item.*150220.*7115"):
             acceptance_gaps(scene, {"quest": quest, "bag": bag})
+
+
+def test_commented_mission_rows_do_not_enter_the_catalog(tmp_path):
+    """Ignore disabled rows even when their other columns form a valid quest."""
+    from pwm.config.acceptance import read_mission_links
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\nidentifier\tflag\tlink\n11\t0\t0\n#12\t0\t13\n#heading\n",
+        encoding="utf-8",
+    )
+    assert set(read_mission_links(tmp_path)) == {11}
 
 
 def test_orphan_targets_outside_starting_chains(tmp_path, capsys):

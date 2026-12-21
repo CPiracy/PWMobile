@@ -230,13 +230,21 @@ def read_mission_links(root):
                 raise ValueError(f"Inconsistent mission link columns in {path}")
             column_names = set(columns)
             for row in rows:
-                if not row["Id"].isdecimal():
+                identifier = row["Id"] or ""
+                valid_flag = row["IsClientMis"] in ("0", "1")
+                header = identifier and not links and not valid_flag and not identifier.isdecimal()
+                if identifier.startswith("#") or header:
                     continue
-                key = int(row["Id"])
-                if key in links or row["IsClientMis"] not in ("0", "1") or any(row[b] is None for b in columns):
-                    raise ValueError(f"Invalid mission links for {key} in {path}")
-                targets = {name: target for name in branches if (target := int(row[name])) > 0}
-                type_pair = tuple(int(row[name]) for name in types) if types else (None, None)
+                try:
+                    if not identifier.isdecimal() or not valid_flag or any(row[b] is None for b in columns):
+                        raise ValueError
+                    key = int(identifier)
+                    if key in links:
+                        raise ValueError
+                    targets = {name: target for name in branches if (target := int(row[name])) > 0}
+                    type_pair = tuple(int(row[name]) for name in types) if types else (None, None)
+                except ValueError:
+                    raise ValueError(f"Invalid mission links in {path}:{rows.line_num}") from None
                 links[key] = row["IsClientMis"] == "1", targets, type_pair
         if catalog is not None and links != catalog:
             raise ValueError(f"Inconsistent mission links in {path}")

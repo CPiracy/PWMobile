@@ -1,5 +1,6 @@
 """Build the distribution and exercise the installed package outside the checkout."""
 
+import argparse
 import os
 import shutil
 import subprocess
@@ -20,6 +21,9 @@ def main() -> None:
     Raises:
         subprocess.CalledProcessError: A build, installation or test command failed.
     """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, help="New directory for the verified wheel and source distribution")
+    args = parser.parse_args()
     with TemporaryDirectory() as directory:
         work = Path(directory)
         subprocess.run(["uv", "build", "--out-dir", work], cwd=ROOT, check=True)
@@ -69,6 +73,11 @@ def main() -> None:
             env={**os.environ, "PYTHONPATH": "", "PATH": os.pathsep.join((str(python.parent), os.environ["PATH"]))},
             check=True,
         )
+        if args.output is not None:
+            (source,) = work.glob("pwm-*.tar.gz")
+            args.output.mkdir(parents=True)
+            for artifact in (wheel, source):
+                shutil.copyfile(artifact, args.output / artifact.name)
 
 
 if __name__ == "__main__":

@@ -178,7 +178,9 @@ under `../research/screenshots/` in `auto-combat`, `bugs/etherblade-terrain-122`
 Set `PWSERVER_ETHERBLADE_POLE` to your local Etherblade terrain file to include
 the water transition check. It is skipped when the variable is unset.
 
-The last command builds a fresh wheel in a temporary directory, imports every server module without development dependencies and runs the startup tests against the installed package.
+The last command builds a fresh wheel in a temporary directory, imports every server module without development dependencies and runs the startup tests against the installed package. Pass `--output PATH` to create a new directory containing that wheel and its source distribution only after the checks pass.
+
+[Server checks](../.github/workflows/server.yml) runs on pushes to master, pull requests and manual dispatch. The Linux job syncs the lockfile, runs Ruff and the full test suite, then checks the installed server. It uploads only the two verified distributions. The test log includes skip reasons. The job has no private terrain file, Android device, running game session or local acceptance profile. Run the separate acceptance scenarios on a prepared host.
 
 The isolated protocol tests use `../experiments/protocol/fixture_fields.py`.
 The wheel check copies that helper into its temporary test directory after

@@ -1,0 +1,42 @@
+name: Server checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: prototype
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install uv and sync locked dependencies
+        run: |
+          pipx install uv==0.13.14
+          uv sync --locked
+      - name: Check style
+        run: |
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+      - name: Run server and tool tests with skip reasons
+        run: make full WORKERS=2
+      - name: Build and verify the installed server outside the checkout
+        run: uv run --locked python tools/check_wheel.py --output "$RUNNER_TEMP/verified"
+      - name: Save verified distributions
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: pwm-distributions
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/verified/pwm-*.whl
+            ${{ runner.temp }}/verified/pwm-*.tar.gz

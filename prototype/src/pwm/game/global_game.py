@@ -11896,6 +11896,8 @@ class GameHandler(BaseRequestHandler):
         """Enter a configured solo first floor from its city.
 
         A ticketed Abyssal entry saves the item change, event and arrival together.
+        A new Heavenfall attempt resets only this role's private opponents in
+        the entered room. A reconnect does not reserve another attempt.
 
         Args:
             destination: Unique active first room selected by the event, if any.
@@ -11924,10 +11926,11 @@ class GameHandler(BaseRequestHandler):
                     slots = global_abyssal.admit(database, self.role_id, destination)
                     if slots is None:
                         return
-                if destination.heavenfall_start and not global_heavenfall.admit(
-                    database, self.role_id, self.server.world.clock()
-                ):
-                    return
+                if destination.heavenfall_start:
+                    if not global_heavenfall.admit(database, self.role_id, self.server.world.clock()):
+                        return
+                    if self.server.attacks:
+                        combat_store.reset_private_targets(database, self.role_id, destination)
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
                 objectives = [
                     mission.mission_id

@@ -14,6 +14,7 @@ from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.db import roles
 from pwm.db.errors import IntegrityError
+from pwm.db.missions import ACCEPTED
 from pwm.game import global_heavenfall
 from pwm.game.global_activeness import ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
 from pwm.game.global_game import GameHandler, Scene, SceneNpc
@@ -175,6 +176,7 @@ class HeavenfallEntry(unittest.TestCase):
         packets = dict(self.replies(client))
         self.assertEqual(list(scalar_fields(packets[10433])), [(1, 83), (1, 84), (2, 1)])
         self.assertEqual(dict(scalar_fields(packets[12628])), {1: 1, 2: attempts})
+        return packets
 
     def calendar_world(self, *, npcs=()):
         """Configure an admission objective with optional floor opponents."""
@@ -372,11 +374,16 @@ class HeavenfallEntry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "solo challenge"), serve(quest=scripted):
             pass
 
-    @patch("pwm.game.global_game.time", return_value=RESET - 1)
-    def test_floor_victory_and_turn_in_are_separate_from_admission(self, _clock):
-        """Keep an authored floor objective active until defeat and settle only in town."""
+    def floor_encounter(self, *, health):
+        """Configure one private opponent for the floor objective.
+
+        Args:
+            health: Starting HP for the opponent.
+
+        Returns:
+            World factory, skill identifier and target identifier.
+        """
         skill, target = 9065, 9064
-        mission = integer(1, 299)
         quest = {
             "mission_id": 299,
             "scene_class": 6,
@@ -398,10 +405,17 @@ class HeavenfallEntry(unittest.TestCase):
             "attacks": [
                 {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
             ],
-            "targets": [{"scene_class": 242, "server_id": target, "hp": 10, "requires_mission": 299}],
+            "targets": [{"scene_class": 242, "server_id": target, "hp": health, "requires_mission": 299}],
         }
         actor = SceneNpc(target, target + 10, LOWER_ENTRY, 3, 1)
         serve = partial(self.calendar_world(npcs=(actor,)), quest=quest, combat=combat)
+        return serve, skill, target
+
+    @patch("pwm.game.global_game.time", return_value=RESET - 1)
+    def test_floor_victory_and_turn_in_are_separate_from_admission(self, _clock):
+        """Keep an authored floor objective active until defeat and settle only in town."""
+        serve, skill, target = self.floor_encounter(health=10)
+        mission = integer(1, 299)
         with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
             self.take(client, 10003)
             role = self.create(client, "TowerVictory")
@@ -442,3 +456,155 @@ class HeavenfallEntry(unittest.TestCase):
             self.replies(client)
             client.send(12895, mission)
             self.assertNotIn(12432, dict(self.replies(client)))
+
+    @staticmethod
+    def saved_encounter(web, role):
+        """Read the scene, private targets, attempts and mission in one snapshot."""
+        queries = (
+            "SELECT scene_class, scene_instance, x, y, z, ground_profile FROM global_roles WHERE character_id = ?",
+            "SELECT scene_class, scene_instance, server_id, hp FROM global_combat_targets "
+            "WHERE character_id = ? ORDER BY scene_class, scene_instance, server_id",
+            "SELECT day, used FROM global_heavenfall_admissions WHERE character_id = ? ORDER BY day",
+            "SELECT stage FROM global_missions WHERE character_id = ? ORDER BY mission_id",
+        )
+        with closing(web.connect()) as database:
+            database.execute("BEGIN")
+            return tuple(tuple(map(tuple, database.execute(query, (role,)))) for query in queries)
+
+    def assert_refused_attempts(self, web, client, role, returned):
+        """Check atomicity when reset, arrival or calendar settlement fails."""
+
+        def reject_admission():
+            """Check that the rejected attempt preserves the entire saved snapshot."""
+            client.send(12497, integer(1, 1))
+            rejected = dict(self.replies(client))
+            self.assertNotIn(10954, rejected)
+            self.assertNotIn(ACTIVENESS_UPDATE, rejected)
+            self.assertEqual(self.saved_encounter(web, role), returned)
+
+        for condition in ("DELETE ON global_combat_targets", "UPDATE OF scene_class ON global_roles"):
+            with closing(web.connect()) as database, database:
+                database.execute(
+                    f"CREATE TRIGGER reject_retry BEFORE {condition} BEGIN SELECT RAISE(ABORT, 'busy'); END"
+                )
+            try:
+                reject_admission()
+            finally:
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER reject_retry")
+        with patch(
+            "pwm.game.global_activeness.Activeness.award_solo_admission",
+            side_effect=IntegrityError("late admission failure"),
+        ) as credit:
+            reject_admission()
+            credit.assert_called_once()
+        client.send(ACTIVENESS_REQUEST)
+        self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)
+
+    def test_reset_private_health_only_on_a_new_charged_attempt(self):
+        """Keep existing damage until the next attempt is charged and committed."""
+        for lose_feedback in (False, True):
+            with self.subTest(lose_feedback=lose_feedback):
+                self.database = self.directory / f"tower-health-{lose_feedback}.sqlite3"
+                self.exercise_partial_target_health(lose_feedback=lose_feedback)
+
+    @patch("pwm.game.global_game.time", return_value=RESET - 1)
+    @patch("pwm.game.global_game.time_ns", return_value=1_000_000_000)
+    def exercise_partial_target_health(self, _attack_clock, _clock, *, lose_feedback):
+        """Restore committed partial damage and roll back a refused entry.
+
+        Only a new charged admission restores the full target health. A late
+        failure must preserve the state sampled immediately after leaving.
+
+        Args:
+            _attack_clock: Fixed attack clock.
+            _clock: Fixed calendar clock.
+            lose_feedback: Disconnect after the partial attack commits.
+        """
+        serve, skill, target = self.floor_encounter(health=20)
+        mission_id = 299
+
+        def tower_target(client, hp, *, attempts=9):
+            """Check the emitted target health and the current attempt counter."""
+            packets = self.assert_tower_window(client, attempts=attempts)
+            npc = dict(scalar_fields(dict(scalar_fields(packets[10870]))[1]))
+            self.assertEqual((npc[1], npc[12], npc[15]), (target, hp, 20))
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.take(client, 10003)
+            role = self.create(client, "TowerAttempt")
+            self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as db:
+                roles.save_stats(db, role, level=27)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=10)
+            client.send(11257, integer(1, mission_id))
+            self.assertIn(10482, dict(self.replies(client)))
+            client.send(12497, integer(1, 1))
+            admission = dict(self.replies(client))
+            self.assertIn(10954, admission)
+            self.assertEqual(dict(scalar_fields(admission[ACTIVENESS_UPDATE]))[1], 5)
+            client.send(10276, integer(1, 1))
+            tower_target(client, 20)
+            request = integer(1, skill) + integer(2, target)
+            if lose_feedback:
+                with patch.object(GameHandler, "publish_attack", side_effect=OSError("partial attack response lost")):
+                    client.send(12890, request)
+                    self.assertIsNone(client.receive_before_disconnect())
+            else:
+                client.send(12890, request)
+                self.replies(client)
+            active = self.saved_encounter(web, role)
+            (position,), health, attempts, stage = active
+            self.assertEqual(position[0], 242)
+            self.assertEqual(health, ((242, position[1], target, 10),))
+            self.assertEqual([used for _, used in attempts], [1])
+            self.assertEqual(stage, ((ACCEPTED,),))
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.select(client, role, class_id=242)
+            tower_target(client, 10)
+            self.assertEqual(self.saved_encounter(web, role), active)
+            client.send(12497, integer(1, 1))
+            self.assertNotIn(10954, dict(self.replies(client)))
+            self.assertEqual(self.saved_encounter(web, role), active)
+
+            client.send(10449)
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=9)
+            returned = self.saved_encounter(web, role)
+            (town,), _, _, _ = returned
+            self.assertEqual(town[0], 6)
+            self.assertEqual(returned[2:], active[2:])
+
+            self.assert_refused_attempts(web, client, role, returned)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.select(client, role, class_id=6)
+            self.assert_tower_window(client, attempts=9)
+            self.assertEqual(self.saved_encounter(web, role), returned)
+            client.send(ACTIVENESS_REQUEST)
+            self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)
+
+            client.send(12497, integer(1, 1))
+            admission = dict(self.replies(client))
+            self.assertIn(10954, admission)
+            self.assertNotIn(ACTIVENESS_UPDATE, admission)
+            client.send(10276, integer(1, 1))
+            tower_target(client, 20, attempts=8)
+            (position,), health, attempts, stage = self.saved_encounter(web, role)
+            self.assertEqual(position[0], 242)
+            self.assertEqual(health, ())
+            self.assertEqual([used for _, used in attempts], [2])
+            self.assertEqual(stage, ((ACCEPTED,),))
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.select(client, role, class_id=242)
+            tower_target(client, 20, attempts=8)
+            client.send(ACTIVENESS_REQUEST)
+            self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)

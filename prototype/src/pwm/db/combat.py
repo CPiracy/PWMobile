@@ -239,6 +239,28 @@ def load_target_health(database, role_id, scene):
     return dict(execute(database, rows).fetchall())
 
 
+def reset_private_targets(database, role_id, scene):
+    """Clear the last attempt's damage in the caller's admission transaction.
+
+    Missing private rows cause the scene to use each target's configured HP.
+
+    Args:
+        database: Transaction reserving a new attempt.
+        role_id: Character entering the room.
+        scene: Destination map and instance.
+
+    Raises:
+        IntegrityError: A partial reset left private damage in the room.
+    """
+    actor = PrivateTarget
+    removal = delete(actor.__table__).where(
+        actor.character_id == role_id, actor.scene_class == scene.class_id, actor.scene_instance == scene.instance
+    )
+    execute(database, removal)
+    if load_target_health(database, role_id, scene):
+        raise IntegrityError("Could not reset all private targets")
+
+
 def _legacy_deadline(role_id, now):
     """Match a live character-wide cooldown left by an older world.
 

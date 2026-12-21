@@ -46,3 +46,34 @@ def test_private_impacts_and_group_cooldown_rollback_together():
         assert len(apply_attack(database, 5, scene, [(npc, 60)], effect, 100)) == 2
         assert not apply_attack(database, 5, scene, [(npc, 20)], effect, 101)
         assert load_target_health(database, 5, scene) == {17: 20}
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_new_attempt_only_resets_private_targets_in_the_charged_room(reject):
+    """Cover both a fresh room and a partially refused reset in the caller's transaction."""
+    room = SimpleNamespace(class_id=242, instance=4)
+    other_room = SimpleNamespace(class_id=242, instance=5)
+    other_floor = SimpleNamespace(class_id=243, instance=4)
+    injured, defeated = SimpleNamespace(server_id=17), SimpleNamespace(server_id=18)
+    with Session(create_engine("sqlite://")) as database:
+        run_ddl(database, combat.COMBAT_TARGET_SCHEMA)
+        combat.save_private_impacts(database, 5, room, [(injured, 10), (defeated, 0)])
+        for role, scene in [(6, room), (5, other_room), (5, other_floor)]:
+            combat.save_private_impacts(database, role, scene, [(injured, 7)])
+        database.commit()
+        if reject:
+            run_ddl(
+                database,
+                "CREATE TRIGGER keep_one BEFORE DELETE ON global_combat_targets "
+                "WHEN OLD.server_id = 18 BEGIN SELECT RAISE(IGNORE); END",
+            )
+            with pytest.raises(IntegrityError, match="private targets"):
+                combat.reset_private_targets(database, 5, room)
+            database.rollback()
+            assert load_target_health(database, 5, room) == {17: 10, 18: 0}
+        else:
+            combat.reset_private_targets(database, 5, room)
+            database.commit()
+            assert load_target_health(database, 5, room) == {}
+        for role, scene in [(6, room), (5, other_room), (5, other_floor)]:
+            assert load_target_health(database, role, scene) == {17: 7}

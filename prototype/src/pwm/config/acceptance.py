@@ -111,6 +111,14 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     _, transitions = progression_rules(options.get("progression"))
     ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     professions = starting_routes(scene, registered, missions).keys()
+    for mission in missions.values():
+        destinations = {contact.scene_class for contact in (mission.npc, mission.turn_in_npc) if contact is not None}
+        if mission.copy_scene is not None:
+            destinations.add(mission.copy_scene.scene_class)
+        if mission.enter_scene_on_turn_in is not None:
+            destinations.add(mission.enter_scene_on_turn_in)
+        for missing_scene in sorted(destinations - registered.keys()):
+            gaps.append(f"Mission {mission.mission_id}: missing registered scene {missing_scene}")
     for profile in scenes:
         if profile.start_professions and profile.intro_cutscene is None:
             gaps.append(f"--game-scene: missing intro_cutscene for starting scene {profile.class_id}")

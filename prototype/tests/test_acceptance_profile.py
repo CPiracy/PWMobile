@@ -868,3 +868,43 @@ def test_mission_table_disagreement_names_the_file_and_record(tmp_path, localize
     assert f"{issue} ID {12 if issue == 'extra' else 11}" in str(error.value)
     if issue != "missing":
         assert f"{path}:3" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("change", "missing"),
+    [
+        ({"npc": {"scene_class": 3, "data_id": 5, "position": [0, 0, 0], "radius": 2}}, 3),
+        ({"turn_in_npc": {"scene_class": 4, "data_id": 6, "position": [0, 0, 0], "radius": 2}}, 4),
+        ({"action": {"copy_scene": {"scene_class": 5, "min_level": 1, "profession": 1, "excluded_missions": []}}}, 5),
+        (
+            {
+                "action": {"position": [0, 0, 0], "radius": 0.5, "requires_interaction": True},
+                "turn_in_on_interaction": True,
+                "enter_scene_on_turn_in": 6,
+            },
+            6,
+        ),
+        ({}, None),
+    ],
+)
+def test_preflight_reports_unregistered_quest_scenes(change, missing):
+    """Reject references to unavailable maps even when the quest itself is configured.
+
+    Args:
+        change: Quest fields that override the registered map.
+        missing: Expected unavailable scene ID, or None for a valid route.
+    """
+    from pwm.config.acceptance import acceptance_gaps
+
+    scene = SimpleNamespace(class_id=1, player_data_ids={}, start_professions=())
+    mission = {
+        "mission_id": 17,
+        "scene_class": 1,
+        "npc": {"data_id": 5, "position": [0, 0, 0], "radius": 2},
+        "turn_in_npc": {"data_id": 6, "position": [0, 0, 0], "radius": 2},
+        "action": {"position": [0, 0, 0], "radius": 0.5},
+        **change,
+    }
+    gaps = acceptance_gaps(scene, {"quest": mission})
+    expected = [] if missing is None else [f"Mission 17: missing registered scene {missing}"]
+    assert [gap for gap in gaps if gap.startswith("Mission 17:")] == expected

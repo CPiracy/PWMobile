@@ -1,0 +1,9 @@
+[scenario]
+guide_delivery_limits = [254, 270, 281]
+
+[scenario.inputs]
+starter_rewards = "starter-rewards-with-continuations.json"
+mission_rules = "guide-continuations-rules-test.json"
+
+[scenario.profiles]
+combat = "guide-continuations-combat-test.json"

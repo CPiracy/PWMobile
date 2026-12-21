@@ -1,0 +1,194 @@
+[
+  {
+    "limit_id": 321,
+    "logic_id": 23,
+    "action": {
+      "loot": {
+        "count": 4,
+        "per_defeat": 1,
+        "spawn": [
+          {
+            "server_id": 2100100,
+            "offset": [
+              0,
+              0
+            ]
+          },
+          {
+            "server_id": 2100101,
+            "offset": [
+              1,
+              0
+            ]
+          },
+          {
+            "server_id": 2100102,
+            "offset": [
+              -1,
+              0
+            ]
+          },
+          {
+            "server_id": 2100103,
+            "offset": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "limit_id": 341,
+    "logic_id": 26,
+    "action": {
+      "loot": {
+        "count": 4,
+        "per_defeat": 1,
+        "spawn": [
+          {
+            "server_id": 2100110,
+            "offset": [
+              0,
+              0
+            ]
+          },
+          {
+            "server_id": 2100111,
+            "offset": [
+              1,
+              0
+            ]
+          },
+          {
+            "server_id": 2100112,
+            "offset": [
+              -1,
+              0
+            ]
+          },
+          {
+            "server_id": 2100113,
+            "offset": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "limit_id": 361,
+    "logic_id": 29,
+    "action": {
+      "loot": {
+        "count": 4,
+        "per_defeat": 1,
+        "spawn": [
+          {
+            "server_id": 2100120,
+            "offset": [
+              0,
+              0
+            ]
+          },
+          {
+            "server_id": 2100121,
+            "offset": [
+              1,
+              0
+            ]
+          },
+          {
+            "server_id": 2100122,
+            "offset": [
+              -1,
+              0
+            ]
+          },
+          {
+            "server_id": 2100123,
+            "offset": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "limit_id": 943,
+    "logic_id": 9430,
+    "event_id": 943,
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 0.5,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 944,
+    "logic_id": 9440,
+    "event_id": 944,
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 0.5,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 945,
+    "logic_id": 9450,
+    "event_id": 945,
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 0.5,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 5603,
+    "logic_id": 56030,
+    "event_id": 5603,
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 0.5,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 5602,
+    "logic_id": 56020,
+    "script_id": 4731,
+    "action": {
+      "reach": {
+        "point": "delivery",
+        "radius": 0.5,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 5604,
+    "logic_id": 56040,
+    "script_id": 4732,
+    "action": {
+      "reach": {
+        "point": "delivery",
+        "radius": 0.5,
+        "requires_interaction": true
+      }
+    }
+  }
+]

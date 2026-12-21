@@ -1,0 +1,170 @@
+{
+  "attacks": [
+    {
+      "profession": 0,
+      "skill_id": 101,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 3,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 1,
+      "skill_id": 50101,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 12,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 2,
+      "skill_id": 30101,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 8,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 3,
+      "skill_id": 20301,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 12,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 4,
+      "skill_id": 42001,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 2.5,
+      "cooldown_ms": 1000,
+      "followup_skill_ids": [
+        42101,
+        42201
+      ]
+    },
+    {
+      "profession": 5,
+      "skill_id": 18501,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 8,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 6,
+      "skill_id": 70801,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 2,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 7,
+      "skill_id": 80101,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 8,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 8,
+      "skill_id": 90101,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 12,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 12,
+      "skill_id": 2100101,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 4,
+      "cooldown_ms": 1000
+    },
+    {
+      "profession": 14,
+      "skill_id": 140101,
+      "min_level": 1,
+      "damage": 20,
+      "radius": 12,
+      "cooldown_ms": 1000
+    }
+  ],
+  "targets": [
+    {
+      "scene_class": 11,
+      "server_id": 2100100,
+      "hp": 80,
+      "requires_mission": 321
+    },
+    {
+      "scene_class": 11,
+      "server_id": 2100101,
+      "hp": 80,
+      "requires_mission": 321
+    },
+    {
+      "scene_class": 11,
+      "server_id": 2100102,
+      "hp": 80,
+      "requires_mission": 321
+    },
+    {
+      "scene_class": 11,
+      "server_id": 2100103,
+      "hp": 80,
+      "requires_mission": 321
+    },
+    {
+      "scene_class": 91,
+      "server_id": 2100110,
+      "hp": 80,
+      "requires_mission": 341
+    },
+    {
+      "scene_class": 91,
+      "server_id": 2100111,
+      "hp": 80,
+      "requires_mission": 341
+    },
+    {
+      "scene_class": 91,
+      "server_id": 2100112,
+      "hp": 80,
+      "requires_mission": 341
+    },
+    {
+      "scene_class": 91,
+      "server_id": 2100113,
+      "hp": 80,
+      "requires_mission": 341
+    },
+    {
+      "scene_class": 38,
+      "server_id": 2100120,
+      "hp": 80,
+      "requires_mission": 361
+    },
+    {
+      "scene_class": 38,
+      "server_id": 2100121,
+      "hp": 80,
+      "requires_mission": 361
+    },
+    {
+      "scene_class": 38,
+      "server_id": 2100122,
+      "hp": 80,
+      "requires_mission": 361
+    },
+    {
+      "scene_class": 38,
+      "server_id": 2100123,
+      "hp": 80,
+      "requires_mission": 361
+    }
+  ]
+}

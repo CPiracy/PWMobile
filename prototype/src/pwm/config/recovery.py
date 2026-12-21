@@ -158,8 +158,8 @@ def recovery_routes_enabled(scenes):
         Whether a map has a checked point or a group visit can return to its saved origin.
     """
     return any(
-        scene.recovery_point is not None
-        or (scene.phoenix_readiness and (scene.party_instance_size or scene.phoenix_admission_roles))
+        getattr(scene, "recovery_point", None) is not None
+        or (getattr(scene, "phoenix_readiness", False) and (scene.party_instance_size or scene.phoenix_admission_roles))
         for scene in scenes
     )
 

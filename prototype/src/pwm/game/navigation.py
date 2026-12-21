@@ -224,7 +224,8 @@ class PoleGrid:
 
         Returns:
             Infinity for single-layer ground or a ceiling bound for a lower
-            passage. Holes, water, conditional cells and nearby upper layers
+            passage. Only one interval may begin at or below the clearance
+            height, regardless of record order. Holes, water and conditional cells
             disable the mesh fallback by returning None.
         """
         first = self.cell_at(start[0], start[2])
@@ -245,7 +246,7 @@ class PoleGrid:
                     INTERVAL.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)
                     for index in range(main)
                 ]
-                if spans[0][1] / 100 > clearance or any(bottom / 100 <= clearance for _, bottom in spans[1:]):
+                if sum(bottom / 100 <= clearance for _, bottom in spans) != 1:
                     return None
                 limit = min(limit, max(top for top, _ in spans) / 100 + self.step)
         return limit

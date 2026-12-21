@@ -133,11 +133,18 @@ def test_mesh_move_rejects_endpoint_with_two_unrelated_mesh_supports():
         assert not supports_mesh_move(faces, a, b, height_tolerance=0.5)
 
 
-def test_ground_mesh_underpass_requires_a_clear_lower_path_and_overhead_geometry():
-    """Follow a terrain strip below a merged column without opening nearby walls or holes."""
+@pytest.mark.parametrize("lower_intervals", [(200, 150, 1000, 900), (1000, 900, 200, 150)])
+@pytest.mark.parametrize("merged_intervals", [(1000, 150, 1500, 1420), (1500, 1420, 1000, 150)])
+def test_ground_mesh_underpass_requires_a_clear_lower_path_and_overhead_geometry(lower_intervals, merged_intervals):
+    """Follow a terrain strip below a merged column regardless of layer order.
+
+    Args:
+        lower_intervals: Ordered ceiling and floor bounds in the first cell.
+        merged_intervals: Ordered bounds for the adjacent merged column.
+    """
     header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 20, 2, 1)
-    lower = struct.pack("<IBBHHHH", 0, 2, 0, 200, 150, 1000, 900)
-    merged = struct.pack("<IBBHHHH", 0, 2, 0, 1000, 150, 1500, 1420)
+    lower = struct.pack("<IBBHHHH", 0, 2, 0, *lower_intervals)
+    merged = struct.pack("<IBBHHHH", 0, 2, 0, *merged_intervals)
     grid = PoleGrid(header + lower + merged)
     a, b = (0.25, 2, 0.25), (0.625, 2, 0.25)
     floor = strip(0, 1, 2, 2)
@@ -165,6 +172,10 @@ def test_ground_mesh_underpass_requires_a_clear_lower_path_and_overhead_geometry
     assert not overlay(*floor, ceiling, low).supports(grid, a, b)
     assert not overlay(*strip(0, 0.45, 2, 2), *strip(0.55, 1, 2, 2), ceiling).supports(grid, a, b)
     assert not mesh.supports(grid, b, (0.625, 2.51, 0.25))
+    unrelated_level = overlay(*floor, ceiling, *strip(0, 1, 2.5, 2.5))
+    upper_point = (b[0], 2.5, b[2])
+    assert not unrelated_level.supports(grid, a, upper_point)
+    assert not unrelated_level.supports(grid, upper_point, a)
     near = struct.pack("<IBBHHHH", 0, 2, 0, 200, 150, 270, 230)
     assert not mesh.supports(PoleGrid(header + lower + near), a, b)
     wet = struct.pack("<IBBHHHHHH", 0, 2, 1, 1000, 150, 1500, 1420, 215, 150)

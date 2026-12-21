@@ -359,7 +359,7 @@ def test_sale_order_diagnostics_follow_commit(monkeypatch, accepted):
     """Report the final order outcome without disclosing any purchase data."""
     events = Mock()
     monkeypatch.setattr("pwm.events.record", events)
-    monkeypatch.setattr("pwm.game.global_game.owned_role", Mock(return_value=object()))
+    monkeypatch.setattr("pwm.game.global_game.owned_role", Mock(return_value={"id": 1, "level": 44}))
     trade = SimpleNamespace(bag_slots=(), currency=4, balance=247)
     shop = Mock()
     shop.buy.return_value = (trade, b"private order") if accepted else None
@@ -371,6 +371,8 @@ def test_sale_order_diagnostics_follow_commit(monkeypatch, accepted):
     handler.role_id = 1
     handler.item_delivery = Mock(return_value=SimpleNamespace(letters=[]))
     handler.reply = Mock()
+    handler.send_lock = nullcontext()
+    handler.write_reply = Mock()
     handler.publish_wallet = Mock()
     handler.publish_bag_slots = Mock()
     world = SimpleNamespace(transaction=Mock(return_value=nullcontext()), clock=lambda: 0)
@@ -378,11 +380,14 @@ def test_sale_order_diagnostics_follow_commit(monkeypatch, accepted):
     handler.buy_at_limit_shop(b"private order")
     if accepted:
         handler.publish_wallet.assert_called_once_with({4: 247})
+        shop.ordinary_status.assert_called_once_with(0, 44)
+        handler.write_reply.assert_called_once_with(10158, b"private order")
         events.assert_called_once_with(
             "game_request_accepted", operation="buy_limit_shop", result="accepted", transition="purchase_committed"
         )
     else:
         handler.publish_wallet.assert_not_called()
+        handler.write_reply.assert_not_called()
         handler.reply.assert_not_called()
         events.assert_called_once_with(
             "game_request_rejected", operation="buy_limit_shop", result="rejected", reason="transaction_rejected"

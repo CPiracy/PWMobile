@@ -586,13 +586,17 @@ inclusive and defaults to zero. The end is exclusive and must be later than
 the start. Use distinct indices for independent quotas. A change to a sale
 window does not reset a character's daily purchases.
 
-The server checks the same window when listing and settling an offer.
+The server checks the same window and inclusive `max_level` when listing
+and settling an offer. It reads the saved level at synchronization and
+again inside each purchase transaction. A change in level preserves the
+daily quota. An exhausted offer may still appear with zero remaining.
+
 Type 0 provides Timed Offer entries. Types 1 and 3 control Time Store via
-Hourglass. A configured type 0 tab is visible only while at least one
-ordinary offer is active. The server refreshes this flag on entry and
-during catalog synchronization, including scene sync. A sale starting or
-ending does not change the independent Time Store schedule. Personal
-purchase limits still apply to orders.
+Hourglass. An available offer in either store lets the client read the
+shared catalogue. When only Time Store is available, the server restores
+the hidden Timed Offer flag immediately after synchronizing Hourglass.
+The client rebuilds the tabs on reopening Mall. An old confirmation cannot
+buy an expired item, even if its card is still on screen.
 Set `enabled = false` under `[scenario.profiles.limit_shop]` to keep
 the offers in the profile while stopping both sales. The server validates
 the entries but ignores their starting balance and orders. An empty offer

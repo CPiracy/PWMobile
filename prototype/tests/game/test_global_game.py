@@ -8463,10 +8463,11 @@ class GlobalGameTest(LoopbackCase):
         def order(index):
             return integer(1, 6) + integer(2, index) + integer(3, 1) + integer(4, 0)
 
-        def catalogue(client, quotas, *, bought):
+        def catalogue(client, quotas, *, bought, eligible=True):
+            """Check listed offers and the role's persisted daily purchase counts."""
             fields = self.take(client, 10158, repeated=True)
-            self.assertEqual([value for tag, value in fields if tag == 9], [37, 38])
-            self.assertEqual([value for tag, value in fields if tag == 16], [1, 200])
+            self.assertEqual([value for tag, value in fields if tag == 9], [37, 38] if eligible else [38])
+            self.assertEqual([value for tag, value in fields if tag == 16], [1, 200] if eligible else [200])
             self.assertEqual([value for tag, value in fields if tag == 7], quotas)
             self.assertIn((13, bought), fields)
 
@@ -8513,14 +8514,14 @@ class GlobalGameTest(LoopbackCase):
                 client.send(10941, order(37))
                 self.flush_commands(client)
                 client.send(12396)
-                catalogue(client, [1, 2], bought=0)
+                catalogue(client, [2], bought=0, eligible=False)
                 with closing(web.connect()) as database:
                     self.assertEqual(saved(database, role), after_first)
 
                 client.send(10941, order(38))
                 self.take_body(client, 10408)
                 self.assertEqual(self.take(client, 12432)[51], 104)
-                catalogue(client, [1, 1], bought=1)
+                catalogue(client, [1], bought=1, eligible=False)
                 with closing(web.connect()) as database:
                     self.assertEqual(saved(database, role), (104, [(4950, 2)], [(37, 1), (38, 1)]))
 
@@ -8651,17 +8652,23 @@ class GlobalGameTest(LoopbackCase):
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
             self.take(client, 12432)
+            if not timed:
+                self.assertEqual(self.take(client, 12035), {587: 0, 690: 1})
             self.take(client, 10158, repeated=True)
             self.assertEqual(self.take(client, 10787, repeated=True), [(1, 0), (6, int(not timed))])
+            if not timed:
+                self.assertEqual(self.take(client, 12035), {587: 0, 690: 0})
             for now, visible, balance in ((1001, True, 202), (1010, False, 104)):
                 client.send(10941, integer(1, 6) + integer(2, index) + integer(3, 1) + integer(4, 0))
                 self.take_body(client, 10408)
                 self.assertEqual(self.take(client, 12432), {1: role, 51: balance})
-                if not timed:
-                    self.assertEqual(self.take(client, 12035), {587: 0, 690: int(visible)})
+                if not timed and visible:
+                    self.assertEqual(self.take(client, 12035), {587: 0, 690: 1})
                 rows = self.take(client, 10158, repeated=True)
                 self.assertEqual([v for k, v in rows if k == 9], [37, 40] if visible else [index])
                 self.assertEqual(self.take(client, 10787, repeated=True), [(1, 0), (6, int(not timed or visible))])
+                if not timed and not visible:
+                    self.assertEqual(self.take(client, 12035), {587: 0, 690: 0})
 
     def test_timed_limit_shop_counts_down_to_the_same_purchase_deadline(self):
         """Show remaining seconds at each fetch and stop purchases at expiry."""
@@ -8713,8 +8720,10 @@ class GlobalGameTest(LoopbackCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
+                self.assertEqual(self.take(client, 12035), {587: 0, 690: 1})
                 self.assertEqual(rows(client), {38: 10, 39: 1000, 40: 12})
                 hourglass(client, True)
+                self.assertEqual(self.take(client, 12035), {587: 0, 690: 0})
 
                 now = 1001
                 client.send(12396)
@@ -8763,8 +8772,10 @@ class GlobalGameTest(LoopbackCase):
             self.take(client, 11606)
             self.take_body(client, 10408)
             self.assertEqual(self.take(client, 12432), {1: role, 51: 202})
+            self.assertEqual(self.take(client, 12035), {587: 0, 690: 1})
             self.assertEqual(rows(client), {38: 10, 40: 12})
             hourglass(client, True)
+            self.assertEqual(self.take(client, 12035), {587: 0, 690: 0})
 
     def test_common_limit_shop_publishes_offers_and_spends_one_role_quota(self):
         """Check dynamic stock, quoted price, rollback, replay, and expiration."""

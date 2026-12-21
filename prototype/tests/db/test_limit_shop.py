@@ -56,7 +56,7 @@ def test_replay_mail_after_failed_quota_and_day_change(tmp_path, rollback_clock)
 
     def remaining(db, now):
         """Read the current version and remaining quota from the published catalogue."""
-        row = dict(scalar_fields(shop.snapshot(db, role["id"], now)))
+        row = dict(scalar_fields(shop.snapshot(db, role, now)))
         return row[1], row[7]
 
     with calendar(settings.game):

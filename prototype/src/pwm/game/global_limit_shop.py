@@ -56,6 +56,18 @@ class DailyLimitOffer:
         """
         return self.starts_at <= now < self.expires_at
 
+    def available_at(self, now, level):
+        """Check whether the offer is open to a character at this level.
+
+        Args:
+            now: World clock time in Unix seconds.
+            level: Current character level.
+
+        Returns:
+            Whether the sale window and inclusive maximum level admit the character.
+        """
+        return self.active_at(now) and level <= self.max_level
+
 
 @dataclass(frozen=True)
 class LimitShop:
@@ -65,34 +77,37 @@ class LimitShop:
     starting_bound_ingots: int
     offers: dict[int, DailyLimitOffer]
 
-    def ordinary_status(self, now):
+    def ordinary_status(self, now, level):
         """Check the ordinary offer window independently of Time Store.
 
         Args:
             now: World clock time in Unix seconds.
+            level: Current character level.
 
         Returns:
-            Whether at least one ordinary offer is in its sale window.
+            Whether at least one ordinary offer is available to the character.
         """
-        return any(offer.shop_type == ORDINARY_SHOP_TYPE and offer.active_at(now) for offer in self.offers.values())
+        return any(
+            offer.shop_type == ORDINARY_SHOP_TYPE and offer.available_at(now, level) for offer in self.offers.values()
+        )
 
-    def snapshot(self, database, role_id, now, *, bought=False):
+    def snapshot(self, database, role, now, *, bought=False):
         """Encode columns in the same offer order expected by the client.
 
         Args:
             database: Connection reading committed or in-transaction quotas.
-            role_id: Character receiving the catalogue.
+            role: Authenticated character, including its current level.
             now: World clock time in Unix seconds.
             bought: Whether this snapshot follows a successful purchase.
 
         Returns:
             Encoded 10158 body containing only currently available offers.
         """
-        counts = limit_shop.daily_counts(database, role_id, world_day(now))
+        counts = limit_shop.daily_counts(database, role["id"], world_day(now))
         row_type = command_type(SYNC)
         rows = [row_type(f1=self.version).SerializeToString()]
         for index, offer in sorted(self.offers.items()):
-            if not offer.active_at(now):
+            if not offer.available_at(now, role["level"]):
                 continue
             timer = ceil(offer.expires_at - now) if offer.shop_type in TIMED_SHOP_TYPES else int(now)
             snapshot = row_type()
@@ -141,9 +156,8 @@ class LimitShop:
         if (
             version != self.version
             or offer is None
-            or not offer.active_at(now)
+            or not offer.available_at(now, role["level"])
             or buy_type != ONLY_BOUND
-            or role["level"] > offer.max_level
             or not 1 <= count <= MAX_PURCHASE_QUANTITY
         ):
             return None
@@ -161,7 +175,7 @@ class LimitShop:
             return None
         save_wallet_balance(database, role_id, BOUND_INGOTS, balance)
         limit_shop.save_daily_count(database, role_id, index, day, quantity)
-        return Trade(slots, BOUND_INGOTS, balance), self.snapshot(database, role_id, now, bought=True)
+        return Trade(slots, BOUND_INGOTS, balance), self.snapshot(database, role, now, bought=True)
 
 
 def parse_limit_shop(config, bag):

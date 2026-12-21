@@ -3577,18 +3577,25 @@ class GameHandler(BaseRequestHandler):
         active = start <= now < end
         if self.supreme_calendar_active != active:
             self.supreme_calendar_active = active
-            self.publish_game_config()
+            self.reply(GAME_CONFIG, self.game_config_body(self.ordinary_shop_open))
 
-    def publish_game_config(self):
-        """Preserve unrelated scene and calendar settings when a sale changes."""
+    def game_config_body(self, ordinary_open):
+        """Encode sale visibility together with the other scene settings.
+
+        Args:
+            ordinary_open: Include the ordinary sale flag when set.
+
+        Returns:
+            Encoded game settings for the current character.
+        """
         config = self.base_game_config
-        if self.ordinary_shop_open is not None:
+        if ordinary_open is not None:
             tag = global_limit_shop.OPEN_LIMIT_SHOP_FIELD
-            config += command_type(GAME_CONFIG)(**{f"f{tag}": int(self.ordinary_shop_open)}).SerializeToString()
+            config += command_type(GAME_CONFIG)(**{f"f{tag}": int(ordinary_open)}).SerializeToString()
         if self.supreme_calendar_config is not None:
             fields = self.supreme_calendar_config[2]
             config += fields if self.supreme_calendar_active else global_league_ranking.clear_supreme_calendar()
-        self.reply(GAME_CONFIG, config)
+        return config
 
     def publish_scene_movement(self):
         """Queue the active participant's movement for nearby connections."""
@@ -6639,17 +6646,6 @@ class GameHandler(BaseRequestHandler):
         if grant.letters:
             self.sync_deliveries(grant.letters, grant.now)
 
-    def refresh_ordinary_shop(self, now):
-        """Publish visibility changes using the exact time of the catalog snapshot.
-
-        Args:
-            now: World time used to build the outgoing list.
-        """
-        ordinary_open = self.server.limit_shop.ordinary_status(now)
-        if self.ordinary_shop_open != ordinary_open:
-            self.ordinary_shop_open = ordinary_open
-            self.publish_game_config()
-
     def sync_limit_shop(self):
         """Send the catalogue and, when needed, its Hourglass gate.
 
@@ -6657,32 +6653,41 @@ class GameHandler(BaseRequestHandler):
         """
         if self.server.limit_shop is None:
             return
-        now = self.server.world.clock()
         with self.server.world.transaction() as database:
-            body = self.server.limit_shop.snapshot(database, self.role_id, now)
-        self.publish_limit_shop(body, now)
+            role = owned_role(database, self.account.id, self.role_id)
+            if role is None:
+                return
+            now = self.server.world.clock()
+            body = self.server.limit_shop.snapshot(database, role, now)
+        self.publish_limit_shop(body, now, role["level"])
 
-    def publish_limit_shop(self, body, now):
+    def publish_limit_shop(self, body, now, level):
         """Publish matching visibility and catalog data for both storefronts.
+
+        The client needs the ordinary gate while reading either catalogue.
+        Restore the intended tab state after the Time Store update, keeping
+        the sequence together under the same connection lock.
 
         Args:
             body: Snapshot from a catalog read or a committed order.
             now: World time used to build the snapshot.
+            level: Character level used to build the snapshot.
         """
-        self.refresh_ordinary_shop(now)
-        timed_offers = [
-            offer
-            for offer in self.server.limit_shop.offers.values()
-            if offer.shop_type in global_limit_shop.TIMED_SHOP_TYPES
-        ]
-        if not timed_offers:
-            self.reply(global_limit_shop.SYNC, body)
-            return
-        hourglass_open = any(offer.active_at(now) for offer in timed_offers)
-        hourglass = command_type(global_limit_shop.HOURGLASS_SYNC)(f1=0, f6=hourglass_open)
+        shop = self.server.limit_shop
+        ordinary_open = shop.ordinary_status(now, level)
+        timed = [offer for offer in shop.offers.values() if offer.shop_type in global_limit_shop.TIMED_SHOP_TYPES]
+        hourglass_open = any(offer.available_at(now, level) for offer in timed)
+        catalog_open = ordinary_open or hourglass_open
         with self.send_lock:
+            if self.ordinary_shop_open != catalog_open:
+                self.write_reply(GAME_CONFIG, self.game_config_body(catalog_open))
             self.write_reply(global_limit_shop.SYNC, body)
-            self.write_reply(global_limit_shop.HOURGLASS_SYNC, hourglass)
+            if timed:
+                hourglass = command_type(global_limit_shop.HOURGLASS_SYNC)(f1=0, f6=hourglass_open)
+                self.write_reply(global_limit_shop.HOURGLASS_SYNC, hourglass)
+            if catalog_open != ordinary_open:
+                self.write_reply(GAME_CONFIG, self.game_config_body(ordinary_open))
+            self.ordinary_shop_open = ordinary_open
 
     def buy_at_limit_shop(self, payload, *, decoded=None):
         """Publish the delivery, balance and quota after the purchase commits.
@@ -6716,7 +6721,7 @@ class GameHandler(BaseRequestHandler):
         trade, body = result
         self.publish_bag_slots(trade.bag_slots)
         self.publish_wallet({trade.currency: trade.balance})
-        self.publish_limit_shop(body, now)
+        self.publish_limit_shop(body, now, role["level"])
         if grant.letters:
             self.sync_deliveries(grant.letters, grant.now)
 
@@ -12771,7 +12776,7 @@ class GameHandler(BaseRequestHandler):
             )
             world = self.server.world
             shop = self.server.limit_shop
-            self.ordinary_shop_open = shop.ordinary_status(world.clock()) if shop else None
+            self.ordinary_shop_open = shop.ordinary_status(world.clock(), role["level"]) if shop else None
             self.supreme_calendar_config = None
             if self.server.league_ranking_ui:
                 calendar = global_league_ranking.supreme_calendar(world.round_seasons, self.server.world_id)
@@ -12779,7 +12784,7 @@ class GameHandler(BaseRequestHandler):
                     self.supreme_calendar_config = calendar
                     start, end, _ = calendar
                     self.supreme_calendar_active = start <= world.clock() < end
-            self.publish_game_config()
+            self.reply(GAME_CONFIG, self.game_config_body(self.ordinary_shop_open))
             if bigworld is not None and bigworld.world_info:
                 self.reply(global_bigworld_chat.SYNC_WORLD_INFO, bigworld.world_info)
             if self.server.native_role_socket:

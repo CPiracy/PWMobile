@@ -74,7 +74,7 @@ def game_factory(path, clock, world, *args, **kwargs):
 
 
 @contextmanager
-def session(case, factory, *, role=None, visible=False, balance=None):
+def session(case, factory, *, role=None, visible=False, balance=None, starting_stats=None, level=1):
     """Restart the world and enter with the selected character.
 
     Args:
@@ -83,12 +83,14 @@ def session(case, factory, *, role=None, visible=False, balance=None):
         role: Existing role identifier, or None to create one.
         visible: Expected Timed Offer visibility.
         balance: Expected wallet balance, if its currency is configured.
+        starting_stats: Optional initial role stats for level-change checks.
+        level: Expected level in the selected role snapshot.
 
     Yields:
         World, connected client and selected role identifier.
     """
     with (
-        case.serve(bag=BAG, game_factory=factory) as (web, game),
+        case.serve(bag=BAG, game_factory=factory, starting_stats=starting_stats) as (web, game),
         case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
     ):
         case.take(client, 10003)
@@ -98,7 +100,7 @@ def session(case, factory, *, role=None, visible=False, balance=None):
         else:
             client.send(11271, fixture.integer(1, role))
             assert case.take(client, 12354) == {1: 0, 2: role}
-        case.read_scene(client, role, config={587: 0, 690: int(visible)})
+        case.read_scene(client, role, level, config={587: 0, 690: int(visible)})
         client.send(10276, fixture.integer(1, 1))
         case.take(client, 11606)
         if not creating:
@@ -219,8 +221,8 @@ def test_reload_limited_storefront_after_toml_edit(loopback, tmp_path):
         catalogue(case, client, 7, [37, 38], [1, 0], hourglass=True)
         clock.now = 1500
         client.send(12396)
-        assert case.take(client, 12035) == {587: 0, 690: 0}
         catalogue(case, client, 7, [38], [0], hourglass=True)
+        assert case.take(client, 12035) == {587: 0, 690: 0}
         order(client, 7, 37)
         case.flush_commands(client)
         assert purchase_state(web) == committed
@@ -229,4 +231,114 @@ def test_reload_limited_storefront_after_toml_edit(loopback, tmp_path):
         catalogue(case, client, 7, [], [], hourglass=False)
         order(client, 7, 38)
         case.flush_commands(client)
+        assert purchase_state(web) == committed
+
+
+@pytest.mark.parametrize("refresh_before_purchase", [False, True])
+@pytest.mark.parametrize("shop_type", [1, 3])
+def test_limit_shop_visibility_tracks_level_and_time_without_resetting_quota(
+    loopback, tmp_path, refresh_before_purchase, shop_type
+):
+    """Filter both storefronts by the saved level, preserving earlier purchases.
+
+    Args:
+        loopback: Isolated test fixture.
+        tmp_path: Directory for independent sale settings.
+        refresh_before_purchase: Whether the new level is fetched before the next order.
+        shop_type: Either configured Time Store offer type.
+    """
+    case = loopback
+    path = tmp_path / "offers.toml"
+    ordinary = PROFILE.replace("limit = 1", "limit = 2").replace("expires_at = 1500", "expires_at = 1010")
+    timed = TIME_STORE_OFFER.replace("limit = 1", "limit = 2").replace("starts_at = 1100", "starts_at = 1005")
+    timed = timed.replace("expires_at = 1600", "expires_at = 1015").replace("shop_type = 1", f"shop_type = {shop_type}")
+    timed += "max_level = 44\n"
+    path.write_text(ordinary + timed)
+    clock = SimpleNamespace(now=1000)
+    connect = partial(session, case, partial(game_factory, path, clock), starting_stats=fixture.LAB_STARTING_STATS)
+
+    def set_level(web, role, level):
+        """Persist the changed level before the next request in the same session."""
+        with closing(web.connect()) as database, database:
+            assert (
+                database.execute(
+                    "UPDATE global_role_stats SET level = ? WHERE character_id = ?", (level, role)
+                ).rowcount
+                == 1
+            )
+
+    with connect(visible=True, balance=300) as (web, client, role):
+        catalogue(case, client, 6, [37], [2], hourglass=False)
+        case.take(client, 12432)
+        order(client, 6, 37)
+        case.take_body(client, 10408)
+        assert case.take(client, 12432)[51] == 202
+        catalogue(case, client, 6, [37], [1], bought=True, hourglass=False)
+
+        clock.now = 1005
+        client.send(12396)
+        catalogue(case, client, 6, [37, 38], [1, 2], hourglass=True)
+        set_level(web, role, 44)
+        before = purchase_state(web)
+        order(client, 6, 37)
+        case.flush_commands(client)
+        assert purchase_state(web) == before
+        if refresh_before_purchase:
+            client.send(12396)
+            catalogue(case, client, 6, [38], [2], hourglass=True)
+            assert case.take(client, 12035) == {587: 0, 690: 0}
+        with closing(web.connect()) as database, database:
+            database.execute("""
+                CREATE TRIGGER skip_timed_quota BEFORE INSERT ON global_limit_shop_purchases
+                WHEN NEW.goods_index = 38 BEGIN SELECT RAISE(IGNORE); END
+                """)
+        order(client, 6, 38)
+        case.flush_commands(client)
+        assert purchase_state(web) == before
+        with closing(web.connect()) as database, database:
+            database.execute("DROP TRIGGER skip_timed_quota")
+        order(client, 6, 38)
+        case.take_body(client, 10408)
+        assert case.take(client, 12432)[51] == 104
+        if refresh_before_purchase:
+            assert case.take(client, 12035) == {587: 0, 690: 1}
+        catalogue(case, client, 6, [38], [1], bought=True, hourglass=True)
+        assert case.take(client, 12035) == {587: 0, 690: 0}
+        committed = ([(104,)], [(4950, 2)], [(37, 1), (38, 1)])
+        assert purchase_state(web) == committed
+
+    clock.now = 1009.75
+    with connect(role=role, visible=False, balance=104, level=44) as (web, client, _):
+        assert case.take(client, 12035) == {587: 0, 690: 1}
+        catalogue(case, client, 6, [38], [1], hourglass=True)
+        assert case.take(client, 12035) == {587: 0, 690: 0}
+        case.take(client, 12432)
+        set_level(web, role, 1)
+        client.send(12396)
+        assert case.take(client, 12035) == {587: 0, 690: 1}
+        catalogue(case, client, 6, [37, 38], [1, 1], hourglass=True)
+        clock.now = 1010
+        client.send(12396)
+        catalogue(case, client, 6, [38], [1], hourglass=True)
+        assert case.take(client, 12035) == {587: 0, 690: 0}
+        order(client, 6, 37)
+        case.flush_commands(client)
+        assert purchase_state(web) == committed
+        set_level(web, role, 45)
+        order(client, 6, 38)
+        case.flush_commands(client)
+        assert purchase_state(web) == committed
+        client.send(12396)
+        catalogue(case, client, 6, [], [], hourglass=False)
+        set_level(web, role, 44)
+        client.send(12396)
+        assert case.take(client, 12035) == {587: 0, 690: 1}
+        catalogue(case, client, 6, [38], [1], hourglass=True)
+        assert case.take(client, 12035) == {587: 0, 690: 0}
+        clock.now = 1015
+        order(client, 6, 38)
+        case.flush_commands(client)
+        assert purchase_state(web) == committed
+        client.send(12396)
+        catalogue(case, client, 6, [], [], hourglass=False)
         assert purchase_state(web) == committed

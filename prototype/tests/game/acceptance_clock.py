@@ -1,7 +1,7 @@
 """Advance test-world deadlines independently of host time and transport timers."""
 
 import os
-from time import sleep, time
+from time import monotonic, sleep, time
 
 
 class AcceptanceClock:
@@ -17,7 +17,8 @@ class AcceptanceClock:
         if mode not in ("0", "1"):
             raise ValueError("PWM_ACCEPTANCE_SOAK must be 0 or 1")
         self.soak = mode == "1"
-        self._now = int(time())
+        self._now = time() if self.soak else int(time())
+        self._start = monotonic()
 
     def __call__(self):
         """Read the current world time.
@@ -25,7 +26,7 @@ class AcceptanceClock:
         Returns:
             Seconds since the Unix epoch.
         """
-        return time() if self.soak else self._now
+        return self._now + (monotonic() - self._start) if self.soak else self._now
 
     def until(self, target):
         """Reach an absolute timestamp without rewinding a late caller.
@@ -34,7 +35,7 @@ class AcceptanceClock:
             target: Requested world time in seconds since the Unix epoch.
         """
         if self.soak:
-            remaining = target - time()
+            remaining = target - self()
             if remaining > 0:
                 sleep(remaining)
         else:

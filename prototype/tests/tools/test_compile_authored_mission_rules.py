@@ -1,12 +1,14 @@
 """Compile only explicitly authored mission assignments using synthetic references."""
 
 import json
+from pathlib import Path
 
 import compile_authored_mission_rules as tool
 import pytest
+import tomlkit
 
 from pwm.config.mission_rules import read_mission_rules, select_mission_rules
-from pwm.config.starter_missions import fixed_reward
+from pwm.config.starter_missions import fixed_reward, mission_documents
 
 
 @pytest.fixture
@@ -631,3 +633,112 @@ def test_compiled_identity_rejects_stale_report(tmp_path, report, plan, stale_ro
     assert list(select_mission_rules(original, rules)) == [101]
     with pytest.raises(ValueError, match=error):
         select_mission_rules(stale_rows, rules)
+
+
+@pytest.mark.parametrize("plan_format", ["json", "toml"])
+def test_cli_exports_reviewable_toml(tmp_path, capsys, report, plan, plan_format):
+    """Keep the JSON draft and emit optional TOML accepted by the runtime loaders.
+
+    Args:
+        tmp_path: Isolated input and output directory.
+        capsys: Capture the JSON draft printed to stdout.
+        report: Synthetic mission reference report.
+        plan: Neutral authored templates and assignments.
+        plan_format: Input document format.
+    """
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    plan_path = tmp_path / f"plan.{plan_format}"
+    if plan_format == "toml":
+        plan_path.write_text("# Reviewed teaching plan\n" + tomlkit.dumps(plan), encoding="utf-8")
+    else:
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    existing = tmp_path / "existing.toml"
+    existing.write_text('[rewards."901"]\nexperience = 7\nsilver = 0\n', encoding="utf-8")
+    output = tmp_path / "review"
+    arguments = [
+        "--report",
+        str(report_path),
+        "--plan",
+        str(plan_path),
+        "--existing-rewards",
+        str(existing),
+        "--output-dir",
+        str(output),
+    ]
+    tool.main(arguments)
+    compiled = json.loads(capsys.readouterr().out)
+    assert compiled == tool.compile_plan(report, plan, existing_rewards={"901": {"experience": 7, "silver": 0}})
+    rules, rewards = output / "rules.toml", output / "rewards.toml"
+    assert set(output.iterdir()) == {rules, rewards}
+    assert rules.read_text().startswith("# Authored mission rules.")
+    assert "[[rules]]" in rules.read_text()
+    assert rewards.read_text().startswith("# Authored fixed rewards.")
+    assert '[rewards."902"]' in rewards.read_text()
+    assert list(read_mission_rules(rules)) == [(502, 102), (501, 101), (503, 103)]
+    assert list(mission_documents(rules, section="rules")) == [(rules, compiled["rules"])]
+    assert tool.collect_existing_rewards(mission_documents([existing, rewards], section="rewards")) == {
+        "901": {"experience": 7, "silver": 0},
+        "902": {"experience": 5, "silver": 3},
+    }
+    before = {path: path.read_bytes() for path in output.iterdir()}
+    with pytest.raises(SystemExit) as error:
+        tool.main(arguments)
+    assert error.value.code == 2
+    assert capsys.readouterr().out == ""
+    assert {path: path.read_bytes() for path in output.iterdir()} == before
+
+
+def test_export_nested_rules_with_empty_fixed_rewards(tmp_path, report, plan):
+    """Round-trip nested actions and inline rewards without inventing a bonus ID.
+
+    Args:
+        tmp_path: Isolated directory for emitted TOML.
+        report: Synthetic mission reference report.
+        plan: Neutral authored templates and assignments.
+    """
+    report["missions"][2]["references"]["bonus_id"] = None
+    plan["templates"]["walk"]["rule"] = {
+        "action": {
+            "copy_scene": {
+                "scene_class": 3,
+                "min_level": 1,
+                "profession": 1,
+                "excluded_missions": [],
+                "events": [{"story": 7}, {"cutscene": 8}],
+                "victory_exit_seconds": {"json_null": True},
+            }
+        },
+        "client_accept": None,
+    }
+    plan["assignments"] = [{"template": "walk", "mission_ids": [103]}]
+    result = tool.compile_plan(report, plan)
+    output = tmp_path / "review"
+    tool.export_toml(output, result)
+    validated = read_mission_rules(output / "rules.toml")[(503, 103)]
+    assert validated.model_dump(mode="json") == tool.Rule.model_validate(result["rules"][0]).model_dump(mode="json")
+    assert list(mission_documents(output / "rewards.toml", section="rewards"))[0][1] == {}
+
+
+def test_export_rolls_back_failed_output(tmp_path, monkeypatch, report, plan):
+    """Leave no incomplete export when writing the second document fails.
+
+    Args:
+        tmp_path: Isolated output directory.
+        monkeypatch: Simulated local write failure.
+        report: Synthetic mission reference report.
+        plan: Neutral authored templates and assignments.
+    """
+    result = tool.compile_plan(report, plan)
+    output = tmp_path / "review"
+    original_open = Path.open
+
+    def fail_second(path, *args, **kwargs):
+        if path == output / "rewards.toml":
+            raise OSError("simulated full volume")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_second)
+    with pytest.raises(OSError, match="simulated full volume"):
+        tool.export_toml(output, result)
+    assert not output.exists()

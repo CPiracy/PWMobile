@@ -35,22 +35,21 @@ prototype/.venv/bin/python experiments/inspect_authored_mission_reachability.py 
 Подготовьте локальный JSON-отчёт `inspect_missing_missions.py --references` и отдельный
 авторский план. В примере ниже числовые ID условные и должны присутствовать в отчёте.
 
-```json
-{
-  "templates": {
-    "welcome": {
-      "rule": {"action": {"complete_on_accept": true}},
-      "reward": {"experience": 7, "silver": 0}
-    }
-  },
-  "assignments": [
-    {
-      "template": "welcome",
-      "mission_ids": [101, 102],
-      "reward_overrides": {"silver": 1}
-    }
-  ]
-}
+```toml
+# Учебные значения, проверенные автором.
+[templates.welcome.rule.action]
+complete_on_accept = true
+
+[templates.welcome.reward]
+experience = 7
+silver = 0
+
+[[assignments]]
+template = "welcome"
+mission_ids = [101, 102]
+
+[assignments.reward_overrides]
+silver = 1
 ```
 
 Каждый шаблон содержит полные авторские поля правила за вычетом `limit_id`, `logic_id`, `mission_id` и `bonus_id`,
@@ -60,10 +59,13 @@ prototype/.venv/bin/python experiments/inspect_authored_mission_reachability.py 
 
 ```bash
 prototype/.venv/bin/python experiments/compile_authored_mission_rules.py \
-    --report references.json --plan authored-plan.json > compiled-draft.json
+    --report references.json --plan authored-plan.toml --output-dir review > compiled-draft.json
 ```
 
-Выберите новое имя черновика перед запуском. Команда выводит один JSON-документ с проверенными `rules`, `fixed_rewards`,
+Выберите новое имя черновика перед запуском. План также можно передать в прежнем JSON-формате.
+Необязательный `--output-dir` создаёт новый каталог `review` с `rules.toml` и `rewards.toml`
+и комментариями для проверки. Существующий каталог отклоняется.
+Команда выводит один JSON-документ с проверенными `rules`, `fixed_rewards`,
 `assigned_mission_ids` и количеством неназначенных миссий `unassigned_count`
 внутри выбранного, в том числе отфильтрованного, отчёта.
 Для каждого назначения требуются положительные числовые ссылки limit и logic.
@@ -80,13 +82,15 @@ prototype/.venv/bin/python experiments/compile_authored_mission_rules.py \
 отклоняют весь план.
 
 Если bonus уже описан в отдельном авторском файле наград, укажите каждый такой файл
-через повторяемый параметр `--existing-rewards path/to/rewards.json`. Положительные ключи
+через повторяемый параметр `--existing-rewards path/to/rewards.toml` (или `.json`). Положительные ключи
 приводятся к канонической десятичной записи, повторные ключи и файлы отклоняются.
 Точное совпадение проверенной существующей награды с явно заданной наградой шаблона
 позволяет сохранить её в прежнем документе. При несовпадении весь план отклоняется,
 даже если bonus используется несколькими назначенными миссиями.
 
-Сохраните результат в новый черновик, проверьте его и выделите два файла, например:
+При экспорте TOML правила записываются как `[[rules]]`, а фиксированные награды как
+`[rewards."901"]` с числовым ключом-ссылкой. Если выбран прежний JSON-формат документов,
+из черновика можно выделить два файла:
 
 ```bash
 jq '.rules' compiled-draft.json > review-rules.json

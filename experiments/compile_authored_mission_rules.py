@@ -5,10 +5,12 @@ import json
 from pathlib import Path
 from typing import Annotated, Any
 
+import tomlkit
 from draft_mission_worklist import draft_worklist
 from pydantic import Field
+from tomlkit.items import KeyType, SingleKey
 
-from pwm.config.base import Model, Name, read_json_profile
+from pwm.config.base import Model, Name, read_json_profile, read_profile_document
 from pwm.config.mission_rules import FallbackReward, Rule
 from pwm.config.quests import DistinctMissionIds
 from pwm.config.starter_missions import fixed_reward, mission_documents
@@ -205,24 +207,77 @@ def compile_plan(report, document, existing_rewards=None):
     }
 
 
+def export_toml(directory, result):
+    """Write new, comment-bearing mission documents for operator review.
+
+    Args:
+        directory: New output directory, which must not exist.
+        result: Validated compiled draft with rules and fixed rewards.
+
+    Raises:
+        OSError: The output directory or documents cannot be created.
+    """
+    rules = tomlkit.document()
+    rules.add(tomlkit.comment("Authored mission rules. Review and validate the draft before enabling."))
+    rules.add(
+        "rules",
+        [
+            Rule.model_validate(rule).model_dump(mode="json", exclude_unset=True, exclude_none=True)
+            for rule in result["rules"]
+        ],
+    )
+    rewards = tomlkit.document()
+    rewards.add(tomlkit.comment("Authored fixed rewards. Existing matching rewards remain in their original files."))
+    entries = tomlkit.table()
+    for bonus, reward in result["fixed_rewards"].items():
+        entries.add(SingleKey(bonus, KeyType.Basic), reward)
+    rewards.add("rewards", entries)
+    documents = {"rules.toml": rules.as_string(), "rewards.toml": rewards.as_string()}
+    directory.mkdir()
+    created = []
+    try:
+        for name, contents in documents.items():
+            target = directory / name
+            with target.open("x", encoding="utf-8") as stream:
+                created.append(target)
+                stream.write(contents)
+    except OSError:
+        for target in created:
+            target.unlink()
+        directory.rmdir()
+        raise
+
+
 def main(argv=None):
-    """Read the report and authored plan and print one complete draft as JSON.
+    """Read the authored plan and print a JSON draft, optionally exporting TOML.
 
     Args:
         argv: Optional command-line arguments.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True, help="Local inspect_missing_missions --references JSON")
-    parser.add_argument("--plan", type=Path, required=True, help="Local explicit templates and assignments JSON")
     parser.add_argument(
-        "--existing-rewards", type=Path, action="append", help="Existing authored fixed rewards JSON (repeatable)"
+        "--plan", type=Path, required=True, help="Local explicit templates and assignments TOML or JSON"
     )
+    parser.add_argument(
+        "--existing-rewards",
+        type=Path,
+        action="append",
+        help="Existing authored fixed rewards TOML or JSON (repeatable)",
+    )
+    parser.add_argument("--output-dir", type=Path, help="New directory for reviewable rules.toml and rewards.toml")
     args = parser.parse_args(argv)
     try:
         report = read_json_profile(args.report, encoding="utf-8-sig")
-        plan = read_json_profile(args.plan, encoding="utf-8-sig")
-        existing = collect_existing_rewards(mission_documents(args.existing_rewards)) if args.existing_rewards else None
+        plan = read_profile_document(args.plan)
+        existing = (
+            collect_existing_rewards(mission_documents(args.existing_rewards, section="rewards"))
+            if args.existing_rewards
+            else None
+        )
         result = compile_plan(report, plan, existing_rewards=existing)
+        if args.output_dir is not None:
+            export_toml(args.output_dir, result)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

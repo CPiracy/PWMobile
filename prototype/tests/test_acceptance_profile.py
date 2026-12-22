@@ -551,6 +551,47 @@ def test_level_gate_requires_loaded_rules_and_missions(level, required):
             acceptance_gaps(scene, options)
 
 
+@pytest.mark.parametrize(
+    ("minimum", "alternative", "blocked"),
+    [(2, False, False), (3, False, True), (3, True, False)],
+)
+def test_level_gate_requires_a_mission_path_below_the_locked_level(minimum, alternative, blocked):
+    """Report a circular level requirement unless another predecessor is reachable."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+
+    scene = Scene(11, (0, 0, 0), start_professions=(4,))
+    contact = {
+        "scene_class": 11,
+        "npc": {"data_id": 831, "position": [0, 0, 0], "radius": 2},
+        "action": {"complete_on_accept": True},
+    }
+    bridge = {
+        "mission_id": 201,
+        "scene_class": 11,
+        "npc": None,
+        "client_accept": {"logic_id": 501, "min_level": minimum, "profession": 4},
+        "turn_in_on_interaction": True,
+        "action": {"position": [1, 0, 0], "radius": 1, "requires_interaction": True},
+    }
+    final = dict(contact, mission_id=202, prerequisite_any_of=[200, 201] if alternative else [201])
+    gate = dict(max_auto_level=2, server_level=3, season_prepare_start_level=3, unlock_time=1, required_mission=202)
+    options = {
+        "level_gate": gate,
+        "progression": {
+            "automatic": {
+                "max_auto_level": 2,
+                "server_level": 3,
+                "levels": {"1": {"exp_required": 2, "stat_increases_by_profession": {"4": {"strength": 1}}}},
+            },
+            "2": {"exp_required": 2, "stat_increases": {"strength": 1}},
+        },
+        "quest": [dict(contact, mission_id=200), bridge, final],
+    }
+    gaps = acceptance_gaps(scene, options)
+    assert ("Level gate: mission 202 has no route at or below level 2 for profession 4" in gaps) is blocked
+
+
 def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys):
     """Count the whole mounted catalog even when a starting branch stops early."""
     import json

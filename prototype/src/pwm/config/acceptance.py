@@ -127,6 +127,17 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     automatic, transitions = progression_rules(options.get("progression"))
     gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     professions = starting_routes(scene, registered, missions).keys()
+    if gate is not None and gate.required_mission is not None:
+        required = missions[gate.required_mission]
+        order = {key: index for index, key in enumerate(missions)}
+        for profession in sorted(professions):
+            if not has_prerequisite_route(
+                required, missions, order, profession=profession, max_level=gate.max_auto_level
+            ):
+                gaps.append(
+                    f"Level gate: mission {gate.required_mission} has no route at or below level "
+                    f"{gate.max_auto_level} for profession {profession}"
+                )
     if automatic is not None:
         limit = (gate or automatic).max_auto_level
         through_level = {}

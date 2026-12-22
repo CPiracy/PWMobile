@@ -460,7 +460,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                 )
 
 
-def has_prerequisite_route(mission, missions, order, *, profession=None, active_starter=None):
+def has_prerequisite_route(mission, missions, order, *, profession=None, active_starter=None, max_level=None):
     """Check that one profession satisfies all admission conditions along an entire route.
 
     Earlier missions have already passed validation. A new restriction can
@@ -474,6 +474,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         order: Profile positions for the current and earlier missions.
         profession: Optional profession that must be admitted by every step.
         active_starter: Initial mission that must stay active throughout the route.
+        max_level: Highest level available before completing a required mission.
 
     Returns:
         Whether one profession can reach a root without crossing an excluded step.
@@ -491,10 +492,10 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         ):
             continue
         restrictions = [current.start_professions]
-        if current.client_accept is not None:
-            restrictions.append(current.client_accept.allowed_professions)
-        if current.copy_scene is not None:
-            restrictions.append(current.copy_scene.allowed_professions)
+        admissions = [entry for entry in (current.client_accept, current.copy_scene) if entry is not None]
+        if max_level is not None and any(entry.min_level > max_level for entry in admissions):
+            continue
+        restrictions.extend(entry.allowed_professions for entry in admissions)
         for restriction in restrictions:
             if restriction:
                 professions = frozenset(restriction) if professions is None else professions.intersection(restriction)
@@ -508,7 +509,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
             blocked = blocked.union(current.copy_scene.excluded_missions)
         index = order[current.mission_id]
         blocked = frozenset(key for key in blocked if order.get(key, index) < index)
-        if not blocked and professions is None and active_starter is None:
+        if not blocked and professions is None and active_starter is None and max_level is None:
             return True
         state = current.mission_id, blocked, professions
         if state not in seen:

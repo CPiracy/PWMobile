@@ -604,3 +604,11 @@ quest = ["lab-quest.json", "lab-tower-continuation-test.json"]
 ```
 
 The first entry of each file starts a separate chain unless it specifies a prerequisite. Subsequent entries follow the previous quest by default. To start another chain within a file, set `"prerequisite_id": null`. Use an explicit `prerequisite_id` or `prerequisite_any_of` to connect files. File paths and mission IDs must be unique. Keep inline entries and file paths separate. The single-file `--game-quest` option still works.
+
+## Optional NPC contacts after client-only steps
+
+For an isolated test, append [the two contact rules](examples/optional-contact-rules-test.json) to the existing `scenario.inputs.mission_rules` list and [their rewards](examples/optional-contact-rewards-test.json) to `scenario.inputs.starter_rewards`. Use the same TOML document that owns each list. Leave both files out of the default profile.
+
+Each `client_steps` array lists every intermediate client-only ID in order. The loader requires one unbranched path from an existing server quest to the next manual NPC contact. Intermediate steps must have no server quest definition. They do not generate server progress or rewards.
+
+The example requires delivery of 312 or 316 on its respective route, then acceptance at the next NPC and explicit interaction within 0.5 units of the mounted target. The two local examples award one experience point and one silver each. Client-side reading of the letters is unverified. These rules test the contacts independently of the letter UI.

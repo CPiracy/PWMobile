@@ -593,12 +593,24 @@ def game_options(args, *, report_recovery=False):
     if args.game_starter_rewards is not None:
         from pwm.config.starter_missions import starter_missions
 
+        rules = None
+        if args.game_mission_rules is not None:
+            from pwm.config.mission_rules import read_mission_rules
+
+            rules = read_mission_rules(args.game_mission_rules)
+            client_steps = {step for rule in rules.values() for step in rule.client_steps or ()}
+            authored = quest if isinstance(quest, list) else [quest]
+            conflict = client_steps.intersection(
+                row["mission_id"] for row in authored if isinstance(row, dict) and type(row.get("mission_id")) is int
+            )
+            if conflict:
+                raise ValueError(f"Client steps already configured as quests: {sorted(conflict)}")
         starters, scenes = starter_missions(
             args.game_profession_cdn_root,
             scenes,
             args.game_starter_rewards,
             delivery_limits=args.game_guide_delivery_limits,
-            continuation_rules=args.game_mission_rules,
+            continuation_rules=rules,
         )
         if quest is not None:
             chain = quest if isinstance(quest, list) else [quest]

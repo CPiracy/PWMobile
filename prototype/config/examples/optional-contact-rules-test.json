@@ -1,0 +1,34 @@
+[
+  {
+    "limit_id": 259,
+    "logic_id": 388,
+    "event_id": 259,
+    "client_steps": [
+      258,
+      1980
+    ],
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 0.5,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 289,
+    "logic_id": 402,
+    "event_id": 289,
+    "client_steps": [
+      287,
+      1979
+    ],
+    "action": {
+      "reach": {
+        "point": "target",
+        "radius": 0.5,
+        "requires_interaction": true
+      }
+    }
+  }
+]

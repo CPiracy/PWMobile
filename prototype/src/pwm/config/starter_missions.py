@@ -41,7 +41,7 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, cont
         profiles: Parsed scenes in launch order.
         rewards_path: One file or a list of disjoint fixed rewards indexed by bonus ID.
         delivery_limits: Optional reviewed limits for same-guide continuations.
-        continuation_rules: Optional file or list of authored continuation rules.
+        continuation_rules: Optional validated continuation rules indexed by limit ID.
 
     Returns:
         Starting quests, reviewed deliveries and scene copies containing their guides.

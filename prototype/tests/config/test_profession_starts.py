@@ -1917,3 +1917,15 @@ def test_area_delivery_beside_automatic_followup(world, tmp_path, problem):
     assert missions[657].prerequisites == (655,)
     assert missions[657].npc.data_id == 39 and missions[657].turn_in_npc.data_id is None
     assert missions[657].requires_interaction and missions[657].turn_in_on_interaction
+
+
+def test_client_step_cannot_be_a_separate_quest(world, tmp_path):
+    """Reject an authored quest that also appears as a client-only step."""
+    setup_guide_deliveries(world, tmp_path)
+    world.game_quest = [{"mission_id": 4213}]
+    world.game_mission_rules = tmp_path / "contacts.json"
+    world.game_mission_rules.write_text(
+        json.dumps([dict(limit_id=101, logic_id=501, client_steps=[4213], action={"complete_on_accept": True})])
+    )
+    with pytest.raises(ValueError, match="Client steps already configured as quests.*4213"):
+        game_options(world)

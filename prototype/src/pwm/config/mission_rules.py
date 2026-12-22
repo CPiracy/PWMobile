@@ -81,6 +81,7 @@ class Rule(Model):
     client_accept: ClientAccept | None = None
     client_copy: bool = False
     client_action: bool = False
+    client_steps: Annotated[list[Id], Field(min_length=1)] | None = None
     turn_in_on_interaction: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
@@ -123,12 +124,12 @@ def read_mission_rules(path):
     return by_limit
 
 
-def load_continuations(root, path, rewards, quests, scenes):
+def load_continuations(root, by_limit, rewards, quests, scenes):
     """Resolve authored objectives and register their required contacts.
 
     Args:
         root: Mounted catalog root.
-        path: Local JSON file or list of files with authored rules.
+        by_limit: Validated continuation rules indexed by limit ID.
         rewards: Local fixed rewards indexed by bonus reference.
         quests: Previously resolved quest profiles in prerequisite order.
         scenes: All registered maps, including selected mission copies.
@@ -139,7 +140,6 @@ def load_continuations(root, path, rewards, quests, scenes):
     Raises:
         ValueError: A rule, route, target or reward is missing or ambiguous.
     """
-    by_limit = read_mission_rules(path)
     catalog = read_mission_links(root)
     rows = read_mission_server_rows(root)
     selected = {key: by_limit[int(row["LimitID"])] for key, row in rows.items() if int(row["LimitID"]) in by_limit}
@@ -247,6 +247,8 @@ def load_continuations(root, path, rewards, quests, scenes):
         ):
             raise ValueError(f"Unsupported authored action for mission {key}")
         parents = sorted(incoming[key])
+        if rule.client_steps and any(resolved[parent].get("auto_accept_next") == key for parent in parents):
+            raise ValueError(f"Automatic acceptance conflicts with client steps for mission {key}")
         city = int(placement["ComitNpcSceneID"] if giverless else placement["AceptNpcSceneID"])
         professions = set().union(*(reachable[parent] for parent in parents))
         if any(resolved[parent]["scene_class"] != city for parent in parents):
@@ -449,6 +451,41 @@ def spawn_defeat_targets(key, scene, placement, npc_id, attrs, loot):
     return replace(scene, npcs=(*scene.npcs, *additions))
 
 
+def client_route_parent(catalog, configured, key, steps):
+    """Validate an explicit linear route to an NPC without crediting its local steps.
+
+    Args:
+        catalog: Mounted mission links.
+        configured: Missions with server progression.
+        key: Server mission reached at the next NPC.
+        steps: Ordered client-only mission IDs after the previous server mission.
+
+    Returns:
+        The unique previous server mission ID.
+
+    Raises:
+        ValueError: A step is missing, ambiguous or has server state.
+    """
+    error = f"Incompatible client steps for mission {key}"
+    if (
+        catalog[key][0]
+        or len(set(steps)) != len(steps)
+        or configured.intersection(steps)
+        or any(step not in catalog or not catalog[step][0] for step in steps)
+    ):
+        raise ValueError(error)
+    links = unconditional_predecessors(catalog, [*steps, key], "client steps", server_backed=steps)
+    parents = links[steps[0]]
+    if (
+        len(parents) != 1
+        or parents[0] == key
+        or parents[0] not in configured
+        or any(links[target] != [source] for source, target in zip(steps, [*steps[1:], key], strict=True))
+    ):
+        raise ValueError(error)
+    return parents[0]
+
+
 def authored_predecessors(catalog, selected, existing):
     """Bind authored rules to unconditional, gated and explicitly selected links.
 
@@ -485,6 +522,10 @@ def authored_predecessors(catalog, selected, existing):
         for key, rule in selected.items()
         if rule.client_accept is not None or rule.client_copy or rule.client_action or key in automatic
     }
+    configured = existing | selected.keys()
+    routes = {key: rule.client_steps for key, rule in selected.items() if rule.client_steps}
+    if routes.keys() & (branches.keys() | automatic.keys() | alternatives.keys() | server_backed):
+        raise ValueError("Explicit client steps require a manual NPC route")
     manual_catalog = catalog.copy()
     for key, edges in automatic.items():
         for edge in edges:
@@ -505,7 +546,11 @@ def authored_predecessors(catalog, selected, existing):
     incoming.update(
         unconditional_predecessors(
             manual_catalog,
-            (key for key in selected if key not in branches and key not in automatic and key not in alternatives),
+            (
+                key
+                for key in selected
+                if key not in branches and key not in automatic and key not in alternatives and key not in routes
+            ),
             "mission rule",
             server_backed=server_backed,
         )
@@ -531,7 +576,8 @@ def authored_predecessors(catalog, selected, existing):
                 if (client and previous not in server_backed) or column != branches[key].column:
                     raise ValueError(f"Incompatible profession branch from {previous} to mission {key}")
                 incoming[key].append(previous)
-    configured = existing | selected.keys()
+    for key, steps in routes.items():
+        incoming[key] = [client_route_parent(catalog, configured, key, steps)]
     for key, declared in alternatives.items():
         if len(set(declared)) != len(declared) or set(incoming[key]) != set(declared):
             raise ValueError(f"Incomplete or incompatible OR prerequisites for mission {key}")

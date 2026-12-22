@@ -236,3 +236,41 @@ def test_preflight_separates_active_sale_types(now, expected, capsys, monkeypatc
     assert status["offer_count"] == 3
     assert status["state"] == "configured"
     assert status["active_by_type"] == expected
+
+
+@pytest.mark.parametrize(
+    ("offset", "enabled", "state"),
+    [(-1, True, "upcoming"), (0, True, "active"), (1, True, "active"), (2, True, "expired"), (0, False, "disabled")],
+)
+def test_token_exchange_preflight_uses_store_hours_and_initial_limits(offset, enabled, state, capsys, monkeypatch):
+    """Report the event window and attainable purchase count separately.
+
+    Args:
+        offset: Seconds from the inclusive opening time.
+        enabled: Operator switch independent of the calendar.
+        state: Expected schedule status.
+        capsys: Captured server diagnostics.
+        monkeypatch: Temporary clock replacement.
+    """
+    import json
+    from types import SimpleNamespace
+
+    from pwm.config.acceptance import acceptance_gaps
+
+    monkeypatch.setattr("time.time", lambda: 1795536000 + offset)
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    base = TRADE["token_shop"]
+    profile = base | {
+        "enabled": enabled,
+        "start": 20261125000000,
+        "end": 20261125000001,
+        "min_level": 30,
+        "offer": base["offer"] | {"min_level": 45},
+    }
+    acceptance_gaps(scene, {"token_shop": profile, "bag": BagProfile(4, {9: BagItem(99, False)})})
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    (status,) = [event for event in events if event["event"] == "acceptance_token_shop"]
+    assert status["state"] == state
+    assert (status["min_level"], status["offer_min_level"]) == (30, 45)
+    assert status["initial_budget_units"] == 1
+    assert status["count_limit"] == 2

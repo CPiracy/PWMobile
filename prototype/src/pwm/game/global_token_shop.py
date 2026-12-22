@@ -53,7 +53,23 @@ class TokenShop:
         Returns:
             Whether the flag, minimum level and calendar window allow access.
         """
-        return self.enabled and level >= self.min_level and self.start <= shop_date(now) <= self.end
+        return level >= self.min_level and self.schedule_state(now) == "active"
+
+    def schedule_state(self, now):
+        """Describe event availability independently of the character level.
+
+        Args:
+            now: World time in Unix seconds.
+
+        Returns:
+            The operator override or the position relative to the inclusive window.
+        """
+        if not self.enabled:
+            return "disabled"
+        date = shop_date(now)
+        if date < self.start:
+            return "upcoming"
+        return "expired" if date > self.end else "active"
 
     def wallet(self, database, role_id):
         """Read the available coins and the total bought this event."""

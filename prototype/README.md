@@ -72,6 +72,12 @@ uv run --locked pwm --config local.toml --config game.toml --check-acceptance-pr
 
 The check covers starter routes, health and mana profiles, starting quests,
 inventory, dye materials, mount skins, and Riverside market access.
+The `acceptance_token_shop` event reports the schedule separately from
+the opening level and the level required to redeem an offer. The end
+second is inclusive in store time (UTC+8). `initial_budget_units` estimates
+how many offer units a fresh wallet can fund across multiple orders
+during the event. It assumes no additional income, enough inventory space
+and a character meeting both level requirements. It does not change limits.
 The `acceptance_scene_coverage` event groups every catalog row by its
 first routing condition. Copy references, other types, the original-world
 flag, a different source class and an external block take precedence over

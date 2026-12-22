@@ -192,6 +192,23 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     mall = parse_mall(options.get("mall"), bag)
     exchange = parse_exchange(options.get("exchange"), bag)
     token_shop = parse_token_shop(options.get("token_shop"), bag)
+    if token_shop is None:
+        record("acceptance_token_shop", state="missing")
+    else:
+        offer = token_shop.offer
+        coins = min(token_shop.coin_limit, token_shop.starting_yuanbao // token_shop.coin_price)
+        record(
+            "acceptance_token_shop",
+            state=token_shop.schedule_state(now),
+            start=token_shop.start,
+            end=token_shop.end,
+            min_level=token_shop.min_level,
+            offer_min_level=offer.min_level,
+            count_limit=offer.count_limit,
+            initial_budget_units=min(offer.count_limit, coins // offer.price)
+            if offer.price <= token_shop.token_limit
+            else 0,
+        )
     if (charms := options.get("fate_charms")) is not None:
         companions = options.get("eidolon_missions")
         required = global_eidolons.parse(companions, missions)[0] if companions is not None else {}

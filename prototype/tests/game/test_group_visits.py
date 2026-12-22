@@ -426,12 +426,14 @@ def test_invalid_origin_uses_same_instance_safe_only_when_leaving(admitted_party
 @pytest.mark.parametrize(
     "batches", [((1,), (0,), (2,)), ((0,), (2,), (1,)), ((0, 1, 2),)], ids=["failed-first", "failed-last", "concurrent"]
 )
-def test_expired_visits_keep_failed_return_for_retry(admitted_party, batches):
+@pytest.mark.parametrize("failure", ["position", "visit-delete"])
+def test_expired_visits_keep_failed_return_for_retry(admitted_party, batches, failure):
     """Preserve a failed participant's original visit while other participants return.
 
     Args:
         admitted_party: Persisted admission before the source terrain changes.
         batches: Participants attempting recovery in sequential or concurrent batches.
+        failure: Refuse either the position write or the expected visit deletion.
     """
     server, launch, room, entries, _ = admitted_party
     source = replacement_terrain(launch.keywords["scene"])
@@ -443,12 +445,22 @@ def test_expired_visits_keep_failed_return_for_retry(admitted_party, batches):
         with web.transaction() as db:
             failed_visit = dict(visits.current(db, failed_role))
             owner = dict(visits.owner(db, failed_visit))
+        with web.transaction(write=True) as db:
+            assert visits.current(db, entries[3][1]) is None
+            visits.finish(db, entries[3][1])
+        if failure == "visit-delete":
+            with closing(web.connect()) as database, database:
+                database.execute(f"""
+                    CREATE TRIGGER skip_group_visit_delete BEFORE DELETE ON global_group_visits
+                    WHEN OLD.character_id = {failed_role}
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
 
         update_position = roles.update_role_position
 
         def fail_one(database, account, role, *args, **kwargs):
             """Reject a single participant's position write."""
-            if role == failed_role:
+            if failure == "position" and role == failed_role:
                 return 0
             return update_position(database, account, role, *args, **kwargs)
 
@@ -493,6 +505,9 @@ def test_expired_visits_keep_failed_return_for_retry(admitted_party, batches):
 
     with server() as web, launch(web, scene=source, recovery_cast_ms=6000) as game:
         web.clock = lambda: room.copy_deadline + 1
+        if failure == "visit-delete":
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_group_visit_delete")
         restored = game.restore_group_visit(failed_account, game.role(failed_account, failed_role))
         assert (
             restored["scene_class"],

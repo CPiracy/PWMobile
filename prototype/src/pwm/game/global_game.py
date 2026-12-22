@@ -17500,7 +17500,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         visit is not None and visits.return_point(visit, scene) != tuple(position)
                     ):
                         raise storage_errors.IntegrityError("Group origin changed before return")
-                    visits.finish(database, role["id"])
+                    visits.finish(database, role["id"], expected=visit)
             if position is not None:
                 updated = role_store.update_role_position(
                     database, account_id, role["id"], position, scene, scene.ground_profile
@@ -18990,7 +18990,7 @@ class GlobalGameServer(ThreadingTCPServer):
             )
             return None
         restored = self.save_copy_position(database, account_id, role, source, position=point)
-        visits.finish(database, role["id"])
+        visits.finish(database, role["id"], expected=visit)
         return restored
 
     def restore_wedding_scene(self, account_id, role):

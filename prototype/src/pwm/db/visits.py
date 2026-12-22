@@ -177,11 +177,26 @@ def return_point(visit, source):
     return source.correct_saved_entry(point, source.ground_profile)
 
 
-def finish(database, character_id):
-    """Forget the origin only when the return is persisted."""
-    removed = execute(
-        database, delete(Visit.__table__).where(Visit.character_id == character_id).returning(Visit.instance)
-    ).fetchone()
-    if removed is not None:
-        occupied = select(Visit.character_id).where(Visit.instance == removed[0]).exists()
-        execute(database, delete(RoomOwner.__table__).where(RoomOwner.instance == removed[0], ~occupied))
+def finish(database, character_id, *, expected=None):
+    """Forget the origin only when the return is persisted.
+
+    Args:
+        database: Transaction saving the personal return point.
+        character_id: Character whose visit is being closed.
+        expected: Verified active visit, or None when no visit is required.
+
+    Raises:
+        IntegrityError: The expected visit could not be deleted.
+    """
+    statement = delete(Visit.__table__).where(Visit.character_id == character_id)
+    if expected is not None:
+        statement = statement.where(
+            Visit.instance == expected["instance"], Visit.membership_id == expected["membership_id"]
+        )
+    removed = execute(database, statement.returning(Visit.instance)).fetchone()
+    if removed is None:
+        if expected is not None:
+            raise IntegrityError("Could not remove expected group visit")
+        return
+    occupied = select(Visit.character_id).where(Visit.instance == removed[0]).exists()
+    execute(database, delete(RoomOwner.__table__).where(RoomOwner.instance == removed[0], ~occupied))

@@ -325,3 +325,60 @@ def test_prerequisite_alternatives_match_runtime_validation(restrictions, valid)
             parse_mission(runtime, None)
         with pytest.raises(ValidationError, match="prerequisite alternatives"):
             Profiles(quest=profile)
+
+
+@pytest.mark.parametrize("enabled", [True, False, 1])
+def test_immediate_objective_matches_runtime(enabled):
+    """Require an actual true boolean when completion is the objective."""
+    profile = {
+        "scene_class": 11,
+        "mission_id": 103,
+        "npc": {"data_id": 1, "position": [1, 0, 0], "radius": 1},
+        "action": {"complete_on_accept": enabled},
+    }
+    if enabled is True:
+        assert Profiles(quest=profile).quest.action.complete_on_accept is True
+        assert parse_mission(profile, None).complete_on_accept is True
+    else:
+        with pytest.raises(ValidationError):
+            Profiles(quest=profile)
+        with pytest.raises(ValueError):
+            parse_mission(profile, None)
+
+
+@pytest.mark.parametrize("events", [[{"cutscene": 2}], []])
+def test_scripted_event_list_matches_runtime(events):
+    """Require a nonempty event sequence whenever events are configured."""
+    profile = quest_route(0)
+    profile["action"]["copy_scene"]["events"] = events
+    typed = profile | {"npc": {"json_null": True}}
+    if events:
+        assert len(Profiles(quest=typed).quest.action.copy_scene.events) == len(events)
+        assert len(parse_mission(profile, 109).copy_scene.events) == len(events)
+    else:
+        with pytest.raises(ValidationError):
+            Profiles(quest=typed)
+        with pytest.raises(ValueError, match="ordered events"):
+            parse_mission(profile, 109)
+
+
+@pytest.mark.parametrize(
+    ("scope", "field"),
+    [("mission", "excluded_missions"), ("copy", "excluded_missions"), ("copy", "defeat_targets"), ("event", "npcs")],
+)
+@pytest.mark.parametrize("values", [[], [81, 82], [81, 81]])
+def test_objective_id_lists_match_runtime(scope, field, values):
+    """Preserve empty or distinct ID lists while rejecting duplicate targets and exclusions."""
+    profile = quest_route(0)
+    copy = profile["action"]["copy_scene"]
+    targets = {"mission": profile, "copy": copy, "event": copy["events"][0]}
+    targets[scope][field] = values
+    typed = profile | {"npc": {"json_null": True}}
+    if len(set(values)) == len(values):
+        assert Profiles(quest=typed).model_dump(exclude_none=True)["quest"] == typed
+        assert parse_mission(profile, 109).mission_id == profile["mission_id"]
+    else:
+        with pytest.raises(ValidationError):
+            Profiles(quest=typed)
+        with pytest.raises(ValueError):
+            parse_mission(profile, 109)

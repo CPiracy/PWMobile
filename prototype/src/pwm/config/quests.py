@@ -2,12 +2,33 @@
 
 from typing import Annotated
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
 from pwm.config.base import Model
 from pwm.config.profile_fields import Area, Balance, Count, Id, ItemAmount, NullMarker, Point
 
 MissionId = Annotated[int, Field(gt=0, le=8191)]
+
+
+def require_distinct_ids(values: list[int]) -> list[int]:
+    """Return the IDs in their original order, rejecting duplicates.
+
+    Args:
+        values: Numeric identifiers supplied by the authored profile.
+
+    Returns:
+        The validated identifiers in their authored order.
+
+    Raises:
+        ValueError: At least one identifier occurs more than once.
+    """
+    if len(set(values)) != len(values):
+        raise ValueError("IDs must be distinct")
+    return values
+
+
+DistinctIds = Annotated[list[Id], AfterValidator(require_distinct_ids)]
+DistinctMissionIds = Annotated[list[MissionId], AfterValidator(require_distinct_ids)]
 
 
 class Contact(Area):
@@ -75,7 +96,7 @@ class Mount(Model):
 class Event(Model):
     """Optional actors and passage restrictions during one step."""
 
-    npcs: list[Id] | None = None
+    npcs: DistinctIds | None = None
     closed_passage: Area | None = None
 
 
@@ -107,10 +128,10 @@ class Instance(ProfessionAdmission):
     """Entry restrictions and ordered mission events inside a copy scene."""
 
     scene_class: Id
-    excluded_missions: list[MissionId]
+    excluded_missions: DistinctMissionIds
     entry_area: Area | None = None
-    defeat_targets: list[Id] | None = None
-    events: list[Story | Cutscene | Trigger | Interaction] | None = None
+    defeat_targets: DistinctIds | None = None
+    events: Annotated[list[Story | Cutscene | Trigger | Interaction], Field(min_length=1)] | None = None
     return_position: Point | None = None
     transient_mount: Mount | None = None
     announce_first_event_on_assignment: bool | None = None
@@ -158,6 +179,20 @@ class Immediate(Model):
 
     complete_on_accept: bool
 
+    @model_validator(mode="after")
+    def requires_completion(self):
+        """Reject disabled immediate completion as the sole objective.
+
+        Returns:
+            The validated immediate objective.
+
+        Raises:
+            ValueError: The objective does not complete on acceptance.
+        """
+        if not self.complete_on_accept:
+            raise ValueError("An immediate objective requires complete_on_accept=true")
+        return self
+
 
 class Quest(Model):
     """Preserve the authored acceptance, objective, delivery and reward fields."""
@@ -172,7 +207,7 @@ class Quest(Model):
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None
     prerequisite_any_of: list[MissionId] | None = None
-    excluded_missions: list[MissionId] | None = None
+    excluded_missions: DistinctMissionIds | None = None
     auto_accept_next: MissionId | NullMarker | None = None
     start_professions: list[Count] | None = None
     title_id: Id | NullMarker | None = None

@@ -239,6 +239,7 @@ def _reference_order(path, original, current):
     """
     if path[:2] != ("scenario", "profiles") or not (
         path[-1] in _REFERENCES
+        or (path == ("scenario", "profiles", "quest") and all(isinstance(row, str) for row in (*original, *current)))
         or path[-2] in ("guild_rosters", "slots")
         or path[-2:] == ("auction", "items")
         or path[:-1] == ("scenario", "profiles", "system_market", "categories")

@@ -342,3 +342,36 @@ def test_inline_sacred_book_null_recipes(tmp_path, recipe):
     restored = resolve_scenario(ConfigFiles.load([path]))["game_sacred_books"]
     assert restored == original
     assert parse_sacred_books(restored, bag) == expected
+
+
+def test_inline_quest_cannot_reinterpret_json_strings_as_external_paths(tmp_path):
+    """Keep JSON paths as legacy references rather than inline quest entries."""
+    from pwm.config.convert import convert_legacy
+
+    original = tmp_path / "source"
+    destination = tmp_path / "target"
+    original.mkdir()
+    destination.mkdir()
+    source = original / "quest.json"
+    source.write_text(json.dumps(["part.json"]), encoding="utf-8")
+    (original / "part.json").write_text("{}", encoding="utf-8")
+    flags = [
+        "--state",
+        str(original / "world.db"),
+        "--game-port",
+        "0",
+        "--game-scene",
+        str(original / "scene.json"),
+        "--game-send-mask-file",
+        str(original / "mask.bin"),
+        "--game-quest",
+        str(source),
+    ]
+    reference = convert_legacy(destination / "reference.toml", flags)
+    assert resolve_scenario(reference)["game_quest"] == source
+    assert reference.model.scenario.profiles.quest == "../source/quest.json"
+    output = destination / "inline.toml"
+    with pytest.raises(ValueError, match="quest.json.*quest object"):
+        convert_legacy(output, flags, inline=["quest"])
+    assert not output.exists()
+    assert json.loads(source.read_text()) == ["part.json"]

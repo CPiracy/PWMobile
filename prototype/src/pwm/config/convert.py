@@ -111,6 +111,8 @@ def _embed(source, key, base, external):
         data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique)
         if not isinstance(data, (dict, list)):
             raise ValueError("Expected an object or array")
+        if key == "quest" and isinstance(data, list) and not all(isinstance(item, dict) for item in data):
+            raise ValueError("Expected an array of quest objects")
         if key in {"scene", "extra_scene", "home_scene"} and isinstance(data, dict):
             for field in ("ground_poles", "ground_mesh"):
                 if isinstance(data.get(field), str):

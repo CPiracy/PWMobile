@@ -337,6 +337,51 @@ def read_profile(source, *, encoding):
     return read_json_profile(source, encoding=encoding)
 
 
+def read_quest_profile(source):
+    """Load separate JSON quest chains while preserving their boundaries.
+
+    Only the first quest of a separate document receives an explicit empty
+    prerequisite when none was authored. Existing inline profiles and single
+    JSON references retain their previous shape and interpretation.
+
+    Args:
+        source: Inline quest, list of quests, JSON path or list of JSON paths.
+
+    Returns:
+        The decoded profile or one combined list of independent chains.
+
+    Raises:
+        ValueError: A list of paths contains duplicates or an invalid document.
+        OSError: A referenced document cannot be read.
+    """
+    if not isinstance(source, list) or not any(isinstance(item, Path) for item in source):
+        return read_profile(source, encoding="utf-8")
+    if not all(isinstance(item, Path) for item in source):
+        raise ValueError("Quest profile paths cannot be mixed with inline quests")
+    seen_paths, seen_ids = set(), set()
+    quests = []
+    for path in source:
+        resolved = path.resolve()
+        if resolved in seen_paths:
+            raise ValueError(f"{path}: Duplicate quest profile file")
+        seen_paths.add(resolved)
+        document = read_json_profile(path)
+        chain = document if isinstance(document, list) else [document]
+        if not chain or any(not isinstance(item, dict) or not item for item in chain):
+            raise ValueError(f"{path}: Expected a nonempty quest object or array of objects")
+        first, *rest = chain
+        if not {"prerequisite_id", "prerequisite_any_of"} & first.keys():
+            first = dict(first, prerequisite_id=None)
+        for mission in (first, *rest):
+            mission_id = mission.get("mission_id")
+            if type(mission_id) is int:
+                if mission_id in seen_ids:
+                    raise ValueError(f"{path}: Duplicate quest mission ID {mission_id}")
+                seen_ids.add(mission_id)
+            quests.append(mission)
+    return quests
+
+
 def world_options(args):
     """Validate HTTP, account and calendar inputs before opening the world database.
 
@@ -457,7 +502,7 @@ def game_options(args, *, report_recovery=False):
     cultivation = load_object(args.game_cultivation, "--game-cultivation", encoding="utf-8-sig")
     quest = None
     if args.game_quest is not None:
-        quest = read_profile(args.game_quest, encoding="utf-8")
+        quest = read_quest_profile(args.game_quest)
         if quest is None:
             raise ValueError("--game-quest requires a JSON mission object or array")
     combat = None

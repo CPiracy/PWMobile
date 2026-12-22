@@ -593,3 +593,14 @@ PWM_ACCEPTANCE_PROFILE="${PWM_ACCEPTANCE_PROFILE:?}:$PWD/config/examples/accepta
 ```
 
 The test uses a fixed date inside the configured sale window and a disposable database. For live testing after the window closes, set new UTC deadlines in your copy of the profile.
+
+## Independent quest chains
+
+Use one JSON file per chain. Resolve each path relative to the TOML document that declares it.
+
+```toml
+[scenario.profiles]
+quest = ["lab-quest.json", "lab-tower-continuation-test.json"]
+```
+
+The first entry of each file starts a separate chain unless it specifies a prerequisite. Subsequent entries follow the previous quest by default. To start another chain within a file, set `"prerequisite_id": null`. Use an explicit `prerequisite_id` or `prerequisite_any_of` to connect files. File paths and mission IDs must be unique. Keep inline entries and file paths separate. The single-file `--game-quest` option still works.

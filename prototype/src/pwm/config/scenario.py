@@ -172,7 +172,9 @@ class Profiles(Model):
     title_luck_bonuses: dict[IdKey, Id] | Name | None = None
     practice: Practice | Name | None = None
     cultivation: Cultivation | Name | None = None
-    quest: Quest | list[Quest] | Name | None = None
+    quest: (
+        Quest | Annotated[list[Quest], Field(min_length=1)] | Name | Annotated[list[Name], Field(min_length=1)] | None
+    ) = None
     combat: Combat | Name | None = None
     bag: Bag | Name | None = None
     item_combine: skills.ItemCombine | Name | None = None
@@ -370,6 +372,9 @@ def resolve_scenario(files):
                     for field in ("ground_poles", "ground_mesh"):
                         if field in scene:
                             scene[field] = _resolve_terrain_paths(scene[field], base)
+        elif key == "quest" and isinstance(profile, list) and all(isinstance(item, str) for item in profile):
+            base = files.owners[source].parent
+            profile = [(base / item).resolve() for item in profile]
         elif isinstance(profile, str):
             profile = (files.owners[source].parent / profile).resolve()
         elif key in ("scene", "home_scene"):

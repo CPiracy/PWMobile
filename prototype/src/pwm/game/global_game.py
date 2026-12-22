@@ -459,6 +459,7 @@ from pwm.game.global_missions import (
     mission_timers,
     parse_area,
     parse_missions,
+    register_copy_route,
     requested_mission_id,
     validate_mission_rewards,
 )
@@ -14281,71 +14282,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 destination = self.scenes.get(quest.enter_scene_on_turn_in)
                 if destination is None or not destination.accepts_turn_in_from(quest.scene_class):
                     raise ValueError("Interaction destination must return to the mission scene")
-            if quest.copy_scene is not None:
-                copy = quest.copy_scene
-                source = self.scenes.get(quest.copy_source_scene_class)
-                destination = self.scenes.get(copy.scene_class)
-                if (
-                    source is None
-                    or destination is None
-                    or source is destination
-                    or not source.require_ground_contact
-                    or not destination.require_ground_contact
-                    or (
-                        quest.npc is not None
-                        and not source.accepts_saved_position(quest.npc.area.position, source.ground_profile)
-                    )
-                ):
-                    raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
-                if copy.entry_area is not None:
-                    if destination.requires_solo_admission:
-                        raise ValueError("A solo challenge cannot use a mission copy entry_area")
-                    if not source.accepts_saved_position(copy.entry_area.position, source.ground_profile):
-                        raise ValueError("Mission copy entry_area requires checked ground in its source scene")
-                if destination.requires_solo_admission and copy.events:
-                    raise ValueError("A solo challenge cannot start a scripted mission copy")
-                if destination.extra_lines:
-                    raise ValueError("A mission copy cannot have public lines")
-                if destination.practice_recovery:
-                    raise ValueError("Practice recovery cannot be used in a mission copy")
-                if destination.practice_flight is not None:
-                    raise ValueError("Practice flight cannot be used in a mission copy")
-                if copy.events:
-                    npc_ids = {npc.server_id for npc in destination.npcs}
-                    event_npcs = {npc_id for event in copy.events for npc_id in event.npc_ids}
-                    if (
-                        copy.scene_class in self.copy_event_quests
-                        or destination.exit_to != source.class_id
-                        or destination.environment_id is None
-                        or event_npcs - npc_ids
-                        or not source.accepts_saved_position(copy.return_position, source.ground_profile)
-                    ):
-                        raise ValueError(
-                            "Scripted mission copy requires a unique route, environment and checked return"
-                        )
-                    if copy.transient_mount is not None and not destination.accepts_saved_position(
-                        copy.transient_mount.position, destination.ground_profile
-                    ):
-                        raise ValueError("A transient copy mount requires a checked position in the destination")
-                    if any(
-                        event.interaction is not None
-                        and not destination.accepts_saved_position(
-                            event.interaction.position, destination.ground_profile
-                        )
-                        for event in copy.events
-                    ):
-                        raise ValueError("A copy interaction requires a checked position in the destination")
-                    self.copy_event_quests[copy.scene_class] = quest
-                elif copy.return_position is not None:
-                    if destination.exit_to != source.class_id or not source.accepts_saved_position(
-                        copy.return_position, source.ground_profile
-                    ):
-                        raise ValueError("Mission copy requires a checked return position in its exit scene")
-                    position = self.copy_leave_positions.setdefault(copy.scene_class, copy.return_position)
-                    if position != copy.return_position:
-                        raise ValueError("A copy scene requires a single configured leave position")
-        if self.copy_leave_positions.keys() & self.copy_event_quests.keys():
-            raise ValueError("A scripted copy scene already has a configured leave route")
+            register_copy_route(quest, self.scenes, self.copy_event_quests, self.copy_leave_positions)
         if self.depot is not None and (
             self.bag is None
             or not any(npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs)

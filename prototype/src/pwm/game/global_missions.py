@@ -570,6 +570,82 @@ def parse_missions(profile):
     return missions
 
 
+def register_copy_route(quest, scenes, scripted_quests, leave_positions):
+    """Validate a mission copy and register its scene-specific return and events.
+
+    Args:
+        quest: Parsed mission profile.
+        scenes: Registered scenes by class ID.
+        scripted_quests: Scene owners of scripted events, updated on success.
+        leave_positions: Configured ordinary copy exits, updated on success.
+
+    Raises:
+        ValueError: A copy route, event actor or return position is incompatible.
+    """
+    if quest.copy_scene is None:
+        return
+    copy = quest.copy_scene
+    source = scenes.get(quest.copy_source_scene_class)
+    destination = scenes.get(copy.scene_class)
+    if (
+        source is None
+        or destination is None
+        or source is destination
+        or not source.require_ground_contact
+        or not destination.require_ground_contact
+        or (quest.npc is not None and not source.accepts_saved_position(quest.npc.area.position, source.ground_profile))
+    ):
+        raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
+    if copy.entry_area is not None:
+        if destination.requires_solo_admission:
+            raise ValueError("A solo challenge cannot use a mission copy entry_area")
+        if not source.accepts_saved_position(copy.entry_area.position, source.ground_profile):
+            raise ValueError("Mission copy entry_area requires checked ground in its source scene")
+    if destination.requires_solo_admission and copy.events:
+        raise ValueError("A solo challenge cannot start a scripted mission copy")
+    if destination.extra_lines:
+        raise ValueError("A mission copy cannot have public lines")
+    if destination.practice_recovery:
+        raise ValueError("Practice recovery cannot be used in a mission copy")
+    if destination.practice_flight is not None:
+        raise ValueError("Practice flight cannot be used in a mission copy")
+    if copy.events:
+        npc_ids = {npc.server_id for npc in destination.npcs}
+        event_npcs = {npc_id for event in copy.events for npc_id in event.npc_ids}
+        if (
+            copy.scene_class in scripted_quests
+            or destination.exit_to != source.class_id
+            or destination.environment_id is None
+            or event_npcs - npc_ids
+            or not source.accepts_saved_position(copy.return_position, source.ground_profile)
+        ):
+            raise ValueError("Scripted mission copy requires a unique route, environment and checked return")
+        if copy.transient_mount is not None and not destination.accepts_saved_position(
+            copy.transient_mount.position, destination.ground_profile
+        ):
+            raise ValueError("A transient copy mount requires a checked position in the destination")
+        if any(
+            event.interaction is not None
+            and not destination.accepts_saved_position(event.interaction.position, destination.ground_profile)
+            for event in copy.events
+        ):
+            raise ValueError("A copy interaction requires a checked position in the destination")
+        if copy.scene_class in leave_positions:
+            raise ValueError("A scripted copy scene already has a configured leave route")
+        scripted_quests[copy.scene_class] = quest
+    elif copy.return_position is not None:
+        if destination.exit_to != source.class_id or not source.accepts_saved_position(
+            copy.return_position, source.ground_profile
+        ):
+            raise ValueError("Mission copy requires a checked return position in its exit scene")
+        position = leave_positions.get(copy.scene_class, copy.return_position)
+        if position != copy.return_position:
+            raise ValueError("A copy scene requires a single configured leave position")
+        if copy.scene_class in scripted_quests:
+            raise ValueError("A scripted copy scene already has a configured leave route")
+        leave_positions[copy.scene_class] = copy.return_position
+
+
 def parse_copy_events(config, mission_id):
     """Parse ordered copy events, interactions and optional passage blockers.
 

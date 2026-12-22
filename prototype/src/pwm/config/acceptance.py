@@ -28,7 +28,12 @@ from pwm.game.global_inventory import parse_bag
 from pwm.game.global_limit_shop import parse_limit_shop
 from pwm.game.global_mall import parse_mall
 from pwm.game.global_market_profile import parse_market_lab
-from pwm.game.global_missions import has_prerequisite_route, parse_missions, validate_mission_rewards
+from pwm.game.global_missions import (
+    has_prerequisite_route,
+    parse_missions,
+    register_copy_route,
+    validate_mission_rewards,
+)
 from pwm.game.global_shop import parse_shop, store_balances
 from pwm.game.global_token_shop import parse_token_shop
 from pwm.game.system_market import parse_system_market
@@ -204,6 +209,12 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                     f"Level gate: profession {profession} cannot reach level {gate.max_auto_level} "
                     f"(automatic progression stops at level {level})"
                 )
+    copy_event_quests = {}
+    copy_leave_positions = {
+        profile.class_id: profile.exit_position
+        for profile in scenes
+        if getattr(profile, "exit_position", None) is not None
+    }
     for mission in missions.values():
         destinations = {contact.scene_class for contact in (mission.npc, mission.turn_in_npc) if contact is not None}
         if mission.copy_scene is not None:
@@ -218,6 +229,15 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                 )
         for missing_scene in sorted(destinations - registered.keys()):
             gaps.append(f"Mission {mission.mission_id}: missing registered scene {missing_scene}")
+        if (
+            mission.copy_scene is not None
+            and mission.copy_source_scene_class in registered
+            and mission.copy_scene.scene_class in registered
+        ):
+            try:
+                register_copy_route(mission, registered, copy_event_quests, copy_leave_positions)
+            except ValueError as error:
+                gaps.append(f"Mission {mission.mission_id}: {error}")
     for profile in scenes:
         exit_to = getattr(profile, "exit_to", None)
         if exit_to is not None and exit_to not in registered:

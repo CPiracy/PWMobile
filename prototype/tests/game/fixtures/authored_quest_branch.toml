@@ -1,0 +1,44 @@
+[scenario.inputs]
+send_mask_file = "mask.bin"
+
+[scenario.profiles.scene]
+class_id = 11
+spawn = [0.25, 2.5, 0.25]
+ground_poles = "terrain.bin"
+require_ground_contact = true
+
+[[scenario.profiles.quest]]
+scene_class = 11
+mission_id = 7111
+npc = {json_null = true}
+start_professions = [1]
+turn_in_npc = {data_id = 1, position = [0.25, 2.5, 0.25], radius = 0.5}
+action = {complete_on_accept = true}
+auto_accept_next = 7113
+
+[[scenario.profiles.quest]]
+scene_class = 11
+mission_id = 7112
+npc = {json_null = true}
+prerequisite_id = {json_null = true}
+start_professions = [2]
+turn_in_npc = {data_id = 1, position = [0.25, 2.5, 0.25], radius = 0.5}
+action = {complete_on_accept = true}
+auto_accept_next = 7113
+
+[[scenario.profiles.quest]]
+scene_class = 11
+mission_id = 7113
+npc = {json_null = true}
+prerequisite_any_of = [7111, 7112]
+turn_in_npc = {data_id = 1, position = [0.25, 2.5, 0.25], radius = 0.5}
+action = {countdown_seconds = 5}
+auto_accept_next = 7114
+
+[[scenario.profiles.quest]]
+scene_class = 11
+mission_id = 7114
+npc = {json_null = true}
+prerequisite_id = 7113
+turn_in_npc = {data_id = 1, position = [0.25, 2.5, 0.25], radius = 0.5}
+action = {complete_on_accept = true}

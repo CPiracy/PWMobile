@@ -116,6 +116,25 @@ class AuctionProfile:
         ).SerializeToString()
 
 
+def validate_bid_settings(credits, guild, membership_24h):
+    """Validate the optional test bidding profiles before startup.
+
+    Args:
+        credits: Starting local test credits, or None to disable bidding.
+        guild: Whether the test Guild Auction is enabled.
+        membership_24h: Whether guild bids require one full day of membership.
+
+    Raises:
+        ValueError: A credit amount or combination of settings is invalid.
+    """
+    if credits is not None and (type(credits) is not int or not 0 <= credits <= local_auction_bid.MAX_BID_CREDITS):
+        raise ValueError("Invalid starting credits for local test bids")
+    if guild and credits is None:
+        raise ValueError("The test Guild Auction requires a local bidding profile")
+    if membership_24h and not guild:
+        raise ValueError("The 24-hour membership rule requires the test Guild Auction")
+
+
 def parse_auction(config, bag, *, tables=None):
     """Validate a laboratory auction profile and select eligible items.
 

@@ -10,7 +10,7 @@ from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources, scene_route
 from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
-from pwm.game.global_auction import parse_auction
+from pwm.game.global_auction import parse_auction, validate_bid_settings
 from pwm.game.global_character_names import read_name_table
 from pwm.game.global_combat import copy_victory_gaps, mission_loot_gaps, parse_combat
 from pwm.game.global_common_limit_shop import parse_common_limit_shop
@@ -344,6 +344,19 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     if not any(item.mount_skin and item.mount_skin.color_count > 1 for item in items):
         gaps.append("--game-mount-skins / --game-bag: missing mount dye choices")
     auction = parse_auction(options.get("auction"), bag, tables=options.get("auction_tables"))
+    credits = options.get("test_bid_credits")
+    guild = bool(options.get("test_guild_auction"))
+    membership_24h = bool(options.get("test_guild_auction_membership_24h"))
+    validate_bid_settings(credits, guild, membership_24h)
+    record(
+        "acceptance_auction",
+        world_state="missing" if auction is None else "configured",
+        world_buyout_enabled=auction is not None and auction.buyout_starting_balance is not None,
+        item_count=len(auction.items) if auction is not None else 0,
+        world_bid_state="disabled" if credits is None else "test_only",
+        guild_state="test_only" if guild else "disabled",
+        guild_membership_24h=membership_24h,
+    )
     system_market = parse_system_market(options.get("system_market"), bag)
     categories = system_market.categories if system_market is not None else {}
     stocked = sum(bool(items) for items in categories.values())

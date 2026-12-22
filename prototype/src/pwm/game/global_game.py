@@ -13933,15 +13933,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.vouchers = lab_vouchers.parse_vouchers(vouchers)
         self.test_recharges = lab_test_recharges.parse_test_recharges(test_recharges, self.bag)
         self.weekly_recharge = self.test_recharges.weekly_bonus if self.test_recharges is not None else None
-        if test_bid_credits is not None and (
-            type(test_bid_credits) is not int or not 0 <= test_bid_credits <= local_auction_bid.MAX_BID_CREDITS
-        ):
-            raise ValueError("Invalid starting credits for local test bids")
+        global_auction.validate_bid_settings(test_bid_credits, test_guild_auction, test_guild_auction_membership_24h)
         self.test_bid_credits = test_bid_credits
-        if test_guild_auction and test_bid_credits is None:
-            raise ValueError("The test Guild Auction requires a local bidding profile")
-        if test_guild_auction_membership_24h and not test_guild_auction:
-            raise ValueError("The 24-hour membership rule requires the test Guild Auction")
         self.test_guild_auction = test_guild_auction
         self.test_guild_auction_membership_24h = test_guild_auction_membership_24h
         self.system_market = parse_system_market(system_market, self.bag)

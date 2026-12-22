@@ -633,6 +633,14 @@ uv run --locked python ../experiments/inspect_missing_missions.py "${profiles[@]
 
 The first command lists every missing server mission. Add `--supported-types-only --configured-parent-only` to restrict the list to known type combinations with a configured direct predecessor. The report preserves branches and labels admission as unverified. A possible mode is only a starting point for authoring a rule. The command does not create rewards or modify the world.
 
+Use `--client-routes-only` instead of `--configured-parent-only` to find
+missing missions separated from a configured predecessor by client-only
+steps. The report includes the source ID and the ordered `client_steps`
+for each unambiguous chain. The rule loader checks the links. Check
+`possible_mode`, the target terrain and the required action separately
+before authoring a rule. The filter neither enables a mission nor
+authorizes a reward.
+
 ## Run the expanded shop scenarios
 
 After preparing both additional shop profiles, include their TOML documents in `PWM_ACCEPTANCE_PROFILE` after the base trade file. From `prototype`, run `make -j3 acceptance EXTRA_SHOPS=1`. The two additional tests share the shorter direct-entry job. They use separate disposable worlds. Leave the option unset for the original profile.

@@ -111,6 +111,38 @@ def test_filters_do_not_change_total_or_assume_admission(catalog_root, filters, 
     assert report["admission"] == "unverified"
 
 
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({}, [31]),
+        ({11: {"NextMisID1": 13}}, []),
+        ({12: {"NextMisID0": 14}}, []),
+        ({14: {"NextMisID0": 13}}, []),
+        ({13: {"NextMisID0": 14, "NextMisID1": 22}}, []),
+    ],
+)
+def test_configured_routes_through_client_steps(catalog_root, change, expected):
+    """Report only unambiguous client paths accepted by the rule loader.
+
+    Args:
+        catalog_root: Isolated trigger table.
+        change: Override links for a branch, join or cycle.
+        expected: Missing server destinations for the edited graph.
+    """
+    catalog = read_mission_links(catalog_root)
+    links = {11: {"NextMisID0": 13}, 13: {"NextMisID0": 14}, 14: {"NextMisID0": 31}}
+    for key, edges in (links | change).items():
+        client, _, pair = catalog[key]
+        catalog[key] = client, edges, pair
+    report = missing_missions(catalog_root, catalog, {11}, client_routes_only=True)
+    assert [row["mission_id"] for row in report["missions"]] == expected
+    assert report["server_missing"] == 29
+    if expected:
+        assert report["missions"][0]["client_route"] == {"parent": 11, "client_steps": [13, 14]}
+        assert report["admission"] == "unverified"
+        assert not missing_missions(catalog_root, catalog, {11, 14}, client_routes_only=True)["missions"]
+
+
 def test_missing_type_fields_remain_unknown(tmp_path):
     """Keep unknown action types in the default report and exclude them by type filter.
 

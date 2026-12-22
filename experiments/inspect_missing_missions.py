@@ -20,10 +20,41 @@ from pathlib import Path
 from pwm.config.acceptance import continuation_modes
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import predecessor_links, read_mission_links
-from pwm.config.mission_rules import SERVER_ACTION_TYPES
+from pwm.config.mission_rules import SERVER_ACTION_TYPES, client_route_parent
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_missions import parse_missions
+
+
+def client_routes(catalog, configured, missing):
+    """Find single client-only paths from configured missions to missing rows.
+
+    Args:
+        catalog: Validated mission graph.
+        configured: IDs already handled by the selected profile.
+        missing: Unconfigured server destinations.
+
+    Returns:
+        Routes passing the loader's structural checks, without verifying triggers.
+    """
+    routes = {}
+    configured = set(configured)
+    for parent in configured.intersection(catalog):
+        child = catalog[parent][1].get("NextMisID0")
+        steps = []
+        seen = set()
+        while child in catalog and child not in missing and child not in configured and child not in seen:
+            seen.add(child)
+            steps.append(child)
+            child = catalog[child][1].get("NextMisID0")
+        if not steps or child not in missing:
+            continue
+        try:
+            source = client_route_parent(catalog, configured, child, steps)
+        except ValueError:
+            continue
+        routes[child] = {"parent": source, "client_steps": steps}
+    return routes
 
 
 def missing_missions(
@@ -33,6 +64,7 @@ def missing_missions(
     *,
     supported_types_only=False,
     configured_parent_only=False,
+    client_routes_only=False,
     predecessor=None,
     modes=(),
 ):
@@ -44,6 +76,7 @@ def missing_missions(
         configured: Mission IDs present in the resolved server profile.
         supported_types_only: Include only type pairs understood by the rule loader.
         configured_parent_only: Require at least one configured direct predecessor.
+        client_routes_only: Require a configured source through client-only steps.
         predecessor: Optional direct predecessor ID to select.
         modes: Optional possible trigger modes to include.
 
@@ -59,6 +92,7 @@ def missing_missions(
     candidates = {key for key in missing if catalog[key][2] in supported_types}
     possibilities = continuation_modes(root, catalog, candidates)
     incoming = predecessor_links(catalog, missing)
+    routes = client_routes(catalog, configured, missing) if client_routes_only else {}
     rows = []
     for key in sorted(missing):
         pair = catalog[key][2]
@@ -70,6 +104,7 @@ def missing_missions(
         parents = incoming[key]
         if (
             (supported_types_only and not supported)
+            or (client_routes_only and key not in routes)
             or (
                 configured_parent_only
                 and not any(parent in configured for parent in parents)
@@ -84,6 +119,7 @@ def missing_missions(
                 "mis_type": pair[0],
                 "logic_type": pair[1],
                 "possible_mode": mode,
+                **({"client_route": routes[key]} if client_routes_only else {}),
                 "predecessors": [
                     {
                         "mission_id": parent,
@@ -129,7 +165,13 @@ def main(argv=None):
         action="store_true",
         help="Include known action type pairs",
     )
-    parser.add_argument(
+    parents = parser.add_mutually_exclusive_group()
+    parents.add_argument(
+        "--client-routes-only",
+        action="store_true",
+        help="List unambiguous client steps from a configured server mission",
+    )
+    parents.add_argument(
         "--configured-parent-only",
         action="store_true",
         help="Require a configured direct predecessor",
@@ -170,6 +212,7 @@ def main(argv=None):
             configured,
             supported_types_only=args.supported_types_only,
             configured_parent_only=args.configured_parent_only,
+            client_routes_only=args.client_routes_only,
             predecessor=args.predecessor,
             modes=args.mode,
         )

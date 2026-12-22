@@ -1,0 +1,14 @@
+# Independent fixed rewards for the synthetic continuation examples.
+# Use the catalog bonus reference as the table key.
+
+[rewards."930101"]
+experience = 2
+silver = 5
+
+[rewards."930102"]
+experience = 3
+silver = 7
+
+[rewards."930103"]
+experience = 5
+silver = 11

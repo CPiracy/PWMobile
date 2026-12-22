@@ -1433,8 +1433,8 @@ def test_authored_rule_examples_form_a_synthetic_chain(world, tmp_path):
     starters = setup_guide_deliveries(world, tmp_path)
     world.game_guide_delivery_limits = [71]
     examples = Path(__file__).parents[2] / "config/examples"
-    world.game_mission_rules = examples / "authored-mission-rules-test.json"
-    world.game_starter_rewards = [starters, examples / "authored-mission-rewards-test.json"]
+    world.game_mission_rules = examples / "authored-mission-rules-test.toml"
+    world.game_starter_rewards = [starters, examples / "authored-mission-rewards-test.toml"]
     for parent, mission, limit, logic, kind, bonus in (
         (831, 7101, 910101, 920101, 3, 930101),
         (7101, 7102, 910102, 920102, 12, 930102),
@@ -1459,11 +1459,13 @@ def test_authored_mission_plan_compiles_to_complete_synthetic_chain(world, tmp_p
         tmp_path: Isolated catalog, generated profiles and authoring outputs.
         capsys: Capture the diagnostic and compiler JSON documents.
     """
+    import tomllib
     from pathlib import Path
 
     from compile_authored_mission_rules import main as compile_rules
     from draft_mission_worklist import draft_worklist
     from inspect_missing_missions import main as inspect_missing
+    from validate_authored_overlay import main as validate_overlay
 
     from pwm.config.acceptance import mission_chain_gaps
     from pwm.game.global_combat import copy_victory_gaps, mission_loot_gaps, parse_combat
@@ -1482,8 +1484,8 @@ def test_authored_mission_plan_compiles_to_complete_synthetic_chain(world, tmp_p
     for path in tmp_path.rglob("NpcAttr_JD.txt"):
         path.write_text(path.read_text() + "970302\t1\t2\t1\n")
         path.with_name("SceneClass_JD.txt").write_text(
-            "Id\tType\tSourceSceneClass\tCopySceneID\tEntry_x\tEntry_y\tEntry_z\n"
-            "970101\t2\t17\t970102\t0.25\t2.5\t0.25\n"
+            "Id\tType\tSourceSceneClass\tCopySceneID\tIsOriginalWorldLoad\tBlockID\tEntry_x\tEntry_y\tEntry_z\n"
+            "970101\t2\t17\t970102\t0\t0\t0.25\t2.5\t0.25\n"
         )
     base = tmp_path / "world.toml"
     base.write_text(
@@ -1537,17 +1539,18 @@ targets = [
     ]
     report_path = tmp_path / "missing.json"
     report_path.write_text(json.dumps(report))
-    plan_path = Path(__file__).parents[2] / "config/examples/authored-mission-plan-test.json"
-    compile_rules(["--report", str(report_path), "--plan", str(plan_path)])
+    plan_path = Path(__file__).parents[2] / "config/examples/authored-mission-plan-test.toml"
+    output_dir = tmp_path / "compiled"
+    compile_rules(["--report", str(report_path), "--plan", str(plan_path), "--output-dir", str(output_dir)])
     compiled = json.loads(capsys.readouterr().out)
     assert compiled["assigned_mission_ids"] == [7201, 7202, 7203, 7204, 7205]
     assert compiled["unassigned_count"] == 0
-    assert [(row["limit_id"], row["logic_id"]) for row in compiled["rules"]] == [
-        (940101, 950101),
-        (940102, 950102),
-        (940103, 950103),
-        (940104, 950104),
-        (940105, 950105),
+    assert [(row["mission_id"], row["limit_id"], row["logic_id"], row["bonus_id"]) for row in compiled["rules"]] == [
+        (7201, 940101, 950101, 960101),
+        (7202, 940102, 950102, 960102),
+        (7203, 940103, 950103, 960103),
+        (7204, 940104, 950104, 960104),
+        (7205, 940105, 950105, 960105),
     ]
     assert compiled["fixed_rewards"] == {
         "960101": {"experience": 2, "silver": 3},
@@ -1556,12 +1559,31 @@ targets = [
         "960104": {"experience": 12, "silver": 15, "items": [{"item_id": 980101, "quantity": 1}]},
         "960105": {"experience": 16, "silver": 23},
     }
-    (tmp_path / "compiled-rules.json").write_text(json.dumps(compiled["rules"]))
-    (tmp_path / "compiled-rewards.json").write_text(json.dumps(compiled["fixed_rewards"]))
+    assert tomllib.loads((output_dir / "rules.toml").read_text()) == {"rules": compiled["rules"]}
+    assert tomllib.loads((output_dir / "rewards.toml").read_text()) == {"rewards": compiled["fixed_rewards"]}
+    draft_path = tmp_path / "compiled-draft.json"
+    draft_path.write_text(json.dumps(compiled))
+    validate_overlay(
+        [
+            "--profile",
+            str(base),
+            "--profile",
+            str(maps),
+            "--profile",
+            str(existing),
+            "--compiled-draft",
+            str(draft_path),
+        ]
+    )
+    overlay = json.loads(capsys.readouterr().out)
+    assert overlay["status"] == "draft_validated"
+    assert overlay["added_mission_ids"] == [7201, 7202, 7203, 7204, 7205]
+    assert overlay["overlay_configured_missions"] - overlay["base_configured_missions"] == 5
+    assert not any("missing server missions" in gap for gap in overlay["remaining_acceptance_gaps"])
     resolved = tmp_path / "resolved.toml"
     resolved.write_text(
         "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
-        'starter_rewards=["rewards.json","compiled-rewards.json"]\nmission_rules="compiled-rules.json"\n'
+        'starter_rewards=["rewards.json","compiled/rewards.toml"]\nmission_rules="compiled/rules.toml"\n'
     )
     _, args = parse_options(
         [],

@@ -1,0 +1,23 @@
+# Author local actions for three consecutive synthetic catalog entries.
+# Each rule uses its own limit and logic reference.
+
+[[rules]]
+limit_id = 910101
+logic_id = 920101
+# Complete immediately after acceptance.
+action = {complete_on_accept = true}
+
+[[rules]]
+limit_id = 910102
+logic_id = 920102
+# Complete after seven seconds.
+action = {countdown_seconds = 7}
+
+[[rules]]
+limit_id = 910103
+logic_id = 920103
+# Reach the catalog target within a quarter-unit radius.
+[rules.action.reach]
+point = "target"
+radius = 0.25
+requires_interaction = false

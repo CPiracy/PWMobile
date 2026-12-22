@@ -1,0 +1,79 @@
+# Five authored templates for a synthetic local catalog.
+# The compiler reads mission, limit, logic and bonus references from the report.
+
+# Complete after acceptance.
+[templates.immediate.rule.action]
+complete_on_accept = true
+
+[templates.immediate.reward]
+experience = 2
+silver = 3
+
+# Complete after the configured delay.
+[templates.countdown.rule.action]
+countdown_seconds = 7
+
+[templates.countdown.reward]
+experience = 4
+silver = 6
+
+# Reach the supplied catalog target.
+[templates.reach.rule.action.reach]
+point = "target"
+radius = 0.25
+requires_interaction = false
+
+[templates.reach.reward]
+experience = 8
+silver = 10
+
+# Collect a local item after defeating the configured actor.
+[templates.loot.rule.action.loot]
+count = 1
+per_defeat = 1
+spawn = [{server_id = 970301, offset = [0, 0]}]
+
+[templates.loot.reward]
+experience = 12
+silver = 15
+items = [{item_id = 980101, quantity = 1}]
+
+# Visit the synthetic trial room, defeat its actor and return to the giver.
+[templates.copy.rule]
+return_point = "giver"
+
+[templates.copy.rule.action.copy_scene]
+scene_class = 970101
+min_level = 1
+professions = [0, 1]
+excluded_missions = []
+defeat_targets = [970201]
+
+[templates.copy.reward]
+experience = 16
+silver = 23
+
+# Explicit assignments for the independently authored catalog.
+[[assignments]]
+template = "immediate"
+mission_ids = [7201]
+
+[[assignments]]
+template = "countdown"
+mission_ids = [7202]
+# Override one reward amount for this assignment.
+reward_overrides = {silver = 11}
+
+[[assignments]]
+template = "reach"
+mission_ids = [7203]
+# Replace the entire action for this assignment.
+rule_overrides = {action = {reach = {point = "target", radius = 0.375, requires_interaction = false}}}
+
+[[assignments]]
+template = "loot"
+mission_ids = [7204]
+
+[[assignments]]
+template = "copy"
+mission_ids = [7205]

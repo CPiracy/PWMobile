@@ -503,8 +503,8 @@ references. It does not choose between source rows or author missing rules.
 A uniform rule without `mission_id` still requires one unambiguous limit;
 it cannot share a limit with any explicit rule in the same profile.
 
-The [synthetic rules](examples/authored-mission-rules-test.json) and
-[fixed rewards](examples/authored-mission-rewards-test.json) are tested
+The [synthetic rules](examples/authored-mission-rules-test.toml) and
+[fixed rewards](examples/authored-mission-rewards-test.toml) are tested
 together against a small, locally authored catalog. Its continuation
 references are illustrative:
 
@@ -513,6 +513,10 @@ references are illustrative:
 | 7101 | 831 | 910101 | 920101 | 930101 | Immediate |
 | 7102 | 7101 | 910102 | 920102 | 930102 | Wait (7 seconds) |
 | 7103 | 7102 | 910103 | 920103 | 930103 | Reach target |
+
+The [synthetic authoring plan](examples/authored-mission-plan-test.toml)
+contains five explicit assignments and includes authored loot and copy
+actions. It is tested through the compiler and overlay validation.
 
 Use these files as authoring examples. Replace the reference IDs with
 those of your own compatible catalog and keep the original starter

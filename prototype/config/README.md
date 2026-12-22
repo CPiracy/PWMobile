@@ -673,6 +673,7 @@ From `prototype`, turn an existing JSON report produced with `--references`
 into a review list without loading any additional catalogues:
 
 ```sh
+uv run --locked python ../experiments/draft_mission_worklist.py --report references.json --format toml > draft.toml
 uv run --locked python ../experiments/draft_mission_worklist.py --report references.json > draft.json
 uv run --locked python ../experiments/draft_mission_worklist.py --report references.json --format csv > draft.csv
 ```
@@ -687,7 +688,7 @@ reported data only. They do not verify the referents, objectives or rewards.
 
 `limit_catalog_matches` and `bonus_catalog_matches` count catalogue rows
 sharing each selected ID. Positive IDs outside the report's shared groups
-have one match. Missing or invalid IDs have no count. JSON also includes
+have one match. Missing or invalid IDs have no count. JSON and TOML include
 counts of selected entries with ambiguous limits, shared bonuses, or either.
 The generator rejects an inconsistent shared group rather than assigning
 its count to the wrong mission. When provided, missing-reference lists
@@ -695,23 +696,25 @@ must also match the source rows. Duplicate JSON fields are rejected.
 A complete row can still have shared IDs.
 The copied mode is a diagnostic label for the report, not a template choice.
 
-The `template` and `parameters` fields are empty in both formats. Use the
-list to review candidates, then create the separate explicit authoring plan
-with chosen templates and assignments. The draft itself creates no rules
-or rewards.
+The commented TOML worklist omits absent numeric IDs and retains their
+status fields. Each row starts with an empty `template` and `parameters`
+table. JSON and CSV also leave these choices empty. Review the candidates
+and create an explicit authoring plan with chosen templates and assignments.
 
-After reviewing the JSON or CSV, fill each chosen row's `template` with
+After reviewing the TOML, JSON or CSV, fill each chosen row's `template` with
 a name from your own template library. The optional `parameters` field
 contains an object with `rule_overrides` and/or `reward_overrides`.
-For CSV, enter it as a JSON object in one cell. Leave other rows empty.
-The library is a separate JSON object mapping names to explicit rule and
-reward values.
+In TOML, enter the overrides as a table, such as
+`parameters = {reward_overrides = {silver = 5}}`. For CSV, use a JSON object
+in one cell. Leave unreviewed choices empty. The library is a separate
+TOML `[templates]` table with independently authored rule and reward values.
+The existing JSON object format is also supported.
 
 ```sh
 uv run --locked python ../experiments/prepare_mission_authoring_plan.py \
-  --worklist reviewed.csv --templates templates.json > authored-plan.json
+  --worklist reviewed.toml --templates templates.toml --format toml > authored-plan.toml
 uv run --locked python ../experiments/compile_authored_mission_rules.py \
-  --report references.json --plan authored-plan.json > compiled-draft.json
+  --report references.json --plan authored-plan.toml > compiled-draft.json
 ```
 
 The conversion rejects repeated mission IDs, unknown templates and

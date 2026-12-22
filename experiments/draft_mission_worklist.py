@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+import tomlkit
+
 from pwm.config.base import read_json_profile
 
 REFERENCE_KEYS = ("limit_id", "logic_id", "bonus_id")
@@ -173,15 +175,46 @@ def draft_worklist(report):
     }
 
 
+def toml_worklist(worklist):
+    """Render a reviewable TOML document with explicit empty choices.
+
+    Args:
+        worklist: Normalized numeric-reference worklist.
+
+    Returns:
+        Commented TOML text retaining all available references and statuses.
+    """
+    document = tomlkit.document()
+    document.add(tomlkit.comment("Author review: choose a template and optional parameters explicitly."))
+    document.add(tomlkit.comment("Empty choices do not create mission rules. Missing numeric IDs are omitted."))
+    for name in ("selected", "reference_counts", "shared_reference_counts"):
+        document.add(name, worklist[name])
+    rows = tomlkit.aot()
+    for entry in worklist["entries"]:
+        row = tomlkit.table()
+        for name, value in entry.items():
+            if name == "template":
+                row.add(name, "")
+            elif name == "parameters":
+                row.add(name, tomlkit.inline_table())
+            elif value is not None:
+                row.add(name, value)
+        rows.append(row)
+    document.add("entries", rows if rows else [])
+    return document.as_string()
+
+
 def main(argv=None):
-    """Write a JSON or CSV review worklist to standard output.
+    """Write a JSON, CSV or TOML review worklist to standard output.
 
     Args:
         argv: Optional command-line arguments.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True, help="Existing numeric-reference JSON report")
-    parser.add_argument("--format", choices=("json", "csv"), default="json", help="Author worklist output format")
+    parser.add_argument(
+        "--format", choices=("json", "csv", "toml"), default="json", help="Author worklist output format"
+    )
     args = parser.parse_args(argv)
     try:
         worklist = draft_worklist(read_json_profile(args.report, encoding="utf-8-sig"))
@@ -189,6 +222,8 @@ def main(argv=None):
         parser.error(str(error))
     if args.format == "json":
         print(json.dumps(worklist, indent=2))
+    elif args.format == "toml":
+        print(toml_worklist(worklist), end="")
     else:
         fields = (
             "mission_id",

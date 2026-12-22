@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import tomllib
 from copy import deepcopy
 
 import pytest
@@ -226,3 +227,30 @@ def test_cli_rejects_duplicate_raw_json_fields(tmp_path, capsys):
         main(["--report", str(path)])
     assert error.value.code == 2
     assert capsys.readouterr().out == ""
+
+
+def test_toml_worklist_preserves_numeric_diagnostics_and_empty_choices(tmp_path, capsys):
+    """Produce a commented review document without inventing TOML null values."""
+    path = tmp_path / "references.json"
+    path.write_text(json.dumps(REPORT), encoding="utf-8")
+    main(["--report", str(path), "--format", "toml"])
+    source = capsys.readouterr().out
+    assert source.startswith("#")
+    parsed = tomllib.loads(source)
+    expected = draft_worklist(REPORT)
+    assert parsed["selected"] == expected["selected"]
+    assert parsed["reference_counts"] == expected["reference_counts"]
+    assert parsed["shared_reference_counts"] == expected["shared_reference_counts"]
+    assert parsed["entries"] == [
+        {key: value for key, value in entry.items() if value is not None} | {"template": "", "parameters": {}}
+        for entry in expected["entries"]
+    ]
+
+
+def test_empty_toml_worklist_is_still_reviewable(tmp_path, capsys):
+    """Represent an empty selection as an explicit empty array."""
+    report = REPORT | {"selected": 0, "missions": [], "reference_summary": EMPTY_GROUPS}
+    path = tmp_path / "references.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    main(["--report", str(path), "--format", "toml"])
+    assert tomllib.loads(capsys.readouterr().out)["entries"] == []

@@ -2,6 +2,7 @@
 
 import csv
 import json
+import tomllib
 
 import pytest
 from prepare_mission_authoring_plan import main, prepare_plan
@@ -77,5 +78,73 @@ def test_invalid_csv_review_has_no_partial_output(tmp_path, capsys, contents):
     templates.write_text(json.dumps(TEMPLATES))
     with pytest.raises(SystemExit) as error:
         main(["--worklist", str(path), "--templates", str(templates)])
+    assert error.value.code == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_commented_toml_worklist_and_templates_emit_toml_plan(tmp_path, capsys):
+    """Keep author selections and overrides while leaving an unreviewed row empty."""
+    path = tmp_path / "review.toml"
+    path.write_text(
+        """# Own review
+selected = 3
+
+[[entries]]
+mission_id = 101
+template = ""
+parameters = {}
+
+[[entries]]
+mission_id = 102
+template = "wait"
+parameters = {reward_overrides = {silver = 5}}
+
+[[entries]]
+mission_id = 103
+template = "finish"
+parameters = {}
+""",
+        encoding="utf-8",
+    )
+    templates = tmp_path / "templates.toml"
+    templates.write_text(
+        """# Independent authored values
+[templates.wait.rule]
+action = {countdown_seconds = 4}
+[templates.wait.reward]
+experience = 2
+silver = 1
+
+[templates.finish.rule]
+action = {complete_on_accept = true}
+[templates.finish.reward]
+experience = 1
+silver = 0
+""",
+        encoding="utf-8",
+    )
+    before = path.read_bytes(), templates.read_bytes()
+    main(["--worklist", str(path), "--templates", str(templates), "--format", "toml"])
+    result = capsys.readouterr().out
+    assert result.startswith("#")
+    assert (path.read_bytes(), templates.read_bytes()) == before
+    assert tomllib.loads(result) == {
+        "templates": TEMPLATES,
+        "assignments": [
+            {"template": "wait", "mission_ids": [102], "reward_overrides": {"silver": 5}},
+            {"template": "finish", "mission_ids": [103]},
+        ],
+    }
+
+
+def test_toml_plan_rejects_an_explicit_null_override(tmp_path, capsys):
+    """Do not silently remove an override that TOML cannot represent."""
+    review = tmp_path / "review.json"
+    entry = ENTRIES[1] | {"parameters": {"rule_overrides": {"script_id": None}}}
+    review.write_text(json.dumps({"selected": 1, "entries": [entry]}))
+    templates = tmp_path / "templates.json"
+    templates.write_text(json.dumps(TEMPLATES))
+    with pytest.raises(SystemExit) as error:
+        main(["--worklist", str(review), "--templates", str(templates), "--format", "toml"])
     assert error.value.code == 2
     assert capsys.readouterr().out == ""

@@ -1,13 +1,14 @@
-"""Convert reviewed JSON or CSV worklists to an explicit mission authoring plan."""
+"""Convert reviewed JSON, CSV or TOML worklists to an explicit mission authoring plan."""
 
 import argparse
 import csv
 import json
 from pathlib import Path
 
+import tomlkit
 from compile_authored_mission_rules import AuthoringPlan
 
-from pwm.config.base import _unique_fields, read_json_profile
+from pwm.config.base import _unique_fields, read_profile_document
 
 
 def prepare_plan(entries, templates):
@@ -65,18 +66,18 @@ def read_worklist(path):
     Raises:
         ValueError: The file format, field layout or CSV values are invalid.
     """
-    if path.suffix.lower() == ".json":
-        report = read_json_profile(path, encoding="utf-8-sig")
+    if path.suffix.lower() in {".json", ".toml"}:
+        report = read_profile_document(path)
         if (
             not isinstance(report, dict)
             or not isinstance(report.get("entries"), list)
             or type(report.get("selected")) is not int
             or report["selected"] != len(report["entries"])
         ):
-            raise ValueError("Invalid reviewed JSON worklist")
+            raise ValueError("Invalid reviewed worklist")
         return report["entries"]
     if path.suffix.lower() != ".csv":
-        raise ValueError("Expected a .json or .csv worklist")
+        raise ValueError("Expected a .json, .csv or .toml worklist")
     with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = csv.DictReader(stream)
         names = rows.fieldnames
@@ -102,23 +103,32 @@ def read_worklist(path):
 
 
 def main(argv=None):
-    """Read the reviewed worklist and the authored templates and write one JSON plan."""
+    """Read the reviewed worklist and templates and write an explicit authoring plan."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--worklist", type=Path, required=True, help="Reviewed JSON or CSV worklist")
+    parser.add_argument("--worklist", type=Path, required=True, help="Reviewed JSON, CSV or TOML worklist")
     parser.add_argument(
         "--templates",
         type=Path,
         required=True,
-        help="JSON object with independently authored templates",
+        help="Independent templates JSON object or TOML templates table",
     )
+    parser.add_argument("--format", choices=("json", "toml"), default="json", help="Authoring plan output format")
     args = parser.parse_args(argv)
     try:
         entries = read_worklist(args.worklist)
-        templates = read_json_profile(args.templates, encoding="utf-8-sig")
+        templates = read_profile_document(args.templates)
+        if args.templates.suffix.lower() == ".toml":
+            if not isinstance(templates, dict) or set(templates) != {"templates"}:
+                raise ValueError("Expected one templates table in the TOML library")
+            templates = templates["templates"]
         plan = prepare_plan(entries, templates)
+        if args.format == "toml":
+            output = "# Explicit author-selected templates and assignments.\n" + tomlkit.dumps(plan)
+        else:
+            output = json.dumps(plan, indent=2) + "\n"
     except (OSError, ValueError, csv.Error) as error:
         parser.error(str(error))
-    print(json.dumps(plan, indent=2))
+    print(output, end="")
 
 
 if __name__ == "__main__":

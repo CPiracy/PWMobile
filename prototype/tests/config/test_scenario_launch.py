@@ -169,6 +169,105 @@ def test_recharge_catalog_and_test_checkout_are_independent(tmp_path, catalog, c
     assert ("--game-test-recharges" in report) is checkout
 
 
+@pytest.mark.parametrize("selection_cli", [False, True])
+def test_synthetic_world_launch_separates_selected_maps_from_private_templates(tmp_path, capsys, selection_cli):
+    """Load one authored world, one catalog variant and an unallocated private template.
+
+    Args:
+        tmp_path: Isolated directory for authored metadata, terrain and database.
+        capsys: Capture the completeness report.
+        selection_cli: Whether the variant is selected through the CLI override.
+    """
+    from sqlalchemy import select
+
+    from pwm.api.local_world import LocalWorldServer
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.db.homestead import Home
+    from pwm.db.query import execute
+    from pwm.game.global_game import GlobalGameServer
+
+    public, variant, template = 900101, 900102, 900103
+    tables = tmp_path / "mount/UpdateResPackage/ResData/test/Table"
+    tables.mkdir(parents=True)
+    (tables / "ProfessionConfig_Com_JD.txt").write_text(
+        "Id\tDefaultSceneClassId\tDefaultScenePosX\tDefaultScenePosY\tDefaultScenePosZ\tDataId0\tDataId1\n"
+        f"0\t{public}\t0.25\t2.4\t0.25\t900201\t900202\n"
+    )
+    (tables / "SceneClass_JD.txt").write_text(
+        "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\tScenePolesInfo"
+        "\tEntry_x\tEntry_y\tEntry_z\tSafe_x\tSafe_y\tSafe_z\n"
+        f"{public}\t1\t1\t0\t{public}\t0\ttest.poles\t0.25\t2.4\t0.25\t0.75\t2.5\t0.25\n"
+        f"{variant}\t1\t1\t0\t{public}\t0\ttest.poles\t0.75\t2.4\t0.25\t0.25\t2.5\t0.25\n"
+        f"{template}\t1\t1\t900301\t{template}\t0\ttest.poles\t1.25\t2.5\t0.25\t1.25\t2.5\t0.25\n"
+    )
+    maps = tmp_path / "mount/SubResPackage/Map"
+    maps.mkdir(parents=True)
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    (maps / "test.poles").write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+    (tmp_path / "test.bin").write_bytes(b"synthetic")
+    config = tmp_path / "world.toml"
+    selection = "" if selection_cli else f"local_derivatives = [{variant}]"
+    config.write_text(f"""
+[server]
+game_port = 0
+
+[scenario]
+{selection}
+recovery_cast_fallback_ms = 1234
+home_min_level = 7
+
+[scenario.inputs]
+profession_cdn_root = "mount"
+send_mask_file = "test.bin"
+
+[scenario.profiles.scene]
+class_id = {public}
+spawn = "cdn"
+ground_poles = "mount/SubResPackage/Map/test.poles"
+require_ground_contact = true
+intro_cutscene = 900401
+
+[scenario.profiles.home_scene]
+class_id = {template}
+spawn = [1.25, 2.5, 0.25]
+ground_poles = "mount/SubResPackage/Map/test.poles"
+require_ground_contact = true
+""")
+    flags = ["--game-local-derivatives", str(variant)] if selection_cli else []
+    args = configured_options(ConfigFiles.load([config]), flags)
+    scene, options = game_options(args)
+    (selected,) = options["extra_scenes"]
+    home = options["home_scene"]
+    assert (scene.class_id, selected.class_id, home.class_id) == (public, variant, template)
+    assert scene.ground is selected.ground is home.ground
+    assert (tuple(scene.spawn), tuple(selected.spawn), tuple(home.spawn)) == (
+        (0.25, 2.5, 0.25),
+        (0.75, 2.5, 0.25),
+        (1.25, 2.5, 0.25),
+    )
+    assert (scene.recovery_point, selected.recovery_point, home.recovery_point) == (
+        (0.75, 2.5, 0.25),
+        (0.25, 2.5, 0.25),
+        (1.25, 2.5, 0.25),
+    )
+    gaps = acceptance_gaps(scene, options, scene_root=args.game_profession_cdn_root)
+    assert not any("local source scene" in gap.lower() or "recovery" in gap.lower() for gap in gaps)
+    events = map(json.loads, capsys.readouterr().out.splitlines())
+    (report,) = (event for event in events if event["event"] == "acceptance_scene_coverage")
+    assert report["registered_by_route"] == {"local_source": 1, "derived": 1}
+    assert report["home_template"] == template
+    assert not report["unselected_derivatives"]
+
+    with LocalWorldServer(tmp_path / "world.db", port=0, allow_registration=True) as web:
+        with GlobalGameServer(web, 0, scene, **options) as game:
+            assert game.scenes == {public: scene, variant: selected}
+            assert game.home_scene is home
+            assert game.home_min_level == 7
+            assert not game.visit_rooms and not game.public_lines
+            with web.transaction() as database:
+                assert not execute(database, select(Home.home_guid)).fetchall()
+
+
 def test_cli_arguments_replace_scenario_fields(monkeypatch, tmp_path):
     """Keep command-line paths relative to the caller and replace complete arrays.
 

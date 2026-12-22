@@ -79,7 +79,7 @@ def game_factory(path, clock, world, *args, **kwargs):
 
 
 @contextmanager
-def session(case, factory, *, role=None, visible=False, balance=None, starting_stats=None, level=1):
+def session(case, factory, *, role=None, visible=False, balance=None, starting_stats=None, level=1, progression=None):
     """Restart the world and enter with the selected character.
 
     Args:
@@ -90,12 +90,16 @@ def session(case, factory, *, role=None, visible=False, balance=None, starting_s
         balance: Expected wallet balance, if its currency is configured.
         starting_stats: Optional initial role stats for level-change checks.
         level: Expected level in the selected role snapshot.
+        progression: Optional advancement rules for the test world.
 
     Yields:
         World, connected client and selected role identifier.
     """
     with (
-        case.serve(bag=BAG, game_factory=factory, starting_stats=starting_stats) as (web, game),
+        case.serve(bag=BAG, game_factory=factory, starting_stats=starting_stats, progression=progression) as (
+            web,
+            game,
+        ),
         case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
     ):
         case.take(client, 10003)
@@ -237,6 +241,52 @@ def test_reload_limited_storefront_after_toml_edit(loopback, tmp_path):
         order(client, 7, 38)
         case.flush_commands(client)
         assert purchase_state(web) == committed
+
+
+@pytest.mark.parametrize("shop_type", [0, 1, 3])
+@pytest.mark.parametrize("maximum", [1, 2])
+def test_level_up_refreshes_only_changed_storefronts(loopback, tmp_path, shop_type, maximum):
+    """Update an expired level gate without waiting for another shop request.
+
+    Args:
+        loopback: Isolated test world.
+        tmp_path: Directory for the local storefront configuration.
+        shop_type: Ordinary or timed catalogue.
+        maximum: Last eligible level for this offer.
+    """
+    case = loopback
+    path = tmp_path / "offers.toml"
+    path.write_text(
+        PROFILE.replace("shop_type = 0", f"shop_type = {shop_type}").replace("max_level = 1", f"max_level = {maximum}")
+    )
+    rules = {"1": {"exp_required": 25, "stat_increases": {"strength": 1}}}
+    factory = partial(game_factory, path, SimpleNamespace(now=1000))
+    with session(
+        case, factory, visible=not shop_type, balance=300, starting_stats=fixture.LAB_STARTING_STATS, progression=rules
+    ) as (web, client, role):
+        if shop_type:
+            fixture.assert_game_config(case, client, {587: 0, 690: 1})
+        catalogue(case, client, 6, [37], [1], hourglass=True if shop_type else None)
+        if shop_type:
+            fixture.assert_game_config(case, client, {587: 0, 690: 0})
+        case.take(client, 12432)
+        with closing(web.connect()) as database, database:
+            assert (
+                database.execute(
+                    "UPDATE global_role_stats SET experience = 25 WHERE character_id = ?", (role,)
+                ).rowcount
+                == 1
+            )
+        before = purchase_state(web)
+        client.send(10381, fixture.integer(1, 0))
+        assert case.take(client, 10716) == {1: role, 20: 2}
+        if maximum == 1:
+            if not shop_type:
+                fixture.assert_game_config(case, client, {587: 0, 690: 0})
+            catalogue(case, client, 6, [], [], hourglass=False if shop_type else None)
+        case.take(client, 12432)
+        case.flush_commands(client)
+        assert purchase_state(web) == before
 
 
 @pytest.mark.parametrize("refresh_before_purchase", [False, True])

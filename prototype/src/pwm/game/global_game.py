@@ -3107,6 +3107,7 @@ class GameHandler(BaseRequestHandler):
         self.constellation_upgrade_sequence = None
         self.star_shift_draft = None
         self.active_limit_shop_offers = set()
+        self.limit_shop_level = None
         self.limit_shop_day = None
         self.exchange_day = None
         self.activeness_day = None
@@ -6886,6 +6887,7 @@ class GameHandler(BaseRequestHandler):
                 self.write_reply(GAME_CONFIG, self.game_config_body(ordinary_open))
             self.ordinary_shop_open = ordinary_open
             self.active_limit_shop_offers = shop.active_offer_indices(now)
+            self.limit_shop_level = level
             self.limit_shop_day = global_world_time.world_day(now)
 
     def buy_at_limit_shop(self, payload, *, decoded=None):
@@ -11082,6 +11084,13 @@ class GameHandler(BaseRequestHandler):
         announcement = command_type(BROADCAST_ATTRIBUTES)(f1=role["id"], f20=role["level"]).SerializeToString()
         self.reply(BROADCAST_ATTRIBUTES, announcement)
         self.sync_heavenfall(role)
+        if self.server.limit_shop is not None and self.limit_shop_level is not None:
+            now = self.server.world.clock()
+            if any(
+                offer.available_at(now, self.limit_shop_level) != offer.available_at(now, role["level"])
+                for offer in self.server.limit_shop.offers.values()
+            ):
+                self.sync_limit_shop()
         with self.server.connections_lock:
             player = self.scene_player
             if player is None:

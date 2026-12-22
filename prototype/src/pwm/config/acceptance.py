@@ -111,7 +111,12 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     home = options.get("home_scene")
     validate_home(home, options.get("home_min_level"), registered, bag)
     for profile in (*scenes, home):
-        if getattr(profile, "require_ground_contact", False) and profile.recovery_point is None:
+        if profile is None:
+            continue
+        if not getattr(profile, "require_ground_contact", False):
+            if scene_root is not None:
+                gaps.append(f"Scene {profile.class_id}: unverified recovery without require_ground_contact")
+        elif profile.recovery_point is None:
             gaps.append(f"Scene {profile.class_id}: missing usable SceneClass Safe or safe_point_fallback")
     if options.get("recovery_cast_ms") is None and recovery_routes_enabled(scenes):
         gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")

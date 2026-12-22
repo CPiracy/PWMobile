@@ -78,7 +78,10 @@ flag, a different source class and an external block take precedence over
 automatic local loading, in that order. Compare `routing_counts` with
 `registered_by_route` to see which scenes have server profiles. The
 `unregistered_examples` field lists up to ten IDs per category. A copy
-profile does not imply a running instance.
+profile does not imply a running instance. With a mounted scene catalog,
+the full check also requires ground contact and verified recovery on each
+configured scene, including the home template. Explicit registration alone
+cannot establish that a character can walk away from the recovery point.
 
 When a profession CDN root is mounted, the check requires a server definition
 for every mission row marked for server processing, even if the starter

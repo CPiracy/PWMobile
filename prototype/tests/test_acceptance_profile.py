@@ -868,6 +868,32 @@ def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, c
     assert event["unconfigured_sources"] == [38]
 
 
+def test_mounted_acceptance_requires_verified_recovery_on_every_configured_scene(tmp_path):
+    """Report unverified public, additional and home scenes before opening a mounted world.
+
+    Args:
+        tmp_path: Isolated routing table directory.
+    """
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\n"
+        "11\t1\t1\t0\t11\t0\n38\t1\t1\t0\t38\t0\n",
+        encoding="utf-8",
+    )
+    scene, extra, home = (Scene(key, (0, 0, 0)) for key in (11, 38, 999))
+    options = {"extra_scenes": [extra], "home_scene": home}
+    gaps = acceptance_gaps(scene, options, scene_root=tmp_path)
+    assert "Missing local source scene 38" not in gaps
+    assert [gap for gap in gaps if "unverified recovery" in gap] == [
+        f"Scene {key}: unverified recovery without require_ground_contact" for key in (11, 38, 999)
+    ]
+    assert not any("unverified recovery" in gap for gap in acceptance_gaps(scene, options))
+
+
 @pytest.mark.parametrize("home_id", [11, 38, 999])
 def test_scene_coverage_checks_private_template_separately(tmp_path, capsys, home_id):
     """Report even unlisted homes without merging private and regular scene IDs."""

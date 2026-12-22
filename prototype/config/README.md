@@ -370,6 +370,13 @@ profile. Test them independently in isolated worlds.
 It does not run purchases, validate live trading or guarantee client UI
 behaviour. Minimal test worlds may still launch without this check.
 
+For a repeatable Heavenfall floor, keep the opponent in the quest's
+`defeat_targets` and omit `requires_mission` on its private combat target.
+That target can appear on a new admission before or after quest delivery.
+Only an accepted mission can advance on victory. The full check requires
+a private opening opponent without a mission or previous defeat requirement.
+Ordinary mission copies still require mission-bound targets.
+
 Daily Packs always use a level threshold of 2147483647, the largest signed
 32-bit value. The Offer entry remains hidden at the tested levels below
 this threshold. The database permits the maximum level itself, where the

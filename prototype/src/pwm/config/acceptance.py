@@ -277,11 +277,20 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     battles = [mission for mission in missions.values() if mission.copy_scene and mission.copy_scene.defeat_targets]
     loot_missions = [mission for mission in missions.values() if mission.loot is not None]
     attacks = {}
-    if battles or loot_missions:
+    tower = next((scene for scene in scenes if getattr(scene, "heavenfall_start", False)), None)
+    if battles or loot_missions or tower is not None:
         combat = options.get("combat")
         if isinstance(combat, dict) and "auto_probe" in combat:
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         attacks, targets, _ = parse_combat(combat, registered, missions, loot=loot)
+        if tower is not None and not any(
+            key == tower.class_id
+            and target.requires_mission is None
+            and target.shared_respawn_ms is None
+            and target.available({})
+            for (key, _), target in targets.items()
+        ):
+            gaps.append("Heavenfall needs a private opening opponent independent of mission state")
         unarmed = sorted(professions - attacks.keys())
         if unarmed:
             order = {key: index for index, key in enumerate(missions)}

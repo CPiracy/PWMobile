@@ -3,6 +3,7 @@
 import struct
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from threading import Event
@@ -12,13 +13,14 @@ import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer, scalar_fields
 
+from pwm.config.acceptance import acceptance_gaps
 from pwm.db import combat as combat_store
 from pwm.db import roles
 from pwm.db.errors import IntegrityError
-from pwm.db.missions import ACCEPTED
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game import global_heavenfall
 from pwm.game.global_activeness import ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
-from pwm.game.global_game import GameHandler, Scene, SceneNpc
+from pwm.game.global_game import GameHandler, GlobalGameServer, Scene, SceneNpc
 from pwm.game.navigation import PoleGrid
 
 BOOKER = (156.49, 300.01, 205)
@@ -525,6 +527,157 @@ class HeavenfallEntry(unittest.TestCase):
             self.replies(client)
             client.send(12895, mission)
             self.assertNotIn(12432, dict(self.replies(client)))
+
+    @patch("pwm.game.global_game.time_ns")
+    def test_paid_floor_remains_playable_independent_of_mission_turn_in(self, attack_clock):
+        """Keep a charged floor attempt playable without repeating mission settlement."""
+        for stage in (None, COMPLETED, TURNED_IN):
+            with self.subTest(stage=stage):
+                self.database = self.directory / f"tower-revisit-{stage}.sqlite3"
+                attack_clock.return_value = 1_000_000_000
+                self.exercise_paid_floor_revisit(stage, attack_clock)
+
+    def test_acceptance_needs_an_opponent_after_quest_turn_in(self):
+        """Detect charged admissions that would start without a private opponent."""
+        serve, _, _ = self.floor_encounter(health=20)
+        options = serve.keywords
+        message = "Heavenfall needs a private opening opponent independent of mission state"
+        self.assertIn(message, acceptance_gaps(serve.args[0], options))
+        options["combat"]["targets"][0].pop("requires_mission")
+        self.assertNotIn(message, acceptance_gaps(serve.args[0], options))
+        for name in ("combat", "activeness", "quest"):
+            options.pop(name)
+        self.assertIn(message, acceptance_gaps(serve.args[0], options))
+
+    def exercise_paid_floor_revisit(self, stage, attack_clock):
+        """Exercise a fresh admission with the selected mission state.
+
+        Args:
+            stage: Mission state before the next admission or None before acceptance.
+            attack_clock: Controlled server time for consecutive strikes.
+        """
+        serve, skill, target = self.floor_encounter(health=20)
+        combat = serve.keywords["combat"]
+        combat["targets"][0].pop("requires_mission")
+        gaps = acceptance_gaps(serve.args[0], serve.keywords)
+        self.assertFalse(any("mission 299 in scene 242" in gap for gap in gaps))
+        mission = integer(1, 299)
+        attack = integer(1, skill) + integer(2, target)
+
+        def enter(client, attempts):
+            client.send(12497, integer(1, 1))
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            packets = self.assert_tower_window(client, attempts=attempts)
+            self.assertIn(10870, packets, "A charged floor must publish its full-health opponent")
+            npc = dict(scalar_fields(dict(scalar_fields(packets[10870]))[1]))
+            self.assertEqual((npc[1], npc[12], npc[15]), (target, 20, 20))
+
+        def hit(client):
+            attack_clock.return_value += 1_000_000_000
+            client.send(12890, attack)
+            return dict(self.replies(client))
+
+        def leave(client, attempts):
+            client.send(10449)
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=attempts)
+
+        def turn_in(client):
+            client.send(12895, mission)
+            self.assertEqual(self.take(client, 12550), {1: 299, 2: 1})
+            balances = self.take(client, 12432)
+            self.assertEqual((balances[10], balances[15]), (100, 20))
+            self.replies(client)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.take(client, 10003)
+            role = self.create(client, "TowerRevisit")
+            self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as db:
+                roles.save_stats(db, role, level=27)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=10)
+            if stage is not None:
+                client.send(11257, mission)
+                self.assertIn(10482, dict(self.replies(client)))
+                enter(client, 9)
+                self.assertEqual(dict(scalar_fields(hit(client)[10672])), {1: target, 2: 10})
+                self.assertEqual(dict(scalar_fields(hit(client)[11827])), {1: 299, 2: 0, 3: 2})
+                leave(client, 9)
+                if stage == TURNED_IN:
+                    turn_in(client)
+            attempts = 10 if stage is None else 9
+            self.assertEqual(self.saved_encounter(web, role)[3], () if stage is None else ((stage,),))
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.select(client, role, class_id=6)
+            self.assert_tower_window(client, attempts=attempts)
+            enter(client, attempts - 1)
+            _, health, charges, saved_stage = self.saved_encounter(web, role)
+            self.assertEqual(health, ())
+            self.assertEqual([used for _, used in charges], [11 - attempts])
+            self.assertEqual(saved_stage, () if stage is None else ((stage,),))
+            packets = hit(client)
+            self.assertEqual(dict(scalar_fields(packets[10672])), {1: target, 2: 10})
+            self.assertNotIn(11827, packets)
+            if stage != COMPLETED:
+                packets = hit(client)
+                self.assertEqual(dict(scalar_fields(packets[10672])), {1: target, 2: 0})
+                self.assertNotIn(11827, packets)
+            leave(client, attempts - 1)
+            self.assertEqual(self.saved_encounter(web, role)[3], saved_stage)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.select(client, role, class_id=6)
+            self.assert_tower_window(client, attempts=attempts - 1)
+            if stage == COMPLETED:
+                turn_in(client)
+            client.send(12895, mission)
+            self.assertEqual(self.take(client, 12550), {1: 299, 2: 0})
+            self.assertNotIn(12432, dict(self.replies(client)))
+            self.assertEqual(self.saved_encounter(web, role)[3], () if stage is None else ((TURNED_IN,),))
+            self.assertEqual(game.role("local", role)["skill_soul"], None if stage is None else 20)
+
+    def test_only_private_heavenfall_objectives_may_use_independent_targets(self):
+        """Keep ordinary or differently bound battle targets subject to mission gating."""
+        for case in ("ordinary", "other-mission", "shared"):
+            with self.subTest(case=case):
+                serve, _, target = self.floor_encounter(health=20)
+                options = serve.keywords
+                config = options["combat"]["targets"][0]
+                config.pop("requires_mission")
+                if case == "ordinary":
+                    (tower,) = options["extra_scenes"]
+                    options["extra_scenes"] = (replace(tower, heavenfall_start=False),)
+                    options.pop("activeness")
+                elif case == "other-mission":
+                    quest = options["quest"]
+                    options["quest"] = [
+                        quest,
+                        {
+                            "scene_class": 6,
+                            "mission_id": 300,
+                            "npc": quest["npc"],
+                            "prerequisite_id": None,
+                            "action": {"complete_on_accept": True},
+                        },
+                    ]
+                    config["requires_mission"] = 300
+                else:
+                    config["shared_respawn_ms"] = 60_000
+                reason = f"mission 299 in scene 242 requires mission-bound target {target}"
+                gaps = acceptance_gaps(serve.args[0], options | {"scene_players": True})
+                self.assertTrue(any(reason in gap for gap in gaps))
+                with (
+                    self.assertRaisesRegex(ValueError, reason),
+                    serve(game_factory=partial(GlobalGameServer, scene_players=True)),
+                ):
+                    pass
 
     @staticmethod
     def saved_encounter(web, role):

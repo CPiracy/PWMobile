@@ -77,7 +77,23 @@ def test_profile_calendar_reset(tmp_path):
         packets = send(client, global_heavenfall.CHALLENGE, challenge)
         assert dict(scalar_fields(packets[10954]))[1] == tower.class_id
         assert (ACTIVENESS_UPDATE in packets) == credited
-        check_attempts(send(client, 10276, integer(1, 1)), attempts)
+        entry = send(client, 10276, integer(1, 1))
+        check_attempts(entry, attempts)
+        assert 10870 in entry, "Charged tower attempt has no opponent"
+        actor = dict(scalar_fields(dict(scalar_fields(entry[10870]))[1]))
+        hp = game.combat_targets[tower.class_id, target].hp
+        assert (actor[1], actor[12], actor[15]) == (target, hp, hp)
+
+    def defeat(client):
+        """Use two confirmed hits, respecting the persisted cooldown across restarts."""
+        with patch("pwm.game.global_game.time_ns", attack_clock):
+            initial = game.combat_targets[tower.class_id, target].hp
+            damage = attack_profile.effect.damage
+            assert damage < initial <= 2 * damage
+            for expected_hp in (initial - damage, 0):
+                attack_clock.return_value += attack_profile.effect.cooldown_ms * 1_000_000
+                hit = send(client, 12890, attack)
+                assert dict(scalar_fields(hit[10672])) == {1: target, 2: expected_hp}
 
     def leave_floor(client, attempts):
         """Return to the mission's source and check the same daily limit."""
@@ -110,6 +126,7 @@ def test_profile_calendar_reset(tmp_path):
             assert roles.update_role_position(database, "local", role, city.spawn, city, city.ground_profile)
         before = holdings(web, game, role)
         attack_profile = game.basic_attack_for(game.role("local", role))
+        attack_clock = Mock(return_value=1_000_000_000)
         attack = integer(1, attack_profile.skill_id) + integer(2, target)
         with case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
             select(client, role, city, limit)
@@ -117,10 +134,7 @@ def test_profile_calendar_reset(tmp_path):
             assert 10482 in send(client, 11257, mission)
             enter_floor(client, limit - 1, credited=True)
             check_points(client, activity.rule.points, 1)
-            with patch("pwm.game.global_game.time_ns", return_value=1_000_000_000) as attack_clock:
-                send(client, 12890, attack)
-                attack_clock.return_value += attack_profile.effect.cooldown_ms * 1_000_000
-                send(client, 12890, attack)
+            defeat(client)
             with web.transaction() as database:
                 assert combat.load_target_health(database, role, tower) == {target: 0}
                 assert missions.mission_stage(database, role, mission_id) == missions.COMPLETED
@@ -166,6 +180,9 @@ def test_profile_calendar_reset(tmp_path):
         assert ACTIVENESS_UPDATE not in send(client, ACTIVENESS_CLAIM, claim)
         leave_floor(client, limit - 1)
         enter_floor(client, limit - 2, credited=False)
+        defeat(client)
+        with web.transaction() as database:
+            assert combat.load_target_health(database, role, tower) == {target: 0}
         check_points(client, activity.rule.points, 1)
         with web.transaction() as database:
             assert missions.mission_stage(database, role, mission_id) == missions.TURNED_IN

@@ -623,11 +623,19 @@ def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
         gaps.append(f"{prefix} shares scripted copy with mission {scripted_quest.mission_id}")
     if destination.exit_to != quest.copy_source_scene_class:
         gaps.append(f"{prefix} must return to scene {quest.copy_source_scene_class}")
-    for enemy in quest.copy_scene.defeat_targets:
-        target = targets.get((destination.class_id, enemy))
-        if target is None or target.requires_mission != quest.mission_id:
-            gaps.append(f"{prefix} requires mission-bound target {enemy}")
     copy = quest.copy_scene
+    for enemy in copy.defeat_targets:
+        target = targets.get((destination.class_id, enemy))
+        independent_floor_target = (
+            target is not None
+            and destination.heavenfall_start
+            and target.requires_mission is None
+            and target.shared_respawn_ms is None
+            and scripted_quest is None
+            and not copy.events
+        )
+        if target is None or (target.requires_mission != quest.mission_id and not independent_floor_target):
+            gaps.append(f"{prefix} requires mission-bound target {enemy}")
     if copy.events and not gaps:
         health = {}
         for phase in range(len(copy.events) + 1):

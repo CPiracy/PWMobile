@@ -164,6 +164,46 @@ def automatic_level_gaps(automatic, limit, professions, stats, models, *, manual
     return gaps, through_level
 
 
+def fresh_mission_admission_gaps(missions, professions):
+    """Check mandatory direct mission admission for professions without first-level growth.
+
+    Starter and automatically accepted copies have other acceptance routes.
+    Returning characters may already meet a higher level requirement.
+
+    Args:
+        missions: Parsed mission profiles keyed by ID.
+        professions: Creation professions with no configured first-level transition.
+
+    Returns:
+        Diagnostics for unreachable direct admission levels of fresh characters.
+    """
+    gaps = []
+    if not professions:
+        return gaps
+    automatic = {mission.auto_accept_next for mission in missions.values()}
+    order = {key: index for index, key in enumerate(missions)}
+    for mission in missions.values():
+        level = mission.client_accept.min_level if mission.client_accept is not None else 1
+        if (
+            mission.copy_scene is not None
+            and (mission.npc is not None or mission.client_accept is not None)
+            and not mission.start_professions
+            and mission.mission_id not in automatic
+        ):
+            level = max(level, mission.copy_scene.min_level)
+        if level <= 1:
+            continue
+        jobs = [
+            str(job) for job in sorted(professions) if has_prerequisite_route(mission, missions, order, profession=job)
+        ]
+        if jobs:
+            gaps.append(
+                f"Mission {mission.mission_id}: fresh-character admission requires level {level} "
+                "with no level-1 transition for professions " + ", ".join(jobs)
+            )
+    return gaps
+
+
 def acceptance_gaps(
     scene, options, *, economy=None, loot=None, mission_root=None, scene_root=None, require_trade_catalogs=False
 ):
@@ -224,6 +264,11 @@ def acceptance_gaps(
     for profession, _ in models or ():
         starts.setdefault(profession, scene)
     professions = starts.keys()
+    no_first_transition = {
+        job
+        for job in professions
+        if 1 not in transitions and (automatic is None or 1 not in automatic.rules.get(job, {}))
+    }
     starting_scenes = {profile.class_id for profile in starts.values()}
     stats = parse_starting_stats(options.get("starting_stats") or None)
     level_professions = professions if models is None else {profession for profession, _ in models}
@@ -245,6 +290,7 @@ def acceptance_gaps(
                     f"{label}: profession {profession} cannot reach level {level_limit.max_auto_level} "
                     f"(automatic progression stops at level {level})"
                 )
+    gaps.extend(fresh_mission_admission_gaps(missions, no_first_transition & level_professions))
     copy_event_quests = {}
     copy_leave_positions = {
         profile.class_id: profile.exit_position
@@ -346,11 +392,7 @@ def acceptance_gaps(
         attack_gaps = {
             "lacks a basic attack": professions - attacks.keys(),
             "has a basic attack above level 1 with no level-1 transition": {
-                job
-                for job in professions & attacks.keys()
-                if attacks[job].min_level > 1
-                and 1 not in transitions
-                and (automatic is None or 1 not in automatic.rules.get(job, {}))
+                job for job in no_first_transition & attacks.keys() if attacks[job].min_level > 1
             },
         }
         if any(attack_gaps.values()):

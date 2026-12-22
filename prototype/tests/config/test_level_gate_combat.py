@@ -220,6 +220,121 @@ def test_runtime_without_progression_keeps_new_role_at_level_one(attack_min, tmp
         assert (game.attack("local", role, source, 1701, 7001) is not None) is (attack_min == 1)
 
 
+def admission_profile(kind, level):
+    """Build a synthetic client or ordinary NPC copy admission at the given level.
+
+    Args:
+        kind: Client interaction or copy admission.
+        level: Minimum level for acceptance.
+
+    Returns:
+        Entry scene and game options without progression.
+    """
+    scene, options = gated_profile(1, "battle" if kind == "copy" else "loot")
+    for key in ("progression", "level_gate"):
+        options.pop(key)
+    quest = options["quest"][1]
+    if kind == "copy":
+        quest["action"]["copy_scene"]["min_level"] = level
+    else:
+        options.pop("combat")
+        quest.update(
+            turn_in_npc=quest["npc"],
+            npc=None,
+            action={"position": list(scene.spawn), "radius": 1, "requires_interaction": True},
+            client_accept={"logic_id": 501, "min_level": level, "profession": 1},
+        )
+    return scene, options
+
+
+@pytest.mark.parametrize("kind", ["client", "copy"])
+@pytest.mark.parametrize(
+    ("level", "growth", "blocked"),
+    [
+        (1, "none", False),
+        (2, "none", True),
+        (2, "manual", False),
+        (2, "automatic", False),
+        (2, "other_profession", True),
+    ],
+)
+def test_fresh_mission_admission_requires_a_first_level_transition(kind, level, growth, blocked):
+    """Require a first step for any directly accepted mission above the initial level.
+
+    Args:
+        kind: Authored mission acceptance route.
+        level: Authored minimum character level.
+        growth: Configured path to the next level.
+        blocked: Whether a first transition is impossible for this profession.
+    """
+    scene, options = admission_profile(kind, level)
+    scene = replace(scene, start_professions=(1, 2))
+    if growth == "manual":
+        options["progression"] = {"1": {"exp_required": 2, "stat_increases": {"strength": 1}}}
+    elif growth in ("automatic", "other_profession"):
+        profession = "1" if growth == "automatic" else "2"
+        options["progression"] = {
+            "automatic": {
+                "max_auto_level": 2,
+                "server_level": 2,
+                "levels": {"1": {"exp_required": 2, "stat_increases_by_profession": {profession: {"strength": 1}}}},
+            }
+        }
+    diagnostic = "Mission 901: fresh-character admission requires level 2 with no level-1 transition for professions 1"
+    assert [gap for gap in acceptance_gaps(scene, options) if "fresh-character admission" in gap] == (
+        [diagnostic] if blocked else []
+    )
+
+
+@pytest.mark.parametrize("kind", ["client", "copy"])
+@pytest.mark.parametrize("level", [1, 2])
+def test_runtime_direct_admission_of_fresh_roles(kind, level, tmp_path):
+    """Confirm the actual acceptance transaction for an unprogressed character.
+
+    Args:
+        kind: Authored mission acceptance route.
+        level: Authored minimum character level.
+        tmp_path: Disposable local account store.
+    """
+    source, options = admission_profile(kind, level)
+    options.pop("recovery_cast_ms")
+    with (
+        LocalWorldServer(
+            tmp_path / "admission.sqlite3", port=0, accounts={"local": "local-synthetic-admission-test-only"}
+        ) as web,
+        GlobalGameServer(web, 0, source, send_mask=b"fixture", **options) as game,
+    ):
+        role = game.create_role("local", "Admission", {2: 0, 3: 1}, [])["id"]
+        assert game.change_mission("local", role, game.missions[900], commit=True) is not None
+        assert game.role("local", role)["level"] == 1
+        assert (game.change_mission("local", role, game.missions[901], commit=False) is not None) is (level == 1)
+        with web.transaction() as session:
+            assert missions.mission_stage(session, role, 901) == (missions.ACCEPTED if level == 1 else None)
+
+
+def test_copy_with_automatic_acceptance_is_not_diagnosed_as_direct_admission(tmp_path):
+    """Keep automatically assigned copies out of the direct acceptance check.
+
+    Args:
+        tmp_path: Disposable local account store.
+    """
+    source, options = admission_profile("copy", 2)
+    options["quest"][0]["auto_accept_next"] = 901
+    assert not any("fresh-character admission" in gap for gap in acceptance_gaps(source, options))
+    options.pop("recovery_cast_ms")
+    with (
+        LocalWorldServer(
+            tmp_path / "automatic-copy.sqlite3", port=0, accounts={"local": "local-synthetic-admission-test-only"}
+        ) as web,
+        GlobalGameServer(web, 0, source, send_mask=b"fixture", **options) as game,
+    ):
+        role = game.create_role("local", "Automatic", {2: 0, 3: 1}, [])["id"]
+        assert game.change_mission("local", role, game.missions[900], commit=True) is not None
+        assert game.role("local", role)["level"] == 1
+        with web.transaction() as session:
+            assert missions.mission_stage(session, role, 901) == missions.ACCEPTED
+
+
 @pytest.mark.parametrize("kind", ["loot", "battle"])
 @pytest.mark.parametrize("attack_min", [2, 3])
 def test_runtime_cannot_use_an_attack_unlocked_above_the_gate(kind, attack_min, tmp_path):

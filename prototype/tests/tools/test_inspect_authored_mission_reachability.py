@@ -1,11 +1,16 @@
 """Check authored reachability against disconnected and supported synthetic terrain."""
 
 import json
-from math import dist
+from math import dist, sqrt
 from struct import pack
 
 import inspect_authored_mission_reachability as tool
 import pytest
+from acceptance_navigation import route_to
+
+from pwm.game.global_game import Scene
+from pwm.game.global_missions import MissionArea
+from pwm.game.navigation import PoleGrid, wire_height
 
 
 def authored_scenario(tmp_path, terrain):
@@ -74,6 +79,48 @@ def test_authored_reachability(tmp_path, capsys, terrain, start, expected):
         assert (result["steps"] == 0) is (start == tuple(result["endpoint"]))
     else:
         assert "endpoint" not in result
+
+
+def test_route_checks_objective_at_serialized_precision(tmp_path, capsys):
+    """Reach the exact authored radius after rounding a non-integral floor.
+
+    Args:
+        tmp_path: Synthetic grid and authored objective directory.
+        capsys: Capture the diagnostic CLI output.
+    """
+    cell = pack("<IBBHH", 0, 1, 0, 251, 200)
+    terrain = pack("<4sI4fii", b"POLE", 2, 0.25, 2, 0.25, 10, 8, 1) + cell * 8
+    (tmp_path / "terrain.bin").write_bytes(terrain)
+    start = tuple(map(wire_height, (0.99, 2.51, 0.125)))
+    center = (1.125, 2.51, 0.125)
+    target = (center[0] + sqrt(0.5**2 - 0.1**2) - 1e-10, 2.61, 0.125)
+    area = MissionArea(target, 0.5)
+    scene = Scene(11, start, ground=PoleGrid(terrain), require_ground_contact=True)
+    assert scene.reaches_objective(center, area, inclusive=False)
+    assert not scene.reaches_objective(tuple(map(wire_height, center)), area, inclusive=False)
+    route = route_to(scene, start, area)
+
+    source = tmp_path / "scenario.toml"
+    source.write_text(
+        "[scenario.profiles.scene]\nclass_id = 11\nspawn = [0.875, 2.51, 0.125]\n"
+        'ground_poles = "terrain.bin"\nrequire_ground_contact = true\n'
+        "[[scenario.profiles.quest]]\nscene_class = 11\nmission_id = 7101\n"
+        "npc = {data_id = 1, position = [0.875, 2.51, 0.125], radius = 0.5}\n"
+        f"action = {{position = {list(target)}, radius = 0.5}}\n"
+    )
+    tool.main(["--scenario", str(source), "--mission-id", "7101", "--start", *map(str, start)])
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "route_found"
+    assert result["radius"] == 0.5
+    assert result["objective_admission"] == "unverified"
+    assert result["endpoint"] == list(route[-1])
+    previous = start
+    for point in route:
+        received = tuple(map(wire_height, point))
+        assert scene.accepts_move(previous, received)
+        previous = received
+    assert scene.reaches_objective(previous, area, inclusive=False)
+    assert all(point == tuple(map(wire_height, point)) for point in route)
 
 
 def test_nonfinite_start_is_an_error(tmp_path):

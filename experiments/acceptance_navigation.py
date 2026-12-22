@@ -51,6 +51,7 @@ def route_to(scene, start, area, *, require_step=False):
         if not require_step:
             return []
         swimming = scene.allow_pole_swim and ground.in_water(start)
+        return_point = tuple(map(wire_height, start))
         for delta in (min(step / 2, area.radius / 2), step / 2):
             for dx, dz in ((delta, 0), (-delta, 0), (0, delta), (0, -delta)):
                 x, y, z = start
@@ -60,11 +61,14 @@ def route_to(scene, start, area, *, require_step=False):
                         point = ground.resolve_entry(point)
                     except ValueError:
                         continue
-                if scene.accepts_move(start, point):
+                point = tuple(map(wire_height, point))
+                if point != start and scene.accepts_move(start, point):
                     if scene.reaches_objective(point, area, inclusive=False):
                         return [point]
-                    if scene.accepts_move(point, start):
-                        return [point, start]
+                    if scene.accepts_move(point, return_point) and scene.reaches_objective(
+                        return_point, area, inclusive=False
+                    ):
+                        return [point, return_point]
         raise AssertionError(f"No checked walking step from scene {scene.class_id}: {start}")
 
     origin = ground.cell_at(start[0], start[2])
@@ -82,12 +86,12 @@ def route_to(scene, start, area, *, require_step=False):
 
     def neighbors(ix, iz):
         """Yield the floor and enabled water surfaces of one navigation cell."""
-        x, z = (ix + 0.5) * step, (iz + 0.5) * step
+        x, z = (wire_height((index + 0.5) * step) for index in (ix, iz))
         for y in ground.surfaces_at(x, z):
-            yield x, y, z
+            yield x, wire_height(y), z
         if scene.allow_pole_swim:
             for _, surface in ground.water_layers(x, z):
-                yield x, surface, z
+                yield x, wire_height(surface), z
 
     if scene.allow_pole_swim and ground.in_water(start):
         enqueue(start, None, 0)
@@ -113,7 +117,7 @@ def route_to(scene, start, area, *, require_step=False):
                     continue
                 near_goal = math.hypot(x - target[0], z - target[2]) <= 2 * step
                 height = max(bed, min(surface, target[1])) if near_goal else surface
-                candidate = x, max(y - step, min(y + step, height)), z
+                candidate = tuple(map(wire_height, (x, max(y - step, min(y + step, height)), z)))
                 if candidate != point and scene.accepts_move(point, candidate):
                     enqueue(candidate, point, length + abs(y - candidate[1]))
         ix, iz = ground.cell_at(point[0], point[2])

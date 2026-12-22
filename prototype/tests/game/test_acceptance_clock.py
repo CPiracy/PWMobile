@@ -6,6 +6,34 @@ import pytest
 from acceptance_clock import AcceptanceClock
 
 
+def test_fast_guide_walk_sends_every_checked_step_without_real_delays(monkeypatch):
+    """Preserve both route segments and the optional real-time walk.
+
+    Args:
+        monkeypatch: Test-local selection of virtual and elapsed time.
+    """
+    from types import SimpleNamespace
+    from unittest.mock import Mock, call
+
+    from acceptance_starts import walk_to_guide
+
+    ground = SimpleNamespace(surfaces_at=lambda x, z: (4.0, 7.0))
+    scene = SimpleNamespace(spawn=(0, 4, 0), ground=ground, accepts_move=Mock(return_value=True))
+    mission = SimpleNamespace(
+        action=SimpleNamespace(position=(0.5, 4, 0)),
+        turn_in_npc=SimpleNamespace(area=SimpleNamespace(position=(0.5, 4, 0.5))),
+    )
+    clients = [Mock(), Mock()]
+    for soak, client in enumerate(clients):
+        monkeypatch.setenv("PWM_ACCEPTANCE_SOAK", str(soak))
+        with patch("acceptance_starts.sleep") as wait:
+            assert walk_to_guide(client, scene, mission) == (0.5, 4, 0.5)
+            assert wait.call_args_list == [call(0.1)] * (4 * soak)
+        assert client.send.call_count == 4
+    assert scene.accepts_move.call_count == 8
+    assert clients[0].send.call_args_list == clients[1].send.call_args_list
+
+
 def test_virtual_clock_crosses_a_deadline_without_sleeping(monkeypatch):
     """Advance the world in seconds while the host clock remains untouched.
 

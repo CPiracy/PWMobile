@@ -512,7 +512,9 @@ roles that completed that stage.
 
 The acceptance tests advance the world clock by default. This clock is shared
 by each restart in the scenario. It does not change host time, socket
-timeouts, movement pacing, or the lifetime of a real connection. Set
+timeouts, or the lifetime of a real connection. Direct walks to the guide
+and later ground routes use every checked step without a real pause in
+the default mode. Jump phases still use elapsed time. Set
 `PWM_ACCEPTANCE_SOAK=1` only when measuring elapsed time, memory growth or
 connection stability. Leave it unset for deadline and reconnect checks.
 

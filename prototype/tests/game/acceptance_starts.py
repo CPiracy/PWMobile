@@ -12,7 +12,7 @@ from time import monotonic, sleep
 
 import pytest
 import test_global_game as fixture
-from acceptance_clock import AcceptanceClock
+from acceptance_clock import AcceptanceClock, soak_enabled
 from acceptance_navigation import route_to
 from acceptance_profile import load_profile, serve_profile
 from loopback_client import integer, pending_packets, position, text
@@ -152,7 +152,8 @@ def check_reach_after_walk(client, mission, web, role):
 
 
 def walk_to_guide(client, scene, mission):
-    """Follow both starter objectives at walking speed on the nearest continuous surface."""
+    """Follow both objectives step by step, with real-time pacing in soak mode."""
+    paced = soak_enabled()
     last = scene.spawn
     for target in (mission.action.position, mission.turn_in_npc.area.position):
         start = last
@@ -162,7 +163,8 @@ def walk_to_guide(client, scene, mission):
             heights = scene.ground.surfaces_at(x, z)
             point = (x, min(heights, key=lambda height: abs(height - y)), z)
             assert scene.accepts_move(last, point), (scene.class_id, last, point)
-            sleep(0.1)
+            if paced:
+                sleep(0.1)
             client.send(13032, position(point))
             last = point
     return last

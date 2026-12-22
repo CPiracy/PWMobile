@@ -4,6 +4,21 @@ import os
 from time import monotonic, sleep, time
 
 
+def soak_enabled():
+    """Report whether acceptance scenarios should use real-time pacing.
+
+    Returns:
+        True for an explicit soak run.
+
+    Raises:
+        ValueError: The mode is neither zero nor one.
+    """
+    mode = os.environ.get("PWM_ACCEPTANCE_SOAK", "0")
+    if mode not in ("0", "1"):
+        raise ValueError("PWM_ACCEPTANCE_SOAK must be 0 or 1")
+    return mode == "1"
+
+
 class AcceptanceClock:
     """Expose a shared wall clock to each server started by a scenario."""
 
@@ -13,10 +28,7 @@ class AcceptanceClock:
         Raises:
             ValueError: The mode is neither zero nor one.
         """
-        mode = os.environ.get("PWM_ACCEPTANCE_SOAK", "0")
-        if mode not in ("0", "1"):
-            raise ValueError("PWM_ACCEPTANCE_SOAK must be 0 or 1")
-        self.soak = mode == "1"
+        self.soak = soak_enabled()
         self._now = time() if self.soak else int(time())
         self._start = monotonic()
 

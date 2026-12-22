@@ -4,6 +4,7 @@ import argparse
 import json
 from collections import Counter, defaultdict
 from fractions import Fraction
+from heapq import heappop, heappush
 from pathlib import Path
 from typing import Annotated
 
@@ -33,6 +34,126 @@ class Comparison(Model):
     sources: dict[Name, Source]
 
 
+def dependencies(target, ingredients):
+    """Find reachable items and report back edges without enumerating every route.
+
+    Args:
+        target: Final product requested by the operator.
+        ingredients: All possible inputs for each product.
+
+    Returns:
+        Reachable items and example cycles in dependency order.
+    """
+    seen = {target}
+    cycles = set()
+    active = {target: 0}
+    stack = [iter(sorted(ingredients[target]))]
+    while stack:
+        item = next(stack[-1], None)
+        if item is None:
+            stack.pop()
+            active.popitem()
+        elif item in active:
+            cycles.add(tuple(active)[active[item] :] + (item,))
+        elif item not in seen:
+            seen.add(item)
+            active[item] = len(active)
+            stack.append(iter(sorted(ingredients[item])))
+    return seen, cycles
+
+
+def acquisition_plans(policy):
+    """Finalize each intermediate once, in order of increasing expected effort.
+
+    Every successful output costs more than each of its individual inputs.
+    The first ready recipe taken for a material is therefore optimal.
+    Keep the final product out of the ingredient pool so buying it cannot
+    subsidize a recipe that consumes it.
+
+    Args:
+        policy: Validated single-output recipes and per-action currency rates.
+
+    Returns:
+        Final source costs, cheapest input sources in settlement order,
+        and diagnostics for the reachable portion of the catalogue.
+    """
+    ingredients = defaultdict(set)
+    for source in policy.sources.values():
+        ingredients[source.item].update(map(int, source.materials))
+    reachable, cycles = dependencies(policy.target, ingredients)
+    missing_items = reachable - {source.item for source in policy.sources.values()}
+    rates = {currency: Fraction(str(value)) for currency, value in policy.rates.items()}
+    missing_rates = set()
+    users = defaultdict(list)
+    pending = {}
+    costs = {}
+    ready = []
+    for name, source in policy.sources.items():
+        if source.item not in reachable:
+            continue
+        if unknown := source.cost.keys() - rates.keys():
+            missing_rates.update(unknown)
+            continue
+        costs[name] = 1 + sum(amount / rates[key] for key, amount in source.cost.items())
+        pending[name] = len(source.materials)
+        for key, quantity in source.materials.items():
+            users[int(key)].append((name, quantity))
+        if not pending[name]:
+            heappush(ready, (costs[name] / Fraction(str(source.success)), name))
+
+    chosen, plans = {}, []
+    while ready:
+        effort, name = heappop(ready)
+        item = policy.sources[name].item
+        if item == policy.target:
+            plans.append((effort, name))
+        elif item not in chosen:
+            chosen[item] = name
+            for recipe, quantity in users[item]:
+                costs[recipe] += quantity * effort
+                pending[recipe] -= 1
+                if not pending[recipe]:
+                    probability = Fraction(str(policy.sources[recipe].success))
+                    heappush(ready, (costs[recipe] / probability, recipe))
+    return plans, chosen, missing_rates, missing_items, cycles
+
+
+def route_details(policy, chosen, cost, name):
+    """Expand one final recipe after demand from all downstream uses is known.
+
+    Args:
+        policy: Validated comparison settings.
+        chosen: Cheapest intermediate sources in increasing cost order.
+        cost: Expected actions per unit of finished product.
+        name: Final source for this alternative.
+
+    Returns:
+        Effort and input totals for the full requested quantity.
+    """
+
+    def number(value):
+        """Keep whole quantities exact and display fractional expectations as decimals."""
+        return value.numerator if value.denominator == 1 else float(value)
+
+    demand = Counter({policy.target: policy.quantity})
+    attempts, expenses = {}, Counter()
+    for recipe in (name, *reversed(chosen.values())):
+        source = policy.sources[recipe]
+        if quantity := demand[source.item]:
+            count = quantity / Fraction(str(source.success))
+            attempts[recipe] = number(count)
+            for currency, fee in source.cost.items():
+                expenses[currency] += count * fee
+            for material, amount in source.materials.items():
+                demand[int(material)] += count * amount
+    return {
+        "source": name,
+        "effort": number(cost * policy.quantity),
+        "attempts": dict(sorted(attempts.items())),
+        "expenses": {key: number(value) for key, value in sorted(expenses.items())},
+    }
+
+
 def compare(settings):
     """Estimate the cheapest repeatable plan under each final source.
 
@@ -48,54 +169,10 @@ def compare(settings):
         prices or components leave an unproven budget overrun undecided.
 
     Raises:
-        ValueError: The input is invalid or a dependency is too deep.
+        ValueError: The input is invalid.
     """
     policy = Comparison.model_validate(settings)
-    by_item = defaultdict(list)
-    for name, source in policy.sources.items():
-        by_item[source.item].append(name)
-    rates = {currency: Fraction(str(value)) for currency, value in policy.rates.items()}
-    missing_rates, missing_items, cycles = set(), set(), set()
-
-    def routes(item, path):
-        """Generate the cheapest valid plan for each final source of one unit."""
-        if item in path:
-            cycles.add(path[path.index(item) :] + (item,))
-            return
-        if not by_item[item]:
-            missing_items.add(item)
-            return
-        for name in sorted(by_item[item]):
-            source = policy.sources[name]
-            attempts = Counter({name: Fraction(1)})
-            expenses = Counter(source.cost)
-            unknown = source.cost.keys() - rates.keys()
-            missing_rates.update(unknown)
-            complete = not unknown
-            for key, quantity in source.materials.items():
-                plan = min(routes(int(key), path + (item,)), default=None)
-                if plan is None:
-                    complete = False
-                    continue
-                for counts, inputs in ((attempts, plan[2]), (expenses, plan[3])):
-                    for unit, amount in inputs.items():
-                        counts[unit] += quantity * amount
-            if complete:
-                probability = Fraction(str(source.success))
-                for counts in (attempts, expenses):
-                    for key in counts:
-                        counts[key] /= probability
-                effort = attempts.total() + sum(amount / rates[key] for key, amount in expenses.items())
-                yield effort, name, attempts, expenses
-
-    try:
-        plans = sorted(routes(policy.target, ()))
-    except RecursionError as error:
-        raise ValueError("Acquisition path exceeds the dependency depth limit") from error
-
-    def scaled(counts):
-        """Scale one-unit expectations to the requested order size."""
-        return {key: float(value * policy.quantity) for key, value in sorted(counts.items())}
+    plans, chosen, missing_rates, missing_items, cycles = acquisition_plans(policy)
 
     over = spread = None
     if plans:
@@ -112,15 +189,7 @@ def compare(settings):
         "rates": policy.rates,
         "budget": policy.budget,
         "max_ratio": policy.max_ratio,
-        "routes": [
-            {
-                "source": name,
-                "effort": float(cost * policy.quantity),
-                "attempts": scaled(attempts),
-                "expenses": scaled(expenses),
-            }
-            for cost, name, attempts, expenses in plans
-        ],
+        "routes": [route_details(policy, chosen, cost, name) for cost, name in plans],
         "imbalanced": spread,
         "over_budget": over,
         "missing_rates": sorted(missing_rates),

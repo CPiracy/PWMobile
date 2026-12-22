@@ -136,3 +136,49 @@ def test_bad_policy_is_rejected(change):
     """Reject invalid quantities and accidental deductions from nonrepeatable stock."""
     with pytest.raises(ValueError):
         report({"hunt": {"item": 9}}, **change)
+
+
+def test_long_chain_reprices_a_shared_intermediate_without_recursion():
+    """Compare two distant ends of a chain with identical alternative recipes."""
+    size = 1600
+    sources = {"ore": {"item": 1}}
+    for item in range(2, size + 1):
+        for prefix in ("a", "b"):
+            sources[f"{prefix}{item}"] = {"item": item, "materials": {str(item - 1): 1}}
+    route = report(sources, target=size)["routes"][0]
+    assert route["effort"] == 2 * size
+    assert route["attempts"]["ore"] == 2
+    assert len(route["attempts"]) == size
+    sources["gift"] = {"item": 1500}
+    shorter = report(sources, target=size)["routes"][0]
+    assert shorter["effort"] == 202
+    assert shorter["attempts"]["gift"] == 2
+    assert "ore" not in shorter["attempts"]
+
+
+def test_large_integral_costs_remain_distinguishable():
+    """Keep distinct integer bills even beyond exact double precision."""
+    price = 2**53
+    sources = {"a": {"item": 9, "cost": {"gold": price}}, "b": {"item": 9, "cost": {"gold": price - 1}}}
+    result = report(sources, quantity=1, rates={"gold": 1}, budget=price, max_ratio=1)
+    assert result["imbalanced"] is True
+    assert result["over_budget"] is False
+    assert [row["effort"] for row in result["routes"]] == [price, price + 1]
+
+
+def test_two_interdependent_components_can_use_a_real_exit_but_not_the_product():
+    """Charge each shared input independently and avoid a spurious reverse recipe."""
+    sources = {
+        "assemble": {"item": 9, "materials": {"2": 1, "3": 2}},
+        "reverse": {"item": 2, "materials": {"9": 1}},
+        "process": {"item": 3, "materials": {"2": 1}},
+        "recover": {"item": 2, "materials": {"3": 1}},
+        "direct": {"item": 9},
+        "mine": {"item": 2, "success": 0.1},
+        "irrelevant": {"item": 5, "materials": {"6": 1}},
+    }
+    result = report(sources)
+    assert result["missing_items"] == []
+    assert result["routes"][1]["attempts"] == {"assemble": 2, "process": 4, "mine": 60}
+    assert [9, 2, 9] in result["cycles"]
+    assert result == report(dict(reversed(sources.items())))

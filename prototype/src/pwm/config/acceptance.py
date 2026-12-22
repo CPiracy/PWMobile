@@ -8,14 +8,12 @@ from pwm.config.mission_rules import SERVER_ACTION_TYPES
 from pwm.config.quests import Immediate
 from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources, scene_route
+from pwm.config.trade_profiles import missing_currency_pairs, parse_trade_profiles, validate_trade_balances
 from pwm.events import record
-from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_jump, global_practice
-from pwm.game.global_auction import parse_auction, validate_bid_settings
+from pwm.game import global_eidolons, global_fate_charms, global_jump, global_practice
 from pwm.game.global_character_names import read_name_table
 from pwm.game.global_combat import copy_victory_gaps, mission_loot_gaps, parse_combat
-from pwm.game.global_common_limit_shop import parse_common_limit_shop
 from pwm.game.global_costumes import dye_depot_enabled
-from pwm.game.global_exchange import parse_exchange
 from pwm.game.global_game import (
     ManualLevelGate,
     grow_role,
@@ -25,18 +23,12 @@ from pwm.game.global_game import (
     validate_home,
 )
 from pwm.game.global_inventory import parse_bag
-from pwm.game.global_limit_shop import parse_limit_shop
-from pwm.game.global_mall import parse_mall
-from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_missions import (
     has_prerequisite_route,
     parse_missions,
     register_copy_route,
     validate_mission_rewards,
 )
-from pwm.game.global_shop import GOLD_COIN, SILVER_COIN, SILVER_INGOTS, YUANBAO, parse_shop, store_balances
-from pwm.game.global_token_shop import parse_token_shop
-from pwm.game.system_market import parse_system_market
 
 
 def report_scene_coverage(root, registered, home):
@@ -335,18 +327,10 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                     f"Level gate: mission {gate.required_mission} has no route at or below level "
                     f"{level} for profession {profession}"
                 )
-    conversions = global_currency_exchange.parse_profile(
-        options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
-    )
-    expected_pairs = {
-        (GOLD_COIN, SILVER_COIN),
-        (SILVER_INGOTS, SILVER_COIN),
-        (YUANBAO, SILVER_COIN),
-        (YUANBAO, GOLD_COIN),
-        (YUANBAO, SILVER_INGOTS),
-    }
+    trade = parse_trade_profiles(bag, registered, options, economy=economy)
+    conversions = trade["currency_exchange"]
     rates = conversions.rates if conversions else {}
-    missing_pairs = sorted(expected_pairs - rates.keys())
+    missing_pairs = missing_currency_pairs(conversions)
     record(
         "acceptance_currency_exchange",
         pair_count=len(rates),
@@ -355,12 +339,8 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     )
     for source, target in missing_pairs:
         gaps.append(f"--game-currency-exchange: missing virtual exchange {source} -> {target}")
-    shop = parse_shop(options.get("shop"), bag, offers=economy.shop if economy else None)
-    if shop is not None:
-        shop.validate_vendor(registered)
-    common_limit_shop = parse_common_limit_shop(options.get("common_limit_shop"), bag)
     catalog = options.get("limit_shop")
-    limit_shop = parse_limit_shop(catalog, bag)
+    limit_shop = trade["limit_shop"]
     state = "missing" if catalog is None else "disabled" if limit_shop is None else "configured"
     now = time.time()
     offers = limit_shop.offers.values() if limit_shop is not None else ()
@@ -370,9 +350,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         offer_count=len(catalog["offers"]) if catalog is not None else 0,
         active_by_type=Counter(offer.shop_type for offer in offers if offer.active_at(now)),
     )
-    mall = parse_mall(options.get("mall"), bag)
-    exchange = parse_exchange(options.get("exchange"), bag)
-    token_shop = parse_token_shop(options.get("token_shop"), bag)
+    token_shop = trade["token_shop"]
     if token_shop is None:
         record("acceptance_token_shop", state="missing")
     else:
@@ -423,11 +401,10 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         gaps.append("--game-mount-skins / --game-bag: missing mount skin items")
     if not any(item.mount_skin and item.mount_skin.color_count > 1 for item in items):
         gaps.append("--game-mount-skins / --game-bag: missing mount dye choices")
-    auction = parse_auction(options.get("auction"), bag, tables=options.get("auction_tables"))
+    auction = trade["auction"]
     credits = options.get("test_bid_credits")
     guild = bool(options.get("test_guild_auction"))
     membership_24h = bool(options.get("test_guild_auction_membership_24h"))
-    validate_bid_settings(credits, guild, membership_24h)
     record(
         "acceptance_auction",
         world_state="missing" if auction is None else "configured",
@@ -437,7 +414,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         guild_state="test_only" if guild else "disabled",
         guild_membership_24h=membership_24h,
     )
-    system_market = parse_system_market(options.get("system_market"), bag)
+    system_market = trade["system_market"]
     categories = system_market.categories if system_market is not None else {}
     stocked = sum(bool(items) for items in categories.values())
     record(
@@ -451,28 +428,9 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         gaps.append("--game-system-market: supply the system catalog")
     elif not stocked:
         gaps.append("--game-system-market: supply at least one stocked category")
-    market = None
-    if not options.get("market"):
+    if trade["market"] is None:
         gaps.append("--game-market: supply the authored market profile")
-    else:
-        market = parse_market_lab(
-            options["market"],
-            bag,
-            silver_per_ingot=economy.silver_per_ingot if economy else None,
-            stall_commission=economy.stall_commission if economy else None,
-        )
-        market.validate_entrance(registered)
-    store_balances(
-        bag=bag,
-        shop=shop,
-        common_limit_shop=common_limit_shop,
-        limit_shop=limit_shop,
-        market=market,
-        mall=mall,
-        token_shop=token_shop,
-        auction=auction,
-        exchange=exchange,
-    )
+    validate_trade_balances(bag, trade)
     return gaps
 
 

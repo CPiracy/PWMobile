@@ -40,6 +40,9 @@ def serve(
     check_acceptance_profile: Annotated[
         bool, typer.Option(help="Check authored acceptance data without opening listeners or the database.")
     ] = False,
+    check_trade_catalogs: Annotated[
+        bool, typer.Option(help="Check authored virtual trade catalogue coverage without opening the world.")
+    ] = False,
 ) -> None:
     """Start the local world. Use port 0 for automatic allocation. Pass extra world options after --."""
     try:
@@ -93,5 +96,6 @@ def serve(
         cdn_root=cdn_root,
         cdn_port=cdn_port,
         **({"check_acceptance_profile": True} if check_acceptance_profile else {}),
+        **({"check_trade_catalogs": True} if check_trade_catalogs else {}),
         **({"settings": files.model, "scenario": resolve_scenario(files)} if config else {}),
     )

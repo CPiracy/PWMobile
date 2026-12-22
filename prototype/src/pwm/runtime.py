@@ -73,6 +73,7 @@ def start_world(
     scenario=None,
     game_factory=None,
     check_acceptance_profile=False,
+    check_trade_catalogs=False,
 ) -> None:
     """Start the configured listeners together and close them in reverse order.
 
@@ -88,6 +89,7 @@ def start_world(
         scenario: Independent local exercise settings from TOML.
         game_factory: Alternate game server constructor for laboratory scenarios.
         check_acceptance_profile: Check authored acceptance data and exit without starting the world.
+        check_trade_catalogs: Independently check virtual shop data and exit without starting the world.
     """
     require_profile = settings is not None and settings.server.require_acceptance_profile
     parser, args = parse_options(
@@ -96,7 +98,7 @@ def start_world(
         api_port=api_port,
         game_port=game_port,
         allow_registration=allow_registration,
-        require_game=game_factory is not None or check_acceptance_profile or require_profile,
+        require_game=game_factory is not None or check_acceptance_profile or check_trade_catalogs or require_profile,
         scenario=scenario,
     )
     if cdn_root is not None:
@@ -111,6 +113,15 @@ def start_world(
                 world_settings["settings"] = settings
             check_profile = check_acceptance_profile or require_profile
             game_settings = game_options(args, report_recovery=check_profile) if args.game_port is not None else None
+            if check_trade_catalogs:
+                from pwm.config.trade_acceptance import trade_catalog_gaps
+
+                gaps = trade_catalog_gaps(*game_settings, economy=settings.economy if settings else None)
+                if gaps:
+                    parser.error("Trade catalogues incomplete:\n  " + "\n  ".join(gaps))
+                print("Authored virtual trade catalogue requirements present.")
+                if not check_acceptance_profile:
+                    return
             if check_profile:
                 from pwm.config.acceptance import acceptance_gaps
 

@@ -612,3 +612,11 @@ For an isolated test, append [the two contact rules](examples/optional-contact-r
 Each `client_steps` array lists every intermediate client-only ID in order. The loader requires one unbranched path from an existing server quest to the next manual NPC contact. Intermediate steps must have no server quest definition. They do not generate server progress or rewards.
 
 The example requires delivery of 312 or 316 on its respective route, then acceptance at the next NPC and explicit interaction within 0.5 units of the mounted target. The two local examples award one experience point and one silver each. Client-side reading of the letters is unverified. These rules test the contacts independently of the letter UI.
+
+## Check virtual trade catalogues
+
+Use `--check-trade-catalogs` with the same ordered TOML files, database argument and game port as a normal launch. This read-only check runs before opening the database or starting listeners. It reports `trade_catalog_coverage` and exits with code 2 if a required catalogue or supported exchange pair is missing, or if the paid catalogue or test checkout is enabled.
+
+The check covers the NPC vendor, Mall, Hero and stone exchanges, Token, limited shops, common limited shops, system market, player stalls and virtual currency conversion. The auction is reported separately. An inactive sale window or configured pause does not imply missing stock. Check the schedule fields separately before a live session. The report does not verify client buttons or the availability of advanced exchanges at the starting level.
+
+For the additional shop types use [the virtual offers](examples/acceptance-extra-shops.toml) and the [stone exchange setup](examples/acceptance-stone-exchanges.md).

@@ -26,6 +26,7 @@ class Progress(Base):
     timer_deadline: Mapped[float | None] = mapped_column(REAL)
     copy_result_until: Mapped[int | None]
     copy_deadline: Mapped[int | None]
+    arrival_scene: Mapped[int | None]
 
 
 MISSION_SCHEMA = create_table(Progress)
@@ -45,6 +46,8 @@ def initialize_missions(database):
         add_column(database, Progress.copy_deadline)
     if "copy_result_until" not in columns:
         add_column(database, Progress.copy_result_until)
+    if "arrival_scene" not in columns:
+        add_column(database, Progress.arrival_scene)
 
 
 def _key(role_id, mission_id):
@@ -104,6 +107,35 @@ def credit_defeat(database, role_id, mission_id, award, total):
         .returning(Progress.loot_count, Progress.stage)
     )
     return execute(database, statement).fetchone()
+
+
+def mission_arrival(database, role_id, mission_id):
+    """Read the recorded private arrival destination of a mission."""
+    return _read(database, Progress.arrival_scene, _key(role_id, mission_id))
+
+
+def record_arrival(database, role_id, mission_id, scene_class):
+    """Record an accepted mission's arrival inside the scene entry transaction."""
+    statement = update(Progress.__table__).where(_active(role_id, mission_id)).values(arrival_scene=scene_class)
+    change_one(database, statement, "Could not record mission arrival")
+
+
+def clear_arrivals(database, role_id, scene_class):
+    """Clear the role's receipts on exit, including when a mission profile was removed.
+
+    Args:
+        database: Current scene transaction, possibly without the optional mission table.
+        role_id: Character leaving the instance.
+        scene_class: Previous scene recorded for the character.
+    """
+    if "arrival_scene" not in table_columns(database, Progress.__tablename__):
+        return
+    statement = (
+        update(Progress.__table__)
+        .where(Progress.character_id == role_id, Progress.arrival_scene == scene_class)
+        .values(arrival_scene=None)
+    )
+    execute(database, statement)
 
 
 def mission_timers(database, role_id, now, *, mission_ids=None):

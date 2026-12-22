@@ -204,3 +204,24 @@ def test_balance_requires_dialogue_for_a_delivery_offer(report, plan):
     plan["goals"][0]["kind"] = "deliver"
     with pytest.raises(ValueError, match="Unsupported"):
         compile_balance(report, plan)
+
+
+def test_balance_requires_a_specific_destination_for_transfer(report, plan):
+    """Keep the authored destination and source script in a travel job.
+
+    Args:
+        report: Numeric references for three sample tasks.
+        plan: Local playtest choices.
+    """
+    goal = plan["goals"][2]
+    goal["kind"] = "change_scene"
+    plan["offers"]["22"] = {"arrival_scene": 19, "script_id": 45}
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)
+    del goal["counts"]
+    rule = compile_balance(report, plan)["rules"][-1]
+    assert rule["action"] == {"arrival_scene": 19}
+    assert rule["script_id"] == 45
+    del plan["offers"]["22"]["script_id"]
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)

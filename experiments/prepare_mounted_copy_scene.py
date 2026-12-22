@@ -4,10 +4,10 @@
 import argparse
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import tomlkit
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
 from pwm.config.base import Model, read_profile_document
 from pwm.config.mission_catalog import localized_rows
@@ -44,12 +44,21 @@ class Layout(Model):
     spawn_height_fallback: Annotated[int | float, Field(ge=-1e7, le=1e7)] | None = None
 
 
+class ArrivalLayout(Model):
+    """Shared private journey destination with one public exit."""
+
+    class_id: Id
+    exit_to: Id
+    move_speed: Distance
+    arrival_only: Literal[True]
+
+
 def copy_scene_profile(root, layout):
     """Resolve a configured copy layout to the existing scene profile schema.
 
     Args:
         root: Mounted localized tables and terrain directory.
-        layout: Authored copy class, source, move speed and actor placements.
+        layout: Authored copy class, source, move speed and actor placements or a shared arrival map.
 
     Returns:
         A scene profile with a validated story or catalog arrival and grounded actors.
@@ -58,19 +67,36 @@ def copy_scene_profile(root, layout):
         ValueError: The copy source, terrain or actor layout is incompatible.
         OSError: A required local terrain file cannot be read.
     """
-    layout = Layout.model_validate(layout)
+    layout = TypeAdapter(Layout | ArrivalLayout).validate_python(layout)
+    shared_arrival = isinstance(layout, ArrivalLayout)
+    expected_source = -1 if shared_arrival else layout.source_scene
     columns = ("Type", "SourceSceneClass", "CopySceneID", "ScenePolesInfo", "Entry_x", "Entry_y", "Entry_z")
     row = localized_rows(root, "SceneClass", {layout.class_id}, columns)[layout.class_id]
-    if int(row["Type"]) != 2 or int(row["CopySceneID"]) <= 0 or int(row["SourceSceneClass"]) != layout.source_scene:
+    if int(row["Type"]) != 2 or int(row["CopySceneID"]) <= 0 or int(row["SourceSceneClass"]) != expected_source:
         raise ValueError(f"Scene {layout.class_id} does not describe the selected copy source")
     directory = (root / "SubResPackage/Map").resolve(strict=True)
     poles = (directory / Path(row["ScenePolesInfo"]).name).resolve(strict=True)
     if not poles.is_relative_to(directory) or poles.suffix.casefold() != ".poles" or not poles.is_file():
         raise ValueError(f"Invalid mounted terrain for scene {layout.class_id}")
+    ground = PoleGrid(poles.read_bytes())
+    entry = [float(row[f"Entry_{axis}"]) for axis in "xyz"]
+    if shared_arrival:
+        profile = dict(
+            class_id=layout.class_id,
+            exit_to=layout.exit_to,
+            spawn=entry,
+            ground_poles=str(poles),
+            require_ground_contact=True,
+            move_speed=layout.move_speed,
+            arrival_only=True,
+        )
+        scene = parse_scene(profile, grids={poles: ground})
+        if not scene.accepts_entry_position(entry, scene.ground_profile):
+            raise ValueError(f"Unreachable mounted arrival for scene {layout.class_id}")
+        return profile
     if layout.story_entry is not None and layout.spawn_height_fallback is not None:
         raise ValueError("A story entry cannot use the generic entry height fallback")
-    arrival = layout.story_entry or [float(row[f"Entry_{axis}"]) for axis in "xyz"]
-    ground = PoleGrid(poles.read_bytes())
+    arrival = layout.story_entry or entry
     try:
         ground.resolve_entry(arrival)
     except ValueError:

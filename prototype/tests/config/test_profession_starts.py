@@ -2771,3 +2771,89 @@ def test_departure_conversation_uses_only_the_giver(world, tmp_path, problem):
     assert quest.npc == quest.turn_in_npc
     assert quest.scene_class == 17 and quest.requires_interaction
     assert quest.action.position == quest.npc.area.position and quest.action.radius == 0.5
+
+
+@pytest.mark.parametrize(
+    ("parent", "mission_id", "limit_id", "logic_id"),
+    [(831, 7107, 901017, 902017), (854, 7108, 901018, 902018)],
+)
+@pytest.mark.parametrize("problem", [None, "destination", "script", "manual_commit", "public_map"])
+def test_mounted_arrival_preserves_distinct_source_and_private_destination(
+    world, tmp_path, parent, mission_id, limit_id, logic_id, problem
+):
+    """Bind the same authored travel type to different mounted sources.
+
+    Args:
+        world: Launch options for synthetic cities.
+        tmp_path: Isolated catalog and rule documents.
+        parent: Configured predecessor mission.
+        mission_id: Arbitrary continuation identifier.
+        limit_id: Matching authored limit.
+        logic_id: Matching authored logic reference.
+        problem: Optional deliberately incompatible route.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71, 72]
+    add_synthetic_continuation(
+        tmp_path, parent, mission_id, limit_id, logic_id, 7, 2.5, target_scene_id=910, target_npc_id=-1
+    )
+    for base in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in base.read_text().splitlines()]
+        row = next(row for row in data if row[0] == str(mission_id))
+        for field, value in (
+            ("AutoComit", 0 if problem == "manual_commit" else 1),
+            ("ScriptID", 701),
+            ("IsCanAbandon", 0),
+        ):
+            row[header.index(field)] = str(value)
+        base.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+        placements = base.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in placements.read_text().splitlines()]
+        row = next(row for row in data if row[0] == str(mission_id))
+        for field, value in (
+            ("ComitNpcSceneID", 911 if problem == "destination" else 910),
+            ("ComitNpcDataID", -1),
+            *((f"ComitPos{axis}", -1) for axis in "XYZ"),
+        ):
+            row[header.index(field)] = str(value)
+        placements.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+        base.with_name("SceneClass_JD.txt").write_text(
+            "Id\tType\tSourceSceneClass\tCopySceneID\tIsOriginalWorldLoad\tBlockID\tEntry_x\tEntry_y\tEntry_z\n"
+            "910\t2\t-1\t911\t1\t0\t0.25\t2.5\t0.25\n"
+        )
+    world.game_extra_scene.append(
+        {
+            "class_id": 910,
+            "spawn": [0.25, 2.5, 0.25],
+            "ground_poles": str(tmp_path / "map.poles"),
+            "require_ground_contact": True,
+            "exit_to": 17,
+            "arrival_only": problem != "public_map",
+        }
+    )
+    world.game_mission_rules = tmp_path / "arrival-rules.json"
+    world.game_mission_rules.write_text(
+        json.dumps(
+            [
+                {
+                    "mission_id": mission_id,
+                    "limit_id": limit_id,
+                    "logic_id": logic_id,
+                    "script_id": 702 if problem == "script" else 701,
+                    "action": {"arrival_scene": 910},
+                }
+            ]
+        )
+    )
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    mission = parse_missions(options["quest"])[mission_id]
+    assert mission.prerequisites == (parent,)
+    assert mission.scene_class == (17 if parent == 831 else 18)
+    assert mission.arrival_scene == 910 and mission.turn_in_npc is None
+    assert not mission.complete_on_accept and not mission.turn_in_on_interaction

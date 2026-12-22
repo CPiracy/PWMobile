@@ -168,6 +168,12 @@ class Reach(Area):
     allow_npc_talk: bool | None = None
 
 
+class Arrival(Model):
+    """Travel to a registered private arrival scene before automatic turn-in."""
+
+    arrival_scene: Id
+
+
 class Wait(Model):
     """Objective completed after a countdown."""
 
@@ -220,7 +226,7 @@ class Quest(Model):
     scene_class: Id
     mission_id: MissionId
     npc: Contact | NullMarker
-    action: Copy | Loot | Reach | Wait | Speak | Immediate
+    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     turn_in_npc: Destination | None = None

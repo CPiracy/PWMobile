@@ -31,6 +31,7 @@ from pwm.game.global_missions import (
     has_prerequisite_route,
     parse_missions,
     register_copy_route,
+    validate_arrival_scene,
     validate_mission_rewards,
 )
 
@@ -301,6 +302,12 @@ def acceptance_gaps(
         destinations = {contact.scene_class for contact in (mission.npc, mission.turn_in_npc) if contact is not None}
         if mission.copy_scene is not None:
             destinations.add(mission.copy_scene.scene_class)
+        if mission.arrival_scene is not None:
+            destinations.add(mission.arrival_scene)
+            try:
+                validate_arrival_scene(mission, registered)
+            except ValueError as error:
+                gaps.append(f"Mission {mission.mission_id}: {error}")
         if mission.enter_scene_on_turn_in is not None:
             destinations.add(mission.enter_scene_on_turn_in)
             destination = registered.get(mission.enter_scene_on_turn_in)

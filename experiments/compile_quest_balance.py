@@ -43,6 +43,7 @@ class Offer(Model):
     open_at_npc: bool = False
     open_at_delivery: bool = False
     dialogue: bool = False
+    arrival_scene: Id | None = None
     event_id: Id | None = None
     script_id: Id | None = None
     time_limit_seconds: Id | None = None
@@ -73,6 +74,15 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.arrival_scene:
+        if (
+            goal.kind == "change_scene"
+            and not parameters
+            and offer.script_id
+            and not (offer.dialogue or offer.open_at_delivery or offer.reach_point or offer.time_limit_seconds)
+        ):
+            return {"arrival_scene": offer.arrival_scene}
+        raise ValueError(f"Unsupported transfer objective: {goal.kind}")
     if offer and (offer.open_at_delivery or offer.dialogue):
         if goal.kind == "speak" and not parameters and not offer.reach_point and not offer.time_limit_seconds:
             return {"speak": True}
@@ -153,7 +163,9 @@ def compile_balance(report, document):
         templates[identifier] = {
             "rule": {
                 "action": offer_action(goal, offer),
-                **offer.model_dump(exclude_defaults=True, exclude={"time_limit_seconds", "reach_point", "dialogue"}),
+                **offer.model_dump(
+                    exclude_defaults=True, exclude={"time_limit_seconds", "reach_point", "dialogue", "arrival_scene"}
+                ),
             },
             "reward": plan.payouts[goal.pay].model_dump(),
         }

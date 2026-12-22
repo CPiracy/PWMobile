@@ -284,6 +284,7 @@ class MissionProfile:
     excluded_missions: tuple[int, ...] = ()
     allow_npc_talk: bool = False
     speak: bool = False
+    arrival_scene: int | None = None
 
     @property
     def prerequisites(self):
@@ -296,7 +297,8 @@ class MissionProfile:
         return self.npc.scene_class if self.npc is not None else self.scene_class
 
     def entry(self, state, loot_count=0, *, scene_class=None):
-        if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
+        destination = self.copy_scene.scene_class if self.copy_scene is not None else self.arrival_scene
+        if destination is not None and state == ACCEPTED and destination != scene_class:
             state = WAIT_ENTER_COPY_SCENE
         entry = Mission(mission_id=self.mission_id, target_count=1)
         entry.targets.add(state=state, parameters=[loot_count, 0, 0, 0, 0])
@@ -353,7 +355,12 @@ class MissionProfile:
     @property
     def abandonable(self):
         """Report whether an unclaimed mission can be abandoned."""
-        return self.can_abandon and self.mission_id >= MIN_ABANDONABLE_MISSION_ID and self.copy_scene is None
+        return (
+            self.can_abandon
+            and self.mission_id >= MIN_ABANDONABLE_MISSION_ID
+            and self.copy_scene is None
+            and self.arrival_scene is None
+        )
 
     def abandon(self, database, account_id, role_id):
         """Remove an unclaimed quest owned by the account.
@@ -587,6 +594,39 @@ def parse_missions(profile):
     return missions
 
 
+def validate_arrival_scene(quest, scenes):
+    """Validate a private arrival route and its public exit.
+
+    Args:
+        quest: Parsed arrival mission.
+        scenes: All registered scene profiles.
+
+    Raises:
+        ValueError: The route is incompatible with its approved destination or exit.
+    """
+    if quest.arrival_scene is None:
+        return
+    source = scenes.get(quest.scene_class)
+    destination = scenes.get(quest.arrival_scene)
+    exit_scene = None if destination is None else scenes.get(destination.exit_to)
+    if (
+        source is None
+        or destination is None
+        or exit_scene is None
+        or not source.require_ground_contact
+        or not source.reaches_objective(quest.npc.area.position, quest.npc.area)
+        or not destination.arrival_only
+        or exit_scene.arrival_only
+        or not exit_scene.supports_public_recovery
+        or not exit_scene.require_ground_contact
+        or not exit_scene.accepts_entry_position(
+            destination.exit_position or exit_scene.spawn, exit_scene.ground_profile
+        )
+        or not destination.accepts_entry_position(destination.spawn, destination.ground_profile)
+    ):
+        raise ValueError("Mission arrival requires a checked private destination and public exit")
+
+
 def register_copy_route(quest, scenes, scripted_quests, leave_positions):
     """Validate a mission copy and register its scene-specific return and events.
 
@@ -620,8 +660,8 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
             raise ValueError("Mission copy entry_area requires checked ground in its source scene")
     if destination.requires_solo_admission and copy.events:
         raise ValueError("A solo challenge cannot start a scripted mission copy")
-    if destination.extra_lines:
-        raise ValueError("A mission copy cannot have public lines")
+    if destination.extra_lines or destination.arrival_only:
+        raise ValueError("A mission copy cannot have public lines or use a private arrival scene")
     if destination.practice_recovery:
         raise ValueError("Practice recovery cannot be used in a mission copy")
     if destination.practice_flight is not None:
@@ -878,8 +918,13 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError(
             "An automatic starting mission requires unique professions and no acceptance NPC or prerequisite"
         )
+    arrival_objective = isinstance(action, dict) and action.keys() == {"arrival_scene"}
     turn_in_npc = (
-        parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
+        None
+        if arrival_objective
+        else (
+            parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
+        )
     )
     turn_in_on_interaction = profile.get("turn_in_on_interaction", False)
     if type(turn_in_on_interaction) is not bool:
@@ -892,7 +937,7 @@ def parse_mission(profile, previous_mission_id):
         or arrival_scene == scene_class
     ):
         raise ValueError("enter_scene_on_turn_in requires an interaction and a different scene")
-    if turn_in_npc is None and not turn_in_on_interaction:
+    if turn_in_npc is None and not (turn_in_on_interaction or arrival_objective):
         raise ValueError("A mission requires a turn-in NPC")
     if not isinstance(action, dict):
         raise ValueError("Expected a mission action object")
@@ -903,7 +948,22 @@ def parse_mission(profile, previous_mission_id):
     complete_on_accept = False
     countdown_seconds = None
     speak = False
-    if action.keys() == {"loot"}:
+    destination_on_arrival = None
+    if arrival_objective:
+        destination_on_arrival = action["arrival_scene"]
+        if (
+            not positive_item_integer(destination_on_arrival)
+            or destination_on_arrival == scene_class
+            or npc is None
+            or npc.scene_class != scene_class
+            or not prerequisites
+            or can_abandon
+            or "turn_in_npc" in profile
+            or turn_in_on_interaction
+            or "client_accept" in profile
+        ):
+            raise ValueError("Mission arrival requires a prerequisite, source contact and distinct destination")
+    elif action.keys() == {"loot"}:
         values = action["loot"]
         if (
             not isinstance(values, dict)
@@ -1089,6 +1149,7 @@ def parse_mission(profile, previous_mission_id):
         requires_interaction=requires_interaction,
         allow_npc_talk=allow_npc_talk or speak,
         speak=speak,
+        arrival_scene=destination_on_arrival,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

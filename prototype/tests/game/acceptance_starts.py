@@ -350,6 +350,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             case.take(client, 12354)
             packet = wait_for(client, 10954)
             assert packet[1] == expected and math.dist(coordinates(packet), saved) < 0.001, account
+            if game.scenes[expected].arrival_only:
+                assert packet[2] == role, state
             if copy is not None and copy.announce_first_event_on_assignment:
                 player = wait_for(client, 12507)
                 assert player[3] == expected and player[4] == role, state
@@ -543,7 +545,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert accepted[2] == 1, (state, mission.mission_id)
                 immediate_copy = mission.copy_scene and mission.copy_scene.enter_on_accept
                 case.assert_mission_entry(
-                    accepted[1], mission.mission_id, 3 if mission.copy_scene and not immediate_copy else 1
+                    accepted[1],
+                    mission.mission_id,
+                    3 if mission.arrival_scene or mission.copy_scene and not immediate_copy else 1,
                 )
                 if mission.complete_on_accept:
                     for stage in (1, 2):
@@ -803,7 +807,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             before, balance = game.role(account, role), holdings(role, mission)
             client.send(11257, integer(1, mission.mission_id))
             assert wait_for(client, 10482) == {2: 0}, state
-            if mission.copy_scene:
+            if mission.copy_scene or mission.arrival_scene:
                 client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
                 client.send(1)
                 wait_for(client, 2)
@@ -822,7 +826,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         opening = mission.copy_scene if mission.copy_scene and state[2] == mission.copy_scene.scene_class else None
         with select_role(state, copy=opening) as client:
             ready = mission.complete_on_accept or mission.countdown_seconds
-            waiting = mission.copy_scene and state[2] != mission.copy_scene.scene_class
+            waiting = mission.arrival_scene or mission.copy_scene and state[2] != mission.copy_scene.scene_class
             check_saved_mission(client, mission.mission_id, 2 if ready else 3 if waiting else 1)
             before = game.role(account, role)
             balance = holdings(role, mission)
@@ -831,6 +835,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             if not ready:
                 client.send(12895, integer(1, mission.mission_id))
                 assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+            if mission.arrival_scene:
+                return complete_arrival(client, state, mission, before, balance), None
             if mission.copy_scene and mission.copy_scene.events:
                 saved, deadline = complete_story_copy(client, state, mission, scene)
             elif mission.copy_scene:
@@ -890,6 +896,33 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 result = account, role, scene.class_id, saved, mission.mission_id, key
             return result, None
 
+    def complete_arrival(client, state, mission, before, balance):
+        """Require authoritative assignment, acknowledgment and one automatic reward."""
+        account, role, _, _, _, key = state
+        destination = game.scenes[mission.arrival_scene]
+        client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
+        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 1}, state
+        packet = wait_for(client, 10954)
+        assert (packet[1], packet[2], packet[5]) == (destination.class_id, role, role), state
+        point = coordinates(packet)
+        assert math.dist(point, destination.spawn) < 0.001
+        player = wait_for(client, 12507)
+        assert (player[2], player[3], player[4]) == (role, destination.class_id, role), state
+        current = game.role(account, role)
+        assert (current["scene_class"], current["scene_instance"]) == (destination.class_id, role), state
+        assert current["experience"] == before["experience"]
+        assert holdings(role, mission) == balance
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED
+            assert mission_store.mission_arrival(database, role, mission.mission_id) == destination.class_id
+        client.send(10276, integer(1, 1))
+        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
+        check_reward(state, mission, before, balance)
+        client.send(12895, integer(1, mission.mission_id))
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+        return account, role, destination.class_id, point, mission.mission_id, key
+
     def finish_continuation(client, state, mission, saved, before, balance):
         """Commit the completed objective once and compare all configured reward fields."""
         account, role, _, _, _, key = state
@@ -939,6 +972,21 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert mission.title_id in balance[2], state
             with web.transaction() as database:
                 assert mission_store.mission_stage(database, role, mission_id) == mission_store.TURNED_IN
+            if mission.arrival_scene and state[2] == mission.arrival_scene:
+                arrival = game.scenes[mission.arrival_scene]
+                exit_scene = game.scenes[arrival.exit_to]
+                client.send(LEAVE_COPY_SCENE)
+                point = copy_assignment(client, state, exit_scene, arrival.exit_position or exit_scene.spawn)
+                assert not game.transfer_role(account, role, arrival.class_id), state
+                client.send(MISSION_SPECIAL_OPERATE, integer(1, mission_id))
+                client.send(1)
+                wait_for(client, 2)
+                with web.transaction() as database:
+                    assert mission_store.mission_arrival(database, role, mission_id) is None
+                assert game.role(account, role)["scene_class"] == exit_scene.class_id
+                assert holdings(role, mission) == balance
+                return account, role, exit_scene.class_id, point, mission_id, state[5]
+            return state
 
     with serve() as (web, game), ThreadPoolExecutor(12) as pool:
         states = [state for state in pool.map(create_and_walk, models) if state is not None]
@@ -1081,7 +1129,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             stage, denied = candidates(moved)
         assert covered == selected
         with serve() as (web, game), ThreadPoolExecutor(12) as pool:
-            list(pool.map(check_continuation_restart, completed.values()))
+            restored = list(pool.map(check_continuation_restart, completed.values()))
+        completed.update({state[0]: state for state in restored})
         for mission_id in sorted(key for key, rule in selected_rules.items() if rule.prerequisite_alternatives):
             mission = missions[mission_id]
             with serve() as (web, game), ThreadPoolExecutor(12) as pool:

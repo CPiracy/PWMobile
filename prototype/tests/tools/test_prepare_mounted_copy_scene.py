@@ -213,3 +213,28 @@ def test_copy_cli_exports_an_appendable_toml_scene(copy_tables):
     (scene,) = tomllib.loads(output.read_text())["scenario"]["profiles"]["extra_scene"]
     assert (scene["class_id"], scene["exit_to"], scene["allow_pole_swim"]) == (19, 17, True)
     assert scene["move_speed"] == 4.0
+
+
+@pytest.mark.parametrize("valid", [False, True])
+def test_prepare_shared_arrival_profile(copy_tables, valid):
+    """Use the mounted entry only for an explicitly shared private arrival template.
+
+    Args:
+        copy_tables: Synthetic copy with a registered entry surface.
+        valid: Whether the catalog declares the shared source sentinel.
+    """
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    for path in copy_tables.rglob("SceneClass_JD.txt"):
+        if valid:
+            path.write_text(path.read_text().replace("19\t2\t17", "19\t2\t-1"))
+    layout = {"class_id": 19, "exit_to": 17, "move_speed": 3.6, "arrival_only": True}
+    if not valid:
+        with pytest.raises(ValueError):
+            copy_scene_profile(copy_tables, layout)
+        return
+    profile = copy_scene_profile(copy_tables, layout)
+    scene = parse_scene(profile)
+    assert scene.arrival_only and scene.exit_to == 17
+    assert tuple(scene.spawn) == (0.25, 2.4, 0.25)
+    assert scene.accepts_entry_position(scene.spawn, scene.ground_profile)

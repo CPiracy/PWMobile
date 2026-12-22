@@ -1,0 +1,6 @@
+# Resolve the entry and terrain from the mounted private scene template.
+# All three departures use a separate visit per role and the same public exit.
+class_id = 146
+exit_to = 6
+move_speed = 3.6
+arrival_only = true

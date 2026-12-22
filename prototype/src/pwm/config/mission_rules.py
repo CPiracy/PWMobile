@@ -15,7 +15,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
-from pwm.config.quests import ClientAccept, Copy, DistinctIds, Immediate, MissionId, Speak, Wait
+from pwm.config.quests import Arrival, ClientAccept, Copy, DistinctIds, Immediate, MissionId, Speak, Wait
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
 from pwm.events import record
@@ -96,7 +96,7 @@ class Rule(Model):
     logic_id: Id
     mission_id: MissionId | None = None
     bonus_id: Id | None = None
-    action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction | Speak
+    action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction | Speak | Arrival
     client_accept: ClientAccept | None = None
     open_at_npc: bool = False
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
@@ -134,6 +134,7 @@ SERVER_ACTION_TYPES = {
     LootAction: ((2, 6),),
     ReachAction: ((2, 3), (2, 5), (2, 7), (2, 12), (4, 5)),
     Copy: ((2, 7),),
+    Arrival: ((2, 7),),
     Immediate: ((2, 3), (4, 3)),
     Wait: ((2, 12), (4, 12)),
     Speak: ((2, 3), (3, 3), (4, 3)),
@@ -334,6 +335,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         automatic = rule.automatic_from is not None
         giverless = invitation_mode or automatic
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
+        travel = isinstance(rule.action, Arrival)
         if client_objective:
             supported_types = ((2, 14),)
         direct_contact = int(placement["TarNpcDataID0"]) <= 0 or (
@@ -383,7 +385,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic)
-            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction)
+            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction or travel)
+            or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
             or row["IsCanAbandon"] not in ("0", "1")
@@ -392,7 +395,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         if rule.client_steps and any(resolved[parent].get("auto_accept_next") == key for parent in parents):
             raise ValueError(f"Automatic acceptance conflicts with client steps for mission {key}")
         city = int(placement["ComitNpcSceneID"] if giverless or rule.open_at_delivery else placement["AceptNpcSceneID"])
-        if any(resolved[parent]["scene_class"] != city for parent in parents):
+        if any(
+            resolved[parent].get("action", {}).get("arrival_scene", resolved[parent]["scene_class"]) != city
+            for parent in parents
+        ):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
             raise ValueError(f"Unsupported flying objective for mission {key}")
@@ -423,6 +429,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             ):
                 raise ValueError(f"Unverified departure conversation for mission {key}")
             delivery = giver
+        elif travel:
+            validate_mounted_arrival(root, key, placement, scenes, city, rule.action.arrival_scene)
+            delivery = None
         elif rule.client_action:
             if any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID")):
                 raise ValueError(f"Client area action has an incompatible delivery for mission {key}")
@@ -517,6 +526,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 )
             ):
                 raise ValueError(f"Invalid dialogue contact for mission {key}")
+            mission["action"] = rule.action.model_dump()
+        elif travel:
+            del mission["turn_in_npc"]
             mission["action"] = rule.action.model_dump()
         elif isinstance(rule.action, (Immediate, Wait)):
             if (isinstance(rule.action, Immediate) and not rule.action.complete_on_accept) or "data_id" not in delivery:
@@ -862,6 +874,60 @@ def bind_underwater_copy(key, rule, placement, scenes, professions):
         }
     )
     return rule.model_copy(update={"action": action, "return_point": "giver"})
+
+
+def validate_mounted_arrival(root, key, placement, scenes, city, destination_id):
+    """Check a shared travel destination against its mounted source and scene entry.
+
+    The source NPC can also appear in the delivery columns for an automatic
+    turn-in. Its original location must agree with the acceptance contact.
+    The destination's scene entry is authoritative for a map arrival objective.
+
+    Args:
+        root: Mounted resource directory.
+        key: Quest ID used in diagnostics.
+        placement: Numeric source and target scene references.
+        scenes: All registered scene profiles.
+        city: Source scene containing the acceptance NPC.
+        destination_id: Selected arrival scene from the author rule.
+
+    Raises:
+        ValueError: The destination, automatic turn-in contact or entry is inconsistent.
+    """
+    delivery_actor = int(placement["ComitNpcDataID"])
+    delivery_position = tuple(float(placement[f"ComitPos{axis}"]) for axis in "XYZ")
+    source_position = tuple(float(placement[f"AceptPos{axis}"]) for axis in "XYZ")
+    if (
+        city == destination_id
+        or int(placement["TarNpcSceneID0"]) != destination_id
+        or int(placement["ComitNpcSceneID"]) != destination_id
+        or int(placement["TarNpcDataID0"]) > 0
+        or (
+            delivery_actor > 0
+            and (delivery_actor != int(placement["AceptNpcDataID"]) or delivery_position != source_position)
+        )
+        or (delivery_actor <= 0 and delivery_position != (-1, -1, -1))
+    ):
+        raise ValueError(f"Incompatible mounted arrival references for mission {key}")
+    destination = scenes.get(destination_id)
+    row = localized_rows(
+        root,
+        "SceneClass",
+        {destination_id},
+        ("Type", "CopySceneID", "SourceSceneClass", "Entry_x", "Entry_y", "Entry_z"),
+    )[destination_id]
+    entry = tuple(float(row[f"Entry_{axis}"]) for axis in "xyz")
+    if (
+        int(row["Type"]) != 2
+        or int(row["CopySceneID"]) <= 0
+        or int(row["SourceSceneClass"]) != -1
+        or destination is None
+        or not destination.arrival_only
+        or not destination.require_ground_contact
+        or tuple(destination.spawn) != entry
+        or not destination.accepts_entry_position(entry, destination.ground_profile)
+    ):
+        raise ValueError(f"Missing checked shared arrival entry for mission {key}")
 
 
 def validate_copy_route(root, key, placement, scenes, city, copy, rule):

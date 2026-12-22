@@ -92,6 +92,7 @@ class SceneProfile(Model):
     ground_poles: Name | NullMarker | None = None
     derive_spawn_height: bool | None = None
     require_ground_contact: bool | None = None
+    arrival_only: bool | None = None
     exit_to: int | NullMarker | None = None
     npcs: list[scenes.Npc] | None = None
     environment_id: int | NullMarker | None = None

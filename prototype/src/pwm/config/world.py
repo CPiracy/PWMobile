@@ -1,11 +1,11 @@
 """Read the local world and game profiles before starting any listeners."""
 
 import argparse
-import json
 import ssl
 from pathlib import Path
 
 from pwm.api.local_world import read_account_file
+from pwm.config.base import read_json_profile
 from pwm.config.progress import ChatEnergy
 from pwm.protocol.global_wire import load_send_mask
 from pwm.protocol.registry import load_registry
@@ -334,10 +334,7 @@ def read_profile(source, *, encoding):
     """
     if not isinstance(source, Path):
         return source
-    try:
-        return json.loads(source.read_text(encoding=encoding))
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise ValueError(f"{source}: {error}") from error
+    return read_json_profile(source, encoding=encoding)
 
 
 def world_options(args):

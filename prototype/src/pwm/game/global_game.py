@@ -21,6 +21,7 @@ from weakref import WeakValueDictionary
 from google.protobuf.message import Message
 from google.protobuf.wrappers_pb2 import UInt64Value
 
+from pwm.config.base import read_json_profile
 from pwm.config.craft import complete_craft
 from pwm.config.progress import ChatEnergy
 from pwm.db import chat_energy as energy_store
@@ -2362,7 +2363,7 @@ def load_scene(path, *, grids=None):
     Returns:
         Validated scene.
     """
-    return parse_scene(json.loads(path.read_text(encoding="utf-8")), directory=path.parent, grids=grids)
+    return parse_scene(read_json_profile(path), directory=path.parent, grids=grids)
 
 
 def parse_scene(profile, *, directory=Path("."), grids=None):
@@ -2408,7 +2409,7 @@ def parse_scene(profile, *, directory=Path("."), grids=None):
             or ground is None
         ):
             raise ValueError("Ground mesh requires local paths and ground contact")
-        parts = [json.loads((directory / path).read_text(encoding="utf-8")) for path in paths]
+        parts = [read_json_profile(directory / path) for path in paths]
         profile["ground_mesh"] = GroundMesh(parts[0], profile.get("class_id"), additional=parts[1:])
     derive_spawn = profile.pop("derive_spawn_height", False)
     if type(derive_spawn) is not bool and derive_spawn != "surface":

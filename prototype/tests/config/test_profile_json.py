@@ -1,0 +1,39 @@
+"""Exercise file validation before the startup profile can discard a duplicate."""
+
+import pytest
+
+from pwm.config.starter_missions import mission_documents
+from pwm.config.world import read_profile, scenario_scene
+
+
+@pytest.mark.parametrize(
+    ("kind", "document"),
+    [
+        ("catalogue", '{"offers":[{"item":7,"price":100,"price":1}]}'),
+        ("catalogue", r'{"items":{"7":5,"\u0037":2}}'),
+        ("mission", '{"1":{"silver":10,"silver":500}}'),
+        ("scene", '{"class_id":2,"spawn":[1,2,3],"spawn":[4,5,6]}'),
+    ],
+)
+def test_duplicate_is_rejected_with_its_file_before_world_start(tmp_path, kind, document):
+    """Report the offending source and leave it intact."""
+    source = tmp_path / "ambiguous.json"
+    source.write_text(document, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"ambiguous\.json.*Duplicate") as error:
+        if kind == "scene":
+            scenario_scene(source)
+        elif kind == "mission":
+            list(mission_documents(source))
+        else:
+            read_profile(source, encoding="utf-8")
+    assert document not in str(error.value)
+    assert source.read_text(encoding="utf-8") == document
+
+
+def test_separate_items_may_reuse_fields_and_utf8_bom(tmp_path):
+    """Keep BOM-aware input and accept equal keys in separate objects."""
+    source = tmp_path / "shop.json"
+    source.write_text('[{"price":10},{"price":15}]', encoding="utf-8-sig")
+    data = read_profile(source, encoding="utf-8-sig")
+    assert data == [{"price": 10}, {"price": 15}]
+    assert read_profile(data, encoding="utf-8") is data

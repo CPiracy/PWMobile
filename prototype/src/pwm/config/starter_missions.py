@@ -1,9 +1,9 @@
 """Read the starter objective and its guide from localized world resources."""
 
-import json
 from dataclasses import replace
 from graphlib import TopologicalSorter
 
+from pwm.config.base import read_json_profile
 from pwm.config.mission_catalog import (
     localized_rows,
     read_mission_contacts,
@@ -30,27 +30,7 @@ def mission_documents(paths):
     if not paths:
         raise ValueError("Expected a mission document")
     for path in paths if isinstance(paths, list) else [paths]:
-        yield path, json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_fields)
-
-
-def _unique_fields(pairs):
-    """Reject duplicate fields before converting the object to a dictionary.
-
-    Args:
-        pairs: Key and value pairs in source order.
-
-    Returns:
-        The decoded object.
-
-    Raises:
-        ValueError: The same key occurs twice in one object.
-    """
-    fields = {}
-    for key, value in pairs:
-        if key in fields:
-            raise ValueError(f"Duplicate mission field {key!r}")
-        fields[key] = value
-    return fields
+        yield path, read_json_profile(path, encoding="utf-8-sig")
 
 
 def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, continuation_rules=None):

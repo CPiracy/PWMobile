@@ -342,6 +342,24 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         assert len(matches) == 1, mission_id
         case.assert_mission_entry(matches[0], mission_id, status)
 
+    def check_experience(before, after, mission):
+        """Account for the XP retained and spent on automatic levels after one turn-in.
+
+        Args:
+            before: Starting attributes or the role before the objective.
+            after: Persisted role after delivery.
+            mission: Mission providing the expected award.
+        """
+        level = before.get("level", 1)
+        experience = before.get("experience", 0) + mission.experience
+        auto = game.automatic_progression
+        if auto is not None:
+            rules = auto.rules.get(after["profession"], {})
+            while level < game.level_limits.max_auto_level and level in rules and experience >= rules[level][0]:
+                experience -= rules[level][0]
+                level += 1
+        assert (after["level"], after["experience"]) == (level, experience), (mission.mission_id, after["id"])
+
     def reconnect(state, *, at_guide=False):
         """Require the saved position and reject duplicate quest rewards after restart."""
         account, role, _, _, mission_id, key = state
@@ -352,8 +370,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             else:
                 client.send(12895, integer(1, mission_id))
                 assert wait_for(client, 12550) == {1: mission_id, 2: 0}
-            if missions[mission_id].experience and not options.get("progression"):
-                assert game.role(account, role)["experience"] == missions[mission_id].experience, key
+            check_experience(options["starting_stats"][key], game.role(account, role), missions[mission_id])
 
     def accept_delivery(pair):
         """Accept a continuation through the guide dialogue before shutting down."""
@@ -380,8 +397,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         account, role, *_ = state
         silver, items, titles = balance
         persisted = game.role(account, role)
-        if not options.get("progression"):
-            assert persisted["experience"] == before["experience"] + mission.experience, state
+        check_experience(before, persisted, mission)
         assert (persisted["skill_soul"] or 0) == (before["skill_soul"] or 0) + mission.skill_soul, state
         for item, amount in mission.items:
             items[item] += amount

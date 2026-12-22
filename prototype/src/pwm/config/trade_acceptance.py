@@ -12,6 +12,25 @@ from pwm.game.global_limit_shop import ORDINARY_SHOP_TYPE, TIMED_SHOP_TYPES
 from pwm.game.global_mall import shop_date
 
 
+def system_market_coverage(market):
+    """Report the configured groups and page counts from the runtime catalogue.
+
+    Args:
+        market: System market or None for a profile without this catalogue.
+
+    Returns:
+        Counts by category with zero pages for an empty selection.
+    """
+    categories = market.categories if market is not None else {}
+    return {
+        "category_count": len(categories),
+        "stocked_categories": sum(map(bool, categories.values())),
+        "page_size": market.page_size if market is not None else None,
+        "items_by_category": {name: len(items) for name, items in categories.items()},
+        "pages_by_category": {name: market.page(name, 1).page_count for name in categories},
+    }
+
+
 def trade_catalog_gaps(scene, options, *, economy=None, now=None):
     """Report absent catalogues and independently missing virtual storefronts.
 
@@ -50,7 +69,7 @@ def trade_catalog_gaps(scene, options, *, economy=None, now=None):
     credits = options.get("test_bid_credits")
     guild = bool(options.get("test_guild_auction"))
 
-    categories = system.categories if system is not None else {}
+    coverage = system_market_coverage(system)
     rates = conversions.rates if conversions is not None else {}
     profiles = {
         "shop": (shop, sum(map(len, shop.catalogs.values())) if shop is not None else 0),
@@ -59,7 +78,7 @@ def trade_catalog_gaps(scene, options, *, economy=None, now=None):
         "token_shop": (token, int(token is not None)),
         "limit_shop": (daily_config, len(daily_config["offers"]) if daily_config is not None else 0),
         "common_limit_shop": (common, len(common.offers) if common is not None else 0),
-        "system_market": (system, sum(map(len, categories.values()))),
+        "system_market": (system, sum(coverage["items_by_category"].values())),
         "market": (market, len(market.catalog.items) if market is not None else 0),
         "currency_exchange": (conversions, len(rates)),
         "auction": (auction, len(auction.items) if auction is not None else 0),
@@ -91,10 +110,8 @@ def trade_catalog_gaps(scene, options, *, economy=None, now=None):
             catalogs["limit_shop"]["state"] = "disabled"
         catalogs["limit_shop"]["active_offer_count"] = len(daily.active_offer_indices(now)) if daily is not None else 0
 
-    catalogs["system_market"].update(
-        category_count=len(categories), stocked_categories=sum(map(bool, categories.values()))
-    )
-    if system is not None and not any(categories.values()):
+    catalogs["system_market"].update(coverage)
+    if system is not None and not coverage["stocked_categories"]:
         catalogs["system_market"]["state"] = "empty"
         gaps.append("system_market: no stocked categories")
 

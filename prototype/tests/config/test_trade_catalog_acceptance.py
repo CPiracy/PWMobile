@@ -84,6 +84,30 @@ def test_trade_coverage_identifies_missing_subcatalogues_and_refuses_paid_checko
     assert report["checkout"] == {"catalog": True, "test_orders": True}
 
 
+@pytest.mark.parametrize("size", [1, 2, 3])
+def test_market_pages_match_both_preflight_reports(capsys, size):
+    """Distinguish empty categories and partial last pages before launching the client.
+
+    Args:
+        capsys: Capture the independent and full profile checks.
+        size: Configured items per page.
+    """
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.config.trade_acceptance import trade_catalog_gaps
+
+    profiles = complete_catalogues()
+    profiles["system_market"] = {"page_size": size, "categories": {"a": [9, 2000, 2033], "empty": []}}
+    assert not trade_catalog_gaps(SCENE, profiles)
+    acceptance_gaps(SCENE, profiles)
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    trade = next(row["catalogs"]["system_market"] for row in events if row["event"] == "trade_catalog_coverage")
+    full = next(row for row in events if row["event"] == "acceptance_system_market")
+    for report in (trade, full):
+        assert report["page_size"] == size
+        assert report["pages_by_category"] == {"a": {1: 3, 2: 2, 3: 1}[size], "empty": 0}
+        assert report["items_by_category"] == {"a": 3, "empty": 0}
+
+
 def test_complete_catalogues_need_no_current_sale(capsys):
     """Treat an expired but valid schedule as present catalogue data."""
     from pwm.config.trade_acceptance import trade_catalog_gaps

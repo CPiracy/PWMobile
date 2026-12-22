@@ -619,6 +619,12 @@ Use `--check-trade-catalogs` with the same ordered TOML files, database argument
 
 The check covers the NPC vendor, Mall, Hero and stone exchanges, Token, limited shops, common limited shops, system market, player stalls and virtual currency conversion. Both `--check-acceptance-profile` and startup with `server.require_acceptance_profile = true` require these catalogues and shop types. Use the independent check to validate trading while other parts of the world are incomplete. The auction is reported separately. An inactive sale window or configured pause does not imply missing stock. Check the schedule fields separately before a live session. The report does not verify client buttons or the availability of advanced exchanges at the starting level.
 
+Compare `page_size`, `items_by_category` and `pages_by_category` under
+`trade_catalog_coverage.catalogs.system_market` or in the full
+`acceptance_system_market` event. Both checks use the server catalogue.
+An empty group has zero pages even though a first-page request returns
+an empty list. These values do not establish which tab the client selected.
+
 For the additional shop types use [the virtual offers](examples/acceptance-extra-shops.toml) and the [stone exchange setup](examples/acceptance-stone-exchanges.md).
 
 ## Inspect missing server missions

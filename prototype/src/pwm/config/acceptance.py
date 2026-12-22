@@ -8,7 +8,7 @@ from pwm.config.mission_rules import SERVER_ACTION_TYPES
 from pwm.config.quests import Immediate
 from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources, scene_route
-from pwm.config.trade_acceptance import storefront_gaps
+from pwm.config.trade_acceptance import storefront_gaps, system_market_coverage
 from pwm.config.trade_profiles import missing_currency_pairs, parse_trade_profiles, validate_trade_balances
 from pwm.events import record
 from pwm.game import global_eidolons, global_fate_charms, global_jump, global_practice
@@ -438,14 +438,13 @@ def acceptance_gaps(
         guild_membership_24h=membership_24h,
     )
     system_market = trade["system_market"]
-    categories = system_market.categories if system_market is not None else {}
-    stocked = sum(bool(items) for items in categories.values())
+    coverage = system_market_coverage(system_market)
+    stocked = coverage["stocked_categories"]
     record(
         "acceptance_system_market",
         state="missing" if system_market is None else "configured" if stocked else "empty",
-        category_count=len(categories),
-        stocked_categories=stocked,
-        item_count=sum(map(len, categories.values())),
+        item_count=sum(coverage["items_by_category"].values()),
+        **coverage,
     )
     if system_market is None:
         gaps.append("--game-system-market: supply the system catalog")

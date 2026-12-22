@@ -66,7 +66,7 @@ def read_worklist(path):
     """Read the three review fields from a generated worklist.
 
     Args:
-        path: Local JSON or CSV review document.
+        path: Local JSON, CSV or TOML review document.
 
     Returns:
         Rows containing the reviewed mission selections.
@@ -84,15 +84,26 @@ def read_worklist(path):
                 "entries" in report
                 or not isinstance(groups, list)
                 or any(
-                    not isinstance(group, dict) or not isinstance(group.get("mission_ids"), list) for group in groups
+                    not isinstance(group, dict)
+                    or "mission_id" in group
+                    or not isinstance(group.get("mission_ids"), list)
+                    or not group["mission_ids"]
+                    for group in groups
                 )
                 or report["selected"] != sum(len(group["mission_ids"]) for group in groups)
             ):
                 raise ValueError("Invalid reviewed grouped worklist")
             return groups
-        if not isinstance(report.get("entries"), list) or report["selected"] != len(report["entries"]):
+        entries = report.get("entries")
+        if (
+            not isinstance(entries, list)
+            or report["selected"] != len(entries)
+            or any(
+                not isinstance(entry, dict) or "mission_id" not in entry or "mission_ids" in entry for entry in entries
+            )
+        ):
             raise ValueError("Invalid reviewed worklist")
-        return report["entries"]
+        return entries
     if path.suffix.lower() != ".csv":
         raise ValueError("Expected a .json, .csv or .toml worklist")
     with path.open(encoding="utf-8-sig", newline="") as stream:

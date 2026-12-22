@@ -5,6 +5,7 @@ import json
 import tomllib
 
 import pytest
+import tomlkit
 from prepare_mission_authoring_plan import main, prepare_plan
 
 TEMPLATES = {
@@ -184,3 +185,44 @@ def test_grouped_review_rejects_repeated_mission_across_groups():
     ]
     with pytest.raises(ValueError, match="Duplicate mission ID 102"):
         prepare_plan(entries, TEMPLATES)
+
+
+@pytest.mark.parametrize("document_format", ["json", "toml"])
+@pytest.mark.parametrize(
+    ("collection", "selected", "identities", "diagnostic"),
+    [
+        ("entries", 1, [{"mission_ids": [101, 102]}], "Invalid reviewed worklist"),
+        ("entries", 1, [{"mission_id": 101, "mission_ids": [102]}], "Invalid reviewed worklist"),
+        ("groups", 1, [{"mission_id": 101, "mission_ids": [102]}], "Invalid reviewed grouped worklist"),
+        ("groups", 1, [{"mission_id": 101}], "Invalid reviewed grouped worklist"),
+        ("groups", 1, [{"mission_ids": []}, {"mission_ids": [101]}], "Invalid reviewed grouped worklist"),
+        ("groups", 1, [{"mission_ids": [101, 102]}], "Invalid reviewed grouped worklist"),
+        ("groups", 2, [{"mission_ids": [101]}, {"mission_ids": [101]}], "Duplicate mission ID 101"),
+    ],
+)
+def test_structured_review_rejects_mixed_identity_shapes_and_counts(
+    tmp_path, capsys, document_format, collection, selected, identities, diagnostic
+):
+    """Keep the declared count tied to the exact identity shape of each collection.
+
+    Args:
+        tmp_path: Disposable directory for a reviewed worklist and its templates.
+        capsys: Capture the CLI diagnostics and ensure no plan is produced.
+        document_format: Structured JSON or commented TOML input.
+        collection: Individual entries or explicit groups.
+        selected: Declared number of reviewed mission IDs.
+        identities: Candidate individual or grouped identity fields.
+        diagnostic: Expected rejection reason.
+    """
+    path = tmp_path / f"review.{document_format}"
+    rows = [identity | {"template": "finish", "parameters": {}} for identity in identities]
+    document = {"selected": selected, collection: rows}
+    path.write_text(tomlkit.dumps(document) if document_format == "toml" else json.dumps(document))
+    templates = tmp_path / "templates.json"
+    templates.write_text(json.dumps(TEMPLATES))
+    with pytest.raises(SystemExit) as failure:
+        main(["--worklist", str(path), "--templates", str(templates)])
+    assert failure.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert diagnostic in captured.err

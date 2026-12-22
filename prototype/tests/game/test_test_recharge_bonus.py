@@ -141,6 +141,37 @@ class TestRechargeBonusTest(unittest.TestCase):
                 self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 17)
                 self.assertEqual(wallet_balance(database, second, BOUND_INGOTS, 0), 26)
 
+    def test_disabled_checkout_rejects_saved_order_at_domain_boundary(self):
+        """Disable all domain actions on a previously confirmed test order."""
+        from pwm.db import recharges
+        from pwm.game.lab_test_recharges import apply_test_recharge
+        from pwm.game.local_rules import RuleError
+
+        with self.serve(PROFILE) as (world, game):
+            owner = self.token(world)
+            role = game.create_role("local", "Retired Checkout", {2: 0, 3: 1}, ())["id"]
+            self.assertEqual(self.order(world, owner, role, "start", "paper-order")[0], 200)
+            self.assertEqual(self.order(world, owner, role, "confirm", "paper-order")[0], 200)
+
+        with self.serve(None) as (world, game):
+            self.assertIsNone(game.test_recharges)
+            self.assertIsNone(game.weekly_recharge)
+            self.assertFalse(game.recharge_catalog)
+            for action in ("start", "confirm", "cancel", "refund"):
+                with self.subTest(action=action):
+                    body = {"action": action, "order_id": "paper-order"}
+                    if action == "start":
+                        body["product"] = "paper-pack"
+                    with self.assertRaisesRegex(RuleError, "test_recharge_disabled") as error:
+                        with world.transaction(write=True) as database:
+                            apply_test_recharge(database, "local", role, body, game.test_recharges, 0, world.clock())
+                    self.assertEqual(error.exception.status, 404)
+            with closing(world.connect()) as database:
+                self.assertEqual(wallet_balance(database, role, BOUND_INGOTS, 0), 26)
+                saved = recharges.order(database, role, "paper-order")
+                self.assertEqual(saved["state"], "confirmed")
+                self.assertIsNone(saved["balance_after_refund"])
+
     def test_failed_write_leaves_order_pending_and_first_bonus_available(self):
         """Roll back the whole credit before another role takes the first bonus."""
         with self.serve(PROFILE) as (world, game):

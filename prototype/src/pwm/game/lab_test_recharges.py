@@ -226,7 +226,7 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
         account_id: Identity from the authenticated local session.
         role_id: Game role that owns the order and wallet.
         request: Action, order identifier, and product when starting an order.
-        catalog: Current synthetic product credits and first-bonus amount.
+        catalog: Current synthetic product credits and first-bonus amount, or None if disabled.
         initial: Default wallet balance before the role receives a credit.
         now: World clock time in Unix seconds when this checkout action executes.
 
@@ -237,6 +237,7 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
         RuleError: The request, order, role, or balance is ineligible.
         IntegrityError: A required order or wallet write did not affect one row.
     """
+    require(catalog is not None, "test_recharge_disabled", 404)
     action, order_id, product = request.get("action"), request.get("order_id"), request.get("product")
     expected = {"action", "order_id", "product"} if action == "start" else {"action", "order_id"}
     require(

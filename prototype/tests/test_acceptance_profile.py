@@ -1245,7 +1245,7 @@ def test_complete_start_chain_does_not_hide_unrelated_missions(tmp_path, configu
         assert gap == "CDN additional missing server missions: 15, first IDs: 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
 
 
-@pytest.mark.parametrize("change", ["matching", "mismatch", "duplicate", "absent"])
+@pytest.mark.parametrize("change", ["matching", "numeric_spelling", "mismatch", "duplicate", "absent"])
 def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, capsys):
     """Explain every routing row without promoting copies to live scenes.
 
@@ -1276,6 +1276,8 @@ def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, c
             data = table
             if language == "FR" and change == "mismatch":
                 data = data.replace("38\t0\n", "11\t0\n")
+            if language == "FR" and change == "numeric_spelling":
+                data = data.replace("38\t1\t1\t0\t38\t0", "038\t01\t+1\t00\t038\t+0")
             if change == "duplicate":
                 data += "11\t1\t1\t0\t11\t0\n"
             path.write_text(data, encoding="utf-8")

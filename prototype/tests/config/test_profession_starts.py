@@ -275,7 +275,9 @@ safe_point_fallback = [0.75, 2.5, 0.25]
     assert options["recovery_cast_ms"] == 4321
 
 
-@pytest.mark.parametrize("case", ["mounted", "minimal", "manual", "ambiguous", "missing", "translations"])
+@pytest.mark.parametrize(
+    "case", ["mounted", "minimal", "manual", "numeric_spelling", "ambiguous", "missing", "translations"]
+)
 def test_discover_local_scenes(world, tmp_path, case):
     """Load only local primary classes and preserve the scene explicitly authored for a map."""
     maps = tmp_path / "SubResPackage/Map"
@@ -303,6 +305,8 @@ def test_discover_local_scenes(world, tmp_path, case):
         )
     for index, path in enumerate(tmp_path.rglob("ProfessionConfig_Com_JD.txt")):
         data = table.replace("0.75", "0.5") if case == "translations" and index else table
+        if case == "numeric_spelling" and index:
+            data = data.replace("19\t1\t1\t0\t19\t0", "019\t01\t+1\t00\t019\t+0")
         if case in {"manual", "missing"}:
             data = data.replace("mymap.poles", "missing.poles")
         path.with_name("SceneClass_JD.txt").write_text(data)

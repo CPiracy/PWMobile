@@ -2139,6 +2139,17 @@ class Scene:
             return corrected
         return None
 
+    def accepts_turn_in_from(self, scene_class):
+        """Check that the interaction has a return route and needs no challenge admission.
+
+        Args:
+            scene_class: Origin of the mission interaction.
+
+        Returns:
+            Whether the character can enter this scene on turn-in.
+        """
+        return self.exit_to == scene_class and not self.requires_solo_admission
+
     def validate_exit(self, destination):
         """Check the authored exit position against the destination scene.
 
@@ -14271,11 +14282,7 @@ class GlobalGameServer(ThreadingTCPServer):
         for quest in self.missions.values():
             if quest.enter_scene_on_turn_in is not None:
                 destination = self.scenes.get(quest.enter_scene_on_turn_in)
-                if (
-                    destination is None
-                    or destination.exit_to != quest.scene_class
-                    or destination.requires_solo_admission
-                ):
+                if destination is None or not destination.accepts_turn_in_from(quest.scene_class):
                     raise ValueError("Interaction destination must return to the mission scene")
             if quest.copy_scene is not None:
                 copy = quest.copy_scene

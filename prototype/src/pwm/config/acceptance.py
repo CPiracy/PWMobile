@@ -205,9 +205,20 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
             destinations.add(mission.copy_scene.scene_class)
         if mission.enter_scene_on_turn_in is not None:
             destinations.add(mission.enter_scene_on_turn_in)
+            destination = registered.get(mission.enter_scene_on_turn_in)
+            if destination is not None and not destination.accepts_turn_in_from(mission.scene_class):
+                gaps.append(
+                    f"Mission {mission.mission_id}: interaction destination {destination.class_id} "
+                    f"must return to scene {mission.scene_class} without solo admission"
+                )
         for missing_scene in sorted(destinations - registered.keys()):
             gaps.append(f"Mission {mission.mission_id}: missing registered scene {missing_scene}")
     for profile in scenes:
+        exit_to = getattr(profile, "exit_to", None)
+        if exit_to is not None and exit_to not in registered:
+            gaps.append(f"Scene {profile.class_id}: missing exit destination {exit_to}")
+        elif getattr(profile, "exit_position", None) is not None:
+            profile.validate_exit(registered[exit_to])
         for portal in getattr(profile, "mission_portals", ()):
             label = f"Scene {profile.class_id} portal {portal.portal_id}"
             mission = missions.get(portal.mission_id)

@@ -1,0 +1,146 @@
+"""Exercise economy assignments independently from the gameplay catalog."""
+
+import tomllib
+from pathlib import Path
+
+import pytest
+from compile_quest_balance import BalancePlan, compile_balance
+
+
+@pytest.fixture
+def report():
+    """Describe two linked jobs and a separate challenge with a shared reward."""
+    return {
+        "selected": 3,
+        "missions": [
+            {
+                "mission_id": key,
+                "references": {"limit_id": key + 1, "logic_id": key + 2, "bonus_id": None if key == 21 else 900},
+            }
+            for key in (20, 21, 22)
+        ],
+        "reference_summary": {
+            "ambiguous_limit_ids": [],
+            "reused_bonus_ids": [{"bonus_id": 900, "catalog_matches": 2, "selected_mission_ids": [20, 22]}],
+        },
+    }
+
+
+@pytest.fixture
+def plan():
+    """Offer two manual jobs while reserving a future goal without activating it."""
+    return {
+        "payouts": {"basic": {"experience": 1, "silver": 2}, "short": {"experience": 2, "silver": 3}},
+        "goals": [
+            {"kind": "speak", "pay": "basic", "ids": [20]},
+            {"kind": "wait", "pay": "short", "ids": [21], "seconds": 6},
+            {"kind": "fish", "pay": "basic", "ids": [22], "counts": [2]},
+        ],
+        "offers": {"20": {"open_at_npc": True}, "21": {"event_id": 42}},
+    }
+
+
+def test_balance_exports_only_reviewed_offers(report, plan):
+    """Keep disabled objectives out of the acceptance overlay.
+
+    Args:
+        report: Synthetic references with an absent and a shared bonus.
+        plan: Local objective assignments and payouts.
+    """
+    draft = compile_balance(report, plan)
+    assert draft["assigned_mission_ids"] == [20, 21]
+    assert draft["unassigned_count"] == 1
+    assert draft["fixed_rewards"] == {"900": {"experience": 1, "silver": 2}}
+    first, second = draft["rules"]
+    assert first["open_at_npc"] and first["action"] == {"complete_on_accept": True}
+    assert second["action"] == {"countdown_seconds": 6}
+    assert second["event_id"] == 42 and second["fallback_reward"] == plan["payouts"]["short"]
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (lambda p: p["goals"].pop(), "coverage"),
+        (lambda p: p["goals"][0]["ids"].append(22), "Duplicate"),
+        (lambda p: p["goals"][2].update(pay="short"), "Conflicting"),
+        (lambda p: p["goals"][2].update(pay="missing"), "Unknown"),
+        (lambda p: p["offers"].update({"22": {}}), "Unsupported"),
+        (lambda p: p["offers"].update({"24": {}}), "Unknown"),
+        (lambda p: p["goals"][1].pop("seconds"), "Unsupported"),
+        (lambda p: p["goals"][0].update(counts=[2]), "Unsupported"),
+        (lambda p: p["payouts"]["basic"].update(silver=-1), "silver"),
+    ],
+)
+def test_inconsistent_balance_is_rejected(report, plan, change, error):
+    """Reject silent omissions, invalid prices and premature activation.
+
+    Args:
+        report: Synthetic references.
+        plan: Valid proposal to mutate.
+        change: One incompatible change.
+        error: Expected failure text.
+    """
+    change(plan)
+    with pytest.raises(ValueError, match=error):
+        compile_balance(report, plan)
+
+
+def test_acceptance_plan_has_unique_priced_goals():
+    """Check that the reviewed plan remains a complete, nonoverlapping partition."""
+    path = Path(__file__).parents[2] / "config" / "acceptance" / "quest-balance.toml"
+    plan = BalancePlan.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
+    assigned = [key for goal in plan.goals for key in goal.ids]
+    assert len(assigned) == len(set(assigned)) == 2694
+    assert {goal.pay for goal in plan.goals} == plan.payouts.keys()
+    goals = {key: goal for goal in plan.goals for key in goal.ids}
+    for goal in plan.goals:
+        payout = plan.payouts[goal.pay]
+        if goal.kind in {"reach_level", "cultivation_rank", "next_daily_reset"}:
+            assert payout.experience == 0
+        if goal.kind == "pay_silver":
+            assert payout.silver == 0 and goal.counts
+        if goal.kind == "reach_level":
+            assert goal.level and goal.stage is not None
+        if goal.kind == "defeat_all_groups":
+            assert len(goal.counts) > 1
+
+    report = {
+        "selected": len(assigned),
+        "missions": [
+            {"mission_id": key, "references": {"limit_id": key + 1, "logic_id": key + 2, "bonus_id": key}}
+            for key in assigned
+        ],
+        "reference_summary": {"ambiguous_limit_ids": [], "reused_bonus_ids": []},
+    }
+    draft = compile_balance(report, plan.model_dump(exclude_unset=True))
+    assert draft["fixed_rewards"].keys() == plan.offers.keys()
+    assert len(draft["reserved_rewards"]) + len(plan.offers) == len(goals)
+    for identifier, reward in draft["fixed_rewards"].items():
+        assert reward == plan.payouts[goals[int(identifier)].pay].model_dump()
+
+
+def test_reserved_prices_are_not_mixed_with_active_jobs(tmp_path, report, plan):
+    """Keep disabled fixed prices and inline fallbacks separate.
+
+    Args:
+        tmp_path: Disposable output root.
+        report: Shared bonus and one unlinked reward.
+        plan: Local assignment table.
+    """
+    from compile_authored_mission_rules import export_toml
+
+    report["missions"].append({"mission_id": 25, "references": {"limit_id": 55, "logic_id": 71, "bonus_id": 880}})
+    report["selected"] += 1
+    plan["goals"][2]["ids"].append(25)
+    del plan["offers"]["21"]
+    result = compile_balance(report, plan)
+    output = tmp_path / "overlay"
+    export_toml(output, result)
+    assert tomllib.loads((output / "rewards.toml").read_text()) == {"rewards": {"900": plan["payouts"]["basic"]}}
+    assert tomllib.loads((output / "reserve-rewards.toml").read_text()) == {
+        "rewards": {"880": plan["payouts"]["basic"]}
+    }
+    assert tomllib.loads((output / "reserve-fallback.toml").read_text()) == {
+        "by_mission": {"21": plan["payouts"]["short"]}
+    }
+    assert [rule["mission_id"] for rule in result["rules"]] == [20]

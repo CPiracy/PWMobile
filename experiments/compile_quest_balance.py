@@ -1,0 +1,153 @@
+"""Price a complete author plan and release only explicitly reviewed NPC jobs."""
+
+import argparse
+import json
+from pathlib import Path
+from typing import Annotated
+
+from compile_authored_mission_rules import compile_plan, export_toml
+from draft_mission_worklist import draft_worklist
+from pydantic import Field
+
+from pwm.config.base import Model, Name, read_json_profile, read_profile_document
+from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey
+from pwm.config.quests import DistinctMissionIds
+
+
+class Payout(Model):
+    """Test economy amounts granted once at turn-in."""
+
+    experience: Balance
+    silver: Balance
+
+
+class Goal(Model):
+    """A priced objective shared by the explicitly listed missions."""
+
+    kind: Name
+    pay: Name
+    ids: Annotated[DistinctMissionIds, Field(min_length=1)]
+    counts: Annotated[list[Id], Field(min_length=1, max_length=3)] | None = None
+    level: Id | None = None
+    stage: Count | None = None
+    floor: Id | None = None
+    percent: Annotated[int, Field(gt=0, le=100)] | None = None
+    min_players: Id | None = None
+    seconds: Id | None = None
+    radius: Distance | None = None
+
+
+class Offer(Model):
+    """Optional independent entry and expected event for a reviewed NPC job."""
+
+    open_at_npc: bool = False
+    event_id: Id | None = None
+
+
+class BalancePlan(Model):
+    """Keep author decisions separate from the subset ready for execution."""
+
+    payouts: dict[Name, Payout]
+    goals: list[Goal]
+    offers: Annotated[dict[IdKey, Offer], Field(min_length=1)]
+
+
+def offer_action(goal):
+    """Convert only reviewed contact and delay objectives without dropping requirements.
+
+    Args:
+        goal: Authored goal selected for publication.
+
+    Returns:
+        An action accepted by the ordinary mission compiler.
+
+    Raises:
+        ValueError: The goal requires any other completion signal.
+    """
+    parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if goal.kind == "wait" and parameters == {"seconds"} and goal.seconds:
+        return {"countdown_seconds": goal.seconds}
+    if goal.kind in {"speak", "deliver", "inspect"} and not parameters:
+        return {"complete_on_accept": True}
+    raise ValueError(f"Unsupported NPC objective: {goal.kind} with {sorted(parameters)}")
+
+
+def compile_balance(report, document):
+    """Verify all priced goals before compiling the explicit runtime subset.
+
+    Args:
+        report: Full numeric-reference report from the base world.
+        document: Decoded balance plan including reviewed NPC offers.
+
+    Returns:
+        Ordinary compiled draft for validation on the selected world.
+
+    Raises:
+        ValueError: Coverage, reward references, or released rules are inconsistent.
+    """
+    plan = BalancePlan.model_validate(document)
+    rows = draft_worklist(report)["entries"]
+    by_id = {}
+    for goal in plan.goals:
+        if goal.pay not in plan.payouts:
+            raise ValueError(f"Unknown payout {goal.pay}")
+        for key in goal.ids:
+            if key in by_id:
+                raise ValueError(f"Duplicate objective for mission {key}")
+            by_id[key] = goal
+    if missing := by_id.keys() ^ {row["mission_id"] for row in rows}:
+        raise ValueError(f"Balance coverage mismatch: {sorted(missing)}")
+    rewards, fallbacks = {}, {}
+    for row in rows:
+        key, bonus = row["mission_id"], row["bonus_id"]
+        if not row["limit_id"] or not row["logic_id"] or row["reference_state"] == "invalid":
+            raise ValueError(f"Invalid numeric references for mission {key}")
+        price = plan.payouts[by_id[key].pay]
+        if not bonus:
+            fallbacks[str(key)] = price
+        elif rewards.setdefault(bonus, price) != price:
+            raise ValueError(f"Conflicting payout for shared bonus {bonus}")
+
+    templates, assignments = {}, []
+    for identifier, offer in plan.offers.items():
+        key = int(identifier)
+        if key not in by_id:
+            raise ValueError(f"Unknown NPC offer {key}")
+        goal = by_id[key]
+        templates[identifier] = {
+            "rule": {"action": offer_action(goal), **offer.model_dump(exclude_defaults=True)},
+            "reward": plan.payouts[goal.pay].model_dump(),
+        }
+        assignments.append({"template": identifier, "mission_ids": [key]})
+    draft = compile_plan(report, {"templates": templates, "assignments": assignments})
+    draft["reserved_rewards"] = {
+        str(key): price.model_dump() for key, price in rewards.items() if str(key) not in draft["fixed_rewards"]
+    }
+    draft["reserved_fallbacks"] = {
+        key: price.model_dump() for key, price in fallbacks.items() if key not in plan.offers
+    }
+    return draft
+
+
+def main():
+    """Export reviewed NPC jobs and separate prospective prices without changing a running profile."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path, required=True, help="Base world report with references")
+    parser.add_argument("--balance", type=Path, required=True, help="Commented objective and payout TOML")
+    parser.add_argument("--output-dir", type=Path, required=True, help="New directory for reviewed NPC rules")
+    args = parser.parse_args()
+    try:
+        report = read_json_profile(args.report)
+        draft = compile_balance(report, read_profile_document(args.balance))
+        export_toml(args.output_dir, draft)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(
+        json.dumps(
+            {"priced": report["selected"], "exported": len(draft["rules"]), "pending": draft["unassigned_count"]}
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

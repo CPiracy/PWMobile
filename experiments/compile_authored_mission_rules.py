@@ -226,13 +226,36 @@ def export_toml(directory, result):
             for rule in result["rules"]
         ],
     )
-    rewards = tomlkit.document()
-    rewards.add(tomlkit.comment("Authored fixed rewards. Existing matching rewards remain in their original files."))
-    entries = tomlkit.table()
-    for bonus, reward in result["fixed_rewards"].items():
-        entries.add(SingleKey(bonus, KeyType.Basic), reward)
-    rewards.add("rewards", entries)
-    documents = {"rules.toml": rules.as_string(), "rewards.toml": rewards.as_string()}
+    documents = {"rules.toml": rules.as_string()}
+    for key, name, section, description in (
+        (
+            "fixed_rewards",
+            "rewards.toml",
+            "rewards",
+            "Authored fixed rewards. Existing matching rewards remain in their original files.",
+        ),
+        (
+            "reserved_rewards",
+            "reserve-rewards.toml",
+            "rewards",
+            "Pending bonus prices. Do not load with the reviewed overlay.",
+        ),
+        (
+            "reserved_fallbacks",
+            "reserve-fallback.toml",
+            "by_mission",
+            "Pending inline rewards by mission, without a bonus reference.",
+        ),
+    ):
+        if key != "fixed_rewards" and not result.get(key):
+            continue
+        rewards = tomlkit.document()
+        rewards.add(tomlkit.comment(description))
+        entries = tomlkit.table()
+        for identifier, reward in result[key].items():
+            entries.add(SingleKey(identifier, KeyType.Basic), reward)
+        rewards.add(section, entries)
+        documents[name] = rewards.as_string()
     directory.mkdir()
     created = []
     try:

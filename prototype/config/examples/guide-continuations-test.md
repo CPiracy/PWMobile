@@ -192,3 +192,30 @@ layout can instead use `target_mission_id` with an authored server instance
 ID, as in 1977, to resolve the target actor and terrain point directly from
 the mounted quest objective. The scene preparation command validates these
 positions, and the acceptance scenario follows the route to each actor.
+
+## Optional area hand-ins alongside automatic deliveries
+
+Add `guide-continuations-area-rules-test.json` to the `mission_rules` array
+and `guide-continuations-area-rewards-test.json` to `starter_rewards`.
+Keep the existing rule files, including the automatic deliveries. The
+additional rules are local test settings. Each grants one XP and one silver.
+The interaction radius of 0.5 is a test value until measured in the client.
+
+| Completed | Manual area interaction | Automatic delivery |
+| --- | --- | --- |
+| 899 | 901 | 285 |
+| 910 | 911 | 273 |
+| 916 | 917 | 257 |
+
+For a split, the first link must select the manual action and the second
+must match the configured automatic delivery. The area action requires a
+giver, matching target and delivery coordinates on the same map, and no
+target actor. It uses the mounted type pair (2, 3) and auto-commit flag.
+The rule opts in with `turn_in_on_interaction` and `requires_interaction`.
+Walking into the area leaves the objective active.
+
+Run `tests/game/acceptance_starts.py -k restart_at_guide` with the combined
+profile. The loopback client takes the manual route first, interacts,
+checks a duplicate hand-in, then resumes the automatic delivery after
+restarting the server. Check the actual interaction signal and rewards
+separately before using these rules outside the lab.

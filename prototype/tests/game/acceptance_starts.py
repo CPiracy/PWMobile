@@ -147,6 +147,8 @@ def check_reach_after_walk(client, mission, web, role):
         role: Character following the objective.
     """
     if mission.requires_interaction:
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED
         client.send(MISSION_STATE_REQUEST, mission_target_state(mission.mission_id, 2))
         assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}
     with web.transaction() as database:
@@ -497,7 +499,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             if mission.npc is not None:
                 saved = walk_area(client, state, scene, saved, mission.npc.area)
             before, balance = game.role(account, role), holdings(role, mission)
-            if missions[state[4]].auto_accept_next == mission.mission_id:
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, state[4]) == mission_store.TURNED_IN, state
+            if mission.npc is None and mission.client_accept is None:
+                assert mission.prerequisites and all(
+                    missions[parent].auto_accept_next == mission.mission_id for parent in mission.prerequisites
+                )
                 check_saved_mission(client, mission.mission_id, mission_store.COMPLETED)
                 client.send(11257, integer(1, mission.mission_id))
                 assert wait_for(client, 10482) == {2: 0}, state
@@ -955,8 +962,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             careers.setdefault(int(state[5].split(":")[0]), state)
         assert set(careers) == set(scenes)
 
+        deferred = {}
+
         def candidates(states):
-            """Select eligible copies and identify other reached professions."""
+            """Visit a manual side route before resuming the saved automatic delivery."""
             allowed, denied = [], []
             for state in states:
                 profession = int(state[5].split(":")[0])
@@ -967,9 +976,20 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                     if (not mission.copy_scene or profession in mission.copy_scene.allowed_professions)
                     and (not mission.client_accept or profession in mission.client_accept.allowed_professions)
                 ]
-                assert len(eligible) <= 1, (state, eligible)
-                allowed.extend((state, mission) for mission in eligible)
                 denied.extend((state, mission) for mission in choices if mission not in eligible)
+                pending = deferred.setdefault(state[0], [])
+                if len(eligible) > 1:
+                    automatic = missions[state[4]].auto_accept_next
+                    assert len(eligible) == 2 and automatic is not None, (state, eligible)
+                    (queued,) = (mission for mission in eligible if mission.mission_id == automatic)
+                    eligible.remove(queued)
+                    side = eligible[0]
+                    assert side.npc and side.turn_in_on_interaction and side.requires_interaction, (state, side)
+                    pending.append(queued)
+                if eligible:
+                    allowed.append((state, eligible[0]))
+                elif pending:
+                    allowed.append((state, pending.pop()))
             return allowed, denied
 
         stage, denied = candidates(careers.values())

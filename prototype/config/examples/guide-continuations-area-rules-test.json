@@ -1,0 +1,40 @@
+[
+  {
+    "limit_id": 901,
+    "logic_id": 8990,
+    "turn_in_on_interaction": true,
+    "action": {
+      "reach": {
+        "point": "delivery",
+        "requires_interaction": true,
+        "radius": 0.5
+      }
+    },
+    "event_id": 901
+  },
+  {
+    "limit_id": 911,
+    "logic_id": 8990,
+    "turn_in_on_interaction": true,
+    "action": {
+      "reach": {
+        "point": "delivery",
+        "requires_interaction": true,
+        "radius": 0.5
+      }
+    }
+  },
+  {
+    "limit_id": 917,
+    "logic_id": 8990,
+    "turn_in_on_interaction": true,
+    "action": {
+      "reach": {
+        "point": "delivery",
+        "requires_interaction": true,
+        "radius": 0.5
+      }
+    },
+    "event_id": 917
+  }
+]

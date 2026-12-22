@@ -83,7 +83,7 @@ class FallbackReward(Model):
 
 
 class Rule(Model):
-    """A predecessor-only admission condition and one explicitly authored objective."""
+    """A checked prerequisite or independent NPC offer with one authored objective."""
 
     limit_id: Id
     logic_id: Id
@@ -91,6 +91,7 @@ class Rule(Model):
     bonus_id: Id | None = None
     action: LootAction | ReachAction | Copy | Immediate | Wait
     client_accept: ClientAccept | None = None
+    open_at_npc: bool = False
     client_copy: bool = False
     client_action: bool = False
     client_steps: Annotated[DistinctIds, Field(min_length=1)] | None = None
@@ -124,8 +125,8 @@ SERVER_ACTION_TYPES = {
     LootAction: ((2, 6),),
     ReachAction: ((2, 3), (2, 7), (2, 12)),
     Copy: ((2, 7),),
-    Immediate: ((2, 3),),
-    Wait: ((2, 12),),
+    Immediate: ((2, 3), (4, 3)),
+    Wait: ((2, 12), (4, 12)),
 }
 
 
@@ -287,9 +288,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     for key in TopologicalSorter(incoming).static_order():
         if key in resolved:
             continue
-        if key not in selected or not incoming[key]:
+        if key not in selected or (not incoming[key] and not selected[key].open_at_npc):
             raise ValueError(f"Missing prerequisite route for mission rule {key}")
         rule, row, placement = selected[key], rows[key], placements[key]
+        side_job = catalog[key][2][0] == 4
+        if rule.open_at_npc and (incoming[key] or rule.mission_id is None or not side_job):
+            raise ValueError(f"Independent NPC mission {key} requires an explicit, unlinked side job")
         supported_types = SERVER_ACTION_TYPES[type(rule.action)]
         invitation_mode = rule.client_accept is not None
         automatic = rule.automatic_from is not None
@@ -297,6 +301,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         if client_objective:
             supported_types = ((2, 14),)
+        direct_contact = int(placement["TarNpcDataID0"]) <= 0 or (
+            int(placement["TarNpcDataID0"]) == int(placement["ComitNpcDataID"])
+            and int(placement["TarNpcSceneID0"]) == int(placement["ComitNpcSceneID"])
+        )
         area_interaction = (
             rule.turn_in_on_interaction
             and catalog[key][2] == (2, 3)
@@ -326,6 +334,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             )
             or (automatic and (rule.branch is not None or not isinstance(rule.action, Immediate)))
             or catalog[key][2] not in supported_types
+            or (side_job and (giverless or int(row["ScriptID"]) > 0 or not direct_contact))
             or (
                 not isinstance(rule.action, Copy)
                 and (
@@ -376,7 +385,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         mission = dict(
             mission_id=key,
             scene_class=city,
-            prerequisite_any_of=parents,
+            **({"prerequisite_any_of": parents} if parents else {"prerequisite_id": None}),
             npc=giver,
             turn_in_npc=delivery,
             can_abandon=row["IsCanAbandon"] == "1" and not automatic,

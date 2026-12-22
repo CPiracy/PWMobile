@@ -2511,3 +2511,57 @@ def test_authored_fallback_reward_requires_missing_bonus_reference(world, tmp_pa
         expected["silver"],
         expected.get("skill_soul", 0),
     )
+
+
+@pytest.mark.parametrize(
+    ("logic_type", "open_at_npc", "linked", "target_id", "error"),
+    [
+        (3, True, False, 39, None),
+        (12, True, False, 39, None),
+        (3, False, True, 39, None),
+        (3, False, False, 39, "Missing prerequisite route"),
+        (3, True, True, 39, "Independent NPC mission"),
+        (7, True, False, 39, "Unsupported authored action"),
+        (3, True, False, 52, "Unsupported authored action"),
+    ],
+)
+def test_independent_npc_offers(world, tmp_path, logic_type, open_at_npc, linked, target_id, error):
+    """Allow explicit, local side jobs without dropping any existing dependency.
+
+    Args:
+        world: Launch options for synthetic cities.
+        tmp_path: Isolated catalog and TOML documents.
+        logic_type: Objective type in the catalog.
+        open_at_npc: Whether to allow a new independent offer.
+        linked: Whether another mission leads to this one.
+        target_id: Mounted objective actor.
+        error: Expected diagnostic, or None for an admitted offer.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    add_synthetic_continuation(tmp_path, 831, 7411, 960101, 960102, logic_type, 2.5, target_npc_id=target_id)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        data[-1][header.index("MisType")] = "4"
+        if not linked:
+            parent = next(row for row in data if row[0] == "831")
+            parent[header.index("NextMisID0")] = "-1"
+        path.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+    action = "countdown_seconds = 6" if logic_type == 12 else "complete_on_accept = true"
+    world.game_mission_rules = tmp_path / "offers.toml"
+    world.game_mission_rules.write_text(
+        "[[rules]]\nmission_id = 7411\nlimit_id = 960101\nlogic_id = 960102\n"
+        f"open_at_npc = {str(open_at_npc).lower()}\n[rules.action]\n{action}\n"
+    )
+    if error:
+        with pytest.raises(ValueError, match=error):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    offer = parse_missions(options["quest"])[7411]
+    assert offer.prerequisites == ((831,) if linked else ())
+    assert offer.npc.data_id == offer.turn_in_npc.data_id == 39
+    assert not offer.start_professions and not offer.turn_in_on_interaction
+    assert offer.countdown_seconds == (6 if logic_type == 12 else None)

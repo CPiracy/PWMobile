@@ -486,12 +486,21 @@ The single-file CLI options still accept one path each.
 
 Set `scenario.inputs.mission_rules` to a separate local TOML or JSON file
 (or use `--game-mission-rules`) together with `starter_rewards`. The file contains
-explicit rules matched by `LimitID` and `LogicID0`. Each rule admits the
+explicit rules matched by `LimitID` and `LogicID0`. A continuation admits the
 role after any directly linked predecessor has been turned in. The loader
 checks all languages and requires every selected predecessor to have a
 server profile, including explicitly configured client milestones. It uses existing grounded acceptance and delivery contacts
 on the starting map. The optional profession branch settings below admit
 selected copy routes from conditional source columns.
+
+For an independent side job, set `open_at_npc = true` together with an
+explicit `mission_id`. The catalog must have no incoming link. A normal
+continuation omits the flag and keeps its dependency. Both forms require
+manual acceptance and delivery on the same map, grounded NPCs and no
+script. A positive target NPC must identify the delivery contact. Use
+`complete_on_accept = true` for a dialogue or handoff (4, 3), or specify
+`countdown_seconds` for a delayed job (4, 12). The role receives payment
+only on turn-in. Neither form starts at character creation.
 
 When a numeric limit matches multiple source rows, include `mission_id`
 with the rule's `limit_id` and `logic_id` to choose one exact mission.

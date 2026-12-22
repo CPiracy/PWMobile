@@ -685,7 +685,7 @@ def continuation_modes(root, catalog, candidates):
         elif key in automatic and row["AutoComit"] == "1":
             mode = "automatic_both"
         elif key in automatic:
-            if pair not in SERVER_ACTION_TYPES[Immediate]:
+            if pair[0] == 4 or pair not in SERVER_ACTION_TYPES[Immediate]:
                 mode = "unsupported_automatic"
             elif key not in triggers:
                 mode = "unknown"

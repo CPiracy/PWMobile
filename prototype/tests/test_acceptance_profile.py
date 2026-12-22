@@ -1242,3 +1242,46 @@ def test_portal_needs_a_mission_that_can_remain_accepted(action, issue):
     }
     gaps = acceptance_gaps(scene, {"quest": quest if action else None})
     assert [gap for gap in gaps if "portal 17" in gap] == ([] if issue is None else [f"Scene 9011 portal 17: {issue}"])
+
+
+@pytest.mark.parametrize(
+    ("type_pair", "category"),
+    [
+        (None, "unknown"),
+        ((2, 3), "candidate"),
+        ((2, 6), "candidate"),
+        ((2, 7), "candidate"),
+        ((2, 12), "candidate"),
+        ((2, 14), "unsupported"),
+        ((2, 13), "unsupported"),
+        ((1, 3), "unsupported"),
+        ((2, 5), "unsupported"),
+    ],
+)
+def test_missing_server_continuations_only_report_type_candidates(tmp_path, capsys, type_pair, category):
+    """Distinguish unknown types and client-only actions from server rule candidates.
+
+    Args:
+        tmp_path: Isolated catalog directory.
+        capsys: Captured profile diagnostics.
+        type_pair: Optional mission and objective types.
+        category: Expected classification for a missing server continuation.
+    """
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    suffix = "\tMisType\tLogicType" if type_pair else ""
+    fields = f"\t{type_pair[0]}\t{type_pair[1]}" if type_pair else ""
+    path.write_text(
+        f"Id\tIsClientMis\tNextMisID0{suffix}\n1\t0\t2{fields}\n2\t1\t3{fields}\n3\t0\t4{fields}\n4\t0\t0{fields}\n"
+    )
+    missions = {1: SimpleNamespace(start_professions=(1,))}
+    gaps = mission_chain_gaps(tmp_path, missions)
+    event = json.loads(capsys.readouterr().out)
+    assert event["server_missing"] == 2
+    assert event["missing_server_continuation_types"] == {category: 2}
+    assert event["starting_chain_frontiers"][0]["examples"][0]["mission_id"] == 3
+    assert any("missing server missions: 3" in gap for gap in gaps)

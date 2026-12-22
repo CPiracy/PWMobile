@@ -98,6 +98,13 @@ successor IDs absent from the mounted tables, including links outside
 the starting branches. `server_missing` counts existing rows without
 a required server definition. `server_missing_by_type` groups those rows by
 the mounted `MisType` and `LogicType` pair (both null for link-only tables).
+`missing_server_continuation_types` counts those same missing rows by
+compatibility with the server continuation loader. A `candidate` has a
+recognized type pair but still needs valid objectives, transitions,
+admission and rewards. `unsupported` means the pair has no server
+continuation handler. A separate starter loader or a client-only action
+cannot be used to infer one. Link-only rows are `unknown`. Zero counts
+are omitted. All three groups remain gaps in the full profile.
 Each starting-chain example for a missing server definition includes
 `mis_type` and `logic_type` when the catalog provides them. A missing catalog
 row has no type information. Client-only rows and local test missions do

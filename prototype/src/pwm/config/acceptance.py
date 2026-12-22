@@ -4,6 +4,7 @@ import time
 from collections import Counter, deque
 
 from pwm.config.mission_catalog import read_mission_links
+from pwm.config.mission_rules import SERVER_ACTION_TYPES
 from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources, scene_route
 from pwm.events import record
@@ -424,6 +425,15 @@ def mission_chain_gaps(root, missions):
     configured_client = client.intersection(missions)
     missing = server.difference(missions)
     missing_by_type = Counter(catalog[key][2] for key in missing)
+    server_types = {pair for pairs in SERVER_ACTION_TYPES.values() for pair in pairs}
+    continuation_types = Counter()
+    for pair, count in missing_by_type.items():
+        if None in pair:
+            continuation_types["unknown"] += count
+        elif pair in server_types:
+            continuation_types["candidate"] += count
+        else:
+            continuation_types["unsupported"] += count
     frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions)
     profession_frontiers, _, _ = starting_chain_frontiers(catalog, missions, by_profession=True)
     configured_route_frontiers, _, _ = starting_chain_frontiers(
@@ -436,6 +446,7 @@ def mission_chain_gaps(root, missions):
         client_only=len(client),
         server_configured=len(server.intersection(missions)),
         server_missing=len(missing),
+        missing_server_continuation_types=continuation_types,
         server_missing_by_type=[
             {"mis_type": mis_type, "logic_type": logic_type, "count": count}
             for (mis_type, logic_type), count in sorted(missing_by_type.items())

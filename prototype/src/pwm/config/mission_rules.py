@@ -92,6 +92,15 @@ class Rule(Model):
     event_id: Id | None = None
 
 
+SERVER_ACTION_TYPES = {
+    LootAction: ((2, 6),),
+    ReachAction: ((2, 3), (2, 7), (2, 12)),
+    Copy: ((2, 7),),
+    Immediate: ((2, 3),),
+    Wait: ((2, 12),),
+}
+
+
 def read_mission_rules(path):
     """Read authored rules and check limit IDs across the entire selection.
 
@@ -182,13 +191,7 @@ def load_continuations(root, path, rewards, quests, scenes):
         if key not in selected or not incoming[key]:
             raise ValueError(f"Missing prerequisite route for mission rule {key}")
         rule, row, placement = selected[key], rows[key], placements[key]
-        supported_types = {
-            LootAction: ((2, 6),),
-            ReachAction: ((2, 3), (2, 7), (2, 12)),
-            Copy: ((2, 7),),
-            Immediate: ((2, 3),),
-            Wait: ((2, 12),),
-        }[type(rule.action)]
+        supported_types = SERVER_ACTION_TYPES[type(rule.action)]
         invitation_mode = rule.client_accept is not None
         automatic = rule.automatic_from is not None
         giverless = invitation_mode or automatic

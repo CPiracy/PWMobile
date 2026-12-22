@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from math import ceil
 
 from pwm.db import limit_shop
 from pwm.game.global_inventory import add_items, positive_item_integer
@@ -138,7 +139,7 @@ class CommonLimitShop:
         week_start = monday_utc_start(now) if self.weekly_quota else None
         counts = limit_shop.common_counts(database, role["id"], available, week_start)
         for index, offer in available.items():
-            remaining = NO_EXPIRY if offer.expires_at == NO_EXPIRY else int(offer.expires_at - now)
+            remaining = NO_EXPIRY if offer.expires_at == NO_EXPIRY else ceil(offer.expires_at - now)
             snapshot = row_type()
             snapshot.f1.append(offer.shop_type)
             snapshot.f2.append(offer.item_id)

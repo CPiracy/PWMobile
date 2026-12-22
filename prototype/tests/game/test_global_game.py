@@ -8948,6 +8948,10 @@ class GlobalGameTest(LoopbackCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 43})
                 client.send(12846, integer(1, 1))
                 confirm_shop(client, 1)
+                now = 199.75
+                client.send(12846, integer(1, 1))
+                remaining = dict(self.take(client, 11547, repeated=True))
+                self.assertEqual((remaining[6], remaining[9]), (1, 1))
                 now = 200
                 client.send(11120, purchase)
                 self.flush_commands(client)

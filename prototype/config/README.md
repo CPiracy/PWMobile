@@ -432,7 +432,9 @@ uv run --locked python -m pytest -qs tests/game/acceptance_starts.py \
 uv run --locked python -m pytest -qs tests/game/acceptance_mounted_groups.py \
     tests/game/acceptance_calendar.py tests/game/acceptance_trade.py \
     tests/game/acceptance_forger.py tests/game/acceptance_fate.py \
-    tests/game/acceptance_practice.py > "$out/activities.log" 2>&1 &&
+    tests/game/acceptance_practice.py tests/game/acceptance_progression.py \
+    tests/game/acceptance_market.py tests/game/acceptance_currency.py \
+    > "$out/activities.log" 2>&1 &&
 PWM_ACCEPTANCE_LOGS="$out/routes.log:$out/activities.log" \
     uv run --locked python -m pytest -qs tests/game/acceptance_turn_ins.py
 ```
@@ -440,7 +442,11 @@ PWM_ACCEPTANCE_LOGS="$out/routes.log:$out/activities.log" \
 The room lifecycle check uses mounted scenes 6 and 43 and two parties
 of three. The separate group fixture exercises expiry on synthetic maps.
 The activity checks expect the laboratory Ascend calendar, Forger, one
-auction slot, Riverside stall quotas, Fate rewards and Practice ranks.
+auction slot, Riverside stall quotas, Fate rewards, Practice ranks, automatic
+level transitions, mounted Market categories and five virtual currency pairs.
+The currency test checks three exchange destinations and confirms that
+checkout remains disabled before and after restart. UI visibility requires
+a separate client check.
 They use disposable accounts, local listeners and temporary databases.
 The tests deliberately place some roles at the required level and contact.
 They cannot establish that a new character can reach those levels unaided.

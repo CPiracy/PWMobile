@@ -33,7 +33,7 @@ acceptance-direct: selection = 'tests/game/acceptance_starts.py::test_starter_ro
     tests/game/acceptance_recovery_paths.py tests/game/acceptance_groups.py
 acceptance-restart: selection = 'tests/game/acceptance_starts.py::test_starter_routes_after_restart[restart_at_guide]'
 acceptance-activities: selection = $(addprefix tests/game/acceptance_,$(addsuffix .py,\
-    mounted_groups calendar trade forger fate practice progression market))
+    mounted_groups calendar trade forger fate practice progression market currency))
 
 $(acceptance_runs):
 	@uv run --locked python -m pytest -qs $(selection) --junitxml="$(REPORTS)/$@.xml" \

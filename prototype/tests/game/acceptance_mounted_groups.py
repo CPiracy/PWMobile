@@ -6,6 +6,7 @@ from functools import partial
 
 import test_tcp_instance_signal as party_fixture
 from acceptance_profile import load_profile, serve_profile
+from acceptance_starts import acceptance_connection
 from protocol.fixture_fields import integer, scalar_fields
 from sqlalchemy import select
 from test_global_game import position
@@ -60,7 +61,7 @@ def test_mounted_group_admissions_and_returns(tmp_path):
     def connect(stack, web, game, role, expected_class, expected_instance, point):
         """Select exactly one local role with a new ticket."""
         account = entries[role]
-        client = stack.enter_context(case.connect(game, case.ticket(web, accounts[account])[1]))
+        client = stack.enter_context(acceptance_connection(case, game, case.ticket(web, accounts[account])[1]))
         case.take(client, 10003)
         client.send(11271, integer(1, role))
         assert case.wait_fields(client, 12354) == {1: 0, 2: role}

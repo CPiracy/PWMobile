@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 import test_tcp_instance_signal as party
 from acceptance_clock import AcceptanceClock
+from acceptance_starts import acceptance_connection, finish_connection
 from protocol.fixture_fields import integer
 
 from pwm.api.local_world import SESSION_SECONDS
@@ -92,7 +93,7 @@ def test_party_victory_and_expiry(tmp_path):
             assert (result[1], result[2]) == (0, DESTINATION)
             clients[role].send(10449)
             case.assign(clients[role], source)
-        with case.connect(game, case.ticket(web, party.PARTY_ACCOUNTS["user5"])[1]) as returning:
+        with acceptance_connection(case, game, case.ticket(web, party.PARTY_ACCOUNTS["user5"])[1]) as returning:
             case.take(returning, 10003)
             returning.send(11271, integer(1, 6))
             case.assign(returning, source)
@@ -101,3 +102,5 @@ def test_party_victory_and_expiry(tmp_path):
             assert tuple(saved[axis] for axis in "xyz") == point
             with web.transaction() as database:
                 assert visits.current(database, role) is None
+        for role in range(1, 6):
+            finish_connection(clients[role])

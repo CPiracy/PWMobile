@@ -126,6 +126,27 @@ def reward_definition_totals(missions):
     return totals | {"items": [{"item_id": key, "quantity": quantity} for key, quantity in sorted(items.items())]}
 
 
+def updated_existing_routes(base, overlay):
+    """Report changed prerequisite and automatic continuation links of existing missions.
+
+    Args:
+        base: Parsed missions from the existing profile.
+        overlay: Parsed missions after applying the temporary overlay.
+
+    Returns:
+        Changed routes in mission ID order, with before and after definitions.
+    """
+    changes = []
+    for key in sorted(base):
+        before, after = (
+            {"prerequisites": list(mission.prerequisites), "auto_accept_next": mission.auto_accept_next}
+            for mission in (base[key], overlay[key])
+        )
+        if before != after:
+            changes.append({"mission_id": key, "before": before, "after": after})
+    return changes
+
+
 def validate_overlay(profiles, draft):
     """Resolve the base and proposed overlay and check their exact mission delta.
 
@@ -184,6 +205,7 @@ def validate_overlay(profiles, draft):
         "base_configured_missions": len(base),
         "overlay_configured_missions": len(missions),
         "added_mission_ids": sorted(added),
+        "updated_existing_routes": updated_existing_routes(base, missions),
         "added_reward_definition_totals": reward_definition_totals(missions[key] for key in added),
         "remaining_acceptance_gap_count": len(gaps),
         "remaining_acceptance_gaps": gaps,

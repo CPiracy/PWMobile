@@ -118,6 +118,7 @@ def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(
     assert result["base_configured_missions"] == 6
     assert result["overlay_configured_missions"] == 8
     assert result["added_mission_ids"] == [7201, 7202]
+    assert result["updated_existing_routes"] == []
     assert result["added_reward_definition_totals"] == {"experience": 97, "silver": 14, "skill_soul": 0, "items": []}
     assert any("7203" in gap for gap in result["remaining_acceptance_gaps"])
     assert "Missing SceneClass for mounted scene coverage" in result["remaining_acceptance_gaps"]
@@ -269,3 +270,77 @@ def test_overlay_requires_exactly_one_draft_source(capsys, selection):
         tool.main(["--profile", "unused.toml", *selection])
     assert failure.value.code == 2
     assert "--compiled-draft" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("route", ["alternative", "automatic"])
+def test_overlay_reports_an_existing_mission_route_expansion(world, tmp_path, route):
+    """Report an explicitly authored relationship added to a previously configured route.
+
+    Args:
+        world: Parsed synthetic two-city profile.
+        tmp_path: Isolated catalog and authoring documents.
+        route: Newly available declared parent or automatic successor.
+    """
+    setup_guide_deliveries(world, tmp_path)
+    add_synthetic_continuation(tmp_path, 831, 7199, 940099, 950099, 3, 2.5, bonus_id=960099)
+    predecessor = 902 if route == "alternative" else 7199
+    add_synthetic_continuation(tmp_path, predecessor, 7201, 940101, 950101, 3, 2.5, bonus_id=960101)
+    base_rule = {
+        "limit_id": 940099,
+        "logic_id": 950099,
+        "mission_id": 7199,
+        "bonus_id": 960099,
+        "action": {"complete_on_accept": True},
+    }
+    added_rule = {
+        "limit_id": 940101,
+        "logic_id": 950101,
+        "mission_id": 7201,
+        "bonus_id": 960101,
+        "action": {"complete_on_accept": True},
+    }
+    if route == "alternative":
+        base_rule["prerequisite_alternatives"] = [831, 7201]
+        for path in tmp_path.rglob("MisBase_JD.txt"):
+            header, *rows = [line.split("\t") for line in path.read_text().splitlines()]
+            next(row for row in rows if row[0] == "7201")[header.index("NextMisID0")] = "7199"
+            path.write_text("\n".join("\t".join(row) for row in [header, *rows]) + "\n")
+        expected = {"prerequisites": [831, 7201], "auto_accept_next": None}
+    else:
+        added_rule["automatic_from"] = [{"mission_id": 7199, "column": "NextMisID0"}]
+        for path in tmp_path.rglob("MisBase_JD.txt"):
+            header, *rows = [line.split("\t") for line in path.read_text().splitlines()]
+            header.append("AutoAcceptTrigerType")
+            for row in rows:
+                row.append("1" if row[0] == "7201" else "0")
+                if row[0] == "7201":
+                    row[header.index("AutoAccept")] = "1"
+            path.write_text("\n".join("\t".join(row) for row in [header, *rows]) + "\n")
+            locations = path.with_name("MisDictionary_JD.txt")
+            header, *rows = [line.split("\t") for line in locations.read_text().splitlines()]
+            target = next(row for row in rows if row[0] == "7201")
+            for name in ("AceptNpcSceneID", "AceptNpcDataID"):
+                target[header.index(name)] = "-1"
+            locations.write_text("\n".join("\t".join(row) for row in [header, *rows]) + "\n")
+        expected = {"prerequisites": [831], "auto_accept_next": 7201}
+    (tmp_path / "base-rules.json").write_text(json.dumps([base_rule]))
+    (tmp_path / "base-rewards.json").write_text(json.dumps({"960099": {"experience": 4, "silver": 6}}))
+    existing = tmp_path / "existing.toml"
+    existing.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["rewards.json","base-rewards.json"]\nmission_rules=["base-rules.json"]\n'
+    )
+    draft = {
+        "rules": [added_rule],
+        "fixed_rewards": {"960101": {"experience": 2, "silver": 3}},
+        "assigned_mission_ids": [7201],
+    }
+    result = tool.validate_overlay([tmp_path / "world.toml", existing], draft)
+    assert result["added_mission_ids"] == [7201]
+    assert result["updated_existing_routes"] == [
+        {
+            "mission_id": 7199,
+            "before": {"prerequisites": [831], "auto_accept_next": None},
+            "after": expected,
+        }
+    ]

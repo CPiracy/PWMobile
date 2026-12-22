@@ -37,8 +37,8 @@ for name in beast winged; do
 done
 ```
 
-Merge the explicitly authored rule and combat layer and the reviewed
-bonuses into new files, leaving the ordinary profiles intact.
+Keep the rule and bonus files separate. Add the combat targets and scenes
+to a private copy of the ordinary profile.
 
 ```sh
 uv run --locked python - "$work" <<'PY'
@@ -58,26 +58,18 @@ def write(name, data):
     (work / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-rules = read("guide-continuations-rules-test.json")
-rules.extend(read("guide-continuations-beetle-extra-rules-test.json"))
-write("rules-with-extra-beetles.json", rules)
 combat = read("guide-continuations-combat-test.json")
 combat["targets"].extend(read("guide-continuations-beetle-extra-targets-test.json"))
 write("combat-with-extra-beetles.json", combat)
-rewards = read("starter-rewards-with-continuations.json")
-extra = read("guide-continuations-beetle-extra-rewards-reviewed.json")
-if rewards.keys() & extra.keys():
-    raise ValueError("Duplicate extra beetle bonus")
-rewards.update(extra)
-write("rewards-with-extra-beetles.json", rewards)
 
 maps = tomlkit.parse((work / "maps-with-copies.toml").read_text(encoding="utf-8"))
 for name in ("beast", "winged"):
     maps["scenario"]["profiles"]["extra_scene"].append(tomlkit.item(read(f"extra-beetle-{name}.json")))
 (work / "maps-with-extra-beetles.toml").write_text(tomlkit.dumps(maps), encoding="utf-8")
 profile = tomlkit.parse((work / "guide-continuations-test.toml").read_text(encoding="utf-8"))
-profile["scenario"]["inputs"]["starter_rewards"] = "rewards-with-extra-beetles.json"
-profile["scenario"]["inputs"]["mission_rules"] = "rules-with-extra-beetles.json"
+inputs = profile["scenario"]["inputs"]
+inputs["starter_rewards"] = [inputs["starter_rewards"], "guide-continuations-beetle-extra-rewards-reviewed.json"]
+inputs["mission_rules"] = [inputs["mission_rules"], "guide-continuations-beetle-extra-rules-test.json"]
 profile["scenario"]["profiles"]["combat"] = "combat-with-extra-beetles.json"
 (work / "profile-with-extra-beetles.toml").write_text(tomlkit.dumps(profile), encoding="utf-8")
 PY

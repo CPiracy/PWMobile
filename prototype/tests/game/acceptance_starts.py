@@ -1,6 +1,5 @@
 """Run explicitly against a local four-city acceptance profile and disposable accounts."""
 
-import json
 import math
 import os
 import struct
@@ -23,6 +22,7 @@ from pwm.api.local_world import LocalWorldServer
 from pwm.config.acceptance import acceptance_gaps
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import localized_rows
+from pwm.config.mission_rules import read_mission_rules
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options, world_options
 from pwm.db import combat as combat_store
@@ -905,8 +905,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         assert covered == selected
 
     if interrupt and args.game_mission_rules:
-        rules = json.loads(args.game_mission_rules.read_text())
-        limits = {rule["limit_id"] for rule in rules}
+        rules = read_mission_rules(args.game_mission_rules)
+        limits = set(rules)
         rows = localized_rows(args.game_profession_cdn_root, "MisBase", None, ("LimitID",))
         selected = {i for i, row in rows.items() if int(row["LimitID"]) in limits}
         assert len(selected) == len(limits)
@@ -977,7 +977,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         assert covered == selected
         with serve() as (web, game), ThreadPoolExecutor(12) as pool:
             list(pool.map(check_continuation_restart, completed.values()))
-        alternative_limits = {rule["limit_id"] for rule in rules if "prerequisite_alternatives" in rule}
+        alternative_limits = {key for key, rule in rules.items() if rule.prerequisite_alternatives}
         for mission_id in sorted(key for key in selected if int(rows[key]["LimitID"]) in alternative_limits):
             mission = missions[mission_id]
             with serve() as (web, game), ThreadPoolExecutor(12) as pool:

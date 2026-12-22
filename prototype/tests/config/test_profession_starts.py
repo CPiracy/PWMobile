@@ -843,6 +843,11 @@ def test_deliveries_must_stand_on_the_guide_floor(world, tmp_path, strict, move_
     [
         None,
         "title_reward",
+        "split",
+        "duplicate_bonus_files",
+        "duplicate_rule_files",
+        "duplicate_bonus_key",
+        "duplicate_action_key",
         "temporary_title_reward",
         "unknown_limit",
         "logic_reference",
@@ -857,7 +862,13 @@ def test_deliveries_must_stand_on_the_guide_floor(world, tmp_path, strict, move_
     ],
 )
 def test_authored_continuation_rules_bind_to_local_catalog(world, tmp_path, problem):
-    """Load two distinct authored defeat objectives through the same rule format."""
+    """Load two distinct authored defeat objectives through the same rule format.
+
+    Args:
+        world: Launch options for the synthetic cities.
+        tmp_path: Isolated catalog and scenario files.
+        problem: Optional profile variation or invalid input.
+    """
     from pwm.game.global_missions import parse_missions
 
     rewards = setup_guide_deliveries(world, tmp_path)
@@ -956,6 +967,25 @@ def test_authored_continuation_rules_bind_to_local_catalog(world, tmp_path, prob
         "[scenario]\nguide_delivery_limits = [71, 72]\n"
         '[scenario.inputs]\nstarter_rewards = "rewards.json"\nmission_rules = "continuations.json"\n'
     )
+    if problem == "duplicate_bonus_key":
+        rewards.write_text('{"201": {},' + rewards.read_text()[1:])
+    if problem == "duplicate_action_key":
+        config.write_text('[{"logic_id": 404,' + config.read_text()[2:])
+    if problem in ("split", "duplicate_bonus_files", "duplicate_rule_files"):
+        extra = tmp_path / "more"
+        extra.mkdir()
+        (extra / "bonus.json").write_text(json.dumps({"201": values["201"]}))
+        if problem != "duplicate_bonus_files":
+            del values["201"]
+        rewards.write_text(json.dumps(values))
+        (extra / "rules.json").write_text(json.dumps(definitions[1:]))
+        if problem != "duplicate_rule_files":
+            config.write_text(json.dumps(definitions[:1]))
+        overlay.write_text(
+            "[scenario]\nguide_delivery_limits = [71, 72]\n"
+            '[scenario.inputs]\nstarter_rewards = ["more/bonus.json", "rewards.json"]\n'
+            'mission_rules = ["more/rules.json", "continuations.json"]\n'
+        )
     _, args = parse_options(
         [],
         database=":memory:",
@@ -969,7 +999,7 @@ def test_authored_continuation_rules_bind_to_local_catalog(world, tmp_path, prob
         with pytest.raises(ValueError, match="permanent system title"):
             game_options(args)
         return
-    if problem and problem != "title_reward":
+    if problem and problem not in ("title_reward", "split"):
         with pytest.raises(ValueError):
             game_options(args)
         return

@@ -17,7 +17,7 @@ from pwm.config.mission_catalog import (
 from pwm.config.profile_fields import Count, Distance, Id
 from pwm.config.quests import ClientAccept, Copy, Immediate, Wait
 from pwm.config.scenario import decode_nulls
-from pwm.config.starter_missions import fixed_reward, grounded_objective
+from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
 from pwm.events import record
 from pwm.game.global_game import SceneNpc
 
@@ -92,12 +92,34 @@ class Rule(Model):
     event_id: Id | None = None
 
 
+def read_mission_rules(path):
+    """Read authored rules and check limit IDs across the entire selection.
+
+    Args:
+        path: A local path or list of local paths in document order.
+
+    Returns:
+        Validated rules indexed by limit ID.
+
+    Raises:
+        ValueError: A file is invalid or a limit ID appears more than once.
+    """
+    adapter = TypeAdapter(Annotated[list[Rule], Field(min_length=1)])
+    rules = []
+    for _, entries in mission_documents(path):
+        rules.extend(adapter.validate_python(entries))
+    by_limit = {rule.limit_id: rule for rule in rules}
+    if len(by_limit) != len(rules):
+        raise ValueError("Duplicate authored mission limit")
+    return by_limit
+
+
 def load_continuations(root, path, rewards, quests, scenes):
     """Resolve authored objectives and register their required contacts.
 
     Args:
         root: Mounted catalog root.
-        path: Local JSON file with authored rules.
+        path: Local JSON file or list of files with authored rules.
         rewards: Local fixed rewards indexed by bonus reference.
         quests: Previously resolved quest profiles in prerequisite order.
         scenes: All registered maps, including selected mission copies.
@@ -108,16 +130,13 @@ def load_continuations(root, path, rewards, quests, scenes):
     Raises:
         ValueError: A rule, route, target or reward is missing or ambiguous.
     """
-    rules = TypeAdapter(Annotated[list[Rule], Field(min_length=1)]).validate_json(path.read_bytes())
-    by_limit = {rule.limit_id: rule for rule in rules}
-    if len(by_limit) != len(rules):
-        raise ValueError("Duplicate authored mission limit")
+    by_limit = read_mission_rules(path)
     catalog = read_mission_links(root)
     rows = read_mission_server_rows(root)
     selected = {key: by_limit[int(row["LimitID"])] for key, row in rows.items() if int(row["LimitID"]) in by_limit}
     resolved = {quest["mission_id"]: quest for quest in quests}
     if (
-        len(selected) != len(rules)
+        len(selected) != len(by_limit)
         or {rule.limit_id for rule in selected.values()} != by_limit.keys()
         or selected.keys() & resolved.keys()
     ):

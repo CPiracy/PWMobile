@@ -150,8 +150,8 @@ class Inputs(Model):
     send_mask_file: Name | None = None
     profession_cdn_root: Name | None = None
     random_names: Name | None = None
-    starter_rewards: Name | None = None
-    mission_rules: Name | None = None
+    starter_rewards: Name | Annotated[list[Name], Field(min_length=1)] | None = None
+    mission_rules: Name | Annotated[list[Name], Field(min_length=1)] | None = None
     bag_data: Name | None = None
     mount_skins: Name | None = None
     knapsack_catalog: Name | None = None
@@ -354,7 +354,11 @@ def resolve_scenario(files):
     arguments = {argument_name(key): value for key, value in values.items()}
     for key, name in inputs.items():
         owner = files.owners["scenario", "inputs", key]
-        arguments[argument_name(key)] = (owner.parent / name).resolve()
+        arguments[argument_name(key)] = (
+            [(owner.parent / item).resolve() for item in name]
+            if isinstance(name, list)
+            else (owner.parent / name).resolve()
+        )
     for key, profile in profiles.items():
         source = ("scenario", "profiles", key)
         if key == "extra_scene":

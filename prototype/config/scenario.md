@@ -429,6 +429,24 @@ delivery and checks the resulting balance.
 
 ### Configure authored continuation rules
 
+Both `starter_rewards` and `mission_rules` accept a path or a nonempty
+array of paths in TOML. Resolve
+relative names from the TOML file that declares the array. Each rule file
+contains a nonempty JSON array. Each reward file contains a JSON object.
+
+```toml
+[scenario.inputs]
+starter_rewards = ["starters.json", "verified-bonuses.json", "lab-bonuses.json"]
+mission_rules = ["guide-rules.json", "practice-rules.json"]
+```
+
+Declare each array in one TOML file. Repeating its key in another file
+does not append entries. The loader rejects repeated JSON fields,
+duplicate limit IDs and overlapping bonus keys. It
+resolves prerequisites across the combined rules before opening the world.
+Keep test values in a separate file so you can replace them independently.
+The single-file CLI options still accept one path each.
+
 Set `scenario.inputs.mission_rules` to a separate local JSON file (or use
 `--game-mission-rules`) together with `starter_rewards`. The file contains
 explicit rules matched by `LimitID` and `LogicID0`. Each rule admits the

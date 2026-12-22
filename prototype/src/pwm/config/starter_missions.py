@@ -15,15 +15,53 @@ from pwm.game.global_game import SceneNpc
 from pwm.game.global_inventory import positive_item_integer
 
 
+def mission_documents(paths):
+    """Read each mission input without allowing duplicate JSON fields.
+
+    Args:
+        paths: A single input path or a list of input paths.
+
+    Yields:
+        The input path and the decoded document for each source.
+
+    Raises:
+        ValueError: No files were selected or a document is ambiguous.
+    """
+    if not paths:
+        raise ValueError("Expected a mission document")
+    for path in paths if isinstance(paths, list) else [paths]:
+        yield path, json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_fields)
+
+
+def _unique_fields(pairs):
+    """Reject duplicate fields before converting the object to a dictionary.
+
+    Args:
+        pairs: Key and value pairs in source order.
+
+    Returns:
+        The decoded object.
+
+    Raises:
+        ValueError: The same key occurs twice in one object.
+    """
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Duplicate mission field {key!r}")
+        fields[key] = value
+    return fields
+
+
 def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, continuation_rules=None):
     """Build the supported guide objectives for every mapped profession.
 
     Args:
         root: Mounted resource root.
         profiles: Parsed scenes in launch order.
-        rewards_path: Local fixed rewards indexed by bonus ID.
+        rewards_path: One file or a list of disjoint fixed rewards indexed by bonus ID.
         delivery_limits: Optional reviewed limits for same-guide continuations.
-        continuation_rules: Optional file of authored continuation rules.
+        continuation_rules: Optional file or list of authored continuation rules.
 
     Returns:
         Starting quests, reviewed deliveries and scene copies containing their guides.
@@ -33,9 +71,13 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, cont
     """
     if root is None:
         raise ValueError("Starter missions require a profession CDN root")
-    rewards = json.loads(rewards_path.read_text(encoding="utf-8-sig"))
-    if not isinstance(rewards, dict):
-        raise ValueError("Expected fixed starter rewards keyed by bonus ID")
+    rewards = {}
+    for path, entries in mission_documents(rewards_path):
+        if not isinstance(entries, dict):
+            raise ValueError("Expected fixed starter rewards keyed by bonus ID")
+        if overlap := rewards.keys() & entries.keys():
+            raise ValueError(f"Duplicate starter bonus IDs in {path}: {sorted(overlap)}")
+        rewards.update(entries)
     cities = {p.class_id: p for p in profiles if p.start_professions}
     origins = {job: city for city, p in cities.items() for job in p.start_professions}
     jobs = localized_rows(root, "ProfessionConfig_Com", origins.keys(), ("XinShouMisId",))

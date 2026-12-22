@@ -6,7 +6,8 @@ The [recorded checks](../../../research/quest-runtime.md#штатный-пере
 describe the portal, the object and the delivery. Keep the mounted data and
 the generated profiles outside the repository.
 
-Append these two rules to the JSON array selected by `mission_rules`.
+Save these two rules as `jump-rules.json`. Include its path in the
+`mission_rules` array alongside the existing rule files.
 
 ```json
 [
@@ -34,7 +35,8 @@ Append these two rules to the JSON array selected by `mission_rules`.
 ]
 ```
 
-Add the two entries to the combined `starter_rewards` object.
+Save these two entries as `jump-rewards.json`. Include its path in the
+`starter_rewards` array alongside the existing reward files.
 Enable `"2080": {"bound": true}` in the table-backed bag's `items`.
 The mounted bag table supplies stack limits.
 

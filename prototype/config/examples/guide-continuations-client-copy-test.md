@@ -29,9 +29,8 @@ uv run --locked python ../experiments/prepare_mounted_copy_scene.py \
   --output "$work/client-copy-183.json"
 ```
 
-Merge the explicitly authored rule, combat targets and bonus in new files.
-Append scene 183 to a second copy of the map settings, and point a second
-continuation overlay at those outputs.
+Keep the rule and bonus files separate. Add the combat targets and scenes
+to a private copy of the ordinary profile.
 
 ```sh
 uv run --locked python - "$work" <<'PY'
@@ -51,25 +50,17 @@ def write(name, data):
     (work / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-rules = read("guide-continuations-rules-test.json")
-rules.extend(read("guide-continuations-client-copy-rules-test.json"))
-write("rules-with-client-copy.json", rules)
 combat = read("guide-continuations-combat-test.json")
 combat["targets"].extend(read("guide-continuations-client-copy-targets-test.json"))
 write("combat-with-client-copy.json", combat)
-rewards = read("starter-rewards-with-continuations.json")
-extra = read("guide-continuations-client-copy-rewards-test.json")
-if rewards.keys() & extra.keys():
-    raise ValueError("Duplicate client-copy bonus")
-rewards.update(extra)
-write("rewards-with-client-copy.json", rewards)
 
 maps = tomlkit.parse((work / "maps-with-copies.toml").read_text(encoding="utf-8"))
 maps["scenario"]["profiles"]["extra_scene"].append(tomlkit.item(read("client-copy-183.json")))
 (work / "maps-with-client-copy.toml").write_text(tomlkit.dumps(maps), encoding="utf-8")
 profile = tomlkit.parse((work / "guide-continuations-test.toml").read_text(encoding="utf-8"))
-profile["scenario"]["inputs"]["starter_rewards"] = "rewards-with-client-copy.json"
-profile["scenario"]["inputs"]["mission_rules"] = "rules-with-client-copy.json"
+inputs = profile["scenario"]["inputs"]
+inputs["starter_rewards"] = [inputs["starter_rewards"], "guide-continuations-client-copy-rewards-test.json"]
+inputs["mission_rules"] = [inputs["mission_rules"], "guide-continuations-client-copy-rules-test.json"]
 profile["scenario"]["profiles"]["combat"] = "combat-with-client-copy.json"
 (work / "profile-with-client-copy.toml").write_text(tomlkit.dumps(profile), encoding="utf-8")
 PY

@@ -77,12 +77,14 @@ def test_profile_calendar_reset(tmp_path):
         packets = send(client, global_heavenfall.CHALLENGE, challenge)
         assert dict(scalar_fields(packets[10954]))[1] == tower.class_id
         assert (ACTIVENESS_UPDATE in packets) == credited
-        entry = send(client, 10276, integer(1, 1))
-        check_attempts(entry, attempts)
-        assert 10870 in entry, "Charged tower attempt has no opponent"
-        actor = dict(scalar_fields(dict(scalar_fields(entry[10870]))[1]))
+        client.send(10276, integer(1, 1))
+        entry = list(case.replies(client))
+        check_attempts(dict(entry), attempts)
+        actors = [dict(scalar_fields(dict(scalar_fields(body))[1])) for command, body in entry if command == 10870]
+        opponents = [actor for actor in actors if actor[1] == target]
+        assert len(opponents) == 1, (target, opponents)
         hp = game.combat_targets[tower.class_id, target].hp
-        assert (actor[1], actor[12], actor[15]) == (target, hp, hp)
+        assert (opponents[0][12], opponents[0][15]) == (hp, hp)
 
     def defeat(client):
         """Use two confirmed hits, respecting the persisted cooldown across restarts."""

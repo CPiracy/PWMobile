@@ -943,14 +943,15 @@ def test_missing_continuation_types_are_refined_by_automatic_flags(tmp_path, cap
         "18\t0\t0\t2\t3\t1\t1\t1\n"
         "19\t0\t0\t2\t5\t0\t0\t1\n"
         "20\t1\t0\t2\t3\t0\t0\t1\n"
-        "21\t0\t0\t2\t7\t1\t0\t1\n",
+        "21\t0\t0\t2\t7\t1\t0\t1\n"
+        "22\t0\t0\t2\t13\t0\t0\t1\n",
         encoding="utf-8",
     )
     mission_chain_gaps(tmp_path, {11: SimpleNamespace(start_professions=(1,))})
     event = json.loads(capsys.readouterr().out)
-    assert event["missing_server_continuation_types"] == {"candidate": 8, "unsupported": 1}
+    assert event["missing_server_continuation_types"] == {"candidate": 9, "unsupported": 1}
     assert event["candidate_modes"] == {
-        "manual": 1,
+        "manual": 2,
         "automatic_delivery": 1,
         "area_interaction": 1,
         "unsupported_trigger": 1,
@@ -1078,7 +1079,7 @@ def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
     mission_chain_gaps(tmp_path, missions)
     event = json.loads(capsys.readouterr().out)
     assert event["server_missing"] == 4
-    assert event["candidate_modes"] == {"unknown": 2}
+    assert event["candidate_modes"] == {"unknown": 3}
     assert event["starting_chain_frontiers"][0]["examples"] == [
         {"kind": "server_mission", "mission_id": 13, "path": [11, 12, 13], "mis_type": 2, "logic_type": 3}
     ]
@@ -1870,7 +1871,9 @@ def test_portal_needs_a_mission_that_can_remain_accepted(action, issue):
         ((2, 14), "unsupported"),
         ((2, 13), "unsupported"),
         ((1, 3), "unsupported"),
-        ((2, 5), "unsupported"),
+        ((2, 5), "candidate"),
+        ((4, 5), "candidate"),
+        ((3, 3), "candidate"),
     ],
 )
 def test_missing_server_continuations_only_report_type_candidates(tmp_path, capsys, type_pair, category):

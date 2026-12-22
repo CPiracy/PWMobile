@@ -29,6 +29,8 @@ def test_profile_calendar_reset(tmp_path):
     case = fixture.HeavenfallEntry()
     mission_id = 299
     mission = integer(1, mission_id)
+    continuation_id = 582
+    continuation_request = integer(1, continuation_id)
     challenge = integer(1, global_heavenfall.FIRST_FLOOR)
     with global_world_time.calendar(files.model.game):
         boundary = global_world_time.next_world_reset(20_000 * global_world_time.DAY_SECONDS)
@@ -50,12 +52,24 @@ def test_profile_calendar_reset(tmp_path):
         return dict(case.replies(client))
 
     def select(client, role, scene, attempts):
-        """Restore the selected character on the expected map and check its daily limit."""
+        """Restore the selected character on the expected map and check its daily limit.
+
+        Args:
+            client: Connected loopback game client.
+            role: Character ID.
+            scene: Expected restored scene profile.
+            attempts: Remaining attempts for the selected character.
+
+        Returns:
+            Response packets from acknowledging the restored scene.
+        """
         case.take(client, 10003)
         packets = send(client, 11271, integer(1, role))
         assert dict(scalar_fields(packets[12354])) == {1: 0, 2: role}
         assert dict(scalar_fields(packets[10954]))[1] == scene.class_id
-        check_attempts(send(client, 10276, integer(1, 1)), attempts)
+        acknowledgement = send(client, 10276, integer(1, 1))
+        check_attempts(acknowledgement, attempts)
+        return acknowledgement
 
     def check_attempts(packets, attempts):
         """Verify the client's remaining daily attempts."""
@@ -114,6 +128,18 @@ def test_profile_calendar_reset(tmp_path):
             stack.quantity for stack in load_bag(database, role).values() if stack.item_id == activity.reward.item_id
         )
 
+    def refuse_continuation(client):
+        """Check that the optional continuation cannot be accepted or settled.
+
+        Args:
+            client: Connected loopback game client.
+        """
+        accepted = send(client, 11257, continuation_request)
+        assert dict(scalar_fields(accepted[10482])) == {2: 0}
+        refused = send(client, 12895, continuation_request)
+        assert dict(scalar_fields(refused[12550])) == {1: continuation_id, 2: 0}
+        assert 11468 not in refused and 12432 not in refused
+
     limit = global_heavenfall.DAILY_ATTEMPTS
     with serve() as (web, game):
         activity = game.activeness
@@ -121,6 +147,12 @@ def test_profile_calendar_reset(tmp_path):
         with global_world_time.calendar(files.model.game):
             assert (activity.day(boundary - 1), activity.day(boundary)) == (previous_day, current_day)
         quest = game.missions[mission_id]
+        continuation = game.missions.get(continuation_id)
+        if continuation is not None:
+            assert continuation.prerequisites == (mission_id,)
+            assert continuation.npc == quest.turn_in_npc == continuation.turn_in_npc
+            assert continuation.countdown_seconds == 5
+            assert (continuation.experience, continuation.silver) == (1, 1)
         (target,) = quest.copy_scene.defeat_targets
         role = game.create_role("local", "CalendarReset", {2: 0, 3: 1}, [])["id"]
         with web.transaction(write=True) as database:
@@ -133,6 +165,8 @@ def test_profile_calendar_reset(tmp_path):
         with case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
             select(client, role, city, limit)
             check_points(client, 0, 0)
+            if continuation is not None:
+                refuse_continuation(client)
             assert 10482 in send(client, 11257, mission)
             enter_floor(client, limit - 1, credited=True)
             check_points(client, activity.rule.points, 1)
@@ -165,16 +199,50 @@ def test_profile_calendar_reset(tmp_path):
             assert activity.progress(database, role, previous_day)[0] == 1
             assert activity.progress(database, role, current_day)[0] == 0
         leave_floor(client, limit)
+        if continuation is not None:
+            refuse_continuation(client)
+            with web.transaction() as database:
+                assert missions.mission_stage(database, role, continuation_id) is None
         assert dict(scalar_fields(send(client, 12895, mission)[12550])) == {1: mission_id, 2: 1}
         expected = before[0] + quest.silver, before[1] + quest.skill_soul
         assert holdings(web, game, role) == expected
         assert dict(scalar_fields(send(client, 12895, mission)[12550])) == {1: mission_id, 2: 0}
         check_points(client, 0, 0)
         assert holdings(web, game, role) == expected
+        if continuation is not None:
+            accepted = send(client, 11257, continuation_request)
+            assert dict(scalar_fields(accepted[10482]))[2] == 1
+            assert dict(scalar_fields(accepted[11525])) == {1: continuation_id, 2: 0, 3: 0, 4: 5}
+            experience_before = game.role("local", role)["experience"]
+            clock.return_value += 2
+            assert dict(scalar_fields(send(client, 12895, continuation_request)[12550])) == {
+                1: continuation_id,
+                2: 0,
+            }
+            assert game.role("local", role)["experience"] == experience_before
+            assert holdings(web, game, role) == expected
+            clock.return_value += 2
 
     with serve() as (web, game), case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
-        select(client, role, city, limit)
+        entry = select(client, role, city, limit)
         assert holdings(web, game, role) == expected
+        if continuation is not None:
+            assert dict(scalar_fields(entry[11525])) == {1: continuation_id, 2: 0, 3: 0, 4: 1}
+            with web.transaction() as database:
+                assert missions.mission_stage(database, role, continuation_id) == missions.ACCEPTED
+            assert game.role("local", role)["experience"] == experience_before
+            assert dict(scalar_fields(send(client, 12895, continuation_request)[12550])) == {
+                1: continuation_id,
+                2: 0,
+            }
+            clock.return_value += 1
+            claimed = send(client, 12895, continuation_request)
+            assert dict(scalar_fields(claimed[12550])) == {1: continuation_id, 2: 1}
+            assert dict(scalar_fields(claimed[11468])) == {1: continuation.experience}
+            expected = expected[0] + continuation.silver, expected[1]
+            experience_after = experience_before + continuation.experience
+            assert game.role("local", role)["experience"] == experience_after
+            assert holdings(web, game, role) == expected
         enter_floor(client, limit - 1, credited=True)
         check_points(client, activity.rule.points, 1)
         claimed = send(client, ACTIVENESS_CLAIM, claim)
@@ -194,3 +262,14 @@ def test_profile_calendar_reset(tmp_path):
             assert activity.progress(database, role, current_day) == (1, 1 << activity.reward.award_index)
             assert activity_items(database, role) == activity_items_before + activity.reward.quantity
         assert holdings(web, game, role) == expected
+
+    if continuation is not None:
+        with serve() as (web, game), case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
+            select(client, role, tower, limit - 2)
+            leave_floor(client, limit - 2)
+            refuse_continuation(client)
+            with web.transaction() as database:
+                assert missions.mission_stage(database, role, mission_id) == missions.TURNED_IN
+                assert missions.mission_stage(database, role, continuation_id) == missions.TURNED_IN
+            assert game.role("local", role)["experience"] == experience_after
+            assert holdings(web, game, role) == expected

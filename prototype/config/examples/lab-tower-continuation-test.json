@@ -1,0 +1,21 @@
+[
+  {
+    "mission_id": 582,
+    "scene_class": 6,
+    "prerequisite_id": 299,
+    "npc": {
+      "data_id": 5522,
+      "position": [
+        156.49,
+        300.01,
+        205
+      ],
+      "radius": 2
+    },
+    "action": {
+      "countdown_seconds": 5
+    },
+    "experience": 1,
+    "silver": 1
+  }
+]

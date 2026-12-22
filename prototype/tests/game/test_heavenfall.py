@@ -14,13 +14,15 @@ import test_global_practice as practice
 from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.config.acceptance import acceptance_gaps
+from pwm.config.world import read_profile
 from pwm.db import combat as combat_store
 from pwm.db import roles
 from pwm.db.errors import IntegrityError
-from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, mission_stage
 from pwm.game import global_heavenfall
 from pwm.game.global_activeness import ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
 from pwm.game.global_game import GameHandler, GlobalGameServer, Scene, SceneNpc
+from pwm.game.global_shop import SILVER_COIN, wallet_balance
 from pwm.game.navigation import PoleGrid
 
 BOOKER = (156.49, 300.01, 205)
@@ -527,6 +529,118 @@ class HeavenfallEntry(unittest.TestCase):
             self.replies(client)
             client.send(12895, mission)
             self.assertNotIn(12432, dict(self.replies(client)))
+
+    def test_authored_tower_continuation_persists_countdown_and_single_reward(self):
+        """Require tower delivery, five seconds, and a single local test reward."""
+        serve, skill, target = self.floor_encounter(health=10)
+        example = Path(__file__).resolve().parents[2] / "config/examples/lab-tower-continuation-test.json"
+        continuation = read_profile(example, encoding="utf-8")
+        serve.keywords["quest"] = [serve.keywords["quest"], *continuation]
+        serve.keywords["combat"]["targets"][0].pop("requires_mission")
+        self.assertFalse(
+            any("mission 299 in scene 242" in gap for gap in acceptance_gaps(serve.args[0], serve.keywords))
+        )
+        parent = integer(1, 299)
+        child = integer(1, 582)
+        clock = Mock(return_value=RESET - 60)
+
+        def request(client, command, payload=b""):
+            """Send a request and collect its response packets.
+
+            Args:
+                client: Connected loopback game client.
+                command: Game request ID.
+                payload: Serialized request fields.
+
+            Returns:
+                Reply payloads keyed by command ID.
+            """
+            client.send(command, payload)
+            return dict(self.replies(client))
+
+        def holdings(web, game, role):
+            """Read the experience and wallet balance after a completed request.
+
+            Args:
+                web: Local world owning the persisted account and wallet.
+                game: Game server owning the role profile.
+                role: Character ID.
+
+            Returns:
+                Current experience and silver balance.
+            """
+            with web.transaction() as db:
+                silver = wallet_balance(db, role, SILVER_COIN, game.wallet_defaults.get(SILVER_COIN, 0))
+            return game.role("local", role)["experience"], silver
+
+        def assert_child_refused(client):
+            """Check that the continuation cannot be accepted or settled.
+
+            Args:
+                client: Connected loopback game client.
+            """
+            self.assertEqual(dict(scalar_fields(request(client, 11257, child)[10482])), {2: 0})
+            refused = request(client, 12895, child)
+            self.assertEqual(dict(scalar_fields(refused[12550])), {1: 582, 2: 0})
+            self.assertNotIn(11468, refused)
+            self.assertNotIn(12432, refused)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = clock
+            self.take(client, 10003)
+            role = self.create(client, "TowerContinuation")
+            self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as db:
+                roles.save_stats(db, role, level=27)
+            request(client, 10276, integer(1, 1))
+            assert_child_refused(client)
+            self.assertEqual(dict(scalar_fields(request(client, 11257, parent)[10482]))[2], 1)
+            self.assertIn(10954, request(client, 12497, integer(1, 1)))
+            request(client, 10276, integer(1, 1))
+            victory = request(client, 12890, integer(1, skill) + integer(2, target))
+            self.assertEqual(dict(scalar_fields(victory[11827])), {1: 299, 2: 0, 3: 2})
+            self.assertIn(10954, request(client, 10449))
+            request(client, 10276, integer(1, 1))
+            assert_child_refused(client)
+            with web.transaction() as db:
+                self.assertEqual(mission_stage(db, role, 299), COMPLETED)
+                self.assertIsNone(mission_stage(db, role, 582))
+            self.assertEqual(dict(scalar_fields(request(client, 12895, parent)[12550])), {1: 299, 2: 1})
+            before = holdings(web, game, role)
+            accepted = request(client, 11257, child)
+            self.assertEqual(dict(scalar_fields(accepted[10482]))[2], 1)
+            self.assertEqual(dict(scalar_fields(accepted[11525])), {1: 582, 2: 0, 3: 0, 4: 5})
+            clock.return_value += 2
+            self.assertEqual(dict(scalar_fields(request(client, 12895, child)[12550])), {1: 582, 2: 0})
+            self.assertEqual(holdings(web, game, role), before)
+
+        clock.return_value += 2
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = clock
+            self.assertEqual(tuple(round(axis, 2) for axis in self.select(client, role, class_id=6)), BOOKER)
+            packets = dict(self.replies(client))
+            self.assertEqual(dict(scalar_fields(packets[11525])), {1: 582, 2: 0, 3: 0, 4: 1})
+            self.assertEqual(dict(scalar_fields(request(client, 12895, child)[12550])), {1: 582, 2: 0})
+            with web.transaction() as db:
+                self.assertEqual(mission_stage(db, role, 299), TURNED_IN)
+                self.assertEqual(mission_stage(db, role, 582), ACCEPTED)
+            self.assertEqual(holdings(web, game, role), before)
+            clock.return_value += 1
+            claimed = request(client, 12895, child)
+            self.assertEqual(dict(scalar_fields(claimed[12550])), {1: 582, 2: 1})
+            self.assertEqual(dict(scalar_fields(claimed[11468])), {1: 1})
+            expected = before[0] + 1, before[1] + 1
+            self.assertEqual(dict(scalar_fields(claimed[12432]))[10], expected[1])
+            self.assertEqual(holdings(web, game, role), expected)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = clock
+            self.select(client, role, class_id=6)
+            self.replies(client)
+            assert_child_refused(client)
+            with web.transaction() as db:
+                self.assertEqual(mission_stage(db, role, 582), TURNED_IN)
+            self.assertEqual(holdings(web, game, role), expected)
 
     @patch("pwm.game.global_game.time_ns")
     def test_paid_floor_remains_playable_independent_of_mission_turn_in(self, attack_clock):

@@ -91,3 +91,24 @@ def test_mounted_limit_aliases_report_collision_and_missing_rule(tmp_path):
     )
     with pytest.raises(ValueError, match=r"missing limits \[94\].*ambiguous limits \{93: \[11, 12\]\}"):
         load_continuations(tmp_path, rules, {}, [], {})
+
+
+@pytest.mark.parametrize(
+    ("steps", "error"),
+    [([12, 13], None), ([13, 12], None), ([12, 13, 13], "IDs must be distinct"), ([], "at least 1 item")],
+)
+def test_rule_documents_require_distinct_client_steps(tmp_path, steps, error):
+    """Reject repeated client steps before resolving the authored route.
+
+    Args:
+        tmp_path: Disposable directory for an authored rule file.
+        steps: Ordered synthetic client step IDs.
+        error: Expected structural diagnostic, or None for a valid sequence.
+    """
+    source = tmp_path / "client-steps.json"
+    source.write_text(json.dumps([rule(93) | {"client_steps": steps}]), encoding="utf-8")
+    if error is None:
+        assert read_mission_rules(source)[93].client_steps == steps
+    else:
+        with pytest.raises(ValueError, match=rf"(?s)client-steps.json.*client_steps.*{error}"):
+            read_mission_rules(source)

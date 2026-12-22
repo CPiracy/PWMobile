@@ -15,7 +15,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.profile_fields import Count, Distance, Id
-from pwm.config.quests import ClientAccept, Copy, Immediate, Wait
+from pwm.config.quests import ClientAccept, Copy, DistinctIds, Immediate, Wait
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
 from pwm.events import record
@@ -81,7 +81,7 @@ class Rule(Model):
     client_accept: ClientAccept | None = None
     client_copy: bool = False
     client_action: bool = False
-    client_steps: Annotated[list[Id], Field(min_length=1)] | None = None
+    client_steps: Annotated[DistinctIds, Field(min_length=1)] | None = None
     turn_in_on_interaction: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None

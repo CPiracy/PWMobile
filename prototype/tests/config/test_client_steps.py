@@ -40,7 +40,9 @@ def test_client_steps_require_explicit_local_route():
     ],
 )
 def test_client_steps_never_skip_server_state_or_branches(steps, changes, existing):
-    """Reject missing, reordered, ambiguous and already configured steps."""
-    rule = Rule(limit_id=14, logic_id=30, action={"complete_on_accept": True}, client_steps=steps)
+    """Exercise all route checks independently of the schema validation."""
+    rule = Rule(limit_id=14, logic_id=30, action={"complete_on_accept": True}, client_steps=[12, 13]).model_copy(
+        update={"client_steps": steps}
+    )
     with pytest.raises(ValueError, match="client steps"):
         authored_predecessors(route() | changes, {14: rule}, existing)

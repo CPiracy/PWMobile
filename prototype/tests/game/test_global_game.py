@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Thread, current_thread
 from time import monotonic, sleep, time
-from unittest.mock import ANY, Mock, call, patch
+from unittest.mock import ANY, DEFAULT, Mock, call, patch
 
 from listeners import running_listeners
 from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, assert_game_config, integer, position, text
@@ -21414,6 +21414,30 @@ class GlobalGameTest(LoopbackCase):
         profile.write_text(json.dumps({"class_id": 11, "spawn": SPAWN, "npcs": [npc, npc]}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Duplicate NPC ID"):
             load_scene(profile)
+
+    def test_role_creation_retries_busy_storage_once_without_leaving_partial_roles(self):
+        """Roll back an interrupted creation before retrying or accepting another request."""
+        busy = sqlite3.OperationalError("database is busy")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        for failures in (1, 2):
+            with self.subTest(failures=failures):
+                self.database = self.directory / f"creation-{failures}.sqlite3"
+                with self.serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    with patch.object(
+                        game,
+                        "initialize_missing_stats",
+                        wraps=game.initialize_missing_stats,
+                        side_effect=[busy] * failures + [DEFAULT],
+                    ) as initialize:
+                        if failures == 2:
+                            client.send(10004, text(1, "River") + integer(2, 0) + integer(3, 1))
+                            self.assertEqual(self.take(client, 10005), {1: 1})
+                            self.assertEqual(initialize.call_count, 2)
+                            self.assertFalse(game.roles("local"))
+                        role = self.create(client, "River")
+                    self.read_scene(client, role)
+                    self.assertEqual([row["id"] for row in game.roles("local")], [role])
 
     def test_role_name_errors_allow_correction_and_preserve_the_roster_after_restart(self):
         """Distinguish invalid names from normalized duplicates before entering the scene."""

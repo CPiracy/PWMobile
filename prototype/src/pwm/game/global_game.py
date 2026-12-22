@@ -11658,7 +11658,17 @@ class GameHandler(BaseRequestHandler):
         """
         try:
             name, fields, appearance = role_request(payload)
-            role = self.server.create_role(self.account.id, name, fields, appearance)
+            for attempt in (1, 2):
+                try:
+                    role = self.server.create_role(self.account.id, name, fields, appearance)
+                    break
+                except storage_errors.OperationalError as error:
+                    if not write_contention(error, include_locked=False):
+                        raise
+                    record("game_role_creation_storage_busy", attempt=attempt)
+                    if attempt == 2:
+                        self.reply(CREATE_ROLE_RESULT, CreateRoleResult(create_result=1).SerializeToString())
+                        return
         except storage_errors.IntegrityError:
             self.reply(CREATE_ROLE_RESULT, CreateRoleResult(create_result=2).SerializeToString())
             return

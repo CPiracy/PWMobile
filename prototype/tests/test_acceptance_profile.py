@@ -1310,6 +1310,51 @@ def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, c
     assert event["unconfigured_sources"] == [38]
 
 
+@pytest.mark.parametrize(
+    ("copy_reference", "as_copy", "conflict"), [(0, False, False), (72, True, False), (0, True, True)]
+)
+def test_mission_copy_template_does_not_cover_a_permanent_source(tmp_path, capsys, copy_reference, as_copy, conflict):
+    """Distinguish a registered map profile from its on-demand mission use."""
+    import json
+    import struct
+
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+    from pwm.game.navigation import PoleGrid
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\n"
+        "11\t1\t1\t0\t11\t0\n"
+        f"38\t1\t1\t{copy_reference}\t38\t0\n",
+        encoding="utf-8",
+    )
+    spawn = (0.25, 2.5, 0.25)
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + cell * 2)
+    source, destination = (
+        Scene(key, spawn, ground=ground, require_ground_contact=True, recovery_point=spawn) for key in (11, 38)
+    )
+    action = (
+        {"copy_scene": {"scene_class": 38, "min_level": 1, "profession": 0, "excluded_missions": []}}
+        if as_copy
+        else {"complete_on_accept": True}
+    )
+    mission = {
+        "mission_id": 17,
+        "scene_class": 11,
+        "npc": {"data_id": 6, "position": list(spawn), "radius": 1},
+        "action": action,
+    }
+    gaps = acceptance_gaps(source, {"extra_scenes": [destination], "quest": mission}, scene_root=tmp_path)
+    assert ("Local source scene 38 is configured as a mission copy template" in gaps) is conflict
+    events = map(json.loads, capsys.readouterr().out.splitlines())
+    (event,) = (r for r in events if r["event"] == "acceptance_scene_coverage")
+    assert event["mission_copy_templates"] == ([38] if as_copy else [])
+    assert event["local_sources_as_copy_templates"] == ([38] if conflict else [])
+
+
 def test_mounted_acceptance_requires_verified_recovery_on_every_configured_scene(tmp_path):
     """Report unverified public, additional and home scenes before opening a mounted world.
 

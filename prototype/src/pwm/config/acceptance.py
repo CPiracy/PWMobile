@@ -32,13 +32,14 @@ from pwm.game.global_missions import (
 )
 
 
-def report_scene_coverage(root, registered, home):
+def report_scene_coverage(root, registered, home, *, copy_destinations):
     """Compare local source rows with configured scenes without starting instances.
 
     Args:
         root: Mounted resource directory for profession and scene tables.
         registered: Configured scenes by class ID.
         home: Optional private template excluded from ordinary scene routes.
+        copy_destinations: Scene classes used as on-demand mission destinations.
 
     Returns:
         Missing catalog or source scene diagnostics.
@@ -52,6 +53,8 @@ def report_scene_coverage(root, registered, home):
         return ["Missing SceneClass for mounted scene coverage"]
     rows, sources = local_scene_sources(root)
     missing = sorted(sources - registered.keys())
+    copy_templates = registered.keys() & copy_destinations
+    conflicting_sources = sorted(sources & copy_templates)
     configured = set(registered)
     if home is not None:
         configured.add(home.class_id)
@@ -72,10 +75,14 @@ def report_scene_coverage(root, registered, home):
         unregistered_examples=examples,
         local_sources=len(sources),
         home_template=home.class_id if home is not None else None,
+        mission_copy_templates=sorted(copy_templates),
+        local_sources_as_copy_templates=conflicting_sources,
         unconfigured_sources=missing,
         outside_catalog=sorted(configured - rows.keys()),
     )
-    return [f"Missing local source scene {key}" for key in missing]
+    return [f"Missing local source scene {key}" for key in missing] + [
+        f"Local source scene {key} is configured as a mission copy template" for key in conflicting_sources
+    ]
 
 
 def automatic_level_gaps(automatic, limit, professions, stats, models, *, manual_rule=None):
@@ -176,9 +183,10 @@ def acceptance_gaps(
             gaps.append(f"Scene {profile.class_id}: missing usable SceneClass Safe or safe_point_fallback")
     if options.get("recovery_cast_ms") is None and recovery_routes_enabled(scenes):
         gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")
-    if scene_root is not None:
-        gaps.extend(report_scene_coverage(scene_root, registered, home))
     missions = parse_missions(options.get("quest") or None)
+    if scene_root is not None:
+        copy_destinations = {mission.copy_scene.scene_class for mission in missions.values() if mission.copy_scene}
+        gaps.extend(report_scene_coverage(scene_root, registered, home, copy_destinations=copy_destinations))
     automatic, transitions = progression_rules(options.get("progression"))
     gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     starts = starting_routes(scene, registered, missions)

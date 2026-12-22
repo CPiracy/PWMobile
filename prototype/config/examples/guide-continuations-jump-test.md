@@ -84,3 +84,63 @@ PWM_ACCEPTANCE_PROFILE="$maps:$mask:$missions" \
 
 The loopback client drives a synthetic descent between configured areas.
 Verify the actual controls and landing trajectory separately in the app.
+
+## Two additional loopback routes
+
+Use the [extra battle profiles](guide-continuations-beetle-extra-test.md)
+for 1975 and 1976. Append [the interaction rules](guide-continuations-jump-extra-rules-test.json)
+to the `mission_rules` file list and [the test rewards](guide-continuations-jump-extra-rewards-test.json)
+to `starter_rewards`. Each new step pays one XP and one silver in this test.
+Portal IDs 900001 and 900002, transfer points, landing zones and payouts
+are local fixtures. Keep them out of the client acceptance profile until
+the corresponding requests and locations are measured.
+
+In the 28-scene lab profile, add these fields to the existing primary
+scene 91. Insert the flag before its child tables.
+
+```toml
+practice_jump = true
+
+[scenario.profiles.scene.mission_portal]
+portal_id = 900001
+mission_id = 313
+source = [109.05,306.39,275.75]
+radius = 1.25
+destination = [101.71,330.27,277.9]
+
+[scenario.profiles.scene.jump_landing]
+mission_id = 313
+departure = [101.71,330.27,277.9]
+departure_radius = 1.5
+landing = [109.30,306.39,275.75]
+landing_radius = 1.5
+```
+
+Add the following to the existing entry for scene 38 in the extra scene
+array. Keep both child tables before the next array element.
+
+```toml
+practice_jump = true
+
+[scenario.profiles.extra_scene.mission_portal]
+portal_id = 900002
+mission_id = 315
+source = [234.94,299.41,157.65]
+radius = 1.25
+destination = [159.58,330.16,251.25]
+
+[scenario.profiles.extra_scene.jump_landing]
+mission_id = 315
+departure = [151.75,330.85,249.25]
+departure_radius = 0.24
+landing = [235.19,299.41,157.65]
+landing_radius = 1.5
+```
+
+Run the same loopback test as above. Check 1975 → 313 → 314 and
+1976 → 315 → 316. The portal requires an accepted mission. Using it
+must preserve that state until the player interacts with the object.
+For 315 walk from the interaction point to the separate takeoff area.
+The cell at the object has extra navigation intervals and cannot serve
+as an unconditional jump origin. Verify the descent, the next hand-in
+and rejection of a repeated reward after reopening the database.

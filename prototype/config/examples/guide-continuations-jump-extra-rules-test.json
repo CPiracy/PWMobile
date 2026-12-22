@@ -1,0 +1,58 @@
+[
+  {
+    "limit_id": 313,
+    "logic_id": 866,
+    "client_action": true,
+    "turn_in_on_interaction": true,
+    "event_id": 313,
+    "action": {
+      "reach": {
+        "point": "target",
+        "target_kind": "object",
+        "radius": 2,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 314,
+    "logic_id": 375,
+    "automatic_from": [
+      {
+        "mission_id": 313,
+        "column": "NextMisID0"
+      }
+    ],
+    "action": {
+      "complete_on_accept": true
+    }
+  },
+  {
+    "limit_id": 315,
+    "logic_id": 867,
+    "client_action": true,
+    "turn_in_on_interaction": true,
+    "event_id": 315,
+    "action": {
+      "reach": {
+        "point": "target",
+        "target_kind": "object",
+        "radius": 2,
+        "requires_interaction": true
+      }
+    }
+  },
+  {
+    "limit_id": 316,
+    "logic_id": 376,
+    "automatic_from": [
+      {
+        "mission_id": 315,
+        "column": "NextMisID0"
+      }
+    ],
+    "action": {
+      "complete_on_accept": true
+    }
+  }
+]

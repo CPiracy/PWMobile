@@ -144,3 +144,21 @@ def test_reserved_prices_are_not_mixed_with_active_jobs(tmp_path, report, plan):
         "by_mission": {"21": plan["payouts"]["short"]}
     }
     assert [rule["mission_id"] for rule in result["rules"]] == [20]
+
+
+def test_fishing_offer_keeps_the_script_and_requires_one_underwater_action(report, plan):
+    """Require the authored radius and a single catch before export.
+
+    Args:
+        report: Numeric references for three sample tasks.
+        plan: Local playtest choices.
+    """
+    goal = plan["goals"][2]
+    goal["radius"] = 0.5
+    plan["offers"]["22"] = {"script_id": 751, "time_limit_seconds": 600}
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)
+    del goal["counts"]
+    rule = compile_balance(report, plan)["rules"][-1]
+    assert rule["script_id"] == 751
+    assert rule["action"] == {"submerged_radius": 0.5, "time_limit_seconds": 600}

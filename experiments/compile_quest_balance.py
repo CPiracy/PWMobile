@@ -42,6 +42,8 @@ class Offer(Model):
 
     open_at_npc: bool = False
     event_id: Id | None = None
+    script_id: Id | None = None
+    time_limit_seconds: Id | None = None
 
 
 class BalancePlan(Model):
@@ -52,11 +54,12 @@ class BalancePlan(Model):
     offers: Annotated[dict[IdKey, Offer], Field(min_length=1)]
 
 
-def offer_action(goal):
+def offer_action(goal, offer=None):
     """Convert only reviewed contact and delay objectives without dropping requirements.
 
     Args:
         goal: Authored goal selected for publication.
+        offer: Optional route-specific settings for the selected goal.
 
     Returns:
         An action accepted by the ordinary mission compiler.
@@ -65,6 +68,10 @@ def offer_action(goal):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.time_limit_seconds:
+        if goal.kind == "fish" and parameters == {"radius"} and goal.radius and offer.script_id:
+            return {"submerged_radius": goal.radius, "time_limit_seconds": offer.time_limit_seconds}
+        raise ValueError(f"Unsupported timed objective: {goal.kind}")
     if goal.kind == "wait" and parameters == {"seconds"} and goal.seconds:
         return {"countdown_seconds": goal.seconds}
     if goal.kind in {"speak", "deliver", "inspect"} and not parameters:
@@ -115,7 +122,10 @@ def compile_balance(report, document):
             raise ValueError(f"Unknown NPC offer {key}")
         goal = by_id[key]
         templates[identifier] = {
-            "rule": {"action": offer_action(goal), **offer.model_dump(exclude_defaults=True)},
+            "rule": {
+                "action": offer_action(goal, offer),
+                **offer.model_dump(exclude_defaults=True, exclude={"time_limit_seconds"}),
+            },
             "reward": plan.payouts[goal.pay].model_dump(),
         }
         assignments.append({"template": identifier, "mission_ids": [key]})

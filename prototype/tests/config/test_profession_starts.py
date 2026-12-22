@@ -2565,3 +2565,64 @@ def test_independent_npc_offers(world, tmp_path, logic_type, open_at_npc, linked
     assert offer.npc.data_id == offer.turn_in_npc.data_id == 39
     assert not offer.start_professions and not offer.turn_in_on_interaction
     assert offer.countdown_seconds == (6 if logic_type == 12 else None)
+
+
+@pytest.mark.parametrize("problem", [None, "no_swim", "dry", "wrong_script", "wrong_actor", "out_of_bounds"])
+def test_submerged_copy_requires_the_mounted_water_target(world, tmp_path, problem):
+    """Bind the copy interaction to an underwater point and the previous mission.
+
+    Args:
+        world: Disposable mounted world.
+        tmp_path: Isolated catalog and terrain.
+        problem: Optional route inconsistency.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    destination = world.game_extra_scene[-1]
+    terrain = tmp_path / "lagoon.poles"
+    land = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    water = struct.pack("<IBBHH", 0, 0, 1, 250, 100)
+    terrain.write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10, 3, 1) + land + land + water)
+    destination.update(ground_poles=str(terrain), npcs=[], allow_pole_swim=problem != "no_swim", environment_id=-1)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        for table, changes in (
+            (path, {655: {"NextAlphaMisID0": -1, "NextBetaMisID0": -1, "NextMisID0": 656}, 656: {"ScriptID": 88}}),
+            (
+                path.with_name("MisDictionary_JD.txt"),
+                {
+                    656: {
+                        "TarNpcDataID0": 761 if problem == "wrong_actor" else -1,
+                        "TarPosX0": {"dry": 0.25, "out_of_bounds": 11}.get(problem, 1.25),
+                        "TarPosY0": 2.5 if problem == "dry" else 2.1,
+                        "TarPosZ0": 0.25,
+                    }
+                },
+            ),
+        ):
+            header, *data = [line.split("\t") for line in table.read_text().splitlines()]
+            for row in data:
+                for field, value in changes.get(int(row[0]), {}).items():
+                    row[header.index(field)] = str(value)
+            table.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+    rules[1] = {
+        "limit_id": 102,
+        "logic_id": 502,
+        "script_id": 87 if problem == "wrong_script" else 88,
+        "action": {"submerged_radius": 0.15, "time_limit_seconds": 300},
+    }
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    mission = parse_missions(game_options(world)[1]["quest"])[656]
+    assert mission.prerequisites == (655,)
+    assert mission.copy_scene.scene_class == 19
+    assert mission.copy_scene.allowed_professions == (0, 1)
+    assert mission.copy_scene.time_limit_seconds == 300
+    assert not mission.copy_scene.enter_on_accept
+    (phase,) = mission.copy_scene.events
+    assert phase.interaction.position == (1.25, 2.1, 0.25)
+    assert phase.interaction.radius == 0.15
+    assert mission.copy_scene.return_position == mission.npc.area.position

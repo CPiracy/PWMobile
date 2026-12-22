@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 from typing import Annotated
 
+import tomlkit
 from pydantic import Field
 
-from pwm.config.base import Model, read_json_profile
+from pwm.config.base import Model, read_profile_document
 from pwm.config.mission_catalog import localized_rows
 from pwm.config.profile_fields import Distance, Id, Point
 from pwm.game.global_game import parse_scene
@@ -147,8 +148,10 @@ def main(argv=None):
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cdn-root", type=Path, required=True, help="Root of local scene and NPC tables")
-    parser.add_argument("--layout", type=Path, required=True, help="JSON file with authored relative actor positions")
-    parser.add_argument("--output", type=Path, required=True, help="Generated scene profile path")
+    parser.add_argument(
+        "--layout", type=Path, required=True, help="TOML or JSON file with authored relative actor positions"
+    )
+    parser.add_argument("--output", type=Path, required=True, help="Output .toml scene list fragment or .json scene")
     args = parser.parse_args(argv)
     try:
         output = args.output.resolve()
@@ -156,8 +159,12 @@ def main(argv=None):
             raise ValueError("Use a separate output file")
         if output.is_relative_to(args.cdn_root.resolve()):
             raise ValueError("Write generated scene profiles outside the mounted resource tree")
-        profile = copy_scene_profile(args.cdn_root, read_json_profile(args.layout))
-        args.output.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+        profile = copy_scene_profile(args.cdn_root, read_profile_document(args.layout))
+        if output.suffix.lower() == ".toml":
+            content = tomlkit.dumps({"scenario": {"profiles": {"extra_scene": [profile]}}})
+        else:
+            content = json.dumps(profile, indent=2) + "\n"
+        args.output.write_text(content, encoding="utf-8")
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

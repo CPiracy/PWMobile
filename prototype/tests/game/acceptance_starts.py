@@ -749,6 +749,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             script_heartbeat(client)
             with web.transaction() as database:
                 assert mission_store.current_copy_event(database, role, mission.mission_id) == 0, state
+        if first.interaction is not None and not copy.enter_on_accept and (len(copy.events) > 1 or copy.defeat_targets):
             point = walk_area(client, state, destination, point, first.interaction)
             request_event(first)
             script_heartbeat(client)

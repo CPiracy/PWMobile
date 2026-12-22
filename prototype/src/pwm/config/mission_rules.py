@@ -58,6 +58,13 @@ class ReachAction(Model):
     reach: Reach
 
 
+class SubmergedInteraction(Model):
+    """One timed interaction in the water layer of the mounted target copy."""
+
+    submerged_radius: Distance
+    time_limit_seconds: Id
+
+
 class ProfessionBranch(Model):
     """Authored mapping of a mounted branch column to its admitted profession."""
 
@@ -89,7 +96,7 @@ class Rule(Model):
     logic_id: Id
     mission_id: MissionId | None = None
     bonus_id: Id | None = None
-    action: LootAction | ReachAction | Copy | Immediate | Wait
+    action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction
     client_accept: ClientAccept | None = None
     open_at_npc: bool = False
     client_copy: bool = False
@@ -291,6 +298,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         if key not in selected or (not incoming[key] and not selected[key].open_at_npc):
             raise ValueError(f"Missing prerequisite route for mission rule {key}")
         rule, row, placement = selected[key], rows[key], placements[key]
+        parents = sorted(incoming[key])
+        professions = set().union(*(reachable[parent] for parent in parents))
+        if isinstance(rule.action, SubmergedInteraction):
+            rule = bind_underwater_copy(key, rule, placement, scenes, professions)
         side_job = catalog[key][2][0] == 4
         if rule.open_at_npc and (incoming[key] or rule.mission_id is None or not side_job):
             raise ValueError(f"Independent NPC mission {key} requires an explicit, unlinked side job")
@@ -354,11 +365,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or row["IsCanAbandon"] not in ("0", "1")
         ):
             raise ValueError(f"Unsupported authored action for mission {key}")
-        parents = sorted(incoming[key])
         if rule.client_steps and any(resolved[parent].get("auto_accept_next") == key for parent in parents):
             raise ValueError(f"Automatic acceptance conflicts with client steps for mission {key}")
         city = int(placement["ComitNpcSceneID"] if giverless else placement["AceptNpcSceneID"])
-        professions = set().union(*(reachable[parent] for parent in parents))
         if any(resolved[parent]["scene_class"] != city for parent in parents):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
@@ -700,6 +709,55 @@ def authored_predecessors(catalog, selected, existing):
             raise ValueError(f"No compatible configured OR route for mission {key}")
         incoming[key] = sorted(active)
     return incoming
+
+
+def bind_underwater_copy(key, rule, placement, scenes, professions):
+    """Resolve a single underwater objective through ordinary scripted copy admission.
+
+    Args:
+        key: Selected mission identifier.
+        rule: Authored radius, timer and expected script.
+        placement: Numeric target from the mounted mission table.
+        scenes: Configured locations with loaded terrain.
+        professions: Careers reachable through preceding missions.
+
+    Returns:
+        An ordinary copy rule with a checked underwater interaction.
+
+    Raises:
+        ValueError: The target or route cannot support this activity.
+    """
+    scene = scenes.get(int(placement["TarNpcSceneID0"]))
+    point = [float(placement[f"TarPos{axis}0"]) for axis in "XYZ"]
+    if (
+        not professions
+        or rule.script_id is None
+        or rule.mounted_target_scene is not None
+        or rule.return_point is not None
+        or rule.client_copy
+        or rule.client_accept
+        or int(placement["TarNpcDataID0"]) > 0
+        or scene is None
+        or not scene.allow_pole_swim
+        or scene.ground is None
+        or not scene.ground.in_water(point)
+        or not scene.accepts_entry_position(tuple(point), scene.ground_profile)
+    ):
+        raise ValueError(f"Invalid submerged interaction for mission {key}")
+    action = Copy.model_validate(
+        {
+            "copy_scene": {
+                "scene_class": scene.class_id,
+                "min_level": 1,
+                "professions": sorted(professions),
+                "excluded_missions": [],
+                "enter_on_accept": False,
+                "time_limit_seconds": rule.action.time_limit_seconds,
+                "events": [{"interaction": {"position": point, "radius": rule.action.submerged_radius}}],
+            }
+        }
+    )
+    return rule.model_copy(update={"action": action, "return_point": "giver"})
 
 
 def validate_copy_route(root, key, placement, scenes, city, copy, rule):

@@ -1,0 +1,9 @@
+# A private timed fishing trip for the local playtest.
+# Only substitute the entry height when it matches the sole mounted floor.
+class_id = 607
+source_scene = 592
+spawn_height_fallback = 309.41
+move_speed = 3.6
+allow_pole_swim = true
+environment_id = -1
+actors = []

@@ -262,7 +262,7 @@ goals = [
     { kind = "fish", pay = "hunt", counts = [10], ids = [5246] },
     { kind = "fish", pay = "elite", counts = [30], ids = [5247] },
     { kind = "fish", pay = "trial", counts = [50], ids = [5248] },
-    { kind = "fish", pay = "task", ids = [5607] },
+    { kind = "fish", pay = "journey", radius = 0.5, ids = [5607] },
 
     # Follow
     { kind = "follow", pay = "journey", ids = [2393, 2470, 3302, 3313, 3399, 4137, 4293] },
@@ -753,3 +753,6 @@ return = { experience = 0, silver = 2 }
 2960 = { open_at_npc = true, event_id = 2960 }
 3296 = { open_at_npc = true }
 3435 = { open_at_npc = true }
+
+# One local catch at the mounted underwater point. Return and report to the giver.
+5607 = { script_id = 4736, time_limit_seconds = 1200 }

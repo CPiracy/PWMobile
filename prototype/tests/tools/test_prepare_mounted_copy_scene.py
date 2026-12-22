@@ -192,3 +192,24 @@ def test_prepare_mounted_copy_actor_uses_the_mission_target(copy_tables, problem
     scene = parse_scene(copy_scene_profile(copy_tables, layout))
     (npc,) = scene.npcs
     assert (npc.server_id, npc.data_id, npc.position, npc.level, npc.force) == (9000, 762, (0.75, 2.5, 0.25), 2, 3)
+
+
+def test_copy_cli_exports_an_appendable_toml_scene(copy_tables):
+    """Build a copy from commented local choices without copying the mounted terrain.
+
+    Args:
+        copy_tables: Synthetic source and instance catalog.
+    """
+    import tomllib
+
+    from prepare_mounted_copy_scene import main
+
+    layout = copy_tables.parent / "layout.toml"
+    layout.write_text(
+        "# Local swim test\nclass_id = 19\nsource_scene = 17\nmove_speed = 4.0\nactors = []\nallow_pole_swim = true\n"
+    )
+    output = layout.parent / "copy.toml"
+    main(["--cdn-root", str(copy_tables), "--layout", str(layout), "--output", str(output)])
+    (scene,) = tomllib.loads(output.read_text())["scenario"]["profiles"]["extra_scene"]
+    assert (scene["class_id"], scene["exit_to"], scene["allow_pole_swim"]) == (19, 17, True)
+    assert scene["move_speed"] == 4.0

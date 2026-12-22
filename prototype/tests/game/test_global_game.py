@@ -5161,6 +5161,20 @@ class GlobalGameTest(LoopbackCase):
                 self.assertEqual(purchase(web, token, role, "start", "later", "another-pack")[0], 409)
                 self.flush_commands(client)
 
+        with self.serve() as (web, _):
+            token, _ = self.ticket(web, TEST_KEY)
+            for action, order, product in (
+                ("start", "later", "trial-pack"),
+                ("start", "new", "trial-pack"),
+                ("confirm", "later", None),
+                ("cancel", "later", None),
+                ("refund", "later", None),
+            ):
+                self.assertEqual(purchase(web, token, role, action, order, product), (404, {"error": "unknown_route"}))
+            with closing(web.connect()) as database:
+                rows = database.execute("SELECT order_id, state FROM lab_test_recharges ORDER BY order_id").fetchall()
+                self.assertEqual([tuple(row) for row in rows], [("cancel", "cancelled"), ("later", "pending")])
+
         with self.serve(game_factory=partial(GlobalGameServer, test_recharges={})) as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:

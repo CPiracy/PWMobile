@@ -95,7 +95,8 @@ def automatic_level_gaps(automatic, limit, professions, stats, models):
         models: Optional creation allowlist.
 
     Returns:
-        Diagnostics for transitions whose resulting stats cannot be saved.
+        Diagnostics for transitions whose resulting stats cannot be saved and
+        the reachable level for each configured profession.
     """
     gaps = []
     through_level = {}
@@ -117,7 +118,7 @@ def automatic_level_gaps(automatic, limit, professions, stats, models):
                     gaps.append(f"Automatic level {level + 1} exceeds stat limit for {job}:{sex}")
                     break
     record("acceptance_automatic_levels", limit=limit, through_level=through_level)
-    return gaps
+    return gaps, through_level
 
 
 def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=None, scene_root=None):
@@ -171,12 +172,19 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     professions = starting_routes(scene, registered, missions).keys()
     stats = parse_starting_stats(options.get("starting_stats") or None)
+    through_level = {profession: 1 for profession in professions}
     if automatic is not None:
-        gaps.extend(
-            automatic_level_gaps(
-                automatic, (gate or automatic).max_auto_level, professions, stats, options.get("creation_models")
-            )
+        level_gaps, through_level = automatic_level_gaps(
+            automatic, (gate or automatic).max_auto_level, professions, stats, options.get("creation_models")
         )
+        gaps.extend(level_gaps)
+    if gate is not None:
+        for profession, level in sorted(through_level.items()):
+            if level < gate.max_auto_level:
+                gaps.append(
+                    f"Level gate: profession {profession} cannot reach level {gate.max_auto_level} "
+                    f"(automatic progression stops at level {level})"
+                )
     for mission in missions.values():
         destinations = {contact.scene_class for contact in (mission.npc, mission.turn_in_npc) if contact is not None}
         if mission.copy_scene is not None:
@@ -249,20 +257,20 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     if gate is not None and gate.required_mission is not None:
         required = missions[gate.required_mission]
         order = {key: index for index, key in enumerate(missions)}
-        locked = {
-            mission.mission_id
-            for mission in missions.values()
-            for admission in (mission.client_accept, mission.copy_scene)
-            if admission is not None and admission.min_level > gate.max_auto_level
-        }
         needs_attack = {mission.mission_id for mission in battles + loot_missions}
-        for profession in sorted(professions):
+        for profession, level in sorted(through_level.items()):
+            locked = {
+                mission.mission_id
+                for mission in missions.values()
+                for admission in (mission.client_accept, mission.copy_scene)
+                if admission is not None and admission.min_level > level
+            }
             attack = attacks.get(profession)
-            unavailable = locked if attack and attack.min_level <= gate.max_auto_level else locked | needs_attack
+            unavailable = locked if attack and attack.min_level <= level else locked | needs_attack
             if not has_prerequisite_route(required, missions, order, profession=profession, unavailable=unavailable):
                 gaps.append(
                     f"Level gate: mission {gate.required_mission} has no route at or below level "
-                    f"{gate.max_auto_level} for profession {profession}"
+                    f"{level} for profession {profession}"
                 )
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None

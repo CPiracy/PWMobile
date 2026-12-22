@@ -9326,7 +9326,10 @@ class GlobalGameTest(LoopbackCase):
                 client.send(10148, buy)
                 self.flush_commands(client)
 
-                with patch("pwm.game.global_game.time", return_value=1778976000):
+                with (
+                    patch.object(web, "clock", return_value=1778976000),
+                    patch("pwm.game.global_game.time", return_value=1796572800),
+                ):
                     client.send(10148, purchase(2603, 1, 588))
                     self.flush_commands(client)
                     client.send(10148, purchase(2603, 1, 518))
@@ -9435,8 +9438,10 @@ class GlobalGameTest(LoopbackCase):
             self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: bought})
             self.take(client, 12432)
 
-        with patch("pwm.game.global_game.time", return_value=1796572800 - 1) as clock:
+        clock = Mock(return_value=1796572800 - 1)
+        with patch("pwm.game.global_game.time", return_value=1796572800 - 1):
             with self.serve(bag=bag, exchange=exchange) as (web, game):
+                web.clock = clock
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
@@ -9497,6 +9502,7 @@ class GlobalGameTest(LoopbackCase):
                     self.flush_commands(client)
 
             with self.serve(bag=bag, exchange=exchange) as (web, game):
+                web.clock = clock
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
@@ -9531,12 +9537,13 @@ class GlobalGameTest(LoopbackCase):
             self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: count})
             return stack
 
-        with patch("pwm.game.global_game.time", return_value=1796572800 - 1):
+        with patch("pwm.game.global_game.time", return_value=1796572800):
             for previous, operation in enumerate(("INSERT", "UPDATE")):
                 with self.subTest(operation=operation):
                     self.database = self.directory / f"exchange-{operation}.sqlite3"
                     order = integer(1, 1) + integer(2, 2 - previous)
                     with self.serve(bag=bag, exchange=exchange) as (web, game):
+                        web.clock = lambda: 1796572800 - 1
                         _, ticket = self.ticket(web, TEST_KEY)
                         with self.connect(game, ticket) as client:
                             self.take(client, 10003)

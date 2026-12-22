@@ -146,6 +146,7 @@ class StoneExchangeTest(unittest.TestCase):
                     self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
                     closing(web.connect()) as db,
                 ):
+                    web.clock = clock
 
                     def buy(offer):
                         client.send(10668, integer(1, offer) + integer(2, 1))

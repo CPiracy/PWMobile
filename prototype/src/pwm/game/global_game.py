@@ -3639,7 +3639,7 @@ class GameHandler(BaseRequestHandler):
                             with self.server.connections_lock:
                                 self.selected_mount_skin = None
                 self.expire_mail(wall_time)
-                self.sync_exchange_count(wall_time)
+                self.sync_exchange_count(effect_time)
                 self.sync_activeness(effect_time)
                 self.sync_daily_sign_in(effect_time)
                 if (
@@ -5253,9 +5253,8 @@ class GameHandler(BaseRequestHandler):
                                 )
                             self.publish_wallet(balances, contribution=contribution, send_locked=True)
                     self.sync_limit_shop()
-                    now = time()
-                    self.sync_exchange_count(now)
                     world_now = self.server.world.clock()
+                    self.sync_exchange_count(world_now)
                     self.sync_activeness(world_now)
                     self.sync_daily_sign_in(world_now)
                     if self.server.new_server_gift:
@@ -6885,7 +6884,9 @@ class GameHandler(BaseRequestHandler):
             return
         with self.server.world.transaction(write=True) as database:
             grant = self.item_delivery("purchase", "Mall")
-            result = self.server.mall.buy(database, self.role_id, self.server.bag, *arguments, now=time(), grant=grant)
+            result = self.server.mall.buy(
+                database, self.role_id, self.server.bag, *arguments, now=self.server.world.clock(), grant=grant
+            )
         if result is not None:
             record(
                 "game_mall_purchase",
@@ -6910,7 +6911,7 @@ class GameHandler(BaseRequestHandler):
         if arguments is None:
             return
         exchange = self.server.exchange
-        day = exchange.day(time())
+        day = exchange.day(self.server.world.clock())
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:

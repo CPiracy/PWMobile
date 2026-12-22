@@ -204,6 +204,24 @@ def read_mission_contacts(root, keys):
     return localized_rows(root, "MisDictionary", keys, (*fields, "AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
 
 
+def predecessor_links(catalog, keys):
+    """Index all direct incoming links for the selected mission IDs.
+
+    Args:
+        catalog: Validated mission links indexed by source ID.
+        keys: Target mission IDs to include, even when they have no parent.
+
+    Returns:
+        Target IDs mapped to source IDs and their branch columns.
+    """
+    incoming = {key: {} for key in keys}
+    for parent, (_, links, _) in catalog.items():
+        for column, child in links.items():
+            if child in incoming:
+                incoming[child].setdefault(parent, []).append(column)
+    return incoming
+
+
 def unconditional_predecessors(catalog, keys, label, *, server_backed=()):
     """Select direct, unconditional server predecessors for each chosen quest.
 

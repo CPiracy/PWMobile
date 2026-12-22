@@ -620,3 +620,15 @@ Use `--check-trade-catalogs` with the same ordered TOML files, database argument
 The check covers the NPC vendor, Mall, Hero and stone exchanges, Token, limited shops, common limited shops, system market, player stalls and virtual currency conversion. The auction is reported separately. An inactive sale window or configured pause does not imply missing stock. Check the schedule fields separately before a live session. The report does not verify client buttons or the availability of advanced exchanges at the starting level.
 
 For the additional shop types use [the virtual offers](examples/acceptance-extra-shops.toml) and the [stone exchange setup](examples/acceptance-stone-exchanges.md).
+
+## Inspect missing server missions
+
+Run from `prototype` with the same profile files in launch order. This example uses a Bash array.
+
+```sh
+profiles=(--profile maps.toml --profile mask.toml --profile lab-missions.toml --profile vendor-trade.toml)
+uv run --locked python ../experiments/inspect_missing_missions.py "${profiles[@]}" > missing.json
+uv run --locked python ../experiments/inspect_missing_missions.py "${profiles[@]}" --predecessor 259
+```
+
+The first command lists every missing server mission. Add `--supported-types-only --configured-parent-only` to restrict the list to known type combinations with a configured direct predecessor. The report preserves branches and labels admission as unverified. A possible mode is only a starting point for authoring a rule. The command does not create rewards or modify the world.

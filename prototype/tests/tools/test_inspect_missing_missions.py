@@ -1,0 +1,163 @@
+"""List missing server rows without claiming their admission conditions are known."""
+
+import json
+
+import pytest
+from inspect_missing_missions import main, missing_missions
+
+from pwm.config.mission_catalog import read_mission_links
+
+
+@pytest.fixture
+def catalog_root(tmp_path):
+    """Provide one entirely synthetic numeric mission catalog.
+
+    Args:
+        tmp_path: Disposable directory for the table.
+
+    Returns:
+        Local table root in the mounted catalog layout.
+    """
+    table = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    table.parent.mkdir(parents=True)
+    records = [
+        (11, 0, 21, 21, 21, 2, 3, 0, 0, 1),
+        (12, 0, 0, 21, 0, 7, 7, 0, 0, 1),
+        (13, 1, 0, 21, 0, 2, 3, 0, 0, 1),
+        (14, 1, 0, 22, 0, 2, 3, 0, 0, 1),
+        (21, 0, 0, 0, 0, 2, 3, 0, 0, 1),
+        (22, 0, 0, 0, 0, 2, 3, 1, 0, 1),
+        (23, 0, 0, 0, 0, 2, 3, 0, 1, 1),
+        (24, 0, 0, 0, 0, 2, 3, 1, 1, 1),
+        (25, 0, 0, 0, 0, 2, 3, 2, 0, 1),
+        (26, 0, 0, 0, 0, 2, 6, 1, 0, 1),
+        (27, 0, 0, 0, 0, 2, 3, 1, 0, 3),
+        (28, 0, 0, 0, 0, 2, 6, 0, 1, 1),
+        *((key, 0, 0, 0, 0, 2, 3, 0, 0, 1) for key in range(31, 51)),
+    ]
+    table.write_text(
+        "Id\tIsClientMis\tNextJobMisID0\tNextMisID0\tNextMisID1\tMisType\tLogicType\t"
+        "AutoAccept\tAutoComit\tAutoAcceptTrigerType\n"
+        + "".join("\t".join(map(str, row)) + "\n" for row in reversed(records)),
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+def test_all_missing_server_rows_include_every_direct_predecessor(catalog_root):
+    """Return all missing rows in ID order, preserving client and branch distinctions.
+
+    Args:
+        catalog_root: Isolated catalog containing multiple action and trigger modes.
+    """
+    catalog = read_mission_links(catalog_root)
+    report = missing_missions(catalog_root, catalog, {11, 14})
+    expected = [12, *range(21, 29), *range(31, 51)]
+    assert report["server_missing"] == report["selected"] == len(expected)
+    assert report["admission"] == "unverified"
+    rows = {row["mission_id"]: row for row in report["missions"]}
+    assert list(rows) == expected
+    assert rows[21]["predecessors"] == [
+        {
+            "mission_id": 11,
+            "columns": ["NextJobMisID0", "NextMisID0", "NextMisID1"],
+            "configured": True,
+            "client_only": False,
+        },
+        {"mission_id": 12, "columns": ["NextMisID0"], "configured": False, "client_only": False},
+        {"mission_id": 13, "columns": ["NextMisID0"], "configured": False, "client_only": True},
+    ]
+    assert rows[22]["predecessors"] == [
+        {"mission_id": 14, "columns": ["NextMisID0"], "configured": True, "client_only": True}
+    ]
+    assert rows[31]["predecessors"] == []
+    assert [rows[key]["possible_mode"] for key in [12, *range(21, 29)]] == [
+        "unsupported_type",
+        "manual",
+        "automatic_delivery",
+        "area_interaction",
+        "automatic_both",
+        "unknown",
+        "unsupported_automatic",
+        "unsupported_trigger",
+        "unsupported_turn_in",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({"supported_types_only": True}, [*range(21, 29), *range(31, 51)]),
+        ({"configured_parent_only": True}, [21, 22]),
+        ({"predecessor": 13}, [21]),
+        ({"predecessor": 99}, []),
+        ({"modes": ["manual", "area_interaction"]}, [21, 23, *range(31, 51)]),
+        ({"modes": ["unsupported_type"]}, [12]),
+        ({"supported_types_only": True, "configured_parent_only": True, "modes": ["manual"]}, [21]),
+    ],
+)
+def test_filters_do_not_change_total_or_assume_admission(catalog_root, filters, expected):
+    """Combine review filters without changing the unconfigured total.
+
+    Args:
+        catalog_root: Isolated catalog containing several possible trigger modes.
+        filters: Optional selection criteria.
+        expected: Missing mission IDs that match the filters.
+    """
+    report = missing_missions(catalog_root, read_mission_links(catalog_root), {11, 14}, **filters)
+    assert report["server_missing"] == 29
+    assert report["selected"] == len(expected)
+    assert [row["mission_id"] for row in report["missions"]] == expected
+    assert report["admission"] == "unverified"
+
+
+def test_missing_type_fields_remain_unknown(tmp_path):
+    """Keep unknown action types in the default report and exclude them by type filter.
+
+    Args:
+        tmp_path: Disposable catalog omitting the optional pair of type columns.
+    """
+    table = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    table.parent.mkdir(parents=True)
+    table.write_text("Id\tIsClientMis\tNextMisID0\n11\t0\t21\n21\t0\t0\n", encoding="utf-8")
+    catalog = read_mission_links(tmp_path)
+    report = missing_missions(tmp_path, catalog, {11})
+    assert report["missions"][0]["possible_mode"] == "unknown_type"
+    assert report["missions"][0]["mis_type"] is None
+    assert not missing_missions(tmp_path, catalog, {11}, supported_types_only=True)["missions"]
+
+
+def test_cli_resolves_ordered_profile_documents(catalog_root, capsys):
+    """Use the normal configuration loader and report JSON without opening listeners.
+
+    Args:
+        catalog_root: Isolated catalog and profile directory.
+        capsys: Capture the sole JSON output document.
+    """
+    world = catalog_root / "world.toml"
+    world.write_text(
+        "[scenario.inputs]\nsend_mask_file='mask.bin'\n[scenario.profiles.scene]\nclass_id=41\nspawn=[0,0,0]\n",
+        encoding="utf-8",
+    )
+    (catalog_root / "mask.bin").write_bytes(b"synthetic")
+    quests = catalog_root / "quests.toml"
+    quests.write_text(
+        "[[scenario.profiles.quest]]\nmission_id=11\nscene_class=41\n"
+        "npc={data_id=1,position=[0,0,0],radius=1}\naction={complete_on_accept=true}\n",
+        encoding="utf-8",
+    )
+    main(
+        [
+            "--profile",
+            str(world),
+            "--profile",
+            str(quests),
+            "--catalog-root",
+            str(catalog_root),
+            "--configured-parent-only",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["server_missing"] == 29
+    assert report["selected"] == 1
+    assert report["missions"][0]["mission_id"] == 21

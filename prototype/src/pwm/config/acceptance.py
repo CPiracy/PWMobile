@@ -3,7 +3,7 @@
 import time
 from collections import Counter, deque
 
-from pwm.config.mission_catalog import localized_rows, read_mission_links
+from pwm.config.mission_catalog import localized_rows, predecessor_links, read_mission_links
 from pwm.config.mission_rules import SERVER_ACTION_TYPES
 from pwm.config.quests import Immediate
 from pwm.config.recovery import recovery_routes_enabled
@@ -603,11 +603,7 @@ def candidate_coverage(root, catalog, candidates, missions):
     """
     modes = continuation_modes(root, catalog, candidates)
     configured_ids = catalog.keys() & missions.keys()
-    parents = {key: set() for key in candidates | configured_ids}
-    for parent, (_, links, _) in catalog.items():
-        for child in links.values():
-            if child in parents:
-                parents[child].add(parent)
+    parents = {key: set(links) for key, links in predecessor_links(catalog, candidates | configured_ids).items()}
     differences = []
     difference_count = 0
     for key in sorted(configured_ids):

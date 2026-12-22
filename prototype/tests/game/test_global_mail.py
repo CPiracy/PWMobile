@@ -4,8 +4,24 @@ import unittest
 from protocol.fixture_fields import scalar_fields
 
 from pwm.game import global_mail
-from pwm.game.global_inventory import BAG_SCHEMA, load_bag, parse_bag
+from pwm.game.global_inventory import BAG_SCHEMA, BagItem, BagProfile, EquippedContainer, load_bag, parse_bag
 from pwm.game.global_shop import BOUND_INGOTS, MAX_BALANCE, WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
+
+
+def test_attachment_capacity_checks_the_empty_bag_and_native_sack_transfer():
+    """Reject impossible transfers while allowing grants split across available stacks."""
+    bag = BagProfile(
+        2, {8: BagItem(1, False), 9: BagItem(5, False)}, container=EquippedContainer(8, 2, native_sack_slot=True)
+    )
+    assert not global_mail.accepts_attachment(None, 9, 1)
+    assert not global_mail.accepts_attachment(bag, 10, 1)
+    assert not global_mail.accepts_attachment(bag, 9, 0)
+    assert not global_mail.accepts_attachment(bag, 9, True)
+    assert not global_mail.accepts_attachment(bag, 9, 11)
+    assert global_mail.accepts_attachment(bag, 9, 10, has_source=True)
+    assert global_mail.accepts_attachment(bag, 8, 2)
+    assert global_mail.accepts_attachment(bag, 8, 1, has_source=True)
+    assert not global_mail.accepts_attachment(bag, 8, 2, has_source=True)
 
 
 class MailStateTest(unittest.TestCase):

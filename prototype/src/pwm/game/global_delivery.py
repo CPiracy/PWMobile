@@ -3,8 +3,8 @@
 from dataclasses import dataclass, field
 
 from pwm.db import inventory
-from pwm.game.global_inventory import add_items, positive_item_integer, spend_material
-from pwm.game.global_mail import Mail, allocate_mail_guid, deliver
+from pwm.game.global_inventory import add_items, spend_material
+from pwm.game.global_mail import Mail, accepts_attachment, allocate_mail_guid, deliver
 
 
 @dataclass
@@ -53,9 +53,9 @@ class ItemDelivery:
             slots = add_items(database, role_id, bag, item_id, quantity, bound=bound)
             if slots is not None or self.policy != "bag_or_mail":
                 return slots
-        item = bag.items[item_id]
-        if quantity > item.max_stack * bag.slots or not positive_item_integer(quantity):
+        if not accepts_attachment(bag, item_id, quantity):
             return None
+        item = bag.items[item_id]
         letter = Mail(
             allocate_mail_guid(database),
             role_id,

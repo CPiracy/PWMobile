@@ -413,6 +413,26 @@ def delete(database, role_id, guid, now):
     return True
 
 
+def accepts_attachment(bag, item_id, quantity, *, has_source=False):
+    """Check whether an item letter can ever be claimed with this catalog.
+
+    Args:
+        bag: Current inventory profile, or None when inventory is unavailable.
+        item_id: Attachment item identifier.
+        quantity: Units in one indivisible claim.
+        has_source: Whether the letter preserves the original stack identifier.
+
+    Returns:
+        Whether an empty backpack can accept this grant. A transferred native
+        sack must retain its identity and cannot be split into several sacks.
+    """
+    if bag is None or item_id not in bag.items or not positive_item_integer(quantity):
+        return False
+    if has_source and bag.container and bag.container.native_sack_slot and bag.container.item_id == item_id:
+        return quantity == 1
+    return quantity <= bag.items[item_id].max_stack * bag.slots
+
+
 def claim(database, role_id, guid, now, bag, wallet_defaults):
     """Grant the attachment from one active letter.
 
@@ -450,17 +470,15 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
         return None
     slots = {}
     if mail.item_id is not None:
-        if bag is None or mail.item_id not in bag.items:
-            return None
         source_guid = store.source_stack(database, guid)
+        if not accepts_attachment(bag, mail.item_id, mail.quantity, has_source=source_guid is not None):
+            return None
         if (
             source_guid is not None
             and bag.container
             and bag.container.native_sack_slot
             and bag.container.item_id == mail.item_id
         ):
-            if mail.quantity != 1:
-                return None
             slots = restore_sack(database, role_id, bag, mail.item_id, source_guid, bound=mail.bound)
         else:
             slots = add_items(database, role_id, bag, mail.item_id, mail.quantity, bound=bool(mail.bound))

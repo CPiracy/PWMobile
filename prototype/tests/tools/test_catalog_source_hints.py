@@ -301,6 +301,36 @@ class CatalogSourceHintsTest(unittest.TestCase):
         )
         self.assertEqual(result[5610]["blockers"], {"any_of": [5606]})
 
+    def test_quest_frontier_preserves_mandatory_and_alternative_predecessors(self):
+        """Report full groups when a checkpoint satisfies only one or both gates."""
+        missions = {key: {"LimitID": str(key)} for key in range(1, 7)}
+        tables = {
+            "MisBase": missions,
+            "MisLimit": {6: {"m_PreMisIDAnd": [1, 2, -1], "m_PreMisIDOr": [3, 4], "m_PreMisIDNot": [5]}},
+            "MisBonus": {},
+        }
+        groups = {"all_of": [1, 2], "any_of": [3, 4], "excluded_missions": [5]}
+        for completed, active, expected in (
+            ([1, 3], [], {"all_of": [2]}),
+            ([1, 2], [], {"any_of": [3, 4]}),
+            ([1, 2, 4], [], {}),
+            ([1, 2, 4], [5], {"excluded_missions": [5]}),
+        ):
+            with self.subTest(completed=completed, active=active):
+                checkpoint = {
+                    "profession": 0,
+                    "race": 0,
+                    "level": 1,
+                    "completed_missions": completed,
+                    "active_missions": active,
+                }
+                (row,) = quest_frontier(tables, checkpoint)
+                self.assertEqual(row["quest_id"], 6)
+                self.assertEqual(row["prerequisites"], groups)
+                self.assertEqual(row["linked_predecessors"], completed)
+                self.assertEqual(row["blockers"], expected)
+                self.assertEqual(row["state"], "blocked_at_checkpoint" if expected else "needs_route_proof")
+
     def test_keeps_every_item_and_distinguishes_direct_references_from_hints(self):
         """Keep blocked offers, ambiguous text and broken source links visible."""
         names = {11: "Moon Ore", 12: "Moon Ore", 13: "Ring", 14: "Herb", 15: "Badge", 16: "Token", 17: "Key"}

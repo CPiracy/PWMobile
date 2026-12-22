@@ -407,16 +407,42 @@ def apply_profile_audits(report, profiles):
                              reserve_only=reserve_only)
 
 
-def _quest_blockers(limit, level, profession, race, completed, started):
+def _quest_prerequisites(limit):
+    """Group the positive mission restrictions by admission condition.
+
+    Args:
+        limit: Decoded mission admission fields.
+
+    Returns:
+        Required, alternative and excluded mission IDs as separate sets.
+    """
+    return {name: {quest for quest in limit.get(field, ()) if quest > 0}
+            for name, field in (("any_of", "m_PreMisIDOr"), ("all_of", "m_PreMisIDAnd"),
+                                ("excluded_missions", "m_PreMisIDNot"))}
+
+
+def _quest_blockers(limit, prerequisites, level, profession, race, completed, started):
+    """Identify the admission conditions unsatisfied at a checkpoint.
+
+    Args:
+        limit: Decoded mission admission fields.
+        prerequisites: Grouped positive mission requirements.
+        level: Current character level.
+        profession: Current profession ID.
+        race: Current race ID.
+        completed: IDs of completed missions.
+        started: IDs of active or completed missions.
+
+    Returns:
+        Unmet requirements and conditions needing further verification.
+    """
     blockers = {}
     for name, field, current in (("level", "m_LowLevel", level), ("profession", "m_ProfessionID", profession),
                                  ("race", "m_RaceID", race)):
         required = limit.get(field, -1)
         if (required > current if name == "level" else required >= 0 and required != current):
             blockers[name] = required
-    for name, field in (("any_of", "m_PreMisIDOr"), ("all_of", "m_PreMisIDAnd"),
-                        ("excluded_missions", "m_PreMisIDNot")):
-        quests = {quest for quest in limit.get(field, ()) if quest > 0}
+    for name, quests in prerequisites.items():
         if name == "excluded_missions":
             unmet = quests & started
         elif name == "any_of" and quests & completed:
@@ -434,7 +460,21 @@ def _quest_blockers(limit, level, profession, race, completed, started):
 
 
 def quest_frontier(tables, checkpoint):
-    """Find quests linked to completed predecessors and report remaining admission gates."""
+    """Find quests linked to completed predecessors and report admission gates.
+
+    Include complete prerequisite groups even when their conditions are met at
+    this checkpoint so alternatives remain distinct from required missions.
+
+    Args:
+        tables: Decoded mission, limit and reward tables.
+        checkpoint: Character attributes and observed active and completed missions.
+
+    Returns:
+        Mission reports with linked predecessors, prerequisite groups and blockers.
+
+    Raises:
+        ValueError: The checkpoint has invalid attributes or mission state.
+    """
     missions = tables["MisBase"]
     level, profession, race = (checkpoint.get(name) for name in ("level", "profession", "race"))
     completed = checkpoint.get("completed_missions")
@@ -449,10 +489,11 @@ def quest_frontier(tables, checkpoint):
     result = []
     for quest, row in sorted(missions.items()):
         limit = tables["MisLimit"].get(int(row.get("LimitID") or -1), {})
-        linked = completed.intersection((*limit.get("m_PreMisIDOr", ()), *limit.get("m_PreMisIDAnd", ())))
+        prerequisites = _quest_prerequisites(limit)
+        linked = completed & (prerequisites["any_of"] | prerequisites["all_of"])
         if quest in started or not linked:
             continue
-        blockers = _quest_blockers(limit, level, profession, race, completed, started)
+        blockers = _quest_blockers(limit, prerequisites, level, profession, race, completed, started)
         bonus_id = int(row.get("BonusID") or -1)
         bonus = tables["MisBonus"].get(bonus_id, {})
         dictionary = tables.get("MisDictionary", {}).get(quest, {})
@@ -461,6 +502,7 @@ def quest_frontier(tables, checkpoint):
             "name": dictionary.get("Name", ""),
             "state": "blocked_at_checkpoint" if blockers else "needs_route_proof",
             "linked_predecessors": sorted(linked),
+            "prerequisites": {name: sorted(quests) for name, quests in prerequisites.items()},
             "blockers": blockers,
             "logic_type": int(row.get("LogicType") or -1),
             "logic_ids": [int(row[field]) for field in ("LogicID0", "LogicID1", "LogicID2")

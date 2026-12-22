@@ -31,7 +31,7 @@ def overlay_inputs(world, tmp_path, capsys):
         (831, 7199, 940099, 950099, 960099),
         (7199, 7201, 940101, 950101, 960101),
         (854, 7202, 940102, 950102, 95),
-        (7201, 7203, 940103, 950103, 960103),
+        (7201, 7203, 940103, 950103, 960101),
     ):
         add_synthetic_continuation(tmp_path, parent, mission, limit, logic, 3, 2.5, bonus_id=bonus)
     (tmp_path / "base-rules.json").write_text(
@@ -118,6 +118,7 @@ def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(
     assert result["base_configured_missions"] == 6
     assert result["overlay_configured_missions"] == 8
     assert result["added_mission_ids"] == [7201, 7202]
+    assert result["added_reward_definition_totals"] == {"experience": 97, "silver": 14, "skill_soul": 0, "items": []}
     assert any("7203" in gap for gap in result["remaining_acceptance_gaps"])
     assert "Missing SceneClass for mounted scene coverage" in result["remaining_acceptance_gaps"]
     assert "shop: missing catalogue" in result["remaining_acceptance_gaps"]
@@ -125,6 +126,33 @@ def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(
     after = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     assert after == before
     assert not list(tmp_path.glob("pwm-authored-overlay-*"))
+
+
+def test_overlay_counts_shared_rewards_per_added_mission(overlay_inputs):
+    """Sum each added mission's reward definition, including a reused bonus.
+
+    Args:
+        overlay_inputs: Independent base profile and compiled draft.
+    """
+    profiles, _, draft = overlay_inputs
+    draft["rules"].append(draft["rules"][0] | {"mission_id": 7203, "limit_id": 940103, "logic_id": 950103})
+    draft["assigned_mission_ids"].append(7203)
+    draft["fixed_rewards"]["960101"].update(
+        skill_soul=4, items=[{"item_id": 980102, "quantity": 2}, {"item_id": 980101, "quantity": 3}]
+    )
+    maps = profiles[1]
+    maps.write_text(
+        maps.read_text() + "\n[scenario.profiles.bag]\nslots=5\n"
+        "items.980101={max_stack=10,bound=true}\nitems.980102={max_stack=10,bound=true}\n"
+    )
+    result = tool.validate_overlay(profiles, draft)
+    assert result["added_mission_ids"] == [7201, 7202, 7203]
+    assert result["added_reward_definition_totals"] == {
+        "experience": 99,
+        "silver": 17,
+        "skill_soul": 8,
+        "items": [{"item_id": 980101, "quantity": 6}, {"item_id": 980102, "quantity": 4}],
+    }
 
 
 @pytest.mark.parametrize(

@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from collections import Counter
 from contextlib import redirect_stdout
 from copy import copy
 from pathlib import Path
@@ -105,6 +106,26 @@ def validated_draft(directory, draft):
     return rules_path, rewards_path, expected
 
 
+def reward_definition_totals(missions):
+    """Sum fixed reward definitions for each added mission.
+
+    Args:
+        missions: Parsed mission profiles, including any reused rewards.
+
+    Returns:
+        Defined experience, silver, SkillSoul and item quantities without admission claims.
+    """
+    totals = {"experience": 0, "silver": 0, "skill_soul": 0}
+    items = Counter()
+    for mission in missions:
+        totals["experience"] += mission.experience
+        totals["silver"] += mission.silver
+        totals["skill_soul"] += mission.skill_soul
+        for item_id, quantity in mission.items:
+            items[item_id] += quantity
+    return totals | {"items": [{"item_id": key, "quantity": quantity} for key, quantity in sorted(items.items())]}
+
+
 def validate_overlay(profiles, draft):
     """Resolve the base and proposed overlay and check their exact mission delta.
 
@@ -163,6 +184,7 @@ def validate_overlay(profiles, draft):
         "base_configured_missions": len(base),
         "overlay_configured_missions": len(missions),
         "added_mission_ids": sorted(added),
+        "added_reward_definition_totals": reward_definition_totals(missions[key] for key in added),
         "remaining_acceptance_gap_count": len(gaps),
         "remaining_acceptance_gaps": gaps,
     }

@@ -7,8 +7,8 @@ from protocol.fixture_fields import integer
 from test_local_world import request
 
 from pwm.game import global_auction as auction
-from pwm.game.global_inventory import load_bag
-from pwm.game.global_mail import inbox
+from pwm.game.global_inventory import consume_item_stack, load_bag
+from pwm.game.global_mail import claim, inbox
 from pwm.game.global_shop import YUANBAO, wallet_balance
 
 ITEM = 2245
@@ -119,3 +119,72 @@ def test_auction_rejects_unclaimable_mail_after_catalog_reload(tmp_path, missing
             assert sorted(stack.quantity for stack in load_bag(db, buyer).values()) == expected_quantities
             assert inbox(db, buyer, 120)[0].claimed
             assert auction.sale_history(db, buyer) == [sale]
+
+
+def test_auction_overflow_preserves_a_stack_after_its_limit_shrinks(tmp_path):
+    """Use the authored mail fallback when a queued order no longer fits as one stack.
+
+    Args:
+        tmp_path: Disposable database directory.
+    """
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "auction.sqlite3"
+    policy = "bag"
+
+    def configured(world, *args, **kwargs):
+        """Start the world with the selected delivery policy.
+
+        Args:
+            world: Local account and database owner.
+            *args: Game listener arguments.
+            **kwargs: Game profile options.
+
+        Returns:
+            Configured game listener.
+        """
+        world.settings.economy.delivery["auction"] = policy
+        return fixture.GlobalGameServer(world, *args, **kwargs)
+
+    with case.serve(bag=BAG, auction=AUCTION, game_factory=configured) as (web, game):
+        web.clock = lambda: 100
+        seller = game.create_role("local", "OverflowSeller", APPEARANCE, [42, 131])["id"]
+        buyer = game.create_role("second", "OverflowBuyer", APPEARANCE, [42, 131])["id"]
+        assert game.grant_item("local", seller, ITEM, 3)
+        assert game.grant_item("second", buyer, OTHER_ITEM, 11)
+        with web.transaction(write=True) as db:
+            (stack,) = load_bag(db, seller).values()
+            assert auction.list_stack(db, game.auction, seller, stack.guid, 10, 30, 100)
+            (listed,) = auction.owned_lots(db, seller)
+            quote = {"lot_id": auction.LOT_GUID_BASE + listed["id"], "price": 30}
+    changed = {"slots": 2, "items": BAG["items"] | {str(ITEM): {"max_stack": 2, "bound": False}}}
+    with case.serve(bag=changed, auction=AUCTION, game_factory=configured) as (web, game):
+        web.clock = lambda: 110
+        token, _ = case.ticket(web, fixture.OTHER_KEY)
+        path = f"/characters/{buyer}/auction/buyout"
+        assert request(web.server_port, "POST", path, token, quote) == (409, {"error": "auction_item_unavailable"})
+        with web.transaction() as db:
+            assert len(load_bag(db, buyer)) == 2
+            assert wallet_balance(db, buyer, YUANBAO, 75) == 75
+            assert auction.owned_lots(db, seller) == [listed]
+            assert not inbox(db, buyer, 110)
+    policy = "bag_or_mail"
+    with case.serve(bag=changed, auction=AUCTION, game_factory=configured) as (web, game):
+        web.clock = lambda: 120
+        token, _ = case.ticket(web, fixture.OTHER_KEY)
+        status, receipt = request(web.server_port, "POST", path, token, quote)
+        assert status == 200 and receipt["price"] == 30
+        assert request(web.server_port, "POST", path, token, quote) == (200, receipt)
+        with web.transaction(write=True) as db:
+            (letter,) = inbox(db, buyer, 120)
+            assert (letter.guid, letter.quantity) == (receipt["mail_guid"], 3)
+            assert claim(db, buyer, letter.guid, 120, game.bag, game.wallet_defaults) is None
+            assert wallet_balance(db, buyer, YUANBAO, 75) == 45
+            assert wallet_balance(db, seller, YUANBAO, 75) == 105
+            assert not auction.owned_lots(db, seller)
+            (sale,) = auction.sale_history(db, buyer)
+            assert (sale["price"], sale["quantity"]) == (30, 3)
+            for slot, filler in load_bag(db, buyer).items():
+                consume_item_stack(db, buyer, slot, filler, filler.quantity)
+            assert claim(db, buyer, letter.guid, 120, game.bag, game.wallet_defaults) is not None
+            assert claim(db, buyer, letter.guid, 120, game.bag, game.wallet_defaults) is None
+            assert sorted(stack.quantity for stack in load_bag(db, buyer).values()) == [1, 2]

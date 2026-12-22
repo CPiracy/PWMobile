@@ -495,7 +495,10 @@ def _deliver_sale(database, buyer_id, lot, now, mail_guid, bag, delivery):
     if bag is not None:
         require(accepts_attachment(bag, item_id, count, has_source=True), "auction_item_unavailable")
     if delivery != "mail":
-        require(bag is not None and count <= bag.items[item_id].max_stack, "auction_item_unavailable")
+        require(
+            bag is not None and (delivery == "bag_or_mail" or count <= bag.items[item_id].max_stack),
+            "auction_item_unavailable",
+        )
         slots = restore_stack(database, buyer_id, bag, item_id, guid, count)
         if slots is not None:
             return slots

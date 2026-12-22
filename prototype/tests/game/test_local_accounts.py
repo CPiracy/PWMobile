@@ -12,6 +12,7 @@ from threading import Barrier, Thread
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from backup_world import backup_world
 from listeners import running_listeners
 from test_local_world import TEST_KEY, request
 
@@ -564,10 +565,11 @@ class LocalAccountTest(unittest.TestCase):
                 main_file_uri = f"{self.database.as_uri()}?immutable=1"
                 with closing(sqlite3.connect(main_file_uri, uri=True)) as main_only:
                     self.assertEqual(main_only.execute("SELECT COUNT(*) FROM campaign_state").fetchone(), (0,))
-            with closing(sqlite3.connect(self.database)) as source, closing(sqlite3.connect(backup)) as target:
+            with closing(sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True)) as source:
                 source.execute("BEGIN")
                 expected = sorted(source.iterdump())
-                source.backup(target)
+            backup_world(self.database, backup)
+            with closing(sqlite3.connect(backup.as_uri() + "?immutable=1", uri=True)) as target:
                 self.assertTrue(
                     target.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Backup integrity check failed"
                 )

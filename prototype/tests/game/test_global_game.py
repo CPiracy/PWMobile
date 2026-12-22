@@ -20,7 +20,7 @@ from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, assert_gam
 from protocol.examples import example_body
 from protocol.fixture_fields import blob, real, scalar_fields, varint
 from sqlalchemy import event
-from test_local_world import TEST_KEY, request, short_busy_timeout
+from test_local_world import TEST_KEY, request, short_busy_timeout, short_pool_timeout
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
 from pwm.game import global_battle_standings, local_auction_bid, local_campaign, local_friends, local_guild, local_party
@@ -2912,7 +2912,7 @@ class GlobalGameTest(LoopbackCase):
 
         start, attempted = (0.25, 0.0, 0.25), (0.75, 0.0, 0.25)
         factory = partial(GlobalGameServer, port=0, scene=Scene(11, start), send_mask=SERVER_MASK, scene_players=True)
-        with ExitStack() as stack:
+        with short_pool_timeout(), ExitStack() as stack:
             web = stack.enter_context(LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, start_game=factory))
             game = stack.enter_context(web.game)
             _reserve_worker(stack)(web)

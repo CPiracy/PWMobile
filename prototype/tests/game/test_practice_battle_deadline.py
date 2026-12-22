@@ -10,6 +10,7 @@ from unittest.mock import patch
 import test_global_game as fixture
 import test_practice_admission as practice_fixture
 from protocol.fixture_fields import integer, scalar_fields
+from test_local_world import short_busy_timeout
 
 from pwm.game import global_battle_standings as standings
 from pwm.game.global_game import PRACTICE_BATTLE_SECONDS, GlobalGameServer, Scene, SceneNpc
@@ -121,6 +122,8 @@ class PracticeBattleDeadlineTest(unittest.TestCase):
                         """Trace only SQLite connections opened by the attack itself."""
                         database = original_connect()
                         if getattr(calling_attack, "active", False):
+                            if times_out:
+                                short_busy_timeout(database, milliseconds=100)
                             database.set_trace_callback(observe_writer)
                         return database
 

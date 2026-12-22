@@ -5,6 +5,7 @@ from contextlib import ExitStack, closing
 from unittest.mock import Mock
 
 import test_global_game as fixture
+from test_local_world import short_pool_timeout
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.game.global_game import GlobalGameServer, Scene
@@ -50,6 +51,7 @@ def test_pool_exhausted_result_poll_is_retried(tmp_path):
         )
 
     with (
+        short_pool_timeout(),
         LocalWorldServer(tmp_path / "arena.db", port=0, accounts=fixture.ACCOUNTS, start_game=start_game) as world,
         world.game as game,
     ):

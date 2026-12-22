@@ -17,6 +17,7 @@ from listeners import running_listeners
 from sqlalchemy import event
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
+from pwm.db import accounts
 
 TEST_KEY = "local-test-key-used-only-by-this-suite"
 
@@ -42,9 +43,30 @@ def request(port, method, path, token=None, body=None, host="127.0.0.1", tls=Non
         connection.close()
 
 
-def short_busy_timeout(connection, *_):
-    """Report a genuine SQLite lock promptly on each test connection."""
-    connection.execute("PRAGMA busy_timeout = 10").close()
+def short_busy_timeout(connection, *_, milliseconds=10):
+    """Report a genuine SQLite lock promptly on each test connection.
+
+    Args:
+        connection: SQLite connection available for the test.
+        *_: Optional SQLAlchemy checkout callback arguments.
+        milliseconds: Maximum time to wait for the real SQLite lock.
+    """
+    connection.execute(f"PRAGMA busy_timeout = {milliseconds}").close()
+
+
+@contextmanager
+def short_pool_timeout():
+    """Use a shorter real QueuePool timeout while running a saturation test."""
+    create_engine = accounts.create_engine
+
+    def create_short_pool(*args, **kwargs):
+        """Create the normal engine with a short wait for exhausted pooled connections."""
+        if "pool_timeout" in kwargs:
+            kwargs["pool_timeout"] = 0.02
+        return create_engine(*args, **kwargs)
+
+    with patch.object(accounts, "create_engine", create_short_pool):
+        yield
 
 
 class LocalWorldTest(unittest.TestCase):

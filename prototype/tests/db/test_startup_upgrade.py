@@ -465,11 +465,11 @@ def test_integrated_world_reuses_wal_connections_and_releases_the_file(legacy):
 def test_integrated_pool_saturation_replies_then_recovers(tmp_path):
     """Report a retryable failure if all game connections remain checked out."""
 
-    from test_local_world import TEST_KEY, request
+    from test_local_world import TEST_KEY, request, short_pool_timeout
 
     from pwm.runtime import _reserve_worker
 
-    with ExitStack() as stack:
+    with short_pool_timeout(), ExitStack() as stack:
         start = _reserve_worker(stack)
         world = stack.enter_context(
             LocalWorldServer(tmp_path / "world.db", TEST_KEY, port=0, start_game=bind_storage_game)

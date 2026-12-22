@@ -390,3 +390,133 @@ def test_missing_bonus_only_plan_has_no_fixed_reward_key(report, plan):
     assert result["unassigned_count"] == 3
     assert result["fixed_rewards"] == {}
     assert result["rules"][0]["fallback_reward"] == {"experience": 5, "silver": 3}
+
+
+@pytest.mark.parametrize("bonus_key", ["901", "0901"])
+def test_existing_reward_keeps_rules_and_omits_matching_bonus(report, plan, bonus_key):
+    """Reuse an explicitly authored reward without changing the generated rules.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+        bonus_key: Positive decimal key in the existing document.
+    """
+    baseline = tool.compile_plan(report, plan)
+    existing = {bonus_key: {"experience": 7, "silver": 0}}
+    compiled = tool.compile_plan(report, plan, existing_rewards=existing)
+    assert compiled == baseline | {"fixed_rewards": {"902": {"experience": 5, "silver": 3}}}
+    assert existing == {bonus_key: {"experience": 7, "silver": 0}}
+
+
+@pytest.mark.parametrize(
+    ("existing", "error"),
+    [
+        ({"901": {"experience": 7, "silver": 1}}, "Conflicting existing fixed reward for bonus ID 901"),
+        ({"901": {"experience": True, "silver": 0}}, "Invalid existing fixed reward for bonus ID 901"),
+        ({"0": {"experience": 7, "silver": 0}}, "Invalid existing bonus ID"),
+        ({"-1": {"experience": 7, "silver": 0}}, "Invalid existing bonus ID"),
+        (
+            {"0901": {"experience": 7, "silver": 0}, "901": {"experience": 7, "silver": 0}},
+            "Duplicate existing bonus ID 901",
+        ),
+    ],
+)
+def test_invalid_existing_rewards_rejected(report, plan, existing, error):
+    """Reject conflicting, malformed and ambiguous existing reward documents.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+        existing: Decoded existing rewards.
+        error: Expected diagnostic.
+    """
+    with pytest.raises(ValueError, match=error):
+        tool.compile_plan(report, plan, existing_rewards=existing)
+
+
+def test_cli_reuses_existing_rewards_from_multiple_documents(tmp_path, capsys, report, plan):
+    """Read separate existing reward files and emit only new rules.
+
+    Args:
+        tmp_path: Disposable directory for report, plan and existing reward files.
+        capsys: Capture the sole JSON output document.
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    report_path = tmp_path / "report.json"
+    plan_path = tmp_path / "plan.json"
+    first = tmp_path / "first.json"
+    second = tmp_path / "second.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    first.write_text(json.dumps({"901": {"experience": 7, "silver": 0}}), encoding="utf-8")
+    second.write_text(json.dumps({"902": {"experience": 5, "silver": 3}}), encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    tool.main(
+        [
+            "--report",
+            str(report_path),
+            "--plan",
+            str(plan_path),
+            "--existing-rewards",
+            str(first),
+            "--existing-rewards",
+            str(second),
+        ]
+    )
+    compiled = json.loads(capsys.readouterr().out)
+    assert compiled == tool.compile_plan(report, plan) | {"fixed_rewards": {}}
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("repeat_file", [False, True])
+def test_cli_rejects_duplicate_existing_reward_inputs(tmp_path, capsys, report, plan, repeat_file):
+    """Reject repeated reward keys or repeated input files without partial output.
+
+    Args:
+        tmp_path: Disposable directory for the four input files.
+        capsys: Capture the diagnostic CLI output.
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+        repeat_file: Whether to repeat the same source instead of its bonus reference.
+    """
+    report_path = tmp_path / "report.json"
+    plan_path = tmp_path / "plan.json"
+    first = tmp_path / "first.json"
+    second = first if repeat_file else tmp_path / "second.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    if repeat_file:
+        first.write_text("{}", encoding="utf-8")
+    else:
+        first.write_text(json.dumps({"901": {"experience": 7, "silver": 0}}), encoding="utf-8")
+        second.write_text(json.dumps({"0901": {"experience": 7, "silver": 0}}), encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        tool.main(
+            [
+                "--report",
+                str(report_path),
+                "--plan",
+                str(plan_path),
+                "--existing-rewards",
+                str(first),
+                "--existing-rewards",
+                str(second),
+            ]
+        )
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert ("Duplicate existing reward document" if repeat_file else "Duplicate existing bonus ID 901") in captured.err
+
+
+def test_existing_reward_cannot_replace_missing_author_values(report, plan):
+    """Require an explicit authored template reward even when the bonus exists.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    del plan["templates"]["welcome"]["reward"]
+    with pytest.raises(ValueError, match="reward"):
+        tool.compile_plan(report, plan, existing_rewards={"901": {"experience": 7, "silver": 0}})

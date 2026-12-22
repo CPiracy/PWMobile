@@ -11,7 +11,7 @@ from pydantic import Field
 from pwm.config.base import Model, Name, read_json_profile
 from pwm.config.mission_rules import FallbackReward, Rule
 from pwm.config.quests import DistinctMissionIds
-from pwm.config.starter_missions import fixed_reward
+from pwm.config.starter_missions import fixed_reward, mission_documents
 from pwm.game.global_missions import parse_mission
 
 
@@ -94,12 +94,43 @@ def validate_reward(fields, bonus_id, mission_id):
     return reward
 
 
-def compile_plan(report, document):
+def collect_existing_rewards(documents):
+    """Merge disjoint existing fixed reward documents by canonical positive bonus ID.
+
+    Args:
+        documents: Pairs of input source and decoded fixed reward object.
+
+    Returns:
+        Existing authored rewards indexed by canonical decimal bonus IDs.
+
+    Raises:
+        ValueError: A source, bonus ID or document is invalid or duplicated.
+    """
+    rewards, sources = {}, set()
+    for source, entries in documents:
+        identity = source.resolve() if isinstance(source, Path) else source
+        if identity in sources:
+            raise ValueError(f"Duplicate existing reward document {source}")
+        sources.add(identity)
+        if not isinstance(entries, dict):
+            raise ValueError(f"Expected existing fixed rewards keyed by bonus ID in {source}")
+        for bonus, reward in entries.items():
+            if type(bonus) is not str or not bonus.isdecimal() or int(bonus) <= 0:
+                raise ValueError(f"Invalid existing bonus ID {bonus!r} in {source}")
+            canonical = str(int(bonus))
+            if canonical in rewards:
+                raise ValueError(f"Duplicate existing bonus ID {canonical} in {source}")
+            rewards[canonical] = reward
+    return rewards
+
+
+def compile_plan(report, document, existing_rewards=None):
     """Compile only explicitly assigned missions and reject ambiguous or conflicting inputs.
 
     Args:
         report: Decoded unverified numeric reference report.
         document: Decoded authoring plan with complete templates and explicit assignments.
+        existing_rewards: Optional decoded fixed rewards keyed by positive bonus IDs.
 
     Returns:
         Reviewable rule and fixed reward documents, with assigned and remaining counts.
@@ -109,6 +140,9 @@ def compile_plan(report, document):
     """
     references = {entry["mission_id"]: entry for entry in draft_worklist(report)["entries"]}
     plan = AuthoringPlan.model_validate(document)
+    existing = (
+        collect_existing_rewards([("existing_rewards", existing_rewards)]) if existing_rewards is not None else {}
+    )
     for name, template in plan.templates.items():
         try:
             bind_rule(template.rule, 1, 1)
@@ -142,9 +176,17 @@ def compile_plan(report, document):
                 raise ValueError(f"Mission {mission_id}: {error}") from error
             if bonus_id is not None:
                 bonus = str(bonus_id)
-                if bonus in rewards and rewards[bonus] != reward:
-                    raise ValueError(f"Conflicting fixed rewards for bonus ID {bonus}")
-                rewards[bonus] = reward
+                if bonus in existing:
+                    try:
+                        previous = validate_reward(existing[bonus], bonus_id, mission_id)
+                    except ValueError as error:
+                        raise ValueError(f"Invalid existing fixed reward for bonus ID {bonus}: {error}") from error
+                    if previous != reward:
+                        raise ValueError(f"Conflicting existing fixed reward for bonus ID {bonus}")
+                else:
+                    if bonus in rewards and rewards[bonus] != reward:
+                        raise ValueError(f"Conflicting fixed rewards for bonus ID {bonus}")
+                    rewards[bonus] = reward
             rules[mission_id] = rule
     return {
         "rules": list(rules.values()),
@@ -163,11 +205,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True, help="Local inspect_missing_missions --references JSON")
     parser.add_argument("--plan", type=Path, required=True, help="Local explicit templates and assignments JSON")
+    parser.add_argument(
+        "--existing-rewards", type=Path, action="append", help="Existing authored fixed rewards JSON (repeatable)"
+    )
     args = parser.parse_args(argv)
     try:
         report = read_json_profile(args.report, encoding="utf-8-sig")
         plan = read_json_profile(args.plan, encoding="utf-8-sig")
-        result = compile_plan(report, plan)
+        existing = collect_existing_rewards(mission_documents(args.existing_rewards)) if args.existing_rewards else None
+        result = compile_plan(report, plan, existing_rewards=existing)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

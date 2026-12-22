@@ -12,6 +12,7 @@ import test_global_practice as practice_fixture
 from protocol.fixture_fields import scalar_fields
 
 from pwm.config.documents import ConfigFiles
+from pwm.game.global_world_time import calendar
 
 PROFILE = """[scenario.profiles.limit_shop]
 version = 6
@@ -468,3 +469,93 @@ def test_queued_timed_purchase_rechecks_end_inside_write_transaction(loopback, t
             assert practice_fixture.GlobalPracticeTest.replies(case, client) == []
         assert clock.now == 1600
         assert purchase_state(web) == before
+
+
+@pytest.mark.parametrize("day_start,reset", [(None, 14400), ("07:30", 27000)])
+def test_reenabled_timed_shop_refreshes_quota_at_the_next_world_day(loopback, tmp_path, day_start, reset):
+    """Preserve today's exhausted quota across disabling and reset it on the next world day.
+
+    Args:
+        loopback: Isolated test fixture.
+        tmp_path: Directory for independent sale settings.
+        day_start: Optional authored daily reset time.
+        reset: Expected day boundary in Unix seconds.
+    """
+    case = loopback
+    path = tmp_path / "timed.toml"
+    profile = PROFILE.split("[scenario.profiles.limit_shop.offers.37]")[0] + TIME_STORE_OFFER.replace(
+        "expires_at = 1600", "expires_at = 40000"
+    )
+    path.write_text(profile)
+    clock = SimpleNamespace(now=reset - 2)
+    running = SimpleNamespace(game=None)
+    service = fixture.GlobalGameServer.service_actions
+
+    def factory(world, *args, **kwargs):
+        """Capture the configured listener so its normal periodic tick can be driven.
+
+        Args:
+            world: Local test world.
+            *args: Listener arguments.
+            **kwargs: Listener options.
+
+        Returns:
+            Live listener with the selected catalogue.
+        """
+        world.settings.game.day_start = day_start
+        running.game = game_factory(path, clock, world, *args, **kwargs)
+        return running.game
+
+    with patch.object(fixture.GlobalGameServer, "service_actions", return_value=None):
+        with session(case, factory, balance=300) as (web, client, role):
+            fixture.assert_game_config(case, client, {587: 0, 690: 1})
+            catalogue(case, client, 6, [38], [1], hourglass=True)
+            fixture.assert_game_config(case, client, {587: 0, 690: 0})
+            order(client, 6, 38)
+            case.take_body(client, 10408)
+            assert case.take(client, 12432)[51] == 202
+            fixture.assert_game_config(case, client, {587: 0, 690: 1})
+            catalogue(case, client, 6, [38], [0], bought=True, hourglass=True)
+            fixture.assert_game_config(case, client, {587: 0, 690: 0})
+            committed = purchase_state(web)
+        path.write_text(profile.replace("version = 6", "version = 6\nenabled = false"))
+        with session(case, factory, role=role) as (web, client, _):
+            case.flush_commands(client)
+            order(client, 6, 38)
+            assert practice_fixture.GlobalPracticeTest.replies(case, client) == []
+            assert purchase_state(web) == committed
+        path.write_text(profile)
+        clock.now = reset - 1
+        with session(case, factory, role=role, balance=202) as (web, client, _):
+            fixture.assert_game_config(case, client, {587: 0, 690: 1})
+            catalogue(case, client, 6, [38], [0], hourglass=True)
+            fixture.assert_game_config(case, client, {587: 0, 690: 0})
+            order(client, 6, 38)
+            assert practice_fixture.GlobalPracticeTest.replies(case, client) == []
+            assert purchase_state(web) == committed
+            clock.now = reset
+            running.game.next_heartbeat = 0
+            with calendar(web.settings.game):
+                service(running.game)
+            packets = practice_fixture.GlobalPracticeTest.replies(case, client)
+            (snapshot,) = [list(scalar_fields(body)) for command, body in packets if command == 10158]
+            assert [value for tag, value in snapshot if tag == 7] == [1]
+            assert [dict(scalar_fields(body))[6] for command, body in packets if command == 10787] == [1]
+            clock.now += 1
+            running.game.next_heartbeat = 0
+            with calendar(web.settings.game):
+                service(running.game)
+            packets = practice_fixture.GlobalPracticeTest.replies(case, client)
+            assert not any(command in (10158, 10787) for command, _ in packets)
+            order(client, 6, 38)
+            case.take_body(client, 10408)
+            assert case.take(client, 12432)[51] == 104
+            fixture.assert_game_config(case, client, {587: 0, 690: 1})
+            catalogue(case, client, 6, [38], [0], bought=True, hourglass=True)
+            fixture.assert_game_config(case, client, {587: 0, 690: 0})
+            assert purchase_state(web) == ([(104,)], [(4950, 2)], [(38, 1)])
+            with closing(web.connect()) as database:
+                assert tuple(database.execute("SELECT day, quantity FROM global_limit_shop_purchases").fetchone()) == (
+                    0,
+                    1,
+                )

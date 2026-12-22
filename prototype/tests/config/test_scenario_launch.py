@@ -171,7 +171,7 @@ def test_recharge_catalog_and_test_checkout_are_independent(tmp_path, catalog, c
 
 @pytest.mark.parametrize("selection_cli", [False, True])
 def test_synthetic_world_launch_separates_selected_maps_from_private_templates(tmp_path, capsys, selection_cli):
-    """Load one authored world, one catalog variant and an unallocated private template.
+    """Load authored and discovered maps, a selected variant and an unallocated private template.
 
     Args:
         tmp_path: Isolated directory for authored metadata, terrain and database.
@@ -186,7 +186,7 @@ def test_synthetic_world_launch_separates_selected_maps_from_private_templates(t
     from pwm.db.query import execute
     from pwm.game.global_game import GlobalGameServer
 
-    public, variant, template = 900101, 900102, 900103
+    public, variant, template, permanent = 900101, 900102, 900103, 900104
     tables = tmp_path / "mount/UpdateResPackage/ResData/test/Table"
     tables.mkdir(parents=True)
     (tables / "ProfessionConfig_Com_JD.txt").write_text(
@@ -199,11 +199,12 @@ def test_synthetic_world_launch_separates_selected_maps_from_private_templates(t
         f"{public}\t1\t1\t0\t{public}\t0\ttest.poles\t0.25\t2.4\t0.25\t0.75\t2.5\t0.25\n"
         f"{variant}\t1\t1\t0\t{public}\t0\ttest.poles\t0.75\t2.4\t0.25\t0.25\t2.5\t0.25\n"
         f"{template}\t1\t1\t900301\t{template}\t0\ttest.poles\t1.25\t2.5\t0.25\t1.25\t2.5\t0.25\n"
+        f"{permanent}\t1\t1\t0\t{permanent}\t0\ttest.poles\t1.75\t2.4\t0.25\t2.25\t2.5\t0.25\n"
     )
     maps = tmp_path / "mount/SubResPackage/Map"
     maps.mkdir(parents=True)
     cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
-    (maps / "test.poles").write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+    (maps / "test.poles").write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 10.0, 5, 1) + cell * 5)
     (tmp_path / "test.bin").write_bytes(b"synthetic")
     config = tmp_path / "world.toml"
     selection = "" if selection_cli else f"local_derivatives = [{variant}]"
@@ -235,32 +236,42 @@ require_ground_contact = true
 """)
     flags = ["--game-local-derivatives", str(variant)] if selection_cli else []
     args = configured_options(ConfigFiles.load([config]), flags)
+    assert args.game_extra_scene is None
+    assert args.game_local_derivatives == [variant]
     scene, options = game_options(args)
-    (selected,) = options["extra_scenes"]
+    selected, discovered = options["extra_scenes"]
     home = options["home_scene"]
-    assert (scene.class_id, selected.class_id, home.class_id) == (public, variant, template)
-    assert scene.ground is selected.ground is home.ground
-    assert (tuple(scene.spawn), tuple(selected.spawn), tuple(home.spawn)) == (
-        (0.25, 2.5, 0.25),
-        (0.75, 2.5, 0.25),
-        (1.25, 2.5, 0.25),
+    assert (scene.class_id, selected.class_id, home.class_id, discovered.class_id) == (
+        public,
+        variant,
+        template,
+        permanent,
     )
-    assert (scene.recovery_point, selected.recovery_point, home.recovery_point) == (
+    assert scene.ground is selected.ground is home.ground is discovered.ground
+    assert (tuple(scene.spawn), tuple(selected.spawn), tuple(home.spawn), tuple(discovered.spawn)) == (
+        (0.25, 2.5, 0.25),
+        (0.75, 2.5, 0.25),
+        (1.25, 2.5, 0.25),
+        (1.75, 2.5, 0.25),
+    )
+    assert (scene.recovery_point, selected.recovery_point, home.recovery_point, discovered.recovery_point) == (
         (0.75, 2.5, 0.25),
         (0.25, 2.5, 0.25),
         (1.25, 2.5, 0.25),
+        (2.25, 2.5, 0.25),
     )
     gaps = acceptance_gaps(scene, options, scene_root=args.game_profession_cdn_root)
     assert not any("local source scene" in gap.lower() or "recovery" in gap.lower() for gap in gaps)
     events = map(json.loads, capsys.readouterr().out.splitlines())
     (report,) = (event for event in events if event["event"] == "acceptance_scene_coverage")
-    assert report["registered_by_route"] == {"local_source": 1, "derived": 1}
+    assert report["registered_by_route"] == {"local_source": 2, "derived": 1}
+    assert not report["unconfigured_sources"]
     assert report["home_template"] == template
     assert not report["unselected_derivatives"]
 
     with LocalWorldServer(tmp_path / "world.db", port=0, allow_registration=True) as web:
         with GlobalGameServer(web, 0, scene, **options) as game:
-            assert game.scenes == {public: scene, variant: selected}
+            assert game.scenes == {public: scene, variant: selected, permanent: discovered}
             assert game.home_scene is home
             assert game.home_min_level == 7
             assert not game.visit_rooms and not game.public_lines

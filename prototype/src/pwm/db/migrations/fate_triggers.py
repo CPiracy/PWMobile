@@ -25,6 +25,7 @@ ITEM_CONTAINERS = (
     "global_account_storage",
     "global_guild_storage",
     "global_shop_buyback",
+    "global_ground_drops",
 )
 DELETE_UPGRADE_ON_ITEM_CHANGE = """
     CREATE TRIGGER IF NOT EXISTS delete_fate_item_upgrade_on_item_change
@@ -54,18 +55,24 @@ def install_upgrade_triggers(database):
     """
     run_ddl(database, "DROP TRIGGER IF EXISTS delete_fate_item_upgrade_on_item_delete")
     tables = table_names(database)
-    containers = [table for table in ITEM_CONTAINERS if table in tables]
-    locations = " UNION ALL ".join(
-        f"SELECT 1 FROM {table} WHERE guid = OLD.guid AND item_id = OLD.item_id" for table in containers
-    )
-    for table in containers:
+    containers = {
+        table: "source_guid" if table == "global_ground_drops" else "guid"
+        for table in ITEM_CONTAINERS
+        if table in tables
+    }
+    for table, guid in containers.items():
+        locations = " UNION ALL ".join(
+            f"SELECT 1 FROM {other} WHERE {column} = OLD.{guid} AND item_id = OLD.item_id"
+            for other, column in containers.items()
+        )
         run_ddl(database, f"DROP TRIGGER IF EXISTS delete_fate_upgrade_from_{table}")
         run_ddl(
             database,
             f"""
             CREATE TRIGGER delete_fate_upgrade_from_{table} AFTER DELETE ON {table}
+            WHEN OLD.{guid} IS NOT NULL
             BEGIN
-                DELETE FROM global_fate_item_upgrades WHERE guid = OLD.guid AND NOT EXISTS ({locations});
+                DELETE FROM global_fate_item_upgrades WHERE guid = OLD.{guid} AND NOT EXISTS ({locations});
             END
         """,
         )

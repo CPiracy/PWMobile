@@ -1,0 +1,25 @@
+# Add to virtual-trade-test.toml for a synthetic authored acceptance check.
+
+[scenario.profiles.scene]
+intro_cutscene = 900401
+start_professions = [1]
+player_data_ids."1:0" = 900201
+player_data_ids."1:1" = 900202
+
+[scenario.profiles.starting_stats]
+"1:0" = {max_hp = 100, max_mp = 50, strength = 1, dexterity = 1, vitality = 1, magic = 1}
+"1:1" = {max_hp = 100, max_mp = 50, strength = 1, dexterity = 1, vitality = 1, magic = 1}
+
+[scenario.profiles.quest]
+mission_id = 7001
+scene_class = 901
+npc = {json_null = true}
+start_professions = [1]
+turn_in_npc = {data_id = 9011, position = [0, 0, 0], radius = 2}
+action = {complete_on_accept = true}
+
+[scenario.profiles.bag.items]
+# Reference only the supported built-in dye recipe; all item data are synthetic.
+9104 = {max_stack = 1, bound = true, costume = 4, costume_visual = 131}
+24535 = {max_stack = 99, bound = true}
+9105 = {max_stack = 1, bound = true, mount_skin = {fashion_id = 9201, color_id = 7, duration_seconds = 3600, color_count = 2}}

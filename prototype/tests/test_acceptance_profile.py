@@ -278,6 +278,44 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted)
     start.assert_not_called()
 
 
+def test_synthetic_authored_examples_pass_full_acceptance_cli(tmp_path):
+    """Check the two composable examples without opening the configured database.
+
+    Args:
+        tmp_path: Isolated directory for the synthetic mask and database path.
+    """
+    import json
+    from pathlib import Path
+
+    examples = Path(__file__).parents[1] / "config/examples"
+    mask = tmp_path / "synthetic.bin"
+    mask.write_bytes(b"synthetic")
+    database = tmp_path / "world.db"
+    result = CliRunner().invoke(
+        cli.app,
+        [
+            "--config",
+            str(examples / "virtual-trade-test.toml"),
+            "--config",
+            str(examples / "synthetic-acceptance-test.toml"),
+            "--database",
+            str(database),
+            "--check-acceptance-profile",
+            "--",
+            "--game-send-mask-file",
+            str(mask),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Authored acceptance profile requirements present." in result.output
+    assert not database.exists()
+    events = [json.loads(line) for line in result.output.splitlines() if line.startswith("{")]
+    (inputs,) = (event for event in events if event["event"] == "acceptance_inputs")
+    assert inputs["scene_count"] == inputs["mission_count"] == 1
+    assert not inputs["recharge_catalog"] and not inputs["test_recharges"]
+    assert not any(event["event"] in {"acceptance_scene_coverage", "acceptance_mission_coverage"} for event in events)
+
+
 @pytest.mark.parametrize(
     ("change", "mall_balance", "error"),
     [

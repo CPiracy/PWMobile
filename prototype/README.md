@@ -86,6 +86,27 @@ uv run --locked pwm --config local.toml --config game.toml --check-acceptance-pr
 
 The check covers starter routes, health and mana profiles, starting quests,
 inventory, dye materials, mount skins, and Riverside market access.
+
+The self-contained synthetic authored example composes two documents and
+requires no mounted resource directory. Use a disposable mask and database
+path for its read-only check:
+
+```sh
+tmp=$(mktemp -d)
+printf synthetic > "$tmp/mask.bin"
+uv run --locked pwm --config config/examples/virtual-trade-test.toml \
+  --config config/examples/synthetic-acceptance-test.toml \
+  --database "$tmp/world.db" --check-acceptance-profile -- \
+  --game-send-mask-file "$tmp/mask.bin" &&
+  test ! -e "$tmp/world.db" &&
+  rm "$tmp/mask.bin" && rmdir "$tmp"
+```
+
+This example exercises the authored acceptance requirements. Mounted-world
+coverage additionally depends on the operator's catalog and resources.
+The authored timed mount uses `color_count` for wardrobe slots (1 by
+default). The example leaves the database absent and enables no checkout.
+
 The `acceptance_token_shop` event reports the schedule separately from
 the opening level and the level required to redeem an offer. The end
 second is inclusive in store time (UTC+8). `initial_budget_units` estimates

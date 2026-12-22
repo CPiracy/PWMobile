@@ -53,6 +53,34 @@ def test_route_reaches_an_off_center_objective(cells, target):
     assert scene.reaches_objective(path[-1], area, inclusive=False)
 
 
+@pytest.mark.parametrize("swim, gap", [(True, False), (False, False), (True, True)])
+def test_checked_route_to_submerged_objective(swim, gap):
+    """Dive at a water objective without skipping dry gaps or enabling swimming implicitly.
+
+    Args:
+        swim: Enable the configured water layer.
+        gap: Interrupt the only route with an unsupported cell.
+    """
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 3.0, 0.5, 10, 6, 1)
+    shore = pack("<IBBHH", 0, 1, 0, 400, 350)
+    water = pack("<IBBHH", 0, 0, 1, 400, 100)
+    middle = pack("<IBB", 0, 0, 0) if gap else water
+    grid = PoleGrid(header + shore + water + middle + water * 3)
+    scene = Scene(11, (0.25, 4.0, 0.25), ground=grid, require_ground_contact=True, allow_pole_swim=swim)
+    area = MissionArea((2.65, 1.75, 0.2), 0.05)
+    if not swim or gap:
+        with pytest.raises(AssertionError, match="No checked route"):
+            route_to(scene, scene.spawn, area)
+        return
+    route = route_to(scene, scene.spawn, area)
+    assert scene.reaches_objective(route[-1], area)
+    back = route_to(scene, route[-1], MissionArea(scene.spawn, 0.05))
+    assert back[-1] == scene.spawn and back[0] != route[-1]
+    for start, end in zip([scene.spawn, *route[:-1]], route, strict=True):
+        assert scene.accepts_move(start, end)
+        assert scene.accepts_move(end, start)
+
+
 def test_route_does_not_skip_a_ground_gap():
     """Reject the exact final step when an unsupported cell separates both floors."""
     scene = flat_scene(3, gap=True)

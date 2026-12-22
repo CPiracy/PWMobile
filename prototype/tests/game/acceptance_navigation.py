@@ -69,11 +69,16 @@ def route_to(scene, start, area, *, require_step=False):
         heapq.heappush(queue, (length + heuristic, length, point))
 
     def neighbors(ix, iz):
-        """Yield the base surfaces of one navigation cell."""
+        """Yield the floor and enabled water surfaces of one navigation cell."""
         x, z = (ix + 0.5) * step, (iz + 0.5) * step
         for y in ground.surfaces_at(x, z):
             yield x, y, z
+        if scene.allow_pole_swim:
+            for _, surface in ground.water_layers(x, z):
+                yield x, surface, z
 
+    if scene.allow_pole_swim and ground.in_water(start):
+        enqueue(start, None, 0)
     for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
         for point in neighbors(origin[0] + dx, origin[1] + dz):
             if point != start and abs(point[1] - start[1]) <= step and scene.accepts_move(start, point):
@@ -85,10 +90,20 @@ def route_to(scene, start, area, *, require_step=False):
         end = reached(point)
         if end is not None:
             route = [] if end == point else [end]
-            while point is not None:
+            while point is not None and point != start:
                 route.append(point)
                 point = previous[point]
             return list(reversed(route))
+        if scene.allow_pole_swim:
+            x, y, z = point
+            for bed, surface in ground.water_layers(x, z):
+                if not bed <= y <= surface:
+                    continue
+                near_goal = math.hypot(x - target[0], z - target[2]) <= 2 * step
+                height = max(bed, min(surface, target[1])) if near_goal else surface
+                candidate = x, max(y - step, min(y + step, height)), z
+                if candidate != point and scene.accepts_move(point, candidate):
+                    enqueue(candidate, point, length + abs(y - candidate[1]))
         ix, iz = ground.cell_at(point[0], point[2])
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             for candidate in neighbors(ix + dx, iz + dz):

@@ -1,6 +1,7 @@
 """Check authored reachability against disconnected and supported synthetic terrain."""
 
 import json
+from itertools import pairwise
 from math import dist, sqrt
 from struct import pack
 
@@ -48,6 +49,7 @@ def authored_scenario(tmp_path, terrain):
         ("flat", (0.25, 1, 0.25), "route_found"),
         ("flat", (1.26, 1, 0.25), "route_found"),
         ("flat", (2.25, 1, 0.25), "route_found"),
+        ("flat", (2.1, 1, 0.25), "route_found"),
         ("gap", (0.25, 1, 0.25), "not_found_within_search"),
         ("steep", (0.25, 1, 0.25), "not_found_within_search"),
         ("flat", (0.25, 9, 0.25), "invalid_start"),
@@ -77,8 +79,27 @@ def test_authored_reachability(tmp_path, capsys, terrain, start, expected):
     if expected == "route_found":
         assert dist(result["target"], result["endpoint"]) < result["radius"]
         assert (result["steps"] == 0) is (start == tuple(result["endpoint"]))
+        assert result["endpoint_distance"] == pytest.approx(dist(result["target"], result["endpoint"]))
+        assert result["path_length"] == pytest.approx(dist(start, result["endpoint"]))
     else:
-        assert "endpoint" not in result
+        assert {"endpoint", "endpoint_distance", "path_length"}.isdisjoint(result)
+
+
+def test_path_length_includes_detour_around_a_gap(tmp_path):
+    """Measure checked steps around a missing floor cell on a wider map.
+
+    Args:
+        tmp_path: Synthetic scenario and terrain directory.
+    """
+    source = authored_scenario(tmp_path, "flat")
+    floor = pack("<IBBHH", 0, 1, 0, 100, 50)
+    gap = pack("<IBB", 0, 0, 0)
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 1.5, 10, 5, 3)
+    (tmp_path / "terrain.bin").write_bytes(header + floor * 3 + gap + floor * 11)
+    start = (0.25, 1, 0.25)
+    result = tool.inspect_reachability(source, 7101, start)
+    assert result["status"] == "route_found"
+    assert result["path_length"] > dist(start, result["endpoint"])
 
 
 def test_route_checks_objective_at_serialized_precision(tmp_path, capsys):
@@ -114,6 +135,8 @@ def test_route_checks_objective_at_serialized_precision(tmp_path, capsys):
     assert result["radius"] == 0.5
     assert result["objective_admission"] == "unverified"
     assert result["endpoint"] == list(route[-1])
+    assert result["endpoint_distance"] == pytest.approx(dist(route[-1], target))
+    assert result["path_length"] == pytest.approx(sum(dist(a, b) for a, b in pairwise([start, *route])))
     previous = start
     for point in route:
         received = tuple(map(wire_height, point))

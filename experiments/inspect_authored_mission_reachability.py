@@ -2,6 +2,8 @@
 
 import argparse
 import json
+from itertools import pairwise
+from math import dist
 from pathlib import Path
 
 from acceptance_navigation import MAX_SEARCH_POSITIONS, route_to
@@ -63,7 +65,13 @@ def inspect_reachability(source, mission_id, start):
     except AssertionError:
         return result | {"status": "not_found_within_search"}
     endpoint = route[-1] if route else start
-    return result | {"status": "route_found", "endpoint": list(endpoint), "steps": len(route)}
+    return result | {
+        "status": "route_found",
+        "endpoint": list(endpoint),
+        "steps": len(route),
+        "endpoint_distance": dist(endpoint, mission.action.position),
+        "path_length": sum((dist(first, second) for first, second in pairwise([start, *route])), 0.0),
+    }
 
 
 def main(argv=None):

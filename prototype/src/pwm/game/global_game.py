@@ -1017,6 +1017,29 @@ def scene_instance_routes(scenes, missions):
     return admissions, copies, visits
 
 
+def practice_group_route_issues(scenes, admissions, visit_maps):
+    """Report practice routes whose origins cannot satisfy protected group entry.
+
+    Args:
+        scenes: Scene profiles keyed by class ID.
+        admissions: Practice admissions keyed by origin scene ID.
+        visit_maps: Destinations belonging to the configured group visit.
+
+    Returns:
+        Diagnostics for impossible external practice entries into protected maps.
+    """
+    phoenix = scenes.get(global_phoenix.SOURCE)
+    if not getattr(phoenix, "phoenix_readiness", False) or not (
+        getattr(phoenix, "phoenix_admission_roles", ()) or getattr(phoenix, "party_instance_size", None)
+    ):
+        return []
+    return [
+        f"Practice admission from scene {origin} cannot enter protected group visit scene {admission.scene_class}"
+        for origin, admission in admissions.items()
+        if origin not in visit_maps and admission.scene_class in visit_maps and admission.scene_class in scenes
+    ]
+
+
 def starting_routes(primary, scenes, missions):
     """Resolve profession starts and verify automatic missions before accepting a profile.
 
@@ -14194,6 +14217,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     or floor.practice_admission is not None
                 ):
                     raise ValueError("A group floor requires a separate map with an exit to the original world")
+        if issues := practice_group_route_issues(self.scenes, admissions, self.visit_maps):
+            raise ValueError(issues[0])
         self.copy_rosters = {}
         self.visit_rooms = WeakValueDictionary()
         self.visit_rooms_lock = Lock()

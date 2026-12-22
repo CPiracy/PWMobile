@@ -562,7 +562,9 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
         "Id\tIsClientMis\tNextMisID0\n11\t0\t12\n12\t1\t13\n13\t0\t14\n14\t0\t0\n15\t0\t0\n",
         encoding="utf-8",
     )
-    missions = {key: SimpleNamespace(start_professions=(1,) if key == 11 else ()) for key in (11, 12, 14, 99)}
+    missions = {
+        key: SimpleNamespace(start_professions=(1,) if key == 11 else ()) for key in (11, 12, 14, *range(99, 88, -1))
+    }
     gap, other = mission_chain_gaps(tmp_path, missions)
     assert gap.endswith("missing server missions: 13")
     assert other == "CDN additional missing server missions: 1, first IDs: 15"
@@ -574,8 +576,10 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
     assert event["server_configured"] == 2
     assert event["server_missing"] == 2
     assert event["server_missing_by_type"] == [{"mis_type": None, "logic_type": None, "count": 2}]
-    assert event["outside_catalog"] == 1
+    assert event["outside_catalog"] == 11
+    assert event["outside_catalog_examples"] == list(range(89, 99))
     assert event["configured_client_only"] == 1
+    assert event["configured_client_only_examples"] == [12]
 
 
 def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):

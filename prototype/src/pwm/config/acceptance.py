@@ -319,6 +319,8 @@ def mission_chain_gaps(root, missions):
     client = {key for key, (client_only, _, _) in catalog.items() if client_only}
     server = catalog.keys() - client
     missing_targets = {target for _, links, _ in catalog.values() for target in links.values()} - catalog.keys()
+    outside = missions.keys() - catalog.keys()
+    configured_client = client.intersection(missions)
     missing = server.difference(missions)
     missing_by_type = Counter(catalog[key][2] for key in missing)
     frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions)
@@ -333,8 +335,10 @@ def mission_chain_gaps(root, missions):
             {"mis_type": mis_type, "logic_type": logic_type, "count": count}
             for (mis_type, logic_type), count in sorted(missing_by_type.items())
         ],
-        outside_catalog=len(missions.keys() - catalog.keys()),
-        configured_client_only=len(client.intersection(missions)),
+        outside_catalog=len(outside),
+        outside_catalog_examples=sorted(outside)[:10],
+        configured_client_only=len(configured_client),
+        configured_client_only_examples=sorted(configured_client)[:10],
         starting_chain_frontiers=frontiers,
     )
     gaps = [

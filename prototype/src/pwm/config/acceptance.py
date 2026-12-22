@@ -157,7 +157,8 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         read_name_table(options["random_names"])
     scenes = (scene, *options.get("extra_scenes", ()))
     expected_roles = {key for profile in scenes for key in profile.player_data_ids}
-    expected_roles.update(f"{profession}:{sex}" for profession, sex in options.get("creation_models") or ())
+    models = options.get("creation_models")
+    expected_roles.update(f"{profession}:{sex}" for profession, sex in models or ())
     registered = {profile.class_id: profile for profile in scenes}
     if len(registered) != len(scenes):
         raise ValueError("Duplicate scene class")
@@ -179,7 +180,11 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     missions = parse_missions(options.get("quest") or None)
     automatic, transitions = progression_rules(options.get("progression"))
     gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
-    professions = starting_routes(scene, registered, missions).keys()
+    starts = starting_routes(scene, registered, missions)
+    for profession, _ in models or ():
+        starts.setdefault(profession, scene)
+    professions = starts.keys()
+    starting_scenes = {profile.class_id for profile in starts.values()}
     stats = parse_starting_stats(options.get("starting_stats") or None)
     through_level = {profession: 1 for profession in professions}
     if automatic is not None or gate is not None:
@@ -188,7 +193,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
             (gate or automatic).max_auto_level,
             professions,
             stats,
-            options.get("creation_models"),
+            models,
             manual_rule=transitions[gate.max_auto_level] if gate is not None else None,
         )
         gaps.extend(level_gaps)
@@ -230,7 +235,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
             getattr(profile, "jump_landing", None), missions, options.get("scene_players", False)
         ):
             gaps.append(f"Scene {profile.class_id} jump landing: {issue}")
-        if profile.start_professions and profile.intro_cutscene is None:
+        if profile.class_id in starting_scenes and profile.intro_cutscene is None:
             gaps.append(f"--game-scene: missing intro_cutscene for starting scene {profile.class_id}")
     configured_roles = {f"{profession}:{sex}" for profession, sex in stats}
     if not stats:

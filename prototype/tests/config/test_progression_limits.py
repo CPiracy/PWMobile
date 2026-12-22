@@ -79,6 +79,32 @@ def test_runtime_stops_before_a_stat_would_overflow(stat, limited_sex, tmp_path)
             assert persisted["experience"] == updated["experience"] + 2
 
 
+@pytest.mark.parametrize("with_mission", [False, True])
+def test_preflight_checks_an_allowed_profession_using_the_primary_scene(with_mission):
+    """Cover new characters whose profession falls back to the primary scene.
+
+    Args:
+        with_mission: Whether the fallback profession has its own initial task.
+    """
+    scene, options = progression_profile("strength", None)
+    options["creation_models"].add((2, 0))
+    options["starting_stats"]["2:0"] = options["starting_stats"]["1:0"]
+    options["quest"] = {
+        "mission_id": 45,
+        "scene_class": scene.class_id,
+        "start_professions": [1, 2] if with_mission else [1],
+        "npc": None,
+        "action": {"complete_on_accept": True},
+        "turn_in_npc": {"data_id": 1001, "position": [0, 0, 0], "radius": 1},
+    }
+    with patch("pwm.config.acceptance.record") as record:
+        gaps = acceptance_gaps(scene, options)
+    assert ("--game-quest: missing starting missions for professions 2" in gaps) is not with_mission
+    record.assert_any_call("acceptance_automatic_levels", limit=4, through_level={1: 4, 2: 1})
+    fallback = replace(scene, start_professions=(), intro_cutscene=None)
+    assert "--game-scene: missing intro_cutscene for starting scene 11" in acceptance_gaps(fallback, options)
+
+
 def test_disabled_model_does_not_limit_the_reported_level():
     """Exclude an unavailable model from the transition checks."""
     scene, options = progression_profile("strength", 1)

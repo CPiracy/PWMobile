@@ -78,6 +78,31 @@ class SystemMarket(Model):
         return categories
 
 
+class MountedSystemMarket(Model):
+    """Select stock in operator order using categories supplied by the item table."""
+
+    page_size: Id
+    firm_items: list[Id]
+
+    @field_validator("firm_items")
+    @classmethod
+    def unique_stock(cls, items):
+        """Keep each selected item on exactly one page.
+
+        Args:
+            items: Ordered item IDs.
+
+        Returns:
+            The original selection.
+
+        Raises:
+            ValueError: An item occurs more than once.
+        """
+        if len(set(items)) != len(items):
+            raise ValueError("Duplicate system market item")
+        return items
+
+
 class PricedStack(Model):
     """One displayed price and discount for a stack of items."""
 

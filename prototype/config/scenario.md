@@ -776,6 +776,25 @@ categories.materials = [12, 9, 7]
 categories.tools = []
 ```
 
+For a table-backed bag, use `firm_items` instead of `categories` to choose
+the stock without repeating its category. For example, the following
+synthetic selection requires three supported references in the bag.
+
+```toml
+[scenario.profiles.system_market]
+page_size = 2
+firm_items = [12, 9, 7]
+```
+
+The existing `bag_data` reader loads `CommonItem.FirmBuyType` on startup.
+The system market groups selected IDs under the numeric keys `"1"` (refining),
+`"2"` (gems), `"3"` (spirits) and `"4"` (other), preserving the operator's
+order inside each group. Empty groups stay available. Duplicate IDs, a missing
+category, a sell-only item (99), an unsupported type and a combination of
+both stock formats fail validation. No product is selected automatically.
+The client tab order still requires verification. The page size is a local
+setting.
+
 The configuration editor moves item comments with the associated IDs.
 When changing the assortment, save replacements separately from reordering.
 Changing the order of whole categories requires creating a new document.

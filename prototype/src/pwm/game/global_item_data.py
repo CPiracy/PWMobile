@@ -131,7 +131,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         common_fields,
         items,
         optional=optional_fields,
-        optional_blank=("IsCanBatchUse", "DecomposeId"),
+        optional_blank=("IsCanBatchUse", "DecomposeId", "FirmBuyType"),
     )
     require_rows("CommonItem", common, items.keys())
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
@@ -478,6 +478,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         item_id: replace(
             item,
             pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")),
+            firm_buy_type=common[str(item_id)].get("FirmBuyType"),
             **table_effects.get(item_id, {}),
         )
         for item_id, item in profile.items.items()

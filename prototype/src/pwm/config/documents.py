@@ -203,6 +203,7 @@ _REFERENCES = {
     "editable_slots",
     "excluded_missions",
     "extra_scene",
+    "firm_items",
     "followup_skill_ids",
     "guild_ids",
     "item_ids",

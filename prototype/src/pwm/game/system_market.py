@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from pwm.config.trade import SystemMarket
+from pwm.config.trade import MountedSystemMarket, SystemMarket
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,15 @@ def parse_system_market(config, bag):
         return None
     if bag is None:
         raise ValueError("System market requires a backpack catalogue")
+    if isinstance(config, MountedSystemMarket) or isinstance(config, dict) and "firm_items" in config:
+        selection = MountedSystemMarket.model_validate(config)
+        groups = {key: [] for key in ("1", "2", "3", "4")}
+        for item_id in selection.firm_items:
+            item = bag.items.get(item_id)
+            if item is None or item.firm_buy_type not in groups:
+                raise ValueError(f"Missing or unsupported CommonItem.FirmBuyType for item {item_id}")
+            groups[item.firm_buy_type].append(item_id)
+        config = {"page_size": selection.page_size, "categories": groups}
     profile = SystemMarket.model_validate(config)
     categories = {}
     for name, items in profile.categories.items():

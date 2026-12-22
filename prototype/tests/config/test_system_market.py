@@ -161,3 +161,74 @@ def test_system_market_empty_stock_is_valid_for_runtime_but_not_full_acceptance(
     assert all("system-market" not in gap for gap in acceptance_gaps(scene, options))
     del options["system_market"]
     assert "--game-system-market: supply the system catalog" in acceptance_gaps(scene, options)
+
+
+def test_mounted_firm_stock_follows_item_metadata(tmp_path):
+    """Reload numeric categories from the item table while keeping the operator's item order."""
+    (tmp_path / "mask.bin").write_bytes(b"synthetic")
+    (tmp_path / "UsableItem_JD.txt").write_text(
+        "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
+    )
+    table = tmp_path / "CommonItem_JD.txt"
+    path = tmp_path / "market.toml"
+    header = PROFILE.split("[scenario.profiles.bag]")[0].replace(
+        "[scenario.inputs]", '[scenario.inputs]\nbag_data = "."'
+    )
+    path.write_text(
+        header
+        + """[scenario.profiles.bag]
+slots = 6
+items.7.bound = true
+items.9.bound = false
+items.12.bound = false
+
+[scenario.profiles.system_market]
+page_size = 1
+firm_items = [
+    12, # first
+    9, # second
+    7, # third
+]
+"""
+    )
+    files = ConfigFiles.load([path])
+    for code in ("1", "3", "99", "-1", "7", "439", ""):
+        table.write_text(
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
+            "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\tFirmBuyType\n"
+            "7\t10\t0\t1\t999\t-1\t0\t-1\t-1\t1\n"
+            "9\t10\t0\t1\t999\t-1\t0\t-1\t-1\t2\n"
+            f"12\t10\t0\t1\t999\t-1\t0\t-1\t-1\t{code}\n"
+        )
+        scene, options = game_options(configured_options(files))
+        if code not in ("1", "3"):
+            with pytest.raises(ValueError, match="FirmBuyType.*12"):
+                acceptance_gaps(scene, options)
+            continue
+        acceptance_gaps(scene, options)
+        with (
+            LocalWorldServer(tmp_path / "world.sqlite3", port=0, allow_registration=True) as world,
+            GlobalGameServer(world, 0, scene, **options) as game,
+        ):
+            catalog = game.system_market
+            assert tuple(catalog.categories) == ("1", "2", "3", "4")
+            assert catalog.page("1", 1).items == ((12,) if code == "1" else (7,))
+            if code == "1":
+                assert catalog.page("1", 2).items == (7,)
+            assert catalog.page("2", 1).items == (9,)
+            assert catalog.page("3", 1).items == (() if code == "1" else (12,))
+            assert catalog.page("4", 1).page_count == 0
+    files.model.scenario.profiles.system_market.firm_items.reverse()
+    files.save()
+    assert path.read_text().index("7, # third") < path.read_text().index("12, # first")
+
+
+@pytest.mark.parametrize(
+    "stock", ["firm_items = [7, 7]", "firm_items = [true]", "firm_items = [7]\ncategories.x = [7]"]
+)
+def test_mounted_firm_stock_rejects_bad_selections(tmp_path, stock):
+    """Reject duplicate or ill-typed references and competing category sources."""
+    path = tmp_path / "market.toml"
+    path.write_text(PROFILE.split("categories.empty")[0] + stock)
+    with pytest.raises(ValueError):
+        ConfigFiles.load([path])

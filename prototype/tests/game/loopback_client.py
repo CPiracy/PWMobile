@@ -29,15 +29,27 @@ def pending_packets(client, expected):
         TimeoutError: The response missed the deadline.
         AssertionError: The server disconnected during the wait.
     """
-    deadline = monotonic() + 10
-    for opcode, payload in iter(client.receive, None):
-        if monotonic() >= deadline:
+    remaining = 10
+    deadline = monotonic() + remaining
+    timeout = client.socket.gettimeout()
+    while True:
+        try:
+            client.socket.settimeout(remaining)
+            packet = client.receive()
+        except TimeoutError as error:
+            raise TimeoutError(f"Timed out waiting for {expected}") from error
+        finally:
+            client.socket.settimeout(timeout)
+        if packet is None:
+            raise AssertionError(f"Disconnected while waiting for {expected}")
+        opcode, payload = packet
+        remaining = deadline - monotonic()
+        if remaining <= 0:
             raise TimeoutError(f"Timed out waiting for {expected}, last command {opcode}")
         if opcode == 1:
             client.send(2)
         else:
             yield opcode, payload
-    raise AssertionError(f"Disconnected while waiting for {expected}")
 
 
 def integer(field, value):

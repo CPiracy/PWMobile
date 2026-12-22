@@ -34,6 +34,33 @@ def test_unrelated_updates_do_not_renew_the_wait(monkeypatch, receive):
     assert client.receive.call_count == 2
 
 
+def test_packet_wait_uses_the_shared_deadline_instead_of_the_connect_timeout(monkeypatch):
+    """Allow a five-second response inside the existing ten-second wait.
+
+    Args:
+        monkeypatch: Simulated monotonic clock for an isolated slow response.
+    """
+    client = Mock()
+    timeout = 3
+
+    def change_timeout(seconds):
+        nonlocal timeout
+        timeout = seconds
+
+    def receive():
+        if timeout < 5:
+            raise TimeoutError("premature socket timeout")
+        return 42, b""
+
+    client.socket.gettimeout.side_effect = lambda: timeout
+    client.socket.settimeout.side_effect = change_timeout
+    client.receive.side_effect = receive
+    monkeypatch.setattr(loopback_client, "monotonic", Mock(side_effect=[0, 5]))
+    assert wait_for(client, 42) == {}
+    assert timeout == 3
+    client.receive.assert_called_once()
+
+
 @pytest.mark.parametrize("opcode", [10049, 11370])
 def test_unexpected_updates_still_interrupt_entry(opcode):
     """Fail on a correction or a repeated introduction before a valid response.
@@ -86,7 +113,9 @@ def test_finish_connection_drains_after_fin_without_replying_to_late_heartbeat()
     client.send.assert_called_once_with(1)
     client.socket.shutdown.assert_called_once_with(socket.SHUT_WR)
     assert client.receive.call_count == 4
-    assert all(0 < call.args[0] <= 3 for call in client.socket.settimeout.call_args_list)
+    waits = [call.args[0] for call in client.socket.settimeout.call_args_list]
+    assert waits[:2] == [10, 3]
+    assert all(0 < seconds <= 3 for seconds in waits[2:])
 
 
 @pytest.mark.parametrize("opcode", [10049, 11370])

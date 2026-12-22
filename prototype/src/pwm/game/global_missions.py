@@ -441,7 +441,7 @@ def validate_mission_rewards(missions, items):
                 )
 
 
-def has_prerequisite_route(mission, missions, order):
+def has_prerequisite_route(mission, missions, order, *, profession=None):
     """Check that one profession satisfies all admission conditions along an entire route.
 
     Earlier missions have already passed validation. A new restriction can
@@ -453,11 +453,13 @@ def has_prerequisite_route(mission, missions, order):
         mission: Mission being added to the ordered profile.
         missions: Validated earlier missions indexed by ID.
         order: Profile positions for the current and earlier missions.
+        profession: Optional profession that must be admitted by every step.
 
     Returns:
         Whether one profession can reach a root without crossing an excluded step.
     """
-    pending = [(mission, frozenset(), None)]
+    professions = None if profession is None else frozenset({profession})
+    pending = [(mission, frozenset(), professions)]
     seen = set()
     while pending:
         current, blocked, professions = pending.pop()

@@ -1004,3 +1004,69 @@ def test_profession_frontiers_choose_a_compatible_branch_and_keep_unknown_client
             "unconfigured_client_missions": [6],
         }
     ]
+
+
+def test_configured_route_frontier_stops_at_an_unreachable_authored_merge(tmp_path, capsys):
+    """Report a known prerequisite blocker before a later unconfigured server mission.
+
+    Args:
+        tmp_path: Isolated catalog directory.
+        capsys: Captured profile diagnostics.
+    """
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+    from pwm.game.global_missions import parse_missions
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tNextClassMisID0\n"
+        "1\t0\t2\t3\n2\t0\t4\t-1\n3\t1\t4\t-1\n4\t0\t5\t-1\n5\t0\t-1\t-1\n"
+    )
+    contact = {"data_id": 77, "position": [0, 0, 0], "radius": 1}
+    missions = parse_missions(
+        [
+            {
+                "mission_id": 1,
+                "scene_class": 1,
+                "npc": None,
+                "start_professions": [0, 1],
+                "turn_in_npc": contact,
+                "action": {"complete_on_accept": True},
+            },
+            {
+                "mission_id": 2,
+                "scene_class": 1,
+                "npc": contact,
+                "prerequisite_id": 1,
+                "action": {"copy_scene": {"scene_class": 2, "min_level": 1, "profession": 0, "excluded_missions": []}},
+            },
+            {
+                "mission_id": 4,
+                "scene_class": 1,
+                "npc": contact,
+                "prerequisite_id": 2,
+                "action": {"complete_on_accept": True},
+            },
+        ]
+    )
+    gaps = mission_chain_gaps(tmp_path, missions)
+    assert len(gaps) == 1 and gaps[0].endswith("missing server missions: 5")
+    event = json.loads(capsys.readouterr().out)
+    first, second = event["starting_chain_profession_frontiers"]
+    assert first["examples"][0]["path"] == [1, 2, 4, 5]
+    assert second["examples"][0]["path"] == [1, 3, 4, 5]
+    first, second = event["starting_chain_configured_route_frontiers"]
+    assert first["start_professions"] == [0] and second["start_professions"] == [1]
+    assert first["missing_server_missions"] == 1 and first["missing_configured_routes"] == 0
+    assert second["missing_server_missions"] == 0 and second["missing_configured_routes"] == 1
+    assert second["examples"] == [
+        {
+            "kind": "configured_route",
+            "mission_id": 4,
+            "path": [1, 3, 4],
+            "prerequisites": [2],
+            "unconfigured_client_missions": [3],
+        }
+    ]

@@ -89,8 +89,12 @@ The structural `starting_chain_frontiers` remain independent of admission.
 `starting_chain_profession_frontiers` traces a separate path per profession
 and skips configured missions whose starting, client acceptance or instance
 admission excludes that profession. Each example lists unconfigured
-client-only steps in `unconfigured_client_missions`. These paths still
-require checking the actual prerequisite and objective behavior.
+client-only steps in `unconfigured_client_missions`.
+`starting_chain_configured_route_frontiers` additionally stops at the first
+configured mission with no authored prerequisite route for that profession.
+Its `configured_route` examples include prerequisite IDs and contribute to
+`missing_configured_routes`, without changing the catalog coverage counts.
+Objective behavior and unconfigured client steps still require verification.
 The acceptance check rejects an enabled recharge catalogue or a configured
 test checkout. Both default to off in ordinary worlds. The check also
 validates Practice pills when Practice is configured.

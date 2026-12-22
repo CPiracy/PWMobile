@@ -2024,6 +2024,11 @@ class Scene:
             legacy.update(struct.pack("<3d", *self.spawn))
             object.__setattr__(self, "legacy_ground_profile", legacy.hexdigest())
             object.__setattr__(self, "ground_profile", digest.hexdigest())
+            if (
+                not self.accepts_entry_position(self.spawn, self.ground_profile)
+                and self.correct_saved_entry(self.spawn, self.ground_profile) is None
+            ):
+                raise ValueError("Ground-contact scene requires a restorable spawn")
         elif self.ground is not None and not self.ground.allows_walk(self.spawn):
             raise ValueError("Scene spawn is outside the ground or below it")
         if (landing := self.jump_landing) is not None:

@@ -13,9 +13,76 @@ from sqlalchemy import update
 from pwm.api.local_world import LocalWorldServer
 from pwm.db import roles
 from pwm.db.query import execute
-from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.game.global_game import GlobalGameServer, Scene, parse_scene
 from pwm.game.mesh_navigation import GroundMesh
 from pwm.game.navigation import PoleGrid, wire_height
+
+
+@pytest.mark.parametrize("entry", ["valid", "correctable", "isolated"])
+@pytest.mark.parametrize("source", ["scene", "profile"])
+def test_configured_ground_spawn_has_a_restorable_entry(tmp_path, entry, source):
+    """Keep representable and correctable starts, but reject an unsafe fallback spawn.
+
+    Args:
+        tmp_path: Temporary authored terrain directory.
+        entry: Whether the start is valid, correctable or unrepresentable on its floor.
+        source: Direct scene creation or ordinary authored profile construction.
+    """
+    cell = pack("<IBBHH", 0, 1, 0, 250, 200)
+    gap = pack("<IBB", 0, 0, 0)
+    if entry == "isolated":
+        step = wire_height(0.009)
+        header = pack("<4sI4fii", b"POLE", 2, step, step * 11, step, 10.0, 11, 1)
+        terrain = header + cell + gap * 8 + cell + gap
+        spawn = (nextafter(step * 10, 0), 2.5, step / 2)
+    else:
+        header = pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1)
+        terrain = header + cell + gap
+        spawn = (0.25 if entry == "valid" else nextafter(0.5, 0), 2.5, 0.25)
+    grid = PoleGrid(terrain)
+    assert grid.on_surface(spawn)
+    assert grid.on_surface(tuple(map(wire_height, spawn))) is (entry == "valid")
+
+    def load():
+        """Construct the same grounded scene through the selected source.
+
+        Returns:
+            The validated scene for the configured spawn.
+        """
+        if source == "scene":
+            return Scene(11, spawn, ground=grid, require_ground_contact=True)
+        (tmp_path / "terrain.bin").write_bytes(terrain)
+        return parse_scene(
+            {
+                "class_id": 11,
+                "spawn": spawn,
+                "ground_poles": "terrain.bin",
+                "require_ground_contact": True,
+                "derive_spawn_height": True,
+            },
+            directory=tmp_path,
+        )
+
+    if entry == "isolated":
+        with pytest.raises(ValueError, match="restorable spawn"):
+            load()
+        return
+    scene = load()
+    assert tuple(scene.spawn) == spawn
+    assert scene.accepts_entry_position(spawn, scene.ground_profile) is (entry == "valid")
+    if entry == "correctable":
+        corrected = scene.correct_saved_entry(spawn, scene.ground_profile)
+        assert corrected is not None and scene.accepts_entry_position(corrected, scene.ground_profile)
+    if source == "profile":
+        with (
+            LocalWorldServer(
+                tmp_path / "spawn.db", port=0, accounts={"local": "synthetic-configured-spawn-account-key"}
+            ) as web,
+            GlobalGameServer(web, 0, scene, send_mask=b"synthetic") as game,
+        ):
+            role = game.create_role("local", "SpawnCheck", {2: 0, 3: 1}, ())
+            assert role["scene_class"] == scene.class_id
+            assert tuple(role[axis] for axis in "xyz") == spawn
 
 
 @pytest.mark.parametrize("profile", ["current", "legacy", "legacy-hash"])

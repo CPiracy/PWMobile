@@ -63,9 +63,21 @@ def serve(
     if database is None or database.is_dir():
         raise typer.BadParameter("Provide a database file via --database or server.database.")
     if cdn_root is None and server.cdn_root:
-        cdn_root = (files.owners["server", "cdn_root"].parent / server.cdn_root).resolve()
-        if not cdn_root.is_dir():
-            raise typer.BadParameter("server.cdn_root must be an existing directory.")
+        owner = files.owners["server", "cdn_root"]
+        configured_root = owner.parent / server.cdn_root
+        try:
+            cdn_root = configured_root.resolve()
+            is_directory = cdn_root.is_dir()
+        except (OSError, ValueError) as error:
+            raise typer.BadParameter(
+                f"{owner}: server.cdn_root invalid path {str(configured_root)!r}: {error}",
+                param_hint="--config",
+            ) from error
+        if not is_directory:
+            raise typer.BadParameter(
+                f"{owner}: server.cdn_root must be an existing directory: {cdn_root}",
+                param_hint="--config",
+            )
     if api_port is None:
         api_port = server.api_port if server.api_port is not None else 8060
     if game_port is None:

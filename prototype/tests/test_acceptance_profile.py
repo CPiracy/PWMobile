@@ -186,6 +186,47 @@ def test_scene_source_context_preserves_semantic_cause_and_missing_terrain(tmp_p
     assert missing.value.__notes__ == [f"JSON profile: {path}"]
 
 
+@pytest.mark.parametrize("case", ["missing", "file", "invalid_name"])
+def test_acceptance_check_reports_invalid_configured_cdn_root(tmp_path, monkeypatch, case):
+    """Report the exact unavailable resource directory and its owning TOML.
+
+    Args:
+        tmp_path: Isolated directory containing separate launch documents.
+        monkeypatch: Capture any unexpected runtime launch.
+        case: Missing directory, regular file or invalid filename.
+    """
+    server = tmp_path / "server.toml"
+    server.write_text("[server]\ndatabase='state.db'\ngame_port=0\n", encoding="utf-8")
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+    owner = folder / "cdn.toml"
+    target = folder / "assets"
+    if case == "file":
+        target.write_text("synthetic", encoding="utf-8")
+    value = r'"bad\u0000volume"' if case == "invalid_name" else '"assets"'
+    owner.write_text("[server]\ncdn_root=" + value + "\n", encoding="utf-8")
+    profile = tmp_path / "scenario.toml"
+    profile.write_text(
+        "[scenario.inputs]\nsend_mask_file='mask.bin'\n[scenario.profiles]\nscene={class_id=11,spawn=[0,0,0]}\n",
+        encoding="utf-8",
+    )
+    start = Mock(side_effect=AssertionError("runtime launched"))
+    monkeypatch.setattr(cli, "start_world", start)
+    result = CliRunner().invoke(
+        cli.app,
+        ["--config", str(server), "--config", str(owner), "--config", str(profile), "--check-acceptance-profile"],
+    )
+    assert result.exit_code == 2, result.output
+    message = "".join(result.output.replace("│", "").split())
+    assert str(owner) in message and "server.cdn_root" in message, result.output
+    if case == "invalid_name":
+        assert "bad" in message and "volume" in message and "\x00" not in result.output
+    else:
+        assert str(target) in message, result.output
+    assert not (tmp_path / "state.db").exists()
+    start.assert_not_called()
+
+
 @pytest.mark.parametrize("mounted", [False, True])
 def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted):
     """Report gaps before launching, even without a starter reward file.

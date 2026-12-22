@@ -1,0 +1,70 @@
+# Standalone authored workshop exercise. All map, actor, item and mission IDs are synthetic.
+# Choose either inspection branch; the shared report requires one completed branch.
+
+[scenario.profiles.scene]
+class_id = 973001
+spawn = [0, 0, 0]
+start_professions = [1]
+player_data_ids = {"1:0" = 973201, "1:1" = 973202}
+npcs = [
+    {server_id = 973111, data_id = 973101, position = [0, 0, 0], level = 1, force = 0},
+    {server_id = 973112, data_id = 973102, position = [0.25, 0, 0], level = 1, force = 0},
+    {server_id = 973113, data_id = 973103, position = [0, 0, 0.25], level = 1, force = 0}
+]
+
+[scenario.profiles.starting_stats]
+"1:0" = {max_hp = 100, max_mp = 50, strength = 1, dexterity = 1, vitality = 1, magic = 1}
+"1:1" = {max_hp = 100, max_mp = 50, strength = 1, dexterity = 1, vitality = 1, magic = 1}
+
+[scenario.profiles.bag]
+slots = 6
+items.973301 = {max_stack = 5, bound = true}
+items.973302 = {max_stack = 5, bound = true}
+items.973303 = {max_stack = 1, bound = true}
+
+# Register for an inspection with the workshop coordinator.
+[[scenario.profiles.quest]]
+mission_id = 7531
+scene_class = 973001
+prerequisite_id = {json_null = true}
+npc = {json_null = true}
+start_professions = [1]
+turn_in_npc = {data_id = 973101, position = [0, 0, 0], radius = 1}
+action = {complete_on_accept = true}
+experience = 3
+silver = 2
+
+# Inspect the timber inventory. Accepting this branch excludes the hardware inspection.
+[[scenario.profiles.quest]]
+mission_id = 7532
+scene_class = 973001
+prerequisite_id = 7531
+excluded_missions = [7533]
+npc = {data_id = 973102, position = [0.25, 0, 0], radius = 1}
+action = {complete_on_accept = true}
+experience = 5
+silver = 4
+items = [{item_id = 973301, quantity = 1}]
+
+# Inspect the hardware inventory instead. The timber branch remains unavailable.
+[[scenario.profiles.quest]]
+mission_id = 7533
+scene_class = 973001
+prerequisite_id = 7531
+excluded_missions = [7532]
+npc = {data_id = 973103, position = [0, 0, 0.25], radius = 1}
+action = {complete_on_accept = true}
+experience = 7
+silver = 6
+items = [{item_id = 973302, quantity = 2}]
+
+# Deliver a report for either completed inspection and receive the shared token once.
+[[scenario.profiles.quest]]
+mission_id = 7534
+scene_class = 973001
+prerequisite_any_of = [7532, 7533]
+npc = {data_id = 973101, position = [0, 0, 0], radius = 1}
+action = {complete_on_accept = true}
+experience = 11
+silver = 8
+items = [{item_id = 973303, quantity = 1}]

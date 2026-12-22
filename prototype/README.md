@@ -116,6 +116,12 @@ virtual catalogues. The in-process acceptance test completes the chain
 with a controlled clock, verifies the two defeat objectives, and checks
 the rewards after reopening the local world.
 
+The standalone [original-branching-world-test.toml](config/examples/original-branching-world-test.toml)
+shows a manual choice between two mutually exclusive workshop inspections,
+with distinct virtual rewards and one common follow-up requiring either
+completed branch. The local acceptance test loads this profile independently,
+checks both choices and verifies the exact saved rewards after reopening the world.
+
 The `acceptance_token_shop` event reports the schedule separately from
 the opening level and the level required to redeem an offer. The end
 second is inclusive in store time (UTC+8). `initial_budget_units` estimates

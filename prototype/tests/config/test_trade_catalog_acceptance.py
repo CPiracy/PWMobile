@@ -108,6 +108,48 @@ def test_market_pages_match_both_preflight_reports(capsys, size):
         assert report["items_by_category"] == {"a": 3, "empty": 0}
 
 
+@pytest.mark.parametrize(
+    ("enabled", "now", "expected"),
+    [
+        (False, 150000, {}),
+        (True, 99999, {}),
+        (True, 100000, {"0": 1}),
+        (True, 150000, {"0": 1, "1": 1}),
+        (True, 200000, {"3": 1}),
+        (True, 210000, {}),
+    ],
+)
+def test_trade_and_world_checks_distinguish_scheduled_storefronts(enabled, now, expected, capsys, monkeypatch):
+    """Report each storefront even when two types share a schedule boundary.
+
+    Args:
+        enabled: Operator switch for the whole sale.
+        now: Fixed world time in seconds.
+        expected: Active item counts grouped by storefront.
+        capsys: Captured profile reports.
+        monkeypatch: Temporary world clock.
+    """
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.config.trade_acceptance import trade_catalog_gaps
+
+    monkeypatch.setattr("time.time", lambda: now)
+    profiles = complete_catalogues()
+    limits = profiles["limit_shop"]
+    limits["enabled"] = enabled
+    limits["offers"]["1"]["starts_at"] = 150000
+    limits["offers"]["3"].update(starts_at=200000, expires_at=210000)
+    assert not trade_catalog_gaps(SCENE, profiles, now=now)
+    acceptance_gaps(SCENE, profiles)
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    trade = next(row["catalogs"]["limit_shop"] for row in events if row["event"] == "trade_catalog_coverage")
+    full = next(row for row in events if row["event"] == "acceptance_limit_shop")
+    assert trade["offers_by_type"] == {"0": 1, "1": 1, "3": 1}
+    for report in (trade, full):
+        assert report["active_by_type"] == expected
+        assert report["active_offer_count"] == sum(expected.values())
+        assert report["state"] == ("configured" if enabled else "disabled")
+
+
 def test_complete_catalogues_need_no_current_sale(capsys):
     """Treat an expired but valid schedule as present catalogue data."""
     from pwm.config.trade_acceptance import trade_catalog_gaps

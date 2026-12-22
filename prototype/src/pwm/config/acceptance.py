@@ -8,7 +8,7 @@ from pwm.config.mission_rules import SERVER_ACTION_TYPES
 from pwm.config.quests import Immediate
 from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources, scene_route
-from pwm.config.trade_acceptance import storefront_gaps, system_market_coverage
+from pwm.config.trade_acceptance import limit_shop_coverage, storefront_gaps, system_market_coverage
 from pwm.config.trade_profiles import missing_currency_pairs, parse_trade_profiles, validate_trade_balances
 from pwm.events import record
 from pwm.game import global_eidolons, global_fate_charms, global_jump, global_practice
@@ -362,17 +362,8 @@ def acceptance_gaps(
     )
     for source, target in missing_pairs:
         gaps.append(f"--game-currency-exchange: missing virtual exchange {source} -> {target}")
-    catalog = options.get("limit_shop")
-    limit_shop = trade["limit_shop"]
-    state = "missing" if catalog is None else "disabled" if limit_shop is None else "configured"
     now = time.time()
-    offers = limit_shop.offers.values() if limit_shop is not None else ()
-    record(
-        "acceptance_limit_shop",
-        state=state,
-        offer_count=len(catalog["offers"]) if catalog is not None else 0,
-        active_by_type=Counter(offer.shop_type for offer in offers if offer.active_at(now)),
-    )
+    record("acceptance_limit_shop", **limit_shop_coverage(options.get("limit_shop"), trade["limit_shop"], now))
     token_shop = trade["token_shop"]
     if token_shop is None:
         record("acceptance_token_shop", state="missing")

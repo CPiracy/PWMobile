@@ -139,8 +139,16 @@ def test_allocations_serialize_and_never_wrap(tmp_path):
         with ThreadPoolExecutor(max_workers=4) as pool:
             assert sorted(pool.map(reserve, range(4))) == [1, 2, 3, 4]
         with web.transaction(write=True) as db:
-            execute(db, update(visits.InstanceCounter.__table__).values(last_id=2147483646))
+            ensure_tables(db, combat_store.SharedSpawn)
+            retired = (91, 2147483646, 100)
+            combat_store.save_impact(db, retired, 5, 10, 1, None, None)
+            template = Scene(DESTINATION, (0, 0, 0), instance=0)
+            visits.initialize_counter(db, template)
+            assert visits.allocate(db) == 5
+            execute(db, delete(visits.InstanceCounter))
+            visits.initialize_counter(db, template)
             assert visits.allocate(db) == 2147483647
+            visits.initialize_counter(db, template)
             with pytest.raises(IntegrityError):
                 visits.allocate(db)
 
@@ -1209,11 +1217,18 @@ def test_delayed_exit_does_not_finish_a_new_admission(admitted_party):
             assert restored["scene_instance"] == new["scene_instance"]
 
 
-def test_missing_counter_reserves_saved_secondary_floor_state(admitted_party):
+@pytest.mark.parametrize(
+    "removed_floor,missing_counter",
+    [(False, True), (True, True), (True, False)],
+    ids=["configured-floor", "reconstruct-without-floor", "preserve-counter-without-floor"],
+)
+def test_missing_counter_reserves_saved_secondary_floor_state(admitted_party, removed_floor, missing_counter):
     """Keep retired floor progress private when reconstructing a missing counter.
 
     Args:
         admitted_party: Persistent world with three admitted members and another role.
+        removed_floor: Whether the floor and combat profile are temporarily absent.
+        missing_counter: Whether the saved counter must be reconstructed.
     """
     server, launch, room, entries, party = admitted_party
     target = 9901
@@ -1253,17 +1268,34 @@ def test_missing_counter_reserves_saved_secondary_floor_state(admitted_party):
         with web.transaction(write=True) as db:
             assert execute(db, select(visits.RoomOwner.instance)).fetchall() == []
             assert tuple(combat_store.current_spawn(db, retired)) == (5, 1, 10)
-            execute(db, delete(visits.InstanceCounter))
+            if missing_counter:
+                execute(db, delete(visits.InstanceCounter))
             departed = local_party.party_for(db, entries[1][1])
             local_party.leave(db, entries[1][1], party, departed["membership_id"])
             local_party.join(db, entries[3][1], party)
 
+    if removed_floor:
+        reduced_room = replace(room, copy_deadline=None, copy_progress=False)
+        with (
+            server() as web,
+            launch(web, scene=replace(source, party_floors=[]), extra_scenes=(reduced_room,), combat=None) as game,
+        ):
+            web.clock = lambda: 1020
+            members = (entries[0], entries[2], entries[3])
+            admitted = game.persist_phoenix_admission(members, reduced_room, ready_deadline=1050)
+            assert admitted is not None
+            new_number = admitted[0]["scene_instance"]
+            for member_account, member in members:
+                saved = game.role(member_account, member)
+                assert game.restore_group_visit(member_account, saved) == saved
+                assert saved["scene_instance"] == new_number
     with server() as web, launch(web) as game:
         web.clock = lambda: 1020
-        members = (entries[0], entries[2], entries[3])
-        admitted = game.persist_phoenix_admission(members, room, ready_deadline=1050)
-        assert admitted is not None
-        new_number = admitted[0]["scene_instance"]
+        if not removed_floor:
+            members = (entries[0], entries[2], entries[3])
+            admitted = game.persist_phoenix_admission(members, room, ready_deadline=1050)
+            assert admitted is not None
+            new_number = admitted[0]["scene_instance"]
         root = game.visit_room(new_number, room.copy_deadline)
         new_floor = game.visit_map(root, floor.class_id)
         ((_, _, visible),) = game.shared_target_snapshot(new_floor)

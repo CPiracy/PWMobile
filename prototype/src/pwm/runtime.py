@@ -200,7 +200,7 @@ def start_world(
                     codes = {"unlabeled": 0, "smooth": 1, "full": 2, "offline": 3}
                     cdn.world_status = (world.game.world_id, codes[settings.server.world_status])
         except (OSError, ValueError, storage_errors.Error) as error:
-            parser.error(str(error))
+            parser.error("\n".join((str(error), *getattr(error, "__notes__", ()))))
 
         if start_game is not None:
             start_game(world.game)

@@ -124,6 +124,68 @@ def test_acceptance_check_reports_invalid_path_from_owning_document(tmp_path, mo
     start.assert_not_called()
 
 
+@pytest.mark.parametrize("extra_scene", [False, True])
+def test_acceptance_check_reports_invalid_scene_json_source(tmp_path, monkeypatch, extra_scene):
+    """Report a decoded but invalid scene document before opening the world.
+
+    Args:
+        tmp_path: Isolated directory containing the server and profile documents.
+        monkeypatch: Capture an unexpected world launch.
+        extra_scene: Whether the invalid document is a secondary scene.
+    """
+    from pwm import runtime
+
+    server = tmp_path / "server.toml"
+    server.write_text("[server]\ndatabase='state.db'\ngame_port=0\n", encoding="utf-8")
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    (folder / "mask.bin").write_bytes(b"synthetic")
+    (folder / "broken-scene.json").write_text('{"class_id": 41}', encoding="utf-8")
+    profile = folder / "scenario.toml"
+    scenes = (
+        'scene={class_id=11,spawn=[0,0,0]}\nextra_scene=["broken-scene.json"]\n'
+        if extra_scene
+        else 'scene="broken-scene.json"\n'
+    )
+    profile.write_text(
+        "[scenario.inputs]\nsend_mask_file='mask.bin'\n[scenario.profiles]\n" + scenes,
+        encoding="utf-8",
+    )
+    start = Mock(side_effect=AssertionError("world opened"))
+    monkeypatch.setattr(runtime, "LocalWorldServer", start)
+    result = CliRunner().invoke(
+        cli.app,
+        ["--config", str(server), "--config", str(profile), "--check-acceptance-profile"],
+    )
+    assert result.exit_code == 2, result.output
+    assert "Invalid fields in scene profile" in result.output
+    assert "broken-scene.json" in result.output
+    assert "Traceback" not in result.output
+    assert not (tmp_path / "state.db").exists()
+    start.assert_not_called()
+
+
+def test_scene_source_context_preserves_semantic_cause_and_missing_terrain(tmp_path):
+    """Keep the original validation chain and operating system exception.
+
+    Args:
+        tmp_path: Isolated directory containing the authored scene document.
+    """
+    from pwm.game.global_game import load_scene
+
+    path = tmp_path / "scene.json"
+    path.write_text('{"class_id": 41}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid fields in scene profile") as invalid:
+        load_scene(path)
+    assert isinstance(invalid.value.__cause__, TypeError)
+    assert invalid.value.__notes__ == [f"JSON profile: {path}"]
+    path.write_text('{"class_id":41,"spawn":[0,0,0],"ground_poles":"missing.poles"}', encoding="utf-8")
+    with pytest.raises(FileNotFoundError) as missing:
+        load_scene(path)
+    assert missing.value.filename.endswith("missing.poles")
+    assert missing.value.__notes__ == [f"JSON profile: {path}"]
+
+
 @pytest.mark.parametrize("mounted", [False, True])
 def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted):
     """Report gaps before launching, even without a starter reward file.

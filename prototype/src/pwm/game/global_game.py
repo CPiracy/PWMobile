@@ -2384,7 +2384,12 @@ def load_scene(path, *, grids=None):
     Returns:
         Validated scene.
     """
-    return parse_scene(read_json_profile(path), directory=path.parent, grids=grids)
+    profile = read_json_profile(path)
+    try:
+        return parse_scene(profile, directory=path.parent, grids=grids)
+    except (OSError, ValueError) as error:
+        error.add_note(f"JSON profile: {path}")
+        raise
 
 
 def parse_scene(profile, *, directory=Path("."), grids=None):

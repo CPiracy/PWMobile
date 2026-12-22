@@ -59,6 +59,20 @@ profiles and arguments together.
 
 Each listener uses a separate loopback port. Use `0` to let the OS choose a free port.
 
+## Read the local system market
+
+The loopback JSON API exposes the configured `scenario.profiles.system_market`
+for authenticated local sessions. Send the session token as an `Authorization: Bearer <token>`
+header. The routes only list the configured item references.
+
+- `GET /world/system-market` returns `page_size` and the ordered `categories`, each with `name` and `page_count`.
+- `GET /world/system-market?category=stocked&page=1` returns `category`, `page`, `page_count` and an ordered array of item IDs in `items`. URL-encode category names and use one-based page numbers. An empty category accepts page 1 with zero total pages and an empty array.
+
+The API returns 401 without a session, 404 without a configured catalogue,
+and 400 for malformed queries, unknown categories or out-of-range pages.
+Restart with the updated profiles to change the listing. This local API does
+not establish that the game's Firm screen works in the APK.
+
 ## Integration checks
 
 Set `require_acceptance_profile = true` in the `[server]` section of the

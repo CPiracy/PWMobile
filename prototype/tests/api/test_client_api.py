@@ -174,6 +174,8 @@ def test_client_public_routes(tls, database):
         for method, path in (
             ("GET", "/bootstrap"),
             ("GET", "/world/catalog"),
+            ("GET", "/world/system-market"),
+            ("GET", "/world/system-market?category=sample&page=1"),
             ("POST", "/accounts"),
             ("POST", "/game/tickets"),
         ):

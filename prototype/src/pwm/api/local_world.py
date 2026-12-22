@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, RLock
 from time import monotonic, time
+from urllib.parse import parse_qsl
 
 from pwm.config.models import Settings
 from pwm.db import devices
@@ -56,6 +57,7 @@ REFINEMENT_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/refinement/([1-9][
 PUBLIC_PARCEL_ROUTE = re.compile(r"/world/plots/public/([A-Za-z0-9_-]{1,64})")
 GEM_SOCKET_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/gem-socket/([1-9][0-9]{0,18})")
 MERCHANT_OFFER_STATE = "/world/state?include=merchant_offer"
+SYSTEM_MARKET_ROUTE = "/world/system-market"
 
 
 class LocalAccount:
@@ -264,6 +266,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             )
         elif self.path == "/world/catalog":
             self.reply(200, campaign.public_catalog())
+        elif self.path == SYSTEM_MARKET_ROUTE or self.path.startswith(SYSTEM_MARKET_ROUTE + "?"):
+            self.system_market_view()
         elif self.path == "/world/chat":
             self.scene_chat()
         elif self.path == "/world/chat/nearby":
@@ -324,6 +328,44 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.plot_snapshot(int(match[1]))
         else:
             self.reply(404, {"error": "unknown_route"})
+
+    def system_market_view(self):
+        """Return the configured category index or one read-only catalogue page."""
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            catalog = game.system_market if game is not None else None
+            if catalog is None:
+                self.reply(404, {"error": "unknown_route"})
+                return
+            if self.path == SYSTEM_MARKET_ROUTE:
+                self.reply(
+                    200,
+                    {
+                        "page_size": catalog.page_size,
+                        "categories": [
+                            {"name": name, "page_count": catalog.page(name, 1).page_count}
+                            for name in catalog.categories
+                        ],
+                    },
+                )
+                return
+            query = self.path.partition("?")[2]
+            try:
+                if len(query) > BODY_LIMIT or re.search(r"%(?![0-9a-fA-F]{2})|#", query):
+                    raise ValueError("Invalid query")
+                fields = dict(
+                    parse_qsl(query, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=2)
+                )
+                if fields.keys() != {"category", "page"} or not re.fullmatch(r"[1-9][0-9]{0,9}", fields["page"]):
+                    raise ValueError("Invalid page request")
+                category, number = fields["category"], int(fields["page"])
+                page = catalog.page(category, number)
+            except ValueError:
+                self.reply(400, {"error": "invalid_system_market_page"})
+                return
+        self.reply(200, {"category": category, "page": number, "page_count": page.page_count, "items": page.items})
 
     def list_characters(self, account):
         try:

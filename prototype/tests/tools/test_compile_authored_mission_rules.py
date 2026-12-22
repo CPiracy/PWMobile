@@ -14,13 +14,17 @@ def report():
     """Provide an unverified synthetic reference report with one incomplete row."""
     return {
         "admission": "unverified",
+        "selected": 4,
         "missions": [
             {"mission_id": 101, "references": {"limit_id": 501, "logic_id": 701, "bonus_id": 901}},
             {"mission_id": 102, "references": {"limit_id": 502, "logic_id": 702, "bonus_id": 901}},
             {"mission_id": 103, "references": {"limit_id": 503, "logic_id": 703, "bonus_id": 902}},
             {"mission_id": 104, "references": None},
         ],
-        "reference_summary": {"ambiguous_limit_ids": []},
+        "reference_summary": {
+            "ambiguous_limit_ids": [],
+            "reused_bonus_ids": [{"bonus_id": 901, "catalog_matches": 2, "selected_mission_ids": [101, 102]}],
+        },
     }
 
 
@@ -101,9 +105,8 @@ def test_summary_blocks_limit_with_matches_outside_selection(report, plan):
 @pytest.mark.parametrize(
     ("mission_id", "references", "error"),
     [
-        (103, {"limit_id": 502, "logic_id": 703, "bonus_id": 902}, "Ambiguous limit ID 502"),
+        (103, {"limit_id": 502, "logic_id": 703, "bonus_id": 902}, "Missing shared reference group for limit_id"),
         (104, None, "Missing positive references for mission 104"),
-        (103, {"limit_id": 503, "logic_id": 703, "bonus_id": None}, "Missing positive references for mission 103"),
     ],
 )
 def test_incomplete_or_conflicting_report_refs(report, plan, mission_id, references, error):
@@ -143,7 +146,8 @@ def test_report_rejects_duplicate_mission_rows(report, plan):
         plan: Explicit authoring plan.
     """
     report["missions"].append(report["missions"][-1])
-    with pytest.raises(ValueError, match="Duplicate mission ID 104 in reference report"):
+    report["selected"] += 1
+    with pytest.raises(ValueError, match="Duplicate mission ID.*104"):
         tool.compile_plan(report, plan)
 
 
@@ -165,7 +169,7 @@ def test_report_rejects_duplicate_mission_rows(report, plan):
         ),
         (
             [{"template": "welcome", "mission_ids": [101], "rule_overrides": {"limit_id": 777}}],
-            "limit_id or logic_id",
+            "limit_id.*logic_id",
         ),
         (
             [{"template": "welcome", "mission_ids": [101], "reward_overrides": {"unknown": 1}}],
@@ -207,7 +211,7 @@ def test_invalid_assignments_never_emit_rules(report, plan, assignments, error):
         ),
         (
             {"rule": {"action": {"complete_on_accept": True}}, "reward": {"experience": -1, "silver": 0}},
-            "Invalid mission experience award",
+            "experience",
         ),
     ],
 )
@@ -234,7 +238,7 @@ def test_cli_error_writes_no_partial_document(tmp_path, capsys, report, plan):
         report: Synthetic mission reference report.
         plan: Explicit authoring plan.
     """
-    report["missions"][2]["references"]["bonus_id"] = None
+    report["missions"][2]["references"]["logic_id"] = None
     report_path = tmp_path / "report.json"
     plan_path = tmp_path / "plan.json"
     report_path.write_text(json.dumps(report), encoding="utf-8")
@@ -243,3 +247,146 @@ def test_cli_error_writes_no_partial_document(tmp_path, capsys, report, plan):
         tool.main(["--report", str(report_path), "--plan", str(plan_path)])
     assert error.value.code == 2
     assert capsys.readouterr().out == ""
+
+
+def test_explicit_missing_bonus_uses_inline_authored_reward(tmp_path, report, plan):
+    """Emit a fallback only for an explicitly assigned mission with a null bonus reference.
+
+    Args:
+        tmp_path: Disposable directory for validating the emitted rules.
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    report["missions"][2]["references"]["bonus_id"] = None
+    plan["assignments"][1]["reward_overrides"].update(
+        {"skill_soul": 2, "items": [{"item_id": 77, "quantity": 1}], "title_id": 19}
+    )
+    result = tool.compile_plan(report, plan)
+    assert result["assigned_mission_ids"] == [102, 101, 103]
+    expected = {
+        "experience": 5,
+        "silver": 3,
+        "skill_soul": 2,
+        "items": [{"item_id": 77, "quantity": 1}],
+        "title_id": 19,
+    }
+    assert result["rules"][2]["fallback_reward"] == expected
+    assert all("fallback_reward" not in rule for rule in result["rules"][:2])
+    assert result["fixed_rewards"] == {"901": {"experience": 7, "silver": 0}}
+    emitted = tmp_path / "rules.json"
+    emitted.write_text(json.dumps(result["rules"]), encoding="utf-8")
+    validated = read_mission_rules(emitted)
+    assert validated[503].fallback_reward.model_dump(exclude_none=True) == expected
+    assert validated[501].fallback_reward is None
+
+
+@pytest.mark.parametrize("value", [0, -1, "902", True, 902.0])
+def test_malformed_nonnull_bonus_cannot_use_fallback(report, plan, value):
+    """Reject malformed numeric metadata without substituting a fallback.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+        value: Invalid non-null bonus reference.
+    """
+    report["missions"][2]["references"]["bonus_id"] = value
+    with pytest.raises(ValueError, match="Invalid numeric reference for mission 103"):
+        tool.compile_plan(report, plan)
+
+
+def test_absent_bonus_key_is_not_an_explicit_null(report, plan):
+    """Require all reference fields before compiling even a missing bonus.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    del report["missions"][2]["references"]["bonus_id"]
+    with pytest.raises(ValueError, match="Invalid reference fields for mission 103"):
+        tool.compile_plan(report, plan)
+
+
+@pytest.mark.parametrize("field", ["limit_id", "logic_id"])
+def test_missing_required_reference_cannot_use_fallback(report, plan, field):
+    """A null bonus still requires positive limit and logic references.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+        field: Required reference whose value is missing.
+    """
+    report["missions"][2]["references"].update({field: None, "bonus_id": None})
+    with pytest.raises(ValueError, match="Missing positive references for mission 103"):
+        tool.compile_plan(report, plan)
+
+
+@pytest.mark.parametrize("in_template", [True, False])
+def test_inline_reward_is_reserved_for_compiler(report, plan, in_template):
+    """Disallow explicit Rule fallback fields in templates or overrides.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+        in_template: Whether the reserved field is specified in a template.
+    """
+    if in_template:
+        plan["templates"]["welcome"]["rule"]["fallback_reward"] = {"experience": 7, "silver": 0}
+    else:
+        plan["assignments"][0]["rule_overrides"] = {"fallback_reward": {"experience": 7, "silver": 0}}
+    with pytest.raises(ValueError, match="fallback_reward"):
+        tool.compile_plan(report, plan)
+
+
+def test_missing_bonus_requires_complete_authored_reward(report, plan):
+    """An explicitly missing bonus does not permit an incomplete reward template.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    report["missions"][2]["references"]["bonus_id"] = None
+    del plan["templates"]["walk"]["reward"]
+    with pytest.raises(ValueError, match="reward"):
+        tool.compile_plan(report, plan)
+
+
+def test_report_selected_count_must_match_rows(report, plan):
+    """Reject inconsistent selected counts before compiling authored assignments.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    report["selected"] -= 1
+    with pytest.raises(ValueError, match="Invalid selected mission rows"):
+        tool.compile_plan(report, plan)
+
+
+def test_report_rejects_inconsistent_ambiguity_summary(report, plan):
+    """Reject a catalogue-wide collision summary with incorrect selected members.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    report["reference_summary"]["ambiguous_limit_ids"] = [
+        {"limit_id": 502, "catalog_matches": 3, "selected_mission_ids": [101]}
+    ]
+    with pytest.raises(ValueError, match="Inconsistent shared reference group for limit_id"):
+        tool.compile_plan(report, plan)
+
+
+def test_missing_bonus_only_plan_has_no_fixed_reward_key(report, plan):
+    """Emit an inline reward without fabricating a numeric bonus reference.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    report["missions"][2]["references"]["bonus_id"] = None
+    plan["assignments"] = [plan["assignments"][1]]
+    result = tool.compile_plan(report, plan)
+    assert result["assigned_mission_ids"] == [103]
+    assert result["unassigned_count"] == 3
+    assert result["fixed_rewards"] == {}
+    assert result["rules"][0]["fallback_reward"] == {"experience": 5, "silver": 3}

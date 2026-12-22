@@ -2,14 +2,14 @@
 
 import argparse
 import json
-from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any
 
+from draft_mission_worklist import draft_worklist
 from pydantic import Field
 
 from pwm.config.base import Model, Name, read_json_profile
-from pwm.config.mission_rules import Rule
+from pwm.config.mission_rules import FallbackReward, Rule
 from pwm.config.quests import DistinctMissionIds
 from pwm.config.starter_missions import fixed_reward
 from pwm.game.global_missions import parse_mission
@@ -38,50 +38,14 @@ class AuthoringPlan(Model):
     assignments: Annotated[list[Assignment], Field(min_length=1)]
 
 
-def report_references(report):
-    """Index the report and collect ambiguous limits without deriving any objective values.
-
-    Args:
-        report: Decoded numeric reference report from inspect_missing_missions.
-
-    Returns:
-        Mission reference rows indexed by ID, and ambiguous limit IDs.
-
-    Raises:
-        ValueError: Report rows or the required reference summary are invalid.
-    """
-    if not isinstance(report, dict) or not isinstance(report.get("missions"), list):
-        raise ValueError("Expected mission rows from inspect_missing_missions --references")
-    summary = report.get("reference_summary")
-    if not isinstance(summary, dict) or not isinstance(summary.get("ambiguous_limit_ids"), list):
-        raise ValueError("Expected reference_summary.ambiguous_limit_ids from inspect_missing_missions --references")
-    ambiguous = set()
-    for entry in summary["ambiguous_limit_ids"]:
-        if not isinstance(entry, dict) or type(entry.get("limit_id")) is not int or entry["limit_id"] <= 0:
-            raise ValueError("Invalid ambiguous limit in reference_summary")
-        ambiguous.add(entry["limit_id"])
-    references, counts = {}, Counter()
-    for row in report["missions"]:
-        if not isinstance(row, dict) or type(row.get("mission_id")) is not int or row["mission_id"] <= 0:
-            raise ValueError("Invalid mission ID in reference report")
-        mission_id = row["mission_id"]
-        if mission_id in references:
-            raise ValueError(f"Duplicate mission ID {mission_id} in reference report")
-        values = row.get("references")
-        references[mission_id] = values
-        if isinstance(values, dict) and type(limit := values.get("limit_id")) is int and limit > 0:
-            counts[limit] += 1
-    ambiguous.update(limit for limit, count in counts.items() if count > 1)
-    return references, ambiguous
-
-
-def bind_rule(fields, limit_id, logic_id):
+def bind_rule(fields, limit_id, logic_id, fallback_reward=None):
     """Bind explicit references to authored rule fields and validate the resulting rule.
 
     Args:
         fields: Authored rule fields without numeric limit or logic references.
         limit_id: Positive limit reference.
         logic_id: Positive logic reference.
+        fallback_reward: Compiler-provided authored reward for an explicitly null bonus reference.
 
     Returns:
         Structurally validated rule document.
@@ -89,9 +53,12 @@ def bind_rule(fields, limit_id, logic_id):
     Raises:
         ValueError: The authored fields override references or violate the rule schema.
     """
-    if {"limit_id", "logic_id"}.intersection(fields):
-        raise ValueError("Rule fields cannot supply limit_id or logic_id")
-    rule = Rule.model_validate({"limit_id": limit_id, "logic_id": logic_id, **fields})
+    if {"limit_id", "logic_id", "fallback_reward"}.intersection(fields):
+        raise ValueError("Rule fields cannot supply limit_id, logic_id or fallback_reward")
+    values = {"limit_id": limit_id, "logic_id": logic_id, **fields}
+    if fallback_reward is not None:
+        values["fallback_reward"] = fallback_reward
+    rule = Rule.model_validate(values)
     return rule.model_dump(mode="json", exclude_unset=True)
 
 
@@ -100,7 +67,7 @@ def validate_reward(fields, bonus_id, mission_id):
 
     Args:
         fields: Explicit fixed reward fields.
-        bonus_id: Positive bonus reference.
+        bonus_id: Positive bonus reference or None for a template or inline reward.
         mission_id: Mission ID for validation diagnostics.
 
     Returns:
@@ -109,8 +76,11 @@ def validate_reward(fields, bonus_id, mission_id):
     Raises:
         ValueError: The fixed reward contains missing, unsupported or invalid values.
     """
-    bonus = str(bonus_id)
-    reward = fixed_reward({bonus: fields}, {"BonusID": bonus}, mission_id)
+    if bonus_id is None:
+        reward = FallbackReward.model_validate(fields).model_dump(mode="json", exclude_none=True, exclude_unset=True)
+    else:
+        bonus = str(bonus_id)
+        reward = fixed_reward({bonus: fields}, {"BonusID": bonus}, mission_id)
     parse_mission(
         {
             "scene_class": 1,
@@ -137,12 +107,12 @@ def compile_plan(report, document):
     Raises:
         ValueError: The plan, references, rules or fixed rewards are invalid.
     """
-    references, ambiguous = report_references(report)
+    references = {entry["mission_id"]: entry for entry in draft_worklist(report)["entries"]}
     plan = AuthoringPlan.model_validate(document)
     for name, template in plan.templates.items():
         try:
             bind_rule(template.rule, 1, 1)
-            validate_reward(template.reward, 1, 1)
+            validate_reward(template.reward, None, 1)
         except ValueError as error:
             raise ValueError(f"Template {name!r}: {error}") from error
     rules, rewards = {}, {}
@@ -156,24 +126,26 @@ def compile_plan(report, document):
             if mission_id not in references:
                 raise ValueError(f"Mission {mission_id} is absent from the reference report")
             values = references[mission_id]
-            names = ("limit_id", "logic_id", "bonus_id")
-            if not isinstance(values, dict) or not all(
-                type(values.get(name)) is int and values[name] > 0 for name in names
-            ):
+            if values["reference_state"] == "invalid":
+                raise ValueError(f"Invalid numeric reference for mission {mission_id}")
+            limit_id, logic_id, bonus_id = (values[name] for name in ("limit_id", "logic_id", "bonus_id"))
+            if limit_id is None or logic_id is None:
                 raise ValueError(f"Missing positive references for mission {mission_id}")
-            limit_id, logic_id, bonus_id = (values[name] for name in names)
-            if limit_id in ambiguous:
+            if values["limit_catalog_matches"] > 1:
                 raise ValueError(f"Ambiguous limit ID {limit_id} for mission {mission_id}")
             try:
-                rule = bind_rule(template.rule | assignment.rule_overrides, limit_id, logic_id)
                 reward = validate_reward(template.reward | assignment.reward_overrides, bonus_id, mission_id)
+                rule = bind_rule(
+                    template.rule | assignment.rule_overrides, limit_id, logic_id, reward if bonus_id is None else None
+                )
             except ValueError as error:
                 raise ValueError(f"Mission {mission_id}: {error}") from error
-            bonus = str(bonus_id)
-            if bonus in rewards and rewards[bonus] != reward:
-                raise ValueError(f"Conflicting fixed rewards for bonus ID {bonus}")
+            if bonus_id is not None:
+                bonus = str(bonus_id)
+                if bonus in rewards and rewards[bonus] != reward:
+                    raise ValueError(f"Conflicting fixed rewards for bonus ID {bonus}")
+                rewards[bonus] = reward
             rules[mission_id] = rule
-            rewards[bonus] = reward
     return {
         "rules": list(rules.values()),
         "fixed_rewards": rewards,

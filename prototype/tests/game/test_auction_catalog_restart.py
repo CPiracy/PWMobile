@@ -91,7 +91,7 @@ def test_auction_rejects_unclaimable_mail_after_catalog_reload(tmp_path, missing
     expected_quantities = [3] if missing else [1, 2]
     with case.serve(bag=restored, auction=AUCTION) as (web, game):
         web.clock = lambda: 120
-        token, ticket = case.ticket(web, fixture.OTHER_KEY)
+        token, _ = case.ticket(web, fixture.OTHER_KEY)
         status, receipt = buy(web, token)
         assert status == 200 and receipt["price"] == 30
         assert buy(web, token) == (200, receipt)
@@ -102,6 +102,22 @@ def test_auction_rejects_unclaimable_mail_after_catalog_reload(tmp_path, missing
             assert (mail.guid, mail.item_id, mail.quantity) == (receipt["mail_guid"], ITEM, 3)
             assert wallet_balance(db, seller, YUANBAO, 75) == 105
             assert wallet_balance(db, buyer, YUANBAO, 75) == 45
+    with case.serve(bag=changed, auction=auction_profile) as (web, game):
+        web.clock = lambda: 130
+        token, _ = case.ticket(web, fixture.OTHER_KEY)
+        assert buy(web, token) == (200, receipt)
+        with web.transaction(write=True) as db:
+            assert claim(db, buyer, mail.guid, 130, game.bag, game.wallet_defaults) is None
+            assert inbox(db, buyer, 130) == [mail]
+            assert not load_bag(db, buyer)
+            assert auction.sale_history(db, buyer) == [sale]
+            assert wallet_balance(db, buyer, YUANBAO, 75) == 45
+            assert wallet_balance(db, seller, YUANBAO, 75) == 105
+
+    with case.serve(bag=restored, auction=AUCTION) as (web, game):
+        web.clock = lambda: 140
+        token, ticket = case.ticket(web, fixture.OTHER_KEY)
+        assert buy(web, token) == (200, receipt)
         with case.connect(game, ticket) as client:
             case.take(client, 10003)
             client.send(11271, integer(1, buyer))
@@ -117,7 +133,9 @@ def test_auction_rejects_unclaimable_mail_after_catalog_reload(tmp_path, missing
             assert practice_fixture.GlobalPracticeTest.replies(case, client) == []
         with web.transaction() as db:
             assert sorted(stack.quantity for stack in load_bag(db, buyer).values()) == expected_quantities
-            assert inbox(db, buyer, 120)[0].claimed
+            assert inbox(db, buyer, 140)[0].claimed
+            assert wallet_balance(db, buyer, YUANBAO, 75) == 45
+            assert wallet_balance(db, seller, YUANBAO, 75) == 105
             assert auction.sale_history(db, buyer) == [sale]
 
 

@@ -1,6 +1,19 @@
 """Persist Global fixed-price auction listings, cancellations and sale receipts."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, case, column, func, insert, literal, or_, select, table, update
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    and_,
+    case,
+    column,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    table,
+    update,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db import resale
@@ -48,7 +61,8 @@ class Sale(Base):
 
 SCHEMA = create_table(Listing)
 BUYOUT_SCHEMA = create_table(Sale)
-_OPEN = select(Listing.__table__).where(Listing.cancelled_at.is_(None), Listing.id.not_in(select(Sale.lot_id)))
+OPEN_LISTING = and_(Listing.cancelled_at.is_(None), Listing.id.not_in(select(Sale.lot_id)))
+_OPEN = select(Listing.__table__).where(OPEN_LISTING)
 
 
 def initialize_auction(database):

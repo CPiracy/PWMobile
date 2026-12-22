@@ -73,6 +73,38 @@ def test_system_market_reloads_references_and_pages(tmp_path):
                     catalog.page(category, page)
 
 
+def test_system_market_interleaved_requests_and_config_reload():
+    """Keep page results independent of previous requests and other catalogue instances."""
+    from pwm.game.global_inventory import BagItem, BagProfile
+    from pwm.game.system_market import MarketPage, parse_system_market
+
+    bag = BagProfile(1, {item: BagItem(1, False) for item in (101, 102, 103, 104, 105)})
+    settings = {
+        "page_size": 2,
+        "categories": {"stocked": [104, 102, 101, 103, 105], "empty": [], "exact": [103, 101]},
+    }
+    catalog = parse_system_market(settings, bag)
+    expected = MarketPage(3, (105,))
+    assert catalog.page("stocked", 3) == expected
+    assert catalog.page("empty", 1) == MarketPage(0, ())
+    assert catalog.page("stocked", 1) == MarketPage(3, (104, 102))
+    assert catalog.page("exact", 1) == MarketPage(1, (103, 101))
+    for category, number in (("stocked", 4), ("exact", 2), ("empty", 2), ("stocked", -1)):
+        with pytest.raises(ValueError):
+            catalog.page(category, number)
+    assert catalog.page("stocked", 3) == expected
+    assert catalog.page("stocked", 2) == MarketPage(3, (101, 103))
+
+    settings["page_size"] = 3
+    settings["categories"]["stocked"][:] = [105, 101, 104, 102]
+    reloaded = parse_system_market(settings, bag)
+    assert reloaded.page("stocked", 1) == MarketPage(2, (105, 101, 104))
+    assert reloaded.page("stocked", 2) == MarketPage(2, (102,))
+    assert reloaded.page("empty", 1) == MarketPage(0, ())
+    assert catalog.page("stocked", 3) == expected
+    assert catalog.page("stocked", 1) == MarketPage(3, (104, 102))
+
+
 @pytest.mark.parametrize(
     "changes",
     [{"page_size": 0}, {"page_size": True}, {"categories": {"": [7]}}, {"categories": {"a": [True]}}],

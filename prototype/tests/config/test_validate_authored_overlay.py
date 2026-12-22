@@ -108,6 +108,8 @@ def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(tmp_path, 
     assert result["overlay_configured_missions"] == 8
     assert result["added_mission_ids"] == [7201, 7202]
     assert any("7203" in gap for gap in result["remaining_acceptance_gaps"])
+    assert "Missing SceneClass for mounted scene coverage" in result["remaining_acceptance_gaps"]
+    assert "shop: missing catalogue" in result["remaining_acceptance_gaps"]
     assert result["remaining_acceptance_gap_count"] == len(result["remaining_acceptance_gaps"])
     after = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     assert after == before

@@ -126,6 +126,8 @@ def validate_overlay(profiles, draft):
             economy=files.model.economy,
             loot=files.model.loot,
             mission_root=args.game_profession_cdn_root,
+            scene_root=args.game_profession_cdn_root,
+            require_trade_catalogs=True,
         )
     return {
         "status": "draft_validated",

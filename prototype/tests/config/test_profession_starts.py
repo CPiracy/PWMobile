@@ -1106,6 +1106,29 @@ def test_authored_reach_rule_can_deliver_at_an_area_and_register_next_contact(wo
     assert any(npc.data_id == 761 and npc.position == second.action.position for npc in scene.npcs)
 
 
+@pytest.mark.parametrize("source", ["catalog", "scene", "unrelated", "off_ground"])
+def test_story_entry_requires_an_explicit_checked_scene_route(world, tmp_path, source):
+    """Use a distinct scene arrival only when its copy rule opts in."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    world.game_extra_scene[-1]["spawn"] = [0.75, 2.5, 0.25]
+    if source != "catalog":
+        rules[1]["entry_source"] = "scene"
+    if source == "unrelated":
+        rules[0]["entry_source"] = "scene"
+    if source == "off_ground":
+        world.game_extra_scene[-1]["spawn"][1] = 9
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if source != "scene":
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    assert parse_missions(options["quest"])[656].copy_scene.scene_class == 19
+    assert tuple(next(scene for scene in options["extra_scenes"] if scene.class_id == 19).spawn) == (0.75, 2.5, 0.25)
+
+
 def setup_authored_copy_rules(world, tmp_path):
     """Provide selected city routes and a grounded copy with explicit source branches."""
 

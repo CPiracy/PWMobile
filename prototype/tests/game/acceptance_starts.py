@@ -542,6 +542,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         player = wait_for(client, 12507)
         assert (player[2], player[3], player[4]) == (scene.instance, scene.class_id, role), state
         check_copy_opening(client, opening)
+        if opening is not None and opening.transient_mount is not None:
+            ride = wait_for(client, 12856)
+            assert ride[1] == role, state
+            point = tuple(struct.unpack("<f", ride[i])[0] for i in (2, 3, 4))
+            expected = opening.transient_mount.position
+            assert math.dist(point, expected) < 0.001, (state, point, expected)
         client.send(10276, integer(1, 1))
         persisted = game.role(account, role)
         check_vitals(client, role, persisted)

@@ -10,7 +10,7 @@ from pydantic import Field
 
 from pwm.config.base import Model
 from pwm.config.mission_catalog import localized_rows
-from pwm.config.profile_fields import Distance, Id
+from pwm.config.profile_fields import Distance, Id, Point
 from pwm.game.global_game import parse_scene
 from pwm.game.navigation import PoleGrid
 
@@ -38,6 +38,7 @@ class Layout(Model):
     move_speed: Distance
     actors: list[ActorOffset | MissionActor]
     environment_id: int | None = None
+    story_entry: Point | None = None
     spawn_height_fallback: Annotated[int | float, Field(ge=-1e7, le=1e7)] | None = None
 
 
@@ -49,7 +50,7 @@ def copy_scene_profile(root, layout):
         layout: Authored copy class, source, move speed and actor placements.
 
     Returns:
-        A scene profile with the mounted arrival and grounded actors.
+        A scene profile with a validated story or catalog arrival and grounded actors.
 
     Raises:
         ValueError: The copy source, terrain or actor layout is incompatible.
@@ -64,7 +65,9 @@ def copy_scene_profile(root, layout):
     poles = (directory / Path(row["ScenePolesInfo"]).name).resolve(strict=True)
     if not poles.is_relative_to(directory) or poles.suffix.casefold() != ".poles" or not poles.is_file():
         raise ValueError(f"Invalid mounted terrain for scene {layout.class_id}")
-    arrival = [float(row[f"Entry_{axis}"]) for axis in "xyz"]
+    if layout.story_entry is not None and layout.spawn_height_fallback is not None:
+        raise ValueError("A story entry cannot use the generic entry height fallback")
+    arrival = layout.story_entry or [float(row[f"Entry_{axis}"]) for axis in "xyz"]
     ground = PoleGrid(poles.read_bytes())
     try:
         ground.resolve_entry(arrival)

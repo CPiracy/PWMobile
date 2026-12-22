@@ -102,7 +102,8 @@ therefore reports missing quests.
   then trigger 611 in copy 606 with a temporary mount. The recorded rewards
   are 64/103, 43/69 and 93/134 XP/silver with bound Amber 20136 for the last
   quest. The original timer and rewards are retained for the four Earthguard
-  professions. The transient mount pose uses the local entry position.
+  professions. The mount moves the rider after entry. Reconnect checks use the
+  last mount position sent to the player.
 - The 5605 client-accepted Display milestone and its 93 XP/134 silver reward
   follow the [reviewed action](../../../research/quest-runtime.md#aura-of-artifact-после-earthguard-chief).
   The client handles its three-second Display animation. The server checks
@@ -156,7 +157,12 @@ therefore reports missing quests.
   behavior was observed for Blademaster and is extrapolated to the other
   Human professions. The original timing between monster death and the
   victory result and the optional loot interaction remain open.
-- The copy layouts for 184, 394, 600, 605 and 606 use explicit unique-floor
+- The layouts for 600, 605 and 606 supply a grounded `story_entry`. The
+  matching copy rules select `entry_source: "scene"`. Rebuild both the
+  scene and mission profiles together. The catalog still identifies the
+  source and destination. A story arrival must pass terrain validation
+  without a height fallback.
+- The copy layouts for 184 and 394 use explicit unique-floor
   fallbacks because their mounted entry height is outside the navigation
   tolerance. The 184 entry is particularly inconsistent (mounted Y=139,
   selected floor Y=329.18). The floor choices and actor offsets are local

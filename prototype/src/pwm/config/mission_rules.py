@@ -85,6 +85,7 @@ class Rule(Model):
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
     mounted_target_scene: int | None = None
+    entry_source: Literal["catalog", "scene"] = "catalog"
     return_point: Literal["giver", "delivery"] | None = None
     branch: ProfessionBranch | None = None
     script_id: Id | None = None
@@ -192,7 +193,11 @@ def load_continuations(root, path, rewards, quests, scenes):
             or catalog[key][2] not in supported_types
             or (
                 not isinstance(rule.action, Copy)
-                and (rule.mounted_target_scene is not None or rule.return_point is not None)
+                and (
+                    rule.mounted_target_scene is not None
+                    or rule.return_point is not None
+                    or rule.entry_source != "catalog"
+                )
             )
             or rule.logic_id != int(row["LogicID0"])
             or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
@@ -270,7 +275,7 @@ def load_continuations(root, path, rewards, quests, scenes):
                     raise ValueError(f"Choose one copy return position for mission {key}")
                 contact_point = giver if rule.return_point == "giver" else delivery
                 copy.return_position = list(scenes[city].ground.resolve_entry(contact_point["position"]))
-            validate_copy_route(root, key, placement, scenes, city, copy, rule.mounted_target_scene)
+            validate_copy_route(root, key, placement, scenes, city, copy, rule)
             mission["action"] = decode_nulls(rule.action.model_dump(exclude_none=True))
             professions = admitted
         elif isinstance(rule.action, (Immediate, Wait)):
@@ -485,7 +490,7 @@ def authored_predecessors(catalog, selected, existing):
     return incoming
 
 
-def validate_copy_route(root, key, placement, scenes, city, copy, mounted_target_scene):
+def validate_copy_route(root, key, placement, scenes, city, copy, rule):
     """Check a declared copy against its mounted destination and registered ground.
 
     Args:
@@ -495,7 +500,7 @@ def validate_copy_route(root, key, placement, scenes, city, copy, mounted_target
         scenes: Registered scenes by class ID.
         city: Mission giver and delivery scene.
         copy: Existing typed copy objective and admission fields.
-        mounted_target_scene: Explicit expected catalog hint when it differs from the declared destination.
+        rule: Authored target hint and source of the arrival coordinates.
 
     Raises:
         ValueError: The destination, return location or battle layout is incompatible.
@@ -503,7 +508,7 @@ def validate_copy_route(root, key, placement, scenes, city, copy, mounted_target
     if not copy.defeat_targets and not copy.events:
         raise ValueError(f"Copy requires an authored completion objective for mission {key}")
     destination = scenes.get(copy.scene_class)
-    expected_target = copy.scene_class if mounted_target_scene is None else mounted_target_scene
+    expected_target = copy.scene_class if rule.mounted_target_scene is None else rule.mounted_target_scene
     if int(placement["TarNpcSceneID0"]) != expected_target or destination is None:
         raise ValueError(f"Missing configured copy destination for mission {key}")
     row = localized_rows(
@@ -523,10 +528,14 @@ def validate_copy_route(root, key, placement, scenes, city, copy, mounted_target
         or not source.accepts_saved_position(copy.return_position, source.ground_profile)
     ):
         raise ValueError(f"Copy requires checked source, destination and return point for mission {key}")
-    arrival = tuple(float(row[f"Entry_{axis}"]) for axis in "xyz")
+    arrival = (
+        destination.spawn if rule.entry_source == "scene" else tuple(float(row[f"Entry_{axis}"]) for axis in "xyz")
+    )
     try:
         resolved = destination.ground.resolve_entry(arrival)
     except ValueError:
+        if rule.entry_source == "scene":
+            raise
         x, _, z = arrival
         heights = set(destination.ground.surfaces_at(x, z))
         if len(heights) != 1:

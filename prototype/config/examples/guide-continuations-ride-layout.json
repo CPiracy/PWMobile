@@ -3,6 +3,6 @@
   "source_scene": 592,
   "move_speed": 3.6,
   "actors": [],
-  "spawn_height_fallback": 309.41,
+  "story_entry": [91.28260040283203, 298.27874755859375, 93.76876068115234],
   "environment_id": -1
 }

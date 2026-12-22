@@ -161,6 +161,7 @@
   },
   {
     "limit_id": 5602,
+    "entry_source": "scene",
     "logic_id": 56020,
     "script_id": 4731,
     "action": {
@@ -192,6 +193,7 @@
   },
   {
     "limit_id": 5604,
+    "entry_source": "scene",
     "logic_id": 56040,
     "script_id": 4732,
     "action": {
@@ -221,9 +223,9 @@
           "notice_event": 1,
           "fashion_lifetime_seconds": 108000,
           "position": [
-            322.45,
-            309.41,
-            71.77
+            90.48,
+            298.35,
+            95.64
           ],
           "facing": 1.5
         }
@@ -459,6 +461,7 @@
   },
   {
     "limit_id": 5606,
+    "entry_source": "scene",
     "logic_id": 56060,
     "script_id": 4730,
     "mounted_target_scene": -1,

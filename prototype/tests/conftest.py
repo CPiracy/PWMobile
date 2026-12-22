@@ -48,8 +48,15 @@ def installed_world(tmp_path):
             ready = Queue()
 
             def read_addresses():
-                """Read until EOF because the Windows launcher can exit before the server."""
-                ready.put([process.stdout.readline().strip() for _ in range(listeners)])
+                """Skip startup diagnostics and read until EOF even after the launcher exits on Windows."""
+                addresses = []
+                for line in process.stdout:
+                    address = line.strip()
+                    if address.startswith(("http://", "https://", "tcp://")):
+                        addresses.append(address)
+                        if len(addresses) == listeners:
+                            break
+                ready.put(addresses)
                 for _ in process.stdout:
                     pass
 
@@ -60,7 +67,7 @@ def installed_world(tmp_path):
                     addresses = ready.get(timeout=30)
                 except Empty:
                     pytest.fail(f"Timed out waiting for pwm listeners, exit status {process.poll()}")
-                assert all(addresses), f"Missing pwm listeners: {addresses}. See captured stderr."
+                assert len(addresses) == listeners, f"Missing pwm listeners: {addresses}. See captured stderr."
                 yield addresses
             finally:
                 process.terminate()

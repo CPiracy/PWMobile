@@ -168,3 +168,48 @@ def test_first_registration_is_scoped_to_one_installed_command(tmp_path, install
         with failure.value as response:
             assert response.code == 404
     assert config.read_bytes() == original
+
+
+def test_synthetic_acceptance_profile_starts_authenticated_market(tmp_path, installed_world):
+    """Start the published examples through the full startup acceptance gate.
+
+    Args:
+        tmp_path: Disposable accounts, launcher settings and database directory.
+        installed_world: Factory for the ordinary installed command.
+    """
+    from pathlib import Path
+    from shutil import copyfile
+
+    from test_local_world import request
+
+    examples = Path(__file__).parents[2] / "config/examples"
+    profiles = [tmp_path / name for name in ("virtual-trade-test.toml", "synthetic-acceptance-test.toml")]
+    for path in profiles:
+        copyfile(examples / path.name, path)
+    key = "synthetic-acceptance-account-access-key"
+    (tmp_path / "accounts.json").write_text(json.dumps({"synthetic": key}))
+    (tmp_path / "mask.bin").write_bytes(b"synthetic")
+    local = tmp_path / "local.toml"
+    local.write_text(
+        '[server]\ndatabase="world.db"\napi_port=0\nrequire_acceptance_profile=true\n'
+        '[scenario.inputs]\naccounts_file="accounts.json"\nsend_mask_file="mask.bin"\n'
+    )
+    route = "/world/system-market"
+    with installed_world([*profiles, local]) as (api, game):
+        assert api.startswith("http://localhost:") and game.startswith("tcp://127.0.0.1:")
+        port = int(api.rsplit(":", 1)[1])
+        assert request(port, "GET", route) == (401, {"error": "session_required"})
+        assert request(port, "POST", "/session", "wrong-key") == (401, {"error": "invalid_access_key"})
+        status, session = request(port, "POST", "/session", key)
+        assert status == 201 and session["token"].startswith("synthetic.")
+        assert request(port, "GET", route, session["token"]) == (
+            200,
+            {"page_size": 2, "categories": [{"name": "stocked", "page_count": 2}, {"name": "empty", "page_count": 0}]},
+        )
+        assert request(port, "GET", route + "?category=stocked&page=2", session["token"]) == (
+            200,
+            {"category": "stocked", "page": 2, "page_count": 2, "items": [9102]},
+        )
+        with socket.create_connection(("127.0.0.1", int(game.rsplit(":", 1)[1])), timeout=5):
+            pass
+    assert (tmp_path / "world.db").stat().st_size > 0

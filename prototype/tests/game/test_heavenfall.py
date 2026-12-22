@@ -12,6 +12,7 @@ import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer, scalar_fields
 
+from pwm.db import combat as combat_store
 from pwm.db import roles
 from pwm.db.errors import IntegrityError
 from pwm.db.missions import ACCEPTED
@@ -568,6 +569,56 @@ class HeavenfallEntry(unittest.TestCase):
             credit.assert_called_once()
         client.send(ACTIVENESS_REQUEST)
         self.assertEqual(self.take(client, ACTIVENESS_UPDATE)[1], 5)
+
+    def test_new_attempt_resets_health_while_combat_profile_is_disabled(self):
+        """Keep a new attempt fresh when its combat profile returns after a restart."""
+        skill, target = 9065, 9064
+        actor = SceneNpc(target, target + 10, LOWER_ENTRY, 3, 1)
+        world = self.calendar_world(npcs=(actor,))
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": skill, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000},
+            ],
+            "targets": [{"scene_class": 242, "server_id": target, "hp": 20}],
+        }
+        serve = partial(world, combat=combat)
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.take(client, 10003)
+            role = self.create(client, "TowerProfileChange")
+            self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as db:
+                roles.save_stats(db, role, level=27)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=10)
+            client.send(12497, integer(1, 1))
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=9)
+            client.send(12890, integer(1, skill) + integer(2, target))
+            self.replies(client)
+            with web.transaction() as db:
+                self.assertEqual(combat_store.load_target_health(db, role, game.scenes[242]), {target: 10})
+            client.send(10449)
+            self.assertIn(10954, dict(self.replies(client)))
+
+        with world() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.select(client, role, class_id=6)
+            self.assert_tower_window(client, attempts=9)
+            client.send(12497, integer(1, 1))
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=8)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET - 1
+            self.select(client, role, class_id=242)
+            packets = self.assert_tower_window(client, attempts=8)
+            npc = dict(scalar_fields(dict(scalar_fields(packets[10870]))[1]))
+            self.assertEqual((npc[1], npc[12], npc[15]), (target, 20, 20))
+            with web.transaction() as db:
+                self.assertEqual(combat_store.load_target_health(db, role, game.scenes[242]), {})
 
     def test_reset_private_health_only_on_a_new_charged_attempt(self):
         """Keep existing damage until the next attempt is charged and committed."""

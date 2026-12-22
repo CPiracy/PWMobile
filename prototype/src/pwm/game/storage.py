@@ -147,8 +147,10 @@ def _initialize_progress(server, database):
 
 def _initialize_combat(server, database):
     """Enable combat, scene rewards and traversal features used by the world."""
+    if server.attacks or server.heavenfall_tower is not None:
+        ensure_tables(database, combat.PrivateTarget)
     if server.attacks:
-        ensure_tables(database, combat.PrivateTarget, combat.Cooldown, combat.GroupCooldown)
+        ensure_tables(database, combat.Cooldown, combat.GroupCooldown)
     if server.shared_targets:
         initialize_shared_spawns(database)
         if any(profile.party_ground_loot or profile.share_experience for profile in server.scenes.values()):

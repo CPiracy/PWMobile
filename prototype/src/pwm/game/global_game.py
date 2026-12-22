@@ -12170,8 +12170,7 @@ class GameHandler(BaseRequestHandler):
                 if destination.heavenfall_start:
                     if not global_heavenfall.admit(database, self.role_id, admitted_at):
                         return
-                    if self.server.attacks:
-                        combat_store.reset_private_targets(database, self.role_id, destination)
+                    combat_store.reset_private_targets(database, self.role_id, destination)
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
                 objectives = [
                     mission.mission_id

@@ -114,7 +114,7 @@ def _restore_roles(server, database):
         if destination := server.scenes.get(global_phoenix.DESTINATION):
             visits.cap_deadlines(database, destination)
     if server.group_admission:
-        visits.initialize_counter(database, server.scenes[global_phoenix.DESTINATION])
+        visits.initialize_counter(database, server.scenes[global_phoenix.DESTINATION], server.visit_maps)
     for profession, sex in server.starting_stats:
         server.initialize_missing_stats(database, profession, sex)
 

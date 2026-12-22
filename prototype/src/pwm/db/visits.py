@@ -21,14 +21,21 @@ class InstanceCounter(Base):
     last_id: Mapped[int] = mapped_column(CheckConstraint("last_id BETWEEN 0 AND 2147483647"))
 
 
-def initialize_counter(database, template):
-    """Reserve the configured lower bound and existing persisted room numbers on upgrade."""
-    used = select(func.max(Visit.instance)).where(Visit.destination == template.class_id)
+def initialize_counter(database, template, scene_classes=()):
+    """Reserve the lower bound and persisted room numbers on every group floor.
+
+    Args:
+        database: Transaction configuring the world.
+        template: Group dungeon template providing the initial lower bound.
+        scene_classes: Other configured maps sharing the same instance numbers.
+    """
+    classes = {template.class_id, *scene_classes}
+    used = select(func.max(Visit.instance)).where(Visit.destination.in_(classes))
     high = max(0, template.instance - 1, execute(database, used).fetchone()[0] or 0)
     high = max(high, execute(database, select(func.max(RoomOwner.instance))).fetchone()[0] or 0)
     for model in (Role, PrivateTarget, SharedSpawn, CopyReward, Drop):
         if table_exists(database, model):
-            query = select(func.max(model.scene_instance)).where(model.scene_class == template.class_id)
+            query = select(func.max(model.scene_instance)).where(model.scene_class.in_(classes))
             high = max(high, execute(database, query).fetchone()[0] or 0)
     statement = upsert(database, InstanceCounter).values(id=1, last_id=high)
     execute(

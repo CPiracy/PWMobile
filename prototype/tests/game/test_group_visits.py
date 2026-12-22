@@ -15,7 +15,7 @@ import test_global_game as fixture
 import test_phoenix_deadline
 from loopback_client import pending_packets, position
 from protocol.fixture_fields import integer, scalar_fields
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.db import combat as combat_store
@@ -24,7 +24,7 @@ from pwm.db.errors import IntegrityError
 from pwm.db.query import execute
 from pwm.db.schema import ensure_tables
 from pwm.game import local_party
-from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_phoenix import DESTINATION, SOURCE
 from pwm.game.navigation import PoleGrid
 from pwm.runtime import _reserve_worker
@@ -1158,6 +1158,72 @@ def test_delayed_exit_does_not_finish_a_new_admission(admitted_party):
         for member_account, member in entries[:3]:
             restored = game.restore_group_visit(member_account, game.role(member_account, member))
             assert restored["scene_instance"] == new["scene_instance"]
+
+
+def test_missing_counter_reserves_saved_secondary_floor_state(admitted_party):
+    """Keep retired floor progress private when reconstructing a missing counter.
+
+    Args:
+        admitted_party: Persistent world with three admitted members and another role.
+    """
+    server, launch, room, entries, party = admitted_party
+    target = 9901
+    floor = Scene(
+        91,
+        (12, 8, 3),
+        instance=room.instance,
+        exit_to=SOURCE,
+        npcs=(SceneNpc(target, target + 1, (12, 8, 3), 1, 2),),
+    )
+    source = replace(launch.keywords["scene"], party_floors=[floor.class_id])
+    combat = launch.keywords["combat"]
+    combat = combat | {
+        "targets": [
+            *combat["targets"],
+            {"scene_class": floor.class_id, "server_id": target, "hp": 10, "shared_respawn_ms": 60000},
+        ],
+    }
+    launch = partial(launch, scene=source, extra_scenes=(room, floor), combat=combat)
+    account, role = entries[0]
+    retired = (floor.class_id, room.instance, target)
+
+    with server() as web, launch(web) as game:
+        web.clock = lambda: 1000
+        selected = game.role(account, role)
+        root = game.visit_room(selected["scene_instance"], room.copy_deadline)
+        visited_floor = game.visit_map(root, floor.class_id)
+        game.persist_scene_entry(account, selected, visited_floor, position=floor.spawn)
+        with web.transaction(write=True) as db:
+            combat_store.save_impact(db, retired, 5, 10, 1, None, None)
+        for member_account, member in entries[:3]:
+            selected = game.role(member_account, member)
+            with web.transaction() as db:
+                visit = visits.current(db, member)
+                point = tuple(visit[axis] for axis in "xyz")
+            game.persist_scene_entry(member_account, selected, source, position=point)
+        with web.transaction(write=True) as db:
+            assert execute(db, select(visits.RoomOwner.instance)).fetchall() == []
+            assert tuple(combat_store.current_spawn(db, retired)) == (5, 1, 10)
+            execute(db, delete(visits.InstanceCounter))
+            departed = local_party.party_for(db, entries[1][1])
+            local_party.leave(db, entries[1][1], party, departed["membership_id"])
+            local_party.join(db, entries[3][1], party)
+
+    with server() as web, launch(web) as game:
+        web.clock = lambda: 1020
+        members = (entries[0], entries[2], entries[3])
+        admitted = game.persist_phoenix_admission(members, room, ready_deadline=1050)
+        assert admitted is not None
+        new_number = admitted[0]["scene_instance"]
+        root = game.visit_room(new_number, room.copy_deadline)
+        new_floor = game.visit_map(root, floor.class_id)
+        ((_, _, visible),) = game.shared_target_snapshot(new_floor)
+        assert visible.hp == 10
+        with web.transaction() as db:
+            assert combat_store.current_spawn(db, (floor.class_id, new_number, retired[2])) is None
+            assert tuple(combat_store.current_spawn(db, retired)) == (5, 1, 10)
+        assert new_number == room.instance + 1
+        assert game.role(*entries[1])["scene_class"] == SOURCE
 
 
 def test_old_offline_membership_cannot_enter_new_room_of_same_party(admitted_party):

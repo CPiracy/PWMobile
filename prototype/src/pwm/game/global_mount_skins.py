@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from time import time
 
+from pwm.config.inventory import FASHION_COLOR_SLOTS
 from pwm.db import mount_skins as store
 from pwm.db.mount_skins import MOUNT_SKIN_SCHEMA as MOUNT_SKIN_SCHEMA
 from pwm.db.mount_skins import create_mount_skin_schema as create_mount_skin_schema
@@ -24,7 +25,6 @@ MOUNT_MARK = 12139
 MOUNT_MARK_RESULT = 12373
 NO_MOUNT = -1
 SYNC_CHARM = 12366
-FASHION_COLOR_SLOTS = 50
 FREE_DYE_SCHEMES = 5
 
 

@@ -381,11 +381,13 @@ def parse_bag(config):
             cosmetic = entry["mount_skin"]
             if (
                 not isinstance(cosmetic, dict)
-                or cosmetic.keys() - {"mount_id"} != {"fashion_id", "color_id", "duration_seconds"}
+                or cosmetic.keys() - {"mount_id", "color_count"} != {"fashion_id", "color_id", "duration_seconds"}
                 or not positive_item_integer(cosmetic["fashion_id"])
                 or type(cosmetic["color_id"]) is not int
                 or not 0 <= cosmetic["color_id"] < FASHION_COLOR_SLOTS
                 or not positive_item_integer(cosmetic["duration_seconds"])
+                or not positive_item_integer(cosmetic.get("color_count", 1))
+                or cosmetic.get("color_count", 1) > FASHION_COLOR_SLOTS
             ):
                 raise ValueError("Invalid authored timed mount appearance")
             properties = {key: value for key, value in entry.items() if key != "mount_skin"}
@@ -396,7 +398,7 @@ def parse_bag(config):
                     or mount_ids_by_fashion.setdefault(cosmetic["fashion_id"], mount_id) != mount_id
                 ):
                     raise ValueError("Invalid or conflicting mount ID")
-            skin = MountSkin(cosmetic["fashion_id"], 0, cosmetic["color_id"], 1)
+            skin = MountSkin(cosmetic["fashion_id"], 0, cosmetic["color_id"], cosmetic.get("color_count", 1))
             items[item_id] = BagItem(
                 **properties, mount_skin=skin, mount_skin_duration_seconds=cosmetic["duration_seconds"]
             )

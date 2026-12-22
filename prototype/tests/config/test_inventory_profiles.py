@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from pwm.config.documents import ConfigFiles
+from pwm.config.inventory import FASHION_COLOR_SLOTS
 from pwm.config.models import Settings
 from pwm.config.scenario import Profiles, resolve_scenario
 from pwm.game.global_combat import parse_combat
@@ -45,3 +46,40 @@ def test_authored_combat_and_inventory(tmp_path):
     assert loaded["game_bag"] == bag
     assert parse_bag(loaded["game_bag"]) == parse_bag(bag)
     assert parse_combat(loaded["game_combat"], {11: scene}, {}) == parse_combat(combat, {11: scene}, {})
+
+
+@pytest.mark.parametrize("color_count", [None, 1, 3, FASHION_COLOR_SLOTS])
+def test_authored_timed_mount_preserves_color_count(tmp_path, color_count):
+    """Keep authored wardrobe slot counts through resolution and inventory parsing.
+
+    Args:
+        tmp_path: Isolated directory for the TOML round trip.
+        color_count: Optional number of wardrobe slots in the authored item.
+    """
+    cosmetic = {"fashion_id": 900201, "color_id": 7, "duration_seconds": 3600}
+    if color_count is not None:
+        cosmetic["color_count"] = color_count
+    bag = {"slots": 2, "items": {"900101": {"max_stack": 1, "bound": True, "mount_skin": cosmetic}}}
+    model = Settings.model_validate({"scenario": {"profiles": {"bag": bag}}})
+    target = tmp_path / "mount.toml"
+    ConfigFiles.create(target, model)
+    loaded = resolve_scenario(ConfigFiles.load([target]))["game_bag"]
+    assert loaded == bag
+    skin = parse_bag(loaded).items[900101].mount_skin
+    assert skin.color_count == (color_count or 1)
+    assert skin.wardrobe_entry()["f3"] == [True] + [False] * (skin.color_count - 1)
+
+
+@pytest.mark.parametrize("color_count", [0, -1, FASHION_COLOR_SLOTS + 1, True, 1.5, "3"])
+def test_authored_timed_mount_rejects_invalid_color_count(color_count):
+    """Reject zero, noninteger and unbounded wardrobe slot lists.
+
+    Args:
+        color_count: Invalid authored wardrobe slot count.
+    """
+    cosmetic = {"fashion_id": 900201, "color_id": 7, "duration_seconds": 3600, "color_count": color_count}
+    bag = {"slots": 2, "items": {"900101": {"max_stack": 1, "bound": True, "mount_skin": cosmetic}}}
+    with pytest.raises(ValidationError, match="color_count"):
+        Settings.model_validate({"scenario": {"profiles": {"bag": bag}}})
+    with pytest.raises(ValueError, match="timed mount appearance"):
+        parse_bag(bag)

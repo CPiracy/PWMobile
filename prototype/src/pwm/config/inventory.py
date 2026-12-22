@@ -7,6 +7,8 @@ from pydantic import Field
 from pwm.config.base import Model
 from pwm.config.profile_fields import Balance, Count, Id, IdKey, Pair
 
+FASHION_COLOR_SLOTS = 50
+
 
 class TimedMount(Model):
     """Timed mount appearance attached to a usable item."""
@@ -15,6 +17,7 @@ class TimedMount(Model):
     color_id: Count
     duration_seconds: Id
     mount_id: Id | None = None
+    color_count: Annotated[int, Field(gt=0, le=FASHION_COLOR_SLOTS)] | None = None
 
 
 class Item(Model):

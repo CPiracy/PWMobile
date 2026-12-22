@@ -5,9 +5,10 @@ from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
+import test_global_game as fixture
 
 from pwm.config.recovery import inspect_point, resolve_recovery_points, valid_return
-from pwm.game.global_game import GameHandler, Scene
+from pwm.game.global_game import GameHandler, RecoveryCast, Scene
 from pwm.game.global_missions import MissionArea
 from pwm.game.mesh_navigation import GroundMesh
 from pwm.game.navigation import PoleGrid, wire_height
@@ -111,6 +112,37 @@ def test_position_correction_does_not_leave_the_saved_wall_corridor(upper, expec
     else:
         assert valid_return(scene, start, expected)
         handler.reply.assert_called_once()
+
+
+@pytest.mark.parametrize("upper, allowed", [(0.507, False), (0.52, True)])
+def test_stuck_saves_only_a_point_with_a_checked_correction(tmp_path, upper, allowed):
+    """Keep the old position when the recovery point cannot be safely corrected.
+
+    Args:
+        tmp_path: Isolated world database and restart location.
+        upper: Upper wall coordinate bounding the recovery corridor.
+        allowed: Whether the recovery point admits a centimetre correction.
+    """
+    spawn = (0.25, 1, 0.25)
+    safe = (wire_height(0.506), 1, 0.25)
+    walls = plane(wire_height(0.505), 0.5, 2) + plane(wire_height(upper), 0.5, 2)
+    scene = replace(scene_with_wall(2, 1, [100, 100], spawn, walls), recovery_point=safe)
+    assert scene.accepts_entry_position(safe, scene.ground_profile)
+    assert valid_return(scene, safe, scene.ground_correction(safe)) is allowed
+    harness = fixture.GlobalGameTest()
+    harness.database = tmp_path / "world.sqlite3"
+    with harness.serve(scene) as (web, game):
+        web.clock = lambda: 1000
+        role = game.create_role("local", "RecoveryCheck", {2: 0, 3: 1}, [])
+        restored = game.recover_stuck("local", RecoveryCast(role["id"], scene, spawn))
+        assert (restored is not None) is allowed
+        saved = game.role("local", role["id"])
+        assert tuple(saved[k] for k in "xyz") == (safe if allowed else spawn)
+        if not allowed:
+            assert saved == role
+    with harness.serve(scene) as (web, game):
+        web.clock = lambda: 1000
+        assert game.role("local", role["id"]) == saved
 
 
 @pytest.mark.parametrize("blocked", [False, True])

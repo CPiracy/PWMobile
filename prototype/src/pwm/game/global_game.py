@@ -18935,7 +18935,11 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         scene = cast.scene
         point = scene.recovery_point
-        checked_point = point is not None and scene.accepts_entry_position(point, scene.ground_profile)
+        checked_point = (
+            point is not None
+            and scene.accepts_entry_position(point, scene.ground_profile)
+            and (not scene.require_ground_contact or valid_return(scene, point, scene.ground_correction(point)))
+        )
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, cast.role_id)
             if (

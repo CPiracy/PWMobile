@@ -19064,8 +19064,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None or role["scene_class"] != copy.scene_class:
                 return None
             interaction = copy.events[phase].interaction
-            if interaction is not None and not interaction.contains(
-                tuple(role[axis] for axis in "xyz"), inclusive=False
+            if interaction is not None and not self.scenes[copy.scene_class].reaches_objective(
+                tuple(role[axis] for axis in "xyz"), interaction, inclusive=False
             ):
                 return None
             if copy.time_limit_seconds is not None:

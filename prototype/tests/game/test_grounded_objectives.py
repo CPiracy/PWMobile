@@ -9,7 +9,7 @@ import pytest
 from protocol.fixture_fields import integer
 
 from pwm.api.local_world import LocalWorldServer
-from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, mission_stage
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, current_copy_event, mission_stage
 from pwm.db.wallet import wallet_balance
 from pwm.events import RequestDiagnostics
 from pwm.game.global_game import GameHandler, GlobalGameServer, Scene
@@ -304,6 +304,74 @@ def test_interaction_requires_a_reachable_target_strictly_inside_radius(tmp_path
             assert wallet_balance(db, role, SILVER_COIN, game.wallet_defaults[SILVER_COIN]) == (
                 balance + (7 if allowed and expected == TURNED_IN else 0)
             )
+
+
+@pytest.mark.parametrize(
+    ("route", "allowed"),
+    [
+        ("inside", True),
+        ("raised_contact", True),
+        ("boundary", False),
+        ("near_outside", False),
+        ("ledge", False),
+        ("stacked", False),
+    ],
+)
+def test_scripted_copy_interaction_requires_the_same_ground_contact(tmp_path, route, allowed):
+    """Advance a copy event only at a reachable interaction position.
+
+    Args:
+        tmp_path: Isolated world database.
+        route: Synthetic terrain and target arrangement.
+        allowed: Whether the ordinary strict interaction accepts the same contact.
+    """
+    source, point, target = npc_contact(route)
+    destination = Scene(
+        42,
+        point,
+        ground=source.ground,
+        require_ground_contact=True,
+        exit_to=source.class_id,
+        environment_id=9,
+    )
+    quest = {
+        "scene_class": source.class_id,
+        "mission_id": 701,
+        "npc": {"data_id": 5, "position": list(source.spawn), "radius": 0.5},
+        "action": {
+            "copy_scene": {
+                "scene_class": destination.class_id,
+                "min_level": 1,
+                "profession": 1,
+                "excluded_missions": [],
+                "return_position": list(source.spawn),
+                "events": [{"interaction": {"position": list(target), "radius": 0.5}}],
+            }
+        },
+    }
+    with (
+        LocalWorldServer(tmp_path / "copy-contact.db", port=0, accounts={"local": "x" * 32}) as world,
+        GlobalGameServer(world, 0, source, extra_scenes=(destination,), send_mask=b"x", quest=quest) as game,
+    ):
+        role = game.create_role("local", "Ridge", {2: 0, 3: 1}, [])["id"]
+        mission = game.missions[701]
+        (event,) = mission.copy_scene.events
+        assert destination.accepts_saved_position(target, destination.ground_profile)
+        assert destination.reaches_objective(point, event.interaction, inclusive=False) is allowed
+        if route in ("ledge", "stacked"):
+            assert event.interaction.contains(point, inclusive=False)
+        entered = game.change_mission("local", role, mission, commit=False)
+        assert entered["scene_class"] == destination.class_id
+        assert tuple(entered[axis] for axis in "xyz") == point
+        result = game.advance_copy_event("local", role, mission, event.request)
+        assert (result is not None) is allowed
+        with world.transaction() as db:
+            assert mission_stage(db, role, 701) == (COMPLETED if allowed else ACCEPTED)
+            if not allowed:
+                assert current_copy_event(db, role, 701) == 0
+        saved = game.role("local", role)
+        assert saved["scene_class"] == (source.class_id if allowed else destination.class_id)
+        assert tuple(saved[axis] for axis in "xyz") == (source.spawn if allowed else point)
 
 
 @pytest.mark.parametrize("route", ["inside", "boundary", "outside", "ledge", "stacked", "raised_contact"])

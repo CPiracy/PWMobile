@@ -1,0 +1,162 @@
+"""Check generated overlays with the independently authored synthetic world fixture."""
+
+import json
+from functools import partial
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
+
+import pytest
+import validate_authored_overlay as tool
+from compile_authored_mission_rules import compile_plan
+from inspect_missing_missions import main as inspect_missing
+from test_profession_starts import add_synthetic_continuation, setup_guide_deliveries
+from test_profession_starts import world as world
+
+
+@pytest.fixture
+def overlay_inputs(world, tmp_path, capsys):
+    """Prepare disjoint base rules and rewards, and compile two explicit continuations.
+
+    Args:
+        world: Parsed synthetic two-city profile.
+        tmp_path: Isolated directory for authored sources and the generated draft.
+        capsys: Capture the reference report.
+
+    Returns:
+        Base profile paths, generated draft path and decoded compiled draft.
+    """
+    rewards = setup_guide_deliveries(world, tmp_path)
+    for parent, mission, limit, logic, bonus in (
+        (831, 7199, 940099, 950099, 960099),
+        (7199, 7201, 940101, 950101, 960101),
+        (854, 7202, 940102, 950102, 95),
+        (7201, 7203, 940103, 950103, 960103),
+    ):
+        add_synthetic_continuation(tmp_path, parent, mission, limit, logic, 3, 2.5, bonus_id=bonus)
+    (tmp_path / "base-rules.json").write_text(
+        json.dumps(
+            [
+                {
+                    "limit_id": 940099,
+                    "logic_id": 950099,
+                    "mission_id": 7199,
+                    "bonus_id": 960099,
+                    "action": {"complete_on_accept": True},
+                }
+            ]
+        )
+    )
+    extra = tmp_path / "extra-rewards.json"
+    extra.write_text(json.dumps({"960099": {"experience": 4, "silver": 6}}))
+    existing = tmp_path / "existing.toml"
+    existing.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["rewards.json","extra-rewards.json"]\nmission_rules=["base-rules.json"]\n'
+    )
+    maps = tmp_path / "maps.toml"
+    maps.write_text("[scenario.profiles.scene]\nrequire_ground_contact=true\n")
+    profiles = [tmp_path / "world.toml", maps, existing]
+    arguments = [item for path in profiles for item in ("--profile", str(path))]
+    inspect_missing([*arguments, "--references"])
+    report = json.loads(capsys.readouterr().out)
+    assert [row["mission_id"] for row in report["missions"]] == [7201, 7202, 7203]
+    compiled = compile_plan(
+        report,
+        {
+            "templates": {
+                "new": {"rule": {"action": {"complete_on_accept": True}}, "reward": {"experience": 2, "silver": 3}},
+                "existing": {
+                    "rule": {"action": {"complete_on_accept": True}},
+                    "reward": {"experience": 95, "silver": 11},
+                },
+            },
+            "assignments": [
+                {"template": "new", "mission_ids": [7201]},
+                {"template": "existing", "mission_ids": [7202]},
+            ],
+        },
+        existing_rewards=json.loads(rewards.read_text()) | json.loads(extra.read_text()),
+    )
+    assert compiled["fixed_rewards"] == {"960101": {"experience": 2, "silver": 3}}
+    draft = tmp_path / "draft.json"
+    draft.write_text(json.dumps(compiled))
+    return profiles, draft, compiled
+
+
+def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(tmp_path, capsys, monkeypatch, overlay_inputs):
+    """Validate additions and their reused reward without opening storage or transport.
+
+    Args:
+        tmp_path: Disposable directory for the original profile and compiled draft.
+        capsys: Capture the diagnostic CLI output.
+        monkeypatch: Refuse any database connection or socket construction.
+        overlay_inputs: Independent base profile and compiled draft.
+    """
+    profiles, draft, _ = overlay_inputs
+    before = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    with monkeypatch.context() as patch:
+        patch.setattr("socket.socket", Mock(side_effect=AssertionError("transport opened")))
+        patch.setattr("sqlite3.connect", Mock(side_effect=AssertionError("database opened")))
+        patch.setattr("sqlite3.dbapi2.connect", Mock(side_effect=AssertionError("database opened")))
+        patch.setattr(tool, "TemporaryDirectory", partial(TemporaryDirectory, dir=tmp_path))
+        arguments = [item for path in profiles for item in ("--profile", str(path))]
+        tool.main([*arguments, "--compiled-draft", str(draft)])
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "draft_validated"
+    assert result["validation_scope"] == "loader_and_static_acceptance"
+    assert result["base_configured_missions"] == 6
+    assert result["overlay_configured_missions"] == 8
+    assert result["added_mission_ids"] == [7201, 7202]
+    assert any("7203" in gap for gap in result["remaining_acceptance_gaps"])
+    assert result["remaining_acceptance_gap_count"] == len(result["remaining_acceptance_gaps"])
+    after = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    assert after == before
+    assert not list(tmp_path.glob("pwm-authored-overlay-*"))
+
+
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [
+        ("stale", "Incompatible bonus reference for authored mission 7201"),
+        ("overlap", "Already configured missions.*7199"),
+        ("unrelated_reward", "Unrelated compiled fixed rewards.*999999"),
+        ("identity_mismatch", "Compiled rule mission identities do not match"),
+        ("missing_guard", "Missing bonus identity or fallback reward"),
+        ("duplicate_assignment", "Expected distinct positive assigned mission IDs"),
+        ("duplicate_reward", "Duplicate starter bonus IDs"),
+        ("invalid_reward", "Invalid mission experience award"),
+        ("invalid_action", "complete_on_accept"),
+    ],
+)
+def test_overlay_rejects_invalid_drafts(overlay_inputs, case, error):
+    """Reject stale, overlapping or structurally misleading drafts.
+
+    Args:
+        overlay_inputs: Independent base profile and compiled draft.
+        case: Specific invalid overlay variant.
+        error: Expected diagnostic.
+    """
+    profiles, _, draft = overlay_inputs
+    if case == "stale":
+        draft["rules"][0]["bonus_id"] = 960999
+        draft["fixed_rewards"]["960999"] = draft["fixed_rewards"].pop("960101")
+    elif case == "overlap":
+        draft["rules"][0].update(mission_id=7199, limit_id=940099, logic_id=950099, bonus_id=960099)
+        draft["assigned_mission_ids"][0] = 7199
+        draft["fixed_rewards"].clear()
+    elif case == "unrelated_reward":
+        draft["fixed_rewards"]["999999"] = {"experience": 1, "silver": 0}
+    elif case == "identity_mismatch":
+        draft["assigned_mission_ids"][1] = 7203
+    elif case == "missing_guard":
+        del draft["rules"][0]["bonus_id"]
+    elif case == "duplicate_assignment":
+        draft["assigned_mission_ids"][1] = draft["assigned_mission_ids"][0]
+    elif case == "duplicate_reward":
+        draft["fixed_rewards"]["95"] = {"experience": 95, "silver": 11}
+    elif case == "invalid_reward":
+        draft["fixed_rewards"]["960101"]["experience"] = -1
+    elif case == "invalid_action":
+        draft["rules"][0]["action"]["complete_on_accept"] = False
+    with pytest.raises(ValueError, match=error):
+        tool.validate_overlay(profiles, draft)

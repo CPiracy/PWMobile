@@ -1,0 +1,81 @@
+"""Convert reviewed worklists into explicit plans without selecting templates automatically."""
+
+import csv
+import json
+
+import pytest
+from prepare_mission_authoring_plan import main, prepare_plan
+
+TEMPLATES = {
+    "wait": {"rule": {"action": {"countdown_seconds": 4}}, "reward": {"experience": 2, "silver": 1}},
+    "finish": {"rule": {"action": {"complete_on_accept": True}}, "reward": {"experience": 1, "silver": 0}},
+}
+ENTRIES = [
+    {"mission_id": 101, "template": None, "parameters": None},
+    {"mission_id": 102, "template": "wait", "parameters": {"reward_overrides": {"silver": 5}}},
+    {"mission_id": 103, "template": "finish", "parameters": None},
+]
+
+
+@pytest.mark.parametrize("output_format", ["json", "csv"])
+def test_reviewed_worklist_writes_only_explicit_assignments(tmp_path, capsys, output_format):
+    """Retain the choices entered by an author and omit unreviewed rows."""
+    path = tmp_path / ("review." + output_format)
+    if output_format == "json":
+        path.write_text(json.dumps({"selected": 3, "entries": ENTRIES}))
+    else:
+        with path.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=("mission_id", "template", "parameters"))
+            writer.writeheader()
+            for row in ENTRIES:
+                writer.writerow(row | {"parameters": json.dumps(row["parameters"]) if row["parameters"] else ""})
+    templates = tmp_path / "templates.json"
+    templates.write_text(json.dumps(TEMPLATES))
+    before = path.read_bytes()
+    main(["--worklist", str(path), "--templates", str(templates)])
+    assert path.read_bytes() == before
+    assert json.loads(capsys.readouterr().out) == {
+        "templates": TEMPLATES,
+        "assignments": [
+            {"template": "wait", "mission_ids": [102], "reward_overrides": {"silver": 5}},
+            {"template": "finish", "mission_ids": [103]},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("entries", "error"),
+    [
+        ([ENTRIES[0]], "No reviewed assignments"),
+        ([ENTRIES[0], ENTRIES[0], ENTRIES[1]], "Duplicate mission ID"),
+        ([ENTRIES[1] | {"mission_id": True}], "positive mission ID"),
+        ([ENTRIES[1] | {"template": "unlisted"}], "Unknown template"),
+        ([ENTRIES[0] | {"parameters": {"reward_overrides": {"silver": 4}}}], "Parameters without a template"),
+        ([ENTRIES[1] | {"parameters": {"mission_ids": [999]}}], "Invalid parameters"),
+        ([ENTRIES[1] | {"parameters": 1}], "Invalid parameters"),
+    ],
+)
+def test_invalid_reviewed_worklist_is_rejected(entries, error):
+    """Reject ambiguous choices, unrecognized templates and orphan parameters."""
+    with pytest.raises(ValueError, match=error):
+        prepare_plan(entries, TEMPLATES)
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "mission_id,template,parameters,template\n102,wait,,wait\n",
+        "mission_id,template,parameters\n102,wait\n",
+        'mission_id,template,parameters\n102,wait,"{""reward_overrides"":{},""reward_overrides"":{}}"\n',
+    ],
+)
+def test_invalid_csv_review_has_no_partial_output(tmp_path, capsys, contents):
+    """Reject malformed spreadsheet rows and duplicate override keys."""
+    path = tmp_path / "review.csv"
+    path.write_text(contents)
+    templates = tmp_path / "templates.json"
+    templates.write_text(json.dumps(TEMPLATES))
+    with pytest.raises(SystemExit) as error:
+        main(["--worklist", str(path), "--templates", str(templates)])
+    assert error.value.code == 2
+    assert capsys.readouterr().out == ""

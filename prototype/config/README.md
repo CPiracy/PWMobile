@@ -698,6 +698,24 @@ list to review candidates, then create the separate explicit authoring plan
 with chosen templates and assignments. The draft itself creates no rules
 or rewards.
 
+After reviewing the JSON or CSV, fill each chosen row's `template` with
+a name from your own template library. The optional `parameters` field
+contains an object with `rule_overrides` and/or `reward_overrides`.
+For CSV, enter it as a JSON object in one cell. Leave other rows empty.
+The library is a separate JSON object mapping names to explicit rule and
+reward values.
+
+```sh
+uv run --locked python ../experiments/prepare_mission_authoring_plan.py \
+  --worklist reviewed.csv --templates templates.json > authored-plan.json
+uv run --locked python ../experiments/compile_authored_mission_rules.py \
+  --report references.json --plan authored-plan.json > compiled-draft.json
+```
+
+The conversion rejects repeated mission IDs, unknown templates and
+parameters without an assignment. The compiler checks the original
+reference report independently before producing rule and reward data.
+
 Use `--client-routes-only` instead of `--configured-parent-only` to find
 missing missions separated from a configured predecessor by client-only
 steps. The report includes the source ID and the ordered `client_steps`

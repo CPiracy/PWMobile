@@ -19,10 +19,23 @@ from pwm.game.navigation import PoleGrid
 
 @pytest.mark.parametrize(
     "obstacle, distance, expected",
-    [(True, 0.49, ACCEPTED), (False, 0.49, COMPLETED), (False, 0.5, COMPLETED), (False, 0.99, ACCEPTED)],
+    [
+        (True, 0.49, ACCEPTED),
+        (False, 0.49, COMPLETED),
+        (False, 0.5, COMPLETED),
+        (False, 0.51, ACCEPTED),
+        (False, 0.99, ACCEPTED),
+    ],
 )
 def test_walk_objective_requires_ground_contact(tmp_path, obstacle, distance, expected):
-    """Save a legal step even when an intervening ledge blocks its objective."""
+    """Save a legal step even when an intervening ledge blocks its objective.
+
+    Args:
+        tmp_path: Isolated world database.
+        obstacle: Whether a high ledge blocks contact.
+        distance: Horizontal distance between saved point and target.
+        expected: Mission stage after the confirmed step.
+    """
     low = struct.pack("<IBBHH", 0, 1, 0, 100, 50)
     high = struct.pack("<IBBHH", 0, 1, 0, 400, 50)
     grid = PoleGrid(
@@ -98,16 +111,31 @@ def npc_contact(route):
         target = {
             "inside": (0.615, 1, 0.125),
             "boundary": (0.625, 1, 0.125),
+            "near_outside": (0.635, 1, 0.125),
             "outside": (1.115, 1, 0.125),
             "ledge": (0.615, 1, 0.125),
             "raised_contact": (0.375, 1.2, 0.125),
+            "raised_outside": (0.595, 1.2, 0.125),
             "raised_support": (0.375, 1, 0.125),
         }[route]
     return Scene(41, spawn, ground=grid, require_ground_contact=True), point, target
 
 
 @pytest.mark.parametrize("commit", [False, True])
-@pytest.mark.parametrize("route", ["boundary", "outside", "ledge", "stacked", "raised_contact", "raised_support"])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "inside",
+        "boundary",
+        "near_outside",
+        "outside",
+        "ledge",
+        "stacked",
+        "raised_contact",
+        "raised_outside",
+        "raised_support",
+    ],
+)
 def test_mission_npc_contact_after_saved_step(tmp_path, commit, route):
     """Require a reachable contact before accepting a mission or granting a reward.
 
@@ -122,7 +150,8 @@ def test_mission_npc_contact_after_saved_step(tmp_path, commit, route):
     from pwm.protocol.messages import message_type
 
     scene, point, target = npc_contact(route)
-    allowed = route in ("boundary", "raised_contact", "raised_support")
+    allowed = route in ("inside", "boundary", "raised_contact", "raised_support")
+    outside = route in ("near_outside", "outside", "raised_outside")
     quest = {
         "scene_class": 41,
         "mission_id": 701,
@@ -137,7 +166,10 @@ def test_mission_npc_contact_after_saved_step(tmp_path, commit, route):
         role = game.create_role("local", "Ridge", {2: 0, 3: 1}, [])["id"]
         assert scene.accepts_move(scene.spawn, point)
         assert scene.reaches_objective(point, MissionArea(target, 0.5)) is allowed
-        assert (dist(point, target) <= 0.5) is (route != "outside")
+        assert (dist(point, target) <= 0.5) is not outside
+        if route == "raised_outside":
+            assert dist((point[0], point[2]), (target[0], target[2])) < 0.5
+            assert scene.accepts_move(point, target)
         game.save_position(
             "local", role, point, scene=scene, ground_profile=scene.ground_profile, move_from=scene.spawn
         )
@@ -161,9 +193,13 @@ def test_mission_npc_contact_after_saved_step(tmp_path, commit, route):
         handler.mission_request(message, request)
         handler.mission_request(message, request)
         if not allowed:
-            reason = "out_of_range" if route == "outside" else "path_blocked"
+            reason = "out_of_range" if outside else "path_blocked"
             assert game.request_diagnostics.report.call_args.kwargs["reason"] == reason
+        missing = message_type("CommitMission" if commit else "AcceptMission")(mission_id=702).SerializeToString()
+        handler.mission_request(message, missing)
+        assert game.request_diagnostics.report.call_args.kwargs["reason"] == "mission_not_found"
         with world.transaction() as db:
+            assert mission_stage(db, role, 702) is None
             expected_stage = TURNED_IN if commit else COMPLETED
             if not allowed:
                 expected_stage = COMPLETED if commit else None
@@ -218,7 +254,9 @@ def accepted_mission(directory, source, point, quest, *, destination=None):
         yield handler, mission, balance
 
 
-@pytest.mark.parametrize("route", ["inside", "boundary", "outside", "ledge", "stacked", "raised_contact"])
+@pytest.mark.parametrize(
+    "route", ["inside", "boundary", "near_outside", "outside", "ledge", "stacked", "raised_contact", "raised_outside"]
+)
 @pytest.mark.parametrize("operation", ["complete", "turn_in", "saved_turn_in"])
 def test_interaction_requires_a_reachable_target_strictly_inside_radius(tmp_path, route, operation):
     """Check both interaction completion and a reward committed from the saved position.
@@ -350,9 +388,14 @@ def test_confirmed_flight_keeps_three_dimensional_copy_entry_radius(tmp_path, ra
         assert handler.enter_scene.called is (radius >= 2.0)
 
 
-@pytest.mark.parametrize("route", ["inside", "ledge", "outside"])
+@pytest.mark.parametrize("route", ["inside", "ledge", "outside", "raised_outside"])
 def test_acceptance_near_a_walk_objective_requires_a_confirmed_step(tmp_path, route):
-    """Keep dialogue separate from a walk and grant the reward just once."""
+    """Keep dialogue separate from a walk and grant the reward just once.
+
+    Args:
+        tmp_path: Isolated world database.
+        route: Synthetic terrain and target arrangement.
+    """
     scene, point, target = npc_contact(route)
     quest = {
         "scene_class": scene.class_id,

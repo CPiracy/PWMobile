@@ -137,6 +137,23 @@ def test_unknown_rate_or_missing_ingredient_does_not_make_a_route_free():
     assert result["missing_items"] == [7]
 
 
+def test_only_craft_route_needs_an_independent_input_to_break_a_cycle():
+    """Require a real source for the intermediate even when another ingredient is available."""
+    sources = {
+        "forge": {"item": 9, "materials": {"2": 1, "3": 2}},
+        "recycle": {"item": 2, "materials": {"9": 1}},
+        "timber": {"item": 3},
+    }
+    blocked = report(sources)
+    assert blocked["cycles"] == [[9, 2, 9]]
+    assert blocked["routes"] == []
+    assert blocked["over_budget"] is None
+    opened = report(sources | {"ore": {"item": 2}})
+    (route,) = opened["routes"]
+    assert route["attempts"] == {"forge": 2, "ore": 2, "timber": 4}
+    assert route["effort"] == 8
+
+
 def test_cycle_keeps_an_independent_source_and_excludes_self_financing():
     """Do not count material from a reverse conversion of the target as free."""
     result = report(

@@ -272,7 +272,7 @@ def test_market_refusal_after_access(monkeypatch, command, operation, reason):
     events = Mock()
     monkeypatch.setattr("pwm.events.record", events)
     monkeypatch.setattr("pwm.game.global_game.open_owner", lambda database, market_id: None)
-    monkeypatch.setattr("pwm.game.global_game.purchase_market_item", lambda *args: (None, None))
+    monkeypatch.setattr("pwm.game.global_game.purchase_market_item", lambda *args, is_open: (None, None))
     handler = GameHandler.__new__(GameHandler)
     handler.role_id = 42
     handler.position = (1, 0, 0)

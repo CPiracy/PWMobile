@@ -2,13 +2,14 @@
 
 import unittest
 from contextlib import contextmanager
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.db import resale
+from pwm.events import RequestDiagnostics
 from pwm.game import global_auction, global_market
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import load_bag
@@ -175,3 +176,86 @@ class TradeMailClockTest(unittest.TestCase):
                 self.assertEqual(self.replies(client), [])
                 with web.transaction() as db:
                     self.assertEqual(wallet_balance(db, seller, BOUND_INGOTS, 0), 180)
+
+    def test_market_mutations_recheck_hours_after_acquiring_the_write_transaction(self):
+        """Reject queued purchases and withdrawals at the closing boundary."""
+        for buying in (False, True):
+            with self.subTest(buying=buying):
+                self.database = self.directory / f"market-hours-{buying}.db"
+                self.check_market_mutation_at_closing(buying)
+
+    def check_market_mutation_at_closing(self, buying):
+        """Advance the market clock after acquiring its write transaction.
+
+        Args:
+            buying: Attempt a purchase instead of withdrawing the seller's listing.
+        """
+        with (
+            patch.object(GlobalGameServer, "service_actions", return_value=None),
+            self.market_world(open_windows=[[1, 2]]) as (web, game),
+        ):
+            now = 119
+            web.clock = lambda: now
+            game.request_diagnostics = RequestDiagnostics()
+            seller = game.create_role("local", "WindowSeller", APPEARANCE, [42, 131])["id"]
+            buyer = game.create_role("second", "WindowBuyer", APPEARANCE, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", seller, 2301, 2))
+            with web.transaction(write=True) as db:
+                market = global_market.open_market(db, seller, "Supply", quota=60)
+                (stack,) = load_bag(db, seller).values()
+                listing = global_market.reserve(db, game.market.catalog, seller, stack.guid, 100, 2, now).lot
+            transaction = global_market.sale_transaction if buying else web.transaction
+
+            @contextmanager
+            def close_window(*args, **kwargs):
+                """Enter the existing transaction at the closing boundary.
+
+                Args:
+                    *args: Transaction parameters.
+                    **kwargs: Transaction options.
+
+                Yields:
+                    The borrowed transaction value.
+                """
+                nonlocal now
+                with transaction(*args, **kwargs) as result:
+                    if buying or kwargs.get("write"):
+                        now = 120
+                    yield result
+
+            key, role = (fixture.OTHER_KEY, buyer) if buying else (fixture.TEST_KEY, seller)
+            if buying:
+                command = 11762
+                payload = integer(1, market.id) + integer(2, listing.guid) + integer(3, 2)
+                operation = "buy_market_item"
+                gate = patch.object(global_market, "sale_transaction", close_window)
+            else:
+                command = 11689
+                payload = integer(1, listing.guid)
+                operation = "return_market_item"
+                gate = patch.object(web, "transaction", close_window)
+            with self.enter(web, game, key, role) as (client, _):
+                events = Mock()
+                with gate, patch("pwm.events.record", events):
+                    client.send(command, payload)
+                    self.assertEqual(self.replies(client), [])
+                self.assertEqual(now, 120)
+                events.assert_called_once_with(
+                    "game_request_rejected", operation=operation, result="rejected", reason="market_closed"
+                )
+                with web.transaction() as db:
+                    self.assertEqual(wallet_balance(db, buyer, global_market.GOLD_INGOTS, 300), 300)
+                    self.assertEqual(inbox(db, buyer, now), [])
+                    self.assertEqual(inbox(db, seller, now), [])
+                    self.assertEqual(global_market.active_lot(db, listing.guid), listing)
+                now = 24 * 3600 + 60
+                client.send(command, payload)
+                self.replies(client)
+                client.send(command, payload)
+                self.replies(client)
+                with web.transaction() as db:
+                    self.assertIsNone(global_market.active_lot(db, listing.guid))
+                    (letter,) = inbox(db, role, now)
+                    self.assertEqual((letter.sent_at, letter.quantity), (now, 2))
+                    self.assertEqual(wallet_balance(db, buyer, global_market.GOLD_INGOTS, 300), 100 if buying else 300)
+                    self.assertEqual(len(inbox(db, seller, now)), 1)

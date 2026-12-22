@@ -247,7 +247,11 @@ def deliver_market_mail(database, lot_id, offset, recipient, content, now, *, so
     return mail
 
 
-def purchase_from_engine(engine, profile, buyer_id, market_id, lot_guid, quantity, now):
+class MarketClosedError(ValueError):
+    """Report a market that closed while a purchase waited for the listing."""
+
+
+def purchase_from_engine(engine, profile, buyer_id, market_id, lot_guid, quantity, now, *, is_open=None):
     """Run one purchase and return the owner and outcome after commit.
 
     Args:
@@ -257,19 +261,26 @@ def purchase_from_engine(engine, profile, buyer_id, market_id, lot_guid, quantit
         market_id: Market selected by the buyer.
         lot_guid: Public listing identifier.
         quantity: Number of units requested.
-        now: Current server timestamp.
+        now: Current server timestamp, or a clock sampled after locking the listing.
+        is_open: Optional schedule check for the settlement timestamp.
 
     Returns:
         The owner and purchase, or two None values for a rejected request.
+
+    Raises:
+        MarketClosedError: The settlement timestamp is outside market hours.
     """
     lot_id = lot_guid - LOT_GUID_BASE
     if not 0 < lot_id <= MAX_BALANCE or not 0 < market_id <= MAX_BALANCE:
         return None, None
     with sale_transaction(engine, market_id, lot_id) as (database, listing):
+        settled_at = int(now()) if callable(now) else now
+        if is_open is not None and not is_open(settled_at):
+            raise MarketClosedError
         if listing is None:
             return None, None
         market, lot = listing
-        result = _settle_purchase(database, profile, buyer_id, market, lot, quantity, now)
+        result = _settle_purchase(database, profile, buyer_id, market, lot, quantity, settled_at)
         return (market.owner_id, result) if result is not None else (None, None)
 
 

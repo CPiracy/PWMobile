@@ -409,9 +409,8 @@ from pwm.game.global_mail import delete as delete_mail
 from pwm.game.global_mail import inbox as mail_inbox
 from pwm.game.global_mail import read as read_mail
 from pwm.game.global_mall import MALL_BUY, mall_arguments, parse_mall
-from pwm.game.global_market import approve as approve_market_purchase
-from pwm.game.global_market import cancel as cancel_market_listing
 from pwm.game.global_market import (
+    MarketClosedError,
     close_market,
     due_deals,
     load_lots,
@@ -420,6 +419,8 @@ from pwm.game.global_market import (
     open_market,
     open_markets,
 )
+from pwm.game.global_market import approve as approve_market_purchase
+from pwm.game.global_market import cancel as cancel_market_listing
 from pwm.game.global_market import purchase_from_engine as purchase_market_item
 from pwm.game.global_market import reserve as reserve_market_item
 from pwm.game.global_market_profile import parse_market_lab
@@ -7373,11 +7374,24 @@ class GameHandler(BaseRequestHandler):
             return diagnose_request(self.server, message, "seller_quota_missing")
 
         if message == BUY_MARKET_ITEM:
-            owner_id, result = purchase_market_item(
-                self.server.world.account_store, lab.catalog, self.role_id, *request, now
-            )
+            try:
+                owner_id, result = purchase_market_item(
+                    self.server.world.account_store,
+                    lab.catalog,
+                    self.role_id,
+                    *request,
+                    self.server.world.clock,
+                    is_open=lab.is_open,
+                )
+            except MarketClosedError:
+                return diagnose_request(self.server, message, "market_closed")
+            if result is not None:
+                now = result.deal.bought_at
         else:
             with self.server.world.transaction(write=True) as database:
+                now = int(self.server.world.clock())
+                if not lab.is_open(now):
+                    return diagnose_request(self.server, message, "market_closed")
                 if message == OPEN_MARKET:
                     result = open_market(database, self.role_id, request[0], quota=quota)
                 elif message == RESERVE_MARKET_ITEM:

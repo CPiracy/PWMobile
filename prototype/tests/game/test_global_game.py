@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Thread, current_thread
 from time import monotonic, sleep, time
-from unittest.mock import ANY, Mock, call, patch
+from unittest.mock import Mock, call, patch
 
 from listeners import running_listeners
 from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, assert_game_config, integer, position, text
@@ -7991,7 +7991,14 @@ class GlobalGameTest(LoopbackCase):
                     buyer.send(11762, purchase)
                     self.assertIsNone(buyer.receive())
                 buy.assert_called_once_with(
-                    web.account_store, game.market.catalog, buyer_id, market_id, lot_guid, 2, ANY
+                    web.account_store,
+                    game.market.catalog,
+                    buyer_id,
+                    market_id,
+                    lot_guid,
+                    2,
+                    web.clock,
+                    is_open=game.market.is_open,
                 )
 
             with closing(web.connect()) as database:
@@ -8011,7 +8018,14 @@ class GlobalGameTest(LoopbackCase):
                     buyer.send(11762, purchase)
                     self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 100})
                 buy.assert_called_once_with(
-                    web.account_store, game.market.catalog, buyer_id, market_id, lot_guid, 2, ANY
+                    web.account_store,
+                    game.market.catalog,
+                    buyer_id,
+                    market_id,
+                    lot_guid,
+                    2,
+                    web.clock,
+                    is_open=game.market.is_open,
                 )
                 received = self.take(buyer, 10041)
                 self.assertEqual(dict(scalar_fields(received[16]))[1], 2301)

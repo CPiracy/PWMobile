@@ -37,6 +37,7 @@ class Layout(Model):
     source_scene: Id
     move_speed: Distance
     actors: list[ActorOffset | MissionActor]
+    allow_pole_swim: bool = False
     environment_id: int | None = None
     story_entry: Point | None = None
     spawn_height_fallback: Annotated[int | float, Field(ge=-1e7, le=1e7)] | None = None
@@ -86,6 +87,8 @@ def copy_scene_profile(root, layout):
         require_ground_contact=True,
         move_speed=layout.move_speed,
     )
+    if layout.allow_pole_swim:
+        profile["allow_pole_swim"] = True
     if layout.environment_id is not None:
         profile["environment_id"] = layout.environment_id
     grids = {poles: ground}

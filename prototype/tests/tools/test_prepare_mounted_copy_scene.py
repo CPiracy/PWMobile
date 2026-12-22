@@ -67,6 +67,32 @@ def test_prepare_mounted_copy_profile(copy_tables, problem):
     ]
 
 
+@pytest.mark.parametrize("swim", [False, True])
+def test_prepared_copy_water_movement_respects_explicit_opt_in(copy_tables, swim):
+    """Keep assignment on land while allowing optional movement within a water layer.
+
+    Args:
+        copy_tables: Synthetic copy with a registered dry entry.
+        swim: Whether to enable movement in water in the generated profile.
+    """
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    poles = copy_tables / "SubResPackage/Map/trial.poles"
+    water = struct.pack("<IBBHH", 0, 0, 1, 250, 150)
+    poles.write_bytes(poles.read_bytes()[: -len(water)] + water)
+    layout = {"class_id": 19, "source_scene": 17, "move_speed": 3.6, "actors": []}
+    if swim:
+        layout["allow_pole_swim"] = True
+    profile = copy_scene_profile(copy_tables, layout)
+    scene = parse_scene(profile)
+    assert scene.spawn == (0.25, 2.5, 0.25)
+    surface = (0.75, 2.5, 0.25)
+    assert scene.accepts_move(scene.spawn, surface) is swim
+    assert scene.accepts_entry_position((0.75, 2.0, 0.25), scene.ground_profile) is swim
+    assert not scene.accepts_entry_position((0.75, 1.0, 0.25), scene.ground_profile)
+    assert not scene.accepts_entry_position((0.75, 3.0, 0.25), scene.ground_profile)
+
+
 def test_prepare_copy_cli_preserves_its_authored_layout(copy_tables):
     """Export only the generated profile and reject overwriting the input layout."""
     from prepare_mounted_copy_scene import main

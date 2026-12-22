@@ -22253,7 +22253,10 @@ class GlobalGameTest(LoopbackCase):
                     self.assertEqual(self.take(client, 10482)[2], 1)
                     self.assertEqual(self.take(client, 11827)[3], 1)
                     self.assertEqual(self.take(client, 11827)[3], 2)
-                    with patch("pwm.game.global_game.time", return_value=created_at):
+                    with (
+                        patch.object(web, "clock", return_value=created_at),
+                        patch("pwm.game.global_game.time", return_value=created_at + 600),
+                    ):
                         client.send(12895, payload)
                         self.assertEqual(self.take(client, 12951), {1: 0, 3: title, 4: created_at, 5: 1, 8: 0})
                     self.assertEqual(self.take(client, 10574), {1: role, 2: title})

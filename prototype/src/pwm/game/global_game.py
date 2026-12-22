@@ -18636,7 +18636,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 save_wallet_balance(database, role_id, SILVER_COIN, balances[SILVER_COIN])
             title_acquired_at = None
             if quest.title_id is not None:
-                now = int(time())
+                now = int(self.world.clock())
                 if award_title(database, role_id, quest.title_id, now):
                     title_acquired_at = now
             follow_up = self.missions.get(quest.auto_accept_next)

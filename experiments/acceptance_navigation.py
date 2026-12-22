@@ -1,9 +1,11 @@
-"""Plan grounded walking segments for repeatable local acceptance scenarios."""
+"""Plan bounded walking routes for local acceptance and diagnostic scenarios."""
 
 import heapq
 import math
 
 from pwm.game.navigation import wire_height
+
+MAX_SEARCH_POSITIONS = 150_000
 
 
 def route_to(scene, start, area, *, require_step=False):
@@ -93,7 +95,7 @@ def route_to(scene, start, area, *, require_step=False):
         for point in neighbors(origin[0] + dx, origin[1] + dz):
             if point != start and abs(point[1] - start[1]) <= step and scene.accepts_move(start, point):
                 enqueue(point, None, math.dist(start, point))
-    while queue and len(distance) <= 150_000:
+    while queue and len(distance) <= MAX_SEARCH_POSITIONS:
         _, length, point = heapq.heappop(queue)
         if length != distance[point]:
             continue

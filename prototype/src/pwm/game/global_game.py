@@ -998,6 +998,22 @@ def world_chat_link_download_request(payload, *, decoded=None):
     return None
 
 
+def validate_public_line_range(scene):
+    """Check the final public line index on an authored scene template.
+
+    Live line clones retain their source template's additional line count.
+    Apply this check to registered profiles before deriving those instances.
+
+    Args:
+        scene: Authored scene template with its initial instance and line count.
+
+    Raises:
+        ValueError: The final configured line exceeds the signed int32 range.
+    """
+    if scene.instance + scene.extra_lines >= 2**31:
+        raise ValueError("Public line range exceeds signed int32")
+
+
 def scene_instance_routes(scenes, missions):
     """Resolve the configured destinations of mission copies and restricted admissions.
 
@@ -1008,6 +1024,9 @@ def scene_instance_routes(scenes, missions):
     Returns:
         Practice admissions by origin, mission copy destinations, and group visit maps.
     """
+    for scene in scenes.values():
+        if getattr(scene, "extra_lines", 0):
+            validate_public_line_range(scene)
     admissions = {
         key: admission
         for key, scene in scenes.items()
@@ -2531,9 +2550,11 @@ def parse_scene(profile, *, directory=Path("."), grids=None):
             point = (x, heights.pop(), z)
         profile["spawn"] = ground.resolve_entry(point)
     try:
-        return Scene(**profile, ground=ground, npcs=tuple(SceneNpc(**npc) for npc in npcs))
+        scene = Scene(**profile, ground=ground, npcs=tuple(SceneNpc(**npc) for npc in npcs))
     except TypeError as error:
         raise ValueError("Invalid fields in scene profile") from error
+    validate_public_line_range(scene)
+    return scene
 
 
 def appearance_values(role):
@@ -14182,8 +14203,6 @@ class GlobalGameServer(ThreadingTCPServer):
         }
         self.scenes = {profile.class_id: profile for profile in profiles}
         admissions, copy_destinations, self.visit_maps = scene_instance_routes(self.scenes, self.missions)
-        if any(profile.instance + profile.extra_lines >= 2**31 for profile in profiles):
-            raise ValueError("Public line range exceeds signed int32")
         self.public_lines = WeakValueDictionary()
         self.public_lines_lock = Lock()
         self.pending_line_switches = {}

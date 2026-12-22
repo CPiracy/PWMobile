@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from pwm.api.local_world import LocalWorldServer
+from pwm.config.acceptance import acceptance_gaps
 from pwm.config.convert import convert_legacy
 from pwm.config.documents import ConfigFiles
 from pwm.config.models import Settings
 from pwm.config.scenario import SceneProfile, resolve_scenario
-from pwm.game.global_game import parse_scene
+from pwm.game.global_game import GlobalGameServer, Scene, parse_scene
 
 
 @pytest.mark.parametrize(
@@ -124,3 +126,68 @@ copy_reward = { role_ids = "participants", item_id = 11002, quantity = 1 }
     files = ConfigFiles.load([config])
     scene = parse_scene(resolve_scenario(files)["game_scene"])
     assert scene.copy_reward["role_ids"] == "participants"
+
+
+@pytest.mark.parametrize(
+    ("instance", "extra_lines", "valid"),
+    [
+        (2**31 - 1, 0, True),
+        (2**31 - 2, 1, True),
+        (0, 2**31 - 1, True),
+        (2**31 - 1, 1, False),
+        (1, 2**31 - 1, False),
+    ],
+)
+@pytest.mark.parametrize("entrypoint", ["profile", "preflight", "runtime"])
+def test_public_line_range_is_validated_when_loading_scene(tmp_path, instance, extra_lines, valid, entrypoint):
+    """Check the final public line index before accepting a scene definition.
+
+    Args:
+        instance: First public line index.
+        extra_lines: Number of additional public lines.
+        valid: Whether the final line fits signed int32.
+        entrypoint: Authored profile parsing, preflight or runtime registration.
+        tmp_path: Disposable directory for the local server database.
+    """
+    profile = {"class_id": 11, "spawn": [1, 2, 3], "instance": instance, "extra_lines": extra_lines}
+
+    def load():
+        if entrypoint == "profile":
+            return parse_scene(SceneProfile.model_validate(profile).model_dump(exclude_none=True))
+        scene = Scene(**profile)
+        if entrypoint == "preflight":
+            acceptance_gaps(scene, {"scene_players": True})
+        else:
+            with (
+                LocalWorldServer(
+                    tmp_path / "line.sqlite3", port=0, accounts={"local": "local-line-registry-fixture-key-123456"}
+                ) as web,
+                GlobalGameServer(web, 0, scene, send_mask=b"fixture", scene_players=True),
+            ):
+                pass
+        return scene
+
+    if valid:
+        scene = load()
+        assert scene.instance == instance and scene.extra_lines == extra_lines
+    else:
+        with pytest.raises(ValueError, match="^Public line range exceeds signed int32$"):
+            load()
+
+
+def test_highest_public_line_remains_available_after_restart(tmp_path):
+    """Resolve the last valid line with its base template metadata after restart.
+
+    Args:
+        tmp_path: Disposable directory for the local server database.
+    """
+    base = Scene(11, (0, 0, 0), instance=2**31 - 2, extra_lines=1, line_limit=3)
+    with LocalWorldServer(
+        tmp_path / "line.sqlite3", port=0, accounts={"local": "local-highest-line-fixture-key-123456"}
+    ) as web:
+        with GlobalGameServer(web, 0, base, send_mask=b"fixture", scene_players=True) as game:
+            highest = game.public_line_scene(base, 2**31 - 1)
+            assert (highest.instance, highest.extra_lines, highest.line_limit) == (2**31 - 1, 1, 3)
+        with GlobalGameServer(web, 0, base, send_mask=b"fixture", scene_players=True) as game:
+            restored = game.public_line_scene(game.scenes[base.class_id], highest.instance)
+            assert (restored.instance, restored.extra_lines, restored.line_limit) == (2**31 - 1, 1, 3)

@@ -1,8 +1,10 @@
 """Exercise database-backed group isolation across game service restarts."""
 
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
+from copy import deepcopy
 from dataclasses import replace
 from functools import partial
 from struct import pack, unpack
@@ -315,8 +317,8 @@ def test_group_origin_recovers_saved_precision_edge_after_restart(tmp_path):
             assert tuple(returned[axis] for axis in "xyz") == source.spawn
 
 
-@pytest.fixture(params=[(1, 2, 3, 4), ()], ids=["named", "live"])
-def admitted_party(tmp_path, request):
+@pytest.fixture(scope="module", params=[(1, 2, 3, 4), ()], ids=["named", "live"])
+def admitted_party_seed(tmp_path_factory, request):
     """Start three of four eligible characters in a timed room on a persistent world."""
     accounts = {f"user{i}": f"synthetic-repeated-party-room-key-{i}" for i in range(4)}
     entries = tuple(zip(accounts, range(1, 5), strict=True))
@@ -334,7 +336,9 @@ def admitted_party(tmp_path, request):
         scene_players=True,
         starting_stats=fixture.LAB_STARTING_STATS,
     )
-    server = partial(LocalWorldServer, tmp_path / "timeout.db", port=0, accounts=accounts)
+    server = partial(
+        LocalWorldServer, tmp_path_factory.mktemp("admitted-party") / "timeout.db", port=0, accounts=accounts
+    )
     with server() as web, launch(web) as game:
         web.clock = lambda: 1000
         for account, role in entries:
@@ -348,6 +352,21 @@ def admitted_party(tmp_path, request):
         assert game.persist_phoenix_admission(entries[1:], room, ready_deadline=1050) is None
         assert game.persist_phoenix_admission(entries[:3], room, ready_deadline=1050)
 
+    return server, launch, room, entries, party
+
+
+@pytest.fixture
+def admitted_party(tmp_path, admitted_party_seed):
+    """Provide an isolated world containing the independently validated admission."""
+    source, launch, room, entries, party = admitted_party_seed
+    path = tmp_path / "timeout.db"
+    with (
+        closing(sqlite3.connect(source.args[0].as_uri() + "?mode=ro", uri=True)) as reader,
+        closing(sqlite3.connect(path)) as copy,
+    ):
+        reader.backup(copy)
+    server = partial(LocalWorldServer, path, **deepcopy(source.keywords))
+    launch, room = deepcopy((launch, room))
     return server, launch, room, entries, party
 
 

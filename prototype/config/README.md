@@ -645,6 +645,14 @@ uv run --locked python ../experiments/inspect_missing_missions.py "${profiles[@]
 
 The first command lists every missing server mission. Add `--supported-types-only --configured-parent-only` to restrict the list to known type combinations with a configured direct predecessor. The report preserves branches and labels admission as unverified. A possible mode is only a starting point for authoring a rule. The command does not create rewards or modify the world.
 
+Add `--references` to include numeric limit, logic and bonus references for
+each selected mission. A null value means the reference is absent or not a
+positive ID. A null reference group means the source does not supply these
+fields. Equivalent integer spellings across sources are accepted, while
+conflicting values or incomplete reference columns fail the check. Use
+these identifiers when authoring rule and reward profiles. The report
+supplies no inferred reward amounts or admission conditions.
+
 Use `--client-routes-only` instead of `--configured-parent-only` to find
 missing missions separated from a configured predecessor by client-only
 steps. The report includes the source ID and the ordered `client_steps`
@@ -652,6 +660,16 @@ for each unambiguous chain. The rule loader checks the links. Check
 `possible_mode`, the target terrain and the required action separately
 before authoring a rule. The filter neither enables a mission nor
 authorizes a reward.
+
+For a standalone demonstration of authored objectives, see the
+[synthetic three-step profile](../tests/game/fixtures/authored_quest_chain.toml).
+The corresponding test generates a flat navigation grid and starts a
+disposable world. It verifies completion, movement, interaction and
+retained progress across restart without any mounted catalogues.
+
+```sh
+uv run --locked python -m pytest -q tests/game/test_authored_quest_chain.py
+```
 
 ## Run the expanded shop scenarios
 

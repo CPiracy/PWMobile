@@ -136,6 +136,11 @@ def initialize_accounts(database):
     except CommandError as error:
         raise sqlite3.OperationalError(f"Cannot upgrade world database: {error}") from error
     _validate_schema(connection)
+    if (
+        config.attributes.get("revision_changed")
+        and connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None
+    ):
+        raise sqlite3.OperationalError("Cannot upgrade world database: Foreign key violations")
     return set(database.scalars(select(Account.id)))
 
 

@@ -14,6 +14,7 @@ from pwm.api.client import ClientWorldServer
 from pwm.api.local_world import LocalWorldServer
 from pwm.cli import app
 from pwm.config.models import Settings
+from pwm.db import roles
 from pwm.game.global_game import GlobalGameServer, Scene
 
 
@@ -59,6 +60,69 @@ def snapshot(path):
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         return list(db.iterdump())
+
+
+@pytest.mark.parametrize("integrated", [False, True], ids=["http", "game"])
+def test_upgrade_rejects_restored_backup_with_broken_foreign_keys(legacy, integrated):
+    """Leave a migrated copy unchanged if saved references have no parent row."""
+    backup = legacy.with_name("restored.db")
+    with closing(sqlite3.connect(legacy)) as source, closing(sqlite3.connect(backup)) as target:
+        source.execute("PRAGMA foreign_keys=OFF")
+        with source:
+            source.execute("INSERT INTO met_guide VALUES (8)")
+        source.backup(target)
+        assert target.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert target.execute("PRAGMA foreign_key_check").fetchall()
+        before = sorted(target.iterdump())
+
+    start_game = bind_storage_game if integrated else None
+    with (
+        pytest.raises(sqlite3.DatabaseError, match="Foreign key"),
+        LocalWorldServer(backup, port=0, start_game=start_game) as world,
+    ):
+        if world.game is not None:
+            world.game.server_close()
+    with closing(sqlite3.connect(backup)) as target:
+        assert sorted(target.iterdump()) == before
+        assert target.execute("SELECT version_num FROM alembic_version").fetchone() == ("0001_accounts",)
+        with target:
+            target.execute("DELETE FROM met_guide WHERE character_id=8")
+
+    with ExitStack() as stack:
+        world = stack.enter_context(LocalWorldServer(backup, port=0, start_game=start_game))
+        if integrated:
+            stack.enter_context(world.game)
+        assert world.account_store.characters("explorer") == [{"id": 7, "name": "Old Owner"}]
+    assert any("0002_role_columns" in sql for sql in snapshot(backup))
+
+
+def test_foreign_key_scan_runs_only_when_revision_changes(legacy):
+    """Avoid a full validation scan when restarting the same migrated file."""
+    checks = []
+    connect = LocalWorldServer.connect
+
+    def traced_connect(world):
+        connection = connect(world)
+        connection.set_trace_callback(
+            lambda statement: checks.append(True) if statement.upper() == "PRAGMA FOREIGN_KEY_CHECK" else None
+        )
+        return connection
+
+    with patch.object(LocalWorldServer, "connect", traced_connect):
+        with LocalWorldServer(legacy, port=0):
+            assert checks == [True]
+        with LocalWorldServer(legacy, port=0):
+            assert checks == [True]
+
+
+def test_upgrade_with_empty_stats_restores_optional_parent(legacy):
+    """Allow a partial but consistent game schema to install its missing parent."""
+    with closing(sqlite3.connect(legacy)) as db:
+        db.execute(roles.STATS_SCHEMA)
+    with LocalWorldServer(legacy, port=0, start_game=bind_storage_game) as world, world.game:
+        with world.transaction() as db:
+            assert db.connection().exec_driver_sql("SELECT COUNT(*) FROM global_roles").scalar() == 0
+    assert any("0002_role_columns" in sql for sql in snapshot(legacy))
 
 
 def test_conflicting_account_rolls_back_world_upgrade(legacy):
@@ -247,8 +311,6 @@ def test_deferred_upgrade_error_closes_both_listeners(legacy):
     with closing(sqlite3.connect(legacy)) as db:
         db.executescript("""
             CREATE TABLE audit(role_id INTEGER REFERENCES characters(id) DEFERRABLE INITIALLY DEFERRED);
-            CREATE TRIGGER invalid_role AFTER UPDATE ON alembic_version
-            BEGIN INSERT INTO audit VALUES (-1); END;
         """)
     before = snapshot(legacy)
     opened = []
@@ -265,6 +327,7 @@ def test_deferred_upgrade_error_closes_both_listeners(legacy):
         """
         game = GlobalGameServer(world, 0, Scene(11, (1, 2, 3)), send_mask=b"x", startup_database=startup_database)
         opened.extend((world.socket, game.socket))
+        startup_database.connection().exec_driver_sql("INSERT INTO audit VALUES (-1)")
         return game
 
     with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):

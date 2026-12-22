@@ -18,3 +18,4 @@ with context.begin_transaction():
         current = migration.get_current_revision()
         if current != expected:
             raise CommandError(f"Migration revision mismatch: expected {expected}, found {current}")
+        context.config.attributes["revision_changed"] = True

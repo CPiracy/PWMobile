@@ -73,18 +73,20 @@ def test_cli_compiles_only_explicit_assignments(tmp_path, capsys, report, plan):
     assert result["assigned_mission_ids"] == [102, 101, 103]
     assert result["unassigned_count"] == 1
     assert result["rules"] == [
-        {"limit_id": 502, "logic_id": 702, "action": {"complete_on_accept": True}},
-        {"limit_id": 501, "logic_id": 701, "action": {"complete_on_accept": True}},
+        {"limit_id": 502, "logic_id": 702, "mission_id": 102, "bonus_id": 901, "action": {"complete_on_accept": True}},
+        {"limit_id": 501, "logic_id": 701, "mission_id": 101, "bonus_id": 901, "action": {"complete_on_accept": True}},
         {
             "limit_id": 503,
             "logic_id": 703,
+            "mission_id": 103,
+            "bonus_id": 902,
             "action": {"reach": {"point": "delivery", "radius": 0.5, "requires_interaction": False}},
         },
     ]
     assert result["fixed_rewards"] == {"901": {"experience": 7, "silver": 0}, "902": {"experience": 5, "silver": 3}}
     emitted = tmp_path / "rules.json"
     emitted.write_text(json.dumps(result["rules"]), encoding="utf-8")
-    assert list(read_mission_rules(emitted)) == [502, 501, 503]
+    assert list(read_mission_rules(emitted)) == [(502, 102), (501, 101), (503, 103)]
     assert fixed_reward(result["fixed_rewards"], {"BonusID": "901"}, 101) == {"experience": 7, "silver": 0}
 
 
@@ -102,7 +104,8 @@ def test_summary_selects_limit_with_matches_outside_selection(report, plan):
     assert result["rules"][0]["mission_id"] == 102
     assert result["rules"][0]["limit_id"] == 502
     assert result["rules"][0]["logic_id"] == 702
-    assert all("mission_id" not in rule for rule in result["rules"][1:])
+    assert [rule["mission_id"] for rule in result["rules"]] == [102, 101, 103]
+    assert [rule["bonus_id"] for rule in result["rules"]] == [901, 901, 902]
 
 
 @pytest.mark.parametrize(
@@ -274,13 +277,17 @@ def test_explicit_missing_bonus_uses_inline_authored_reward(tmp_path, report, pl
         "title_id": 19,
     }
     assert result["rules"][2]["fallback_reward"] == expected
+    assert result["rules"][2]["mission_id"] == 103
+    assert "bonus_id" not in result["rules"][2]
     assert all("fallback_reward" not in rule for rule in result["rules"][:2])
     assert result["fixed_rewards"] == {"901": {"experience": 7, "silver": 0}}
     emitted = tmp_path / "rules.json"
     emitted.write_text(json.dumps(result["rules"]), encoding="utf-8")
     validated = read_mission_rules(emitted)
-    assert validated[503].fallback_reward.model_dump(exclude_none=True) == expected
-    assert validated[501].fallback_reward is None
+    assert validated[(503, 103)].fallback_reward.model_dump(exclude_none=True) == expected
+    assert validated[(503, 103)].bonus_id is None
+    assert validated[(501, 101)].fallback_reward is None
+    assert validated[(501, 101)].bonus_id == 901
 
 
 @pytest.mark.parametrize("value", [0, -1, "902", True, 902.0])
@@ -393,6 +400,8 @@ def test_missing_bonus_only_plan_has_no_fixed_reward_key(report, plan):
     assert result["unassigned_count"] == 3
     assert result["fixed_rewards"] == {}
     assert result["rules"][0]["fallback_reward"] == {"experience": 5, "silver": 3}
+    assert result["rules"][0]["mission_id"] == 103
+    assert "bonus_id" not in result["rules"][0]
 
 
 @pytest.mark.parametrize("bonus_key", ["901", "0901"])
@@ -540,18 +549,18 @@ def test_explicit_assignments_select_shared_limit_rows(tmp_path, report, plan):
     result = tool.compile_plan(report, plan)
     assert [(rule["limit_id"], rule["logic_id"], rule.get("mission_id")) for rule in result["rules"]] == [
         (502, 702, 102),
-        (501, 701, None),
+        (501, 701, 101),
         (502, 703, 103),
     ]
     assert result["assigned_mission_ids"] == [102, 101, 103]
     emitted = tmp_path / "rules.json"
     emitted.write_text(json.dumps(result["rules"]), encoding="utf-8")
     validated = read_mission_rules(emitted)
-    assert list(validated) == [(502, 102), 501, (502, 103)]
+    assert list(validated) == [(502, 102), (501, 101), (502, 103)]
     rows = {
-        101: {"LimitID": "501", "LogicID0": "701"},
-        102: {"LimitID": "502", "LogicID0": "702"},
-        103: {"LimitID": "502", "LogicID0": "703"},
+        101: {"LimitID": "501", "LogicID0": "701", "BonusID": "901"},
+        102: {"LimitID": "502", "LogicID0": "702", "BonusID": "901"},
+        103: {"LimitID": "502", "LogicID0": "703", "BonusID": "902"},
     }
     assert list(select_mission_rules(rows, validated)) == [101, 102, 103]
 
@@ -566,17 +575,59 @@ def test_explicit_assignments_select_shared_limit_rows(tmp_path, report, plan):
 
 
 @pytest.mark.parametrize("in_template", [True, False])
-def test_mission_selector_is_reserved_for_compiler(report, plan, in_template):
+@pytest.mark.parametrize("field", ["mission_id", "bonus_id"])
+def test_reference_identity_is_reserved_for_compiler(report, plan, in_template, field):
     """Prevent a template or override from replacing the explicit assignment identity.
 
     Args:
         report: Synthetic mission reference report.
         plan: Explicit authoring plan.
         in_template: Whether the reserved field is specified in a template.
+        field: Compiler-controlled identity field.
     """
     if in_template:
-        plan["templates"]["welcome"]["rule"]["mission_id"] = 101
+        plan["templates"]["welcome"]["rule"][field] = 101
     else:
-        plan["assignments"][0]["rule_overrides"] = {"mission_id": 101}
-    with pytest.raises(ValueError, match="mission_id"):
+        plan["assignments"][0]["rule_overrides"] = {field: 101}
+    with pytest.raises(ValueError, match=field):
         tool.compile_plan(report, plan)
+
+
+@pytest.mark.parametrize(
+    ("stale_rows", "error"),
+    [
+        ({105: {"LimitID": "501", "LogicID0": "701", "BonusID": "901"}}, "Missing authored mission selector 101"),
+        (
+            {
+                101: {"LimitID": "509", "LogicID0": "709", "BonusID": "901"},
+                105: {"LimitID": "501", "LogicID0": "701", "BonusID": "901"},
+            },
+            "Incompatible limit or logic reference for authored mission selector 101",
+        ),
+        (
+            {101: {"LimitID": "501", "LogicID0": "701", "BonusID": "902"}},
+            "Incompatible bonus reference for authored mission 101: expected 901",
+        ),
+    ],
+)
+def test_compiled_identity_rejects_stale_report(tmp_path, report, plan, stale_rows, error):
+    """Reject a reassigned mission or bonus even when the previous rule and rewards still exist.
+
+    Args:
+        tmp_path: Disposable directory for validating emitted selectors.
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+        stale_rows: Synthetic references after a catalogue change.
+        error: Expected runtime selector diagnostic.
+    """
+    plan["assignments"] = [{"template": "welcome", "mission_ids": [101]}]
+    existing = {"901": {"experience": 7, "silver": 0}, "902": {"experience": 5, "silver": 3}}
+    compiled = tool.compile_plan(report, plan, existing_rewards=existing)
+    assert compiled["fixed_rewards"] == {}
+    emitted = tmp_path / "rules.json"
+    emitted.write_text(json.dumps(compiled["rules"]), encoding="utf-8")
+    rules = read_mission_rules(emitted)
+    original = {101: {"LimitID": "501", "LogicID0": "701", "BonusID": "901"}}
+    assert list(select_mission_rules(original, rules)) == [101]
+    with pytest.raises(ValueError, match=error):
+        select_mission_rules(stale_rows, rules)

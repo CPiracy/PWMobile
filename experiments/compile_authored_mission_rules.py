@@ -38,7 +38,7 @@ class AuthoringPlan(Model):
     assignments: Annotated[list[Assignment], Field(min_length=1)]
 
 
-def bind_rule(fields, limit_id, logic_id, fallback_reward=None, mission_id=None):
+def bind_rule(fields, limit_id, logic_id, fallback_reward=None, mission_id=None, bonus_id=None):
     """Bind explicit references to authored rule fields and validate the resulting rule.
 
     Args:
@@ -46,7 +46,8 @@ def bind_rule(fields, limit_id, logic_id, fallback_reward=None, mission_id=None)
         limit_id: Positive limit reference.
         logic_id: Positive logic reference.
         fallback_reward: Compiler-provided authored reward for an explicitly null bonus reference.
-        mission_id: Explicit selector when the limit is shared by multiple catalog rows.
+        mission_id: Explicit assigned mission identity.
+        bonus_id: Positive expected bonus reference, if present.
 
     Returns:
         Structurally validated rule document.
@@ -54,11 +55,13 @@ def bind_rule(fields, limit_id, logic_id, fallback_reward=None, mission_id=None)
     Raises:
         ValueError: The authored fields override references or violate the rule schema.
     """
-    if {"limit_id", "logic_id", "mission_id", "fallback_reward"}.intersection(fields):
-        raise ValueError("Rule fields cannot supply limit_id, logic_id, mission_id or fallback_reward")
+    if {"limit_id", "logic_id", "mission_id", "bonus_id", "fallback_reward"}.intersection(fields):
+        raise ValueError("Rule fields cannot supply limit_id, logic_id, mission_id, bonus_id or fallback_reward")
     values = {"limit_id": limit_id, "logic_id": logic_id, **fields}
     if mission_id is not None:
         values["mission_id"] = mission_id
+    if bonus_id is not None:
+        values["bonus_id"] = bonus_id
     if fallback_reward is not None:
         values["fallback_reward"] = fallback_reward
     rule = Rule.model_validate(values)
@@ -168,7 +171,6 @@ def compile_plan(report, document, existing_rewards=None):
             limit_id, logic_id, bonus_id = (values[name] for name in ("limit_id", "logic_id", "bonus_id"))
             if limit_id is None or logic_id is None:
                 raise ValueError(f"Missing positive references for mission {mission_id}")
-            selector = mission_id if values["limit_catalog_matches"] > 1 else None
             try:
                 reward = validate_reward(template.reward | assignment.reward_overrides, bonus_id, mission_id)
                 rule = bind_rule(
@@ -176,7 +178,8 @@ def compile_plan(report, document, existing_rewards=None):
                     limit_id,
                     logic_id,
                     fallback_reward=reward if bonus_id is None else None,
-                    mission_id=selector,
+                    mission_id=mission_id,
+                    bonus_id=bonus_id,
                 )
             except ValueError as error:
                 raise ValueError(f"Mission {mission_id}: {error}") from error

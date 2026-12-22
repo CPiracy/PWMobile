@@ -358,7 +358,11 @@ database path and game port as a regular launch. The command checks
 profile inputs without opening the database or starting listeners.
 A missing catalogue or missing profession coverage produces exit code 2.
 The check covers initial attributes, starting quests, inventory, costumes,
-mount colours and market configuration. Keep the recharge catalogue hidden
+mount colours and market configuration. The full profile also requires
+the [five virtual exchanges](scenario.md#configure-virtual-currency-exchanges).
+Check `acceptance_currency_exchange.missing_pairs` for missing source and
+target ID pairs. All three destination buttons can remain available while
+one source is missing. Keep the recharge catalogue hidden
 by default. Set `recharge_catalog = true` in `[scenario]` only for an isolated
 visibility check. This setting does not enable checkout. Full acceptance
 rejects both a visible recharge catalogue and a configured `test_recharges`

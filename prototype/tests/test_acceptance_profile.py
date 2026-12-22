@@ -8,6 +8,48 @@ from typer.testing import CliRunner
 
 from pwm import cli
 
+FULL_EXCHANGE = {
+    "rate": 10,
+    "fee": 0,
+    "allow_silver_ingots": True,
+    "allow_gold_ingots": True,
+    "gold_coins_per_gold_ingot": 600,
+    "silver_ingots_per_gold_ingot": 10,
+}
+
+
+@pytest.mark.parametrize(
+    ("terms", "missing"),
+    [
+        (None, 5),
+        ({"rate": 10, "fee": 0}, 4),
+        (FULL_EXCHANGE | {"allow_silver_ingots": False}, 1),
+        (FULL_EXCHANGE, 0),
+    ],
+)
+def test_full_profile_checks_exchange_sources_even_with_all_targets_open(terms, missing, capsys):
+    """Report each unavailable virtual exchange independently of real-money checkout.
+
+    Args:
+        terms: Optional exchange rules for the test world.
+        missing: Number of expected missing exchange directions.
+        capsys: Capture the structured preflight summary.
+    """
+    import json
+
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+
+    gaps = acceptance_gaps(Scene(11, (0, 0, 0)), {"currency_exchange": terms})
+    assert sum("--game-currency-exchange" in gap for gap in gaps) == missing
+    (report,) = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if '"acceptance_currency_exchange"' in line
+    ]
+    assert report["pair_count"] == 5 - missing
+    assert len(report["missing_pairs"]) == missing
+    if missing == 1:
+        assert report["target_count"] == 3
+
 
 def test_reports_missing_profile_data():
     """List independent blockers and missing role keys in one report."""
@@ -142,6 +184,7 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
             "step_percent": 5,
             "presentation_seconds": 240,
         },
+        "currency_exchange": FULL_EXCHANGE,
         "system_market": {"page_size": 2, "categories": {"supply": [24535]}},
         "market": {
             "scene_class": 1,

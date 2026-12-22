@@ -34,7 +34,7 @@ from pwm.game.global_missions import (
     register_copy_route,
     validate_mission_rewards,
 )
-from pwm.game.global_shop import parse_shop, store_balances
+from pwm.game.global_shop import GOLD_COIN, SILVER_COIN, SILVER_INGOTS, YUANBAO, parse_shop, store_balances
 from pwm.game.global_token_shop import parse_token_shop
 from pwm.game.system_market import parse_system_market
 
@@ -326,9 +326,26 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                     f"Level gate: mission {gate.required_mission} has no route at or below level "
                     f"{level} for profession {profession}"
                 )
-    global_currency_exchange.parse_profile(
+    conversions = global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
     )
+    expected_pairs = {
+        (GOLD_COIN, SILVER_COIN),
+        (SILVER_INGOTS, SILVER_COIN),
+        (YUANBAO, SILVER_COIN),
+        (YUANBAO, GOLD_COIN),
+        (YUANBAO, SILVER_INGOTS),
+    }
+    rates = conversions.rates if conversions else {}
+    missing_pairs = sorted(expected_pairs - rates.keys())
+    record(
+        "acceptance_currency_exchange",
+        pair_count=len(rates),
+        target_count=len(conversions.targets) if conversions else 0,
+        missing_pairs=missing_pairs,
+    )
+    for source, target in missing_pairs:
+        gaps.append(f"--game-currency-exchange: missing virtual exchange {source} -> {target}")
     shop = parse_shop(options.get("shop"), bag, offers=economy.shop if economy else None)
     if shop is not None:
         shop.validate_vendor(registered)

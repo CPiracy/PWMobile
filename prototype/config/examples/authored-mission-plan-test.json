@@ -11,6 +11,19 @@
     "reach": {
       "rule": {"action": {"reach": {"point": "target", "radius": 0.25, "requires_interaction": false}}},
       "reward": {"experience": 8, "silver": 10}
+    },
+    "loot": {
+      "rule": {"action": {"loot": {
+        "count": 1, "per_defeat": 1, "spawn": [{"server_id": 970301, "offset": [0, 0]}]
+      }}},
+      "reward": {"experience": 12, "silver": 15, "items": [{"item_id": 980101, "quantity": 1}]}
+    },
+    "copy": {
+      "rule": {"return_point": "giver", "action": {"copy_scene": {
+        "scene_class": 970101, "min_level": 1, "professions": [0, 1], "excluded_missions": [],
+        "defeat_targets": [970201]
+      }}},
+      "reward": {"experience": 16, "silver": 23}
     }
   },
   "assignments": [
@@ -18,6 +31,8 @@
     {"template": "countdown", "mission_ids": [7202], "reward_overrides": {"silver": 11}},
     {"template": "reach", "mission_ids": [7203], "rule_overrides": {
       "action": {"reach": {"point": "target", "radius": 0.375, "requires_interaction": false}}
-    }}
+    }},
+    {"template": "loot", "mission_ids": [7204]},
+    {"template": "copy", "mission_ids": [7205]}
   ]
 }

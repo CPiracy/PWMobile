@@ -1332,7 +1332,18 @@ def test_story_entry_requires_an_explicit_checked_scene_route(world, tmp_path, s
 
 
 def add_synthetic_continuation(
-    tmp_path, parent_id, mission_id, limit_id, logic_id, logic_type, target_height, *, bonus_id=None, delivery=True
+    tmp_path,
+    parent_id,
+    mission_id,
+    limit_id,
+    logic_id,
+    logic_type,
+    target_height,
+    *,
+    bonus_id=None,
+    delivery=True,
+    target_npc_id=0,
+    target_scene_id=None,
 ):
     """Add one authored continuation to the synthetic mounted tables.
 
@@ -1346,6 +1357,8 @@ def add_synthetic_continuation(
         target_height: Mounted objective coordinate before ground correction.
         bonus_id: Optional independent fixed reward reference.
         delivery: Whether the child has a delivery actor.
+        target_npc_id: Optional synthetic objective actor.
+        target_scene_id: Optional synthetic destination instead of the current scene.
     """
     for path in tmp_path.rglob("MisBase_JD.txt"):
         header, *data = [line.split("\t") for line in path.read_text().splitlines()]
@@ -1367,7 +1380,9 @@ def add_synthetic_continuation(
         header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
         child = next(row.copy() for row in data if int(row[0]) == parent_id)
         child[0] = str(mission_id)
-        child[header.index("TarNpcDataID0")] = "0"
+        child[header.index("TarNpcDataID0")] = str(target_npc_id)
+        if target_scene_id is not None:
+            child[header.index("TarNpcSceneID0")] = str(target_scene_id)
         child[header.index("TarPosX0")] = "0.75"
         child[header.index("TarPosY0")] = str(target_height)
         if not delivery:
@@ -1422,7 +1437,9 @@ def test_authored_mission_plan_compiles_to_complete_synthetic_chain(world, tmp_p
     from inspect_missing_missions import main as inspect_missing
 
     from pwm.config.acceptance import mission_chain_gaps
-    from pwm.game.global_missions import parse_missions
+    from pwm.game.global_combat import copy_victory_gaps, mission_loot_gaps, parse_combat
+    from pwm.game.global_inventory import parse_bag
+    from pwm.game.global_missions import parse_missions, register_copy_route, validate_mission_rewards
 
     setup_guide_deliveries(world, tmp_path)
     for parent, mission, limit, logic, kind, bonus in (
@@ -1431,39 +1448,84 @@ def test_authored_mission_plan_compiles_to_complete_synthetic_chain(world, tmp_p
         (7202, 7203, 940103, 950103, 3, 960103),
     ):
         add_synthetic_continuation(tmp_path, parent, mission, limit, logic, kind, 2.5, bonus_id=bonus)
+    add_synthetic_continuation(tmp_path, 7203, 7204, 940104, 950104, 6, 2.5, bonus_id=960104, target_npc_id=970302)
+    add_synthetic_continuation(tmp_path, 7204, 7205, 940105, 950105, 7, 2.5, bonus_id=960105, target_scene_id=970101)
+    for path in tmp_path.rglob("NpcAttr_JD.txt"):
+        path.write_text(path.read_text() + "970302\t1\t2\t1\n")
+        path.with_name("SceneClass_JD.txt").write_text(
+            "Id\tType\tSourceSceneClass\tCopySceneID\tEntry_x\tEntry_y\tEntry_z\n"
+            "970101\t2\t17\t970102\t0.25\t2.5\t0.25\n"
+        )
+    base = tmp_path / "world.toml"
+    base.write_text(
+        base.read_text()
+        + """
+[[scenario.profiles.extra_scene]]
+class_id = 970101
+spawn = [0.25, 2.5, 0.25]
+ground_poles = "map.poles"
+require_ground_contact = true
+exit_to = 17
+npcs = [{server_id=970201,data_id=970202,position=[0.75,2.5,0.25],level=1,force=2}]
+"""
+    )
+    maps = tmp_path / "maps.toml"
+    maps.write_text("""
+[scenario.profiles.scene]
+require_ground_contact = true
+
+[scenario.profiles.bag]
+slots = 2
+items.980101 = {max_stack=5,bound=true}
+
+[scenario.profiles.combat]
+attacks = [
+    {profession=0,skill_id=980301,min_level=1,damage=1,radius=1,cooldown_ms=1},
+    {profession=1,skill_id=980302,min_level=1,damage=1,radius=1,cooldown_ms=1}
+]
+targets = [
+    {scene_class=17,server_id=970301,hp=1,requires_mission=7204},
+    {scene_class=970101,server_id=970201,hp=1,requires_mission=7205}
+]
+""")
     existing = tmp_path / "existing.toml"
     existing.write_text(
         '[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\nstarter_rewards="rewards.json"\n'
     )
-    base = tmp_path / "world.toml"
-    inspect_missing(["--profile", str(base), "--profile", str(existing), "--references"])
+    inspect_missing(["--profile", str(base), "--profile", str(maps), "--profile", str(existing), "--references"])
     report = json.loads(capsys.readouterr().out)
-    assert report["selected"] == report["server_missing"] == 3
+    assert report["selected"] == report["server_missing"] == 5
     assert report["admission"] == "unverified"
-    assert [row["mission_id"] for row in report["missions"]] == [7201, 7202, 7203]
+    assert [row["mission_id"] for row in report["missions"]] == [7201, 7202, 7203, 7204, 7205]
     assert not report["reference_summary"]["ambiguous_limit_ids"]
     worklist = draft_worklist(report)
     assert [(entry["mission_id"], entry["template"], entry["parameters"]) for entry in worklist["entries"]] == [
         (7201, None, None),
         (7202, None, None),
         (7203, None, None),
+        (7204, None, None),
+        (7205, None, None),
     ]
     report_path = tmp_path / "missing.json"
     report_path.write_text(json.dumps(report))
     plan_path = Path(__file__).parents[2] / "config/examples/authored-mission-plan-test.json"
     compile_rules(["--report", str(report_path), "--plan", str(plan_path)])
     compiled = json.loads(capsys.readouterr().out)
-    assert compiled["assigned_mission_ids"] == [7201, 7202, 7203]
+    assert compiled["assigned_mission_ids"] == [7201, 7202, 7203, 7204, 7205]
     assert compiled["unassigned_count"] == 0
     assert [(row["limit_id"], row["logic_id"]) for row in compiled["rules"]] == [
         (940101, 950101),
         (940102, 950102),
         (940103, 950103),
+        (940104, 950104),
+        (940105, 950105),
     ]
     assert compiled["fixed_rewards"] == {
         "960101": {"experience": 2, "silver": 3},
         "960102": {"experience": 4, "silver": 11},
         "960103": {"experience": 8, "silver": 10},
+        "960104": {"experience": 12, "silver": 15, "items": [{"item_id": 980101, "quantity": 1}]},
+        "960105": {"experience": 16, "silver": 23},
     }
     (tmp_path / "compiled-rules.json").write_text(json.dumps(compiled["rules"]))
     (tmp_path / "compiled-rewards.json").write_text(json.dumps(compiled["fixed_rewards"]))
@@ -1479,16 +1541,35 @@ def test_authored_mission_plan_compiles_to_complete_synthetic_chain(world, tmp_p
         game_port=0,
         allow_registration=False,
         require_game=True,
-        scenario=resolve_scenario(ConfigFiles.load([base, resolved])),
+        scenario=resolve_scenario(ConfigFiles.load([base, maps, resolved])),
     )
-    _, options = game_options(args)
+    scene, options = game_options(args)
     missions = parse_missions(options["quest"])
-    first, second, third = (missions[key] for key in (7201, 7202, 7203))
+    first, second, third, loot, copy = (missions[key] for key in (7201, 7202, 7203, 7204, 7205))
     assert first.prerequisites == (831,) and first.complete_on_accept
     assert second.prerequisites == (7201,) and second.countdown_seconds == 7
     assert third.prerequisites == (7202,) and third.action.position == (0.75, 2.5, 0.25)
     assert third.action.radius == 0.375 and not third.requires_interaction
-    assert [(mission.experience, mission.silver) for mission in (first, second, third)] == [(2, 3), (4, 11), (8, 10)]
+    assert loot.prerequisites == (7203,)
+    assert (loot.loot.npc_data_id, loot.loot.count, loot.loot.per_defeat) == (970302, 1, 1)
+    assert loot.items == ((980101, 1),)
+    assert any(actor.server_id == 970301 and actor.data_id == 970302 for actor in scene.npcs)
+    assert copy.prerequisites == (7204,)
+    assert copy.copy_scene.scene_class == 970101 and copy.copy_scene.defeat_targets == (970201,)
+    assert copy.copy_scene.return_position == (0.25, 2.5, 0.25)
+    assert [(mission.experience, mission.silver) for mission in (first, second, third, loot, copy)] == [
+        (2, 3),
+        (4, 11),
+        (8, 10),
+        (12, 15),
+        (16, 23),
+    ]
+    registered = {profile.class_id: profile for profile in (scene, *options["extra_scenes"])}
+    _, targets, _ = parse_combat(options["combat"], registered, missions)
+    validate_mission_rewards(missions, parse_bag(options["bag"]))
+    register_copy_route(copy, registered, {}, {})
+    assert copy_victory_gaps(copy, registered[970101], targets) == []
+    assert mission_loot_gaps(missions, registered, targets) == []
     assert mission_chain_gaps(tmp_path, missions) == []
 
 

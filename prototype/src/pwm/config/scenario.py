@@ -325,20 +325,41 @@ def decode_nulls(value):
     return value
 
 
-def _resolve_terrain_paths(value, base):
+def _resolve_path(owner, source, value):
+    """Resolve a local path with the defining document in any diagnostic.
+
+    Args:
+        owner: Configuration document supplying the value.
+        source: Full field path within that document.
+        value: Authored filename or relative path.
+
+    Returns:
+        Resolved local path.
+
+    Raises:
+        ValueError: The path cannot be resolved.
+    """
+    try:
+        return (owner.parent / value).resolve()
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{owner}: {'.'.join(source)}: invalid path {value!r}: {error}") from error
+
+
+def _resolve_terrain_paths(value, owner, source):
     """Resolve one or more local terrain paths relative to their owning document.
 
     Args:
         value: Terrain path, path list or explicit null marker.
-        base: Parent directory of the defining file.
+        owner: Configuration document supplying the terrain path.
+        source: Full field path within that document.
 
     Returns:
         Absolute paths in the original shape, or the unchanged null marker.
     """
     if isinstance(value, str):
-        return str((base / value).resolve())
+        return str(_resolve_path(owner, source, value))
     if isinstance(value, list):
-        return [str((base / path).resolve()) for path in value]
+        return [str(_resolve_path(owner, (*source, str(index)), path)) for index, path in enumerate(value)]
     return value
 
 
@@ -350,41 +371,50 @@ def resolve_scenario(files):
 
     Returns:
         Scenario values grouped by their legacy argument names.
+
+    Raises:
+        ValueError: An authored path cannot be resolved.
     """
     values = files.model.scenario.model_dump(exclude_none=True)
     inputs = values.pop("inputs")
     profiles = values.pop("profiles")
     arguments = {argument_name(key): value for key, value in values.items()}
     for key, name in inputs.items():
-        owner = files.owners["scenario", "inputs", key]
+        source = ("scenario", "inputs", key)
+        owner = files.owners[source]
         arguments[argument_name(key)] = (
-            [(owner.parent / item).resolve() for item in name]
+            [_resolve_path(owner, (*source, str(index)), item) for index, item in enumerate(name)]
             if isinstance(name, list)
-            else (owner.parent / name).resolve()
+            else _resolve_path(owner, source, name)
         )
     for key, profile in profiles.items():
         source = ("scenario", "profiles", key)
         if key == "extra_scene":
-            base = files.owners[source].parent
+            owner = files.owners[source]
             for index, scene in enumerate(profile):
+                item_source = (*source, str(index))
                 if isinstance(scene, str):
-                    profile[index] = (base / scene).resolve()
+                    profile[index] = _resolve_path(owner, item_source, scene)
                 else:
                     for field in ("ground_poles", "ground_mesh"):
                         if field in scene:
-                            scene[field] = _resolve_terrain_paths(scene[field], base)
+                            scene[field] = _resolve_terrain_paths(scene[field], owner, (*item_source, field))
         elif key == "quest" and isinstance(profile, list) and all(isinstance(item, str) for item in profile):
-            base = files.owners[source].parent
-            profile = [(base / item).resolve() for item in profile]
+            owner = files.owners[source]
+            profile = [_resolve_path(owner, (*source, str(index)), item) for index, item in enumerate(profile)]
         elif isinstance(profile, str):
-            profile = (files.owners[source].parent / profile).resolve()
+            profile = _resolve_path(files.owners[source], source, profile)
         elif key in ("scene", "home_scene"):
             for field in ("ground_poles", "ground_mesh"):
                 if field in profile:
-                    owner = files.owners[(*source, field)]
-                    profile[field] = _resolve_terrain_paths(profile[field], owner.parent)
+                    terrain_source = (*source, field)
+                    profile[field] = _resolve_terrain_paths(
+                        profile[field], files.owners[terrain_source], terrain_source
+                    )
         elif key == "bigworld_chat" and isinstance(profile.get("relay_directory"), str):
-            owner = files.owners[(*source, "relay_directory")]
-            profile["relay_directory"] = str((owner.parent / profile["relay_directory"]).resolve())
+            relay_source = (*source, "relay_directory")
+            profile["relay_directory"] = str(
+                _resolve_path(files.owners[relay_source], relay_source, profile["relay_directory"])
+            )
         arguments[argument_name(key)] = profile if key == "vouchers" else decode_nulls(profile)
     return arguments

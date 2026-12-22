@@ -47,6 +47,7 @@ def serve(
     """Start the local world. Use port 0 for automatic allocation. Pass extra world options after --."""
     try:
         files = ConfigFiles.load(config or [])
+        scenario = resolve_scenario(files) if config else None
     except (OSError, ValueError) as error:
         raise typer.BadParameter(str(error), param_hint="--config") from error
     for path, source in files.owners.items():
@@ -97,5 +98,5 @@ def serve(
         cdn_port=cdn_port,
         **({"check_acceptance_profile": True} if check_acceptance_profile else {}),
         **({"check_trade_catalogs": True} if check_trade_catalogs else {}),
-        **({"settings": files.model, "scenario": resolve_scenario(files)} if config else {}),
+        **({"settings": files.model, "scenario": scenario} if config else {}),
     )

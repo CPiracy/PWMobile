@@ -73,6 +73,57 @@ def test_reports_missing_profile_data():
     assert "test-recharges" not in report
 
 
+@pytest.mark.parametrize(
+    ("case", "field"),
+    [
+        ("input", "scenario.inputs.send_mask_file"),
+        ("profile", "scenario.profiles.scene"),
+        ("quest_list", "scenario.profiles.quest.1"),
+        ("terrain", "scenario.profiles.scene.ground_poles"),
+        ("extra_terrain", "scenario.profiles.extra_scene.0.ground_poles"),
+    ],
+)
+def test_acceptance_check_reports_invalid_path_from_owning_document(tmp_path, monkeypatch, case, field):
+    """Reject an invalid filename in the correct document before launch.
+
+    Args:
+        tmp_path: Isolated directory containing separate TOML sources.
+        monkeypatch: Capture any unexpected runtime launch.
+        case: Kind of path supplied in the profile.
+        field: Full field path expected in the diagnostic.
+    """
+    server = tmp_path / "server.toml"
+    server.write_text("[server]\ndatabase='state.db'\ngame_port=0\n", encoding="utf-8")
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    profile = folder / "scenario.toml"
+    invalid = r'"bad\u0000file"'
+    inputs = "[scenario.inputs]\nsend_mask_file=" + (invalid if case == "input" else '"mask.bin"') + "\n"
+    scene = "{class_id=11,spawn=[0,0,0]}"
+    if case == "profile":
+        scene = invalid
+    elif case == "terrain":
+        scene = "{class_id=11,spawn=[0,0,0],ground_poles=" + invalid + "}"
+    definitions = "[scenario.profiles]\nscene=" + scene + "\n"
+    if case == "quest_list":
+        definitions += 'quest=["first.json",' + invalid + "]\n"
+    elif case == "extra_terrain":
+        definitions += "extra_scene=[{class_id=12,spawn=[0,0,0],ground_poles=" + invalid + "}]\n"
+    profile.write_text(inputs + definitions, encoding="utf-8")
+    start = Mock(side_effect=AssertionError("runtime launched"))
+    monkeypatch.setattr(cli, "start_world", start)
+    result = CliRunner().invoke(
+        cli.app,
+        ["--config", str(server), "--config", str(profile), "--check-acceptance-profile"],
+    )
+    assert result.exit_code == 2, result.output
+    message = "".join(result.output.replace("│", "").split())
+    assert "scenario.toml" in message and field in message, result.output
+    assert "bad" in message and "file" in message
+    assert not (tmp_path / "state.db").exists()
+    start.assert_not_called()
+
+
 @pytest.mark.parametrize("mounted", [False, True])
 def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted):
     """Report gaps before launching, even without a starter reward file.

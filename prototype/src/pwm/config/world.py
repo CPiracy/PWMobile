@@ -60,6 +60,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     )
     parser.add_argument("--game-random-names", type=Path, help="localized RandomNames_JD table for role creation")
     parser.add_argument("--game-profession-cdn-root", type=Path, help="mounted resource root for profession starts")
+    parser.add_argument("--game-local-derivatives", type=int, nargs="+", help="reviewed local derived scene IDs")
     parser.add_argument(
         "--game-authored-scenes-only", action="store_true", help="skip mounted map discovery for isolated tests"
     )
@@ -576,10 +577,14 @@ def game_options(args, *, report_recovery=False):
     if args.game_home_scene is not None:
         profiles = [*profiles, args.game_home_scene]
     scenes = [scenario_scene(profile, grids=grids) for profile in profiles]
+    if args.game_local_derivatives and (args.game_profession_cdn_root is None or args.game_authored_scenes_only):
+        raise ValueError("Local derivatives require mounted scene discovery")
     if args.game_profession_cdn_root is not None and not args.game_authored_scenes_only:
         from pwm.config.scene_sources import discover_scenes
 
-        scenes.extend(discover_scenes(args.game_profession_cdn_root, scenes, grids))
+        scenes.extend(
+            discover_scenes(args.game_profession_cdn_root, scenes, grids, derivatives=args.game_local_derivatives or ())
+        )
     scenes = resolve_recovery_points(args.game_profession_cdn_root, scenes, report_recovery=report_recovery)
     recovery_cast_ms = recovery_cast_time(
         args.game_profession_cdn_root, scenes, fallback=args.game_recovery_cast_fallback_ms

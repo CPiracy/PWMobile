@@ -67,16 +67,17 @@ def terrain_file_index(directory):
     return files
 
 
-def discover_scenes(root, configured, grids):
+def discover_scenes(root, configured, grids, *, derivatives=()):
     """Load unconfigured local scenes using shared terrain in deterministic order.
 
     Args:
         root: Mounted directory containing scene tables and navigation grids.
         configured: Scene profiles already loaded, including any home template.
         grids: Shared terrain cache for this world.
+        derivatives: Explicitly selected local variants of primary scenes.
 
     Returns:
-        Additional scenes, excluding instances, derivatives and external blocks.
+        Additional scenes, excluding instances, unselected derivatives and external blocks.
 
     Raises:
         ValueError: A required entry or terrain file cannot be resolved.
@@ -85,9 +86,23 @@ def discover_scenes(root, configured, grids):
 
     directory = root / "SubResPackage/Map"
     if not directory.is_dir() or not any((root / "UpdateResPackage/ResData").glob("*/Table/SceneClass_JD.txt")):
+        if derivatives:
+            raise ValueError("Local derivatives require mounted scene tables and terrain")
         return []
-    _, sources = local_scene_sources(root)
-    missing = sources - {scene.class_id for scene in configured}
+    rows, sources = local_scene_sources(root)
+    existing = {scene.class_id for scene in configured}
+    if len(set(derivatives)) != len(derivatives) or existing.intersection(derivatives):
+        raise ValueError("Duplicate local derivative")
+    for key in derivatives:
+        row = rows.get(key)
+        if (
+            row is None
+            or scene_route(key, row) != "derived"
+            or int(row["BlockID"]) != 0
+            or int(row["SourceSceneClass"]) not in sources
+        ):
+            raise ValueError(f"Invalid local derivative {key}")
+    missing = (sources | set(derivatives)) - existing
     if not missing:
         return []
     columns = ("Entry_x", "Entry_y", "Entry_z")

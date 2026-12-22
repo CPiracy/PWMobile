@@ -59,7 +59,7 @@ def test_all_legacy_flags_have_one_mapping():
     launch = {"state", "port", "allow_registration", "game_port"}
     assert len(mapped) == len(set(mapped))
     expected = {action.dest for action in parser._actions} - {"help"}
-    assert len(expected) == 97
+    assert len(expected) == 98
     assert argument_name("mission_rules") == "game_mission_rules"
     assert set(mapped) | launch == expected
     scene_fields = {field.name for field in fields(Scene) if field.init} - {"ground", "recovery_point"}

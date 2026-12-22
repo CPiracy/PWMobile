@@ -334,6 +334,89 @@ def test_discover_local_scenes(world, tmp_path, case):
         assert extra[-1].start_professions == ()
 
 
+@pytest.mark.parametrize(
+    ("selection", "error"),
+    [
+        ([21], None),
+        ([20], "local derivative"),
+        ([22], "local derivative"),
+        ([23], "local derivative"),
+        ([24], "local derivative"),
+        ([25], "local derivative"),
+        ([26], "local derivative"),
+        ([27], "local derivative"),
+        ([21, 21], "Duplicate"),
+        ([19], "local derivative"),
+    ],
+)
+def test_selected_derivatives_use_independent_entries_and_share_the_grid(world, tmp_path, selection, error):
+    """Only opt in to an unblocked local derivative with a primary source.
+
+    Args:
+        world: Configured starting scenes and a synthetic terrain file.
+        tmp_path: Mounted resource root.
+        selection: Reviewed IDs from the operator profile.
+        error: Expected validation error or None.
+    """
+    maps = tmp_path / "SubResPackage/Map"
+    maps.mkdir(parents=True)
+    (maps / "shared.poles").write_bytes((tmp_path / "map.poles").read_bytes())
+    table = (
+        "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\tScenePolesInfo"
+        "\tEntry_x\tEntry_y\tEntry_z\tSafe_x\tSafe_y\tSafe_z\n"
+    )
+    for scene, kind, load, copy, source, block in (
+        (19, 1, 1, 0, 19, 0),
+        (20, 1, 1, 3, 19, 0),
+        (21, 1, 1, 0, 19, 0),
+        (22, 1, 1, 0, 19, 1),
+        (23, 1, 0, 0, 19, 0),
+        (24, 2, 1, 0, 19, 0),
+        (25, 1, 1, 0, 21, 0),
+        (26, 1, 1, 0, -1, 0),
+    ):
+        x = 0.25 if scene == 19 else 0.75
+        table += f"{scene}\t{kind}\t{load}\t{copy}\t{source}\t{block}\tshared.poles\t{x}\t2.4\t0.25\t{x}\t2.5\t0.25\n"
+    for path in tmp_path.rglob("ProfessionConfig_Com_JD.txt"):
+        path.with_name("SceneClass_JD.txt").write_text(table)
+    config = tmp_path / "maps.toml"
+    config.write_text(f"[scenario]\nlocal_derivatives = {selection}\n")
+    _, arguments = parse_options(
+        [],
+        database=":memory:",
+        api_port=0,
+        game_port=0,
+        allow_registration=False,
+        require_game=True,
+        scenario=resolve_scenario(ConfigFiles.load([tmp_path / "world.toml", config])),
+    )
+    if error:
+        with pytest.raises(ValueError, match=error):
+            game_options(arguments)
+        return
+    _, options = game_options(arguments)
+    _, primary, variant = options["extra_scenes"]
+    assert (primary.class_id, variant.class_id) == (19, 21)
+    assert primary.ground is variant.ground
+    assert primary.spawn == primary.recovery_point == (0.25, 2.5, 0.25)
+    assert variant.spawn == variant.recovery_point == (0.75, 2.5, 0.25)
+    assert not variant.start_professions
+
+
+@pytest.mark.parametrize("authored_only", [True, False])
+def test_local_derivatives_require_discovery_and_terrain(world, authored_only):
+    """Reject explicit map selections if discovery cannot honor them.
+
+    Args:
+        world: Starting scenes without mounted scene tables or a map directory.
+        authored_only: Whether discovery was explicitly disabled.
+    """
+    world.game_authored_scenes_only = authored_only
+    world.game_local_derivatives = [21]
+    with pytest.raises(ValueError, match="Local derivatives require mounted"):
+        game_options(world)
+
+
 def setup_starter_tables(world, tmp_path):
     """Start independent missions and share one guide per city without copying text."""
     import json

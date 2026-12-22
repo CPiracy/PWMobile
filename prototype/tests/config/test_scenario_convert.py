@@ -25,6 +25,7 @@ def test_all_references_without_opening_resources(tmp_path):
         if key not in {"inputs", "profiles", "daily_sign_in"}
     }
     switches["guide_delivery_limits"] = [5, 23]
+    switches["local_derivatives"] = [21, 42]
     for key, value in switches.items():
         flags.append("--" + argument_name(key).replace("_", "-"))
         if isinstance(value, list):

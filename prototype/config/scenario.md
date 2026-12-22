@@ -87,6 +87,14 @@ case-insensitive basename. A missing file, ambiguous match or invalid entry
 requires an explicit scene profile. The server reuses grids by resolved path.
 A private home template is never a substitute for a public source.
 
+To load a reviewed local variant, set `local_derivatives = [21]` in
+`[scenario]` or pass `--game-local-derivatives 21`. Replace the example ID
+with a variant whose SourceSceneClass points directly to a local primary
+source. The same type, load, copy and block requirements apply. The variant
+reads its own Entry and Safe coordinates and can reuse the primary grid.
+Each ID must be unique and separate from authored scenes. This selection
+requires mounted discovery and does not create portals or grant access.
+
 To run a focused test, set `authored_scenes_only = true` in `[scenario]` or
 pass `--game-authored-scenes-only`. This also supports partial mounts with
 only profession and recovery data. Full acceptance still checks the source

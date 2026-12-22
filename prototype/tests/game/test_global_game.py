@@ -5609,6 +5609,7 @@ class GlobalGameTest(LoopbackCase):
                 {"action": "create", "expires_at": now + 90, "item_guid": stack_guid},
             )
             self.assertEqual(status, 200, created)
+            self.assertEqual(dict(scalar_fields(self.take(clients[0], 10408)[3]))[4], 0)
             lot_id = created["lot_id"]
             lot_guid = 2**52 + lot_id
             extra_lot_ids = []
@@ -6076,9 +6077,12 @@ class GlobalGameTest(LoopbackCase):
             delivered = self.take(clients[0], 10408)
             item_guid = dict(scalar_fields(delivered[3]))[2]
             lot_id = bid_action(0, "create", expires_at=now + 150, item_guid=item_guid, guild_only=True)["lot_id"]
+            self.assertEqual(dict(scalar_fields(self.take(clients[0], 10408)[3]))[4], 2)
             world_lot = bid_action(0, "create", expires_at=now + 90, item_guid=item_guid)["lot_id"]
+            self.assertEqual(dict(scalar_fields(self.take(clients[0], 10408)[3]))[4], 1)
             bid_action(0, "create", expires_at=now + 90, guild_only=True)
             unsold_lot = bid_action(0, "create", expires_at=now + 67, item_guid=item_guid, guild_only=True)["lot_id"]
+            self.assertEqual(dict(scalar_fields(self.take(clients[0], 10408)[3]))[4], 0)
             now += 60
             bid_action(1, "bid", lot_id=lot_id, amount=37)
             now += 7

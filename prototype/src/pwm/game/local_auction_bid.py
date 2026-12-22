@@ -48,7 +48,16 @@ def initialize(database):
 
 
 def create_bid_lot(
-    database, owner_id, expires_at, clock, *, bag=None, item_guid=None, guild_only=False, event_participants=None
+    database,
+    owner_id,
+    expires_at,
+    clock,
+    *,
+    bag=None,
+    item_guid=None,
+    guild_only=False,
+    event_participants=None,
+    publish_reservation=None,
 ):
     """Create a synthetic lot and optionally hold one of the owner's items.
 
@@ -64,12 +73,15 @@ def create_bid_lot(
         item_guid: Optional unbound backpack stack from which to hold one item.
         guild_only: Whether to scope the lot to the seller's current guild.
         event_participants: Optional roster captured by the event at completion.
+        publish_reservation: Optional callback receiving the seller account, role and changed
+            backpack slots after the item reservation commits.
     Returns:
         The identifier of the new bid lot.
     Raises:
         RuleError: The expiry, owner, or requested item is ineligible.
         pwm.db.errors.Error: The lot could not be saved.
     """
+    reservation = None
     with transaction(database, write=True) as database:
         now = int(clock())
         require(type(expires_at) is int and now < expires_at <= MAX_BALANCE, "invalid_auction_expiry", 400)
@@ -110,7 +122,11 @@ def create_bid_lot(
             hold_delivery(database, lot_id, stack.item_id, sack_guid=stack.guid if sack else None)
             if event_participants:
                 store.save_roster(database, lot_id, event_participants)
-            consume_item_stack(database, owner_id, slot, stack, 1)
+            changed = consume_item_stack(database, owner_id, slot, stack, 1)
+            if publish_reservation is not None:
+                reservation = account_for_role(database, owner_id), owner_id, changed
+    if reservation is not None:
+        publish_reservation(*reservation)
     return lot_id
 
 

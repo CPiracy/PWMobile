@@ -164,6 +164,59 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             self.assertEqual(self.action(web, seller, "balance")[1]["available"], 130)
             self.assertEqual(self.action(web, buyer, "balance")[1]["available"], 70)
 
+    def test_listing_reservation_updates_the_live_seller_and_restores_once_after_restart(self):
+        """Publish the same held quantity in the bag and ledger after a successful listing."""
+        from test_global_practice import GlobalPracticeTest
+
+        with self.world(90) as (web, game):
+            (seller,) = self.create_participants(web, game, ("LiveBidSeller",))
+            self.assertTrue(game.grant_item("local", seller[1], ITEM, 2))
+            token, ticket = self.ticket(web, fixture.TEST_KEY)
+            seller = token, seller[1]
+            (stack,) = self.inventory(web, seller)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, seller[1]))
+                self.take(client, 12354)
+                self.read_scene(client, seller[1])
+                client.send(10276, integer(1, 1))
+                GlobalPracticeTest.replies(self, client)
+
+                def updates():
+                    """Collect bag changes through the heartbeat boundary."""
+                    return [
+                        dict(scalar_fields(dict(scalar_fields(body))[3]))
+                        for command, body in GlobalPracticeTest.replies(self, client)
+                        if command == 10408
+                    ]
+
+                self.assertEqual(self.action(web, seller, "create", expires_at=90, item_guid=stack["guid"])[0], 400)
+                self.assertEqual(updates(), [])
+                self.assertEqual(self.inventory(web, seller), [stack])
+                lots = []
+                for remaining in (1, 0):
+                    status, created = self.action(web, seller, "create", expires_at=200, item_guid=stack["guid"])
+                    self.assertEqual(status, 200)
+                    lots.append(created["lot_id"])
+                    changed = updates()
+                    self.assertEqual(len(changed), 1)
+                    item = changed[0]
+                    self.assertEqual(item[4], remaining)
+                    if remaining:
+                        self.assertEqual((item[1], item[2]), (ITEM, stack["guid"]))
+                    self.assertEqual(
+                        self.inventory(web, seller), [stack | {"quantity": remaining}] if remaining else []
+                    )
+                self.assertEqual(self.action(web, seller, "balance")[1]["available"], 100)
+        with self.world(200) as (web, game):
+            (seller,) = self.relogin(web, (seller,))
+            for _ in range(2):
+                self.assertEqual(self.action(web, seller, "history"), (200, {"sales": []}))
+                self.assertEqual(sum(item["quantity"] for item in self.inventory(web, seller)), 2)
+                self.assertEqual(self.action(web, seller, "balance")[1]["available"], 100)
+                for lot in lots:
+                    self.assertEqual(self.action(web, seller, "read", lot_id=lot)[1]["closure"], "expired")
+
     def test_records_recover_an_unsold_item_only_for_its_seller_after_restart(self):
         """Return one expired personal listing without its old ID or a sale."""
         with self.world(90) as (web, game):

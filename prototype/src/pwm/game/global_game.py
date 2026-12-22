@@ -18176,6 +18176,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 bag=self.bag,
                 item_guid=body.get("item_guid"),
                 guild_only=guild_only,
+                publish_reservation=self.publish_bid_delivery,
             )
             return {"lot_id": lot}
         if action == "read":
@@ -18213,14 +18214,14 @@ class GlobalGameServer(ThreadingTCPServer):
         return {"lot_id": lot_id, "closed": closed}
 
     def publish_bid_delivery(self, account_id, role_id, delivered):
-        """Notify the winning bidder or seller after settlement commits.
+        """Notify the affected role after an auction item changes ownership.
 
         The player who refreshed the lot can differ from the recipient.
         Offline recipients receive the saved inventory or mail on their next login.
 
         Args:
             account_id: Account owning the recipient's character.
-            role_id: Exact role receiving the item.
+            role_id: Exact role whose inventory changed.
             delivered: Changed backpack slots or a committed letter.
         """
         account = self.world.account_for_session(account_id)

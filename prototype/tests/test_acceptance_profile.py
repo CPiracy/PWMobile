@@ -127,6 +127,11 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted)
     ("change", "mall_balance", "error"),
     [
         ({}, None, None),
+        ({"recharge_catalog": False}, None, None),
+        ({"recharge_catalog": True}, None, "--game-recharge-catalog"),
+        ({"test_recharges": {"trial": 17}}, None, "--game-test-recharges"),
+        ({"recharge_catalog": False, "test_recharges": {"trial": 17}}, None, "--game-test-recharges"),
+        ({"recharge_catalog": True, "test_recharges": {"trial": 17}}, None, "--game-recharge-catalog"),
         ({}, 300, None),
         ({}, 301, "initial YuanBao balance"),
         ({"starting_balances": {"0": 100, "2": 300}}, None, "same starting silver"),
@@ -200,8 +205,9 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
             "deal_tax": 10,
             "starting_balances": {"0": 200000, "2": 300},
             "items": {"24535": {"quota": 10, "currency": 2, "price_min": 100, "price_max": 800, "price_step": -1}},
-            **change,
+            **{name: value for name, value in change.items() if name not in ("recharge_catalog", "test_recharges")},
         },
+        **{name: change[name] for name in ("recharge_catalog", "test_recharges") if name in change},
     }
     stores = complete_catalogues()
     options["bag"].items.update(stores["bag"].items)
@@ -240,8 +246,14 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
     assert result.exit_code == (2 if error else 0), result.output
     assert (error or "requirements present") in result.output
     assert '"mission_count": 1' in result.output
-    assert '"market": true' in result.output and '"recharge_catalog": false' in result.output
-    assert '"test_recharges": false' in result.output
+    assert '"market": true' in result.output
+    for option, diagnostic in (
+        ("recharge_catalog", "--game-recharge-catalog is for isolated visibility checks only"),
+        ("test_recharges", "--game-test-recharges is for isolated checkout tests only"),
+    ):
+        enabled = bool(change.get(option))
+        assert f'"{option}": {str(enabled).lower()}' in result.output
+        assert (diagnostic in result.output) is enabled
     assert not database.exists()
     start.assert_not_called()
 

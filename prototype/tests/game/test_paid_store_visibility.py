@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 
+import pytest
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer, scalar_fields
@@ -63,15 +64,17 @@ offer = {goods_id = 7, save_index = 0, item_id = 7, stack = 1, count_limit = 2, 
 """
 
 
-def test_extended_virtual_store_profile_does_not_open_paid_catalogues(tmp_path):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_extended_virtual_store_profile_does_not_open_paid_catalogues(tmp_path, explicit):
     """Restore paid-feature gates and virtual storefronts with the same role after restart.
 
     Args:
         tmp_path: Isolated configuration and database directory.
+        explicit: Whether disabling the paid catalogue is explicit.
     """
     (tmp_path / "mask.bin").write_bytes(fixture.SERVER_MASK)
     config = tmp_path / "world.toml"
-    config.write_text(PROFILE)
+    config.write_text(PROFILE if explicit else PROFILE.replace("recharge_catalog = false\n", ""))
     files = ConfigFiles.load([config])
     _, args = parse_options(
         [],
@@ -159,7 +162,7 @@ def test_extended_virtual_store_profile_does_not_open_paid_catalogues(tmp_path):
             token: Test account authorization.
             role: Character ID.
         """
-        assert holdings(web, game, role) == ({}, 100, 40)
+        before = holdings(web, game, role)
         assert (
             request(
                 web.server_port,
@@ -170,7 +173,7 @@ def test_extended_virtual_store_profile_does_not_open_paid_catalogues(tmp_path):
             )[0]
             == 404
         )
-        assert holdings(web, game, role) == ({}, 100, 40)
+        assert holdings(web, game, role) == before
 
     with serve() as (web, game):
         assert game.mall and game.token_shop and game.limit_shop and game.currency_exchange and game.system_market
@@ -179,6 +182,16 @@ def test_extended_virtual_store_profile_does_not_open_paid_catalogues(tmp_path):
             case.take(client, 10003)
             role = case.create(client, "VirtualStoreBuyer")
             check_entry(client, replies(client))
+            assert holdings(web, game, role) == ({}, 100, 40)
+            check_checkout(web, game, token, role)
+            client.send(10148, integer(1, 1) + integer(2, 1) + integer(3, 0) + integer(4, 2))
+            replies(client)
+            assert holdings(web, game, role)[1:] == (98, 40)
+            client.send(10941, integer(1, 1) + integer(2, 1) + integer(3, 1) + integer(4, 0))
+            replies(client)
+            purchased = holdings(web, game, role)
+            assert purchased[1:] == (98, 39)
+            assert [(item.item_id, item.quantity) for item in purchased[0].values()] == [(7, 2)]
             check_checkout(web, game, token, role)
     with serve() as (web, game):
         token, ticket = case.ticket(web, fixture.TEST_KEY)
@@ -187,4 +200,5 @@ def test_extended_virtual_store_profile_does_not_open_paid_catalogues(tmp_path):
             client.send(11271, integer(1, role))
             assert case.take(client, 12354) == {1: 0, 2: role}
             check_entry(client, replies(client))
+            assert holdings(web, game, role) == purchased
             check_checkout(web, game, token, role)

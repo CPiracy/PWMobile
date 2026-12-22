@@ -4,6 +4,35 @@ import pytest
 from acquisition_cost import compare
 
 
+@pytest.mark.parametrize(
+    ("tool", "document"),
+    [
+        (
+            "acquisition_cost",
+            '{"target":9,"quantity":1,"rates":{},"budget":2,"max_ratio":2,'
+            '"sources":{"free":{"item":9},"free":{"item":10}}}',
+        ),
+        ("farm_cost", '{"pools":{},"pools":{}}'),
+    ],
+)
+def test_duplicate_cost_input_stops_before_emitting_results(tool, document, tmp_path, monkeypatch, capsys):
+    """Do not quote a price or a drop chance from silently replaced fields."""
+    import acquisition_cost
+    import farm_cost
+
+    path = tmp_path / "policy.json"
+    path.write_text(document, encoding="utf-8")
+    args = [tool, str(path)] if tool == "acquisition_cost" else [tool, "--rules", str(path)]
+    monkeypatch.setattr("sys.argv", args)
+    with pytest.raises(SystemExit) as stopped:
+        (acquisition_cost if tool == "acquisition_cost" else farm_cost).main()
+    assert stopped.value.code == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert "policy.json" in output.err and "Duplicate JSON field" in output.err
+    assert path.read_text(encoding="utf-8") == document
+
+
 def report(sources, **settings):
     """Compare two units of the requested item using configurable assumptions."""
     policy = {"target": 9, "quantity": 2, "rates": {"silver": 10}, "budget": 20, "max_ratio": 2}

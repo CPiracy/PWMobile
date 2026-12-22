@@ -4,10 +4,10 @@ import argparse
 from collections import defaultdict
 import csv
 from functools import lru_cache
-import json
 from pathlib import Path
 import sys
 
+from pwm.config.base import read_json_profile
 from pwm.game.global_combat import VictoryDropPool
 from prepare_loot import shared_pools
 
@@ -92,7 +92,10 @@ def main():
     args = parser.parse_args()
     if args.quantity < 1:
         parser.error("--quantity must be positive")
-    pools = shared_pools(json.loads(args.rules.read_text(encoding="utf-8")))
+    try:
+        pools = shared_pools(read_json_profile(args.rules))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("pool", "item", "quantity", "chance_per_kill", "mean_kills", "p50", "p90"))
 

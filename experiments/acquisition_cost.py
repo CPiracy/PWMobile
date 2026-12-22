@@ -10,7 +10,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from pwm.config.base import Model, Name
+from pwm.config.base import Model, Name, read_json_profile
 from pwm.config.profile_fields import Amount, Distance, Id, IdKey
 
 
@@ -204,7 +204,7 @@ def main():
     parser.add_argument("profile", type=Path, help="Local JSON sources, target and cost policy")
     args = parser.parse_args()
     try:
-        report = compare(json.loads(args.profile.read_text(encoding="utf-8")))
+        report = compare(read_json_profile(args.profile))
         print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
     except (OSError, ValueError, OverflowError) as error:
         parser.error(str(error))

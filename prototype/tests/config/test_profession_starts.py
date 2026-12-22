@@ -2211,3 +2211,50 @@ def test_client_step_cannot_be_a_separate_quest(world, tmp_path):
     )
     with pytest.raises(ValueError, match="Client steps already configured as quests.*4213"):
         game_options(world)
+
+
+@pytest.mark.parametrize(
+    ("bonus_id", "fallback_reward", "error"),
+    [
+        (0, {"experience": 2, "silver": 5}, None),
+        (-1, {"experience": 0, "silver": 0, "skill_soul": 7}, None),
+        (0, None, "Missing bonus reference"),
+        (94, None, None),
+        (94, {"experience": 2, "silver": 5}, "Fallback reward conflicts with bonus reference"),
+        (0, {"experience": -1, "silver": 5}, "fallback_reward"),
+        (0, {"experience": 2}, "fallback_reward"),
+        (0, {"experience": 2, "silver": 5, "unexpected": 1}, "fallback_reward"),
+    ],
+)
+def test_authored_fallback_reward_requires_missing_bonus_reference(world, tmp_path, bonus_id, fallback_reward, error):
+    """Use a locally authored reward only when the numeric reward reference is absent.
+
+    Args:
+        world: Launch options for synthetic cities.
+        tmp_path: Disposable mission catalog and configuration.
+        bonus_id: Numeric source reference for the continuation.
+        fallback_reward: Optional explicit reward from the author.
+        error: Expected failure diagnostic, or None for a valid rule.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    add_synthetic_continuation(tmp_path, 831, 7901, 960101, 970101, 3, 2.5, bonus_id=bonus_id)
+    rule = {"limit_id": 960101, "logic_id": 970101, "action": {"complete_on_accept": True}}
+    if fallback_reward is not None:
+        rule["fallback_reward"] = fallback_reward
+    world.game_mission_rules = tmp_path / "synthetic-fallback.json"
+    world.game_mission_rules.write_text(json.dumps([rule]))
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    mission = parse_missions(options["quest"])[7901]
+    expected = fallback_reward or {"experience": 94, "silver": 11}
+    assert (mission.experience, mission.silver, mission.skill_soul) == (
+        expected["experience"],
+        expected["silver"],
+        expected.get("skill_soul", 0),
+    )

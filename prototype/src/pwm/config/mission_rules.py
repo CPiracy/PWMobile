@@ -14,7 +14,7 @@ from pwm.config.mission_catalog import (
     read_mission_server_rows,
     unconditional_predecessors,
 )
-from pwm.config.profile_fields import Count, Distance, Id
+from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
 from pwm.config.quests import ClientAccept, Copy, DistinctIds, Immediate, Wait
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
@@ -72,6 +72,16 @@ class AutomaticLink(Model):
     column: Name
 
 
+class FallbackReward(Model):
+    """Fixed local reward for a mission with no numeric reward reference."""
+
+    experience: Balance
+    silver: Balance
+    skill_soul: Count | None = None
+    items: list[ItemAmount] | None = None
+    title_id: Id | None = None
+
+
 class Rule(Model):
     """A predecessor-only admission condition and one explicitly authored objective."""
 
@@ -91,6 +101,7 @@ class Rule(Model):
     branch: ProfessionBranch | None = None
     script_id: Id | None = None
     event_id: Id | None = None
+    fallback_reward: FallbackReward | None = None
 
 
 SERVER_ACTION_TYPES = {
@@ -281,6 +292,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             delivery = None
         else:
             delivery = contact(key, placement, city, "Comit", scenes, actors, allow_area=True)
+        if rule.fallback_reward is not None:
+            if int(row["BonusID"]) > 0:
+                raise ValueError(f"Fallback reward conflicts with bonus reference for mission {key}")
+            reward = rule.fallback_reward.model_dump(exclude_none=True)
+        else:
+            reward = fixed_reward(rewards, row, key)
         mission = dict(
             mission_id=key,
             scene_class=city,
@@ -288,7 +305,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             npc=giver,
             turn_in_npc=delivery,
             can_abandon=row["IsCanAbandon"] == "1" and not automatic,
-            **fixed_reward(rewards, row, key),
+            **reward,
         )
         if giverless and any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID")):
             raise ValueError(f"Giverless mission {key} has a mounted acceptance contact")

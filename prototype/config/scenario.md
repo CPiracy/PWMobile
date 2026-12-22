@@ -483,6 +483,14 @@ those of your own compatible catalog and keep the original starter
 rewards in the reward list. The synthetic values do not establish any
 matching route in another catalog.
 
+If a continuation has no positive bonus reference, an author can provide
+a fixed local `fallback_reward` in its rule, for example
+`{"experience": 2, "silver": 5}`. Both amounts are required. Optional
+`skill_soul`, `items` and `title_id` use the ordinary mission reward
+formats. A positive bonus reference still requires the separate fixed
+reward profile and rejects an inline fallback. No reward is generated
+implicitly for an absent reference.
+
 For a defeat objective, author the required count and credit per defeat.
 Supply enough distinct private opponents. Each spawn has a local server ID
 and an X/Z offset relative to the mounted target location. The loader

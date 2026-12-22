@@ -38,7 +38,7 @@ def test_profile_recovery_paths(tmp_path):
     primary, options = game_options(args, report_recovery=True)
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     _, sources = local_scene_sources(args.game_profession_cdn_root)
-    expected = sources | {1333}
+    expected = sources | {1333} | set(args.game_local_derivatives or ())
     if SOURCE in scenes:
         expected.add(SOURCE)
     if DESTINATION in scenes or (SOURCE in scenes and scenes[SOURCE].phoenix_readiness):

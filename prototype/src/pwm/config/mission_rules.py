@@ -195,6 +195,20 @@ def load_continuations(root, path, rewards, quests, scenes):
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         if client_objective:
             supported_types = ((2, 14),)
+        area_interaction = (
+            rule.turn_in_on_interaction
+            and catalog[key][2] == (2, 3)
+            and not giverless
+            and not rule.client_action
+            and isinstance(rule.action, ReachAction)
+            and rule.action.reach.point == "delivery"
+            and rule.action.reach.target_kind == "area"
+            and rule.action.reach.requires_interaction
+            and int(placement["ComitNpcDataID"]) <= 0
+            and int(placement["TarNpcDataID0"]) <= 0
+            and int(placement["TarNpcSceneID0"]) == int(placement["ComitNpcSceneID"])
+            and all(float(placement[f"TarPos{axis}0"]) == float(placement[f"ComitPos{axis}"]) for axis in "XYZ")
+        )
         if (
             sum((invitation_mode, automatic, rule.client_copy, rule.client_action)) > 1
             or (not automatic and catalog[key][0] != (client_objective or rule.client_copy))
@@ -224,7 +238,7 @@ def load_continuations(root, path, rewards, quests, scenes):
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic)
             or int(row["AutoComit"]) != int(rule.turn_in_on_interaction)
-            or (rule.turn_in_on_interaction and (not rule.client_action or rule.event_id is None))
+            or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
             or row["IsCanAbandon"] not in ("0", "1")
         ):
@@ -468,10 +482,26 @@ def authored_predecessors(catalog, selected, existing):
         for key, rule in selected.items()
         if rule.client_accept is not None or rule.client_copy or rule.client_action or key in automatic
     }
+    manual_catalog = catalog.copy()
+    for key, edges in automatic.items():
+        for edge in edges:
+            if edge.mission_id not in catalog:
+                continue
+            client, links, kind = catalog[edge.mission_id]
+            manual = links.get("NextMisID0")
+            if (
+                len(links) == 2
+                and edge.column == "NextMisID1"
+                and links.get(edge.column) == key
+                and manual in selected
+                and selected[manual].turn_in_on_interaction
+                and not selected[manual].client_action
+            ):
+                manual_catalog[edge.mission_id] = client, {"NextMisID0": manual}, kind
     incoming = {key: [] for key in selected}
     incoming.update(
         unconditional_predecessors(
-            catalog,
+            manual_catalog,
             (key for key in selected if key not in branches and key not in automatic and key not in alternatives),
             "mission rule",
             server_backed=server_backed,

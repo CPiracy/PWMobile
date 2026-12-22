@@ -1805,3 +1805,88 @@ def test_client_object_commit_requires_local_catalog_actor_and_matching_radius(w
     assert action.action.position == action.turn_in_npc.area.position
     assert action.turn_in_npc.data_id is None
     assert all(actor.data_id != target_id for actor in scene.npcs)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "no_selection",
+        "actor_delivery",
+        "no_interaction",
+        "unmatched_auto",
+        "third_link",
+        "timer",
+        "copy",
+        "actor_target",
+        "other_position",
+        "other_map",
+    ],
+)
+def test_area_delivery_beside_automatic_followup(world, tmp_path, problem):
+    """Allow a marked area interaction beside a separately configured automatic delivery."""
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        header.extend(("NextMisID1", "AutoAcceptTrigerType"))
+        for row in data:
+            row.extend(("-1", "1"))
+            if row[0] == "655":
+                row[header.index("NextAlphaMisID0")] = "-1"
+                row[header.index("NextBetaMisID0")] = "831" if problem == "third_link" else "-1"
+                row[header.index("NextMisID0")] = "657"
+                row[header.index("NextMisID1")] = "656"
+            if row[0] in ("656", "657"):
+                row[header.index("LogicType")] = "3"
+                row[header.index("AutoAccept")] = str(int(row[0] == "656"))
+                row[header.index("AutoComit")] = str(int(row[0] == "657"))
+                if row[0] == "657" and problem in ("timer", "copy"):
+                    row[header.index("LogicType")] = "12" if problem == "timer" else "7"
+        path.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        giver = next(row for row in data if row[0] == "655")
+        for key in ("656", "657"):
+            row = giver.copy()
+            row[0] = key
+            if key == "656":
+                for field in ("NpcSceneID", "NpcDataID", "PosX", "PosY", "PosZ"):
+                    row[header.index("Acept" + field)] = "-1"
+            else:
+                if problem != "actor_delivery":
+                    row[header.index("ComitNpcDataID")] = "-1"
+                if problem != "actor_target":
+                    row[header.index("TarNpcDataID0")] = "-1"
+                if problem == "other_position":
+                    row[header.index("TarPosX0")] = "0.75"
+                if problem == "other_map":
+                    row[header.index("TarNpcSceneID0")] = "19"
+            data = [item for item in data if item[0] != key] + [row]
+        locations.write_text("\n".join("\t".join(row) for row in (header, *data)) + "\n")
+    automatic = {
+        "limit_id": 102,
+        "logic_id": 502,
+        "action": {"complete_on_accept": True},
+        "automatic_from": [{"mission_id": 655, "column": "NextMisID1"}],
+    }
+    area = {
+        "limit_id": 103,
+        "logic_id": 503,
+        "turn_in_on_interaction": problem != "no_selection",
+        "action": {"reach": {"point": "delivery", "radius": 0.5, "requires_interaction": problem != "no_interaction"}},
+    }
+    selected = [rules[0], area]
+    if problem != "unmatched_auto":
+        selected.append(automatic)
+    world.game_mission_rules.write_text(json.dumps(selected))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    missions = parse_missions(game_options(world)[1]["quest"])
+    assert missions[655].auto_accept_next == 656
+    assert missions[657].prerequisites == (655,)
+    assert missions[657].npc.data_id == 39 and missions[657].turn_in_npc.data_id is None
+    assert missions[657].requires_interaction and missions[657].turn_in_on_interaction

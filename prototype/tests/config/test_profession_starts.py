@@ -1561,6 +1561,42 @@ def test_generic_authored_action_rules_bind_arbitrary_references(
         assert not mission.requires_interaction
 
 
+@pytest.mark.parametrize(
+    ("selected", "shared"),
+    [((7101, 7102), True), ((7102,), True), ((7101,), False)],
+)
+def test_explicit_mission_selectors_bind_only_authored_rows(world, tmp_path, selected, shared):
+    """Resolve individually selected objectives, including a reused numeric limit.
+
+    Args:
+        world: Launch options for the synthetic cities.
+        tmp_path: Isolated catalog and rule documents.
+        selected: Missions explicitly chosen by the author.
+        shared: Whether both catalog rows reuse the same numeric limit.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71, 72]
+    first_limit = 990101
+    second_limit = first_limit if shared else 990102
+    add_synthetic_continuation(tmp_path, 831, 7101, first_limit, 990201, 3, 2.5)
+    add_synthetic_continuation(tmp_path, 854, 7102, second_limit, 990202, 12, 2.5)
+    definitions = {
+        7101: {"mission_id": 7101, "limit_id": first_limit, "logic_id": 990201, "action": {"complete_on_accept": True}},
+        7102: {"mission_id": 7102, "limit_id": second_limit, "logic_id": 990202, "action": {"countdown_seconds": 7}},
+    }
+    world.game_mission_rules = tmp_path / "selected-rules.json"
+    world.game_mission_rules.write_text(json.dumps([definitions[key] for key in selected]))
+    _, options = game_options(world)
+    missions = parse_missions(options["quest"])
+    assert set(missions).intersection(definitions) == set(selected)
+    if 7101 in selected:
+        assert missions[7101].prerequisites == (831,) and missions[7101].complete_on_accept
+    if 7102 in selected:
+        assert missions[7102].prerequisites == (854,) and missions[7102].countdown_seconds == 7
+
+
 def setup_authored_copy_rules(world, tmp_path):
     """Provide selected city routes and a grounded copy with explicit source branches."""
 

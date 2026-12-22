@@ -453,7 +453,8 @@ mission_rules = ["guide-rules.json", "practice-rules.json"]
 
 Declare each array in one TOML file. Repeating its key in another file
 does not append entries. The loader rejects repeated JSON fields,
-duplicate limit IDs and overlapping bonus keys. It
+duplicate uniform limit IDs, repeated mission selectors, overlapping
+uniform/explicit selectors and overlapping bonus keys. It
 resolves prerequisites across the combined rules before opening the world.
 Keep test values in a separate file so you can replace them independently.
 The single-file CLI options still accept one path each.
@@ -466,6 +467,16 @@ checks all languages and requires every selected predecessor to have a
 server profile, including explicitly configured client milestones. It uses existing grounded acceptance and delivery contacts
 on the starting map. The optional profession branch settings below admit
 selected copy routes from conditional source columns.
+
+When a numeric limit matches multiple source rows, include `mission_id`
+with the rule's `limit_id` and `logic_id` to choose one exact mission.
+Write a separate explicit rule for each additional chosen mission. A
+selector is also valid when its limit has only one source match, so an
+existing explicit rule remains valid if the catalogue removes another
+row. The loader requires the selected mission's exact limit and logic
+references. It does not choose between source rows or author missing rules.
+A uniform rule without `mission_id` still requires one unambiguous limit;
+it cannot share a limit with any explicit rule in the same profile.
 
 The [synthetic rules](examples/authored-mission-rules-test.json) and
 [fixed rewards](examples/authored-mission-rewards-test.json) are tested

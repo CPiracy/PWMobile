@@ -20,8 +20,8 @@ from loopback_client import integer, pending_packets, position, text
 from protocol.fixture_fields import scalar_fields
 
 from pwm.config.acceptance import acceptance_gaps
-from pwm.config.mission_catalog import localized_rows
-from pwm.config.mission_rules import read_mission_rules
+from pwm.config.mission_catalog import localized_rows, read_mission_server_rows
+from pwm.config.mission_rules import read_mission_rules, select_mission_rules
 from pwm.db import combat as combat_store
 from pwm.db import missions as mission_store
 from pwm.db.titles import load_titles
@@ -967,10 +967,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
 
     if interrupt and args.game_mission_rules:
         rules = read_mission_rules(args.game_mission_rules)
-        limits = set(rules)
-        rows = localized_rows(args.game_profession_cdn_root, "MisBase", None, ("LimitID",))
-        selected = {i for i, row in rows.items() if int(row["LimitID"]) in limits}
-        assert len(selected) == len(limits)
+        rows = read_mission_server_rows(args.game_profession_cdn_root)
+        selected_rules = select_mission_rules(rows, rules)
+        selected = set(selected_rules)
         by_parent = {}
         for key in selected:
             for parent in missions[key].prerequisites:
@@ -1051,8 +1050,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         assert covered == selected
         with serve() as (web, game), ThreadPoolExecutor(12) as pool:
             list(pool.map(check_continuation_restart, completed.values()))
-        alternative_limits = {key for key, rule in rules.items() if rule.prerequisite_alternatives}
-        for mission_id in sorted(key for key in selected if int(rows[key]["LimitID"]) in alternative_limits):
+        for mission_id in sorted(key for key, rule in selected_rules.items() if rule.prerequisite_alternatives):
             mission = missions[mission_id]
             with serve() as (web, game), ThreadPoolExecutor(12) as pool:
                 with web.transaction() as database:

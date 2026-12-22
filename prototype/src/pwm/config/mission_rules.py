@@ -15,7 +15,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
-from pwm.config.quests import ClientAccept, Copy, DistinctIds, Immediate, Wait
+from pwm.config.quests import ClientAccept, Copy, DistinctIds, Immediate, MissionId, Wait
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
 from pwm.events import record
@@ -87,6 +87,7 @@ class Rule(Model):
 
     limit_id: Id
     logic_id: Id
+    mission_id: MissionId | None = None
     action: LootAction | ReachAction | Copy | Immediate | Wait
     client_accept: ClientAccept | None = None
     client_copy: bool = False
@@ -114,19 +115,19 @@ SERVER_ACTION_TYPES = {
 
 
 def read_mission_rules(path):
-    """Read authored rules and check limit IDs across the entire selection.
+    """Read authored rules and check selectors across the entire selection.
 
     Args:
         path: A local path or list of local paths in document order.
 
     Returns:
-        Validated rules indexed by limit ID.
+        Validated rules indexed by limit ID or explicit (limit ID, mission ID).
 
     Raises:
-        ValueError: A file is invalid or a limit ID appears more than once.
+        ValueError: A file is invalid or selectors overlap or repeat.
     """
     adapter = TypeAdapter(Annotated[list[Rule], Field(min_length=1)])
-    by_limit, sources = {}, {}
+    rules_by_selector, sources, explicit_missions, explicit_limits = {}, {}, {}, {}
     for source, entries in mission_documents(path):
         try:
             rules = adapter.validate_python(entries)
@@ -134,11 +135,79 @@ def read_mission_rules(path):
             raise ValueError(f"{source}: {error}") from error
         for rule in rules:
             limit = rule.limit_id
-            if limit in by_limit:
-                raise ValueError(f"{source}: Duplicate authored mission limit {limit} (already in {sources[limit]})")
-            by_limit[limit] = rule
-            sources[limit] = source
-    return by_limit
+            if rule.mission_id is None:
+                if limit in rules_by_selector:
+                    raise ValueError(
+                        f"{source}: Duplicate authored mission limit {limit} (already in {sources[limit]})"
+                    )
+                if limit in explicit_limits:
+                    raise ValueError(
+                        f"{source}: Overlapping authored mission limit {limit} (already in {explicit_limits[limit]})"
+                    )
+                selector = limit
+            else:
+                if rule.mission_id in explicit_missions:
+                    raise ValueError(
+                        f"{source}: Duplicate authored mission selector {rule.mission_id} "
+                        f"(already in {explicit_missions[rule.mission_id]})"
+                    )
+                if limit in rules_by_selector:
+                    raise ValueError(
+                        f"{source}: Overlapping authored mission limit {limit} (already in {sources[limit]})"
+                    )
+                selector = (limit, rule.mission_id)
+                explicit_missions[rule.mission_id] = source
+                explicit_limits.setdefault(limit, source)
+            rules_by_selector[selector] = rule
+            sources[selector] = source
+    return rules_by_selector
+
+
+def select_mission_rules(rows, rules, configured=()):
+    """Bind uniform limits and explicit selectors to exactly their source rows.
+
+    Args:
+        rows: Numeric source references indexed by mission ID.
+        rules: Validated authored rules indexed by their selectors.
+        configured: Mission IDs already included in the resolved profile.
+
+    Returns:
+        Selected authored rules indexed by mission ID in catalog order.
+
+    Raises:
+        ValueError: A selector is missing, ambiguous, overlapping or incompatible.
+    """
+    by_limit = {key: rule for key, rule in rules.items() if rule.mission_id is None}
+    selected = {key: by_limit[int(row["LimitID"])] for key, row in rows.items() if int(row["LimitID"]) in by_limit}
+    existing = set(configured)
+    if (
+        len(selected) != len(by_limit)
+        or {rule.limit_id for rule in selected.values()} != by_limit.keys()
+        or selected.keys() & existing
+    ):
+        matches = {}
+        for key, rule in selected.items():
+            matches.setdefault(rule.limit_id, []).append(key)
+        ambiguous = {limit: sorted(keys) for limit, keys in sorted(matches.items()) if len(keys) > 1}
+        raise ValueError(
+            f"Missing or ambiguous authored mission rule: missing limits {sorted(by_limit.keys() - matches.keys())}; "
+            f"ambiguous limits {ambiguous}; already configured missions {sorted(selected.keys() & existing)}"
+        )
+    for rule in rules.values():
+        key = rule.mission_id
+        if key is None:
+            continue
+        row = rows.get(key)
+        if row is None:
+            raise ValueError(f"Missing authored mission selector {key}")
+        if int(row["LimitID"]) != rule.limit_id or int(row["LogicID0"]) != rule.logic_id:
+            raise ValueError(f"Incompatible limit or logic reference for authored mission selector {key}")
+        if key in selected or rule.limit_id in by_limit:
+            raise ValueError(f"Overlapping authored mission selector {key}")
+        if key in existing:
+            raise ValueError(f"Already configured mission selector {key}")
+        selected[key] = rule
+    return {key: selected[key] for key in rows if key in selected}
 
 
 def load_continuations(root, by_limit, rewards, quests, scenes):
@@ -146,7 +215,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
 
     Args:
         root: Mounted catalog root.
-        by_limit: Validated continuation rules indexed by limit ID.
+        by_limit: Validated continuation rules indexed by limit or explicit selector.
         rewards: Local fixed rewards indexed by bonus reference.
         quests: Previously resolved quest profiles in prerequisite order.
         scenes: All registered maps, including selected mission copies.
@@ -159,21 +228,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     """
     catalog = read_mission_links(root)
     rows = read_mission_server_rows(root)
-    selected = {key: by_limit[int(row["LimitID"])] for key, row in rows.items() if int(row["LimitID"]) in by_limit}
     resolved = {quest["mission_id"]: quest for quest in quests}
-    if (
-        len(selected) != len(by_limit)
-        or {rule.limit_id for rule in selected.values()} != by_limit.keys()
-        or selected.keys() & resolved.keys()
-    ):
-        matches = {}
-        for key, rule in selected.items():
-            matches.setdefault(rule.limit_id, []).append(key)
-        ambiguous = {limit: sorted(keys) for limit, keys in sorted(matches.items()) if len(keys) > 1}
-        raise ValueError(
-            f"Missing or ambiguous authored mission rule: missing limits {sorted(by_limit.keys() - matches.keys())}; "
-            f"ambiguous limits {ambiguous}; already configured missions {sorted(selected.keys() & resolved.keys())}"
-        )
+    selected = select_mission_rules(rows, by_limit, resolved)
     incoming = authored_predecessors(catalog, selected, resolved.keys())
     automatic_ids = {key for key, rule in selected.items() if rule.automatic_from is not None}
     if automatic_ids:

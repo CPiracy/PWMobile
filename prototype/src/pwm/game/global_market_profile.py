@@ -144,6 +144,7 @@ def parse_market_lab(config, bag, *, silver_per_ingot=None, stall_commission=Non
         config["deal_tax"],
         {int(currency): amount for currency, amount in balances.items()},
         silver_per_ingot=ingot_rate(silver_per_ingot),
+        bag=bag,
         **{field: config[field] for field in intervals if field in config},
     )
     return MarketLab(

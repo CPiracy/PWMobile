@@ -27,6 +27,7 @@ from pwm.game.global_market import (
     purchase_from_engine,
     reserve,
 )
+from pwm.game.global_market_profile import parse_market_lab
 from pwm.game.global_shop import BOUND_INGOTS, SILVER_COIN, WALLET_SCHEMA, save_wallet_balance, wallet_balance
 
 SELLER = 1
@@ -96,6 +97,54 @@ class GlobalMarketTest(unittest.TestCase):
             owner, bought = purchase_from_engine(connection, self.profile, BUYER, self.market.id, lot.guid, 2, NOW)
             self.assertEqual(owner, SELLER)
             self.assertEqual(bought.balance, 400)
+
+    def test_previous_listing_must_fit_the_current_catalog_before_payment(self):
+        """Keep escrow and both wallets intact until delivering the whole lot is possible."""
+        lot = self.reserve().lot
+        engine = Accounts(":memory:").engine
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            store = connection.connection.driver_connection
+            self.database.backup(store)
+            for item_id, slots in ((9, 2), (WRAITH_BLOOD, 1), (WRAITH_BLOOD, 2)):
+                with self.subTest(item=item_id, slots=slots):
+                    bag = BagProfile(slots, {item_id: BagItem(1, False)})
+                    config = {
+                        "scene_class": 1333,
+                        "npc_data_id": 3788,
+                        "radius": 2,
+                        "seller_quotas": {"1": 60},
+                        "open_windows": [[0, 1440]],
+                        "offset_minutes": 0,
+                        "slots": 2,
+                        "listing_tax": 10,
+                        "deal_tax": 10,
+                        "starting_balances": {str(GOLD_INGOTS): 600},
+                        "items": {
+                            str(item_id): {
+                                "quota": 10,
+                                "currency": GOLD_INGOTS,
+                                "price_min": 100,
+                                "price_max": 800,
+                                "price_step": -1,
+                            }
+                        },
+                    }
+                    profile = parse_market_lab(config, bag).catalog
+                    owner, bought = purchase_from_engine(connection, profile, BUYER, lot.market_id, lot.guid, 2, NOW)
+                    if item_id == WRAITH_BLOOD and slots == 2:
+                        self.assertEqual((owner, bought.balance), (SELLER, 400))
+                        with store:
+                            self.assertIsNotNone(claim(store, BUYER, bought.mail.guid, NOW, bag, {}))
+                        self.assertEqual([stack.quantity for stack in load_bag(store, BUYER).values()], [1, 1])
+                    else:
+                        self.assertEqual((owner, bought), (None, None))
+                        self.assertEqual(wallet_balance(store, BUYER, GOLD_INGOTS, 600), 600)
+                        self.assertEqual(load_deals(store, self.market.id), [])
+                        self.assertEqual(market_for_owner(store, SELLER), self.market)
+                        self.assertEqual(load_lots(store, self.market.id), [lot])
+                        for role in (BUYER, SELLER):
+                            self.assertEqual(inbox(store, role, NOW), [])
 
     def test_purchase_through_server_engine_is_atomic_after_failed_delivery(self):
         lot = self.reserve().lot

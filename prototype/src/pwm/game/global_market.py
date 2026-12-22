@@ -10,8 +10,8 @@ from pwm.db.market import initialize_market as initialize_market
 from pwm.db.market import market_quota as market_quota
 from pwm.db.market import sale_transaction
 from pwm.game.global_currency_exchange import GOLD_INGOT_RATE
-from pwm.game.global_inventory import Stack, positive_item_integer
-from pwm.game.global_mail import MARKET_MAIL_BASE, Mail, deliver
+from pwm.game.global_inventory import BagProfile, Stack, positive_item_integer
+from pwm.game.global_mail import MARKET_MAIL_BASE, Mail, accepts_attachment, deliver
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 
 GOLD_INGOTS = 2
@@ -38,6 +38,7 @@ class MarketProfile:
     silver_per_ingot: int = GOLD_INGOT_RATE
     approval_delay_seconds: int = 0
     resale_cooldown_seconds: int = 0
+    bag: BagProfile | None = None
 
     def __post_init__(self):
         for seconds in (self.approval_delay_seconds, self.resale_cooldown_seconds):
@@ -315,6 +316,8 @@ def _settle_purchase(database, profile, buyer_id, market, lot, quantity, now):
         ValueError: A generated delivery identifier is already in use.
     """
     if lot.quantity != quantity or buyer_id == market.owner_id or market.quota < lot.quota:
+        return None
+    if profile.bag is not None and not accepts_attachment(profile.bag, lot.item_id, quantity, has_source=True):
         return None
     total = lot.unit_price * quantity
     balance = wallet_balance(database, buyer_id, lot.currency, profile.starting_balances.get(lot.currency, 0))

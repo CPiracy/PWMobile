@@ -484,3 +484,29 @@ def test_coin_exchange_diagnostics(monkeypatch, case, reason):
         events.assert_called_once_with(
             "game_request_rejected", operation="exchange_coins", result="rejected", reason=reason
         )
+
+
+@pytest.mark.parametrize(
+    "target, reason",
+    [(None, "invalid_request"), (702, "mission_not_found"), (701, "mission_not_available"), (703, "wrong_scene")],
+)
+def test_mission_interaction_rejects_before_distance_check(monkeypatch, target, reason):
+    """Report input and scene failures separately from a contact miss."""
+    from pwm.game.global_missions import mission_target_state
+
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    handler = object.__new__(GameHandler)
+    handler.scene = Scene(41, (0, 0, 0))
+    handler.server = SimpleNamespace(
+        request_diagnostics=RequestDiagnostics(),
+        copy_event_quests={},
+        missions={
+            701: SimpleNamespace(requires_interaction=False),
+            703: SimpleNamespace(requires_interaction=True, scene_class=42),
+        },
+    )
+    handler.complete_mission_interaction(b"" if target is None else mission_target_state(target, COMPLETED))
+    events.assert_called_once_with(
+        "game_request_rejected", operation="mission_interaction", result="rejected", reason=reason
+    )

@@ -11,6 +11,7 @@ from protocol.fixture_fields import integer
 from pwm.api.local_world import LocalWorldServer
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, mission_stage
 from pwm.db.wallet import wallet_balance
+from pwm.events import RequestDiagnostics
 from pwm.game.global_game import GameHandler, GlobalGameServer, Scene
 from pwm.game.global_missions import MissionArea
 from pwm.game.global_shop import SILVER_COIN
@@ -258,13 +259,14 @@ def accepted_mission(directory, source, point, quest, *, destination=None):
     "route", ["inside", "boundary", "near_outside", "outside", "ledge", "stacked", "raised_contact", "raised_outside"]
 )
 @pytest.mark.parametrize("operation", ["complete", "turn_in", "saved_turn_in"])
-def test_interaction_requires_a_reachable_target_strictly_inside_radius(tmp_path, route, operation):
+def test_interaction_requires_a_reachable_target_strictly_inside_radius(tmp_path, monkeypatch, route, operation):
     """Check both interaction completion and a reward committed from the saved position.
 
     Args:
         tmp_path: Isolated world database.
         route: Contact terrain and distance.
         operation: Completion, immediate turn-in or a direct storage check.
+        monkeypatch: Capture diagnostic events independently of the world log.
     """
     source, point, target = npc_contact(route)
     allowed = route in ("inside", "raised_contact")
@@ -283,8 +285,18 @@ def test_interaction_requires_a_reachable_target_strictly_inside_radius(tmp_path
             assert (result is not None) is allowed
         else:
             payload = integer(1, mission.mission_id) + integer(2, 0) + integer(3, COMPLETED)
+            events = Mock()
+            monkeypatch.setattr("pwm.events.record", events)
+            game.request_diagnostics = RequestDiagnostics()
             handler.complete_mission_interaction(payload)
             handler.complete_mission_interaction(payload)
+            reason = "path_blocked" if route in ("ledge", "stacked") else "out_of_range"
+            events.assert_called_once_with(
+                "game_request_rejected",
+                operation="mission_interaction",
+                result="rejected",
+                reason="mission_not_available" if allowed else reason,
+            )
 
         with game.world.transaction() as db:
             expected = COMPLETED if operation == "complete" else TURNED_IN

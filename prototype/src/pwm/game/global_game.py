@@ -2999,6 +2999,7 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
         MISSION_ACCEPT: "mission_accept",
         MISSION_COMMIT: "mission_commit",
         MISSION_OPERATE_NPC: "mission_dialogue",
+        MISSION_STATE_REQUEST: "mission_interaction",
         OPEN_MARKET: "open_market",
         CLOSE_MARKET: "close_market",
         RESERVE_MARKET_ITEM: "reserve_market_item",
@@ -10888,13 +10889,17 @@ class GameHandler(BaseRequestHandler):
             )
             return
         quest = self.server.missions.get(mission_id)
-        if (
-            quest is None
-            or not quest.requires_interaction
-            or quest.scene_class != self.scene.class_id
-            or not self.scene.reaches_objective(self.position, quest.action, inclusive=False)
-        ):
-            return
+        if mission_id is None:
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "invalid_request")
+        if quest is None:
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_found")
+        if not quest.requires_interaction:
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+        if quest.scene_class != self.scene.class_id:
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "wrong_scene")
+        if not self.scene.reaches_objective(self.position, quest.action, inclusive=False):
+            reason = "path_blocked" if quest.action.contains(self.position, inclusive=False) else "out_of_range"
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, reason)
         if quest.turn_in_on_interaction:
             try:
                 result = self.server.change_mission(
@@ -10903,17 +10908,20 @@ class GameHandler(BaseRequestHandler):
             except storage_errors.Error as error:
                 record("game_mission_interaction_failed", role_id=self.role_id, reason=type(error).__name__)
                 return
-            if result is not None:
-                self.publish_completed_mission(quest.mission_id)
-                record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
-                self.publish_mission_turn_in(quest, result)
-                if quest.enter_scene_on_turn_in is not None:
-                    self.enter_scene(result[0], destination=self.server.scenes[quest.enter_scene_on_turn_in])
+            if result is None:
+                return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+            self.publish_completed_mission(quest.mission_id)
+            record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
+            self.publish_mission_turn_in(quest, result)
+            if quest.enter_scene_on_turn_in is not None:
+                self.enter_scene(result[0], destination=self.server.scenes[quest.enter_scene_on_turn_in])
             return
         with self.server.world.transaction(write=True) as database:
             updated = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
         if updated:
             self.publish_completed_mission(quest.mission_id)
+        else:
+            diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
 
     def publish_completed_mission(self, mission_id):
         record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)

@@ -5,9 +5,8 @@ import os
 from collections import Counter
 from pathlib import Path
 
-from pwm.config.documents import ConfigFiles
-from pwm.config.scenario import resolve_scenario
-from pwm.config.world import game_options, parse_options
+from acceptance_profile import load_profile
+
 from pwm.game.global_missions import parse_missions
 
 
@@ -54,17 +53,7 @@ def turn_in_counts(paths):
 
 def test_configured_turn_ins():
     """Require the exact set of configured missions in successful turn-in logs."""
-    files = ConfigFiles.load([Path(path) for path in os.environ["PWM_ACCEPTANCE_PROFILE"].split(os.pathsep)])
-    _, args = parse_options(
-        [],
-        database=":memory:",
-        api_port=0,
-        game_port=0,
-        allow_registration=False,
-        require_game=True,
-        scenario=resolve_scenario(files),
-    )
-    _, options = game_options(args)
+    _, _, _, options = load_profile()
     expected = set(parse_missions(options["quest"]))
     assert expected, "No configured missions"
     counts = turn_in_counts(Path(name) for name in os.environ["PWM_ACCEPTANCE_LOGS"].split(os.pathsep))

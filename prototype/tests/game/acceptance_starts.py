@@ -3,11 +3,10 @@
 import math
 import os
 import struct
-from argparse import Namespace
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
-from pathlib import Path
+from contextlib import contextmanager
+from functools import partial
 from threading import Lock
 from time import monotonic, sleep
 
@@ -15,21 +14,18 @@ import pytest
 import test_global_game as fixture
 from acceptance_clock import AcceptanceClock
 from acceptance_navigation import route_to
+from acceptance_profile import load_profile, serve_profile
 from loopback_client import integer, pending_packets, position, text
 from protocol.fixture_fields import scalar_fields
 
-from pwm.api.local_world import LocalWorldServer
 from pwm.config.acceptance import acceptance_gaps
-from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import localized_rows
 from pwm.config.mission_rules import read_mission_rules
-from pwm.config.scenario import resolve_scenario
-from pwm.config.world import game_options, parse_options, world_options
 from pwm.db import combat as combat_store
 from pwm.db import missions as mission_store
 from pwm.db.titles import load_titles
 from pwm.game.global_combat import SKILL_FINISH, TARGET_HP, USE_SKILL
-from pwm.game.global_game import LEAVE_COPY_SCENE, GlobalGameServer
+from pwm.game.global_game import LEAVE_COPY_SCENE
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_missions import (
     MISSION_ABANDON,
@@ -43,7 +39,6 @@ from pwm.game.global_missions import (
     parse_missions,
 )
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
-from pwm.runtime import _reserve_worker
 
 
 def entry_updates(client, command):
@@ -190,20 +185,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     interval = int(os.environ.get("PWM_ACCEPTANCE_RECONNECT_SECONDS", "180"))
     if rounds < 0 or interval <= 0:
         pytest.fail("Use non-negative reconnect rounds and a positive interval in seconds")
-    paths = os.environ["PWM_ACCEPTANCE_PROFILE"].split(os.pathsep)
-    files = ConfigFiles.load([Path(path).resolve() for path in paths])
-    _, args = parse_options(
-        [],
-        database=":memory:",
-        api_port=0,
-        game_port=0,
-        allow_registration=False,
-        require_game=True,
-        scenario=resolve_scenario(files),
-    )
-    lab_args = Namespace(**(vars(args) | {"accounts_file": None, "tls_cert": None, "tls_key": None}))
-    world = world_options(lab_args)
-    primary, options = game_options(args)
+    profile = load_profile()
+    files, args, primary, options = profile
     assert not acceptance_gaps(primary, options, economy=files.model.economy, loot=files.model.loot)
     scenes = {job: scene for scene in (primary, *options["extra_scenes"]) for job in scene.start_professions}
     assert sorted(scenes) == list(range(15))
@@ -217,33 +200,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     case.database = tmp_path / "starts.sqlite3"
     starter_holdings = {}
 
-    def start_game(web, *, startup_database):
-        """Apply the assembled profile in the same transaction as the account upgrade."""
-        return GlobalGameServer(
-            web, 0, primary, startup_database=startup_database, **(options | {"send_mask": fixture.SERVER_MASK})
-        )
-
-    @contextmanager
-    def serve():
-        """Exercise the integrated launcher lifecycle including database disposal."""
-        with ExitStack() as stack:
-            start_web, start_tcp = _reserve_worker(stack), _reserve_worker(stack)
-            web = stack.enter_context(
-                LocalWorldServer(
-                    case.database,
-                    port=0,
-                    settings=files.model,
-                    start_game=start_game,
-                    **(world | {"accounts": accounts}),
-                )
-            )
-            assert web.party_follow == args.party_follow
-            assert web.settings.game == files.model.game
-            game = stack.enter_context(web.game)
-            web.clock = clock
-            start_web(web)
-            start_tcp(game)
-            yield web, game
+    serve = partial(serve_profile, profile, case.database, accounts, clock=clock)
 
     def create_and_walk(model):
         """Verify the initial model, area, intro and the first mission on the same connection."""

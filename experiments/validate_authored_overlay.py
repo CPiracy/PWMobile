@@ -1,4 +1,4 @@
-"""Validate a compiled authored mission draft as a temporary overlay on a base profile."""
+"""Validate a compiled draft or reviewed mission documents as a temporary overlay on a base profile."""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ from pwm.config.base import read_json_profile
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_rules import read_mission_rules
 from pwm.config.scenario import resolve_scenario
+from pwm.config.starter_missions import mission_documents
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_missions import parse_missions
 
@@ -32,6 +33,30 @@ def append_profile(paths, path):
     if isinstance(paths, list):
         return [*paths, path]
     return [paths, path]
+
+
+def review_draft(directory):
+    """Read reviewed TOML files and derive the intended additions from explicit selectors.
+
+    Args:
+        directory: Review directory containing rules.toml and rewards.toml.
+
+    Returns:
+        Draft documents and the mission IDs explicitly selected in the rules.
+
+    Raises:
+        ValueError: A reviewed document is malformed.
+        OSError: A reviewed document cannot be read.
+    """
+    ((rules_path, rules),) = mission_documents(directory / "rules.toml", section="rules")
+    ((_, rewards),) = mission_documents(directory / "rewards.toml", section="rewards")
+    if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+        raise ValueError(f"{rules_path}: Expected an array of authored rule tables")
+    return {
+        "rules": rules,
+        "fixed_rewards": rewards,
+        "assigned_mission_ids": [rule.get("mission_id") for rule in rules],
+    }
 
 
 def validated_draft(directory, draft):
@@ -63,8 +88,11 @@ def validated_draft(directory, draft):
         raise ValueError("Expected distinct positive assigned mission IDs")
     rules_path = directory / "rules.json"
     rewards_path = directory / "rewards.json"
-    rules_path.write_text(json.dumps(draft["rules"]), encoding="utf-8")
-    rewards_path.write_text(json.dumps(draft["fixed_rewards"]), encoding="utf-8")
+    try:
+        rules_path.write_text(json.dumps(draft["rules"]), encoding="utf-8")
+        rewards_path.write_text(json.dumps(draft["fixed_rewards"]), encoding="utf-8")
+    except TypeError as error:
+        raise ValueError(f"Invalid compiled draft value: {error}") from error
     rules = read_mission_rules(rules_path)
     expected = set(assigned)
     if {rule.mission_id for rule in rules.values()} != expected or len(rules) != len(assigned):
@@ -82,7 +110,7 @@ def validate_overlay(profiles, draft):
 
     Args:
         profiles: Base profile TOML paths in normal launch order.
-        draft: Decoded compiled draft from the authoring compiler.
+        draft: Decoded compiled draft or reviewed rules and fixed rewards.
 
     Returns:
         Draft validation status, configured mission counts and remaining acceptance gaps.
@@ -148,10 +176,16 @@ def main(argv=None):
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, action="append", required=True, help="Base TOML in launch order")
-    parser.add_argument("--compiled-draft", type=Path, required=True, help="Local authoring compiler JSON")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--compiled-draft", type=Path, help="Local authoring compiler JSON")
+    source.add_argument("--review-dir", type=Path, help="Reviewed rules.toml and rewards.toml directory")
     args = parser.parse_args(argv)
     try:
-        draft = read_json_profile(args.compiled_draft, encoding="utf-8-sig")
+        draft = (
+            review_draft(args.review_dir)
+            if args.review_dir is not None
+            else read_json_profile(args.compiled_draft, encoding="utf-8-sig")
+        )
         with redirect_stdout(sys.stderr):
             report = validate_overlay(args.profile, draft)
     except (OSError, ValueError) as error:

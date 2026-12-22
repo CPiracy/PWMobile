@@ -109,6 +109,17 @@ prototype/.venv/bin/python experiments/validate_authored_overlay.py \
     --profile path/to/maps.toml --profile path/to/existing.toml --compiled-draft compiled-draft.json
 ```
 
+После ручной правки экспортированных `rules.toml` и `rewards.toml` проверьте
+содержимое каталога вместо исходного JSON:
+
+```bash
+prototype/.venv/bin/python experiments/validate_authored_overlay.py \
+    --profile path/to/maps.toml --profile path/to/existing.toml --review-dir review
+```
+
+Выберите один из двух вариантов. При проверке каталога ожидаемый набор миссий
+берётся из явно указанных `mission_id` в `rules.toml`.
+
 Проверка загружает базовые профили, временно добавляет документы черновика к их
 существующим путям и проверяет точный набор новых миссий штатным загрузчиком.
 Совпадение существующих авторских наград проверяется при компиляции. При проверке

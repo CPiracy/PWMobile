@@ -1,13 +1,14 @@
 """Check generated overlays with the independently authored synthetic world fixture."""
 
 import json
+import re
 from functools import partial
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 import pytest
 import validate_authored_overlay as tool
-from compile_authored_mission_rules import compile_plan
+from compile_authored_mission_rules import compile_plan, export_toml
 from inspect_missing_missions import main as inspect_missing
 from test_profession_starts import add_synthetic_continuation, setup_guide_deliveries
 from test_profession_starts import world as world
@@ -83,7 +84,10 @@ def overlay_inputs(world, tmp_path, capsys):
     return profiles, draft, compiled
 
 
-def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(tmp_path, capsys, monkeypatch, overlay_inputs):
+@pytest.mark.parametrize("input_format", ["draft", "review"])
+def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(
+    tmp_path, capsys, monkeypatch, overlay_inputs, input_format
+):
     """Validate additions and their reused reward without opening storage or transport.
 
     Args:
@@ -91,8 +95,15 @@ def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(tmp_path, 
         capsys: Capture the diagnostic CLI output.
         monkeypatch: Refuse any database connection or socket construction.
         overlay_inputs: Independent base profile and compiled draft.
+        input_format: Compiled JSON or the compiler-generated TOML review directory.
     """
-    profiles, draft, _ = overlay_inputs
+    profiles, draft, compiled = overlay_inputs
+    if input_format == "review":
+        review = tmp_path / "review"
+        export_toml(review, compiled)
+        selection = ["--review-dir", str(review)]
+    else:
+        selection = ["--compiled-draft", str(draft)]
     before = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     with monkeypatch.context() as patch:
         patch.setattr("socket.socket", Mock(side_effect=AssertionError("transport opened")))
@@ -100,7 +111,7 @@ def test_validate_overlay_preserves_inputs_and_reports_remaining_gaps(tmp_path, 
         patch.setattr("sqlite3.dbapi2.connect", Mock(side_effect=AssertionError("database opened")))
         patch.setattr(tool, "TemporaryDirectory", partial(TemporaryDirectory, dir=tmp_path))
         arguments = [item for path in profiles for item in ("--profile", str(path))]
-        tool.main([*arguments, "--compiled-draft", str(draft)])
+        tool.main([*arguments, *selection])
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "draft_validated"
     assert result["validation_scope"] == "loader_and_static_acceptance"
@@ -162,3 +173,71 @@ def test_overlay_rejects_invalid_drafts(overlay_inputs, case, error):
         draft["rules"][0]["action"]["complete_on_accept"] = False
     with pytest.raises(ValueError, match=error):
         tool.validate_overlay(profiles, draft)
+
+
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [
+        ("stale", "Incompatible bonus reference for authored mission 7201"),
+        ("duplicate_selector", "Expected distinct positive assigned mission IDs"),
+        ("missing_selector", "Expected distinct positive assigned mission IDs"),
+        ("unrelated_reward", "Unrelated compiled fixed rewards.*999999"),
+        ("missing_reward", "Missing or invalid reward for mission 7201"),
+        ("duplicate_base_reward", "Duplicate starter bonus IDs"),
+        ("duplicate_reward_field", "rewards.toml"),
+        ("invalid_native_value", "Invalid compiled draft value"),
+    ],
+)
+def test_overlay_rejects_invalid_review_edits(tmp_path, capsys, overlay_inputs, case, error):
+    """Validate the edited TOML documents instead of trusting the original compiler output.
+
+    Args:
+        tmp_path: Disposable directory for the original draft and edited review documents.
+        capsys: Capture the CLI diagnostics.
+        overlay_inputs: Independent base profile and compiled draft.
+        case: Specific invalid manual edit.
+        error: Expected diagnostic from the normal validation path.
+    """
+    profiles, _, draft = overlay_inputs
+    review = tmp_path / "review"
+    export_toml(review, draft)
+    rules = review / "rules.toml"
+    rewards = review / "rewards.toml"
+    if case == "stale":
+        rules.write_text(rules.read_text().replace("bonus_id = 960101", "bonus_id = 960999"))
+        rewards.write_text(rewards.read_text().replace('"960101"', '"960999"'))
+    elif case == "duplicate_selector":
+        rules.write_text(rules.read_text().replace("mission_id = 7202", "mission_id = 7201"))
+    elif case == "missing_selector":
+        rules.write_text(rules.read_text().replace("mission_id = 7201\n", ""))
+    elif case == "unrelated_reward":
+        rewards.write_text(rewards.read_text() + '\n[rewards."999999"]\nexperience = 1\nsilver = 0\n')
+    elif case == "missing_reward":
+        rewards.write_text("[rewards]\n")
+    elif case == "duplicate_base_reward":
+        rewards.write_text(rewards.read_text() + '\n[rewards."95"]\nexperience = 95\nsilver = 11\n')
+    elif case == "duplicate_reward_field":
+        rewards.write_text(rewards.read_text().replace("experience = 2", "experience = 2\nexperience = 5"))
+    elif case == "invalid_native_value":
+        rewards.write_text(rewards.read_text().replace("experience = 2", "experience = 2026-01-01"))
+    before = {path: path.read_bytes() for path in (rules, rewards)}
+    arguments = [item for path in profiles for item in ("--profile", str(path))]
+    with pytest.raises(SystemExit) as failure:
+        tool.main([*arguments, "--review-dir", str(review)])
+    assert failure.value.code == 2
+    assert re.search(error, capsys.readouterr().err)
+    assert {path: path.read_bytes() for path in (rules, rewards)} == before
+
+
+@pytest.mark.parametrize("selection", [[], ["--compiled-draft", "draft.json", "--review-dir", "review"]])
+def test_overlay_requires_exactly_one_draft_source(capsys, selection):
+    """Reject absent or competing draft inputs before reading profile files.
+
+    Args:
+        capsys: Capture the CLI diagnostics.
+        selection: No draft source or both incompatible options.
+    """
+    with pytest.raises(SystemExit) as failure:
+        tool.main(["--profile", "unused.toml", *selection])
+    assert failure.value.code == 2
+    assert "--compiled-draft" in capsys.readouterr().err

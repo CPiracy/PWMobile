@@ -1080,6 +1080,34 @@ def parse_starting_stats(config):
     return profiles
 
 
+def parse_cultivation(config, missions):
+    """Validate the authored advancement trial against the mission profile.
+
+    Args:
+        config: Optional trial mission ID and target level.
+        missions: Configured mission profiles indexed by mission ID.
+
+    Returns:
+        The selected mission ID and target level, or two None values.
+
+    Raises:
+        ValueError: The profile is invalid or does not reference a copy mission.
+    """
+    if config is None:
+        return None, None
+    if (
+        not isinstance(config, dict)
+        or config.keys() != {"target_level", "mission_id"}
+        or not all(positive_item_integer(value) for value in config.values())
+    ):
+        raise ValueError("Cultivation requires a positive target level and mission ID")
+    mission_id = config["mission_id"]
+    mission = missions.get(mission_id)
+    if mission is None or mission.copy_scene is None:
+        raise ValueError("Cultivation requires a configured mission with a copy scene")
+    return mission_id, config["target_level"]
+
+
 def progression_rules(config):
     """Resolve both progression modes without modifying the supplied profile.
 
@@ -13801,21 +13829,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.mission_function_unlocks = tuple(
             mission for mission in self.missions.values() if mission.unlock_function is not None
         )
-        self.cultivation_mission = None
-        self.cultivation_target = None
-        if cultivation is not None:
-            if (
-                not isinstance(cultivation, dict)
-                or cultivation.keys() != {"target_level", "mission_id"}
-                or not all(positive_item_integer(value) for value in cultivation.values())
-            ):
-                raise ValueError("Cultivation requires a positive target level and mission ID")
-            mission_id = cultivation["mission_id"]
-            mission = self.missions.get(mission_id)
-            if mission is None or mission.copy_scene is None:
-                raise ValueError("Cultivation requires a configured mission with a copy scene")
-            self.cultivation_mission = mission_id
-            self.cultivation_target = cultivation["target_level"]
+        self.cultivation_mission, self.cultivation_target = parse_cultivation(cultivation, self.missions)
         self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
         self.has_story_timers = any(
             mission.copy_scene is not None and mission.copy_scene.time_limit_seconds

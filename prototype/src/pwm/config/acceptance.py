@@ -18,6 +18,7 @@ from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_game import (
     ManualLevelGate,
     grow_role,
+    parse_cultivation,
     parse_starting_stats,
     progression_rules,
     scene_instance_routes,
@@ -211,6 +212,7 @@ def acceptance_gaps(
     if options.get("recovery_cast_ms") is None and recovery_routes_enabled(scenes):
         gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")
     missions = parse_missions(options.get("quest") or None)
+    parse_cultivation(options.get("cultivation"), missions)
     if scene_root is not None:
         gaps.extend(report_scene_coverage(scene_root, registered, home, missions))
     automatic, transitions = progression_rules(options.get("progression"))

@@ -119,3 +119,37 @@ def test_copy_routes_have_the_same_diagnostic(problem, diagnostic, entrypoint, t
         GlobalGameServer(web, 0, source, send_mask=b"fixture", **options),
     ):
         pass
+
+
+@pytest.mark.parametrize("trial", ["missing", "ordinary", "copy"])
+@pytest.mark.parametrize("entrypoint", ["preflight", "runtime"])
+def test_cultivation_requires_a_configured_trial_copy(trial, entrypoint, tmp_path):
+    """Reject an unresolved or ordinary mission before claiming a valid trial.
+
+    Args:
+        trial: Configured mission variant.
+        entrypoint: Preflight report or runtime construction.
+        tmp_path: Disposable directory for the game database.
+    """
+    source, options = copy_profile(None)
+    mission = options["quest"]["mission_id"]
+    options["cultivation"] = {"mission_id": mission + (trial == "missing"), "target_level": 7}
+    if trial == "ordinary":
+        options["quest"]["action"] = {"complete_on_accept": True}
+    check = (
+        nullcontext()
+        if trial == "copy"
+        else pytest.raises(ValueError, match="Cultivation requires a configured mission with a copy scene")
+    )
+    if entrypoint == "preflight":
+        with check:
+            acceptance_gaps(source, options)
+        return
+    with (
+        LocalWorldServer(
+            tmp_path / "trial.sqlite3", port=0, accounts={"local": "local-preflight-trial-profile-synthetic"}
+        ) as web,
+        check,
+        GlobalGameServer(web, 0, source, send_mask=b"fixture", **options),
+    ):
+        pass

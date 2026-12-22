@@ -85,6 +85,12 @@ Each starting-chain example for a missing server definition includes
 `mis_type` and `logic_type` when the catalog provides them. A missing catalog
 row has no type information. Client-only rows and local test missions do
 not count toward server coverage.
+The structural `starting_chain_frontiers` remain independent of admission.
+`starting_chain_profession_frontiers` traces a separate path per profession
+and skips configured missions whose starting, client acceptance or instance
+admission excludes that profession. Each example lists unconfigured
+client-only steps in `unconfigured_client_missions`. These paths still
+require checking the actual prerequisite and objective behavior.
 The acceptance check rejects an enabled recharge catalogue or a configured
 test checkout. Both default to off in ordinary worlds. The check also
 validates Practice pills when Practice is configured.

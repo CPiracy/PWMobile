@@ -237,31 +237,52 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     return gaps
 
 
-def starting_chain_frontiers(catalog, missions):
+def starting_chain_frontiers(catalog, missions, *, by_profession=False):
     """Trace the first structural gaps for each authored starting mission.
 
     Traverse all published positive successor links in breadth-first order,
     including client-only rows. The examples describe catalog paths and do
-    not establish branch activation conditions for any profession.
+    not establish branch activation conditions for any profession. When
+    requested, trace each profession separately and skip configured missions
+    with incompatible admission. Unconfigured client steps remain possible
+    structural links and are identified in the examples.
 
     Args:
         catalog: Validated mission links indexed by mission ID.
         missions: Resolved server missions indexed by ID.
+        by_profession: Apply known profession restrictions along each path.
 
     Returns:
         Per-start counts and up to ten shortest path examples, plus the
         combined sets of absent catalog rows and absent server profiles.
     """
     frontiers, missing_rows, missing_profiles = [], set(), set()
-    for start_id, mission in sorted(missions.items()):
-        if not mission.start_professions:
-            continue
+    starts = [
+        (key, sorted(mission.start_professions))
+        for key, mission in sorted(missions.items())
+        if mission.start_professions
+    ]
+    if by_profession:
+        starts = [(key, [profession]) for key, professions in starts for profession in professions]
+    for start_id, professions in starts:
         pending = deque([start_id])
         previous = {start_id: None}
         counts = Counter()
         examples = []
         while pending:
             key = pending.popleft()
+            if by_profession and (configured := missions.get(key)) is not None:
+                restrictions = [configured.start_professions]
+                restrictions.extend(
+                    admission.allowed_professions
+                    for admission in (
+                        getattr(configured, "client_accept", None),
+                        getattr(configured, "copy_scene", None),
+                    )
+                    if admission is not None
+                )
+                if any(allowed and professions[0] not in allowed for allowed in restrictions):
+                    continue
             if key not in catalog:
                 kind = "catalog_row"
                 missing_rows.add(key)
@@ -285,11 +306,17 @@ def starting_chain_frontiers(catalog, missions):
                     mis_type, logic_type = catalog[key][2]
                     if mis_type is not None:
                         example.update(mis_type=mis_type, logic_type=logic_type)
+                if by_profession:
+                    example["unconfigured_client_missions"] = [
+                        entry
+                        for entry in example["path"]
+                        if entry in catalog and catalog[entry][0] and entry not in missions
+                    ]
                 examples.append(example)
         frontiers.append(
             {
                 "start_mission_id": start_id,
-                "start_professions": sorted(mission.start_professions),
+                "start_professions": professions,
                 "missing_catalog_rows": counts["catalog_row"],
                 "missing_server_missions": counts["server_mission"],
                 "examples": examples,
@@ -324,6 +351,7 @@ def mission_chain_gaps(root, missions):
     missing = server.difference(missions)
     missing_by_type = Counter(catalog[key][2] for key in missing)
     frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions)
+    profession_frontiers, _, _ = starting_chain_frontiers(catalog, missions, by_profession=True)
     record(
         "acceptance_mission_coverage",
         catalog_rows=len(catalog),
@@ -340,6 +368,7 @@ def mission_chain_gaps(root, missions):
         configured_client_only=len(configured_client),
         configured_client_only_examples=sorted(configured_client)[:10],
         starting_chain_frontiers=frontiers,
+        starting_chain_profession_frontiers=profession_frontiers,
     )
     gaps = [
         f"CDN starting chains ({len(missions)} configured, {len(catalog)} catalog rows): missing {kind}: "

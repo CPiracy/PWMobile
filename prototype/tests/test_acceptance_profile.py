@@ -967,3 +967,39 @@ def test_preflight_reports_unregistered_quest_scenes(change, missing):
     gaps = acceptance_gaps(scene, {"quest": mission})
     expected = [] if missing is None else [f"Mission 17: missing registered scene {missing}"]
     assert [gap for gap in gaps if gap.startswith("Mission 17:")] == expected
+
+
+def test_profession_frontiers_choose_a_compatible_branch_and_keep_unknown_client_steps(tmp_path, capsys):
+    """Keep structural coverage while finding paths consistent with known profession gates."""
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tNextClassMisID0\n"
+        "1\t0\t2\t3\n2\t0\t4\t5\n3\t0\t6\t-1\n4\t0\t-1\t-1\n5\t0\t-1\t-1\n6\t1\t4\t-1\n"
+    )
+    missions = {
+        1: SimpleNamespace(start_professions=(0, 1)),
+        2: SimpleNamespace(start_professions=(), copy_scene=SimpleNamespace(allowed_professions=(0,))),
+        3: SimpleNamespace(start_professions=(), client_accept=SimpleNamespace(allowed_professions=(1,))),
+    }
+    gaps = mission_chain_gaps(tmp_path, missions)
+    assert len(gaps) == 1 and gaps[0].endswith("missing server missions: 4, 5")
+    event = json.loads(capsys.readouterr().out)
+    assert event["starting_chain_frontiers"][0]["examples"][0]["path"] == [1, 2, 4]
+    first, second = event["starting_chain_profession_frontiers"]
+    assert first["start_professions"] == [0] and second["start_professions"] == [1]
+    assert first["missing_server_missions"] == 2
+    assert first["examples"][0]["unconfigured_client_missions"] == []
+    assert second["missing_server_missions"] == 1
+    assert second["examples"] == [
+        {
+            "kind": "server_mission",
+            "mission_id": 4,
+            "path": [1, 3, 6, 4],
+            "unconfigured_client_missions": [6],
+        }
+    ]

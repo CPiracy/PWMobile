@@ -174,6 +174,70 @@ sent_at = 1
     assert any("0002_role_columns" in sql for sql in snapshot(legacy))
 
 
+@pytest.mark.parametrize(
+    "fault_sql",
+    [
+        "SELECT RAISE(ABORT, 'reject migration');",
+        "UPDATE alembic_version SET version_num = '0001_accounts';",
+    ],
+    ids=["statement-abort", "rewound-revision"],
+)
+def test_failed_wal_upgrade_preserves_committed_roles_and_revision(legacy, fault_sql):
+    """Preserve committed rows after a synthetic migration failure under an active WAL reader.
+
+    Args:
+        legacy: Populated test database with a previous account schema.
+        fault_sql: Injected SQLite trigger action rejecting or silently rewinding the revision update.
+    """
+    with closing(sqlite3.connect(legacy)) as writer:
+        writer.executescript(
+            """
+            CREATE TABLE global_roles(
+                character_id INTEGER PRIMARY KEY, sex INTEGER NOT NULL, profession INTEGER NOT NULL,
+                hair INTEGER NOT NULL, face INTEGER NOT NULL, body INTEGER NOT NULL,
+                x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL
+            );
+            INSERT INTO global_roles VALUES(7, 0, 4, 17, 5, 23, 1, 2, 3);
+            """
+        )
+        writer.executescript(
+            """
+            CREATE TRIGGER reject_revision AFTER UPDATE ON alembic_version
+            WHEN NEW.version_num = '0002_role_columns'
+            BEGIN
+                UPDATE characters SET name = 'Unexpected owner';
+            """
+            + fault_sql
+            + " END;"
+        )
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        with closing(sqlite3.connect(legacy)) as reader:
+            reader.execute("BEGIN")
+            assert reader.execute("SELECT x FROM global_roles").fetchone() == (1,)
+            with writer:
+                writer.execute("UPDATE global_roles SET x=4.25")
+                writer.execute("UPDATE characters SET name='Saved Owner'")
+            before = snapshot(legacy)
+            assert legacy.with_name(legacy.name + "-wal").stat().st_size > 0
+
+            with pytest.raises(sqlite3.DatabaseError), LocalWorldServer(legacy, port=0):
+                pass
+            assert snapshot(legacy) == before
+            assert reader.execute("SELECT x FROM global_roles").fetchone() == (1,)
+            assert reader.execute("SELECT version_num FROM alembic_version").fetchone() == ("0001_accounts",)
+
+            with writer:
+                writer.execute("DROP TRIGGER reject_revision")
+            with LocalWorldServer(legacy, port=0) as world:
+                assert world.account_store.characters("explorer") == [{"id": 7, "name": "Saved Owner"}]
+                with closing(world.connect()) as current:
+                    assert tuple(current.execute("SELECT x, appearance FROM global_roles").fetchone()) == (4.25, b"")
+                    assert (
+                        current.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0002_role_columns"
+                    )
+
+
 def test_deferred_upgrade_error_closes_both_listeners(legacy):
     """Release both bound sockets if SQLite rejects the final startup commit.
 

@@ -19,6 +19,7 @@ DELETE_SLOT_ON_ITEM_CHANGE = """
 """
 ITEM_CONTAINERS = (
     "global_bag",
+    "global_equipment",
     "global_equipped_container",
     "global_depot",
     "global_kitbag",

@@ -71,8 +71,9 @@ def create_slot_schema(database):
 def create_upgrade_schema(database):
     """Remove a rank only when its item leaves the last enabled container.
 
-    Transfers insert the destination before deleting the source. Refresh the
-    triggers on startup because a later profile can enable additional stores.
+    Transfers normally insert the destination before deleting the source.
+    Equipment swaps restore their participants' ranks in the same transaction.
+    Refresh the triggers on startup when a profile enables additional stores.
 
     Args:
         database: World database in the caller's schema transaction.

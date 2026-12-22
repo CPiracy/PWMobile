@@ -3,9 +3,10 @@
 from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, delete, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
-from pwm.db import inventory
+from pwm.db import fate, inventory
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute
+from pwm.db.errors import IntegrityError
+from pwm.db.query import change_one, create_table, execute, table_exists
 
 MAX_EQUIPMENT_SLOT = 24
 
@@ -114,9 +115,16 @@ def _remove_equipment(database, role_id, guid):
 
 
 def equip_stack(database, role_id, source_slot, destination_slot, stack, replaced):
-    """Use the freed backpack slot for the previously equipped item."""
-    inventory.set_quantity(database, role_id, stack.guid, 0)
+    """Use the freed backpack slot for the previously equipped item.
+
+    A swap must erase both occupied slots before inserting their new stacks,
+    so retain the participants' recorded ranks within the same transaction.
+    """
+    upgraded = ()
     if replaced is not None:
+        if table_exists(database, fate.Upgrade):
+            upgraded = tuple(guid for guid in (stack.guid, replaced.guid) if fate.has_upgrade(database, guid))
+        inventory.set_quantity(database, role_id, stack.guid, 0)
         _remove_equipment(database, role_id, replaced.guid)
         _return_to_bag(database, role_id, source_slot, replaced)
     query = insert(Equipment).values(
@@ -128,9 +136,14 @@ def equip_stack(database, role_id, source_slot, destination_slot, stack, replace
         quantity=stack.quantity,
     )
     change_one(database, query, "Could not store the equipment transfer destination item")
+    if replaced is None:
+        inventory.set_quantity(database, role_id, stack.guid, 0)
+    for guid in upgraded:
+        if not fate.has_upgrade(database, guid) and not fate.add_upgrade(database, guid):
+            raise IntegrityError("Could not restore Fate rank during equipment swap")
 
 
 def unequip_stack(database, role_id, destination_slot, stack):
     """Return one equipped item to its selected free slot."""
-    _remove_equipment(database, role_id, stack.guid)
     _return_to_bag(database, role_id, destination_slot, stack)
+    _remove_equipment(database, role_id, stack.guid)

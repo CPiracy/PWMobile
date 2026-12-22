@@ -24,6 +24,7 @@ from google.protobuf.wrappers_pb2 import UInt64Value
 from pwm.config.base import read_json_profile
 from pwm.config.craft import complete_craft
 from pwm.config.progress import ChatEnergy
+from pwm.config.recovery import valid_return
 from pwm.db import chat_energy as energy_store
 from pwm.db import combat as combat_store
 from pwm.db import copy_rewards, floors, visits
@@ -13282,13 +13283,16 @@ class GameHandler(BaseRequestHandler):
         """Send the current position when the client has confirmed its scene.
 
         Returns:
-            The integer centimetres sent, or None before scene confirmation.
+            The integer centimetres sent, or None without a confirmed scene or safe correction.
         """
         if not self.scene_acknowledged:
             return None
         correction = self.position
         if self.scene.require_ground_contact and self.practice_aircraft is None:
-            x, y, z = self.scene.ground_correction(correction)
+            centimetres = self.scene.ground_correction(correction)
+            if not valid_return(self.scene, correction, centimetres):
+                return None
+            x, y, z = centimetres
         else:
             x, y, z = (round(coordinate * 100) for coordinate in correction)
         body = command_type(UPDATE_POSITION)(f1=self.role_id, f2=x, f3=y, f4=z)

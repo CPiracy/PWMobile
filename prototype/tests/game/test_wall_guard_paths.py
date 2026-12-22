@@ -2,11 +2,12 @@
 
 import struct
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 
 from pwm.config.recovery import inspect_point, resolve_recovery_points, valid_return
-from pwm.game.global_game import Scene
+from pwm.game.global_game import GameHandler, Scene
 from pwm.game.global_missions import MissionArea
 from pwm.game.mesh_navigation import GroundMesh
 from pwm.game.navigation import PoleGrid, wire_height
@@ -87,6 +88,29 @@ def test_ground_correction_keeps_the_nearest_walkable_centimetre_on_the_same_sid
     assert scene.accepts_move(start, restored)
     assert scene.accepts_move(restored, start)
     assert valid_return(scene, start, correction)
+
+
+@pytest.mark.parametrize("upper, expected", [(0.507, None), (0.52, (51, 100, 25))])
+def test_position_correction_does_not_leave_the_saved_wall_corridor(upper, expected):
+    """Send the checked correction only when the corridor contains a representable coordinate.
+
+    Args:
+        upper: Upper wall coordinate bounding the corridor.
+        expected: Safe centimetre correction, or None when none fits.
+    """
+    start = (wire_height(0.506), 1.0, 0.25)
+    walls = plane(wire_height(0.505), 0.5, 2) + plane(wire_height(upper), 0.5, 2)
+    scene = scene_with_wall(2, 1, [100, 100], start, walls)
+    assert scene.accepts_entry_position(start, scene.ground_profile)
+    assert scene.accepts_move(start, (start[0], 1, 0.375))
+    handler = Mock(scene=scene, position=start, practice_aircraft=None, scene_acknowledged=True, role_id=1)
+    assert GameHandler.send_position_correction(handler) == expected
+    assert handler.position == start
+    if expected is None:
+        handler.reply.assert_not_called()
+    else:
+        assert valid_return(scene, start, expected)
+        handler.reply.assert_called_once()
 
 
 @pytest.mark.parametrize("blocked", [False, True])

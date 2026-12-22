@@ -5235,21 +5235,22 @@ class GameHandler(BaseRequestHandler):
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
                     if self.server.wallet_defaults:
-                        with self.server.world.transaction() as database:
-                            balances = {
-                                currency: wallet_balance(database, self.role_id, currency, initial)
-                                for currency, initial in sorted(self.server.wallet_defaults.items())
-                            }
-                            if self.server.mail is not None and YUANBAO not in balances:
-                                ordinary_ingots = wallet_balance(database, self.role_id, YUANBAO, None)
-                                if ordinary_ingots is not None:
-                                    balances[YUANBAO] = ordinary_ingots
-                            contribution = (
-                                contribution_balance(database, self.role_id, self.server.starting_contribution)
-                                if self.server.guild_training is not None
-                                else None
-                            )
-                        self.publish_wallet(balances, contribution=contribution)
+                        with self.send_lock:
+                            with self.server.world.transaction() as database:
+                                balances = {
+                                    currency: wallet_balance(database, self.role_id, currency, initial)
+                                    for currency, initial in sorted(self.server.wallet_defaults.items())
+                                }
+                                if self.server.mail is not None and YUANBAO not in balances:
+                                    ordinary_ingots = wallet_balance(database, self.role_id, YUANBAO, None)
+                                    if ordinary_ingots is not None:
+                                        balances[YUANBAO] = ordinary_ingots
+                                contribution = (
+                                    contribution_balance(database, self.role_id, self.server.starting_contribution)
+                                    if self.server.guild_training is not None
+                                    else None
+                                )
+                            self.publish_wallet(balances, contribution=contribution, send_locked=True)
                     self.sync_limit_shop()
                     now = time()
                     self.sync_exchange_count(now)
@@ -7241,20 +7242,28 @@ class GameHandler(BaseRequestHandler):
         self.reply(lab_test_recharges.SYNC_WEEKLY_REWARD, lab_test_recharges.weekly_packet(snapshot))
         self.weekly_recharge_start = week
 
-    def publish_wallet(self, balances, *, contribution=None, pills=None):
+    def publish_wallet(self, balances, *, contribution=None, pills=None, send_locked=False):
         """Publish the role's current wallet and optional Contribution balance.
+
+        During entry the caller holds the send lock from the wallet read to
+        publication, so a newer auction balance cannot precede this snapshot.
 
         Args:
             balances: Current amounts keyed by the wallet currency type.
             contribution: Optional shared Contribution amount.
             pills: Optional updated Spirit and Divinity balances.
+            send_locked: Whether the caller already holds the send lock.
         """
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         if contribution is not None:
             fields[GUILD_CONTRIBUTION_FIELD] = contribution
         if pills:
             fields.update((tag, pills[name]) for name, tag in PILL_FIELDS.items() if name in pills)
-        self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
+        body = encode_attributes({1: self.role_id} | fields)
+        if send_locked:
+            self.write_reply(SYNC_ATTRIBUTES, body)
+        else:
+            self.reply(SYNC_ATTRIBUTES, body)
 
     def publish_auction_balance(self, role_id):
         """Publish the current balance after a completed fixed-price sale.

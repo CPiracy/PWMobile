@@ -11,7 +11,7 @@ import test_global_game as fixture
 import test_global_practice as practice_fixture
 from protocol.fixture_fields import integer, scalar_fields
 
-from pwm.game import local_auction_bid
+from pwm.game import global_auction, local_auction_bid
 from pwm.game.global_game import GameHandler, GlobalGameServer
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_shop import YUANBAO, wallet_balance
@@ -382,3 +382,110 @@ class AuctionDeliveryOrderTest(unittest.TestCase):
                 self.assertEqual(wallet_balance(db, seller_id, YUANBAO, 0), 135)
             updates = [dict(scalar_fields(body))[12] for opcode, body in self.replies(seller) if opcode == 12432]
             self.assertEqual(updates[-1], 135)
+
+    def test_seller_entry_snapshot_cannot_rewind_buyout_balance(self):
+        """Settle a virtual sale between reading the entry wallet and sending its snapshot."""
+        item = 700001
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False}}}
+        auction = {
+            "items": [item],
+            "starting_silver": 100,
+            "max_lots": 2,
+            "base_min": 10,
+            "base_max": 50,
+            "buyout_min": 20,
+            "buyout_max": 100,
+            "fee_rate": 3,
+            "max_fee": 22,
+            "step_percent": 5,
+            "presentation_seconds": 90,
+            "buyout_starting_balance": 75,
+        }
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(bag=bag, auction=auction, game_factory=factory) as (web, game):
+            web.clock = lambda: 100
+            appearance = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
+            seller = game.create_role("local", "EntrySeller", appearance, [42, 131])["id"]
+            buyer = game.create_role("second", "EntryBuyer", appearance, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", seller, item, 1))
+            with web.transaction(write=True) as db:
+                (stack,) = load_bag(db, seller).values()
+                self.assertIsNotNone(global_auction.list_stack(db, game.auction, seller, stack.guid, 10, 30, 100))
+                lot = global_auction.LOT_GUID_BASE + global_auction.owned_lots(db, seller)[0]["id"]
+            buyer_token, _ = self.ticket(web, fixture.OTHER_KEY)
+            _, ticket = self.ticket(web, fixture.TEST_KEY)
+            read, release, sold = Event(), Event(), Event()
+            snapshot = []
+            publish = GameHandler.publish_wallet
+            publish_balance = GameHandler.publish_auction_balance
+
+            def pause_wallet(handler, balances, **kwargs):
+                """Hold the initial balance until the committed sale reaches its notification.
+
+                Args:
+                    handler: Seller's active game connection.
+                    balances: Amounts read for the initial wallet snapshot.
+                    **kwargs: Options for the original wallet publisher.
+                """
+                if handler.role_id == seller and YUANBAO in balances and not read.is_set():
+                    snapshot.append((balances[YUANBAO], handler.send_lock.locked()))
+                    read.set()
+                    if not release.wait(5):
+                        raise TimeoutError("Test did not release the wallet snapshot")
+                return publish(handler, balances, **kwargs)
+
+            def committed_payout(handler, role_id):
+                """Signal the seller's committed proceeds before taking the send lock.
+
+                Args:
+                    handler: Connection receiving a committed auction balance.
+                    role_id: Exact role credited or charged by the sale.
+                """
+                if role_id == seller:
+                    sold.set()
+                return publish_balance(handler, role_id)
+
+            def buy():
+                """Complete the fictional auction sale through its ordinary local API.
+
+                Returns:
+                    HTTP status and parsed purchase receipt.
+                """
+                return fixture.request(
+                    web.server_port,
+                    "POST",
+                    f"/characters/{buyer}/auction/buyout",
+                    buyer_token,
+                    {"lot_id": lot, "price": 30},
+                )
+
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, seller))
+                self.take(client, 12354)
+                self.read_scene(client, seller, config={485: 1, 587: 0, 2147: 1})
+                with (
+                    patch.object(GameHandler, "publish_wallet", pause_wallet),
+                    patch.object(GameHandler, "publish_auction_balance", committed_payout),
+                    ThreadPoolExecutor(max_workers=1) as pool,
+                ):
+                    client.send(10276, integer(1, 1))
+                    try:
+                        self.assertTrue(read.wait(3))
+                        self.assertEqual(snapshot, [(75, True)])
+                        completed = pool.submit(buy)
+                        self.assertTrue(sold.wait(3))
+                        with web.transaction() as db:
+                            self.assertEqual(wallet_balance(db, seller, YUANBAO, 0), 105)
+                            self.assertEqual(wallet_balance(db, buyer, YUANBAO, 0), 45)
+                    finally:
+                        release.set()
+                    self.assertEqual(completed.result(timeout=5)[0], 200)
+                    updates = [
+                        fields[12]
+                        for command, body in self.replies(client)
+                        if command == 12432 and 12 in (fields := dict(scalar_fields(body)))
+                    ]
+                self.assertEqual(updates, [75, 105])
+                self.assertEqual(buy()[0], 200)
+                self.assertNotIn(12432, dict(self.replies(client)))

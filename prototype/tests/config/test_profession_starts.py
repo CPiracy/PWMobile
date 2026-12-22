@@ -1331,6 +1331,89 @@ def test_story_entry_requires_an_explicit_checked_scene_route(world, tmp_path, s
     assert tuple(next(scene for scene in options["extra_scenes"] if scene.class_id == 19).spawn) == (0.75, 2.5, 0.25)
 
 
+@pytest.mark.parametrize(
+    ("mission_id", "limit_id", "logic_id"),
+    [(7001, 901001, 902001), (7807, 901037, 902039)],
+)
+@pytest.mark.parametrize(
+    ("kind", "logic_type", "target_height", "error"),
+    [
+        ("immediate", 3, 3.5, None),
+        ("wait", 12, 3.5, None),
+        ("reach", 3, 3.5, None),
+        ("reach", 3, 3.5001, "Unreachable mission objective"),
+        ("wait", 7, 3.5, "Unsupported authored action"),
+        ("wait_without_delivery", 12, 3.5, "Invalid acceptance or countdown objective"),
+    ],
+)
+def test_generic_authored_action_rules_bind_arbitrary_references(
+    world, tmp_path, mission_id, limit_id, logic_id, kind, logic_type, target_height, error
+):
+    """Resolve the same action shapes for independent neutral mission and rule identifiers.
+
+    Args:
+        world: Launch options for the synthetic cities.
+        tmp_path: Isolated catalog and rule documents.
+        mission_id: Arbitrary continuation mission identifier.
+        limit_id: Matching authored limit identifier.
+        logic_id: Matching authored logic identifier.
+        kind: Type of the authored objective.
+        logic_type: Source catalog action category.
+        target_height: Objective height on or past the permitted correction boundary.
+        error: Expected failure diagnostic, or None for a valid rule.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        parent = next(row for row in data if row[0] == "831")
+        child = parent.copy()
+        for field, value in (
+            ("Id", mission_id),
+            ("LimitID", limit_id),
+            ("LogicType", logic_type),
+            ("LogicID0", logic_id),
+            ("NextMisID0", -1),
+        ):
+            child[header.index(field)] = str(value)
+        parent[header.index("NextMisID0")] = str(mission_id)
+        path.write_text("\n".join("\t".join(row) for row in [header, *data, child]) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        child = next(row.copy() for row in data if row[0] == "831")
+        child[0] = str(mission_id)
+        child[header.index("TarNpcDataID0")] = "0"
+        child[header.index("TarPosX0")] = "0.75"
+        child[header.index("TarPosY0")] = str(target_height)
+        if kind == "wait_without_delivery":
+            child[header.index("ComitNpcDataID")] = "0"
+        locations.write_text("\n".join("\t".join(row) for row in [header, *data, child]) + "\n")
+    action = {
+        "immediate": {"complete_on_accept": True},
+        "wait": {"countdown_seconds": 7},
+        "wait_without_delivery": {"countdown_seconds": 7},
+        "reach": {"reach": {"point": "target", "radius": 0.125, "requires_interaction": False}},
+    }[kind]
+    world.game_mission_rules = tmp_path / "synthetic-rules.json"
+    world.game_mission_rules.write_text(json.dumps([{"limit_id": limit_id, "logic_id": logic_id, "action": action}]))
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    mission = parse_missions(options["quest"])[mission_id]
+    assert mission.prerequisites == (831,)
+    assert mission.turn_in_npc.data_id == mission.npc.data_id == 39
+    assert mission.complete_on_accept is (kind == "immediate")
+    assert mission.countdown_seconds == (7 if kind == "wait" else None)
+    if kind == "reach":
+        assert mission.action.position == (0.75, 2.5, 0.25)
+        assert mission.action.radius == 0.125
+        assert not mission.requires_interaction
+
+
 def setup_authored_copy_rules(world, tmp_path):
     """Provide selected city routes and a grounded copy with explicit source branches."""
 

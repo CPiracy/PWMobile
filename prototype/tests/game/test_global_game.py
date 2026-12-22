@@ -30801,6 +30801,7 @@ intro_cutscene = 8123
             "scene_class": 592,
             "npc": npc,
             "turn_in_npc": npc,
+            "silver": 17,
             "action": {
                 "copy_scene": {
                     "scene_class": 605,
@@ -30827,6 +30828,7 @@ intro_cutscene = 8123
             self.assertEqual(self.take(client, 11461), {1: deadline})
             self.assertEqual(self.take(client, 12974), {1: 293})
             self.take(client, 12908)
+            self.take(client, 12432)
             client.send(11566, integer(1, 293))
             self.assertEqual(self.take(client, 11370), {1: 570})
 
@@ -30836,6 +30838,7 @@ intro_cutscene = 8123
             role = self.create(client, "TimedTrail")
             self.read_scene(client, role, class_id=592)
             client.send(10276, integer(1, 1))
+            self.take(client, 12432)
             self.take(client, 11306)
             client.send(11257, mission)
             self.take(client, 10482)
@@ -30854,18 +30857,35 @@ intro_cutscene = 8123
             self.assertEqual(self.take(client, 11461), {1: 11200})
             self.assertEqual(self.take(client, 11370), {1: 570})
             self.take(client, 12908)
+            self.take(client, 12432)
             self.take(client, 11306)
             now = 11200
             client.send(11841, integer(1, 570))
             self.assertEqual(self.take(client, 11977), {1: 0, 2: 605, 11: 30000})
             client.send(11841, integer(1, 570))
             self.flush_commands(client)
-            now += 30
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_failed_copy_return BEFORE UPDATE OF scene_class ON global_roles
+                    WHEN NEW.scene_class <> OLD.scene_class
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                now += 30
+                game.service_actions()
+                self.flush_commands(client)
+                saved = database.execute(
+                    "SELECT stage, copy_event, copy_deadline FROM global_missions WHERE character_id = ? AND mission_id = ?",
+                    (role, 5602),
+                ).fetchone()
+                self.assertEqual(tuple(saved), (1, 1, 11200))
+                self.assertEqual(game.role("local", role)["scene_class"], 605)
+                database.execute("DROP TRIGGER skip_failed_copy_return")
             state(3)
             state(3)
             self.take(client, 10167)
             self.assertEqual(self.read_scene(client, role, class_id=592, include_config=False), source.spawn)
             client.send(10276, integer(1, 1))
+            self.take(client, 12432)
             client.send(12895, mission)
             self.assertEqual(self.take(client, 12550), {1: 5602, 2: 0})
             client.send(11385, mission)
@@ -30884,6 +30904,7 @@ intro_cutscene = 8123
             self.take(client, 10167)
             self.assertEqual(self.read_scene(client, role, class_id=592, include_config=False), source.spawn)
             client.send(10276, integer(1, 1))
+            self.take(client, 12432)
             self.take(client, 11306)
             client.send(11385, mission)
             begin(13661)
@@ -30899,6 +30920,25 @@ intro_cutscene = 8123
                         (role, 5602),
                     ).fetchone()[:],
                     (2, None),
+                )
+                self.assertIsNone(
+                    database.execute(
+                        "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,)
+                    ).fetchone()
+                )
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            client.send(12895, mission)
+            self.assertEqual(self.take(client, 12550), {1: 5602, 2: 1})
+            self.assertEqual(self.take(client, 12432)[10], 17)
+            client.send(12895, mission)
+            self.assertEqual(self.take(client, 12550), {1: 5602, 2: 0})
+            with closing(web.connect()) as database:
+                self.assertEqual(
+                    database.execute(
+                        "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,)
+                    ).fetchone()[0],
+                    17,
                 )
 
     def test_story_copy_preserves_party_phases_if_completion_write_is_skipped(self):

@@ -1,6 +1,7 @@
 """Audit acquisition paths for a local server item catalog."""
 
 from collections import defaultdict
+from graphlib import CycleError, TopologicalSorter
 from itertools import product
 
 
@@ -96,17 +97,26 @@ def _find_paths(sources):
             if unrestricted in options:
                 continue
             inputs = [routes[key].items() for key in source.get("requires", ())]
-            choices = sorted(source.get("mission_routes", (unrestricted,)), key=lambda pair: sorted(pair[0]))
+            choices = sorted(source.get("mission_routes", (unrestricted,)), key=lambda pair: (sorted(pair[0]), sorted(pair[1])))
             for dependencies in product(*inputs):
                 if unrestricted in options:
                     break
-                for taken, blocked in choices:
-                    for (prior, conflicts), _ in dependencies:
+                for taken, order in choices:
+                    for (prior, constraints), _ in dependencies:
                         taken = taken | prior
-                        blocked = blocked | conflicts
-                    if taken & blocked or any(old <= taken for old, _ in options):
+                        order = order | constraints
+                    if any(old <= taken and edges <= order for old, edges in options):
                         continue
+                    if order:
+                        graph = TopologicalSorter()
+                        for earlier, later in order:
+                            if earlier in taken and later in taken:
+                                graph.add(later, earlier)
+                        try:
+                            graph.prepare()
+                        except CycleError:
+                            continue
                     steps = [name for _, path in dependencies for name in path]
-                    options[taken, blocked] = tuple(dict.fromkeys([*steps, source["name"]]))
+                    options[taken, order] = tuple(dict.fromkeys([*steps, source["name"]]))
                     changed = True
     return {key: next(iter(paths.values())) for key, paths in routes.items() if paths}

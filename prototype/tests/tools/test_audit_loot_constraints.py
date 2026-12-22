@@ -64,6 +64,42 @@ class LootConstraintsTest(unittest.TestCase):
         self.assertIn("Free sample", rows[3]["reason"])
         self.assertNotIn("Mission 101", rows[3]["reason"])
 
+    def test_exchange_needs_one_feasible_order_for_all_materials(self):
+        """Detect a one-way exclusion cycle even when every pair is compatible."""
+        quests = [
+            {
+                "scene_class": 11,
+                "mission_id": mission,
+                "prerequisite_id": None,
+                "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 2},
+                "action": {"complete_on_accept": True},
+                "excluded_missions": [other],
+                "items": [{"item_id": item, "quantity": 1}],
+            }
+            for mission, other, item in ((101, 102, 1), (102, 103, 2), (103, 101, 3))
+        ]
+        manifest = {
+            "catalog": {str(key): str(key) for key in range(1, 6)},
+            "available_targets": [],
+            "available_missions": [101, 102, 103],
+            "sources": [
+                {"name": "First pair", "item_id": 4, "requires": [1, 2]},
+                {"name": "Exchange", "item_id": 5, "requires": [4, 3]},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            report({"targets": []}, manifest, output, missions=quests)
+            rows = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(rows[3]["status"], "reachable")
+            self.assertEqual(rows[4]["status"], "missing")
+            self.assertIn("incompatible", rows[4]["reason"])
+            manifest["sources"].append({"name": "Vendor", "item_id": 3})
+            report({"targets": []}, manifest, output, missions=quests)
+            result = json.loads(output.read_text(encoding="utf-8"))[4]
+            self.assertEqual(result["status"], "reachable")
+            self.assertIn("Vendor", result["reason"])
+
     def test_one_way_restriction_can_be_satisfied_by_ordering(self):
         self.assertEqual(self.audit_exchange(mutual=False)[3]["status"], "reachable")
 

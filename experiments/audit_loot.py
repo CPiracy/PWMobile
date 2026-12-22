@@ -453,27 +453,26 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
             blocked.update(mission.copy_scene.excluded_missions)
         if blocked:
             exclusions[key] = blocked
-    tracked = {other for others in exclusions.values() for other in others}
-    conflicts = {key: {other for other in others if key in exclusions.get(other, ())}
-                 for key, others in exclusions.items()}
-    conflicts = {key: others for key, others in conflicts.items() if others}
+    tracked = exclusions.keys() | {other for others in exclusions.values() for other in others}
 
     def choices(visited):
-        chosen = frozenset(visited & conflicts.keys())
-        return chosen, frozenset(other for key in chosen for other in conflicts[key])
+        """Keep prerequisite order and conditional precedence between incompatible rewards."""
+        order = set(zip(visited, visited[1:]))
+        order.update((key, other) for key in visited for other in exclusions.get(key, ()))
+        return frozenset(visited), frozenset(order)
 
     histories = {}
     starting_silver = mission_vendor.starting_balances.get(SILVER_COIN, 0) if mission_vendor else 0
     role = {"level": manifest.get("level", 1), "profession": manifest.get("profession")}
     for mission in missions.values():
         copy = mission.copy_scene
-        paths = {(frozenset(), (), starting_silver): ()}
+        paths = {((), (), starting_silver): ()}
         if mission.prerequisites:
             paths = {state: path for key in mission.prerequisites for state, path in histories.get(key, {}).items()}
         name = f"Mission {mission.mission_id}"
         blocked = exclusions.get(mission.mission_id)
         if blocked and paths:
-            paths = {state: path for state, path in paths.items() if state[0].isdisjoint(blocked)}
+            paths = {state: path for state, path in paths.items() if blocked.isdisjoint(state[0])}
             if not paths:
                 name += f" (all prerequisite paths conflict with {tuple(sorted(blocked))})"
         available = (bool(paths) and mission.mission_id in manifest.get("available_missions", [])
@@ -510,15 +509,15 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
         if available and mission_vendor:
             paths = {state: path for state, path in paths.items() if state[2] <= MAX_BALANCE - mission.silver}
             available = bool(paths)
-        routes = {choices(visited | {mission.mission_id}) for visited, _, _ in paths} if available else set()
+        step = (mission.mission_id,) if mission.mission_id in tracked else ()
+        routes = {choices(visited + step) for visited, _, _ in paths} if available else set()
         for item in rewards:
             yield {"name": name, "item_id": item, "available": available, "mission_routes": routes}
         if not available:
             continue
         histories[mission.mission_id] = {}
         for (visited, stored, balance), path in paths.items():
-            if mission.mission_id in tracked:
-                visited = visited | {mission.mission_id}
+            visited = visited + step
             if daily or mission_vendor:
                 path = (*path, mission.mission_id)
                 if stored is not None:

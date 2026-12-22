@@ -80,19 +80,20 @@ def report_scene_coverage(root, registered, home):
     return [f"Missing local source scene {key}" for key in missing]
 
 
-def automatic_level_gaps(automatic, limit, professions, stats, models):
-    """Report contiguous automatic levels and flag growth that exceeds storage bounds.
+def automatic_level_gaps(automatic, limit, professions, stats, models, *, manual_rule=None):
+    """Report contiguous automatic levels and flag overflow before or at manual promotion.
 
     Use the same growth operation as a live award. The weakest enabled
     model limits the confirmed reach of its profession. Missing starting
     profiles are reported separately from the table's structural coverage.
 
     Args:
-        automatic: Parsed profession-specific transitions.
+        automatic: Parsed profession-specific transitions, or None.
         limit: Effective automatic level limit.
         professions: Profession codes with configured starts.
         stats: Initial attributes keyed by profession and sex.
         models: Optional creation allowlist.
+        manual_rule: Optional manual transition at the gate.
 
     Returns:
         Diagnostics for transitions whose resulting stats cannot be saved and
@@ -101,7 +102,7 @@ def automatic_level_gaps(automatic, limit, professions, stats, models):
     gaps = []
     through_level = {}
     for profession in sorted(professions):
-        rules = automatic.rules.get(profession, {})
+        rules = automatic.rules.get(profession, {}) if automatic is not None else {}
         end = 1
         while end < limit and end in rules:
             end += 1
@@ -117,7 +118,15 @@ def automatic_level_gaps(automatic, limit, professions, stats, models):
                     through_level[job] = min(through_level[job], level)
                     gaps.append(f"Automatic level {level + 1} exceeds stat limit for {job}:{sex}")
                     break
-    record("acceptance_automatic_levels", limit=limit, through_level=through_level)
+            if (
+                manual_rule is not None
+                and role is not None
+                and role["level"] == limit
+                and grow_role(dict(role, experience=manual_rule[0]), manual_rule) is None
+            ):
+                gaps.append(f"Manual level {limit + 1} exceeds stat limit for {job}:{sex}")
+    if automatic is not None:
+        record("acceptance_automatic_levels", limit=limit, through_level=through_level)
     return gaps, through_level
 
 
@@ -173,9 +182,14 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     professions = starting_routes(scene, registered, missions).keys()
     stats = parse_starting_stats(options.get("starting_stats") or None)
     through_level = {profession: 1 for profession in professions}
-    if automatic is not None:
+    if automatic is not None or gate is not None:
         level_gaps, through_level = automatic_level_gaps(
-            automatic, (gate or automatic).max_auto_level, professions, stats, options.get("creation_models")
+            automatic,
+            (gate or automatic).max_auto_level,
+            professions,
+            stats,
+            options.get("creation_models"),
+            manual_rule=transitions[gate.max_auto_level] if gate is not None else None,
         )
         gaps.extend(level_gaps)
     if gate is not None:

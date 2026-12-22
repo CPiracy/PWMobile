@@ -658,6 +658,40 @@ def candidate_coverage(root, catalog, candidates, missions):
     }
 
 
+def side_chain_frontier(catalog, missions, starting_gaps):
+    """Find the first unconfigured server steps beyond the starting branches.
+
+    Args:
+        catalog: Validated mission links indexed by mission ID.
+        missions: Configured server missions including independent side quests.
+        starting_gaps: Missing steps already reported on starting branches.
+
+    Returns:
+        Count and bounded shortest catalog paths from configured missions,
+        including intermediate client-only steps. Links do not prove admission.
+    """
+    pending = deque(sorted(catalog.keys() & missions.keys()))
+    previous = dict.fromkeys(pending)
+    examples = []
+    count = 0
+    while pending:
+        parent = pending.popleft()
+        for child in sorted(set(catalog[parent][1].values())):
+            if child in previous or child not in catalog:
+                continue
+            previous[child] = parent
+            if catalog[child][0]:
+                pending.append(child)
+            elif child not in starting_gaps:
+                count += 1
+                if len(examples) < 10:
+                    path = [child]
+                    while previous[path[-1]] is not None:
+                        path.append(previous[path[-1]])
+                    examples.append(path[::-1])
+    return count, examples
+
+
 def mission_chain_gaps(root, missions):
     """Identify broken starting branches and unconfigured server missions.
 
@@ -694,6 +728,7 @@ def mission_chain_gaps(root, missions):
             continuation_types["unsupported"] += count
     candidates = {key for key in missing if catalog[key][2] in server_types}
     frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions)
+    side_count, side_paths = side_chain_frontier(catalog, missions, missing_profiles)
     profession_frontiers, _, _ = starting_chain_frontiers(catalog, missions, by_profession=True)
     configured_route_frontiers, _, _ = starting_chain_frontiers(
         catalog, missions, by_profession=True, configured_routes=True
@@ -715,6 +750,8 @@ def mission_chain_gaps(root, missions):
         outside_catalog_examples=sorted(outside)[:10],
         configured_client_only=len(configured_client),
         configured_client_only_examples=sorted(configured_client)[:10],
+        side_chain_missing=side_count,
+        side_chain_examples=side_paths,
         starting_chain_frontiers=frontiers,
         starting_chain_profession_frontiers=profession_frontiers,
         starting_chain_configured_route_frontiers=configured_route_frontiers,

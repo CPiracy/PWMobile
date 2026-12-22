@@ -741,6 +741,38 @@ def test_candidate_parent_coverage_counts_unique_missions_and_direct_links(tmp_p
     }
 
 
+def test_side_routes_follow_client_links_and_stop_at_first_missing_server_step(tmp_path, capsys):
+    """Report one shortest continuation across multiple contacts and client cycles.
+
+    Args:
+        tmp_path: Isolated catalog directory.
+        capsys: Captured profile diagnostics.
+    """
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tNextMisID1\n"
+        "11\t0\t12\t0\n12\t0\t0\t0\n"
+        "21\t0\t22\t23\n22\t1\t23\t24\n23\t1\t22\t25\n"
+        "24\t0\t26\t0\n25\t0\t26\t0\n26\t0\t0\t0\n"
+        "31\t0\t24\t12\n32\t0\t99\t0\n",
+        encoding="utf-8",
+    )
+    missions = {key: SimpleNamespace(start_professions=()) for key in (31, 32, 21)}
+    missions[11] = SimpleNamespace(start_professions=(1,))
+    gaps = mission_chain_gaps(tmp_path, missions)
+    event = json.loads(capsys.readouterr().out)
+    assert event["server_missing"] == 4
+    assert event["side_chain_missing"] == 2
+    assert event["side_chain_examples"] == [[31, 24], [21, 23, 25]]
+    assert any("missing server missions: 12" in gap for gap in gaps)
+    assert any("missing catalog rows: 1, first IDs: 99" in gap for gap in gaps)
+
+
 def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
     """Classify only missing server rows by their mounted mission and logic types."""
     import json

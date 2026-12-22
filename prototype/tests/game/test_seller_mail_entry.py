@@ -40,7 +40,8 @@ class SellerMailEntryTest(unittest.TestCase):
             before_read: Commit prior to the initial inbox snapshot.
         """
         now = 1_800_000_000
-        with patch("pwm.game.global_game.time", return_value=now), self.market_world() as (web, game):
+        with self.market_world() as (web, game):
+            web.clock = lambda: now
             appearance = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
             seller = game.create_role("local", "MailEntrySeller", appearance, [42, 131])["id"]
             sibling = game.create_role("local", "MailEntrySibling", appearance, [42, 131])["id"]
@@ -79,7 +80,7 @@ class SellerMailEntryTest(unittest.TestCase):
                 self.assertEqual(result.payout.bound_ingots, 180)
                 payout.append(result.payout)
                 sold.set()
-                game.notify_market_seller(result.payout, now)
+                game.notify_market_seller(result.payout)
 
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -120,7 +121,7 @@ class SellerMailEntryTest(unittest.TestCase):
                     return [dict(scalar_fields(body))[1] for command, body in self.replies(client) if command == 10041]
 
                 self.assertEqual(select(sibling), [])
-                game.notify_market_seller(payout[0], now)
+                game.notify_market_seller(payout[0])
                 self.assertFalse(any(command == 10041 for command, _ in self.replies(client)))
                 self.assertEqual(select(seller), [payout[0].guid])
                 client.send(10210, integer(1, 1) + integer(2, payout[0].guid))
@@ -128,10 +129,10 @@ class SellerMailEntryTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 10041)[19], 1)
                 client.send(10210, integer(1, 0) + integer(2, payout[0].guid))
                 self.assertEqual(self.take(client, 12524), {1: payout[0].guid})
-                game.notify_market_seller(payout[0], now)
+                game.notify_market_seller(payout[0])
                 self.assertFalse(any(command == 10041 for command, _ in self.replies(client)))
                 self.assertEqual(select(seller), [])
-                game.notify_market_seller(payout[0], now)
+                game.notify_market_seller(payout[0])
                 self.assertFalse(any(command == 10041 for command, _ in self.replies(client)))
                 with web.transaction() as db:
                     self.assertEqual(inbox(db, seller, now), [])

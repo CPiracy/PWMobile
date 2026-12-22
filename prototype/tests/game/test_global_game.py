@@ -8029,7 +8029,7 @@ class GlobalGameTest(LoopbackCase):
                 bought, due = database.execute("SELECT bought_at, approval_due FROM global_market_deals").fetchone()
                 self.assertEqual(due, bought + 60)
 
-        with patch("pwm.game.global_game.time", return_value=due - 1) as clock, self.market_world() as (web, game):
+        with patch("pwm.api.local_world.time", return_value=due - 1) as clock, self.market_world() as (web, game):
             game.settle_market_deals(due - 1)
             with closing(web.connect()) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0], 1)
@@ -8127,7 +8127,10 @@ class GlobalGameTest(LoopbackCase):
             {"guid": guid, "role_id": role, "writer": "Supply", "content": "Notice", "sent_at": sent_at}
             for guid in range(1, 52)
         ]
-        with patch("pwm.game.global_game.time", return_value=expires_at - 1) as clock:
+        with (
+            patch("pwm.api.local_world.time", return_value=expires_at - 1) as clock,
+            patch("pwm.game.global_game.time", side_effect=clock),
+        ):
             with self.serve(mail=mail, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:

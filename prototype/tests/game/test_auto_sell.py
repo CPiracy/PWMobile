@@ -4,7 +4,6 @@ import unittest
 from contextlib import closing
 from dataclasses import replace
 from functools import partial
-from time import time
 
 import test_authored_meridians
 import test_global_game as fixture
@@ -81,15 +80,15 @@ class AutoSellSettingsTest(unittest.TestCase):
             self.assertNotIn(12432, dict(self.replies(client)))
             self.assertEqual(set(load_bag(db, role).values()), set(before.values()))
             market_guid = next(s.guid for s in before.values() if s.item_id == 2417 and not s.bound)
-            now = int(time())
-            web.clock = lambda: now + 600
+            available_at = 1_800_000_000
+            web.clock = lambda: available_at - 1
             with db:
                 db.execute(global_resale.SCHEMA)
-                global_resale.restrict(db, market_guid, now + 300)
+                global_resale.restrict(db, market_guid, available_at)
             client.send(10562, example_body(10562, "sort_accept_auto_sell_synthetic"))
             self.assertNotIn(12432, dict(self.replies(client)))
             self.assertEqual(set(load_bag(db, role).values()), set(before.values()))
-            db.execute("UPDATE global_resale_deadlines SET available_at=?", (now,))
+            web.clock = lambda: available_at
             client.send(10562, example_body(10562, "sort_accept_auto_sell_synthetic"))
             self.assertEqual(dict(scalar_fields(dict(self.replies(client))[12432])), {1: role, 13: 54})
             self.assertEqual([s.quantity for s in load_bag(db, role, kitbag=True).values()], [3])

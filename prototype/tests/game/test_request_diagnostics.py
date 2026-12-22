@@ -225,6 +225,7 @@ def test_market_access_diagnostics(monkeypatch, request_args, market_scene, open
     handler = GameHandler.__new__(GameHandler)
     handler.server = SimpleNamespace(
         request_diagnostics=RequestDiagnostics(),
+        world=SimpleNamespace(clock=lambda: 100),
         market=SimpleNamespace(scene_class=market_scene, is_open=lambda now: open_now),
     )
     handler.scene = Scene(1, (0, 0, 0))
@@ -256,7 +257,7 @@ def test_market_refusal_after_access(monkeypatch, command, operation, reason):
     handler.scene = SimpleNamespace(class_id=1, spawn=handler.position, npcs=[npc])
     handler.server = SimpleNamespace(
         request_diagnostics=RequestDiagnostics(),
-        world=SimpleNamespace(transaction=nullcontext, account_store=None),
+        world=SimpleNamespace(transaction=nullcontext, account_store=None, clock=lambda: 100),
         market=SimpleNamespace(
             scene_class=1, is_open=lambda now: True, npc_data_id=5, radius=2, seller_quotas={}, catalog={}
         ),

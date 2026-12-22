@@ -3638,7 +3638,7 @@ class GameHandler(BaseRequestHandler):
                         else:
                             with self.server.connections_lock:
                                 self.selected_mount_skin = None
-                self.expire_mail(wall_time)
+                self.expire_mail(int(effect_time))
                 self.sync_exchange_count(effect_time)
                 self.sync_activeness(effect_time)
                 self.sync_daily_sign_in(effect_time)
@@ -4085,7 +4085,7 @@ class GameHandler(BaseRequestHandler):
                                 RECEIVE_WORLD_CHAT, deferred.payload, expected_player=player, guild_id=deferred.guild_id
                             )
             elif isinstance(deferred, Mail):
-                self.server.notify_market_seller(deferred, int(time()))
+                self.server.notify_market_seller(deferred)
             elif isinstance(deferred, PreparedItemLinkChat):
                 self.server.broadcast_item_link_chat(deferred)
             elif deferred is not None:
@@ -5265,7 +5265,7 @@ class GameHandler(BaseRequestHandler):
                     if self.server.mail is not None:
                         self.sync_mail()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
-                        self.reply(MY_MARKET_INFO, self.market_snapshot(int(time())))
+                        self.reply(MY_MARKET_INFO, self.market_snapshot(int(world_now)))
             if first_ack and self.practice_aircraft is not None:
                 self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
             if (
@@ -7338,7 +7338,7 @@ class GameHandler(BaseRequestHandler):
             An immediate payout to notify the seller about, or None.
         """
         lab = self.server.market
-        now = int(time())
+        now = int(self.server.world.clock())
         if request is None:
             return diagnose_request(self.server, message, "invalid_request")
         if self.scene.class_id != lab.scene_class:
@@ -7657,9 +7657,7 @@ class GameHandler(BaseRequestHandler):
                 global_auction.AuctionBuyResult(auction_guid=receipt["lot_id"]).SerializeToString(),
             )
             return
-        auction_clock = (
-            self.server.world.clock if local_fixed_price or self.server.test_bid_credits is not None else time
-        )
+        auction_clock = self.server.world.clock
         if message in (global_auction.SELL_INFO, global_auction.LOOK):
             bids = (
                 message == global_auction.LOOK
@@ -7757,7 +7755,7 @@ class GameHandler(BaseRequestHandler):
 
     def sync_mail(self):
         """Remove expired messages from view and publish the current inbox."""
-        now = int(time())
+        now = int(self.server.world.clock())
         self.expire_mail(now)
         with self.server.world.transaction() as database:
             inbox = mail_inbox(database, self.role_id, now)
@@ -7789,7 +7787,7 @@ class GameHandler(BaseRequestHandler):
         operation, guids = args
         if operation not in (READ_MAIL, CLAIM_MAIL, DELETE_MAIL, STORE_MAIL):
             return
-        now = int(time())
+        now = int(self.server.world.clock())
         with self.server.world.transaction(write=True) as database:
             if operation in (READ_MAIL, STORE_MAIL):
                 update_mail = read_mail if operation == READ_MAIL else toggle_favorite
@@ -9383,7 +9381,7 @@ class GameHandler(BaseRequestHandler):
                         offers[item_id] = (SILVER_INGOTS if shop == 0 else ZHENBAO_COIN, price)
         if not offers:
             return
-        now = int(time())
+        now = int(self.server.world.clock())
         for kitbag in (False, True):
             if kitbag and self.server.kitbag_items is None:
                 continue
@@ -10970,7 +10968,7 @@ class GameHandler(BaseRequestHandler):
                 claimed = global_achievements.claimed_records(database, self.role_id)
                 if global_achievements.earned_points(records, role["level"], claimed) < entry.min_points:
                     return
-                now = int(time())
+                now = int(self.server.world.clock())
                 result = global_achievements.claim_point_reward(
                     database,
                     self.role_id,
@@ -13938,7 +13936,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         if mail is None and (self.market is not None or self.auction is not None or item_mail):
             mail = []
-        self.mail = parse_mail(mail, self.bag, int(time()))
+        self.mail = parse_mail(mail, self.bag, int(world.clock()))
         self.wallet_defaults = store_balances(
             bag=self.bag,
             shop=self.shop,
@@ -14615,16 +14613,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 with self.world.transaction(write=True) as database:
                     mail = approve_market_purchase(database, deal_id, now)
                 if mail is not None:
-                    self.notify_market_seller(mail, now)
+                    self.notify_market_seller(mail)
             except (storage_errors.Error, ValueError) as error:
                 record("market_payout_failed", deal_id=deal_id, error=str(error))
 
-    def notify_market_seller(self, mail, now):
+    def notify_market_seller(self, mail):
         """Publish a committed payout omitted from the initial inbox snapshot.
 
         Args:
             mail: Saved payout message.
-            now: Current world time in seconds.
         """
         with self.world.transaction() as database:
             account_id = role_store.account_for_role(database, mail.role_id)
@@ -14636,7 +14633,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 handler = self.active_handler(account, mail.role_id)
                 if handler is not None and mail.guid not in handler.entry_mail_guids:
                     try:
-                        handler.sync_deliveries([mail], now)
+                        handler.sync_deliveries([mail], int(self.world.clock()))
                     except OSError:
                         pass
 
@@ -16114,7 +16111,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.duels.pairs:
                 self.advance_duels_locked(self.world.clock())
         if self.market is not None:
-            current_second = int(time())
+            current_second = int(self.world.clock())
             if current_second != self.last_market_review:
                 self.last_market_review = current_second
                 try:
@@ -18295,7 +18292,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if account is not None and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
                 if isinstance(delivered, Mail):
-                    handler.sync_deliveries([delivered], delivered.sent_at)
+                    handler.sync_deliveries([delivered], int(self.world.clock()))
                 else:
                     handler.publish_bag_slots(delivered, recipient_id=role_id, defer_entry=True)
 
@@ -18371,7 +18368,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 role_id,
                 self.bag,
                 body,
-                int(time()),
+                int(self.world.clock()),
                 starting_silver=self.wallet_defaults[SILVER_COIN],
             )
         if (slots or balances) and (sender := self.active_handler(account, role_id)) is not None:
@@ -19395,7 +19392,7 @@ class GlobalGameServer(ThreadingTCPServer):
             with suppress(OSError):
                 handler.publish_bag_slots(changes)
                 if letter is not None:
-                    handler.sync_deliveries([letter], letter.sent_at)
+                    handler.sync_deliveries([letter], int(self.world.clock()))
         return state
 
     def item_refinement(self, account, role_id, guid, *, improve=False, request=None, auto_order=None):

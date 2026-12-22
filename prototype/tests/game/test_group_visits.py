@@ -678,15 +678,24 @@ def assert_recovery_reentry(world, scene, point, saved=None):
             assert world.game.role(world.account_id, world.role) == saved
 
 
-def test_active_group_recovery_stays_on_floor(recovery_world):
+@pytest.mark.parametrize("peer_rejoined", [False, True])
+def test_active_group_recovery_stays_on_floor(recovery_world, peer_rejoined):
     """Recover to the verified Safe in the same unique room and floor.
 
     Args:
         recovery_world: Running group recovery fixture.
+        peer_rejoined: Whether a different participant renews their membership.
     """
     world = recovery_world
     with recovery_client(world) as session:
         finish = prepare_recovery(world, session)
+        if peer_rejoined:
+            with world.web.transaction(write=True) as db:
+                _, peer = world.entries[2]
+                membership = local_party.party_for(db, peer)
+                local_party.leave(db, peer, membership["id"], membership["membership_id"])
+                local_party.join(db, peer, membership["id"])
+                assert local_party.party_for(db, peer)["membership_id"] != membership["membership_id"]
         messages = complete_recovery(session, finish)
         assert dict(scalar_fields(messages[10937])) == {1: world.role, 2: 2, 3: 900901}
         assert 10049 in messages
@@ -745,21 +754,25 @@ def test_unusable_floor_safe_returns_to_personal_origin(recovery_world):
     assert_recovery_reentry(world, world.source, point, saved)
 
 
-@pytest.mark.parametrize("invalidated", ["membership", "deadline"])
+@pytest.mark.parametrize("invalidated", ["membership", "rejoined", "deadline"])
 def test_group_recovery_returns_if_admission_expires(recovery_world, invalidated):
     """Return to the personal origin after losing admission during a cast.
 
     Args:
         recovery_world: Running group recovery fixture.
-        invalidated: Membership removal or the room deadline.
+        invalidated: Membership removal, renewed membership or the room deadline.
     """
     world = recovery_world
     with recovery_client(world) as session:
         finish = prepare_recovery(world, session)
-        if invalidated == "membership":
+        if invalidated != "deadline":
             with world.web.transaction(write=True) as db:
                 membership = local_party.party_for(db, world.role)
                 local_party.leave(db, world.role, membership["id"], membership["membership_id"])
+                if invalidated == "rejoined":
+                    local_party.join(db, world.role, membership["id"])
+                    renewed = local_party.party_for(db, world.role)
+                    assert renewed["membership_id"] != membership["membership_id"]
         else:
             world.now[0] = world.room.copy_deadline
         messages = complete_recovery(session, finish)
@@ -768,6 +781,42 @@ def test_group_recovery_returns_if_admission_expires(recovery_world, invalidated
         point = visits.return_point(session.original[world.role], world.source)
         saved = assert_recovery_state(world, world.source, point, None)
     assert_recovery_reentry(world, world.source, point, saved)
+
+
+def test_group_recovery_cannot_override_copy_leave(recovery_world):
+    """Cancel a pending recovery when the character leaves the copy.
+
+    Args:
+        recovery_world: Active group and character on the selected floor.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+        point = visits.return_point(session.original[world.role], world.source)
+        session.client.send(10449)
+        assignment = world.checks.take(session.client, 10954)
+        assert (assignment[1], assignment[2]) == (world.source.class_id, world.source.instance)
+        assert tuple(unpack("<f", assignment[field])[0] for field in (6, 7, 8)) == point
+        synchronize(session.client)
+        assert not ({10937, 10049, 10954} & complete_recovery(session, finish).keys())
+        saved = assert_recovery_state(world, world.source, point, None)
+    assert_recovery_reentry(world, world.source, point, saved)
+
+
+def test_group_recovery_cannot_override_reconnected_role(recovery_world):
+    """Discard an old cast when its character reconnects to the same room.
+
+    Args:
+        recovery_world: Active group and character on the selected floor.
+    """
+    world = recovery_world
+    with recovery_client(world) as session:
+        finish = prepare_recovery(world, session)
+    with recovery_client(world) as reconnected:
+        assert reconnected.saved == session.saved
+        assert not ({10937, 10049, 10954} & complete_recovery(reconnected, finish).keys())
+        saved = assert_recovery_state(world, world.current, world.current.spawn, session.original[world.role])
+    assert_recovery_reentry(world, world.current, world.current.spawn, saved)
 
 
 @pytest.mark.parametrize("recovery_world", ["blocked-origin", "no-safe"], indirect=True)

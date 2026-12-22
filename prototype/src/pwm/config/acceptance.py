@@ -528,7 +528,7 @@ def starting_chain_frontiers(catalog, missions, *, by_profession=False, configur
             elif (
                 configured_routes
                 and configured is not None
-                and getattr(configured, "prerequisites", ())
+                and getattr(configured, "prerequisites", None) is not None
                 and not has_prerequisite_route(configured, missions, order, profession=professions[0])
             ):
                 kind = "configured_route"

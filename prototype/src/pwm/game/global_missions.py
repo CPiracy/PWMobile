@@ -349,6 +349,11 @@ class MissionProfile:
             deadline = (time() if now is None else now) + self.countdown_seconds
         return mission_store.accept(database, role_id, self.mission_id, stage, deadline)
 
+    @property
+    def abandonable(self):
+        """Report whether an unclaimed mission can be abandoned."""
+        return self.can_abandon and self.mission_id >= MIN_ABANDONABLE_MISSION_ID and self.copy_scene is None
+
     def abandon(self, database, account_id, role_id):
         """Remove an unclaimed quest owned by the account.
 
@@ -367,7 +372,7 @@ class MissionProfile:
         Raises:
             pwm.db.errors.Error: The mission could not be updated.
         """
-        if not self.can_abandon or self.mission_id < MIN_ABANDONABLE_MISSION_ID or self.copy_scene is not None:
+        if not self.abandonable:
             return False
         return mission_store.abandon(database, account_id, role_id, self.mission_id)
 
@@ -472,7 +477,8 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         mission: Mission being added to the ordered profile.
         missions: Validated earlier missions indexed by ID.
         order: Profile positions for the current and earlier missions.
-        profession: Optional profession that must be admitted by every step.
+        profession: Optional profession whose non-abandonable starters remain recorded
+            and that must be admitted by every step.
         active_starter: Initial mission that must stay active throughout the route.
         unavailable: Mission IDs locked until after the required mission is completed.
 
@@ -480,15 +486,23 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         Whether one profession can reach a root without crossing an excluded step.
     """
     professions = None if profession is None else frozenset({profession})
+    started = set()
+    if profession is not None:
+        started.update(
+            key
+            for key, starter in missions.items()
+            if profession in starter.start_professions and not starter.abandonable
+        )
+    if active_starter is not None:
+        started.add(active_starter)
     pending = [(mission, frozenset(), professions)]
     seen = set()
     while pending:
         current, blocked, professions = pending.pop()
         if current.mission_id in blocked or current.mission_id in unavailable or current.mission_id == active_starter:
             continue
-        if active_starter is not None and (
-            active_starter in current.excluded_missions
-            or (current.copy_scene is not None and active_starter in current.copy_scene.excluded_missions)
+        if started.intersection(current.excluded_missions) or (
+            current.copy_scene is not None and started.intersection(current.copy_scene.excluded_missions)
         ):
             continue
         restrictions = [current.start_professions]

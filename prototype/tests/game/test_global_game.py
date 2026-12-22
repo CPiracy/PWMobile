@@ -19,7 +19,8 @@ from listeners import running_listeners
 from loopback_client import SERVER_MASK, SPAWN, Client, LoopbackCase, assert_game_config, integer, position, text
 from protocol.examples import example_body
 from protocol.fixture_fields import blob, real, scalar_fields, varint
-from test_local_world import TEST_KEY, request
+from sqlalchemy import event
+from test_local_world import TEST_KEY, request, short_busy_timeout
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
 from pwm.game import global_battle_standings, local_auction_bid, local_campaign, local_friends, local_guild, local_party
@@ -2887,6 +2888,7 @@ class GlobalGameTest(LoopbackCase):
                 self.flush_commands(runner)
                 self.flush_commands(peer)
 
+                event.listen(web.account_store.engine, "checkout", short_busy_timeout)
                 with closing(web.connect()) as writer, writer:
                     writer.execute("BEGIN IMMEDIATE")
                     runner.send(13032, position(attempted))
@@ -21461,11 +21463,6 @@ class GlobalGameTest(LoopbackCase):
 
     def test_role_creation_reports_real_sqlite_writer_contention_once(self):
         """Diagnose a blocked transaction before any character write in either journal mode."""
-        from sqlalchemy import event
-
-        def short_busy_timeout(connection, *_):
-            """Keep the real SQLite lock check deterministic and short."""
-            connection.execute("PRAGMA busy_timeout = 10").close()
 
         for mode in ("delete", "wal"):
             self.database = self.directory / f"creation-{mode}.sqlite3"
@@ -21495,14 +21492,8 @@ class GlobalGameTest(LoopbackCase):
 
     def test_role_initial_scene_reports_storage_busy_after_creation_commit(self):
         """Keep the saved role and identify a real lock during its first scene assignment."""
-        from sqlalchemy import event
-
         scene = Scene(11, (1.25, 2.5, 3.75), extra_lines=1)
         committed, lock_ready = Event(), Event()
-
-        def short_busy_timeout(connection, *_):
-            """Reduce the native busy timeout only in this isolated test."""
-            connection.execute("PRAGMA busy_timeout = 10").close()
 
         with (
             self.serve(scene) as (web, game),

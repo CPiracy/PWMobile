@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from listeners import running_listeners
+from sqlalchemy import event
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
 
@@ -39,6 +40,11 @@ def request(port, method, path, token=None, body=None, host="127.0.0.1", tls=Non
         return response.status, json.loads(response.read())
     finally:
         connection.close()
+
+
+def short_busy_timeout(connection, *_):
+    """Report a genuine SQLite lock promptly on each test connection."""
+    connection.execute("PRAGMA busy_timeout = 10").close()
 
 
 class LocalWorldTest(unittest.TestCase):
@@ -269,7 +275,9 @@ class LocalWorldTest(unittest.TestCase):
             reply.assert_called_once_with(400, {"error": "incomplete_body"})
 
     def test_locked_database_returns_json_and_allows_retry(self):
-        with self.serve() as port:
+        with LocalWorldServer(self.database, TEST_KEY, port=0) as server, running_listeners(server):
+            event.listen(server.account_store.engine, "checkout", short_busy_timeout)
+            port = server.server_port
             token = self.login(port)
             with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
                 database.execute("BEGIN EXCLUSIVE")

@@ -221,22 +221,23 @@ def acceptance_gaps(
     professions = starts.keys()
     starting_scenes = {profile.class_id for profile in starts.values()}
     stats = parse_starting_stats(options.get("starting_stats") or None)
-    through_level = {profession: 1 for profession in professions}
-    if automatic is not None or gate is not None:
+    level_professions = professions if models is None else {profession for profession, _ in models}
+    through_level = {profession: 1 for profession in level_professions}
+    if (level_limit := gate or automatic) is not None:
         level_gaps, through_level = automatic_level_gaps(
             automatic,
-            (gate or automatic).max_auto_level,
-            professions,
+            level_limit.max_auto_level,
+            level_professions,
             stats,
             models,
             manual_rule=transitions[gate.max_auto_level] if gate is not None else None,
         )
         gaps.extend(level_gaps)
-    if gate is not None:
+        label = "Level gate" if gate is not None else "Automatic progression"
         for profession, level in sorted(through_level.items()):
-            if level < gate.max_auto_level:
+            if level < level_limit.max_auto_level:
                 gaps.append(
-                    f"Level gate: profession {profession} cannot reach level {gate.max_auto_level} "
+                    f"{label}: profession {profession} cannot reach level {level_limit.max_auto_level} "
                     f"(automatic progression stops at level {level})"
                 )
     copy_event_quests = {}

@@ -105,6 +105,41 @@ def test_preflight_checks_an_allowed_profession_using_the_primary_scene(with_mis
     assert "--game-scene: missing intro_cutscene for starting scene 11" in acceptance_gaps(fallback, options)
 
 
+@pytest.mark.parametrize(
+    ("missing_transition", "allow_other", "expected"),
+    [
+        (False, False, []),
+        (
+            True,
+            False,
+            ["Automatic progression: profession 1 cannot reach level 4 (automatic progression stops at level 2)"],
+        ),
+        (
+            False,
+            True,
+            ["Automatic progression: profession 2 cannot reach level 4 (automatic progression stops at level 1)"],
+        ),
+    ],
+)
+def test_incomplete_automatic_levels_are_reported_without_manual_gate(missing_transition, allow_other, expected):
+    """Check the declared automatic range for each permitted starting profession.
+
+    Args:
+        missing_transition: Omit one transition in the declared level range.
+        allow_other: Admit the other profession with no transition table.
+        expected: Relevant strict acceptance diagnostics.
+    """
+    scene, options = progression_profile("strength", None)
+    scene = replace(scene, start_professions=(1, 2))
+    options["starting_stats"]["2:0"] = options["starting_stats"]["1:0"]
+    if allow_other:
+        options["creation_models"].add((2, 0))
+    if missing_transition:
+        del options["progression"]["automatic"]["levels"]["2"]
+    gaps = acceptance_gaps(scene, options)
+    assert [gap for gap in gaps if gap.startswith("Automatic progression:")] == expected
+
+
 def test_disabled_model_does_not_limit_the_reported_level():
     """Exclude an unavailable model from the transition checks."""
     scene, options = progression_profile("strength", 1)

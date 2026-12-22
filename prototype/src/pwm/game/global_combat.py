@@ -21,7 +21,7 @@ from pwm.db.combat import save_practice_skill_rank as save_practice_skill_rank
 from pwm.db.errors import IntegrityError, ProgrammingError
 from pwm.db.transaction import has_transaction
 from pwm.game.global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
-from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
+from pwm.game.global_missions import COMPLETED, MAX_EXPERIENCE, has_prerequisite_route, mission_stage
 from pwm.protocol.catalog import command_type, single_values
 
 USE_SKILL = 12890
@@ -666,24 +666,36 @@ def mission_loot_gaps(missions, scenes, targets):
             if target is not None and target.shared_respawn_ms is None:
                 sources[scene.class_id, actor.data_id].add(target.requires_mission)
 
+    order = {key: index for index, key in enumerate(missions)}
     gaps = []
     for mission in missions.values():
         if mission.loot is None:
             continue
         gates = sources[mission.scene_class, mission.loot.npc_data_id]
-        if not any(
-            gate is None
-            or (
-                not missions[gate].complete_on_accept
-                and not requires_predecessor(missions, mission.mission_id, gate)
-                and not requires_predecessor(missions, gate, mission.mission_id)
-            )
-            for gate in gates
+        if None in gates or mission.mission_id in gates:
+            continue
+        candidates = [missions[key] for key in gates if not missions[key].complete_on_accept]
+        prefix = (
+            f"--game-combat: mission {mission.mission_id} has no possible private defeat source "
+            f"for loot NPC {mission.loot.npc_data_id} in scene {mission.scene_class}"
+        )
+        if mission.start_professions:
+            missing = [
+                str(job)
+                for job in sorted(mission.start_professions)
+                if not any(
+                    has_prerequisite_route(gate, missions, order, profession=job, active_starter=mission.mission_id)
+                    for gate in candidates
+                )
+            ]
+            if missing:
+                gaps.append(f"{prefix} for professions " + ", ".join(missing))
+        elif not any(
+            not requires_predecessor(missions, mission.mission_id, gate.mission_id)
+            and not requires_predecessor(missions, gate.mission_id, mission.mission_id)
+            for gate in candidates
         ):
-            gaps.append(
-                f"--game-combat: mission {mission.mission_id} has no possible private defeat source "
-                f"for loot NPC {mission.loot.npc_data_id} in scene {mission.scene_class}"
-            )
+            gaps.append(prefix)
     return gaps
 
 

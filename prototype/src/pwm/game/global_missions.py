@@ -460,7 +460,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                 )
 
 
-def has_prerequisite_route(mission, missions, order, *, profession=None):
+def has_prerequisite_route(mission, missions, order, *, profession=None, active_starter=None):
     """Check that one profession satisfies all admission conditions along an entire route.
 
     Earlier missions have already passed validation. A new restriction can
@@ -473,6 +473,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None):
         missions: Validated earlier missions indexed by ID.
         order: Profile positions for the current and earlier missions.
         profession: Optional profession that must be admitted by every step.
+        active_starter: Initial mission that must stay active throughout the route.
 
     Returns:
         Whether one profession can reach a root without crossing an excluded step.
@@ -482,7 +483,12 @@ def has_prerequisite_route(mission, missions, order, *, profession=None):
     seen = set()
     while pending:
         current, blocked, professions = pending.pop()
-        if current.mission_id in blocked:
+        if current.mission_id in blocked or current.mission_id == active_starter:
+            continue
+        if active_starter is not None and (
+            active_starter in current.excluded_missions
+            or (current.copy_scene is not None and active_starter in current.copy_scene.excluded_missions)
+        ):
             continue
         restrictions = [current.start_professions]
         if current.client_accept is not None:
@@ -502,7 +508,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None):
             blocked = blocked.union(current.copy_scene.excluded_missions)
         index = order[current.mission_id]
         blocked = frozenset(key for key in blocked if order.get(key, index) < index)
-        if not blocked and professions is None:
+        if not blocked and professions is None and active_starter is None:
             return True
         state = current.mission_id, blocked, professions
         if state not in seen:

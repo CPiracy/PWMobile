@@ -135,6 +135,67 @@ def test_loot_source_check_follows_deep_prerequisites(alternative):
     assert bool(gaps) is not alternative
 
 
+@pytest.mark.parametrize(
+    ("block", "alternative", "possible"),
+    [
+        ("copy", False, False),
+        ("mission", False, False),
+        ("earlier", False, False),
+        ("profession", False, False),
+        ("copy", True, True),
+        ("earlier", True, True),
+        ("none", False, True),
+    ],
+)
+def test_starter_loot_requires_a_gate_compatible_with_the_active_objective(block, alternative, possible):
+    """Require a viable route to a gated enemy while the starter is active.
+
+    Args:
+        block: Admission condition placed on the gate or its prerequisite.
+        alternative: Include an independent source or a second prerequisite.
+        possible: Whether the starter can obtain its loot.
+    """
+    scene = Scene(
+        11,
+        (0, 0, 0),
+        start_professions=(1,),
+        npcs=(SceneNpc(1002, 2002, (1, 0, 0), 1, 2), SceneNpc(1003, 2002, (2, 0, 0), 1, 2)),
+    )
+    trial = Scene(22, (0, 0, 0), exit_to=11, npcs=(SceneNpc(2001, 3001, (0, 0, 0), 1, 2),))
+    starter = dict(QUEST, npc=None, start_professions=[1], turn_in_npc=GUIDE)
+    previous = dict(PREVIOUS, excluded_missions=[901] if block == "earlier" else [])
+    battle = {
+        "mission_id": 902,
+        "scene_class": 11,
+        "npc": GUIDE,
+        "excluded_missions": [901] if block == "mission" else [],
+        "action": {
+            "copy_scene": {
+                "scene_class": 22,
+                "min_level": 1,
+                "profession": 2 if block == "profession" else 1,
+                "excluded_missions": [901] if block == "copy" else [],
+                "defeat_targets": [2001],
+                "return_position": [0, 0, 0],
+            }
+        },
+    }
+    targets = [dict(TARGET, requires_mission=902), dict(TARGET, scene_class=22, server_id=2001, requires_mission=902)]
+    if block == "earlier" and alternative:
+        battle["prerequisite_any_of"] = [900, 899]
+    else:
+        battle["prerequisite_id"] = 900
+        if alternative:
+            targets.append(dict(TARGET, server_id=1003))
+    options = {
+        "quest": [starter, ROOT, ALTERNATIVE, previous, battle],
+        "extra_scenes": (trial,),
+        "combat": {"attacks": [ATTACK], "targets": targets},
+    }
+    gaps = acceptance_gaps(scene, options)
+    assert any("mission 901 has no possible private defeat source" in gap for gap in gaps) is not possible
+
+
 @pytest.mark.parametrize("kind", ["loot", "battle"])
 @pytest.mark.parametrize(("admitted", "missing"), [([1], []), ([0, 1], [0]), ([1, 2, 0], [0, 2])])
 def test_preflight_checks_basic_attacks_only_for_reachable_professions(kind, admitted, missing):

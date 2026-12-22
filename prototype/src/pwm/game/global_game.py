@@ -3054,6 +3054,7 @@ class GameHandler(BaseRequestHandler):
         self.buyback_slots = set()
         self.equipment_slots = set()
         self.mail_expirations = {}
+        self.entry_mail_guids = set()
         self.attack_sequence = None
         self.cuju_score_snapshot = None
         self.loudspeaker_sequence = None
@@ -7759,6 +7760,7 @@ class GameHandler(BaseRequestHandler):
         self.expire_mail(now)
         with self.server.world.transaction() as database:
             inbox = mail_inbox(database, self.role_id, now)
+        self.entry_mail_guids = {mail.guid for mail in inbox}
         for mail in inbox:
             self.publish_mail(mail)
 
@@ -11857,6 +11859,7 @@ class GameHandler(BaseRequestHandler):
             self.home_decoration_guid = None
             self.star_shift_draft = None
             self.entry_friend_list = None
+            self.entry_mail_guids.clear()
             self.role_id = None
             self.voice_receipts.clear()
             self.world_chat_author = None
@@ -12828,6 +12831,7 @@ class GameHandler(BaseRequestHandler):
                 self.world_chat_author = None
                 self.voice_receipts.clear()
                 self.mail_expirations.clear()
+                self.entry_mail_guids.clear()
         self.set_scene_player(None)
         if leaving_cuju_round_id is not None:
             self.server.publish_cuju_score(leaving_cuju_round_id)
@@ -14615,7 +14619,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 record("market_payout_failed", deal_id=deal_id, error=str(error))
 
     def notify_market_seller(self, mail, now):
-        """Publish a committed payout after releasing the buyer's account lock."""
+        """Publish a committed payout omitted from the initial inbox snapshot.
+
+        Args:
+            mail: Saved payout message.
+            now: Current world time in seconds.
+        """
         with self.world.transaction() as database:
             account_id = role_store.account_for_role(database, mail.role_id)
             if account_id is None:
@@ -14624,7 +14633,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if account is not None:
             with account.lock:
                 handler = self.active_handler(account, mail.role_id)
-                if handler is not None:
+                if handler is not None and mail.guid not in handler.entry_mail_guids:
                     try:
                         handler.sync_deliveries([mail], now)
                     except OSError:

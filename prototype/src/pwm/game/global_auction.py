@@ -21,7 +21,7 @@ from pwm.game.global_inventory import (
     restore_stack,
 )
 from pwm.game.global_item_data import read_selected_rows, require_rows
-from pwm.game.global_mail import AUCTION_MAIL_BASE, Mail, deliver
+from pwm.game.global_mail import AUCTION_MAIL_BASE, Mail, accepts_attachment, deliver
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from pwm.game.local_rules import require
 from pwm.protocol.catalog import command_type, single_values
@@ -491,12 +491,11 @@ def return_listing(database, lot, now, message):
 
 def _deliver_sale(database, buyer_id, lot, now, mail_guid, bag, delivery):
     """Transfer the original stack or retain the existing deferred-mail route."""
+    item_id, guid, count = lot["item_id"], lot["source_guid"], lot["quantity"]
+    if bag is not None:
+        require(accepts_attachment(bag, item_id, count, has_source=True), "auction_item_unavailable")
     if delivery != "mail":
-        item_id, guid, count = lot["item_id"], lot["source_guid"], lot["quantity"]
-        require(
-            bag is not None and item_id in bag.items and count <= bag.items[item_id].max_stack,
-            "auction_item_unavailable",
-        )
+        require(bag is not None and count <= bag.items[item_id].max_stack, "auction_item_unavailable")
         slots = restore_stack(database, buyer_id, bag, item_id, guid, count)
         if slots is not None:
             return slots

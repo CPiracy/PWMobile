@@ -25,7 +25,8 @@ def catalog_progression(level_rows, policy):
 
     Args:
         level_rows: APK LevelUp rows indexed by current level.
-        policy: Profession, level caps, stat defaults and an optional XP ceiling.
+        policy: One profession or a list of professions, level caps, stat defaults
+            and an optional XP ceiling.
 
     Returns:
         A JSON-ready profile for the game server's automatic progression.
@@ -33,26 +34,28 @@ def catalog_progression(level_rows, policy):
     Raises:
         ValueError: A policy value or a required APK threshold is invalid.
     """
-    required = {
-        "profession",
-        "server_level",
-        "max_auto_level",
-        "default_stat_increases",
-    }
-    if not isinstance(policy, dict) or policy.keys() - {"max_xp_per_level"} != required:
-        raise ValueError(
-            "A progression policy requires a profession, level limits and default stat increases"
-        )
-    profession, server, auto = (
-        policy[key] for key in ("profession", "server_level", "max_auto_level")
-    )
+    required = {"server_level", "max_auto_level", "default_stat_increases"}
+    if not isinstance(policy, dict) or policy.keys() - {"max_xp_per_level"} not in (
+        required | {"profession"},
+        required | {"professions"},
+    ):
+        raise ValueError("Provide profession or professions, level limits and default stat increases")
+    professions = [policy["profession"]] if "profession" in policy else policy["professions"]
     if (
-        any(type(value) is not int for value in (profession, server, auto))
-        or not 1 <= profession <= MAX_STAT
+        not isinstance(professions, list)
+        or not professions
+        or any(type(value) is not int or not 0 <= value <= MAX_STAT for value in professions)
+        or len(set(professions)) != len(professions)
+    ):
+        raise ValueError("Expected distinct non-negative profession IDs")
+    server, auto = policy["server_level"], policy["max_auto_level"]
+    if (
+        type(server) is not int
+        or type(auto) is not int
         or not 1 < auto <= server <= MAX_STAT
         or server not in level_rows
     ):
-        raise ValueError("Invalid profession, automatic level cap or APK server level")
+        raise ValueError("Invalid automatic level cap or APK server level")
 
     ceiling = policy.get("max_xp_per_level", MAX_EXPERIENCE)
     if type(ceiling) is not int or not 1 <= ceiling <= MAX_EXPERIENCE:
@@ -61,22 +64,17 @@ def catalog_progression(level_rows, policy):
     parse_progression({"1": {"exp_required": 1, "stat_increases": default}})
 
     early = json.loads(EARLY_PROFILE.read_text(encoding="utf-8"))["automatic"]["levels"]
-    profession_key = str(profession)
+    keys = [str(profession) for profession in professions]
     levels = {}
     for level in range(1, auto):
         needed = level_rows.get(level, {}).get("m_ExpNeed")
         if type(needed) is not int or not 1 <= needed <= MAX_EXPERIENCE:
             raise ValueError(f"LevelUp[{level}] requires a positive m_ExpNeed")
-        increases = (
-            early.get(str(level), {})
-            .get("stat_increases_by_profession", {})
-            .get(profession_key, default)
-        )
+        measured = early.get(str(level), {}).get("stat_increases_by_profession", {})
         levels[str(level)] = {
             "exp_required": min(needed, ceiling),
-            "stat_increases_by_profession": {profession_key: increases},
+            "stat_increases_by_profession": {key: measured.get(key, default) for key in keys},
         }
-
     automatic = {"max_auto_level": auto, "server_level": server, "levels": levels}
     AutomaticProgression.parse(automatic)
     return {"automatic": automatic}

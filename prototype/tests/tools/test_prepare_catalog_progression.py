@@ -40,6 +40,33 @@ class CatalogProgressionTest(unittest.TestCase):
             [row["stat_increases_by_profession"] for row in plain.values()],
         )
 
+    def test_shared_policy_covers_all_starting_professions(self):
+        """Keep measured deltas for each profession and fill only missing rows."""
+        policy = dict(self.policy, max_auto_level=4, professions=list(range(15)))
+        del policy["profession"]
+        automatic = catalog_progression(self.rows, policy)["automatic"]
+        rules = AutomaticProgression.parse(automatic).rules
+        self.assertEqual(set(rules), set(range(15)))
+        for profession, transitions in rules.items():
+            with self.subTest(profession=profession):
+                self.assertEqual([xp for xp, _ in transitions.values()], [41, 105, 300])
+                self.assertEqual(transitions[3][1], policy["default_stat_increases"])
+        self.assertEqual(rules[4][1][1], {"max_hp": 27, "max_mp": 27})
+        self.assertEqual(rules[4][2][1], policy["default_stat_increases"])
+        self.assertEqual(rules[9][2][1], {"max_hp": 43, "max_mp": 28})
+        single = catalog_progression(self.rows, dict(self.policy, profession=0, max_auto_level=4))
+        self.assertEqual(AutomaticProgression.parse(single["automatic"]).rules, {0: rules[0]})
+
+    def test_rejects_ambiguous_or_invalid_profession_selection(self):
+        """Reject conflicting sources, repeated IDs and nonnumeric selections."""
+        policy = self.policy.copy()
+        del policy["profession"]
+        for selection in ([], [0, 0], [1, False], ["0"], [-1], [2**31], 1, None, [[1]]):
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                catalog_progression(self.rows, dict(policy, professions=selection))
+        with self.assertRaises(ValueError):
+            catalog_progression(self.rows, dict(self.policy, professions=[9]))
+
     def test_requires_contiguous_apk_rows_and_valid_policy(self):
         """Reject missing thresholds and invalid policy before a profile is written."""
         for overrides in (

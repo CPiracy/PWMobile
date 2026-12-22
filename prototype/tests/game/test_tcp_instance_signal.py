@@ -1,9 +1,11 @@
 """Verify the instance voice route from a native party admission."""
 
+import socket
 import unittest
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from functools import partial
+from time import monotonic, sleep
 from unittest.mock import patch
 
 import test_global_game as fixture
@@ -120,7 +122,7 @@ class TcpInstanceSignalTest(unittest.TestCase):
             self.assertEqual(tuple(restored[key] for key in "xyz"), origins[3])
 
     @contextmanager
-    def two_live_parties(self, *, named, renew=False, deadline=None, clock=None):
+    def two_live_parties(self, *, named, renew=False, deadline=None, clock=None, floor_target=None):
         """Hold six live participants on one map while each group finishes separately.
 
         Args:
@@ -128,6 +130,7 @@ class TcpInstanceSignalTest(unittest.TestCase):
             renew: Enable random party loot for the renewed membership scenario.
             deadline: Optional absolute room deadline in world seconds.
             clock: Optional time source installed before admitting either group.
+            floor_target: Optional shared actor configuration for the secondary floor.
 
         Yields:
             Web and game servers, connected clients, test identities and origin points.
@@ -146,6 +149,10 @@ class TcpInstanceSignalTest(unittest.TestCase):
             91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True, random_party_loot=renew
         )
         room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        if floor_target is not None:
+            actor = SceneNpc(floor_target["server_id"], 9221, floor.spawn, 1, 2)
+            floor = replace(floor, npcs=(actor,))
+            combat = combat | {"targets": [*combat["targets"], floor_target]}
         if deadline is not None:
             room = replace(room, copy_deadline=deadline)
         if not named:
@@ -196,6 +203,99 @@ class TcpInstanceSignalTest(unittest.TestCase):
                     self.assign(clients[role], room if leader == 1 else replace(room, instance=38))
 
             yield web, game, clients, tokens, origins
+
+    def test_offline_completion_keeps_rooms_and_repeated_actor_ids_separate(self):
+        """Keep four target states and two sets of receipts independent across reconnection."""
+        target = 9210
+        attack = integer(1, 9212) + integer(2, target)
+        floor_target = {"scene_class": 91, "server_id": target, "hp": 3, "shared_respawn_ms": 60000}
+        with self.two_live_parties(named=False, floor_target=floor_target) as (web, game, clients, _, origins):
+            source, room, floor = (game.scenes[key] for key in (SOURCE, DESTINATION, 91))
+            for role, instance in ((2, 37), (3, 37), (5, 38)):
+                self.assertTrue(game.transfer_role(f"user{role - 1}", role, floor.class_id))
+                self.assign(clients[role], replace(floor, instance=instance))
+            clients[3].socket.shutdown(socket.SHUT_RDWR)
+            deadline = monotonic() + 3
+            while 3 in game.team_peers() and monotonic() < deadline:
+                sleep(0.01)
+            self.assertNotIn(3, game.team_peers())
+
+            def hp(scene, instance):
+                """Read the shared actor belonging to one exact room and floor."""
+                ((_, _, state),) = game.shared_target_snapshot(game.visit_room(instance, scene_class=scene.class_id))
+                return state.hp
+
+            for role in (2, 5):
+                clients[role].send(12890, attack)
+                self.assertEqual(self.wait_fields(clients[role], 10672)[2], 2)
+            self.assertEqual([hp(room, 37), hp(room, 38), hp(floor, 37), hp(floor, 38)], [1, 1, 2, 2])
+            clients[1].send(12890, attack)
+            for role in (1, 2):
+                self.assertEqual(self.wait_fields(clients[role], 11977)[1], 1)
+                self.wait_fields(clients[role], 10408)
+            self.assertEqual([hp(room, 37), hp(room, 38), hp(floor, 37), hp(floor, 38)], [0, 1, 2, 2])
+            self.assertEqual(game.group_copy_result("user2", 3)["status"], "cleared")
+            for role in (4, 5, 6):
+                self.assertEqual(game.group_copy_result(f"user{role - 1}", role)["status"], "active")
+                self.assertNotIn(11977, dict(self.replies(clients[role])))
+            with web.transaction() as db:
+                first, second = game.visit_room(37), game.visit_room(38)
+                self.assertTrue(copy_rewards.claimed(db, first, 1))
+                self.assertTrue(copy_rewards.claimed(db, first, 2))
+                self.assertTrue(all(not copy_rewards.claimed(db, second, role) for role in (4, 5, 6)))
+            for role in (1, 2):
+                clients[role].send(10449)
+                self.assign(clients[role], source)
+
+        _, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        combat = combat | {"targets": [*combat["targets"], floor_target]}
+        with self.serve(
+            source,
+            extra_scenes=(room, floor),
+            bag=BagProfile(1, {11002: BagItem(5, False, pickup_bound=True)}),
+            combat=combat,
+            accounts=PARTY_ACCOUNTS,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        ) as (web, game):
+            web.clock = lambda: 1020
+            with self.connect(game, self.ticket(web, PARTY_ACCOUNTS["user2"])[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, 3))
+                self.assign(client, source)
+                saved = game.role("user2", 3)
+                self.assertEqual(tuple(saved[key] for key in "xyz"), origins[3])
+                self.assertEqual((saved["scene_class"], saved["scene_instance"]), (source.class_id, source.instance))
+            for role in (4, 5, 6):
+                saved = game.role(f"user{role - 1}", role)
+                self.assertEqual(saved["scene_instance"], 38)
+                self.assertEqual(game.group_copy_result(f"user{role - 1}", role)["status"], "active")
+            with web.transaction() as db:
+                self.assertIsNone(visits.current(db, 3))
+                self.assertTrue(all(not copy_rewards.claimed(db, game.visit_room(38), role) for role in (4, 5, 6)))
+            self.assertEqual([hp(room, 37), hp(room, 38), hp(floor, 37), hp(floor, 38)], [0, 1, 2, 2])
+            with ExitStack() as stack:
+                live = {}
+                for role in (4, 5, 6):
+                    client = stack.enter_context(
+                        self.connect(game, self.ticket(web, PARTY_ACCOUNTS[f"user{role - 1}"])[1])
+                    )
+                    live[role] = client
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assign(client, replace(floor if role == 5 else room, instance=38))
+                live[4].send(12890, attack)
+                for role, client in live.items():
+                    self.assertEqual(self.wait_fields(client, 11977)[1], 1)
+                    self.wait_fields(client, 10408)
+                self.assertEqual([hp(room, 37), hp(room, 38), hp(floor, 37), hp(floor, 38)], [0, 0, 2, 2])
+                with web.transaction() as db:
+                    old_room, new_room = game.visit_room(37), game.visit_room(38)
+                    self.assertTrue(copy_rewards.claimed(db, old_room, 1))
+                    self.assertTrue(copy_rewards.claimed(db, old_room, 2))
+                    self.assertTrue(all(not copy_rewards.claimed(db, old_room, role) for role in (4, 5, 6)))
+                    self.assertTrue(all(not copy_rewards.claimed(db, new_room, role) for role in (1, 2, 3)))
+                    self.assertTrue(all(copy_rewards.claimed(db, new_room, role) for role in (4, 5, 6)))
 
     def test_instance_audio_isolated_across_two_live_parties(self):
         """Keep both talkers and listeners in their own visit through a group victory."""

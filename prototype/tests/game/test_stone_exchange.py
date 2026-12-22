@@ -3,7 +3,7 @@
 import json
 import sqlite3
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -166,10 +166,24 @@ class StoneExchangeTest(unittest.TestCase):
                     self.assertEqual(counts, [{1: 0, 2: i, 3: int(restored and i != 1)} for i in (1, 8, 102)])
                     if restored:
                         self.assertEqual(buy(102), {})
-                        clock.return_value += 1
-                        client.send(1)
-                        self.take(client, 2)
-                        self.assertEqual(buy(102)[12432], {1: role, 80: 80})
+                        transaction = web.transaction
+
+                        @contextmanager
+                        def cross_reset(*, write=False):
+                            """Advance to the next exchange day when the writer acquires its lock."""
+                            with transaction(write=write) as connection:
+                                if write:
+                                    clock.return_value = 1796572800
+                                yield connection
+
+                        with patch.object(web, "transaction", cross_reset):
+                            client.send(10668, integer(1, 102) + integer(2, 1))
+                            updates = [(op, dict(scalar_fields(body))) for op, body in self.replies(client)]
+                        self.assertIn((12432, {1: role, 80: 80}), updates)
+                        self.assertEqual(
+                            [body for op, body in updates if op == 12204],
+                            [{1: 0, 2: i, 3: int(i == 102)} for i in (1, 8, 102)],
+                        )
                         self.assertEqual(
                             {s.item_id: s.quantity for s in load_bag(db, role).values()}, {2000: 1, 2033: 2}
                         )

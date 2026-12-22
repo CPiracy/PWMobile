@@ -6913,8 +6913,9 @@ class GameHandler(BaseRequestHandler):
         if arguments is None:
             return
         exchange = self.server.exchange
-        day = exchange.day(self.server.world.clock())
         with self.server.world.transaction(write=True) as database:
+            now = self.server.world.clock()
+            day = exchange.day(now)
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:
                 return
@@ -6932,8 +6933,10 @@ class GameHandler(BaseRequestHandler):
             )
             self.publish_bag_slots(trade.bag_slots)
             self.publish_wallet({trade.currency: trade.balance})
-            self.reply(EXCHANGE_COUNT, exchange_count_message(arguments[0], purchased))
-            self.exchange_day = day
+            if self.exchange_day == day:
+                self.reply(EXCHANGE_COUNT, exchange_count_message(arguments[0], purchased))
+            else:
+                self.sync_exchange_count(now)
             if grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
 

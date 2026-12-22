@@ -7,8 +7,9 @@ Run from the checkout with the prototype environment, for example:
 Use all profile documents in their normal launch order. Add
 --configured-parent-only or --predecessor 11 for direct-link filtering,
 and repeat --mode (for example manual or automatic_delivery) to select
-possible trigger modes. This diagnostic does not establish admission,
-objectives or rewards for omitted missions.
+possible trigger modes. Add --references to list the numeric keys for
+authoring rule and reward profiles. This diagnostic does not establish
+admission, objectives or rewards for omitted missions.
 """
 
 import argparse
@@ -19,7 +20,11 @@ from pathlib import Path
 
 from pwm.config.acceptance import continuation_modes
 from pwm.config.documents import ConfigFiles
-from pwm.config.mission_catalog import predecessor_links, read_mission_links
+from pwm.config.mission_catalog import (
+    localized_rows,
+    predecessor_links,
+    read_mission_links,
+)
 from pwm.config.mission_rules import SERVER_ACTION_TYPES, client_route_parent
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
@@ -67,6 +72,7 @@ def missing_missions(
     client_routes_only=False,
     predecessor=None,
     modes=(),
+    include_references=False,
 ):
     """List every matching missing server mission and its unverified admission links.
 
@@ -79,6 +85,8 @@ def missing_missions(
         client_routes_only: Require a configured source through client-only steps.
         predecessor: Optional direct predecessor ID to select.
         modes: Optional possible trigger modes to include.
+        include_references: Include positive rule and reward reference IDs.
+            Missing fields are null; no rule or reward values are inferred.
 
     Returns:
         Total missing server missions, selected rows, and their admission status.
@@ -131,6 +139,25 @@ def missing_missions(
                 ],
             }
         )
+    if include_references and rows:
+        columns = {"limit_id": "LimitID", "logic_id": "LogicID0", "bonus_id": "BonusID"}
+        references = localized_rows(
+            root,
+            "MisBase",
+            {row["mission_id"] for row in rows},
+            tuple(columns.values()),
+            optional=True,
+            integers=True,
+        )
+        for row in rows:
+            values = references.get(row["mission_id"])
+            if values is None:
+                row["references"] = None
+                continue
+            ids = {key: int(values[column]) for key, column in columns.items()}
+            row["references"] = {
+                key: value if value > 0 else None for key, value in ids.items()
+            }
     return {
         "server_missing": len(missing),
         "selected": len(rows),
@@ -184,6 +211,11 @@ def main(argv=None):
         action="append",
         help="Include a possible trigger mode; repeat for alternatives",
     )
+    parser.add_argument(
+        "--references",
+        action="store_true",
+        help="Include numeric rule and reward reference IDs",
+    )
     args = parser.parse_args(argv)
     if args.predecessor is not None and args.predecessor <= 0:
         parser.error("--predecessor must be positive")
@@ -215,6 +247,7 @@ def main(argv=None):
             client_routes_only=args.client_routes_only,
             predecessor=args.predecessor,
             modes=args.mode,
+            include_references=args.references,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

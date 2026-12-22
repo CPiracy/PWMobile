@@ -159,12 +159,71 @@ def test_missing_type_fields_remain_unknown(tmp_path):
     assert not missing_missions(tmp_path, catalog, {11}, supported_types_only=True)["missions"]
 
 
-def test_cli_resolves_ordered_profile_documents(catalog_root, capsys):
+def test_reference_report_uses_distinct_rule_and_reward_ids(catalog_root):
+    """Report authored configuration keys independently of the mission ID.
+
+    Args:
+        catalog_root: Isolated catalog containing synthetic mission rows.
+    """
+    table = catalog_root / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    header, *rows = table.read_text(encoding="utf-8").splitlines()
+    references = {"21": (501, 701, 901), "22": (502, 0, -1)}
+    table.write_text(
+        header
+        + "\tLimitID\tLogicID0\tBonusID\n"
+        + "".join(
+            row + "\t" + "\t".join(map(str, references.get(row.split("\t")[0], (0, 0, 0)))) + "\n" for row in rows
+        ),
+        encoding="utf-8",
+    )
+    catalog = read_mission_links(catalog_root)
+    default = missing_missions(catalog_root, catalog, {11, 14}, configured_parent_only=True)
+    assert all("references" not in row for row in default["missions"])
+    report = missing_missions(catalog_root, catalog, {11, 14}, configured_parent_only=True, include_references=True)
+    assert report["server_missing"] == 29 and report["selected"] == 2
+    assert report["admission"] == "unverified"
+    assert [(row["mission_id"], row["references"]) for row in report["missions"]] == [
+        (21, {"limit_id": 501, "logic_id": 701, "bonus_id": 901}),
+        (22, {"limit_id": 502, "logic_id": None, "bonus_id": None}),
+    ]
+
+
+def test_reference_report_keeps_absent_metadata_unknown(catalog_root):
+    """Keep unknown reference groups explicit without inventing configuration keys.
+
+    Args:
+        catalog_root: Isolated catalog omitting the numeric reference fields.
+    """
+    catalog = read_mission_links(catalog_root)
+    report = missing_missions(catalog_root, catalog, {11}, predecessor=11, include_references=True)
+    assert report["admission"] == "unverified"
+    assert report["missions"][0]["references"] is None
+
+
+def test_reference_report_rejects_partially_defined_columns(catalog_root):
+    """Reject an incomplete reference schema instead of assuming missing rule values.
+
+    Args:
+        catalog_root: Isolated catalog containing synthetic mission rows.
+    """
+    table = catalog_root / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    header, *rows = table.read_text(encoding="utf-8").splitlines()
+    table.write_text(
+        header + "\tLimitID\n" + "".join(row + "\t501\n" for row in rows),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Missing or duplicate MisBase columns"):
+        missing_missions(catalog_root, read_mission_links(catalog_root), {11}, include_references=True)
+
+
+@pytest.mark.parametrize("include_references", [False, True])
+def test_cli_resolves_ordered_profile_documents(catalog_root, capsys, include_references):
     """Use the normal configuration loader and report JSON without opening listeners.
 
     Args:
         catalog_root: Isolated catalog and profile directory.
         capsys: Capture the sole JSON output document.
+        include_references: Whether to request the optional reference report.
     """
     world = catalog_root / "world.toml"
     world.write_text(
@@ -188,8 +247,12 @@ def test_cli_resolves_ordered_profile_documents(catalog_root, capsys):
             str(catalog_root),
             "--configured-parent-only",
         ]
+        + (["--references"] if include_references else [])
     )
     report = json.loads(capsys.readouterr().out)
     assert report["server_missing"] == 29
     assert report["selected"] == 1
     assert report["missions"][0]["mission_id"] == 21
+    assert ("references" in report["missions"][0]) is include_references
+    if include_references:
+        assert report["missions"][0]["references"] is None

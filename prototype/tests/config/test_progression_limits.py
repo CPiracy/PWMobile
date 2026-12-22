@@ -1,5 +1,6 @@
 """Check the guaranteed automatic level ceiling for the configured character models."""
 
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -86,3 +87,45 @@ def test_disabled_model_does_not_limit_the_reported_level():
         gaps = acceptance_gaps(scene, options)
     assert not any("exceeds stat limit" in line for line in gaps)
     record.assert_any_call("acceptance_automatic_levels", limit=4, through_level={1: 4})
+
+
+@pytest.mark.parametrize(("missing_transition", "level"), [(False, 4), (True, 2)])
+@pytest.mark.parametrize("missing_model", [False, True])
+def test_preflight_requires_stats_for_explicit_creation_models_without_player_ids(
+    missing_transition, level, missing_model
+):
+    """Check every admitted model independently of the available transition prefix."""
+    scene, options = progression_profile("strength", None)
+    scene = replace(scene, player_data_ids={})
+    if missing_transition:
+        del options["progression"]["automatic"]["levels"]["2"]
+    if missing_model:
+        del options["starting_stats"]["1:1"]
+    with patch("pwm.config.acceptance.record") as record:
+        gaps = acceptance_gaps(scene, options)
+    assert ("--game-starting-stats: missing profiles 1:1" in gaps) is missing_model
+    record.assert_any_call("acceptance_automatic_levels", limit=4, through_level={1: level})
+
+
+@pytest.mark.parametrize(("missing_transition", "level"), [(False, 4), (True, 2)])
+def test_runtime_allows_an_explicit_model_without_initialized_stats(missing_transition, level, tmp_path):
+    """Create both models but verify only the initialized model can receive experience."""
+    scene, options = progression_profile("strength", None)
+    scene = replace(scene, player_data_ids={})
+    del options["starting_stats"]["1:1"]
+    if missing_transition:
+        del options["progression"]["automatic"]["levels"]["2"]
+    with (
+        LocalWorldServer(
+            tmp_path / "model.sqlite3", port=0, accounts={"local": "local-progression-missing-model-synthetic"}
+        ) as web,
+        GlobalGameServer(web, 0, scene, send_mask=b"fixture", **options) as game,
+    ):
+        valid = game.create_role("local", "KnownModel", {2: 0, 3: 1}, [])["id"]
+        assert game.grant_experience("local", valid, 6)
+        assert game.role("local", valid)["level"] == level
+        missing = game.create_role("local", "MissingModel", {2: 1, 3: 1}, [])["id"]
+        role = game.role("local", missing)
+        assert role["level"] == 1 and role["hp"] is None and role["experience"] is None
+        assert not game.grant_experience("local", missing, 6)
+        assert game.role("local", missing) == role

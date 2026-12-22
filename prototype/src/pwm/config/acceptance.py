@@ -147,6 +147,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         read_name_table(options["random_names"])
     scenes = (scene, *options.get("extra_scenes", ()))
     expected_roles = {key for profile in scenes for key in profile.player_data_ids}
+    expected_roles.update(f"{profession}:{sex}" for profession, sex in options.get("creation_models") or ())
     registered = {profile.class_id: profile for profile in scenes}
     if len(registered) != len(scenes):
         raise ValueError("Duplicate scene class")

@@ -2,10 +2,12 @@
 
 import socket
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from functools import partial
-from struct import unpack
+from struct import pack, unpack
+from threading import Barrier
 from time import monotonic, sleep
 from unittest.mock import patch
 
@@ -34,6 +36,7 @@ from pwm.game.global_phoenix import (
     SOURCE,
     WINDOW_SECONDS,
 )
+from pwm.game.navigation import PoleGrid
 
 PARTY_ACCOUNTS = {f"user{i}": f"local-two-team-instance-fixture-{i}" for i in range(6)}
 SIGNAL = "/world/party/instance/signal"
@@ -349,6 +352,80 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.replies(client)
             storage(3, {3: 3, 4: 2, 5: 2, 6: 2})
+
+    def test_two_disconnected_expired_groups_return_to_checked_safe_after_restart(self):
+        """Return every expired offline participant to the source Safe after a terrain change."""
+        now = 1000
+        with self.two_live_parties(named=False, clock=lambda: now) as (web, game, clients, _, origins):
+            source, room, floor = (game.scenes[key] for key in (SOURCE, DESTINATION, 91))
+            for role, instance in ((2, 37), (5, 38)):
+                self.assertTrue(game.transfer_role(f"user{role - 1}", role, floor.class_id))
+                self.assign(clients[role], replace(floor, instance=instance))
+            for client in clients.values():
+                client.socket.shutdown(socket.SHUT_RDWR)
+            wait = monotonic() + 3
+            while game.team_peers() and monotonic() < wait:
+                sleep(0.01)
+            self.assertFalse(game.team_peers())
+            now = room.copy_deadline
+            game.service_actions()
+            for role in clients:
+                self.assertEqual(game.group_copy_result(f"user{role - 1}", role)["status"], "timeout")
+            with web.transaction() as db:
+                self.assertEqual(set(db.scalars(select(visits.Visit.character_id))), set(origins))
+                self.assertEqual(set(db.scalars(select(visits.RoomOwner.instance))), {37, 38})
+
+        cell = pack("<IBBHH", 0, 1, 0, 600, 550)
+        ground = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 8.0, 4.0, 10.0, 16, 8) + cell * 128)
+        safe = (0.75, 6.0, 0.25)
+        current_source = replace(
+            source,
+            spawn=(0.25, 6.0, 0.25),
+            ground=ground,
+            require_ground_contact=True,
+            recovery_point=safe,
+        )
+        self.assertTrue(current_source.accepts_entry_position(safe, current_source.ground_profile))
+        for point in origins.values():
+            self.assertIsNotNone(ground.cell_at(point[0], point[2]))
+            self.assertFalse(current_source.accepts_saved_position(point, current_source.ground_profile))
+        _, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        with self.serve(
+            current_source,
+            extra_scenes=(room, replace(floor, exit_position=(1.25, 6.0, 0.25))),
+            bag=BagProfile(1, {11002: BagItem(5, False, pickup_bound=True)}),
+            combat=combat,
+            accounts=PARTY_ACCOUNTS,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True, recovery_cast_ms=6000),
+        ) as (web, game):
+            web.clock = lambda: now
+            barrier = Barrier(6)
+            tickets = [self.ticket(web, key)[1] for key in PARTY_ACCOUNTS.values()]
+
+            def reconnect(role):
+                with self.connect(game, tickets[role - 1]) as client:
+                    self.take(client, 10003)
+                    barrier.wait(timeout=5)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.wait_fields(client, 12354), {1: 0, 2: role})
+                    assignment = self.wait_fields(client, 10954)
+                    self.assertEqual((assignment[1], assignment[2]), (SOURCE, source.instance))
+                    self.assertEqual(tuple(unpack("<f", assignment[tag])[0] for tag in (6, 7, 8)), safe)
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                list(pool.map(reconnect, origins))
+            for role in origins:
+                account = f"user{role - 1}"
+                saved = game.role(account, role)
+                self.assertEqual((saved["scene_class"], saved["scene_instance"]), (SOURCE, source.instance))
+                self.assertEqual(tuple(saved[axis] for axis in "xyz"), safe)
+                self.assertEqual(saved["ground_profile"], current_source.ground_profile)
+                self.assertIsNone(game.group_copy_result(account, role))
+            with web.transaction() as db:
+                self.assertEqual(db.scalars(select(visits.Visit.character_id)).all(), [])
+                self.assertEqual(db.scalars(select(visits.RoomOwner.instance)).all(), [])
+                self.assertEqual(db.scalars(select(visits.InstanceCounter.last_id)).one(), 38)
 
     def test_offline_completion_keeps_rooms_and_repeated_actor_ids_separate(self):
         """Keep four target states and two sets of receipts independent across reconnection."""

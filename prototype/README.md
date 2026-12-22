@@ -72,6 +72,14 @@ uv run --locked pwm --config local.toml --config game.toml --check-acceptance-pr
 
 The check covers starter routes, health and mana profiles, starting quests,
 inventory, dye materials, mount skins, and Riverside market access.
+The `acceptance_scene_coverage` event groups every catalog row by its
+first routing condition. Copy references, other types, the original-world
+flag, a different source class and an external block take precedence over
+automatic local loading, in that order. Compare `routing_counts` with
+`registered_by_route` to see which scenes have server profiles. The
+`unregistered_examples` field lists up to ten IDs per category. A copy
+profile does not imply a running instance.
+
 When a profession CDN root is mounted, the check requires a server definition
 for every mission row marked for server processing, even if the starter
 reward file is omitted. It reports the first gaps

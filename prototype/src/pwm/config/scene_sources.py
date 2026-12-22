@@ -5,6 +5,31 @@ from pathlib import Path
 from pwm.config.mission_catalog import localized_rows
 
 
+def scene_route(key, row):
+    """Classify a routing row by the first condition excluding automatic loading.
+
+    Args:
+        key: Catalog scene ID.
+        row: Validated integer routing fields.
+
+    Returns:
+        The selection reason shared by discovery and the acceptance report.
+    """
+    if int(row["CopySceneID"]) > 0:
+        return "copy"
+    if int(row["CopySceneID"]) < 0:
+        return "unknown_copy"
+    if int(row["Type"]) != 1:
+        return "other_type"
+    if int(row["IsOriginalWorldLoad"]) != 1:
+        return "not_original_world"
+    if int(row["SourceSceneClass"]) != key:
+        return "derived"
+    if int(row["BlockID"]) != 0:
+        return "other_block"
+    return "local_source"
+
+
 def local_scene_sources(root):
     """Read routing metadata and identify original unblocked local source rows.
 
@@ -19,15 +44,7 @@ def local_scene_sources(root):
     """
     fields = ("Type", "IsOriginalWorldLoad", "CopySceneID", "SourceSceneClass", "BlockID")
     rows = localized_rows(root, "SceneClass", None, fields, integers=True)
-    sources = {
-        key
-        for key, row in rows.items()
-        if int(row["Type"]) == 1
-        and int(row["IsOriginalWorldLoad"]) == 1
-        and int(row["CopySceneID"]) == 0
-        and int(row["SourceSceneClass"]) == key
-        and int(row["BlockID"]) == 0
-    }
+    sources = {key for key, row in rows.items() if scene_route(key, row) == "local_source"}
     return rows, sources
 
 

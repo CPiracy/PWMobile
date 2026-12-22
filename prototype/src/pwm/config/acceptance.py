@@ -5,7 +5,7 @@ from collections import Counter, deque
 
 from pwm.config.mission_catalog import read_mission_links
 from pwm.config.recovery import recovery_routes_enabled
-from pwm.config.scene_sources import local_scene_sources
+from pwm.config.scene_sources import local_scene_sources, scene_route
 from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
@@ -54,11 +54,21 @@ def report_scene_coverage(root, registered, home):
     configured = set(registered)
     if home is not None:
         configured.add(home.class_id)
+    routes = {key: scene_route(key, row) for key, row in rows.items()}
+    counts = Counter(routes.values())
+    examples = {}
+    for key in sorted(routes.keys() - configured):
+        sample = examples.setdefault(routes[key], [])
+        if len(sample) < 10:
+            sample.append(key)
     record(
         "acceptance_scene_coverage",
         state="mounted",
         catalog_rows=len(rows),
-        copy_rows=sum(int(row["CopySceneID"]) > 0 for row in rows.values()),
+        copy_rows=counts["copy"],
+        routing_counts=counts,
+        registered_by_route=Counter(routes[key] for key in registered.keys() & routes.keys()),
+        unregistered_examples=examples,
         local_sources=len(sources),
         home_template=home.class_id if home is not None else None,
         unconfigured_sources=missing,

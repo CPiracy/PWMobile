@@ -807,7 +807,13 @@ def test_complete_start_chain_does_not_hide_unrelated_missions(tmp_path, configu
 
 @pytest.mark.parametrize("change", ["matching", "mismatch", "duplicate", "absent"])
 def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, capsys):
-    """Report unconfigured local source rows without promoting copies to live scenes."""
+    """Explain every routing row without promoting copies to live scenes.
+
+    Args:
+        tmp_path: Isolated routing tables.
+        change: Variation of the localized metadata.
+        capsys: Captured acceptance events.
+    """
     import json
 
     from pwm.config.acceptance import acceptance_gaps
@@ -845,6 +851,18 @@ def test_scene_coverage_distinguishes_sources_from_instances(tmp_path, change, c
         assert event["state"] == "missing"
         return
     assert event["catalog_rows"] == 7
+    assert event["routing_counts"] == {
+        "local_source": 2,
+        "derived": 1,
+        "copy": 1,
+        "not_original_world": 1,
+        "other_block": 1,
+        "other_type": 1,
+    }
+    assert event["registered_by_route"] == {"local_source": 1}
+    assert event["unregistered_examples"]["derived"] == [41]
+    assert event["unregistered_examples"]["copy"] == [52]
+    assert event["unregistered_examples"]["local_source"] == [38]
     assert event["copy_rows"] == 1
     assert event["local_sources"] == 2
     assert event["unconfigured_sources"] == [38]

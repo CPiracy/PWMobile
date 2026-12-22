@@ -192,9 +192,18 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                         f"--game-combat: mission {mission.mission_id} lacks a basic attack for professions "
                         + ", ".join(gaps_by_job)
                     )
+        scripted_quests = {
+            mission.copy_scene.scene_class: mission
+            for mission in missions.values()
+            if mission.copy_scene is not None and mission.copy_scene.events
+        }
         for mission in battles:
             if destination := registered.get(mission.copy_scene.scene_class):
-                gaps.extend(copy_victory_gaps(mission, destination, targets))
+                gaps.extend(
+                    copy_victory_gaps(
+                        mission, destination, targets, scripted_quest=scripted_quests.get(destination.class_id)
+                    )
+                )
         if loot_missions:
             gaps.extend(mission_loot_gaps(missions, registered, targets))
     global_currency_exchange.parse_profile(

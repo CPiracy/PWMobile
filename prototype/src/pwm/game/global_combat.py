@@ -602,7 +602,7 @@ def requires_predecessor(missions, mission_id, predecessor):
     return True
 
 
-def copy_victory_gaps(quest, destination, targets):
+def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
     """Check that the battle can be won and exited on the configured route.
 
     Within each phase, defeat every available wave before moving to the
@@ -612,12 +612,15 @@ def copy_victory_gaps(quest, destination, targets):
         quest: Mission requiring defeats in a copy scene.
         destination: Registered battle scene.
         targets: Parsed combat targets indexed by scene and instance ID.
+        scripted_quest: Mission owning the destination's scripted phases, if any.
 
     Returns:
-        Diagnostics for an incorrect exit or missing mission-bound enemies.
+        Diagnostics for an incorrect exit or inaccessible mission-bound enemies.
     """
     prefix = f"--game-combat: mission {quest.mission_id} in scene {destination.class_id}"
     gaps = []
+    if scripted_quest is not None and scripted_quest.mission_id != quest.mission_id:
+        gaps.append(f"{prefix} shares scripted copy with mission {scripted_quest.mission_id}")
     if destination.exit_to != quest.copy_source_scene_class:
         gaps.append(f"{prefix} must return to scene {quest.copy_source_scene_class}")
     for enemy in quest.copy_scene.defeat_targets:

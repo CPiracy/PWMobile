@@ -14501,7 +14501,12 @@ class GlobalGameServer(ThreadingTCPServer):
             if copy is None or not copy.defeat_targets:
                 continue
             self.copy_battle_missions.setdefault(copy.scene_class, set()).add(quest.mission_id)
-            if gaps := copy_victory_gaps(quest, self.scenes[copy.scene_class], self.combat_targets):
+            if gaps := copy_victory_gaps(
+                quest,
+                self.scenes[copy.scene_class],
+                self.combat_targets,
+                scripted_quest=self.copy_event_quests.get(copy.scene_class),
+            ):
                 raise ValueError("; ".join(gaps))
         if self.activeness is not None:
             rule = self.activeness.rule

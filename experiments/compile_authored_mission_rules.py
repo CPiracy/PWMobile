@@ -38,14 +38,15 @@ class AuthoringPlan(Model):
     assignments: Annotated[list[Assignment], Field(min_length=1)]
 
 
-def bind_rule(fields, limit_id, logic_id, fallback_reward=None):
+def bind_rule(fields, limit_id, logic_id, fallback_reward=None, mission_id=None):
     """Bind explicit references to authored rule fields and validate the resulting rule.
 
     Args:
-        fields: Authored rule fields without numeric limit or logic references.
+        fields: Authored rule fields without numeric references or selectors.
         limit_id: Positive limit reference.
         logic_id: Positive logic reference.
         fallback_reward: Compiler-provided authored reward for an explicitly null bonus reference.
+        mission_id: Explicit selector when the limit is shared by multiple catalog rows.
 
     Returns:
         Structurally validated rule document.
@@ -53,9 +54,11 @@ def bind_rule(fields, limit_id, logic_id, fallback_reward=None):
     Raises:
         ValueError: The authored fields override references or violate the rule schema.
     """
-    if {"limit_id", "logic_id", "fallback_reward"}.intersection(fields):
-        raise ValueError("Rule fields cannot supply limit_id, logic_id or fallback_reward")
+    if {"limit_id", "logic_id", "mission_id", "fallback_reward"}.intersection(fields):
+        raise ValueError("Rule fields cannot supply limit_id, logic_id, mission_id or fallback_reward")
     values = {"limit_id": limit_id, "logic_id": logic_id, **fields}
+    if mission_id is not None:
+        values["mission_id"] = mission_id
     if fallback_reward is not None:
         values["fallback_reward"] = fallback_reward
     rule = Rule.model_validate(values)
@@ -125,7 +128,7 @@ def collect_existing_rewards(documents):
 
 
 def compile_plan(report, document, existing_rewards=None):
-    """Compile only explicitly assigned missions and reject ambiguous or conflicting inputs.
+    """Compile explicit assignments and validate their reference and reward consistency.
 
     Args:
         report: Decoded unverified numeric reference report.
@@ -165,12 +168,15 @@ def compile_plan(report, document, existing_rewards=None):
             limit_id, logic_id, bonus_id = (values[name] for name in ("limit_id", "logic_id", "bonus_id"))
             if limit_id is None or logic_id is None:
                 raise ValueError(f"Missing positive references for mission {mission_id}")
-            if values["limit_catalog_matches"] > 1:
-                raise ValueError(f"Ambiguous limit ID {limit_id} for mission {mission_id}")
+            selector = mission_id if values["limit_catalog_matches"] > 1 else None
             try:
                 reward = validate_reward(template.reward | assignment.reward_overrides, bonus_id, mission_id)
                 rule = bind_rule(
-                    template.rule | assignment.rule_overrides, limit_id, logic_id, reward if bonus_id is None else None
+                    template.rule | assignment.rule_overrides,
+                    limit_id,
+                    logic_id,
+                    fallback_reward=reward if bonus_id is None else None,
+                    mission_id=selector,
                 )
             except ValueError as error:
                 raise ValueError(f"Mission {mission_id}: {error}") from error

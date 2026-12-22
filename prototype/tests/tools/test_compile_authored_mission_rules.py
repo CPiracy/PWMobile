@@ -5,7 +5,7 @@ import json
 import compile_authored_mission_rules as tool
 import pytest
 
-from pwm.config.mission_rules import read_mission_rules
+from pwm.config.mission_rules import read_mission_rules, select_mission_rules
 from pwm.config.starter_missions import fixed_reward
 
 
@@ -88,8 +88,8 @@ def test_cli_compiles_only_explicit_assignments(tmp_path, capsys, report, plan):
     assert fixed_reward(result["fixed_rewards"], {"BonusID": "901"}, 101) == {"experience": 7, "silver": 0}
 
 
-def test_summary_blocks_limit_with_matches_outside_selection(report, plan):
-    """Reject a limit marked ambiguous by the catalog-wide reference summary.
+def test_summary_selects_limit_with_matches_outside_selection(report, plan):
+    """Bind the explicit mission when a limit is shared beyond the current filter.
 
     Args:
         report: Synthetic mission reference report.
@@ -98,8 +98,11 @@ def test_summary_blocks_limit_with_matches_outside_selection(report, plan):
     report["reference_summary"]["ambiguous_limit_ids"] = [
         {"limit_id": 502, "catalog_matches": 3, "selected_mission_ids": [102]}
     ]
-    with pytest.raises(ValueError, match="Ambiguous limit ID 502"):
-        tool.compile_plan(report, plan)
+    result = tool.compile_plan(report, plan)
+    assert result["rules"][0]["mission_id"] == 102
+    assert result["rules"][0]["limit_id"] == 502
+    assert result["rules"][0]["logic_id"] == 702
+    assert all("mission_id" not in rule for rule in result["rules"][1:])
 
 
 @pytest.mark.parametrize(
@@ -110,7 +113,7 @@ def test_summary_blocks_limit_with_matches_outside_selection(report, plan):
     ],
 )
 def test_incomplete_or_conflicting_report_refs(report, plan, mission_id, references, error):
-    """Reject incomplete references or repeated limits among selected report rows.
+    """Reject incomplete references or an inconsistent shared limit summary.
 
     Args:
         report: Synthetic mission reference report.
@@ -189,7 +192,7 @@ def test_report_rejects_duplicate_mission_rows(report, plan):
     ],
 )
 def test_invalid_assignments_never_emit_rules(report, plan, assignments, error):
-    """Reject conflicting, ambiguous or invalid explicit assignments.
+    """Reject conflicting or invalid explicit assignments.
 
     Args:
         report: Synthetic mission reference report.
@@ -520,3 +523,60 @@ def test_existing_reward_cannot_replace_missing_author_values(report, plan):
     del plan["templates"]["welcome"]["reward"]
     with pytest.raises(ValueError, match="reward"):
         tool.compile_plan(report, plan, existing_rewards={"901": {"experience": 7, "silver": 0}})
+
+
+def test_explicit_assignments_select_shared_limit_rows(tmp_path, report, plan):
+    """Compile exact selectors for two assigned rows and for an independently assigned subset.
+
+    Args:
+        tmp_path: Disposable directory for validating emitted selectors.
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+    """
+    report["missions"][2]["references"]["limit_id"] = 502
+    report["reference_summary"]["ambiguous_limit_ids"] = [
+        {"limit_id": 502, "catalog_matches": 2, "selected_mission_ids": [102, 103]}
+    ]
+    result = tool.compile_plan(report, plan)
+    assert [(rule["limit_id"], rule["logic_id"], rule.get("mission_id")) for rule in result["rules"]] == [
+        (502, 702, 102),
+        (501, 701, None),
+        (502, 703, 103),
+    ]
+    assert result["assigned_mission_ids"] == [102, 101, 103]
+    emitted = tmp_path / "rules.json"
+    emitted.write_text(json.dumps(result["rules"]), encoding="utf-8")
+    validated = read_mission_rules(emitted)
+    assert list(validated) == [(502, 102), 501, (502, 103)]
+    rows = {
+        101: {"LimitID": "501", "LogicID0": "701"},
+        102: {"LimitID": "502", "LogicID0": "702"},
+        103: {"LimitID": "502", "LogicID0": "703"},
+    }
+    assert list(select_mission_rules(rows, validated)) == [101, 102, 103]
+
+    plan["assignments"] = [{"template": "welcome", "mission_ids": [102]}]
+    subset = tool.compile_plan(report, plan)
+    assert subset["rules"] == [result["rules"][0]]
+    assert subset["fixed_rewards"] == {"901": {"experience": 7, "silver": 0}}
+    assert subset["assigned_mission_ids"] == [102]
+    assert subset["unassigned_count"] == 3
+    emitted.write_text(json.dumps(subset["rules"]), encoding="utf-8")
+    assert list(select_mission_rules(rows, read_mission_rules(emitted))) == [102]
+
+
+@pytest.mark.parametrize("in_template", [True, False])
+def test_mission_selector_is_reserved_for_compiler(report, plan, in_template):
+    """Prevent a template or override from replacing the explicit assignment identity.
+
+    Args:
+        report: Synthetic mission reference report.
+        plan: Explicit authoring plan.
+        in_template: Whether the reserved field is specified in a template.
+    """
+    if in_template:
+        plan["templates"]["welcome"]["rule"]["mission_id"] = 101
+    else:
+        plan["assignments"][0]["rule_overrides"] = {"mission_id": 101}
+    with pytest.raises(ValueError, match="mission_id"):
+        tool.compile_plan(report, plan)

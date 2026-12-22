@@ -279,14 +279,14 @@ def test_save_missing_path(tmp_path):
 
 
 def test_documented_configuration(tmp_path):
-    """Check all six documented sections together and individually.
+    """Check all documented sections together and individually.
 
     Args:
         tmp_path: Isolated test directory.
     """
     guide = (Path(__file__).parents[2] / "config" / "README.md").read_text(encoding="utf-8")
     examples = [block.split("```", 1)[0] for block in guide.split("```toml\n")[1:]]
-    assert len(examples) == 6
+    assert len(examples) == 7
     parts = [write(tmp_path / f"part{i}.toml", example) for i, example in enumerate(examples)]
     combined = write(tmp_path / "all.toml", "\n".join(examples))
     settings = ConfigFiles.load(reversed(parts)).model
@@ -296,6 +296,7 @@ def test_documented_configuration(tmp_path):
     assert fresh.model == settings
     assert fresh.model.server.api_port == 8060
     assert fresh.model.server.world_status == "smooth"
+    assert fresh.model.scenario.profiles.quest == ["lab-quest.json", "lab-tower-continuation-test.json"]
     assert fresh.model.economy.shop[1].quantity == 3
     craft, formulas = complete_craft(
         fresh.model.craft,

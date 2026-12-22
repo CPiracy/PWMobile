@@ -213,6 +213,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     accounts = {f"role{job}x{sex}": f"local-role-acceptance-profile-{job}-{sex}-synthetic" for job, sex in models}
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "starts.sqlite3"
+    starter_holdings = {}
 
     def start_game(web, *, startup_database):
         """Apply the assembled profile in the same transaction as the account upgrade."""
@@ -278,7 +279,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 client.send(1)
                 wait_for(client, 2)
             else:
-                turn_in(client, mission.mission_id, key)
+                check_starter_reward(client, mission, account, role, key)
             record = game.role(account, role)
             assert record["max_hp"] == options["starting_stats"][key]["max_hp"]
             saved = tuple(record[k] for k in "xyz")
@@ -363,14 +364,17 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     def reconnect(state, *, at_guide=False):
         """Require the saved position and reject duplicate quest rewards after restart."""
         account, role, _, _, mission_id, key = state
+        mission = missions[mission_id]
         with select_role(state) as client:
             if at_guide:
                 check_saved_mission(client, mission_id, 2)
-                turn_in(client, mission_id, key)
+                check_starter_reward(client, mission, account, role, key)
             else:
+                assert (game.role(account, role)["skill_soul"], holdings(role, mission)) == starter_holdings[account]
                 client.send(12895, integer(1, mission_id))
                 assert wait_for(client, 12550) == {1: mission_id, 2: 0}
-            check_experience(options["starting_stats"][key], game.role(account, role), missions[mission_id])
+            assert (game.role(account, role)["skill_soul"], holdings(role, mission)) == starter_holdings[account]
+            check_experience(options["starting_stats"][key], game.role(account, role), mission)
 
     def accept_delivery(pair):
         """Accept a continuation through the guide dialogue before shutting down."""
@@ -386,7 +390,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         items = Counter()
         with web.transaction() as database:
             silver = wallet_balance(database, role, SILVER_COIN, game.wallet_defaults.get(SILVER_COIN, 0))
-            if mission.items:
+            if mission.start_professions or mission.items:
                 for stack in load_bag(database, role).values():
                     items[stack.item_id] += stack.quantity
             titles = {title for title, _ in load_titles(database, role)} if mission.title_id else set()
@@ -405,6 +409,22 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             titles.add(mission.title_id)
         assert holdings(role, mission) == (silver + mission.silver, items, titles), state
         return persisted
+
+    def check_starter_reward(client, mission, account, role, key):
+        """Verify the first reward and retain its expected holdings for reconnects.
+
+        Args:
+            client: Connected character at the starter delivery.
+            mission: Completed starter objective.
+            account: Account owning the character.
+            role: Stored character ID.
+            key: Profession and gender key for diagnostics.
+        """
+        before = game.role(account, role)
+        balance = holdings(role, mission)
+        turn_in(client, mission.mission_id, key)
+        persisted = check_reward((account, role, key), mission, before, balance)
+        starter_holdings[account] = persisted["skill_soul"], holdings(role, mission)
 
     def complete_delivery(pair):
         """Resume a delivery and check the effect of a second turn-in.

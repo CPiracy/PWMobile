@@ -1,11 +1,13 @@
 """Verify the published original synthetic quest world and its full reward chain."""
 
 import json
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 import pytest
+import tomlkit
 from typer.testing import CliRunner
 
 from pwm import cli
@@ -15,7 +17,7 @@ from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, mission_stage, mission_timers, snapshot
-from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_game import GameHandler, GlobalGameServer
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
@@ -236,3 +238,124 @@ def test_original_quest_world_requires_enough_fixed_defeat_sources(quest_profile
         if shortage
         else []
     )
+
+
+@pytest.mark.parametrize("change", ["reach", "removed"])
+def test_profile_change_does_not_complete_an_old_timer(quest_profiles, tmp_path, change):
+    """Only current countdown objectives may advance on the saved timer.
+
+    Args:
+        quest_profiles: Published example inputs.
+        tmp_path: Isolated editable profile and persistent database.
+        change: Replace the timed objective or temporarily omit its mission.
+    """
+    profiles, mask = quest_profiles
+    trade, source = profiles
+    editable = tmp_path / "edited.toml"
+    original = (
+        source.read_text()
+        + """
+
+[[scenario.profiles.quest]]
+mission_id = 7527
+scene_class = 972001
+prerequisite_id = {json_null = true}
+npc = {data_id = 972101, position = [0, 0, 0], radius = 1}
+action = {countdown_seconds = 5}
+"""
+    )
+    editable.write_text(original)
+    path = tmp_path / "timers.db"
+    now = 100
+
+    @contextmanager
+    def serve():
+        """Resolve the current TOML and reopen the same local world."""
+        files = ConfigFiles.load([trade, editable])
+        _, args = parse_options(
+            ["--game-send-mask-file", str(mask)],
+            database=path,
+            api_port=0,
+            game_port=0,
+            allow_registration=False,
+            require_game=True,
+            scenario=resolve_scenario(files),
+        )
+        primary, options = game_options(args)
+        with LocalWorldServer(path, port=0, settings=files.model, accounts={"local": "x" * 32}) as world:
+            world.clock = lambda: now
+            with GlobalGameServer(world, 0, primary, **options) as game:
+                yield world, game
+
+    def sync_timers(game):
+        """Reconcile the current mission timers through the in-process handler.
+
+        Args:
+            game: Server holding the current authored mission profiles.
+        """
+        handler = object.__new__(GameHandler)
+        handler.server, handler.scene, handler.role_id = game, game.scenes[972001], role
+        completed = []
+        handler.reply = lambda *_: None
+        handler.publish_completed_mission = completed.append
+        handler.sync_missions()
+        return completed, handler.next_mission_deadline
+
+    with serve() as (world, game):
+        role = game.create_role("local", "Surveyor", {2: 0, 3: 1}, [])["id"]
+        assert game.change_mission("local", role, game.missions[7521], commit=True) is not None
+        assert game.change_mission("local", role, game.missions[7522], commit=False)
+        assert game.change_mission("local", role, game.missions[7527], commit=False)
+        assert sync_timers(game) == ([], 103)
+
+    doc = tomlkit.parse(original)
+    quests = doc["scenario"]["profiles"]["quest"]
+    if change == "reach":
+        quests[1]["action"] = {"position": [1.5, 0, 0], "radius": 0.25, "requires_interaction": False}
+    else:
+        del quests[1]
+        quests[1]["prerequisite_id"] = 7521
+    editable.write_text(doc.as_string())
+
+    now = 102
+    with serve() as (world, game):
+        before_deadline = sync_timers(game)
+        now = 104
+        after_old_deadline = sync_timers(game)
+        now = 105
+        after_current_deadline = sync_timers(game)
+        assert (before_deadline, after_old_deadline, after_current_deadline) == (
+            ([], 105),
+            ([], 105),
+            ([7527], None),
+        )
+        assert sync_timers(game) == ([], None)
+        with world.transaction() as session:
+            stored = (
+                session.connection()
+                .exec_driver_sql(
+                    "SELECT stage, timer_deadline FROM global_missions WHERE character_id=? AND mission_id=?",
+                    (role, 7522),
+                )
+                .fetchone()
+            )
+            assert tuple(stored) == (ACCEPTED, 103)
+            assert mission_stage(session, role, 7527) == COMPLETED
+        if change == "reach":
+            mission = game.missions[7522]
+            assert game.change_mission("local", role, mission, commit=True) is None
+            room = game.scenes[972001]
+            assert game.save_position("local", role, (1.5, 0, 0), scene=room, mission_progress=True).missions == (7522,)
+            assert game.change_mission("local", role, mission, commit=True) is not None
+            assert game.change_mission("local", role, mission, commit=True) is None
+
+    editable.write_text(original)
+    with serve() as (world, game):
+        if change == "removed":
+            assert sync_timers(game) == ([7522], None)
+            assert game.change_mission("local", role, game.missions[7522], commit=True) is not None
+        assert sync_timers(game) == ([], None)
+        assert game.change_mission("local", role, game.missions[7522], commit=True) is None
+        assert game.role("local", role)["experience"] == 9
+        with world.transaction() as session:
+            assert mission_stage(session, role, 7522) == TURNED_IN

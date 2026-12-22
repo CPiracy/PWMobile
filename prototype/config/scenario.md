@@ -571,6 +571,8 @@ and a registered delivery NPC.
 
 A reviewed countdown objective uses `{"countdown_seconds": 5}` and the
 normal NPC hand-in. The timer survives a restart and early delivery is refused.
+Removing the countdown from the loaded profile stops timer reconciliation
+for that mission. A saved deadline is retained if its countdown is restored.
 
 For a battle or scripted copy, use the existing `action.copy_scene` format,
 including the destination, admission profession and minimum level, excluded

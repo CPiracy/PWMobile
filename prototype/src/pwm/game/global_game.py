@@ -10750,7 +10750,9 @@ class GameHandler(BaseRequestHandler):
         completed, active = (), ()
         with self.server.world.transaction(write=self.server.has_mission_timers) as database:
             if self.server.has_mission_timers:
-                completed, active = mission_timers(database, self.role_id, now)
+                completed, active = mission_timers(
+                    database, self.role_id, now, mission_ids=self.server.timed_mission_ids
+                )
             if send_list:
                 snapshot = mission_snapshot(
                     database, self.server.missions, self.role_id, scene_class=self.scene.class_id
@@ -13878,7 +13880,10 @@ class GlobalGameServer(ThreadingTCPServer):
             mission for mission in self.missions.values() if mission.unlock_function is not None
         )
         self.cultivation_mission, self.cultivation_target = parse_cultivation(cultivation, self.missions)
-        self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
+        self.timed_mission_ids = tuple(
+            mission.mission_id for mission in self.missions.values() if mission.countdown_seconds is not None
+        )
+        self.has_mission_timers = bool(self.timed_mission_ids)
         self.has_story_timers = any(
             mission.copy_scene is not None and mission.copy_scene.time_limit_seconds
             for mission in self.missions.values()

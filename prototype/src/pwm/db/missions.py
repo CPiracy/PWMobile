@@ -106,9 +106,18 @@ def credit_defeat(database, role_id, mission_id, award, total):
     return execute(database, statement).fetchone()
 
 
-def mission_timers(database, role_id, now):
-    """Complete elapsed missions and reject a partial transition."""
+def mission_timers(database, role_id, now, *, mission_ids=None):
+    """Complete elapsed missions and reject a partial transition.
+
+    Args:
+        database: Current write transaction.
+        role_id: Character whose timers are being reconciled.
+        now: Current time in seconds.
+        mission_ids: Currently configured countdown missions, or None to reconcile all.
+    """
     pending = (Progress.character_id == role_id) & (Progress.stage == ACCEPTED)
+    if mission_ids is not None:
+        pending = pending & Progress.mission_id.in_(mission_ids)
     due = update(Progress.__table__).where(pending, Progress.timer_deadline <= now)
     statement = due.values(stage=COMPLETED, timer_deadline=None).returning(Progress.mission_id)
     completed = tuple(row[0] for row in execute(database, statement))

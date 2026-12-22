@@ -164,7 +164,7 @@ def history(database, role_id, guid_base):
 
 def page(database, now, item, limit, offset):
     """Apply identical availability and item filters to the count and selected page."""
-    matching = _OPEN.where(Listing.presented_until > now)
+    matching = _OPEN.where(Listing.listed_at <= now, Listing.presented_until > now)
     if item:
         matching = matching.where(Listing.item_id == item)
     total = execute(database, select(func.count()).select_from(matching.subquery())).fetchone()[0]

@@ -626,9 +626,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 client, state, destination, point, MissionArea(actor.position, min(0.9, attack.effect.radius))
             )
             timed = copy.victory_exit_seconds is not None and target_id == copy.defeat_targets[-1]
+            started_ms = int(clock() * 1000)
             victory = fight_actor(client, state, attack, actor, target, timed_victory=timed)
         if copy.victory_exit_seconds is not None:
-            assert victory[11977] == {1: 1, 2: destination.class_id, 11: copy.victory_exit_seconds * 1000}, state
+            received_ms = int(clock() * 1000)
             assert 10954 not in victory, state
             with web.transaction() as database:
                 deadline = mission_store.result_until(database, role, mission.mission_id)
@@ -636,7 +637,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                     deadline is not None
                     and mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED
                 ), state
-            assert victory[11461] == {1: math.ceil(deadline / 1000)}, state
+            duration_ms = copy.victory_exit_seconds * 1000
+            assert started_ms <= deadline - duration_ms <= received_ms, state
+            remaining = victory[11977][11]
+            assert victory[11977] == {1: 1, 2: destination.class_id, 11: remaining}, state
+            assert max(0, deadline - received_ms) <= remaining <= duration_ms, state
+            assert victory[11461] == {1: deadline // 1000}, state
             client.send(12895, integer(1, mission.mission_id))
             assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
             return copy.return_position, deadline

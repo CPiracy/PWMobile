@@ -148,3 +148,39 @@ def test_toml_plan_rejects_an_explicit_null_override(tmp_path, capsys):
         main(["--worklist", str(review), "--templates", str(templates), "--format", "toml"])
     assert error.value.code == 2
     assert capsys.readouterr().out == ""
+
+
+def test_grouped_toml_worklist_requires_an_explicit_author_choice(tmp_path, capsys):
+    """Keep mission IDs selected by the author in the generated assignment."""
+    path = tmp_path / "groups.toml"
+    path.write_text(
+        """selected = 3
+
+[[groups]]
+mission_ids = [101, 102]
+template = "wait"
+parameters = {reward_overrides = {silver = 5}}
+
+[[groups]]
+mission_ids = [103]
+template = ""
+parameters = {}
+""",
+        encoding="utf-8",
+    )
+    templates = tmp_path / "templates.json"
+    templates.write_text(json.dumps(TEMPLATES))
+    main(["--worklist", str(path), "--templates", str(templates), "--format", "toml"])
+    assert tomllib.loads(capsys.readouterr().out)["assignments"] == [
+        {"mission_ids": [101, 102], "template": "wait", "reward_overrides": {"silver": 5}}
+    ]
+
+
+def test_grouped_review_rejects_repeated_mission_across_groups():
+    """Reject ambiguous membership even when one group has no selected template."""
+    entries = [
+        {"mission_ids": [101, 102], "template": "wait", "parameters": {}},
+        {"mission_ids": [102, 103], "template": "", "parameters": {}},
+    ]
+    with pytest.raises(ValueError, match="Duplicate mission ID 102"):
+        prepare_plan(entries, TEMPLATES)

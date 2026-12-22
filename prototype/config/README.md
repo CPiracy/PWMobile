@@ -710,6 +710,13 @@ in one cell. Leave unreviewed choices empty. The library is a separate
 TOML `[templates]` table with independently authored rule and reward values.
 The existing JSON object format is also supported.
 
+For a large report, add `--grouped` to the TOML or JSON worklist
+command. The grouped draft lists the exact mission IDs for each combination
+of diagnostic type and mode, including counts of incomplete and shared
+references. Choose a shared template only when its authored rule applies
+to every ID in that group. The reviewer rejects overlapping groups and
+produces the same explicit assignment format as an individual worklist.
+
 ```sh
 uv run --locked python ../experiments/prepare_mission_authoring_plan.py \
   --worklist reviewed.toml --templates templates.toml --format toml > authored-plan.toml

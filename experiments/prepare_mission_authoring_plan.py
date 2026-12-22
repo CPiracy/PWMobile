@@ -12,7 +12,7 @@ from pwm.config.base import _unique_fields, read_profile_document
 
 
 def prepare_plan(entries, templates):
-    """Turn explicit worklist choices into individual assignments.
+    """Turn explicit worklist choices into author assignments.
 
     Args:
         entries: Reviewed rows with mission IDs, template names and optional overrides.
@@ -28,12 +28,20 @@ def prepare_plan(entries, templates):
         raise ValueError("Expected worklist entries and named templates")
     assignments, seen = [], set()
     for entry in entries:
-        if not isinstance(entry, dict) or type(entry.get("mission_id")) is not int or entry["mission_id"] <= 0:
-            raise ValueError("Expected a positive mission ID")
-        mission_id = entry["mission_id"]
-        if mission_id in seen:
-            raise ValueError(f"Duplicate mission ID {mission_id}")
-        seen.add(mission_id)
+        if not isinstance(entry, dict) or {"mission_id", "mission_ids"} <= entry.keys():
+            raise ValueError("Expected a positive mission ID or explicit group membership")
+        mission_ids = entry.get("mission_ids", [entry.get("mission_id")])
+        if (
+            not isinstance(mission_ids, list)
+            or not mission_ids
+            or any(type(mission_id) is not int or mission_id <= 0 for mission_id in mission_ids)
+        ):
+            raise ValueError("Expected a positive mission ID or explicit group membership")
+        for mission_id in mission_ids:
+            if mission_id in seen:
+                raise ValueError(f"Duplicate mission ID {mission_id}")
+            seen.add(mission_id)
+        mission_id = mission_ids[0]
         if not {"template", "parameters"} <= entry.keys():
             raise ValueError(f"Incomplete review fields for mission {mission_id}")
         name, parameters = entry["template"], entry["parameters"]
@@ -47,7 +55,7 @@ def prepare_plan(entries, templates):
             continue
         if not isinstance(name, str) or name not in templates:
             raise ValueError(f"Unknown template {name!r} for mission {mission_id}")
-        assignments.append({"mission_ids": [mission_id], "template": name, **(parameters or {})})
+        assignments.append({"mission_ids": mission_ids, "template": name, **(parameters or {})})
     if not assignments:
         raise ValueError("No reviewed assignments")
     plan = AuthoringPlan.model_validate({"templates": templates, "assignments": assignments})
@@ -68,12 +76,21 @@ def read_worklist(path):
     """
     if path.suffix.lower() in {".json", ".toml"}:
         report = read_profile_document(path)
-        if (
-            not isinstance(report, dict)
-            or not isinstance(report.get("entries"), list)
-            or type(report.get("selected")) is not int
-            or report["selected"] != len(report["entries"])
-        ):
+        if not isinstance(report, dict) or type(report.get("selected")) is not int:
+            raise ValueError("Invalid reviewed worklist")
+        if "groups" in report:
+            groups = report["groups"]
+            if (
+                "entries" in report
+                or not isinstance(groups, list)
+                or any(
+                    not isinstance(group, dict) or not isinstance(group.get("mission_ids"), list) for group in groups
+                )
+                or report["selected"] != sum(len(group["mission_ids"]) for group in groups)
+            ):
+                raise ValueError("Invalid reviewed grouped worklist")
+            return groups
+        if not isinstance(report.get("entries"), list) or report["selected"] != len(report["entries"]):
             raise ValueError("Invalid reviewed worklist")
         return report["entries"]
     if path.suffix.lower() != ".csv":

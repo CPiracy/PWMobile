@@ -175,6 +175,39 @@ def draft_worklist(report):
     }
 
 
+def group_worklist(worklist):
+    """Group diagnostic types while retaining every explicitly reviewable mission ID.
+
+    Args:
+        worklist: Normalized numeric-reference worklist in source order.
+
+    Returns:
+        Groups with numeric reference counts and empty author selections.
+    """
+    groups = {}
+    for entry in worklist["entries"]:
+        key = (entry["mis_type"], entry["logic_type"], entry["possible_mode"])
+        group = groups.setdefault(
+            key,
+            {
+                "mis_type": key[0],
+                "logic_type": key[1],
+                "possible_mode": key[2],
+                "mission_ids": [],
+                "incomplete_references": 0,
+                "ambiguous_limit_entries": 0,
+                "shared_bonus_entries": 0,
+                "template": None,
+                "parameters": None,
+            },
+        )
+        group["mission_ids"].append(entry["mission_id"])
+        group["incomplete_references"] += entry["reference_state"] != "complete"
+        group["ambiguous_limit_entries"] += (entry["limit_catalog_matches"] or 0) > 1
+        group["shared_bonus_entries"] += (entry["bonus_catalog_matches"] or 0) > 1
+    return {name: value for name, value in worklist.items() if name != "entries"} | {"groups": list(groups.values())}
+
+
 def toml_worklist(worklist):
     """Render a reviewable TOML document with explicit empty choices.
 
@@ -187,10 +220,15 @@ def toml_worklist(worklist):
     document = tomlkit.document()
     document.add(tomlkit.comment("Author review: choose a template and optional parameters explicitly."))
     document.add(tomlkit.comment("Empty choices do not create mission rules. Missing numeric IDs are omitted."))
+    collection = "groups" if "groups" in worklist else "entries"
+    if collection == "groups":
+        document.add(
+            tomlkit.comment("Choose a shared template only when its authored rule applies to every listed ID.")
+        )
     for name in ("selected", "reference_counts", "shared_reference_counts"):
         document.add(name, worklist[name])
     rows = tomlkit.aot()
-    for entry in worklist["entries"]:
+    for entry in worklist[collection]:
         row = tomlkit.table()
         for name, value in entry.items():
             if name == "template":
@@ -200,7 +238,7 @@ def toml_worklist(worklist):
             elif value is not None:
                 row.add(name, value)
         rows.append(row)
-    document.add("entries", rows if rows else [])
+    document.add(collection, rows if rows else [])
     return document.as_string()
 
 
@@ -215,9 +253,14 @@ def main(argv=None):
     parser.add_argument(
         "--format", choices=("json", "csv", "toml"), default="json", help="Author worklist output format"
     )
+    parser.add_argument("--grouped", action="store_true", help="Group diagnostic types for explicit review")
     args = parser.parse_args(argv)
+    if args.grouped and args.format == "csv":
+        parser.error("Grouped worklists use JSON or TOML")
     try:
         worklist = draft_worklist(read_json_profile(args.report, encoding="utf-8-sig"))
+        if args.grouped:
+            worklist = group_worklist(worklist)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if args.format == "json":

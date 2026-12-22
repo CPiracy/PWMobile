@@ -254,3 +254,37 @@ def test_empty_toml_worklist_is_still_reviewable(tmp_path, capsys):
     path.write_text(json.dumps(report), encoding="utf-8")
     main(["--report", str(path), "--format", "toml"])
     assert tomllib.loads(capsys.readouterr().out)["entries"] == []
+
+
+def test_grouped_toml_review_keeps_explicit_ids_and_omits_template_choices(tmp_path, capsys):
+    """Group diagnostic types for author review without assigning their meaning."""
+    first = REPORT["missions"][0]
+    second = first | {
+        "mission_id": 108,
+        "references": {"limit_id": 84, "logic_id": 85, "bonus_id": 86},
+    }
+    report = REPORT | {
+        "selected": 2,
+        "server_missing": 2,
+        "missions": [first, second],
+        "reference_summary": EMPTY_GROUPS,
+    }
+    path = tmp_path / "references.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    main(["--report", str(path), "--format", "toml", "--grouped"])
+    result = tomllib.loads(capsys.readouterr().out)
+    assert result["selected"] == 2
+    assert "entries" not in result
+    assert result["groups"] == [
+        {
+            "mis_type": 2,
+            "logic_type": 3,
+            "possible_mode": "manual",
+            "mission_ids": [105, 108],
+            "incomplete_references": 0,
+            "ambiguous_limit_entries": 0,
+            "shared_bonus_entries": 0,
+            "template": "",
+            "parameters": {},
+        }
+    ]

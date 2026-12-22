@@ -9,7 +9,7 @@ from pwm.config.quests import Immediate
 from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources, scene_route
 from pwm.events import record
-from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
+from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_jump, global_practice
 from pwm.game.global_auction import parse_auction, validate_bid_settings
 from pwm.game.global_character_names import read_name_table
 from pwm.game.global_combat import copy_victory_gaps, mission_loot_gaps, parse_combat
@@ -226,6 +226,10 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                 gaps.append(f"{label}: missing mission {portal.mission_id}")
             elif mission.complete_on_accept:
                 gaps.append(f"{label}: mission {portal.mission_id} completes on acceptance")
+        if issue := global_jump.landing_issue(
+            getattr(profile, "jump_landing", None), missions, options.get("scene_players", False)
+        ):
+            gaps.append(f"Scene {profile.class_id} jump landing: {issue}")
         if profile.start_professions and profile.intro_cutscene is None:
             gaps.append(f"--game-scene: missing intro_cutscene for starting scene {profile.class_id}")
     configured_roles = {f"{profession}:{sex}" for profession, sex in stats}

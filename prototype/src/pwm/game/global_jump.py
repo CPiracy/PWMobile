@@ -46,6 +46,25 @@ class LandingProfile:
         return cls(profile["mission_id"], departure, landing)
 
 
+def landing_issue(profile, missions, scene_players):
+    """Report a mission-gated landing that the server cannot enable.
+
+    Args:
+        profile: Optional landing configuration from the scene.
+        missions: Registered missions by ID.
+        scene_players: Whether the server tracks players in the scene.
+
+    Returns:
+        A diagnostic reason, or None when no dependency is missing.
+    """
+    if profile is not None:
+        if not scene_players:
+            return "requires scene players"
+        if profile.mission_id not in missions:
+            return f"missing mission {profile.mission_id}"
+    return None
+
+
 def surface(ground, position):
     """Project a point with exactly one matching unconditional POLE height."""
     x, y, z = position

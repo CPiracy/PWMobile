@@ -14266,12 +14266,9 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 raise ValueError(f"Invalid starting scene {profile.class_id}")
         self.start_scenes = starting_routes(scene, self.scenes, self.missions)
-        if any(
-            (landing := profile.jump_landing) is not None
-            and (not self.scene_players or landing.mission_id not in self.missions)
-            for profile in profiles
-        ):
-            raise ValueError("Jump landing requires scene players and a configured mission")
+        for profile in profiles:
+            if issue := global_jump.landing_issue(profile.jump_landing, self.missions, self.scene_players):
+                raise ValueError(f"Scene {profile.class_id} jump landing: {issue}")
         self.copy_event_quests = {}
         self.copy_battle_missions = {}
         self.copy_leave_positions = {}

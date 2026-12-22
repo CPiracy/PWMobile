@@ -458,6 +458,7 @@ from pwm.game.global_missions import (
     mission_stage,
     mission_target_state,
     mission_timers,
+    mount_ride_issues,
     parse_area,
     parse_missions,
     register_copy_route,
@@ -1990,7 +1991,6 @@ class Scene:
                 or self.instance != 1
                 or self.exit_to is not None
                 or self.environment_id is not None
-                or self.mount_min_level is not None
             )
         ):
             raise ValueError("Practice jump requires a standalone ground-checked scene")
@@ -3897,6 +3897,7 @@ class GameHandler(BaseRequestHandler):
             or not player.scene.practice_jump
             or self.airbus_ride is not None
             or self.practice_aircraft is not None
+            or (self.selected_mount_skin is not None and self.selected_mount_skin.riding)
         ):
             return
         role_id = player.role["id"]
@@ -3981,6 +3982,7 @@ class GameHandler(BaseRequestHandler):
             or self.airbus_ride is not None
             or self.practice_aircraft is not None
             or self.copy_mount is not None
+            or (self.selected_mount_skin is not None and self.selected_mount_skin.riding)
         ):
             return None
         role = self.server.role(self.account.id, self.role_id)
@@ -4016,10 +4018,17 @@ class GameHandler(BaseRequestHandler):
             riding: True to mount, False to dismount.
             decoded: Protobuf model already parsed by the dispatcher, when present.
         """
+        if riding and self.jump_attempt is not None:
+            if monotonic() - self.jump_attempt.received <= global_jump.REPORT_TIMEOUT:
+                return
+            self.jump_attempt = None
         command = MOUNT_MOUNT if riding else MOUNT_UNMOUNT
         if (mount_id := riding_mount_id(payload, command=command, decoded=decoded)) is None:
             return
-        skin = self.server.change_mount(self.account.id, self.role_id, self.scene, mount_id, riding=riding)
+        rewards = []
+        skin = self.server.change_mount(
+            self.account.id, self.role_id, self.scene, mount_id, riding=riding, mission_rewards=rewards
+        )
         if skin is None:
             selected = self.selected_mount_skin
             if not riding and selected is not None and not selected.riding and selected.auto_mount_id == mount_id:
@@ -4027,6 +4036,10 @@ class GameHandler(BaseRequestHandler):
             return
         self.publish_mount(skin)
         record("game_mount_changed", role_id=self.role_id, mount_id=mount_id, riding=riding)
+        for quest, result in rewards:
+            self.publish_completed_mission(quest.mission_id)
+            record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
+            self.publish_mission_turn_in(quest, result)
 
     def publish_mount(self, skin):
         """Refresh the rider and visible peers after a change of mount or expiry.
@@ -14287,6 +14300,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None
         }
         self.scenes = {profile.class_id: profile for profile in profiles}
+        if issues := mount_ride_issues(self.missions, self.bag, self.scenes):
+            raise ValueError(issues[0])
         admissions, copy_destinations, self.visit_maps = scene_instance_routes(self.scenes, self.missions)
         self.public_lines = WeakValueDictionary()
         self.public_lines_lock = Lock()
@@ -17791,7 +17806,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, role_id, mount_id, self.bag.mount_ids_by_fashion, now=int(self.world.clock())
             )
 
-    def change_mount(self, account_id, role_id, scene, mount_id, *, riding):
+    def change_mount(self, account_id, role_id, scene, mount_id, *, riding, mission_rewards=None):
         """Validate ownership and scene rules before changing riding state.
 
         Args:
@@ -17800,6 +17815,7 @@ class GlobalGameServer(ThreadingTCPServer):
             scene: Scene where the action takes place.
             mount_id: Requested mount identifier.
             riding: True to mount, False to dismount.
+            mission_rewards: Optional list for committed mission turn-in updates.
 
         Returns:
             The updated mount appearance, or None when this action is unavailable.
@@ -17814,7 +17830,29 @@ class GlobalGameServer(ThreadingTCPServer):
                 or (riding and not scene.allows_mount(role))
             ):
                 return None
-            return update_mount_riding(database, role_id, mount_id, riding, now=int(self.world.clock()))
+            skin = update_mount_riding(database, role_id, mount_id, riding, now=int(self.world.clock()))
+            rewards = []
+            if skin is not None and riding:
+                eligible = [
+                    quest
+                    for quest in self.missions.values()
+                    if quest.mount_ride is not None
+                    and quest.mount_ride.mount_id == mount_id
+                    and self.bag.items[quest.mount_ride.item_id].mount_skin.fashion_id == skin.fashion_id
+                    and quest.scene_class == scene.class_id
+                    and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
+                ]
+                for quest in eligible:
+                    result = self.change_mission(
+                        account_id, role_id, quest, commit=True, from_mount=skin, database=database
+                    )
+                    if result is None:
+                        database.rollback()
+                        return None
+                    rewards.append((quest, result))
+        if mission_rewards is not None:
+            mission_rewards.extend(rewards)
+        return skin
 
     def weapon_visual(self, role_id):
         """Resolve the equipped weapon appearance for the role list.
@@ -18799,7 +18837,18 @@ class GlobalGameServer(ThreadingTCPServer):
             handler.enter_scene(role, destination=scene, entry_position=entry_position, observe_match=observe_match)
         return True
 
-    def change_mission(self, account_id, role_id, quest, *, commit, from_interaction=False, from_arrival=False):
+    def change_mission(
+        self,
+        account_id,
+        role_id,
+        quest,
+        *,
+        commit,
+        from_interaction=False,
+        from_arrival=False,
+        from_mount=None,
+        database=None,
+    ):
         """Accept a mission or commit one turn-in and its rewards.
 
         Advance the mission and record its rewards in the same write
@@ -18814,6 +18863,8 @@ class GlobalGameServer(ThreadingTCPServer):
             commit: Whether to turn in a completed mission instead of accepting it.
             from_interaction: Whether the interaction completes and turns in the mission together.
             from_arrival: Whether a confirmed private scene entry completes the arrival objective.
+            from_mount: Newly mounted skin when completing an automatic training ride.
+            database: Optional existing write transaction for the verified mount transition.
 
         Returns:
             True for acceptance, a role dictionary for immediate copy entry,
@@ -18822,7 +18873,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
         """
-        with self.world.transaction(write=True) as database:
+        with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
                 return None
@@ -18842,6 +18893,17 @@ class GlobalGameServer(ThreadingTCPServer):
                 if not destination.accepts_saved_position(tuple(role[axis] for axis in "xyz"), role["ground_profile"]):
                     return None
             elif commit and quest.arrival_scene is not None:
+                return None
+            if from_mount is not None and (
+                not commit
+                or quest.mount_ride is None
+                or from_mount.auto_mount_id != quest.mount_ride.mount_id
+                or from_mount.fashion_id != self.bag.items[quest.mount_ride.item_id].mount_skin.fashion_id
+                or not from_mount.riding
+                or role["scene_class"] != quest.scene_class
+            ):
+                return None
+            if commit and quest.mount_ride is not None and from_mount is None:
                 return None
             if commit and quest.enter_scene_on_turn_in is not None and not from_interaction:
                 return None
@@ -18896,7 +18958,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 fate_before = charms.wire_items(
                     database, role_id, load_bag(database, role_id).values(), level=role["level"]
                 )
-            previous_stage = ACCEPTED if from_interaction or from_arrival else COMPLETED
+            previous_stage = ACCEPTED if from_interaction or from_arrival or from_mount is not None else COMPLETED
             if not quest.advance(database, role_id, previous_stage, TURNED_IN):
                 return None
             previous_level = role["level"]
@@ -18932,6 +18994,18 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 follow_up = None
+            if follow_up is not None and follow_up.mount_ride is not None:
+                item_id = follow_up.mount_ride.item_id
+                skin = self.bag.items[item_id].mount_skin
+                if not any(
+                    owned.fashion_id == skin.fashion_id
+                    for owned in load_mount_skins(database, role_id, now=int(self.world.clock()))
+                ) and not any(stack.item_id == item_id for stack in load_bag(database, role_id).values()):
+                    updated = grant(database, role_id, self.bag, item_id, 1)
+                    if updated is None:
+                        database.rollback()
+                        return None
+                    slots.update(updated)
             if quest.enter_scene_on_turn_in is not None:
                 role = self.save_copy_position(database, account_id, role, self.scenes[quest.enter_scene_on_turn_in])
             if fate_before:

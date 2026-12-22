@@ -660,9 +660,9 @@ goals = [
     # Take harvest
     { kind = "take_harvest", pay = "task", ids = [5569] },
 
-    # Tame mount
+    # Ride a training mount
     # Require the acquired mount, not the preceding choice.
-    { kind = "tame_mount", pay = "hunt", ids = [902, 912, 918] },
+    { kind = "ride_mount", pay = "hunt", ids = [902, 912, 918] },
 
     # Train sigil
     { kind = "train_sigil", pay = "task", ids = [5123] },
@@ -741,6 +741,11 @@ return = { experience = 0, silver = 2 }
 325 = { arrival_scene = 146, script_id = 1069 }
 345 = { arrival_scene = 146, script_id = 1069 }
 365 = { arrival_scene = 146, script_id = 1069 }
+
+# Training token on parent turn-in. Ownership alone does not complete a ride.
+902 = { script_id = 1076, automatic_from = [{ mission_id = 901, column = "NextMisID0" }], mount_ride = { item_id = 20136, mount_id = 14 } }
+912 = { script_id = 1076, automatic_from = [{ mission_id = 911, column = "NextMisID0" }], mount_ride = { item_id = 20136, mount_id = 14 } }
+918 = { script_id = 1076, automatic_from = [{ mission_id = 917, column = "NextMisID0" }], mount_ride = { item_id = 20136, mount_id = 14 } }
 
 2410 = { open_at_npc = true }
 2411 = {}

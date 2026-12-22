@@ -10,8 +10,9 @@ from draft_mission_worklist import draft_worklist
 from pydantic import Field
 
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
+from pwm.config.mission_rules import AutomaticLink
 from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey
-from pwm.config.quests import DistinctMissionIds
+from pwm.config.quests import DistinctMissionIds, RideTarget
 
 
 class Payout(Model):
@@ -43,6 +44,8 @@ class Offer(Model):
     open_at_npc: bool = False
     open_at_delivery: bool = False
     dialogue: bool = False
+    mount_ride: RideTarget | None = None
+    automatic_from: list[AutomaticLink] | None = None
     arrival_scene: Id | None = None
     event_id: Id | None = None
     script_id: Id | None = None
@@ -74,6 +77,23 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.mount_ride:
+        if (
+            goal.kind == "ride_mount"
+            and not parameters
+            and offer.script_id
+            and offer.automatic_from
+            and not (
+                offer.arrival_scene
+                or offer.dialogue
+                or offer.open_at_delivery
+                or offer.reach_point
+                or offer.time_limit_seconds
+                or offer.open_at_npc
+            )
+        ):
+            return {"mount_ride": offer.mount_ride.model_dump()}
+        raise ValueError(f"Unsupported riding objective: {goal.kind}")
     if offer and offer.arrival_scene:
         if (
             goal.kind == "change_scene"
@@ -164,7 +184,8 @@ def compile_balance(report, document):
             "rule": {
                 "action": offer_action(goal, offer),
                 **offer.model_dump(
-                    exclude_defaults=True, exclude={"time_limit_seconds", "reach_point", "dialogue", "arrival_scene"}
+                    exclude_defaults=True,
+                    exclude={"time_limit_seconds", "reach_point", "dialogue", "arrival_scene", "mount_ride"},
                 ),
             },
             "reward": plan.payouts[goal.pay].model_dump(),

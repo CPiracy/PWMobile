@@ -200,6 +200,19 @@ class Speak(Model):
         return self
 
 
+class RideTarget(Model):
+    """Bind the earned training token to its ordinary ride identifier."""
+
+    item_id: Id
+    mount_id: Id
+
+
+class MountRide(Model):
+    """Complete an automatically accepted mission through an actual ride."""
+
+    mount_ride: RideTarget
+
+
 class Immediate(Model):
     """Objective completed at acceptance."""
 
@@ -226,7 +239,7 @@ class Quest(Model):
     scene_class: Id
     mission_id: MissionId
     npc: Contact | NullMarker
-    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival
+    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     turn_in_npc: Destination | None = None

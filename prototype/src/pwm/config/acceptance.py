@@ -29,6 +29,7 @@ from pwm.game.global_game import (
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import (
     has_prerequisite_route,
+    mount_ride_issues,
     parse_missions,
     register_copy_route,
     validate_arrival_scene,
@@ -165,7 +166,7 @@ def automatic_level_gaps(automatic, limit, professions, stats, models, *, manual
     return gaps, through_level
 
 
-def fresh_mission_admission_gaps(missions, professions):
+def fresh_mission_admission_gaps(missions, professions, scenes):
     """Check mandatory direct mission admission for professions without first-level growth.
 
     Starter and automatically accepted copies have other acceptance routes.
@@ -174,6 +175,7 @@ def fresh_mission_admission_gaps(missions, professions):
     Args:
         missions: Parsed mission profiles keyed by ID.
         professions: Creation professions with no configured first-level transition.
+        scenes: Registered scenes, including training ride permissions.
 
     Returns:
         Diagnostics for unreachable direct admission levels of fresh characters.
@@ -192,6 +194,8 @@ def fresh_mission_admission_gaps(missions, professions):
             and mission.mission_id not in automatic
         ):
             level = max(level, mission.copy_scene.min_level)
+        if mission.mount_ride is not None and (scene := scenes.get(mission.scene_class)) is not None:
+            level = max(level, scene.mount_min_level or 1)
         if level <= 1:
             continue
         jobs = [
@@ -254,6 +258,7 @@ def acceptance_gaps(
     if options.get("recovery_cast_ms") is None and recovery_routes_enabled(scenes):
         gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")
     missions = parse_missions(options.get("quest") or None)
+    gaps.extend(mount_ride_issues(missions, bag, registered))
     parse_cultivation(options.get("cultivation"), missions)
     admissions, copy_maps, visit_maps = scene_instance_routes(registered, missions)
     gaps.extend(practice_group_route_issues(registered, admissions, visit_maps))
@@ -291,7 +296,7 @@ def acceptance_gaps(
                     f"{label}: profession {profession} cannot reach level {level_limit.max_auto_level} "
                     f"(automatic progression stops at level {level})"
                 )
-    gaps.extend(fresh_mission_admission_gaps(missions, no_first_transition & level_professions))
+    gaps.extend(fresh_mission_admission_gaps(missions, no_first_transition & level_professions, registered))
     copy_event_quests = {}
     copy_leave_positions = {
         profile.class_id: profile.exit_position

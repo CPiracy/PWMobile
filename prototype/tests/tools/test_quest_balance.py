@@ -225,3 +225,24 @@ def test_balance_requires_a_specific_destination_for_transfer(report, plan):
     del plan["offers"]["22"]["script_id"]
     with pytest.raises(ValueError, match="Unsupported"):
         compile_balance(report, plan)
+
+
+def test_balance_requires_the_training_predecessor_and_ride(report, plan):
+    """Bind the matching training token without activating an independent ride.
+
+    Args:
+        report: Numeric references for three sample tasks.
+        plan: Local playtest choices.
+    """
+    goal = plan["goals"][2]
+    goal.update(kind="ride_mount")
+    del goal["counts"]
+    ride = {"item_id": 75, "mount_id": 3}
+    offer = plan["offers"]["22"] = {"mount_ride": ride, "script_id": 45}
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)
+    offer["automatic_from"] = [{"mission_id": 21, "column": "NextMisID0"}]
+    rule = compile_balance(report, plan)["rules"][-1]
+    assert rule["action"] == {"mount_ride": ride}
+    assert rule["automatic_from"] == offer["automatic_from"]
+    assert rule["script_id"] == 45

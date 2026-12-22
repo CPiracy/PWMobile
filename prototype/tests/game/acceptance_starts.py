@@ -27,7 +27,7 @@ from pwm.db import missions as mission_store
 from pwm.db.titles import load_titles
 from pwm.game.global_combat import SKILL_FINISH, TARGET_HP, USE_SKILL
 from pwm.game.global_game import LEAVE_COPY_SCENE
-from pwm.game.global_inventory import load_bag
+from pwm.game.global_inventory import USE_ITEM, load_bag
 from pwm.game.global_missions import (
     MISSION_ABANDON,
     MISSION_ABANDON_RESULT,
@@ -39,6 +39,14 @@ from pwm.game.global_missions import (
     MissionArea,
     mission_target_state,
     parse_missions,
+)
+from pwm.game.global_mount_skins import (
+    MOUNT_DATA,
+    MOUNT_MARK,
+    MOUNT_MARK_RESULT,
+    MOUNT_MOUNT,
+    MOUNT_UNMOUNT,
+    load_mount_skins,
 )
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
@@ -530,15 +538,14 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert mission.prerequisites and all(
                     missions[parent].auto_accept_next == mission.mission_id for parent in mission.prerequisites
                 )
-                check_saved_mission(client, mission.mission_id, mission_store.COMPLETED)
+                stage = mission_store.COMPLETED if mission.complete_on_accept else mission_store.ACCEPTED
+                check_saved_mission(client, mission.mission_id, stage)
                 client.send(11257, integer(1, mission.mission_id))
                 assert wait_for(client, 10482) == {2: 0}, state
                 client.send(MISSION_ABANDON, integer(1, mission.mission_id))
                 assert wait_for(client, MISSION_ABANDON_RESULT) == {1: mission.mission_id, 2: 0}, state
                 with web.transaction() as database:
-                    assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.COMPLETED, (
-                        state
-                    )
+                    assert mission_store.mission_stage(database, role, mission.mission_id) == stage, state
             else:
                 client.send(11257, integer(1, mission.mission_id))
                 accepted = wait_for(client, 10482)
@@ -818,6 +825,57 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert mission_store.mission_stage(database, role, mission.mission_id) is None, state
         return (*state[:3], saved, *state[4:])
 
+    def wait_for_ride(client, role, mount):
+        """Check the selected character's riding update among surrounding players.
+
+        Args:
+            client: Acknowledged loopback connection.
+            role: Stored character ID.
+            mount: Expected positive mount ID or unsigned no-mount sentinel.
+        """
+        own = next(values for fields in entry_updates(client, MOUNT_DATA) if (values := dict(fields))[1] == role)
+        assert own[2] == mount, own
+
+    def complete_training_ride(client, state, mission):
+        """Use the earned token and require a persisted mount transition before credit.
+
+        Args:
+            client: Acknowledged loopback connection for the accepted mission.
+            state: Persisted account, role and scene checkpoint.
+            mission: Authored automatic training ride.
+        """
+        _, role, *_ = state
+        ride = mission.mount_ride
+        fashion = game.bag.items[ride.item_id].mount_skin.fashion_id
+        with web.transaction() as database:
+            owned = [skin for skin in load_mount_skins(database, role) if skin.fashion_id == fashion]
+            tokens = [stack for stack in load_bag(database, role).values() if stack.item_id == ride.item_id]
+        if not owned:
+            assert len(tokens) == 1 and tokens[0].quantity == 1, state
+            client.send(MOUNT_MOUNT, integer(1, ride.mount_id))
+            script_heartbeat(client)
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
+            client.send(USE_ITEM, integer(1, 0) + integer(2, tokens[0].guid) + integer(3, 1))
+            script_heartbeat(client)
+            with web.transaction() as database:
+                assert all(stack.item_id != ride.item_id for stack in load_bag(database, role).values()), state
+                (skin,) = [skin for skin in load_mount_skins(database, role) if skin.fashion_id == fashion]
+                assert not skin.expires_at and not skin.riding, state
+        client.send(MOUNT_MARK, integer(1, ride.mount_id))
+        assert wait_for(client, MOUNT_MARK_RESULT) == {1: ride.mount_id, 2: 0}, state
+        client.send(MOUNT_MOUNT, integer(1, ride.mount_id))
+        wait_for_ride(client, role, ride.mount_id)
+        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
+            assert any(skin.auto_mount_id == ride.mount_id and skin.riding for skin in load_mount_skins(database, role))
+        client.send(MOUNT_UNMOUNT, integer(1, ride.mount_id))
+        wait_for_ride(client, role, 2**64 - 1)
+        client.send(12895, integer(1, mission.mission_id))
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+
     def complete_continuation(pair):
         """Resume an authored objective, complete it, and verify exactly one reward."""
         state, mission = pair
@@ -837,6 +895,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
             if mission.arrival_scene:
                 return complete_arrival(client, state, mission, before, balance), None
+            if mission.mount_ride is not None:
+                complete_training_ride(client, state, mission)
+                check_reward(state, mission, before, balance)
+                return (account, role, mission.scene_class, saved, mission.mission_id, key), None
             if mission.copy_scene and mission.copy_scene.events:
                 saved, deadline = complete_story_copy(client, state, mission, scene)
             elif mission.copy_scene:
@@ -935,6 +997,14 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
             turn_in(client, mission.mission_id, key)
         check_reward(state, mission, before, balance)
+        follow_up = missions.get(mission.auto_accept_next)
+        if follow_up is not None and follow_up.mount_ride is not None:
+            ride = follow_up.mount_ride
+            fashion = game.bag.items[ride.item_id].mount_skin.fashion_id
+            with web.transaction() as database:
+                owned = [skin for skin in load_mount_skins(database, role) if skin.fashion_id == fashion]
+                tokens = [stack for stack in load_bag(database, role).values() if stack.item_id == ride.item_id]
+                assert owned or sum(stack.quantity for stack in tokens) == 1, state
         return account, role, mission.scene_class, saved, mission.mission_id, key
 
     def finish_pending_victory(pending):
@@ -958,6 +1028,13 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         with select_role(state) as client:
             before = game.role(account, role)
             balance = holdings(role, mission)
+            if mission.mount_ride is not None:
+                mount = mission.mount_ride.mount_id
+                script_heartbeat(client)
+                client.send(MOUNT_MOUNT, integer(1, mount))
+                wait_for_ride(client, role, mount)
+                client.send(MOUNT_UNMOUNT, integer(1, mount))
+                wait_for_ride(client, role, 2**64 - 1)
             for _ in range(3):
                 if mission.requires_interaction:
                     client.send(MISSION_STATE_REQUEST, mission_target_state(mission_id, 2))

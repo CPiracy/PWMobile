@@ -15,7 +15,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
-from pwm.config.quests import Arrival, ClientAccept, Copy, DistinctIds, Immediate, MissionId, Speak, Wait
+from pwm.config.quests import Arrival, ClientAccept, Copy, DistinctIds, Immediate, MissionId, MountRide, Speak, Wait
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
 from pwm.events import record
@@ -96,7 +96,7 @@ class Rule(Model):
     logic_id: Id
     mission_id: MissionId | None = None
     bonus_id: Id | None = None
-    action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction | Speak | Arrival
+    action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction | Speak | Arrival | MountRide
     client_accept: ClientAccept | None = None
     open_at_npc: bool = False
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
@@ -138,6 +138,7 @@ SERVER_ACTION_TYPES = {
     Immediate: ((2, 3), (4, 3)),
     Wait: ((2, 12), (4, 12)),
     Speak: ((2, 3), (3, 3), (4, 3)),
+    MountRide: ((2, 7),),
 }
 
 
@@ -333,6 +334,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         supported_types = SERVER_ACTION_TYPES[type(rule.action)]
         invitation_mode = rule.client_accept is not None
         automatic = rule.automatic_from is not None
+        mount_ride = isinstance(rule.action, MountRide)
         giverless = invitation_mode or automatic
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         travel = isinstance(rule.action, Arrival)
@@ -369,7 +371,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                     or not rule.action.reach.requires_interaction
                 )
             )
-            or (automatic and (rule.branch is not None or not isinstance(rule.action, Immediate)))
+            or (automatic and (rule.branch is not None or not isinstance(rule.action, (Immediate, MountRide))))
+            or (mount_ride and (not automatic or rule.turn_in_on_interaction or rule.client_action))
             or catalog[key][2] not in supported_types
             or (side_job and (giverless or int(row["ScriptID"]) > 0 or not direct_contact))
             or (
@@ -385,7 +388,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic)
-            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction or travel)
+            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction or travel or mount_ride)
             or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
@@ -394,7 +397,18 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             raise ValueError(f"Unsupported authored action for mission {key}")
         if rule.client_steps and any(resolved[parent].get("auto_accept_next") == key for parent in parents):
             raise ValueError(f"Automatic acceptance conflicts with client steps for mission {key}")
-        city = int(placement["ComitNpcSceneID"] if giverless or rule.open_at_delivery else placement["AceptNpcSceneID"])
+        if mount_ride:
+            parent_scenes = {resolved[parent]["scene_class"] for parent in parents}
+            if len(parent_scenes) != 1 or any(
+                int(placement[field]) > 0
+                for field in ("ComitNpcSceneID", "ComitNpcDataID", "TarNpcSceneID0", "TarNpcDataID0")
+            ):
+                raise ValueError(f"Training ride {key} requires one inherited scene and no mounted contact")
+            (city,) = parent_scenes
+        else:
+            city = int(
+                placement["ComitNpcSceneID"] if giverless or rule.open_at_delivery else placement["AceptNpcSceneID"]
+            )
         if any(
             resolved[parent].get("action", {}).get("arrival_scene", resolved[parent]["scene_class"]) != city
             for parent in parents
@@ -442,6 +456,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             elif target_id > 0:
                 raise ValueError(f"Client area action has an incompatible target for mission {key}")
             delivery = None
+        elif mount_ride:
+            delivery = None
         else:
             delivery = contact(
                 key,
@@ -468,7 +484,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             scene_class=city,
             **({"prerequisite_any_of": parents} if parents else {"prerequisite_id": None}),
             npc=giver,
-            turn_in_npc=delivery,
+            **({"turn_in_npc": delivery} if not mount_ride else {}),
             can_abandon=row["IsCanAbandon"] == "1" and not automatic,
             **reward,
         )
@@ -529,6 +545,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             mission["action"] = rule.action.model_dump()
         elif travel:
             del mission["turn_in_npc"]
+            mission["action"] = rule.action.model_dump()
+        elif mount_ride:
             mission["action"] = rule.action.model_dump()
         elif isinstance(rule.action, (Immediate, Wait)):
             if (isinstance(rule.action, Immediate) and not rule.action.complete_on_accept) or "data_id" not in delivery:

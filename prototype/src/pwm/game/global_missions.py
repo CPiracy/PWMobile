@@ -255,6 +255,14 @@ class MissionClientAccept:
 
 
 @dataclass(frozen=True)
+class MissionMountRide:
+    """A training mount earned from the predecessor and used in this scene."""
+
+    item_id: int
+    mount_id: int
+
+
+@dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
     mission_id: int
@@ -285,6 +293,7 @@ class MissionProfile:
     allow_npc_talk: bool = False
     speak: bool = False
     arrival_scene: int | None = None
+    mount_ride: MissionMountRide | None = None
 
     @property
     def prerequisites(self):
@@ -473,6 +482,41 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                 )
 
 
+def mount_ride_issues(missions, bag, scenes):
+    """Check that every training ride has a permanent token and permitted scene.
+
+    Args:
+        missions: Parsed mission profiles by ID.
+        bag: Backpack catalog including its mount definitions.
+        scenes: Registered scenes by class ID.
+
+    Returns:
+        Diagnostics for invalid or unavailable training rides.
+    """
+    issues = []
+    for mission in missions.values():
+        ride = mission.mount_ride
+        if ride is None:
+            continue
+        item = bag.items.get(ride.item_id) if bag is not None else None
+        if (
+            item is None
+            or not bag.mount_skins_enabled
+            or item.mount_skin is None
+            or item.mount_skin.auto_mount_id != ride.mount_id
+            or bag.mount_ids_by_fashion.get(item.mount_skin.fashion_id) != ride.mount_id
+            or not item.bound
+            or item.mount_skin_duration_seconds
+        ):
+            issues.append(f"Mission {mission.mission_id}: training ride requires its permanent mount token")
+        scene = scenes.get(mission.scene_class)
+        if scene is None or scene.mount_min_level is None:
+            issues.append(f"Mission {mission.mission_id}: training ride requires a mount-enabled scene")
+        elif item is not None and not item.min_level <= scene.mount_min_level <= item.max_level:
+            issues.append(f"Mission {mission.mission_id}: training token cannot be used at the scene's mount level")
+    return issues
+
+
 def has_prerequisite_route(mission, missions, order, *, profession=None, active_starter=None, unavailable=frozenset()):
     """Check that one profession satisfies all admission conditions along an entire route.
 
@@ -586,6 +630,11 @@ def parse_missions(profile):
             target = missions.get(mission.auto_accept_next)
             if target is None or mission.mission_id not in target.prerequisites or target.client_accept is not None:
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
+        if mission.mount_ride is not None and any(
+            missions[parent].scene_class != mission.scene_class or missions[parent].enter_scene_on_turn_in is not None
+            for parent in mission.prerequisites
+        ):
+            raise ValueError("A training ride requires a predecessor in its own scene")
         if mission.npc is None and not mission.start_professions and mission.client_accept is None:
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id for prerequisite in mission.prerequisites
@@ -937,16 +986,17 @@ def parse_mission(profile, previous_mission_id):
         or arrival_scene == scene_class
     ):
         raise ValueError("enter_scene_on_turn_in requires an interaction and a different scene")
-    if turn_in_npc is None and not (turn_in_on_interaction or arrival_objective):
-        raise ValueError("A mission requires a turn-in NPC")
     if not isinstance(action, dict):
         raise ValueError("Expected a mission action object")
+    if turn_in_npc is None and not (turn_in_on_interaction or arrival_objective or action.keys() == {"mount_ride"}):
+        raise ValueError("A mission requires a turn-in NPC")
     loot = None
     area = None
     requires_interaction = False
     copy_scene = None
     complete_on_accept = False
     countdown_seconds = None
+    mount_ride = None
     speak = False
     destination_on_arrival = None
     if arrival_objective:
@@ -963,6 +1013,21 @@ def parse_mission(profile, previous_mission_id):
             or "client_accept" in profile
         ):
             raise ValueError("Mission arrival requires a prerequisite, source contact and distinct destination")
+    elif action.keys() == {"mount_ride"}:
+        values = action["mount_ride"]
+        if (
+            not isinstance(values, dict)
+            or values.keys() != {"item_id", "mount_id"}
+            or not all(map(positive_item_integer, values.values()))
+            or npc is not None
+            or turn_in_npc is not None
+            or not prerequisites
+            or start_professions
+            or can_abandon
+            or turn_in_on_interaction
+        ):
+            raise ValueError("A training ride requires a token, mount and automatic predecessor")
+        mount_ride = MissionMountRide(**values)
     elif action.keys() == {"loot"}:
         values = action["loot"]
         if (
@@ -1167,4 +1232,5 @@ def parse_mission(profile, previous_mission_id):
         enter_scene_on_turn_in=arrival_scene,
         prerequisite_any_of=tuple(alternatives),
         excluded_missions=tuple(excluded_missions),
+        mount_ride=mount_ride,
     )

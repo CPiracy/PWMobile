@@ -667,6 +667,33 @@ conflicting values or incomplete reference columns fail the check. Use
 these identifiers when authoring rule and reward profiles. The report
 supplies no inferred reward amounts or admission conditions.
 
+### Price and release local NPC jobs
+
+Use [the commented v0.1 balance plan](acceptance/quest-balance.toml) with
+the complete report from the base world. Keep the same profile order as
+above and include any additional economy profiles. Run from `prototype`.
+
+```sh
+uv run --locked python ../experiments/inspect_missing_missions.py "${profiles[@]}" --references > base.json
+uv run --locked python ../experiments/compile_quest_balance.py --report base.json --balance config/acceptance/quest-balance.toml --output-dir review-v1
+uv run --locked python ../experiments/validate_authored_overlay.py "${profiles[@]}" --review-dir review-v1
+```
+
+Choose a new output directory. Each missing mission must occur exactly
+once in `goals`. The compiler rejects changes in coverage and conflicting
+prices for a shared reward. Edit `payouts` to tune each band. Only entries
+in `offers` produce playable rules. A root offer requires an explicit
+`open_at_npc` and a validated contact. A continuation retains its parent.
+
+In a copy of the base profile, append `rules.toml` to
+`scenario.inputs.mission_rules` and `rewards.toml` to
+`scenario.inputs.starter_rewards`. Keep both reserve files out of the
+profile. Regenerate from the original base report when changing prices.
+Check the new profile with a disposable database. Independent test roles
+start at their givers, so the route checks cover the trip from acceptance
+to delivery. Travel from a starting town to each giver needs separate
+verification.
+
 ### Draft an author worklist
 
 From `prototype`, turn an existing JSON report produced with `--references`

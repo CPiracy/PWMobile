@@ -251,6 +251,13 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     allowed = options.get("creation_models", set(models))
     assert {job for job, _ in allowed} == set(scenes)
     accounts = {f"role{job}x{sex}": f"local-role-acceptance-profile-{job}-{sex}-synthetic" for job, sex in models}
+    selected_rules = {}
+    if interrupt and args.game_mission_rules:
+        rules = read_mission_rules(args.game_mission_rules)
+        rows = read_mission_server_rows(args.game_profession_cdn_root)
+        selected_rules = select_mission_rules(rows, rules)
+    independent = [key for key, rule in selected_rules.items() if rule.open_at_npc]
+    accounts.update({f"offer{key}": f"local-independent-offer-{key}-synthetic" for key in independent})
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "starts.sqlite3"
     starter_holdings = {}
@@ -511,8 +518,11 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             if mission.npc is not None:
                 saved = walk_area(client, state, scene, saved, mission.npc.area)
             before, balance = game.role(account, role), holdings(role, mission)
-            with web.transaction() as database:
-                assert mission_store.mission_stage(database, role, state[4]) == mission_store.TURNED_IN, state
+            if mission.prerequisites:
+                with web.transaction() as database:
+                    assert mission_store.mission_stage(database, role, state[4]) == mission_store.TURNED_IN, state
+            else:
+                assert state[4] is None and mission.mission_id in independent
             if mission.npc is None and mission.client_accept is None:
                 assert mission.prerequisites and all(
                     missions[parent].auto_accept_next == mission.mission_id for parent in mission.prerequisites
@@ -965,10 +975,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             ]
         assert covered == selected
 
-    if interrupt and args.game_mission_rules:
-        rules = read_mission_rules(args.game_mission_rules)
-        rows = read_mission_server_rows(args.game_profession_cdn_root)
-        selected_rules = select_mission_rules(rows, rules)
+    if selected_rules:
         selected = set(selected_rules)
         by_parent = {}
         for key in selected:
@@ -1010,6 +1017,17 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             return allowed, denied
 
         stage, denied = candidates(careers.values())
+        if independent:
+            job, sex = min(allowed)
+            with serve() as (web, game):
+                for key in independent:
+                    mission = missions[key]
+                    account = f"offer{key}"
+                    role = game.create_role(account, f"Offer{key}", {2: sex, 3: job}, [])["id"]
+                    scene = game.scenes[mission.scene_class]
+                    start = mission.npc.area.position
+                    assert game.save_position(account, role, start, scene=scene, ground_profile=scene.ground_profile)
+                    stage.append(((account, role, scene.class_id, start, None, f"{job}:{sex}"), mission))
         covered, completed = set(), {}
         while stage or denied:
             if denied:

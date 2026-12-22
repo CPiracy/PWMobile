@@ -1,0 +1,23 @@
+{
+  "templates": {
+    "immediate": {
+      "rule": {"action": {"complete_on_accept": true}},
+      "reward": {"experience": 2, "silver": 3}
+    },
+    "countdown": {
+      "rule": {"action": {"countdown_seconds": 7}},
+      "reward": {"experience": 4, "silver": 6}
+    },
+    "reach": {
+      "rule": {"action": {"reach": {"point": "target", "radius": 0.25, "requires_interaction": false}}},
+      "reward": {"experience": 8, "silver": 10}
+    }
+  },
+  "assignments": [
+    {"template": "immediate", "mission_ids": [7201]},
+    {"template": "countdown", "mission_ids": [7202], "reward_overrides": {"silver": 11}},
+    {"template": "reach", "mission_ids": [7203], "rule_overrides": {
+      "action": {"reach": {"point": "target", "radius": 0.375, "requires_interaction": false}}
+    }}
+  ]
+}

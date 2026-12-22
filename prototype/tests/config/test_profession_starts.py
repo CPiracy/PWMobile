@@ -1407,6 +1407,91 @@ def test_authored_rule_examples_form_a_synthetic_chain(world, tmp_path):
     assert [(mission.experience, mission.silver) for mission in (first, second, third)] == [(2, 5), (3, 7), (5, 11)]
 
 
+def test_authored_mission_plan_compiles_to_complete_synthetic_chain(world, tmp_path, capsys):
+    """Report missing rows, compile explicit templates and load their authored profiles.
+
+    Args:
+        world: Launch options for the synthetic cities.
+        tmp_path: Isolated catalog, generated profiles and authoring outputs.
+        capsys: Capture the diagnostic and compiler JSON documents.
+    """
+    from pathlib import Path
+
+    from compile_authored_mission_rules import main as compile_rules
+    from draft_mission_worklist import draft_worklist
+    from inspect_missing_missions import main as inspect_missing
+
+    from pwm.config.acceptance import mission_chain_gaps
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    for parent, mission, limit, logic, kind, bonus in (
+        (831, 7201, 940101, 950101, 3, 960101),
+        (7201, 7202, 940102, 950102, 12, 960102),
+        (7202, 7203, 940103, 950103, 3, 960103),
+    ):
+        add_synthetic_continuation(tmp_path, parent, mission, limit, logic, kind, 2.5, bonus_id=bonus)
+    existing = tmp_path / "existing.toml"
+    existing.write_text(
+        '[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\nstarter_rewards="rewards.json"\n'
+    )
+    base = tmp_path / "world.toml"
+    inspect_missing(["--profile", str(base), "--profile", str(existing), "--references"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["selected"] == report["server_missing"] == 3
+    assert report["admission"] == "unverified"
+    assert [row["mission_id"] for row in report["missions"]] == [7201, 7202, 7203]
+    assert not report["reference_summary"]["ambiguous_limit_ids"]
+    worklist = draft_worklist(report)
+    assert [(entry["mission_id"], entry["template"], entry["parameters"]) for entry in worklist["entries"]] == [
+        (7201, None, None),
+        (7202, None, None),
+        (7203, None, None),
+    ]
+    report_path = tmp_path / "missing.json"
+    report_path.write_text(json.dumps(report))
+    plan_path = Path(__file__).parents[2] / "config/examples/authored-mission-plan-test.json"
+    compile_rules(["--report", str(report_path), "--plan", str(plan_path)])
+    compiled = json.loads(capsys.readouterr().out)
+    assert compiled["assigned_mission_ids"] == [7201, 7202, 7203]
+    assert compiled["unassigned_count"] == 0
+    assert [(row["limit_id"], row["logic_id"]) for row in compiled["rules"]] == [
+        (940101, 950101),
+        (940102, 950102),
+        (940103, 950103),
+    ]
+    assert compiled["fixed_rewards"] == {
+        "960101": {"experience": 2, "silver": 3},
+        "960102": {"experience": 4, "silver": 11},
+        "960103": {"experience": 8, "silver": 10},
+    }
+    (tmp_path / "compiled-rules.json").write_text(json.dumps(compiled["rules"]))
+    (tmp_path / "compiled-rewards.json").write_text(json.dumps(compiled["fixed_rewards"]))
+    resolved = tmp_path / "resolved.toml"
+    resolved.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["rewards.json","compiled-rewards.json"]\nmission_rules="compiled-rules.json"\n'
+    )
+    _, args = parse_options(
+        [],
+        database=":memory:",
+        api_port=0,
+        game_port=0,
+        allow_registration=False,
+        require_game=True,
+        scenario=resolve_scenario(ConfigFiles.load([base, resolved])),
+    )
+    _, options = game_options(args)
+    missions = parse_missions(options["quest"])
+    first, second, third = (missions[key] for key in (7201, 7202, 7203))
+    assert first.prerequisites == (831,) and first.complete_on_accept
+    assert second.prerequisites == (7201,) and second.countdown_seconds == 7
+    assert third.prerequisites == (7202,) and third.action.position == (0.75, 2.5, 0.25)
+    assert third.action.radius == 0.375 and not third.requires_interaction
+    assert [(mission.experience, mission.silver) for mission in (first, second, third)] == [(2, 3), (4, 11), (8, 10)]
+    assert mission_chain_gaps(tmp_path, missions) == []
+
+
 @pytest.mark.parametrize(
     ("mission_id", "limit_id", "logic_id"),
     [(7001, 901001, 902001), (7807, 901037, 902039)],

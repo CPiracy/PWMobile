@@ -179,6 +179,7 @@ def test_reference_report_uses_distinct_rule_and_reward_ids(catalog_root):
     catalog = read_mission_links(catalog_root)
     default = missing_missions(catalog_root, catalog, {11, 14}, configured_parent_only=True)
     assert all("references" not in row for row in default["missions"])
+    assert "reference_summary" not in default
     report = missing_missions(catalog_root, catalog, {11, 14}, configured_parent_only=True, include_references=True)
     assert report["server_missing"] == 29 and report["selected"] == 2
     assert report["admission"] == "unverified"
@@ -186,6 +187,15 @@ def test_reference_report_uses_distinct_rule_and_reward_ids(catalog_root):
         (21, {"limit_id": 501, "logic_id": 701, "bonus_id": 901}),
         (22, {"limit_id": 502, "logic_id": None, "bonus_id": None}),
     ]
+    assert report["reference_summary"] == {
+        "ambiguous_limit_ids": [],
+        "reused_bonus_ids": [],
+        "missing_reference_rows": [],
+        "missing_ids": {"limit_id": [], "logic_id": [22], "bonus_id": [22]},
+    }
+    null_report = missing_missions(catalog_root, catalog, {11, 14}, modes=["area_interaction"], include_references=True)
+    assert null_report["reference_summary"]["missing_reference_rows"] == []
+    assert null_report["reference_summary"]["missing_ids"] == {"limit_id": [23], "logic_id": [23], "bonus_id": [23]}
 
 
 def test_reference_report_keeps_absent_metadata_unknown(catalog_root):
@@ -198,6 +208,15 @@ def test_reference_report_keeps_absent_metadata_unknown(catalog_root):
     report = missing_missions(catalog_root, catalog, {11}, predecessor=11, include_references=True)
     assert report["admission"] == "unverified"
     assert report["missions"][0]["references"] is None
+    assert report["reference_summary"] == {
+        "ambiguous_limit_ids": [],
+        "reused_bonus_ids": [],
+        "missing_reference_rows": [21],
+        "missing_ids": {"limit_id": [], "logic_id": [], "bonus_id": []},
+    }
+    empty = missing_missions(catalog_root, catalog, {11}, predecessor=99, include_references=True)
+    assert empty["selected"] == 0
+    assert empty["reference_summary"] == report["reference_summary"] | {"missing_reference_rows": []}
 
 
 def test_reference_report_rejects_partially_defined_columns(catalog_root):
@@ -308,5 +327,43 @@ def test_cli_resolves_ordered_profile_documents(catalog_root, capsys, include_re
     assert report["selected"] == 1
     assert report["missions"][0]["mission_id"] == 21
     assert ("references" in report["missions"][0]) is include_references
+    assert ("reference_summary" in report) is include_references
     if include_references:
         assert report["missions"][0]["references"] is None
+        assert report["reference_summary"]["missing_reference_rows"] == [21]
+
+
+@pytest.mark.parametrize(
+    ("filters", "selected"),
+    [({"configured_parent_only": True}, [21, 22]), ({"predecessor": 11}, [21])],
+)
+def test_reference_summary_counts_matches_outside_filters(catalog_root, filters, selected):
+    """Identify ambiguous rules and shared bonuses without exposing unselected mission references.
+
+    Args:
+        catalog_root: Isolated catalog containing synthetic mission rows.
+        filters: Optional selection criteria.
+        selected: Mission IDs selected by those criteria.
+    """
+    table = catalog_root / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    header, *rows = table.read_text(encoding="utf-8").splitlines()
+    references = {"21": (501, 701, 901), "22": (501, 0, 901), "31": (501, 702, 0)}
+    table.write_text(
+        header
+        + "\tLimitID\tLogicID0\tBonusID\n"
+        + "".join(
+            row + "\t" + "\t".join(map(str, references.get(row.split("\t")[0], (0, 0, 0)))) + "\n" for row in rows
+        ),
+        encoding="utf-8",
+    )
+    report = missing_missions(
+        catalog_root, read_mission_links(catalog_root), {11, 14}, include_references=True, **filters
+    )
+    assert report["admission"] == "unverified"
+    assert [row["mission_id"] for row in report["missions"]] == selected
+    assert report["reference_summary"] == {
+        "ambiguous_limit_ids": [{"limit_id": 501, "selected_mission_ids": selected, "catalog_matches": 3}],
+        "reused_bonus_ids": [{"bonus_id": 901, "selected_mission_ids": selected, "catalog_matches": 2}],
+        "missing_reference_rows": [],
+        "missing_ids": {"limit_id": [], "logic_id": [22] if 22 in selected else [], "bonus_id": []},
+    }

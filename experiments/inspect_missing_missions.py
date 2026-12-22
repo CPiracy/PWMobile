@@ -8,13 +8,14 @@ Use all profile documents in their normal launch order. Add
 --configured-parent-only or --predecessor 11 for direct-link filtering,
 and repeat --mode (for example manual or automatic_delivery) to select
 possible trigger modes. Add --references to list the numeric keys for
-authoring rule and reward profiles. This diagnostic does not establish
-admission, objectives or rewards for omitted missions.
+authoring rule and reward profiles with their reference summary. This diagnostic
+does not establish admission, objectives or rewards for omitted missions.
 """
 
 import argparse
 import json
 import sys
+from collections import Counter
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -62,6 +63,37 @@ def client_routes(catalog, configured, missing):
     return routes
 
 
+def summarize_references(rows, references, columns):
+    """Report absent references and selected IDs shared by multiple catalog rows.
+
+    Args:
+        rows: Selected report rows with normalized reference values.
+        references: Numeric reference rows from the entire catalog.
+        columns: Report field names mapped to their catalog columns.
+
+    Returns:
+        Ambiguous limit IDs, reusable bonus references and missing selected keys.
+    """
+    selected = {row["mission_id"]: row["references"] for row in rows if row["references"] is not None}
+    summary = {}
+    for field, name in (("limit_id", "ambiguous_limit_ids"), ("bonus_id", "reused_bonus_ids")):
+        counts = Counter(int(row[columns[field]]) for row in references.values())
+        groups = {}
+        for mission_id, values in selected.items():
+            value = values[field]
+            if value is not None and counts[value] > 1:
+                groups.setdefault(value, []).append(mission_id)
+        summary[name] = [
+            {field: value, "selected_mission_ids": ids, "catalog_matches": counts[value]}
+            for value, ids in sorted(groups.items())
+        ]
+    summary["missing_reference_rows"] = [row["mission_id"] for row in rows if row["references"] is None]
+    summary["missing_ids"] = {
+        field: [key for key, values in selected.items() if values[field] is None] for field in columns
+    }
+    return summary
+
+
 def missing_missions(
     root,
     catalog,
@@ -85,7 +117,7 @@ def missing_missions(
         client_routes_only: Require a configured source through client-only steps.
         predecessor: Optional direct predecessor ID to select.
         modes: Optional possible trigger modes to include.
-        include_references: Include positive rule and reward reference IDs.
+        include_references: Include positive rule and reward reference IDs and their summary.
             Missing fields are null; no rule or reward values are inferred.
 
     Returns:
@@ -139,15 +171,18 @@ def missing_missions(
                 ],
             }
         )
-    if include_references and rows:
+    report = {
+        "server_missing": len(missing),
+        "selected": len(rows),
+        "admission": "unverified",
+        "missions": rows,
+    }
+    if include_references:
         columns = {"limit_id": "LimitID", "logic_id": "LogicID0", "bonus_id": "BonusID"}
-        references = localized_rows(
-            root,
-            "MisBase",
-            {row["mission_id"] for row in rows},
-            tuple(columns.values()),
-            optional=True,
-            canonical_integers=True,
+        references = (
+            localized_rows(root, "MisBase", None, tuple(columns.values()), optional=True, canonical_integers=True)
+            if rows
+            else {}
         )
         for row in rows:
             values = references.get(row["mission_id"])
@@ -158,12 +193,8 @@ def missing_missions(
             row["references"] = {
                 key: value if value > 0 else None for key, value in ids.items()
             }
-    return {
-        "server_missing": len(missing),
-        "selected": len(rows),
-        "admission": "unverified",
-        "missions": rows,
-    }
+        report["reference_summary"] = summarize_references(rows, references, columns)
+    return report
 
 
 def main(argv=None):
@@ -214,7 +245,7 @@ def main(argv=None):
     parser.add_argument(
         "--references",
         action="store_true",
-        help="Include numeric rule and reward reference IDs",
+        help="Include numeric rule and reward reference IDs and their summary",
     )
     args = parser.parse_args(argv)
     if args.predecessor is not None and args.predecessor <= 0:

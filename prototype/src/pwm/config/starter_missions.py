@@ -39,7 +39,7 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, cont
     Args:
         root: Mounted resource root.
         profiles: Parsed scenes in launch order.
-        rewards_path: One file or a list of disjoint fixed rewards indexed by bonus ID.
+        rewards_path: One file or a list of disjoint fixed rewards indexed by numeric bonus ID.
         delivery_limits: Optional reviewed limits for same-guide continuations.
         continuation_rules: Optional validated continuation rules indexed by limit ID.
 
@@ -55,9 +55,13 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, cont
     for path, entries in mission_documents(rewards_path):
         if not isinstance(entries, dict):
             raise ValueError("Expected fixed starter rewards keyed by bonus ID")
-        if overlap := rewards.keys() & entries.keys():
-            raise ValueError(f"Duplicate starter bonus IDs in {path}: {sorted(overlap)}")
-        rewards.update(entries)
+        for bonus, reward in entries.items():
+            if not bonus.isdecimal() or int(bonus) <= 0:
+                raise ValueError(f"Invalid starter bonus ID {bonus!r} in {path}")
+            canonical = str(int(bonus))
+            if canonical in rewards:
+                raise ValueError(f"Duplicate starter bonus IDs in {path}: {[canonical]}")
+            rewards[canonical] = reward
     cities = {p.class_id: p for p in profiles if p.start_professions}
     origins = {job: city for city, p in cities.items() for job in p.start_professions}
     jobs = localized_rows(root, "ProfessionConfig_Com", origins.keys(), ("XinShouMisId",))
@@ -153,7 +157,7 @@ def fixed_reward(rewards, record, key):
     """Select the local amounts referenced by one mounted bonus.
 
     Args:
-        rewards: Local reward profiles indexed by the bonus reference.
+        rewards: Local reward profiles indexed by canonical decimal bonus IDs.
         record: Source fields for the current mission.
         key: Mission ID for the error report.
 
@@ -166,6 +170,7 @@ def fixed_reward(rewards, record, key):
     bonus = record["BonusID"]
     if not bonus.isdecimal() or int(bonus) <= 0:
         raise ValueError(f"Missing bonus reference for mission {key}")
+    bonus = str(int(bonus))
     reward = rewards.get(bonus)
     if not isinstance(reward, dict) or not {"experience", "silver"} <= reward.keys() <= {
         "experience",
@@ -174,7 +179,7 @@ def fixed_reward(rewards, record, key):
         "items",
         "title_id",
     }:
-        raise ValueError(f"Missing or invalid reward for mission {key}")
+        raise ValueError(f"Missing or invalid reward for mission {key} (bonus ID {bonus})")
     if "title_id" in reward and not positive_item_integer(reward["title_id"]):
         raise ValueError(f"Invalid title award for mission {key}")
     return reward

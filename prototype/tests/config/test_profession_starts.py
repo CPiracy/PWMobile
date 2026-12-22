@@ -461,6 +461,56 @@ def test_starter_objectives_follow_the_profession_and_guide(world, tmp_path):
         game_options(world)
 
 
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [
+        ("canonical", None),
+        ("source_alias", None),
+        ("reward_alias", None),
+        ("duplicate_in_file", r"Duplicate starter bonus IDs.*93"),
+        ("duplicate_in_files", r"Duplicate starter bonus IDs.*93"),
+        ("invalid_id", r"Invalid starter bonus ID.*0"),
+        ("missing_reward", r"Missing or invalid reward for mission 901 .*bonus ID 93"),
+    ],
+)
+def test_starter_reward_references_have_numeric_identity(world, tmp_path, case, error):
+    """Match one numeric bonus reference and reject conflicting authored values.
+
+    Args:
+        world: Synthetic two-profession world.
+        tmp_path: Disposable directory for reward and mission documents.
+        case: Numeric identity or conflicting reference case.
+        error: Expected diagnostic, or None for a valid profile.
+    """
+    rewards = setup_starter_tables(world, tmp_path)
+    values = json.loads(rewards.read_text())
+    conflict = {"experience": 99, "silver": 99}
+    if case == "source_alias":
+        for table in tmp_path.rglob("MisBase_JD.txt"):
+            table.write_text(table.read_text().replace("\t93\n", "\t093\n"))
+    elif case == "reward_alias":
+        rewards.write_text(json.dumps({"093": values["93"]}))
+    elif case == "duplicate_in_file":
+        rewards.write_text(json.dumps(values | {"093": conflict}))
+    elif case == "duplicate_in_files":
+        second = tmp_path / "duplicate-rewards.json"
+        second.write_text(json.dumps({"093": conflict}))
+        world.game_starter_rewards = [rewards, second]
+    elif case == "invalid_id":
+        rewards.write_text(json.dumps(values | {"0": conflict}))
+    elif case == "missing_reward":
+        rewards.write_text("{}")
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    from pwm.game.global_missions import parse_missions
+
+    quests = parse_missions(options["quest"])
+    assert [(quests[key].experience, quests[key].silver) for key in (901, 972)] == [(12, 11), (12, 11)]
+
+
 @pytest.mark.parametrize("change", ["localization", "height", "guide", "type", "chain"])
 def test_starter_objectives_reject_invalid_data(world, tmp_path, change):
     """Reject inconsistent mission inputs before serving the world."""

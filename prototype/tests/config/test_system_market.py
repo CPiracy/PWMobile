@@ -91,20 +91,44 @@ def test_system_market_rejects_invalid_typed_settings(changes):
         Profiles(system_market=data | changes)
 
 
-@pytest.mark.parametrize("items", [[99], [7, 7]])
-def test_system_market_rejects_missing_or_duplicate_items_before_startup(tmp_path, items):
-    """Reject references that cannot form a valid category.
+def test_system_market_rejects_missing_items_before_startup(tmp_path):
+    """Reject references that do not resolve in the backpack catalogue.
 
     Args:
-        tmp_path: Temporary configuration directory.
-        items: Invalid category contents.
+        tmp_path: Isolated market configuration directory.
     """
     (tmp_path / "mask.bin").write_bytes(b"synthetic")
     path = tmp_path / "market.toml"
-    path.write_text(PROFILE.replace("[12, 9, 7]", str(items)))
+    path.write_text(PROFILE.replace("[12, 9, 7]", "[99]"))
     scene, options = game_options(configured_options(ConfigFiles.load([path])))
     with pytest.raises(ValueError):
         acceptance_gaps(scene, options)
+
+
+def test_system_market_rejects_duplicates_in_documents_and_direct_runtime(tmp_path):
+    """Apply the same uniqueness requirement to TOML and raw runtime options.
+
+    Args:
+        tmp_path: Isolated market configuration directory.
+    """
+    from pwm.config.trade import SystemMarket
+    from pwm.game.global_inventory import BagItem, BagProfile
+    from pwm.game.system_market import parse_system_market
+
+    path = tmp_path / "market.toml"
+    path.write_text(PROFILE.replace("[12, 9, 7]", "[7, 7]"))
+    with pytest.raises(ValueError, match="Duplicate item references in system market category several"):
+        ConfigFiles.load([path])
+    bag = BagProfile(1, {7: BagItem(1, False)})
+    data = {"page_size": 2, "categories": {"several": [7, 7]}}
+    with pytest.raises(ValueError, match="Duplicate item references in system market category several"):
+        parse_system_market(data, bag)
+    data["categories"] = {"first": [7], "second": [7], "empty": []}
+    assert parse_system_market(data, bag).categories == {"first": (7,), "second": (7,), "empty": ()}
+    profile = SystemMarket.model_validate(data)
+    profile.categories["first"].append(7)
+    with pytest.raises(ValueError):
+        parse_system_market(profile, bag)
 
 
 @pytest.mark.parametrize("category_count", [0, 3])

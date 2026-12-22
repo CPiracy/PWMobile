@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import Field, NonNegativeInt, PositiveInt
+from pydantic import Field, NonNegativeInt, PositiveInt, field_validator
 
 from pwm.config.base import Model, Name
 from pwm.config.profile_fields import Amount, Balance, Count, Distance, Id, IdKey, IndexKey, ItemAmount, VoucherCode
@@ -57,6 +57,25 @@ class SystemMarket(Model):
 
     page_size: Id
     categories: dict[Name, list[Id]]
+
+    @field_validator("categories")
+    @classmethod
+    def unique_items(cls, categories):
+        """Reject repeated item references within the same category.
+
+        Args:
+            categories: Ordered references grouped by category name.
+
+        Returns:
+            The same categories and item order, including empty categories.
+
+        Raises:
+            ValueError: A category repeats an item reference.
+        """
+        for name, items in categories.items():
+            if len(set(items)) != len(items):
+                raise ValueError(f"Duplicate item references in system market category {name}")
+        return categories
 
 
 class PricedStack(Model):

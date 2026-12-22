@@ -1331,6 +1331,82 @@ def test_story_entry_requires_an_explicit_checked_scene_route(world, tmp_path, s
     assert tuple(next(scene for scene in options["extra_scenes"] if scene.class_id == 19).spawn) == (0.75, 2.5, 0.25)
 
 
+def add_synthetic_continuation(
+    tmp_path, parent_id, mission_id, limit_id, logic_id, logic_type, target_height, *, bonus_id=None, delivery=True
+):
+    """Add one authored continuation to the synthetic mounted tables.
+
+    Args:
+        tmp_path: Directory containing the synthetic catalog.
+        parent_id: Existing mission from which the child continues.
+        mission_id: New mission identifier.
+        limit_id: Matching authored limit.
+        logic_id: Matching authored logic reference.
+        logic_type: Supported source category for the action.
+        target_height: Mounted objective coordinate before ground correction.
+        bonus_id: Optional independent fixed reward reference.
+        delivery: Whether the child has a delivery actor.
+    """
+    for path in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        parent = next(row for row in data if int(row[0]) == parent_id)
+        child = parent.copy()
+        for field, value in (
+            ("Id", mission_id),
+            ("LimitID", limit_id),
+            ("LogicType", logic_type),
+            ("LogicID0", logic_id),
+            ("NextMisID0", -1),
+        ):
+            child[header.index(field)] = str(value)
+        if bonus_id is not None:
+            child[header.index("BonusID")] = str(bonus_id)
+        parent[header.index("NextMisID0")] = str(mission_id)
+        path.write_text("\n".join("\t".join(row) for row in [header, *data, child]) + "\n")
+        locations = path.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
+        child = next(row.copy() for row in data if int(row[0]) == parent_id)
+        child[0] = str(mission_id)
+        child[header.index("TarNpcDataID0")] = "0"
+        child[header.index("TarPosX0")] = "0.75"
+        child[header.index("TarPosY0")] = str(target_height)
+        if not delivery:
+            child[header.index("ComitNpcDataID")] = "0"
+        locations.write_text("\n".join("\t".join(row) for row in [header, *data, child]) + "\n")
+
+
+def test_authored_rule_examples_form_a_synthetic_chain(world, tmp_path):
+    """Load both published authoring examples unchanged with independent neutral references.
+
+    Args:
+        world: Launch options for the synthetic cities.
+        tmp_path: Isolated catalog and starter reward documents.
+    """
+    from pathlib import Path
+
+    from pwm.game.global_missions import parse_missions
+
+    starters = setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    examples = Path(__file__).parents[2] / "config/examples"
+    world.game_mission_rules = examples / "authored-mission-rules-test.json"
+    world.game_starter_rewards = [starters, examples / "authored-mission-rewards-test.json"]
+    for parent, mission, limit, logic, kind, bonus in (
+        (831, 7101, 910101, 920101, 3, 930101),
+        (7101, 7102, 910102, 920102, 12, 930102),
+        (7102, 7103, 910103, 920103, 3, 930103),
+    ):
+        add_synthetic_continuation(tmp_path, parent, mission, limit, logic, kind, 2.5, bonus_id=bonus)
+    _, options = game_options(world)
+    missions = parse_missions(options["quest"])
+    first, second, third = (missions[key] for key in (7101, 7102, 7103))
+    assert first.prerequisites == (831,) and first.complete_on_accept
+    assert second.prerequisites == (7101,) and second.countdown_seconds == 7
+    assert third.prerequisites == (7102,) and third.action.position == (0.75, 2.5, 0.25)
+    assert third.action.radius == 0.25 and not third.requires_interaction
+    assert [(mission.experience, mission.silver) for mission in (first, second, third)] == [(2, 5), (3, 7), (5, 11)]
+
+
 @pytest.mark.parametrize(
     ("mission_id", "limit_id", "logic_id"),
     [(7001, 901001, 902001), (7807, 901037, 902039)],
@@ -1366,30 +1442,16 @@ def test_generic_authored_action_rules_bind_arbitrary_references(
 
     setup_guide_deliveries(world, tmp_path)
     world.game_guide_delivery_limits = [71]
-    for path in tmp_path.rglob("MisBase_JD.txt"):
-        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
-        parent = next(row for row in data if row[0] == "831")
-        child = parent.copy()
-        for field, value in (
-            ("Id", mission_id),
-            ("LimitID", limit_id),
-            ("LogicType", logic_type),
-            ("LogicID0", logic_id),
-            ("NextMisID0", -1),
-        ):
-            child[header.index(field)] = str(value)
-        parent[header.index("NextMisID0")] = str(mission_id)
-        path.write_text("\n".join("\t".join(row) for row in [header, *data, child]) + "\n")
-        locations = path.with_name("MisDictionary_JD.txt")
-        header, *data = [line.split("\t") for line in locations.read_text().splitlines()]
-        child = next(row.copy() for row in data if row[0] == "831")
-        child[0] = str(mission_id)
-        child[header.index("TarNpcDataID0")] = "0"
-        child[header.index("TarPosX0")] = "0.75"
-        child[header.index("TarPosY0")] = str(target_height)
-        if kind == "wait_without_delivery":
-            child[header.index("ComitNpcDataID")] = "0"
-        locations.write_text("\n".join("\t".join(row) for row in [header, *data, child]) + "\n")
+    add_synthetic_continuation(
+        tmp_path,
+        831,
+        mission_id,
+        limit_id,
+        logic_id,
+        logic_type,
+        target_height,
+        delivery=kind != "wait_without_delivery",
+    )
     action = {
         "immediate": {"complete_on_accept": True},
         "wait": {"countdown_seconds": 7},

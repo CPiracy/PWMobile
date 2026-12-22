@@ -467,6 +467,22 @@ server profile, including explicitly configured client milestones. It uses exist
 on the starting map. The optional profession branch settings below admit
 selected copy routes from conditional source columns.
 
+The [synthetic rules](examples/authored-mission-rules-test.json) and
+[fixed rewards](examples/authored-mission-rewards-test.json) are tested
+together against a small, locally authored catalog. Its continuation
+references are illustrative:
+
+| Mission ID | Predecessor | LimitID | LogicID0 | BonusID | Action |
+| --- | --- | --- | --- | --- | --- |
+| 7101 | 831 | 910101 | 920101 | 930101 | Immediate |
+| 7102 | 7101 | 910102 | 920102 | 930102 | Wait (7 seconds) |
+| 7103 | 7102 | 910103 | 920103 | 930103 | Reach target |
+
+Use these files as authoring examples. Replace the reference IDs with
+those of your own compatible catalog and keep the original starter
+rewards in the reward list. The synthetic values do not establish any
+matching route in another catalog.
+
 For a defeat objective, author the required count and credit per defeat.
 Supply enough distinct private opponents. Each spawn has a local server ID
 and an X/Z offset relative to the mounted target location. The loader

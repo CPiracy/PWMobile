@@ -1009,7 +1009,8 @@ def starting_routes(primary, scenes, missions):
         Explicit starting scenes keyed by profession.
 
     Raises:
-        ValueError: A profession has multiple starts or a mission uses an unavailable scene.
+        ValueError: A profession has multiple starts, a mission uses an unavailable scene,
+            or a mandatory automatic mission excludes an earlier one.
     """
     starts = {}
     for profile in scenes.values():
@@ -1017,6 +1018,7 @@ def starting_routes(primary, scenes, missions):
             if profession in starts:
                 raise ValueError(f"Multiple starting scenes for profession {profession}")
             starts[profession] = profile
+    accepted = {}
     for quest in missions.values():
         if quest.scene_class not in scenes:
             raise ValueError("Mission scene is missing from the game profiles")
@@ -1024,6 +1026,13 @@ def starting_routes(primary, scenes, missions):
             initial = starts.get(profession, primary)
             if quest.scene_class != initial.class_id:
                 raise ValueError(f"Starting mission {quest.mission_id} must use the initial scene {initial.class_id}")
+            previous = accepted.setdefault(profession, set())
+            if excluded := previous.intersection(quest.excluded_missions):
+                raise ValueError(
+                    f"Starting mission {quest.mission_id} excludes earlier starting mission "
+                    f"{min(excluded)} for profession {profession}"
+                )
+            previous.add(quest.mission_id)
     return starts
 
 

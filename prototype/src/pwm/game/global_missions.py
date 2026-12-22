@@ -470,6 +470,8 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
 
     Earlier missions have already passed validation. A new restriction can
     invalidate their previously viable choices, including instance admission.
+    Automatic starting missions already passed their initial mission exclusions
+    in profile order. Their instance admission restrictions still apply.
     Shared ancestors may be reached with different professions and restrictions. Drop IDs
     outside the remaining prefix so unrelated choices can converge again.
 
@@ -501,7 +503,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         current, blocked, professions = pending.pop()
         if current.mission_id in blocked or current.mission_id in unavailable or current.mission_id == active_starter:
             continue
-        if started.intersection(current.excluded_missions) or (
+        if (profession not in current.start_professions and started.intersection(current.excluded_missions)) or (
             current.copy_scene is not None and started.intersection(current.copy_scene.excluded_missions)
         ):
             continue

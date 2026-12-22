@@ -178,3 +178,53 @@ def test_runtime_can_abandon_an_optional_starter_before_the_excluded_branch(tmp_
         assert game.change_mission("local", role, game.missions[902], commit=False) is True
         assert game.change_mission("local", role, game.missions[902], commit=True) is not None
         assert game.change_mission("local", role, game.missions[904], commit=False) is True
+
+
+@pytest.mark.parametrize("mode", ["conflict", "reverse", "disjoint"])
+def test_preflight_validates_order_of_automatic_missions(mode, tmp_path):
+    """Match mandatory mission admission to the initial role's ordered history.
+
+    Args:
+        mode: Conflicting order, valid reverse order, or separate professions.
+        tmp_path: Disposable directory for the game database.
+    """
+    scene, options = route_profile(False)
+    first, second = options["quest"][:2]
+    first["start_professions"] = [1]
+    second["start_professions"] = [2] if mode == "disjoint" else [1, 2]
+    if mode != "reverse":
+        first["can_abandon"] = True
+        second["excluded_missions"] = [900]
+    else:
+        first["excluded_missions"] = [901]
+    options["quest"] = [first, second]
+    options["level_gate"]["required_mission"] = 900
+    with LocalWorldServer(
+        tmp_path / "ordered-starters.sqlite3", port=0, accounts={"local": "local-ordered-starters-synthetic"}
+    ) as web:
+        if mode == "conflict":
+            message = "Starting mission 901 excludes earlier starting mission 900 for profession 1"
+            with pytest.raises(ValueError, match=message):
+                acceptance_gaps(scene, options)
+            with pytest.raises(ValueError, match=message):
+                with GlobalGameServer(web, 0, scene, send_mask=b"fixture", **options):
+                    pytest.fail("Conflicting automatic missions allowed world startup")
+            assert not web.account_store.characters("local")
+        else:
+            assert not [
+                gap
+                for gap in acceptance_gaps(scene, options)
+                if gap.startswith("Level gate: mission") and gap.endswith("profession 1")
+            ]
+            with GlobalGameServer(web, 0, scene, send_mask=b"fixture", **options) as game:
+                role = game.create_role("local", "FirstOrdered", {2: 0, 3: 1}, [])["id"]
+                other = game.create_role("local", "SecondOrdered", {2: 0, 3: 2}, [])["id"]
+                with web.transaction() as db:
+                    assert missions.mission_stage(db, role, 900) == missions.COMPLETED
+                    assert missions.mission_stage(db, role, 901) == (missions.COMPLETED if mode == "reverse" else None)
+                    assert missions.mission_stage(db, other, 900) is None
+                    assert missions.mission_stage(db, other, 901) == missions.COMPLETED
+                assert game.grant_experience("local", role, 6)
+                assert game.advance_level("local", role) is None
+                assert game.change_mission("local", role, game.missions[900], commit=True) is not None
+                assert game.advance_level("local", role)["level"] == 2

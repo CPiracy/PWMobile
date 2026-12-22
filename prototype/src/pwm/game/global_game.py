@@ -6709,9 +6709,18 @@ class GameHandler(BaseRequestHandler):
             if grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
 
-    def item_delivery(self, action, source):
-        """Start an item grant for one game operation, with bag delivery as the legacy default."""
-        return ItemDelivery.for_world(self.server.world, action, source)
+    def item_delivery(self, action, source, *, now=None):
+        """Start an item grant for one game operation.
+
+        Args:
+            action: Delivery policy key, defaulting to bag delivery if unset.
+            source: Sender name for items delivered by mail.
+            now: World time already sampled for the transaction.
+
+        Returns:
+            A collector for the granted items.
+        """
+        return ItemDelivery.for_world(self.server.world, action, source, now=now)
 
     def raise_life_skill(self, skill):
         """Upgrade a crafting skill and publish the resulting rank and costs.
@@ -7074,12 +7083,13 @@ class GameHandler(BaseRequestHandler):
         reward = activity.claim_by_id(claim_id)
         if reward is None:
             return
-        grant = self.item_delivery("reward", "Activeness")
         with self.server.world.transaction(write=True) as database:
-            day = activity.day(self.server.world.clock())
+            now = self.server.world.clock()
+            day = activity.day(now)
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:
                 return
+            grant = self.item_delivery("reward", "Activeness", now=now)
             result = activity.claim(database, role, day, self.server.bag, reward, grant=grant)
         if result is not None:
             slots, state = result

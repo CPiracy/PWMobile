@@ -24442,7 +24442,7 @@ class GlobalGameTest(LoopbackCase):
                         self.assertEqual(tuple(saved), (2, 1))
 
     def test_second_activeness_milestone_rejects_stale_claim_after_day_boundary(self):
-        """Require current-day points for a second-tier claim on an open connection."""
+        """Use the current day for milestone eligibility and the timestamp of mailed rewards."""
         template = 99101
         targets = range(99601, 99605)
         scene = Scene(11, (0, 0, 0), npcs=tuple(SceneNpc(target, template, (0, 0, 1), 1, 3) for target in targets))
@@ -24497,7 +24497,7 @@ class GlobalGameTest(LoopbackCase):
         clock = Mock(return_value=boundary - 1)
         with patch("pwm.game.global_game.time", return_value=1_700_000_000):
             with self.serve(
-                scene, starting_stats=LAB_STARTING_STATS, bag=bag, combat=combat, activeness=activeness
+                scene, starting_stats=LAB_STARTING_STATS, bag=bag, combat=combat, activeness=activeness, mail=[]
             ) as (web, game):
                 web.clock = clock
                 game.next_heartbeat = float("inf")
@@ -24505,12 +24505,13 @@ class GlobalGameTest(LoopbackCase):
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
                     role = self.create(client, "BoundaryPatrol")
-                    self.read_scene(client, role)
+                    self.read_scene(client, role, config={587: 0, 2147: 1})
                     client.send(10276, integer(1, 1))
                     for _ in targets:
                         self.take(client, 10870)
                     for message in (11754, 12914, 11606):
                         self.take(client, message)
+                    self.take(client, 12432)
                     state(client, 0, 0)
                     self.take(client, 12432)
                     defeat(client, targets[0], 1)
@@ -24527,8 +24528,9 @@ class GlobalGameTest(LoopbackCase):
                     def advance_day(statement):
                         """Switch days only as the server starts the claim transaction."""
                         if statement == "BEGIN IMMEDIATE":
-                            clock.return_value = boundary
+                            clock.return_value = next_boundary
 
+                    next_boundary = boundary
                     with patch.object(web, "connect", side_effect=rollover_connection):
                         client.send(11174, claim)
                         self.flush_commands(client)
@@ -24544,14 +24546,35 @@ class GlobalGameTest(LoopbackCase):
                     state(client, 2, 128)
                     client.send(11174, claim)
                     self.flush_commands(client)
+
+                    next_boundary = boundary + 86400
+                    clock.return_value = next_boundary - 1
+                    web.settings.economy.delivery["reward"] = "mail"
+                    with closing(web.connect()) as database, database:
+                        database.execute(
+                            "INSERT INTO global_activeness (character_id, day, defeats, claimed) VALUES (?, ?, 2, 0)",
+                            (role, claim_day + 1),
+                        )
+                    with patch.object(web, "connect", side_effect=rollover_connection):
+                        client.send(11174, claim)
+                        letter = self.take(client, 10041)
+                        self.assertEqual(letter[5], next_boundary)
+                        self.assertEqual(dict(scalar_fields(letter[16]))[1], 4081)
+                        state(client, 2, 128)
+                    client.send(11174, claim)
+                    self.flush_commands(client)
                 with closing(web.connect()) as database:
                     claims = database.execute(
                         """
-                        SELECT day, claim_id FROM global_activeness_extra_claims WHERE character_id = ?
+                        SELECT day, claim_id FROM global_activeness_extra_claims WHERE character_id = ? ORDER BY day
                     """,
                         (role,),
                     )
-                    self.assertEqual([tuple(row) for row in claims], [(claim_day, 41)])
+                    self.assertEqual([tuple(row) for row in claims], [(claim_day, 41), (claim_day + 1, 41)])
+                    letter = database.execute(
+                        "SELECT sent_at, item_id, quantity FROM global_mail WHERE role_id = ?", (role,)
+                    ).fetchall()
+                    self.assertEqual([tuple(row) for row in letter], [(next_boundary, 4081, 1)])
 
     def test_mission_unlocks_configured_skill_and_spends_one_cooldown_for_its_area_hits(self):
         """Spend MP and cooldown once for an unlocked, multi-target skill."""

@@ -2985,10 +2985,12 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
     if accepted_transition is not None:
         diagnostics.report(operation, "accepted", transition=accepted_transition)
     else:
+        reason = reason or ("invalid_request" if known else "unsupported_command")
         diagnostics.report(
             operation,
             "rejected",
-            reason=reason or ("invalid_request" if known else "unsupported_command"),
+            reason=reason,
+            unsupported=message if reason == "unsupported_command" else None,
             transition="unchanged" if message == MISSION_ACCEPT else None,
         )
 
@@ -16104,6 +16106,8 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Check readiness, mission, combat and scored match deadlines between heartbeats.
         """
+        if self.request_diagnostics is not None:
+            self.request_diagnostics.flush_due()
         if self.chat_relay:
             for message in self.chat_relay.receive():
                 self.broadcast_public_chat(message)
@@ -16541,6 +16545,8 @@ class GlobalGameServer(ThreadingTCPServer):
         for handler in connections:
             handler.stop_scene_updates()
         super().server_close()
+        if self.request_diagnostics is not None:
+            self.request_diagnostics.flush_due(closing=True)
         if self.chat_relay:
             self.chat_relay.close()
 

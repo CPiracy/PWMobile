@@ -222,8 +222,13 @@ populated cache even if the development environment is already installed.
 Set `request_diagnostics = true` in `[scenario]` or add
 `--game-request-diagnostics` after the CLI separator `--`. The default is off.
 Each game listener logs up to 20 distinct outcomes per 60-second window.
-Repeated outcomes across sessions are suppressed. Use the existing events
-for individual requests.
+Repeated outcomes across sessions are suppressed. If a command has no handler
+and budget remains, one of the 20 events is reserved for a
+`game_unsupported_commands` summary at the end of the window or on shutdown.
+It counts requests for the first 20 distinct unsupported command numbers across
+all sessions. Further numbers contribute to `overflow`. A full event budget can
+prevent the summary entirely. Use an isolated listener to correlate these counts
+with a repeated UI action. The numbers alone cannot identify the action.
 
 `game_request_rejected` distinguishes missing missions, failed eligibility
 checks, disabled market profiles, closed markets, wrong scenes and distance

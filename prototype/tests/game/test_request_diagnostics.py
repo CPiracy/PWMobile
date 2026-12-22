@@ -92,7 +92,30 @@ def test_request_refusals(tmp_path, monkeypatch, enabled):
 
         now.return_value = 161
         handler.mission_request(MISSION_ACCEPT, request)
-        assert events.call_args_list == (expected + expected[:1] if enabled else [])
+        summary = call("game_unsupported_commands", counts={12537: 2, 65000: 1, 65001: 1}, overflow=0)
+        assert events.call_args_list == (expected + [summary] + expected[:1] if enabled else [])
+
+
+def test_unsupported_command_counts(monkeypatch):
+    """Count repeated unsupported command numbers without disclosing any fields."""
+    events = Mock()
+    monkeypatch.setattr("pwm.events.record", events)
+    now = Mock(return_value=100)
+    monkeypatch.setattr("pwm.events.monotonic", now)
+    diagnostics = RequestDiagnostics()
+    for number in [10750, 10750, *range(20000, 20022), 10750]:
+        diagnostics.report("unknown", "rejected", reason="unsupported_command", unsupported=number)
+    for number in range(25):
+        diagnostics.report(f"command_{number}", "rejected", reason="invalid_request")
+    diagnostics.flush_due()
+    assert events.call_count == 19
+    now.return_value = 160
+    diagnostics.flush_due()
+    diagnostics.flush_due()
+    assert events.call_count == 20
+    events.assert_called_with(
+        "game_unsupported_commands", counts={10750: 3, **dict.fromkeys(range(20000, 20019), 1)}, overflow=3
+    )
 
 
 def test_request_diagnostics_global_limit(monkeypatch):
@@ -352,7 +375,9 @@ def test_sale_catalog_outcome_tracks_synchronization(ready):
         log.report.assert_called_once_with("list_limit_shop", "accepted", transition="catalog_sent")
     else:
         handler.sync_limit_shop.assert_not_called()
-        log.report.assert_called_once_with("list_limit_shop", "rejected", reason="scene_not_ready", transition=None)
+        log.report.assert_called_once_with(
+            "list_limit_shop", "rejected", reason="scene_not_ready", transition=None, unsupported=None
+        )
 
 
 @pytest.mark.parametrize("accepted", [False, True])

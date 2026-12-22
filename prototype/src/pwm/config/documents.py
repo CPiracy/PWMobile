@@ -14,6 +14,7 @@ from tomlkit.items import AoT, Comment, Table
 from pwm.config.models import Model, Reward, RewardItem, Settings
 from pwm.config.profile_fields import NullMarker
 from pwm.config.scenario import JSON_NULL
+from pwm.config.trade import SystemMarket
 
 
 def _is_null_marker(value):
@@ -517,6 +518,15 @@ class ConfigFiles:
                 parent[key] = value
         rendered = {file: doc.as_string().encode() for file, doc in docs.items()}
         parsed, _ = _load(rendered)
+        expected_market = self.model.scenario.profiles.system_market
+        saved_market = parsed.scenario.profiles.system_market
+        if (
+            isinstance(expected_market, SystemMarket)
+            and isinstance(saved_market, SystemMarket)
+            and expected_market.categories.keys() == saved_market.categories.keys()
+            and tuple(expected_market.categories) != tuple(saved_market.categories)
+        ):
+            raise ValueError("Changing system_market category order requires creating a new document")
         if parsed != self.model:
             actual = dict(_leaves(parsed.model_dump(exclude_none=True)))
             for path, value in _leaves(self.model.model_dump(exclude_none=True)):

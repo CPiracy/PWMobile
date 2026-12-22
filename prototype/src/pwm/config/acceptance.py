@@ -211,7 +211,20 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     if not any(item.mount_skin and item.mount_skin.color_count > 1 for item in items):
         gaps.append("--game-mount-skins / --game-bag: missing mount dye choices")
     auction = parse_auction(options.get("auction"), bag, tables=options.get("auction_tables"))
-    parse_system_market(options.get("system_market"), bag)
+    system_market = parse_system_market(options.get("system_market"), bag)
+    categories = system_market.categories if system_market is not None else {}
+    stocked = sum(bool(items) for items in categories.values())
+    record(
+        "acceptance_system_market",
+        state="missing" if system_market is None else "configured" if stocked else "empty",
+        category_count=len(categories),
+        stocked_categories=stocked,
+        item_count=sum(map(len, categories.values())),
+    )
+    if system_market is None:
+        gaps.append("--game-system-market: supply the system catalog")
+    elif not stocked:
+        gaps.append("--game-system-market: supply at least one stocked category")
     market = None
     if not options.get("market"):
         gaps.append("--game-market: supply the authored market profile")

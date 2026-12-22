@@ -52,6 +52,7 @@ def test_system_market_reloads_references_and_pages(tmp_path):
         ):
             assert game.market is None
             catalog = game.system_market
+            assert tuple(catalog.categories) == ("empty", "single", "several")
             assert catalog.page("empty", 1).items == ()
             assert catalog.page("empty", 1).page_count == 0
             assert catalog.page("single", 1).items == (9,)
@@ -104,3 +105,35 @@ def test_system_market_rejects_missing_or_duplicate_items_before_startup(tmp_pat
     scene, options = game_options(configured_options(ConfigFiles.load([path])))
     with pytest.raises(ValueError):
         acceptance_gaps(scene, options)
+
+
+@pytest.mark.parametrize("category_count", [0, 3])
+def test_system_market_empty_stock_is_valid_for_runtime_but_not_full_acceptance(tmp_path, capsys, category_count):
+    """Require at least one stocked category when a market is supplied for acceptance."""
+    (tmp_path / "mask.bin").write_bytes(b"synthetic")
+    path = tmp_path / "market.toml"
+    empty = (
+        PROFILE.replace(
+            "categories.empty = []\ncategories.single = [9]\ncategories.several = [12, 9, 7]", "categories = {}"
+        )
+        if category_count == 0
+        else PROFILE.replace("categories.single = [9]", "categories.single = []").replace("[12, 9, 7]", "[]")
+    )
+    path.write_text(empty)
+    scene, options = game_options(configured_options(ConfigFiles.load([path])))
+    assert "--game-system-market: supply at least one stocked category" in acceptance_gaps(scene, options)
+    report = capsys.readouterr().out
+    assert '"event": "acceptance_system_market"' in report
+    assert f'"category_count": {category_count}' in report and '"stocked_categories": 0' in report
+    with (
+        LocalWorldServer(tmp_path / "world.sqlite3", port=0, allow_registration=True) as world,
+        GlobalGameServer(world, 0, scene, **options) as game,
+    ):
+        assert len(game.system_market.categories) == category_count
+        if category_count:
+            assert game.system_market.page("empty", 1).items == ()
+    path.write_text(PROFILE)
+    scene, options = game_options(configured_options(ConfigFiles.load([path])))
+    assert all("system-market" not in gap for gap in acceptance_gaps(scene, options))
+    del options["system_market"]
+    assert "--game-system-market: supply the system catalog" in acceptance_gaps(scene, options)

@@ -46,3 +46,19 @@ def test_system_market_mixed_edit_preserves_source_document(tmp_path):
     with pytest.raises(ValueError, match="moving and replacing refine entries"):
         files.save()
     assert path.read_text() == PROFILE
+
+
+def test_system_market_category_order_change_cannot_be_silently_lost(tmp_path):
+    """Reject an unsupported category move before writing any accompanying edits."""
+    path = tmp_path / "market.toml"
+    path.write_text(PROFILE)
+    files = ConfigFiles.load([path])
+    market = files.model.scenario.profiles.system_market
+    market.categories = dict(reversed(list(market.categories.items())))
+    market.page_size = 3
+    with pytest.raises(ValueError, match="system_market category order"):
+        files.save()
+    assert path.read_text() == PROFILE
+    restored = ConfigFiles.load([path]).model.scenario.profiles.system_market
+    assert tuple(restored.categories) == ("refine", "empty")
+    assert restored.page_size == 2

@@ -757,15 +757,20 @@ categories.tools = []
 
 The configuration editor moves item comments with the associated IDs.
 When changing the assortment, save replacements separately from reordering.
+Changing the order of whole categories requires creating a new document.
 
 The first page of `materials` contains 12 and 9. The second contains 7.
 Request page 1 of an empty category to receive no items and a total of
 zero pages. Unknown categories, out-of-range pages, missing items and
 duplicate entries within a category fail validation. Edit the order
 or membership and restart the server to reload it. The preflight field
-`system_market` indicates that the profile was supplied. The separate
-`market` flag covers personal stalls. The system catalogue is available
-to the server. Delivery to the client's market screen is still pending.
+`system_market` indicates that the profile was supplied. The
+`acceptance_system_market` event counts categories, stocked categories and
+item references. A supplied catalog without stock is valid for an ordinary
+run. A full-profile check requires a catalog with at least one stocked category. The
+separate `market` flag covers personal stalls. The system catalogue is
+available to the server. Delivery to the client's market screen is still
+pending.
 
 ## Schedule daily offers
 

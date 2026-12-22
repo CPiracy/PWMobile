@@ -142,6 +142,7 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
             "step_percent": 5,
             "presentation_seconds": 240,
         },
+        "system_market": {"page_size": 2, "categories": {"supply": [24535]}},
         "market": {
             "scene_class": 1,
             "npc_data_id": 612,

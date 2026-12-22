@@ -984,9 +984,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 with web.transaction() as database:
                     denied = [
                         (state, mission)
-                        for state in completed.values()
+                        for state in (latest | completed).values()
                         if state[2] == mission.scene_class and not mission.prerequisite_met(database, state[1])
                     ]
+                assert denied, (mission_id, "missing negative test")
                 moved = list(pool.map(lambda pair: reject_continuation(pair, reach_giver=True), denied))
                 completed.update({state[0]: state for state in moved})
             print(f"Rejected missing alternative for {mission_id} across {len(denied)} roles", flush=True)

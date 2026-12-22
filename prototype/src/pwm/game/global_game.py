@@ -7163,12 +7163,13 @@ class GameHandler(BaseRequestHandler):
             role = owned_role(database, self.account.id, self.role_id)
             if role is None:
                 return
-            day = calendar.day(self.server.world.clock())
+            now = self.server.world.clock()
+            day = calendar.day(now)
             claims = calendar.claims(database, self.role_id)
             activity_points = 0
             if selected < day and calendar.late_sign_in:
                 activity = self.server.activeness
-                completions, _ = activity.progress(database, self.role_id, activity.day(self.server.world.clock()))
+                completions, _ = activity.progress(database, self.role_id, activity.day(now))
                 activity_points = activity.points(completions)
             if calendar.can_claim(day, selected, claims, activity_points):
                 delivery = self.item_delivery("reward", "Daily Sign-In")

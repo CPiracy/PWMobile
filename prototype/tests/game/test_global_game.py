@@ -24079,9 +24079,23 @@ class GlobalGameTest(LoopbackCase):
                 self.assertEqual(self.take(client, 12695)[1], 80)
                 client.send(11934, integer(1, 2))
                 snapshot(client, day=4, selected=1, marked={4}, late_count=0, late_today=0)
-                client.send(11934, integer(1, 1))
-                self.assertEqual(self.take(client, 12432), {1: role, 10: 30})
-                snapshot(client, day=4, selected=4, marked={1, 4}, late_count=1, late_today=1)
+                clock = Mock(return_value=now + 86400 - 1)
+                calendar_type = type(game.daily_sign_in)
+                calendar_day = calendar_type.day
+
+                def cross_midnight(calendar, timestamp):
+                    """Advance the clock once the calendar has selected the claim day."""
+                    day = calendar_day(calendar, timestamp)
+                    clock.return_value = now + 86400
+                    return day
+
+                with (
+                    patch.object(web, "clock", clock),
+                    patch.object(calendar_type, "day", autospec=True, side_effect=cross_midnight),
+                ):
+                    client.send(11934, integer(1, 1))
+                    self.assertEqual(self.take(client, 12432), {1: role, 10: 30})
+                    snapshot(client, day=4, selected=4, marked={1, 4}, late_count=1, late_today=1)
                 for day in (1, 2):
                     client.send(11934, integer(1, day))
                     snapshot(client, day=4, selected=4, marked={1, 4}, late_count=1, late_today=1)

@@ -1,0 +1,17 @@
+[scenario.inputs]
+send_mask_file = "mask.bin"
+
+[scenario.profiles.scene]
+class_id = 11
+spawn = [0.125, 2.5, 0.125]
+ground_poles = "terrain.bin"
+require_ground_contact = true
+
+[[scenario.profiles.quest]]
+scene_class = 11
+mission_id = 7121
+npc = {json_null = true}
+start_professions = [1]
+action = {position = [1.115, 2.5, 0.125], radius = 0.5, requires_interaction = true}
+turn_in_on_interaction = true
+experience = 7

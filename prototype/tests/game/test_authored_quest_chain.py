@@ -1,6 +1,7 @@
 """Run original learning routes on a synthetic flat map."""
 
 from functools import partial
+from math import dist
 from pathlib import Path
 from shutil import copyfile
 from struct import pack
@@ -10,29 +11,34 @@ import pytest
 import test_global_game as fixture
 from acceptance_navigation import route_to
 from acceptance_starts import check_reach_after_walk, wait_for
-from loopback_client import integer, position
+from loopback_client import integer, pending_packets, position
+from protocol.fixture_fields import scalar_fields
 
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.db import missions as mission_store
-from pwm.game.global_missions import MISSION_COMMIT_RESULT, MISSION_STATE
+from pwm.game.global_game import MOVE, UPDATE_POSITION
+from pwm.game.global_missions import MISSION_COMMIT_RESULT, MISSION_STATE, MISSION_STATE_REQUEST, mission_target_state
 
 
-def load_chain(tmp_path, profile="authored_quest_chain.toml"):
+def load_chain(tmp_path, profile="authored_quest_chain.toml", terrain=None):
     """Load the checked artificial map and mission chain through normal world settings.
 
     Args:
         tmp_path: Directory for independent profile files and the test world.
         profile: Name of the authored TOML fixture to load.
+        terrain: Optional synthetic navigation bytes replacing the default flat grid.
 
     Returns:
         The validated scene and resolved mission configuration.
     """
     source = tmp_path / "chain.toml"
     copyfile(Path(__file__).with_name("fixtures") / profile, source)
-    cell = pack("<IBBHH", 0, 1, 0, 250, 200)
-    (tmp_path / "terrain.bin").write_bytes(pack("<4sI4fii", b"POLE", 2, 0.5, 3.0, 0.5, 10, 6, 1) + cell * 6)
+    if terrain is None:
+        cell = pack("<IBBHH", 0, 1, 0, 250, 200)
+        terrain = pack("<4sI4fii", b"POLE", 2, 0.5, 3.0, 0.5, 10, 6, 1) + cell * 6
+    (tmp_path / "terrain.bin").write_bytes(terrain)
     (tmp_path / "mask.bin").write_bytes(b"synthetic")
     _, args = parse_options(
         [],
@@ -194,3 +200,110 @@ def test_authored_branches_share_one_persistent_countdown(tmp_path, profession, 
             with web.transaction() as db:
                 assert mission_store.mission_stage(db, role, 7114) == mission_store.TURNED_IN
                 assert mission_store.mission_stage(db, role, alternate) is None
+
+
+def attempt_without_completion(client, request):
+    """Send an interaction and verify that it cannot produce a completed mission.
+
+    Args:
+        client: Connected synthetic role.
+        request: Interaction for the authored mission.
+    """
+    client.send(MISSION_STATE_REQUEST, request)
+    client.send(1)
+    for opcode, payload in pending_packets(client, "interaction heartbeat"):
+        if opcode == 2:
+            break
+        if opcode == MISSION_COMMIT_RESULT:
+            assert dict(scalar_fields(payload)).get(2) != 1
+        elif opcode == MISSION_STATE:
+            assert dict(scalar_fields(payload)).get(3) != mission_store.COMPLETED
+
+
+@pytest.mark.parametrize("gap", [False, True], ids=["flat", "gap"])
+def test_authored_autopath_from_outside_radius(tmp_path, gap):
+    """Check a real walking sequence and exactly one interaction reward across server lifetimes.
+
+    Args:
+        tmp_path: Isolated work directory retaining the database between launches.
+        gap: Whether an unsupported cell separates the start from the objective.
+    """
+    floor = pack("<IBBHH", 0, 1, 0, 250, 200)
+    middle = pack("<IBB", 0, 0, 0) if gap else floor
+    terrain = pack("<4sI4fii", b"POLE", 2, 0.25, 1.5, 0.25, 10, 6, 1) + floor + middle + floor * 4
+    scene, quest = load_chain(tmp_path, "authored_autopath.toml", terrain)
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "chain.db"
+    clock = Mock(return_value=1000)
+    serve = partial(case.serve, starting_stats=fixture.LAB_STARTING_STATS)
+
+    with serve(scene, quest=quest) as (web, game):
+        web.clock = clock
+        role = game.create_role("local", "LearningWalk", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+        mission = game.missions[7121]
+        request = mission_target_state(mission.mission_id, mission_store.COMPLETED)
+        reward_before = game.role("local", role)["experience"]
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, role))
+            case.take(client, 12354)
+            start = case.read_scene(client, role)
+            assert start == tuple(scene.spawn)
+            assert scene.accepts_saved_position(start, scene.ground_profile)
+            assert dist(start, mission.action.position) == pytest.approx(0.99)
+            assert mission.action.radius == 0.5
+            client.send(10276, integer(1, 1))
+            client.send(1)
+            wait_for(client, 2)
+            attempt_without_completion(client, request)
+            with web.transaction() as db:
+                assert mission_store.mission_stage(db, role, mission.mission_id) == mission_store.ACCEPTED
+            assert game.role("local", role)["experience"] == reward_before
+
+            if gap:
+                with pytest.raises(AssertionError, match="No checked route"):
+                    route_to(scene, start, mission.action)
+                assert not scene.accepts_move(start, mission.action.position)
+                client.send(MOVE, position(mission.action.position))
+                assert case.take(client, UPDATE_POSITION)[1] == role
+                client.send(1)
+                wait_for(client, 2)
+                endpoint = start
+            else:
+                path = route_to(scene, start, mission.action)
+                assert len(path) > 1
+                assert all(scene.accepts_move(a, b) for a, b in zip((start, *path[:-1]), path, strict=True))
+                endpoint = path[-1]
+                assert scene.reaches_objective(endpoint, mission.action, inclusive=False)
+                for point in path:
+                    client.send(MOVE, position(point))
+                client.send(1)
+                wait_for(client, 2)
+                with web.transaction() as db:
+                    assert mission_store.mission_stage(db, role, mission.mission_id) == mission_store.ACCEPTED
+                assert game.role("local", role)["experience"] == reward_before
+                check_reach_after_walk(client, mission, web, role)
+                assert wait_for(client, MISSION_COMMIT_RESULT) == {1: mission.mission_id, 2: 1}
+                assert game.role("local", role)["experience"] == reward_before + mission.experience
+
+            attempt_without_completion(client, request)
+            expected_stage = mission_store.ACCEPTED if gap else mission_store.TURNED_IN
+            expected_reward = reward_before if gap else reward_before + mission.experience
+            with web.transaction() as db:
+                assert mission_store.mission_stage(db, role, mission.mission_id) == expected_stage
+            saved = game.role("local", role)
+            assert saved["experience"] == expected_reward
+            assert tuple(saved[axis] for axis in "xyz") == pytest.approx(endpoint, abs=1e-6)
+
+    scene, quest = load_chain(tmp_path, "authored_autopath.toml", terrain)
+    with serve(scene, quest=quest) as (web, game):
+        web.clock = clock
+        with web.transaction() as db:
+            assert mission_store.mission_stage(db, role, mission.mission_id) == expected_stage
+        saved = game.role("local", role)
+        assert saved["experience"] == expected_reward
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, role))
+            case.take(client, 12354)
+            assert case.read_scene(client, role) == pytest.approx(endpoint, abs=1e-6)

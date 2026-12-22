@@ -1114,3 +1114,42 @@ def test_configured_route_frontier_stops_at_an_unreachable_authored_merge(tmp_pa
             "unconfigured_client_missions": [3],
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("policy", "quantities", "fits"),
+    [
+        ("bag", [(101, 20)], True),
+        ("bag", [(101, 21)], False),
+        ("mail", [(101, 21)], False),
+        ("bag_or_mail", [(101, 21)], False),
+        ("bag", [(101, 11), (102, 1)], False),
+        ("mail", [(101, 11), (102, 1)], True),
+        ("bag_or_mail", [(101, 11), (102, 1)], True),
+        ("bag", [(101, 11), (101, 9)], True),
+        ("bag", [(101, 11), (101, 10)], False),
+        ("bag_or_mail", [(101, 11), (101, 10)], True),
+    ],
+)
+def test_preflight_validates_mission_reward_delivery_capacity(policy, quantities, fits):
+    """Reject permanent delivery failures even when every reward item exists."""
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.config.models import Economy
+    from pwm.game.global_inventory import BagItem, BagProfile
+
+    scene = SimpleNamespace(class_id=11, player_data_ids={}, start_professions=())
+    quest = {
+        "mission_id": 17,
+        "scene_class": 11,
+        "npc": {"data_id": 123, "position": [0, 0, 0], "radius": 2},
+        "action": {"complete_on_accept": True},
+        "items": [{"item_id": key, "quantity": quantity} for key, quantity in quantities],
+    }
+    bag = BagProfile(2, {101: BagItem(10, True), 102: BagItem(10, True)})
+    options = {"quest": quest, "bag": bag}
+    economy = Economy(delivery={"reward": policy})
+    if fits:
+        acceptance_gaps(scene, options, economy=economy)
+    else:
+        with pytest.raises(ValueError, match="Mission reward.*17"):
+            acceptance_gaps(scene, options, economy=economy)

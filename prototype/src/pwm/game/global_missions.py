@@ -1,5 +1,6 @@
 """Authored mission profiles for the local Global game server."""
 
+from collections import Counter
 from dataclasses import dataclass
 from math import dist
 from time import time
@@ -423,21 +424,39 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None):
     return MissionSyncList(missions=active, done_flag=done_flags).SerializeToString()
 
 
-def validate_mission_rewards(missions, items):
-    """Check that the backpack can represent each mission reward.
+def validate_mission_rewards(missions, bag, *, delivery="bag"):
+    """Check that each fixed mission reward can be delivered with an empty backpack.
+
+    Mail and overflow policies permit separate grants whose combined size
+    exceeds backpack capacity, but each attachment must fit independently.
 
     Args:
         missions: Parsed missions indexed by ID.
-        items: Backpack items indexed by ID.
+        bag: Backpack catalog and regular slot capacity, or None.
+        delivery: Configured mission reward delivery policy.
 
     Raises:
-        ValueError: A reward references an item absent from the backpack catalog.
+        ValueError: A reward item is absent or its grant cannot fit even in an empty backpack.
     """
     for mission in missions.values():
-        for item_id, _ in mission.items:
-            if item_id not in items:
+        quantities = Counter()
+        for item_id, quantity in mission.items:
+            if bag is None or item_id not in bag.items:
                 raise ValueError(
                     f"Mission reward item {item_id} for mission {mission.mission_id} is missing from the backpack catalogue"
+                )
+            maximum = bag.items[item_id].max_stack * bag.slots
+            if quantity > maximum:
+                raise ValueError(
+                    f"Mission reward item {item_id} for mission {mission.mission_id} exceeds backpack capacity ({maximum})"
+                )
+            quantities[item_id] += quantity
+        if delivery == "bag" and quantities:
+            required_slots = sum((quantity - 1) // bag.items[key].max_stack + 1 for key, quantity in quantities.items())
+            if required_slots > bag.slots:
+                raise ValueError(
+                    f"Mission reward for mission {mission.mission_id} requires {required_slots} backpack slots, "
+                    f"only {bag.slots} configured"
                 )
 
 

@@ -13863,7 +13863,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.starting_contribution = 0 if self.guild_training is not None else None
         self.constellation = global_constellation.Constellation.parse(constellation, self.bag)
         bag_items = self.bag.items if self.bag is not None else {}
-        validate_mission_rewards(self.missions, bag_items)
+        validate_mission_rewards(self.missions, self.bag, delivery=world.settings.economy.delivery.get("reward", "bag"))
         self.shop = parse_shop(shop, self.bag, offers=world.settings.economy.shop)
         self.common_limit_shop = limited_shop.parse_common_limit_shop(common_limit_shop, self.bag)
         self.limit_shop = global_limit_shop.parse_limit_shop(limit_shop, self.bag)

@@ -164,7 +164,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     if missing := professions - mission_professions:
         gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
 
-    validate_mission_rewards(missions, bag.items if bag else {})
+    validate_mission_rewards(missions, bag, delivery=economy.delivery.get("reward", "bag") if economy else "bag")
     if any(mission.loot is not None for mission in missions.values()):
         combat = options.get("combat")
         if isinstance(combat, dict) and "auto_probe" in combat:
